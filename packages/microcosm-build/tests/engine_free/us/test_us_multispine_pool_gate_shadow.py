@@ -26,6 +26,7 @@ from microcosm.build.us_runtime.gate_shadow import (
 from test_support.microcosm_build.us_gate_shadow import (
     arm_us_tool_gate_shadows,
     load_us_gate_tool,
+    require_scope_checks,
     scope_check_specs,
 )
 
@@ -61,6 +62,7 @@ def _stand_in_gates(monkeypatch, pool, *, failing=()):
     the same stand-in.
     """
 
+    require_scope_checks("us_pool", failing)
     runtime = vars(importlib.import_module(_POOL_RUNTIME))
     for spec in scope_check_specs("us_pool").values():
         target, name = _namespace(pool, spec.gate)

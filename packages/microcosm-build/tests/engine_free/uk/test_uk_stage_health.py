@@ -1103,6 +1103,7 @@ def _wealth_coherence_evidence() -> dict:
             "mortgage_debt_violation_rows": 0,
             "share_split_violation_rows": 0,
             "secured_debt_violation_rows": 0,
+            "buy_to_let_violation_rows": 0,
             # The cap's counts print as receipt_counts.extreme_count bands
             # (C-40, microcosm#931): a band, and a zero exact.
             "property_wealth_capped_rows": "3-9",
@@ -1158,6 +1159,7 @@ def test_wealth_coherence_gate_passes_a_coherent_receipt() -> None:
         ("identities", "mortgage_debt_violation_rows"),
         ("identities", "share_split_violation_rows"),
         ("identities", "secured_debt_violation_rows"),
+        ("identities", "buy_to_let_violation_rows"),
     ],
 )
 def test_wealth_coherence_gate_requires_every_count_and_requires_it_zero(

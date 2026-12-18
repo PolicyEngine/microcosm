@@ -303,20 +303,34 @@ class TestUKStageReceiptBinding:
         assert other.required_artifacts({}) == {"stage_evidence"}
         assert other.requires_frame({}) is False
 
-    def test_it_re_mints_the_receipt_result_and_hashes_its_stage_receipt(
-        self,
+    @pytest.mark.parametrize(
+        ("returned", "recorded"),
+        [("stage_health", "uk_stage_uc_take_up"), ("another", "another")],
+    )
+    def test_it_evaluates_its_check_and_re_mints_the_receipt_result(
+        self, monkeypatch, returned, recorded
     ) -> None:
+        from microcosm.build.uk_runtime import battery_bindings
+
+        calls = []
+
+        def receipt_gate(evidence, *, stage, check, parameters, **_):
+            calls.append((evidence, stage, check, parameters))
+            return GateResult(name=returned, passed=True)
+
+        monkeypatch.setattr(battery_bindings, "uk_stage_health_gate", receipt_gate)
         binding = UKStageReceiptBinding(name="uk_stage_uc_take_up", check="uc_take_up")
         receipt = {"stage": "uc_take_up"}
         context = EvidenceContext(
             artifacts={"stage_evidence": {"uc_take_up": receipt, "other": {}}}
         )
-        result = binding.evaluate(context, {"stage": "uc_take_up"})
-        assert result.name == "uk_stage_uc_take_up"
-        assert result.details["check"] == "uc_take_up"
-        assert binding.evidence_payload(context, {"stage": "uc_take_up"}) == {
-            "uc_take_up": receipt
-        }
+        parameters = {"stage": "uc_take_up"}
+        result = binding.evaluate(context, parameters)
+        assert calls == [(receipt, "uc_take_up", "uc_take_up", parameters)]
+        # Only the receipt gate's own name is re-minted: any other passes
+        # through, and the runner's name check fails it closed.
+        assert result.name == recorded
+        assert binding.evidence_payload(context, parameters) == {"uc_take_up": receipt}
 
 
 class TestUSWeightsAudit:

@@ -6,7 +6,9 @@ checks evaluate. Every entry's status, failure lines, details, reason,
 evidence digest, and whether it blocks or is waived must equal the record
 made with the registry before the checks took unique names
 (``tests/fixtures/check_outcomes_before_unique_names.json``). Only the check
-name each entry declares is left out of the comparison.
+name each entry declares is left out of the comparison. An entry added since
+has no record, because no older registry ran it; an entry that is removed or
+deliberately changed takes its record with it.
 """
 
 from __future__ import annotations
@@ -39,6 +41,11 @@ _RECORDED = json.loads(
 )["outcomes"]
 
 
+def _assert_recorded_outcomes(outcomes: dict[str, dict], part: str) -> None:
+    recorded = _RECORDED[part]
+    assert {entry_id: outcomes.get(entry_id) for entry_id in recorded} == recorded
+
+
 @pytest.mark.parametrize("scope", ["us_base", "us_pool", "us_national", "us_local"])
 def test_each_us_scope_keeps_every_outcome(scope, monkeypatch) -> None:
     tool = load_us_gate_tool(scope)
@@ -50,7 +57,7 @@ def test_each_us_scope_keeps_every_outcome(scope, monkeypatch) -> None:
     outcomes = comparison_outcomes(
         gates, registry, us_comparison_context(gates, registry)
     )
-    assert outcomes == _RECORDED[scope]
+    _assert_recorded_outcomes(outcomes, scope)
 
 
 def test_the_uk_file_keeps_every_outcome() -> None:
@@ -59,4 +66,4 @@ def test_the_uk_file_keeps_every_outcome() -> None:
     outcomes = comparison_outcomes(
         gates, registry, uk_comparison_context(gates, registry)
     )
-    assert outcomes == _RECORDED["uk"]
+    _assert_recorded_outcomes(outcomes, "uk")

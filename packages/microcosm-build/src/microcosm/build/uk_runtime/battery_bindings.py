@@ -8,7 +8,8 @@ the other half of the contract — :data:`UK_CHECK_BINDINGS`, the
 where each check's evidence lives in an
 :class:`~microcosm.build.gate_battery.EvidenceContext` and how declared
 spec parameters become gate arguments. Callers look them up by name through
-:func:`microcosm.build.check_registry.check_bindings` (``"uk"``), never here. The gate *comparisons* stay in
+:func:`microcosm.build.check_registry.check_bindings` (``"uk"``), never here.
+The gate *comparisons* stay in
 :mod:`microcosm.build.uk_runtime.terminal_gates` and
 :mod:`microcosm.build.uk_runtime.weighted_integrity`, unchanged: a
 binding adapts evidence, it never re-implements a verdict, so the
@@ -2738,7 +2739,9 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.gate_battery",
     "microcosm.build.gates",
     "microcosm.build.input_mass",
+    "microcosm.build.input_mass_policy",
     "microcosm.build.ledger_targets",
+    "microcosm.build.reviewed_exclusions",
     "microcosm.build.source_lineage",
     "microcosm.build.stochastic_assignment",
     "microcosm.build.uk_runtime.area_home_values",

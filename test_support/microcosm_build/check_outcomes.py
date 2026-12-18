@@ -14,6 +14,7 @@ registry and the tests compare against it with the current one.
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import tempfile
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
@@ -43,14 +44,22 @@ def _gate_namespace(tool: ModuleType, reference: str) -> tuple[dict, str]:
     return vars(importlib.import_module(namespace)), name
 
 
+def _stand_in_fails(function_name: str) -> bool:
+    """Whether the stand-in for this function fails: about half do, by the
+    name alone, so a check added or renamed changes no other check's."""
+
+    return hashlib.sha256(function_name.encode()).digest()[0] % 2 == 1
+
+
 def install_stand_in_gates(
     specs: Iterable[Any], tool: ModuleType, set_item: SetItem
 ) -> None:
     """Replace the gate each US spec calls with a fixed stand-in verdict.
 
-    The gates fail by the name of the function each calls, every second one
-    in sorted order, so the failing set does not depend on the check names.
-    A failing refusal-style check raises its refusal instead of returning.
+    The gates fail by the name of the function each calls
+    (:func:`_stand_in_fails`), so the failing set does not depend on the check
+    names. A failing refusal-style check raises its refusal instead of
+    returning.
 
     Raises:
         ValueError: If two specs call one function but read its return value
@@ -74,9 +83,8 @@ def install_stand_in_gates(
                 )
             continue
         targets[key] = (namespace, name, spec)
-    failing = set(sorted({name for _, name in targets})[1::2])
     for namespace, name, spec in targets.values():
-        failed = name in failing
+        failed = _stand_in_fails(name)
         lines = [f"{name}: stand-in failure."] if failed else []
         result = GateResult(
             name=spec.legacy_name, passed=not failed, failures=tuple(lines)

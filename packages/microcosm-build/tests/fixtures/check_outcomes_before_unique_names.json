@@ -1719,14 +1719,16 @@
         "waived": false
       },
       "us_base_casualty_loss": {
-        "blocking": false,
+        "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [],
+        "failures": [
+          "us_casualty_loss_signal_gate: stand-in failure."
+        ],
         "phase": "transferred",
         "reason": null,
-        "status": "passed",
+        "status": "failed",
         "waived": false
       },
       "us_base_child_support": {
@@ -1754,16 +1756,14 @@
         "waived": false
       },
       "us_base_disability_benefits": {
-        "blocking": true,
+        "blocking": false,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [
-          "us_disability_benefits_signal_gate: stand-in failure."
-        ],
+        "failures": [],
         "phase": "transferred",
         "reason": null,
-        "status": "failed",
+        "status": "passed",
         "waived": false
       },
       "us_base_domestic_production_ald": {
@@ -1778,19 +1778,6 @@
         "waived": false
       },
       "us_base_education_inputs": {
-        "blocking": true,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [
-          "us_education_inputs_signal_gate: stand-in failure."
-        ],
-        "phase": "transferred",
-        "reason": null,
-        "status": "failed",
-        "waived": false
-      },
-      "us_base_educator_expense": {
         "blocking": false,
         "criticality": "release_blocking",
         "details": {},
@@ -1799,6 +1786,19 @@
         "phase": "transferred",
         "reason": null,
         "status": "passed",
+        "waived": false
+      },
+      "us_base_educator_expense": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_educator_expense_signal_gate: stand-in failure."
+        ],
+        "phase": "transferred",
+        "reason": null,
+        "status": "failed",
         "waived": false
       },
       "us_base_eligibility_inputs": {
@@ -1815,6 +1815,19 @@
         "waived": false
       },
       "us_base_energy_subsidy": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_energy_subsidy_signal_gate: stand-in failure."
+        ],
+        "phase": "transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_base_esi_premiums_post_clone": {
         "blocking": false,
         "criticality": "release_blocking",
         "details": {},
@@ -1825,30 +1838,15 @@
         "status": "passed",
         "waived": false
       },
-      "us_base_esi_premiums_post_clone": {
-        "blocking": true,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [
-          "us_esi_premiums_signal_gate: stand-in failure."
-        ],
-        "phase": "transferred",
-        "reason": null,
-        "status": "failed",
-        "waived": false
-      },
       "us_base_esi_premiums_pre_clone": {
-        "blocking": true,
+        "blocking": false,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [
-          "us_esi_premiums_signal_gate: stand-in failure."
-        ],
+        "failures": [],
         "phase": "assembled",
         "reason": null,
-        "status": "failed",
+        "status": "passed",
         "waived": false
       },
       "us_base_farm_business_income": {
@@ -1913,62 +1911,64 @@
         "waived": false
       },
       "us_base_medicare_take_up_post_clone": {
-        "blocking": false,
+        "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [],
+        "failures": [
+          "us_medicare_take_up_signal_gate: stand-in failure."
+        ],
         "phase": "transferred",
         "reason": null,
-        "status": "passed",
+        "status": "failed",
         "waived": false
       },
       "us_base_medicare_take_up_pre_clone": {
-        "blocking": false,
+        "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [],
+        "failures": [
+          "us_medicare_take_up_signal_gate: stand-in failure."
+        ],
         "phase": "assembled",
         "reason": null,
-        "status": "passed",
+        "status": "failed",
         "waived": false
       },
       "us_base_misc_itemized": {
-        "blocking": true,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [
-          "us_misc_itemized_signal_gate: stand-in failure."
-        ],
-        "phase": "transferred",
-        "reason": null,
-        "status": "failed",
-        "waived": false
-      },
-      "us_base_pregnancy": {
         "blocking": false,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "assembled",
+        "phase": "transferred",
         "reason": null,
         "status": "passed",
         "waived": false
       },
-      "us_base_prior_year_income": {
+      "us_base_pregnancy": {
         "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
         "failures": [
-          "us_prior_year_income_signal_gate: stand-in failure."
+          "us_pregnancy_signal_gate: stand-in failure."
         ],
-        "phase": "transferred",
+        "phase": "assembled",
         "reason": null,
         "status": "failed",
+        "waived": false
+      },
+      "us_base_prior_year_income": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "transferred",
+        "reason": null,
+        "status": "passed",
         "waived": false
       },
       "us_base_prior_year_income_source_reconciliation": {
@@ -1983,16 +1983,14 @@
         "waived": false
       },
       "us_base_qbi_inputs": {
-        "blocking": true,
+        "blocking": false,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [
-          "us_qbi_inputs_signal_gate: stand-in failure."
-        ],
+        "failures": [],
         "phase": "transferred",
         "reason": null,
-        "status": "failed",
+        "status": "passed",
         "waived": false
       },
       "us_base_relationship_inputs": {
@@ -2007,16 +2005,14 @@
         "waived": false
       },
       "us_base_retirement_contributions": {
-        "blocking": true,
+        "blocking": false,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [
-          "us_retirement_contributions_signal_gate: stand-in failure."
-        ],
+        "failures": [],
         "phase": "transferred",
         "reason": null,
-        "status": "failed",
+        "status": "passed",
         "waived": false
       },
       "us_base_retirement_distributions": {
@@ -2031,40 +2027,38 @@
         "waived": false
       },
       "us_base_salt_refund_income": {
-        "blocking": true,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [
-          "us_salt_refund_income_signal_gate: stand-in failure."
-        ],
-        "phase": "transferred",
-        "reason": null,
-        "status": "failed",
-        "waived": false
-      },
-      "us_base_spm_independence_role": {
         "blocking": false,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "assembled",
+        "phase": "transferred",
         "reason": null,
         "status": "passed",
         "waived": false
       },
-      "us_base_weeks_unemployed": {
+      "us_base_spm_independence_role": {
         "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
         "failures": [
-          "us_weeks_unemployed_signal_gate: stand-in failure."
+          "us_spm_independence_role_signal_gate: stand-in failure."
         ],
-        "phase": "transferred",
+        "phase": "assembled",
         "reason": null,
         "status": "failed",
+        "waived": false
+      },
+      "us_base_weeks_unemployed": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "transferred",
+        "reason": null,
+        "status": "passed",
         "waived": false
       },
       "us_base_weights_audit": {
@@ -2133,35 +2127,31 @@
         "waived": false
       },
       "us_local_block_location": {
-        "blocking": true,
+        "blocking": false,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [
-          "us_block_location_gate: stand-in failure."
-        ],
+        "failures": [],
         "phase": "terminal",
         "reason": null,
-        "status": "failed",
+        "status": "passed",
         "waived": false
       },
       "us_local_district_ess_collapse": {
         "blocking": false,
         "criticality": "diagnostic",
         "details": {
-          "passed": false
+          "passed": true
         },
         "evidence_sha256": null,
-        "failures": [
-          "district_ess_collapse_gate: stand-in failure."
-        ],
+        "failures": [],
         "phase": "terminal",
         "reason": null,
-        "status": "failed",
+        "status": "passed",
         "waived": false
       },
       "us_local_esi_premiums_anchor": {
-        "blocking": true,
+        "blocking": false,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
@@ -2171,7 +2161,7 @@
         "phase": "terminal",
         "reason": null,
         "status": "failed",
-        "waived": false
+        "waived": true
       },
       "us_local_esi_premiums_signal": {
         "blocking": false,
@@ -2182,7 +2172,7 @@
         "phase": "terminal",
         "reason": null,
         "status": "passed",
-        "waived": false
+        "waived": true
       },
       "us_local_hours_calibrate": {
         "blocking": false,
@@ -2229,30 +2219,19 @@
         "waived": false
       },
       "us_local_hours_worked": {
-        "blocking": false,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [],
-        "phase": "terminal",
-        "reason": null,
-        "status": "passed",
-        "waived": false
-      },
-      "us_local_immigration": {
         "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
         "failures": [
-          "acs_local_immigration_signal_gate: stand-in failure."
+          "us_hours_worked_signal_gate: stand-in failure."
         ],
         "phase": "terminal",
         "reason": null,
         "status": "failed",
         "waived": false
       },
-      "us_local_income_transfer": {
+      "us_local_immigration": {
         "blocking": false,
         "criticality": "release_blocking",
         "details": {},
@@ -2261,6 +2240,19 @@
         "phase": "terminal",
         "reason": null,
         "status": "passed",
+        "waived": false
+      },
+      "us_local_income_transfer": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "acs_local_income_transfer_signal_gate: stand-in failure."
+        ],
+        "phase": "terminal",
+        "reason": null,
+        "status": "failed",
         "waived": false
       },
       "us_local_puma_ladder": {
@@ -2290,84 +2282,6 @@
         "waived": false
       },
       "us_local_reviewed_fill_consumers_finalize": {
-        "blocking": true,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [
-          "_reviewed_fill_consumer_gate: stand-in failure."
-        ],
-        "phase": "terminal",
-        "reason": null,
-        "status": "failed",
-        "waived": false
-      },
-      "us_local_reviewed_fill_consumers_package": {
-        "blocking": true,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [
-          "_reviewed_fill_consumer_gate: stand-in failure."
-        ],
-        "phase": "terminal",
-        "reason": null,
-        "status": "failed",
-        "waived": false
-      },
-      "us_local_self_employment_identity_calibrate": {
-        "blocking": true,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [
-          "_require_acs_self_employment_identity: stand-in failure."
-        ],
-        "phase": "assembled",
-        "reason": null,
-        "status": "failed",
-        "waived": false
-      },
-      "us_local_self_employment_identity_materialize": {
-        "blocking": true,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [
-          "_require_acs_self_employment_identity: stand-in failure."
-        ],
-        "phase": "assembled",
-        "reason": null,
-        "status": "failed",
-        "waived": false
-      },
-      "us_local_self_employment_identity_package": {
-        "blocking": true,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [
-          "_require_acs_self_employment_identity: stand-in failure."
-        ],
-        "phase": "terminal",
-        "reason": null,
-        "status": "failed",
-        "waived": false
-      },
-      "us_local_spm_measurement": {
-        "blocking": true,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [
-          "_require_spm_measurement: stand-in failure."
-        ],
-        "phase": "terminal",
-        "reason": null,
-        "status": "failed",
-        "waived": false
-      },
-      "us_local_spm_units": {
         "blocking": false,
         "criticality": "release_blocking",
         "details": {},
@@ -2376,6 +2290,89 @@
         "phase": "terminal",
         "reason": null,
         "status": "passed",
+        "waived": false
+      },
+      "us_local_reviewed_fill_consumers_package": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "terminal",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_self_employment_identity_calibrate": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "assembled",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_self_employment_identity_materialize": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "assembled",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_self_employment_identity_package": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "terminal",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_snap_take_up_materialize": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "acs_local_snap_take_up_signal_gate: stand-in failure."
+        ],
+        "phase": "assembled",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_local_spm_measurement": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {
+          "passed": true
+        },
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "terminal",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_spm_units": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "acs_local_spm_unit_signal_gate: stand-in failure."
+        ],
+        "phase": "terminal",
+        "reason": null,
+        "status": "failed",
         "waived": false
       },
       "us_local_ssi_disability": {
@@ -2414,14 +2411,16 @@
         "waived": false
       },
       "us_local_stored_inputs": {
-        "blocking": false,
+        "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [],
+        "failures": [
+          "_require_stored_inputs: stand-in failure."
+        ],
         "phase": "terminal",
         "reason": null,
-        "status": "passed",
+        "status": "failed",
         "waived": false
       },
       "us_local_take_up": {
@@ -2438,14 +2437,16 @@
         "waived": false
       },
       "us_local_work_disability": {
-        "blocking": false,
+        "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [],
+        "failures": [
+          "acs_local_work_disability_signal_gate: stand-in failure."
+        ],
         "phase": "terminal",
         "reason": null,
-        "status": "passed",
+        "status": "failed",
         "waived": false
       },
       "us_local_work_experience_inputs": {
@@ -2462,25 +2463,29 @@
     },
     "us_national": {
       "us_national_alimony": {
-        "blocking": false,
+        "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [],
+        "failures": [
+          "us_alimony_signal_gate: stand-in failure."
+        ],
         "phase": "assembled",
         "reason": null,
-        "status": "passed",
+        "status": "failed",
         "waived": false
       },
       "us_national_base_population_scale": {
-        "blocking": false,
+        "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [],
+        "failures": [
+          "_base_population_scale_gate: stand-in failure."
+        ],
         "phase": "assembled",
         "reason": null,
-        "status": "passed",
+        "status": "failed",
         "waived": false
       },
       "us_national_capital_gain_details": {
@@ -2519,14 +2524,16 @@
         "waived": false
       },
       "us_national_casualty_loss": {
-        "blocking": false,
+        "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [],
+        "failures": [
+          "us_casualty_loss_signal_gate: stand-in failure."
+        ],
         "phase": "assembled",
         "reason": null,
-        "status": "passed",
+        "status": "failed",
         "waived": false
       },
       "us_national_child_support": {
@@ -2554,16 +2561,14 @@
         "waived": false
       },
       "us_national_cps_educational_attainment": {
-        "blocking": true,
+        "blocking": false,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [
-          "us_cps_educational_attainment_signal_gate: stand-in failure."
-        ],
+        "failures": [],
         "phase": "assembled",
         "reason": null,
-        "status": "failed",
+        "status": "passed",
         "waived": false
       },
       "us_national_degenerate_input": {
@@ -2591,16 +2596,14 @@
         "waived": false
       },
       "us_national_domestic_production_ald": {
-        "blocking": true,
+        "blocking": false,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [
-          "us_domestic_production_ald_signal_gate: stand-in failure."
-        ],
+        "failures": [],
         "phase": "assembled",
         "reason": null,
-        "status": "failed",
+        "status": "passed",
         "waived": false
       },
       "us_national_ecps_parity": {
@@ -2639,14 +2642,16 @@
         "waived": false
       },
       "us_national_eligibility_inputs": {
-        "blocking": false,
+        "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [],
+        "failures": [
+          "us_eligibility_inputs_signal_gate: stand-in failure."
+        ],
         "phase": "assembled",
         "reason": null,
-        "status": "passed",
+        "status": "failed",
         "waived": false
       },
       "us_national_energy_subsidy": {
@@ -2663,14 +2668,16 @@
         "waived": false
       },
       "us_national_esi_anchor_feed": {
-        "blocking": false,
+        "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [],
+        "failures": [
+          "us_esi_premiums_anchor_feed_mismatches: stand-in failure."
+        ],
         "phase": "preflight",
         "reason": null,
-        "status": "passed",
+        "status": "failed",
         "waived": false
       },
       "us_national_esi_premiums": {
@@ -2685,16 +2692,14 @@
         "waived": false
       },
       "us_national_esi_premiums_anchor": {
-        "blocking": true,
+        "blocking": false,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [
-          "us_esi_premiums_anchor_gate: stand-in failure."
-        ],
+        "failures": [],
         "phase": "terminal",
         "reason": null,
-        "status": "failed",
+        "status": "passed",
         "waived": false
       },
       "us_national_esi_premiums_export": {
@@ -2746,49 +2751,53 @@
         "waived": false
       },
       "us_national_farm_business_income": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "assembled",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_form_4952_election": {
         "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
         "failures": [
-          "us_farm_business_income_signal_gate: stand-in failure."
+          "us_form_4952_election_signal_gate: stand-in failure."
         ],
         "phase": "assembled",
         "reason": null,
         "status": "failed",
         "waived": false
       },
-      "us_national_form_4952_election": {
-        "blocking": false,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [],
-        "phase": "assembled",
-        "reason": null,
-        "status": "passed",
-        "waived": false
-      },
       "us_national_health_input": {
-        "blocking": false,
+        "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [],
+        "failures": [
+          "_health_input_signal_gate: stand-in failure."
+        ],
         "phase": "assembled",
         "reason": null,
-        "status": "passed",
+        "status": "failed",
         "waived": false
       },
       "us_national_health_input_export": {
-        "blocking": false,
+        "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [],
+        "failures": [
+          "_health_input_signal_gate: stand-in failure."
+        ],
         "phase": "terminal",
         "reason": null,
-        "status": "passed",
+        "status": "failed",
         "waived": false
       },
       "us_national_hours_worked": {
@@ -2805,14 +2814,16 @@
         "waived": false
       },
       "us_national_housing_inputs": {
-        "blocking": false,
+        "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [],
+        "failures": [
+          "us_housing_inputs_signal_gate: stand-in failure."
+        ],
         "phase": "assembled",
         "reason": null,
-        "status": "passed",
+        "status": "failed",
         "waived": false
       },
       "us_national_immigration_composition": {
@@ -2824,6 +2835,19 @@
           "us_immigration_composition_gate: stand-in failure."
         ],
         "phase": "assembled",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_infant_support": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_infant_support_signal_gate: stand-in failure."
+        ],
+        "phase": "terminal",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -2853,30 +2877,19 @@
         "waived": false
       },
       "us_national_medicare_take_up": {
-        "blocking": false,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [],
-        "phase": "assembled",
-        "reason": null,
-        "status": "passed",
-        "waived": false
-      },
-      "us_national_misc_itemized": {
         "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
         "failures": [
-          "us_misc_itemized_signal_gate: stand-in failure."
+          "us_medicare_take_up_signal_gate: stand-in failure."
         ],
         "phase": "assembled",
         "reason": null,
         "status": "failed",
         "waived": false
       },
-      "us_national_org_wages": {
+      "us_national_misc_itemized": {
         "blocking": false,
         "criticality": "release_blocking",
         "details": {},
@@ -2885,6 +2898,19 @@
         "phase": "assembled",
         "reason": null,
         "status": "passed",
+        "waived": false
+      },
+      "us_national_org_wages": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_org_wages_signal_gate: stand-in failure."
+        ],
+        "phase": "assembled",
+        "reason": null,
+        "status": "failed",
         "waived": false
       },
       "us_national_other_health_insurance": {
@@ -2914,6 +2940,19 @@
         "waived": false
       },
       "us_national_pregnancy": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_pregnancy_signal_gate: stand-in failure."
+        ],
+        "phase": "assembled",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_prior_year_income": {
         "blocking": false,
         "criticality": "release_blocking",
         "details": {},
@@ -2922,19 +2961,6 @@
         "phase": "assembled",
         "reason": null,
         "status": "passed",
-        "waived": false
-      },
-      "us_national_prior_year_income": {
-        "blocking": true,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [
-          "us_prior_year_income_signal_gate: stand-in failure."
-        ],
-        "phase": "assembled",
-        "reason": null,
-        "status": "failed",
         "waived": false
       },
       "us_national_qbi_inputs": {
@@ -2949,16 +2975,14 @@
         "waived": false
       },
       "us_national_qrf_tail_concentration": {
-        "blocking": true,
+        "blocking": false,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [
-          "_qrf_tail_concentration_gate: stand-in failure."
-        ],
+        "failures": [],
         "phase": "terminal",
         "reason": null,
-        "status": "failed",
+        "status": "passed",
         "waived": false
       },
       "us_national_register_consistency": {
@@ -2997,16 +3021,14 @@
         "waived": false
       },
       "us_national_release_input_coverage": {
-        "blocking": true,
+        "blocking": false,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [
-          "us_release_input_coverage_gate: stand-in failure."
-        ],
+        "failures": [],
         "phase": "terminal",
         "reason": null,
-        "status": "failed",
+        "status": "passed",
         "waived": false
       },
       "us_national_reported_coverage_vintage": {
@@ -3047,16 +3069,14 @@
         "waived": false
       },
       "us_national_retirement_distributions": {
-        "blocking": true,
+        "blocking": false,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [
-          "us_retirement_distributions_signal_gate: stand-in failure."
-        ],
+        "failures": [],
         "phase": "assembled",
         "reason": null,
-        "status": "failed",
+        "status": "passed",
         "waived": false
       },
       "us_national_salt_refund_income": {
@@ -3084,6 +3104,19 @@
         "waived": false
       },
       "us_national_scf_education_debt": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_scf_education_debt_signal_gate: stand-in failure."
+        ],
+        "phase": "assembled",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_scf_wealth": {
         "blocking": false,
         "criticality": "release_blocking",
         "details": {},
@@ -3092,19 +3125,6 @@
         "phase": "assembled",
         "reason": null,
         "status": "passed",
-        "waived": false
-      },
-      "us_national_scf_wealth": {
-        "blocking": true,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [
-          "us_scf_wealth_signal_gate: stand-in failure."
-        ],
-        "phase": "assembled",
-        "reason": null,
-        "status": "failed",
         "waived": false
       },
       "us_national_sipp_head_start": {
@@ -3119,16 +3139,14 @@
         "waived": false
       },
       "us_national_sipp_tips": {
-        "blocking": true,
+        "blocking": false,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [
-          "us_sipp_tips_signal_gate: stand-in failure."
-        ],
+        "failures": [],
         "phase": "assembled",
         "reason": null,
-        "status": "failed",
+        "status": "passed",
         "waived": false
       },
       "us_national_sipp_vehicles": {
@@ -3156,14 +3174,16 @@
         "waived": false
       },
       "us_national_snap_state_take_up": {
-        "blocking": false,
+        "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [],
+        "failures": [
+          "us_snap_state_take_up_gate: stand-in failure."
+        ],
         "phase": "assembled",
         "reason": null,
-        "status": "passed",
+        "status": "failed",
         "waived": false
       },
       "us_national_snap_take_up": {
@@ -3180,21 +3200,32 @@
         "waived": false
       },
       "us_national_spm_composition": {
-        "blocking": true,
+        "blocking": false,
         "criticality": "release_blocking",
         "details": {
           "stand_in": true
         },
         "evidence_sha256": null,
-        "failures": [
-          "_spm_composition_gate_failures: stand-in failure."
-        ],
+        "failures": [],
         "phase": "terminal",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_spm_independence_role": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_spm_independence_role_signal_gate: stand-in failure."
+        ],
+        "phase": "assembled",
         "reason": null,
         "status": "failed",
         "waived": false
       },
-      "us_national_spm_independence_role": {
+      "us_national_ssi_disability_criteria": {
         "blocking": false,
         "criticality": "release_blocking",
         "details": {},
@@ -3205,30 +3236,15 @@
         "status": "passed",
         "waived": false
       },
-      "us_national_ssi_disability_criteria": {
-        "blocking": true,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [
-          "us_ssi_disability_criteria_signal_gate: stand-in failure."
-        ],
-        "phase": "assembled",
-        "reason": null,
-        "status": "failed",
-        "waived": false
-      },
       "us_national_ssi_take_up": {
-        "blocking": true,
+        "blocking": false,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [
-          "us_ssi_take_up_gate: stand-in failure."
-        ],
+        "failures": [],
         "phase": "assembled",
         "reason": null,
-        "status": "failed",
+        "status": "passed",
         "waived": false
       },
       "us_national_ssi_take_up_delivery": {
@@ -3243,29 +3259,29 @@
         "waived": false
       },
       "us_national_ssi_take_up_final": {
-        "blocking": true,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [
-          "us_ssi_take_up_gate: stand-in failure."
-        ],
-        "phase": "terminal",
-        "reason": null,
-        "status": "failed",
-        "waived": false
-      },
-      "us_national_stored_inputs": {
         "blocking": false,
         "criticality": "release_blocking",
-        "details": {
-          "stand_in": true
-        },
+        "details": {},
         "evidence_sha256": null,
         "failures": [],
         "phase": "terminal",
         "reason": null,
         "status": "passed",
+        "waived": false
+      },
+      "us_national_stored_inputs": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "stand_in": true
+        },
+        "evidence_sha256": null,
+        "failures": [
+          "_stored_input_gate_failures: stand-in failure."
+        ],
+        "phase": "terminal",
+        "reason": null,
+        "status": "failed",
         "waived": false
       },
       "us_national_stored_inputs_written": {
@@ -3282,25 +3298,29 @@
         "waived": false
       },
       "us_national_take_up": {
-        "blocking": false,
+        "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [],
+        "failures": [
+          "us_take_up_signal_gate: stand-in failure."
+        ],
         "phase": "assembled",
         "reason": null,
-        "status": "passed",
+        "status": "failed",
         "waived": false
       },
       "us_national_target_parity": {
-        "blocking": false,
+        "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [],
+        "failures": [
+          "us_release_target_parity_gate: stand-in failure."
+        ],
         "phase": "preflight",
         "reason": null,
-        "status": "passed",
+        "status": "failed",
         "waived": false
       },
       "us_national_target_profile_coverage": {
@@ -3341,29 +3361,25 @@
         "waived": false
       },
       "us_national_weeks_unemployed": {
-        "blocking": true,
+        "blocking": false,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [
-          "us_weeks_unemployed_signal_gate: stand-in failure."
-        ],
+        "failures": [],
         "phase": "assembled",
         "reason": null,
-        "status": "failed",
+        "status": "passed",
         "waived": false
       },
       "us_national_weeks_unemployed_post_selection": {
-        "blocking": true,
+        "blocking": false,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
-        "failures": [
-          "us_weeks_unemployed_signal_gate: stand-in failure."
-        ],
+        "failures": [],
         "phase": "assembled",
         "reason": null,
-        "status": "failed",
+        "status": "passed",
         "waived": false
       },
       "us_national_wic_claim": {
@@ -3428,27 +3444,27 @@
         "waived": false
       },
       "us_pool_puma_ladder": {
-        "blocking": false,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [],
-        "phase": "assembled",
-        "reason": null,
-        "status": "passed",
-        "waived": false
-      },
-      "us_pool_stacked_completeness": {
         "blocking": true,
         "criticality": "release_blocking",
         "details": {},
         "evidence_sha256": null,
         "failures": [
-          "stacked_completeness_gate: stand-in failure."
+          "us_puma_ladder_gate: stand-in failure."
         ],
-        "phase": "terminal",
+        "phase": "assembled",
         "reason": null,
         "status": "failed",
+        "waived": false
+      },
+      "us_pool_stacked_completeness": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "terminal",
+        "reason": null,
+        "status": "passed",
         "waived": false
       },
       "us_pool_weights_audit": {
@@ -3470,6 +3486,6 @@
       }
     }
   },
-  "procedure": "Each US scope's tool loaded, its gates replaced with test_support.microcosm_build.check_outcomes.install_stand_in_gates, and every phase run with comparison_outcomes on us_comparison_context; the UK file run the same way on uk_comparison_context. The registry was main's: us_gate_registry(scope, tool=tool) and UK_GATE_REGISTRY.",
-  "recorded_at": "f7fcec43c110e29c9de0791cb8ab25b4dcd450b2"
+  "procedure": "Run with main's code at recorded_at, before microcosm.build.check_registry existed, and its own name tables. Each US scope's tool loaded, its gates replaced with test_support.microcosm_build.check_outcomes.install_stand_in_gates, and every phase run with comparison_outcomes on us_comparison_context; the UK file run the same way on uk_comparison_context, with its real gates.",
+  "recorded_at": "0d8360837dd80edabb8129034ff5f4ed06a5c521"
 }

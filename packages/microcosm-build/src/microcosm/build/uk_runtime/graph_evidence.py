@@ -456,6 +456,7 @@ class UKSpineGateKernel(KernelBase):
             atomic_geography,
             atomic_support_conditioning,
             gates,
+            input_mass,
             source_lineage,
             stage_evidence,
         )
@@ -485,7 +486,9 @@ class UKSpineGateKernel(KernelBase):
         # frame_table_copies, microcosm#1746) and the evidence it decodes
         # (stage_evidence); the
         # battery, the check registry and the UK bindings it hands a UK run
-        # (gate_battery, check_registry, battery_bindings, gates); the
+        # (gate_battery, check_registry, battery_bindings, gates, with the
+        # structural columns the shared input-mass check skips on both
+        # sides, input_mass; microcosm#931, microcosm#2088); the
         # stage-health checks (stage_health, the independent
         # review of microcosm#1420, finding 5), with the receipt bands of the
         # take-up checks both phases declare (receipt_counts); the enum
@@ -524,6 +527,7 @@ class UKSpineGateKernel(KernelBase):
                         battery_bindings,
                         stage_health,
                         gates,
+                        input_mass,
                         stage_evidence,
                         graph_kernels,
                         national_frame,

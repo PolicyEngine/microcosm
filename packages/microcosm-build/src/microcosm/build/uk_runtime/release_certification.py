@@ -26,10 +26,11 @@ kind any more, and the release contract and the UK reference lookup
 
 Evidence adaptation only, never verdict re-implementation: every gate in
 the release-cut battery runs the UK binding the registry hands a UK run
-(``check_bindings("uk")``), the binding the June runner used; this module reconstructs the evidence the retired runner drew
-from live stage objects out of the artifacts the split pipeline persists
-(the spine build sidecar, the seam's diagnostics and build record, the
-per-run licensed input-mass reference).
+(``check_bindings("uk")``), the binding the June runner used; this module
+reconstructs the evidence the retired runner drew from live stage objects
+out of the artifacts the split pipeline persists (the spine build sidecar,
+the seam's diagnostics and build record, the per-run licensed input-mass
+reference).
 """
 
 from __future__ import annotations

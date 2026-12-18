@@ -26,6 +26,7 @@ from microcosm.build import (
     country_stage_plan,
     load_country_spec,
 )
+from microcosm.build.country_spec import GateSelectionSpec, SizeDependence
 from microcosm.build.ledger_targets import compile_ledger_target_references
 from microcosm.build.spec_engine import SpecValidationError, load_bundle
 from microcosm.build.spec_engine.compiler_ir import compile_spec
@@ -2093,6 +2094,128 @@ class TestUKGatesManifest:
             degenerate["reviewed_exclusions_resource"]
             == weighted_integrity.UK_DEGENERATE_EXCLUSION_REGISTER_RESOURCE
         )
+
+
+_SIZE_REASON = "Decided by the count of households in the smallest state."
+
+
+class TestSizeDependentEntries:
+    """An entry declares whether its check's result depends on the number of
+    households (``size_dependent``), so a reduced build can record its
+    measured failure instead of stopping (tracker task 1.1 · 1)."""
+
+    @staticmethod
+    def _load_entry(tmp_path, size_dependent, **entry_keys) -> GateSelectionSpec:
+        files = _minimal_package()
+        entry = files["gates.json"]["gates"][0]
+        entry["size_dependent"] = size_dependent
+        entry.update(entry_keys)
+        (loaded,) = load_country_spec(_write_package(tmp_path, files)).gates.gates
+        return loaded
+
+    @pytest.mark.parametrize("classification", ["size_dependent", "unclear"])
+    def test_an_entry_declares_its_class_and_reason(
+        self, tmp_path, classification
+    ) -> None:
+        declared = {"classification": classification, "reason": _SIZE_REASON}
+
+        entry = self._load_entry(tmp_path, declared)
+
+        assert entry.size_dependent == SizeDependence(
+            classification=classification, reason=_SIZE_REASON
+        )
+        assert entry.size_dependent.to_payload() == declared
+
+    def test_an_entry_without_the_key_declares_none(self, tmp_path) -> None:
+        (entry,) = load_country_spec(
+            _write_package(tmp_path, _minimal_package())
+        ).gates.gates
+
+        assert entry.size_dependent is None
+
+    @pytest.mark.parametrize(
+        ("size_dependent", "message"),
+        [
+            pytest.param("size_dependent", "must be a JSON object", id="a_string"),
+            pytest.param(True, "must be a JSON object", id="a_boolean"),
+            pytest.param(None, "must be a JSON object", id="null"),
+            pytest.param(
+                ["size_dependent", _SIZE_REASON], "must be a JSON object", id="a_list"
+            ),
+            pytest.param(
+                {"classification": "size_dependent"},
+                r"missing \['reason'\]",
+                id="no_reason",
+            ),
+            pytest.param(
+                {"reason": _SIZE_REASON}, r"missing \['classification'\]", id="no_class"
+            ),
+            pytest.param(
+                {
+                    "classification": "size_dependent",
+                    "reason": _SIZE_REASON,
+                    "checks": ["small_states"],
+                },
+                r"unknown \['checks'\]",
+                id="an_unknown_key",
+            ),
+            pytest.param(
+                {"classification": "sample_only", "reason": _SIZE_REASON},
+                "classification must be one of",
+                id="another_class",
+            ),
+            pytest.param(
+                {"classification": "size_dependent", "reason": "  "},
+                "reason must be a non-empty string",
+                id="a_blank_reason",
+            ),
+            pytest.param(
+                {"classification": "size_dependent", "reason": 3},
+                "reason must be a non-empty string",
+                id="a_reason_that_is_not_text",
+            ),
+        ],
+    )
+    def test_any_other_form_is_refused(self, tmp_path, size_dependent, message) -> None:
+        with pytest.raises(ValueError, match=f"gate 'fit': size_dependent.*{message}"):
+            self._load_entry(tmp_path, size_dependent)
+
+    def test_an_entry_declared_not_applicable_cannot_declare_it(self, tmp_path) -> None:
+        with pytest.raises(
+            ValueError, match="size_dependent and not_applicable are mutually exclusive"
+        ):
+            self._load_entry(
+                tmp_path,
+                {"classification": "unclear", "reason": _SIZE_REASON},
+                not_applicable="reviewed: no surface yet",
+            )
+
+    def test_the_dataclasses_refuse_the_same_forms(self) -> None:
+        with pytest.raises(ValueError, match="classification must be one of"):
+            SizeDependence(classification="sample_only", reason=_SIZE_REASON)
+        with pytest.raises(ValueError, match="reason must be a non-empty string"):
+            SizeDependence(classification="unclear", reason="")
+        with pytest.raises(
+            TypeError, match="size_dependent must be a SizeDependence or None"
+        ):
+            GateSelectionSpec(
+                id="fit",
+                gate="per_family_fit",
+                phase="terminal",
+                criticality="release_blocking",
+                size_dependent={"classification": "unclear", "reason": _SIZE_REASON},
+            )
+        with pytest.raises(ValueError, match="not_applicable excludes"):
+            GateSelectionSpec(
+                id="fit",
+                gate="per_family_fit",
+                phase="terminal",
+                criticality="release_blocking",
+                not_applicable="reviewed: no surface yet",
+                size_dependent=SizeDependence(
+                    classification="unclear", reason=_SIZE_REASON
+                ),
+            )
 
 
 class TestRefusals:

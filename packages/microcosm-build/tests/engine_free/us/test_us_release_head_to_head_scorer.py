@@ -76,6 +76,77 @@ def test_head_to_head_signature_has_no_target_membership_switches() -> None:
     }
 
 
+def test_the_command_reaches_every_option_of_the_scoring_function(
+    monkeypatch, tmp_path
+) -> None:
+    """US certification runs this command in a process of its own, pooled or
+    not, so its 20 GiB check reads only that process's peak; each option of
+    ``score_head_to_head`` must therefore be one the command passes on."""
+
+    module = _load_head_to_head_module()
+    parameters = set(inspect.signature(module.score_head_to_head).parameters)
+    calls: list[dict] = []
+    payload = {
+        "artifacts": {
+            "incumbent": {"identity": {"sha256": "0" * 64}},
+            "candidate": None,
+        }
+    }
+
+    def score(**options):
+        calls.append(options)
+        return payload
+
+    monkeypatch.setattr(module, "score_head_to_head", score)
+    monkeypatch.setattr(
+        module,
+        "write_scorecard",
+        lambda payload, prefix: (
+            prefix.with_suffix(".json"),
+            prefix.with_suffix(".md"),
+        ),
+    )
+    required = [
+        "--incumbent",
+        str(tmp_path / "incumbent.h5"),
+        "--ledger-facts",
+        str(tmp_path / "facts.jsonl"),
+        "--out-prefix",
+        str(tmp_path / "scorecard"),
+    ]
+    pool = [
+        "--workers",
+        "3",
+        "--worker-max-slices",
+        "10",
+        "--worker-memory-cap-bytes",
+        str(6 * 2**30),
+        "--slice-batch-parent",
+        str(tmp_path / "post_export_batches"),
+    ]
+
+    assert module.main(required + pool) == 0
+
+    (options,) = calls
+    assert set(options) == parameters
+    assert {
+        name: options[name]
+        for name in (
+            "workers",
+            "worker_max_slices",
+            "worker_memory_cap_bytes",
+            "slice_batch_parent",
+        )
+    } == {
+        "workers": 3,
+        "worker_max_slices": 10,
+        "worker_memory_cap_bytes": 6 * 2**30,
+        "slice_batch_parent": tmp_path / "post_export_batches",
+    }
+    with pytest.raises(SystemExit):
+        module._parse_args(required + ["--worker-memory-cap-bytes", "0"])
+
+
 def test_each_slice_worker_runs_under_the_memory_cap_it_is_given(
     monkeypatch,
 ) -> None:
@@ -1217,13 +1288,13 @@ def test_canonical_battery_contract_matches_production_registries() -> None:
 
     single = len(module.CANONICAL_ORIGIN_BATTERY_METRIC_REGISTRY)
     joint = len(module.CANONICAL_ORIGIN_BATTERY_JOINT_METRIC_REGISTRY)
-    assert single == 142
+    assert single == 143
     assert joint == 1
     assert len(contract) == single + joint
-    assert sum(len(row["metric_legs"]) for row in contract.values()) == 389
+    assert sum(len(row["metric_legs"]) for row in contract.values()) == 393
     assert (
         sum(row["metric"] == "monetary_sign_separated" for row in contract.values())
-        == 82
+        == 83
     )
     assert sum(row["metric"] == "boolean_incidence" for row in contract.values()) == 56
     assert sum(row["metric"] == "categorical_tvd" for row in contract.values()) == 5
@@ -1274,10 +1345,12 @@ def test_observed_origin_battery_is_evidence_not_assertion(monkeypatch) -> None:
     assert asec_only["observed_origins"]["entities"]["person"]["asec_rows"] == 2
     assert both_origins["status"] == "computed_finished_h5"
     assert both_origins["production_receipt_authenticated"] is False
-    assert both_origins["metric_leg_count"] == 389
-    assert both_origins["scalar_leg_status_counts"] == {"computed": 389}
+    # Four legs for each sign-separated metric, one per flag and category.
+    expected_legs = 83 * 4 + 56 + 5
+    assert both_origins["metric_leg_count"] == expected_legs
+    assert both_origins["scalar_leg_status_counts"] == {"computed": expected_legs}
     for payload in (no_columns, asec_only):
-        assert payload["comparison_count"] == 143
+        assert payload["comparison_count"] == 144
         assert all(
             row["status"] == "inapplicable" for row in payload["comparisons"].values()
         )

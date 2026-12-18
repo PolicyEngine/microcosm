@@ -36,6 +36,7 @@ from microcosm.build.us_runtime.gate_shadow import (
 from test_support.microcosm_build.us_gate_shadow import (
     arm_us_tool_gate_shadows,
     load_us_gate_tool,
+    require_scope_checks,
     scope_check_specs,
 )
 
@@ -101,6 +102,7 @@ _VERDICTS = {
 def _stand_in_gates(monkeypatch, release, *, failing=()):
     """Every national gate the bindings call, standing in with a verdict."""
 
+    require_scope_checks("us_national", failing)
     for spec in _specs().values():
         target, name = _target(release, spec.gate)
         failed = spec.check in failing
@@ -402,12 +404,11 @@ def test_waivers_and_flag_overrides_are_recorded_by_entry(tmp_path, release):
     assert waivers["us_national_esi_premiums_anchor"] == ["--allow-esi-premium-gaps"]
     assert "us_national_ecps_parity" not in waivers
     overrides = us_flag_overrides(gates, args)
+    # The export check's values are pinned to us/gates.json (microcosm#2088),
+    # so the flag moves only the base-frame gate's band.
     assert overrides == {
         entry_id: {"relative_tolerance": {"declared": 0.5, "runtime": 0.2}}
-        for entry_id in (
-            "us_national_input_mass_reference",
-            "us_national_export_input_mass",
-        )
+        for entry_id in ("us_national_input_mass_reference",)
     }
     # A build has no tier, so no tier waives a terminal entry: the build
     # records its terminal failures and refuses as the certified tier did
@@ -492,7 +493,9 @@ def test_every_degraded_mode_handler_records_a_gate_kept_from_running(
         ),
         "us_national_release_input_coverage": (False, set()),
         "us_national_esi_premiums_anchor": (False, set()),
-        "us_national_export_input_mass": (True, {"us_national_export_input_mass"}),
+        # The export check's reference record loads at the build's start
+        # (microcosm#2088), so nothing runs ahead of its site.
+        "us_national_export_input_mass": (False, set()),
     }
 
 
