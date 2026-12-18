@@ -17,8 +17,13 @@ from pathlib import Path
 
 import pytest
 
-from microcosm.build.country_spec import GateSelectionSpec
-from microcosm.build.gate_battery import GateOutcome, GateStatus
+from microcosm.build.country_spec import GateSelectionSpec, SizeDependence
+from microcosm.build.gate_battery import (
+    GateOutcome,
+    GateStatus,
+    ReducedBuild,
+    reduced_build_record,
+)
 from microcosm.build.gates import GateResult
 from microcosm.diagnostics import (
     CHECK_CRITICALITY_SET,
@@ -102,9 +107,6 @@ def test_only_the_shared_module_spells_out_a_check_value_set() -> None:
 def test_reduced_build_payload_is_a_valid_check_results_reduction(
     reduction: dict[str, float | int],
 ) -> None:
-    # Needs ReducedBuild, which tracker task 1.1 · 1 adds to the runner.
-    from microcosm.build.gate_battery import ReducedBuild
-
     payload = ReducedBuild(**reduction).to_payload()
 
     assert ReducedBuildV1.model_validate(payload).model_dump() == payload
@@ -114,11 +116,6 @@ def test_reduced_build_payload_is_a_valid_check_results_reduction(
 def test_reduced_build_record_is_a_valid_check_results_record(
     classification: str,
 ) -> None:
-    # Needs SizeDependence, ReducedBuild and reduced_build_record, which tracker
-    # task 1.1 · 1 adds to the parser and the runner.
-    from microcosm.build.country_spec import SizeDependence
-    from microcosm.build.gate_battery import ReducedBuild, reduced_build_record
-
     entry = GateSelectionSpec(
         id="rare_value_share",
         gate="stage_health",
@@ -149,9 +146,6 @@ def test_reduced_build_record_is_a_valid_check_results_record(
 
 
 def test_size_dependence_accepts_exactly_the_shared_classifications() -> None:
-    # Needs SizeDependence, which tracker task 1.1 · 1 adds to the parser.
-    from microcosm.build.country_spec import SizeDependence
-
     for classification in SIZE_DEPENDENCE_CLASSIFICATIONS:
         SizeDependence(classification=classification, reason="Depends on size.")
     with pytest.raises((TypeError, ValueError)):

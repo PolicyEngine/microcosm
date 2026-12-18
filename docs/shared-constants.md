@@ -131,7 +131,8 @@ with a tuple in order and a `frozenset` derived from it beside it:
   stage can reach plus `pending`
 - the two criticalities (`CHECK_CRITICALITIES`), which the check file parser
   reads
-- the two size-dependence classes (`SIZE_DEPENDENCE_CLASSIFICATIONS`)
+- the two size-dependence classes (`SIZE_DEPENDENCE_CLASSIFICATIONS`), which the
+  check file parser reads
 - the four detail keys the runner writes only when a check could not measure
   (`CHECK_FAIL_CLOSED_DETAIL_KEYS`), which the runner and the release contract
   read to tell a measured failure from one the runner failed closed

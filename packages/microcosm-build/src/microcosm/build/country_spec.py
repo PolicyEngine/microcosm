@@ -58,7 +58,10 @@ from microcosm.build.source_manifest import (
     SupportSpineManifest,
 )
 from microcosm.build.trace import compute_composition_fingerprint, sha256_file
-from microcosm.diagnostics.check_constants import CHECK_CRITICALITY_SET
+from microcosm.diagnostics.check_constants import (
+    CHECK_CRITICALITY_SET,
+    SIZE_DEPENDENCE_CLASSIFICATION_SET,
+)
 from microcosm.frame import Frame
 
 __all__ = [
@@ -193,12 +196,6 @@ _GATE_CONDITION_KEYS = frozenset({"condition", "otherwise"})
 
 #: The keys of an entry's ``size_dependent`` object, both required.
 _SIZE_DEPENDENCE_KEYS = frozenset({"classification", "reason"})
-
-#: How a check's result depends on the number of households a build holds:
-#: ``size_dependent`` when it can change with fewer households, ``unclear``
-#: when it may, because the build does not record the full-size value that
-#: decides it.
-_SIZE_DEPENDENCE_CLASSIFICATIONS = frozenset({"size_dependent", "unclear"})
 
 #: A run condition's name: lowercase snake case, as a build tool's option
 #: reads (``exact_k``, ``frozen_support``).
@@ -524,11 +521,11 @@ class SizeDependence:
     def __post_init__(self) -> None:
         if (
             not isinstance(self.classification, str)
-            or self.classification not in _SIZE_DEPENDENCE_CLASSIFICATIONS
+            or self.classification not in SIZE_DEPENDENCE_CLASSIFICATION_SET
         ):
             raise ValueError(
                 "SizeDependence classification must be one of "
-                f"{sorted(_SIZE_DEPENDENCE_CLASSIFICATIONS)}, got "
+                f"{sorted(SIZE_DEPENDENCE_CLASSIFICATION_SET)}, got "
                 f"{self.classification!r}."
             )
         if not isinstance(self.reason, str) or not self.reason.strip():
@@ -845,11 +842,11 @@ def _size_dependence_from_mapping(raw: Any, *, gate_id: str) -> SizeDependence:
     classification = raw["classification"]
     if (
         not isinstance(classification, str)
-        or classification not in _SIZE_DEPENDENCE_CLASSIFICATIONS
+        or classification not in SIZE_DEPENDENCE_CLASSIFICATION_SET
     ):
         raise ValueError(
             f"gate {gate_id!r}: size_dependent.classification must be one of "
-            f"{sorted(_SIZE_DEPENDENCE_CLASSIFICATIONS)}, got {classification!r}."
+            f"{sorted(SIZE_DEPENDENCE_CLASSIFICATION_SET)}, got {classification!r}."
         )
     reason = _require_non_empty_string(
         raw["reason"],

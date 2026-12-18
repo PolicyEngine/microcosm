@@ -103,7 +103,8 @@ EXCLUDED_DIRECT_IMPORTS: Mapping[str, str] = MappingProxyType(
         ),
         "microcosm.diagnostics.check_constants": (
             "country_spec's check file parser and target profile loader check "
-            "an entry's or a criticality tier's criticality against it; the "
+            "an entry's or a criticality tier's criticality, and an entry's "
+            "size-dependence class, against it; the "
             "reference validators target compilation calls, "
             "_validate_target_references and _carried_value_keys, do not read it"
         ),
