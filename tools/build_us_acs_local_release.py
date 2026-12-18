@@ -2424,13 +2424,21 @@ def apply_reviewed_fills(table, fills: Mapping[str, ReviewedFill]) -> None:
     """Fill the decided columns of one table, or of some of its rows, in place.
 
     ``fills`` is the entity's part of :attr:`ReviewedFillDecision.fills`. Each
-    of its columns is converted to the variable's type, also where these rows
-    hold no null, so that every household batch ends with the types the whole
-    table gets.
+    of its columns gets the type that filling the whole table gives it, also
+    where these rows hold no null, so that every household batch ends with the
+    same types.
     """
 
     for column, fill in fills.items():
-        table[column] = _filled_values(table[column], fill.fill_value, fill.value_type)
+        values = table[column]
+        filled = _filled_values(values, fill.fill_value, fill.value_type)
+        if fill.value_type is None and not values.isna().any():
+            # With no cast, a text default turns a number column into an
+            # object column only where it fills a null, so take the type that
+            # a null of this column gets.
+            null = values.iloc[:0].reindex([0])
+            filled = filled.astype(_filled_values(null, fill.fill_value, None).dtype)
+        table[column] = filled
 
 
 def _filled_values(values, fill_value, value_type):
