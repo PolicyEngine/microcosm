@@ -65,6 +65,8 @@ microcosm-export-us-l0-refit-h5 = "microcosm.build.us_runtime.l0_refit_export:ma
 microcosm-publish-release-build = "microcosm.build.release_publication:main"
 microcosm-withdraw-release-build = "microcosm.build.release_publication:withdraw_main"
 microcosm-promote-release-build = "microcosm.build.release_publication:promote_main"
+# Stages a build folder of any release as one bundle under staged/<run ID>/.
+microcosm-stage-release-build = "microcosm.build.build_folder_staging:main"
 
 [project.urls]
 Homepage = "https://microcosm.institute"

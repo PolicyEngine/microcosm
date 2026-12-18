@@ -5925,7 +5925,7 @@ def test_exact_k_uk_gate_battery_pins_each_entrys_gate_and_phase(
     _rewrite_battery_report(directory, payload)
 
     failures = _battery_failures(directory)
-    assert "gate must be 'weight_ratio'" in failures
+    assert "gate must be 'uk_weight_ratio'" in failures
     assert "phase must be 'terminal'" in failures
 
 

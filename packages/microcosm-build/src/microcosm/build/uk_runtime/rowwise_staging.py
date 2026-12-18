@@ -2,7 +2,9 @@
 
 Two destinations, one run id: reviewed aggregate build files go to the
 staging repository under ``runs/<run_id>/``, the finished bundle a manifest
-vouches for to the private artifact repository under ``staged/<run_id>/``.
+vouches for to the release's staged-bundle repository (the dataset registry's
+``staged_bundle_repo``, unless ``--staged-dataset-repo-id`` names another)
+under ``staged/<run_id>/``.
 Both are best-effort evidence about the build, never a release, and the
 build must never abort on its own progress report.
 
@@ -43,6 +45,7 @@ from microcosm.build.run_outcome import (
     classify_failure,
 )
 from microcosm.build.staging_dataset import (
+    DEFAULT_STAGED_DATASET_PREFIX,
     RETRYING_ERROR_CODES,
     BundleEmitter,
     StagedBundleHandOver,
@@ -80,7 +83,6 @@ from microcosm.build.uk_runtime.rowwise_cli import (
     posture_of,
 )
 from microcosm.build.uk_runtime.rowwise_posture import UK_ROWWISE_POSTURES
-from microcosm.build.uk_runtime.staging import UK_STAGED_DATASET_PREFIX
 
 __all__ = [
     "STAGED_DATASET_PHASES",
@@ -790,18 +792,18 @@ def stage_dataset(
     write_sidecars(
         bundle,
         repository=repository,
-        prefix=UK_STAGED_DATASET_PREFIX,
+        prefix=DEFAULT_STAGED_DATASET_PREFIX,
         telemetry=telemetry_reference,
     )
     if mode == "local_only":
         handover = StagedBundleHandOver(
-            local_only_staged_dataset(bundle, prefix=UK_STAGED_DATASET_PREFIX)
+            local_only_staged_dataset(bundle, prefix=DEFAULT_STAGED_DATASET_PREFIX)
         )
     else:
         assert repository is not None, "Remote staging requires a repository."
         print(
             f"staging the dataset bundle to {repository} under "
-            f"{bundle.remote_prefix(UK_STAGED_DATASET_PREFIX)}...",
+            f"{bundle.remote_prefix(DEFAULT_STAGED_DATASET_PREFIX)}...",
             file=sys.stderr,
             flush=True,
         )
@@ -809,7 +811,7 @@ def stage_dataset(
             bundle,
             emitter=bundle_emitter(),
             repository=repository,
-            prefix=UK_STAGED_DATASET_PREFIX,
+            prefix=DEFAULT_STAGED_DATASET_PREFIX,
             collector=bundle_provenance(manifest, build_id=build_id),
         )
     delivery = handover.delivery

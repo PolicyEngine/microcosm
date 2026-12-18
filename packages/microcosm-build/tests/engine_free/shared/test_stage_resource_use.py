@@ -29,6 +29,7 @@ FIGURE_NAMES = (
     "tree_peak_footprint_bytes",
     "main_process_peak_footprint_bytes",
     "largest_child_peak_footprint_bytes",
+    "main_and_largest_child_peak_footprint_bytes",
     "tree_cpu_user_seconds",
     "tree_cpu_system_seconds",
     "footprint_readings",
@@ -113,6 +114,7 @@ def test_a_stage_records_its_peaks_cpu_time_and_elapsed_time() -> None:
         "tree_peak_footprint_bytes": 600,
         "main_process_peak_footprint_bytes": 300,
         "largest_child_peak_footprint_bytes": 400,
+        "main_and_largest_child_peak_footprint_bytes": 600,
         "tree_cpu_user_seconds": 3.25,
         "tree_cpu_system_seconds": 1.0,
         # The start reading, the two between, and the end reading.
@@ -134,6 +136,8 @@ def test_a_stage_without_descendants_has_no_largest_child() -> None:
 
     assert figures["largest_child_peak_footprint_bytes"] is None
     assert figures["tree_peak_footprint_bytes"] == 100
+    # The main process alone, with no child read.
+    assert figures["main_and_largest_child_peak_footprint_bytes"] == 100
     assert recorder.completed_stages()[0]["status"] == "failed"
 
 
@@ -148,6 +152,49 @@ def test_a_reading_that_failed_is_not_counted() -> None:
     assert figures["footprint_readings"] == 0
     assert figures["tree_peak_footprint_bytes"] is None
     assert figures["main_process_peak_footprint_bytes"] is None
+    assert figures["main_and_largest_child_peak_footprint_bytes"] is None
+
+
+def test_the_main_process_and_its_largest_child_are_added_at_one_reading() -> None:
+    """Tracker task 3.1 · 2: what the main process and one worker held at the
+    same moment. The largest total over the stage's readings of the main
+    process and its largest child at that reading, never its two peaks added:
+    here the main process peaks at 900 before its child starts, and the child
+    peaks at 500 while the main process holds 200."""
+    readings = ChosenReadings()
+    recorder = _recorder(readings)
+
+    recorder.start_stage("materialize")
+    readings.footprints = TreeFootprints(main_process_bytes=900, child_bytes=(40,))
+    recorder.take_reading()
+    readings.footprints = TreeFootprints(
+        main_process_bytes=200, child_bytes=(500, 450, 30)
+    )
+    recorder.take_reading()
+    readings.footprints = TreeFootprints(main_process_bytes=None, child_bytes=(800,))
+    recorder.take_reading()
+    readings.footprints = TreeFootprints(main_process_bytes=150, child_bytes=())
+    figures = recorder.end_stage("completed")
+
+    assert figures["main_process_peak_footprint_bytes"] == 900
+    assert figures["largest_child_peak_footprint_bytes"] == 800
+    assert figures["tree_peak_footprint_bytes"] == 1_180
+    # 900 + 40 at the first reading; 200 + 500 = 700 at the second. The
+    # reading without the main process counts for no total, and 900 + 800,
+    # the two peaks added, was never held.
+    assert figures["main_and_largest_child_peak_footprint_bytes"] == 940
+
+
+def test_a_stage_whose_main_process_was_never_read_has_no_one_worker_total() -> None:
+    readings = ChosenReadings()
+    readings.footprints = TreeFootprints(main_process_bytes=None, child_bytes=(700,))
+    recorder = _recorder(readings)
+
+    recorder.start_stage("qa")
+    figures = recorder.end_stage("completed")
+
+    assert figures["largest_child_peak_footprint_bytes"] == 700
+    assert figures["main_and_largest_child_peak_footprint_bytes"] is None
 
 
 def test_cpu_time_that_appears_to_fall_is_recorded_as_none_used() -> None:
@@ -760,6 +807,19 @@ def test_tree_footprints_sum_the_main_process_and_its_descendants() -> None:
     assert footprints == TreeFootprints(main_process_bytes=1000, child_bytes=(200, 300))
     assert footprints.tree_bytes == 1500
     assert footprints.largest_child_bytes == 300
+    assert footprints.main_and_largest_child_bytes == 1300
+    assert (
+        TreeFootprints(
+            main_process_bytes=1000, child_bytes=()
+        ).main_and_largest_child_bytes
+        == 1000
+    )
+    assert (
+        TreeFootprints(
+            main_process_bytes=None, child_bytes=(5,)
+        ).main_and_largest_child_bytes
+        is None
+    )
 
 
 @pytest.mark.skipif(
