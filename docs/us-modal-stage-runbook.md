@@ -2085,8 +2085,9 @@ contents.
 
 - **The donor's SNAP take-up file.** `us-acs-local-release`'s materialize
   requires `--donor-snap-take-up`, the donor release's
-  `us_snap_state_take_up.json`, whose liquid-asset factors the ACS rows'
-  SNAP take-up reads (microcosm#1712). The plan neither stages that file
+  `us_snap_state_take_up.json`, whose fill factors (by liquid assets, or for
+  a joint donor by income relative to poverty and liquid assets) the ACS
+  rows' SNAP take-up reads (microcosm#1712). The plan neither stages that file
   nor passes the flag, so materialize, and `all`, stop on Modal at that
   check. They run locally.
 - **The graph-native line (#893).** The DAG executor lives on #893's branch,
