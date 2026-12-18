@@ -167,7 +167,9 @@ def test_tax_unit_premiums_are_allocated_wholly_to_first_person() -> None:
     frame = _frame()
     person = frame.table("person")
     person.loc[1, "person_tax_unit_id"] = person.loc[0, "person_tax_unit_id"]
-    frame.table("tax_unit").drop(index=[1], inplace=True)
+    frame = frame.replace_tables(
+        person=person, tax_unit=frame.table("tax_unit").drop(index=[1])
+    )
 
     allocated = module._tax_unit_values_on_first_person(
         frame,
@@ -188,7 +190,7 @@ def test_modeled_premiums_batch_by_household_and_realign_tax_units(
         [210, 201, 209, 202, 208, 203, 207, 204, 206, 205],
         dtype=np.int64,
     )
-    frame.table("person")["person_tax_unit_id"] = person_tax_unit_ids
+    frame = frame.with_columns("person", person_tax_unit_id=person_tax_unit_ids)
     calls: list[np.ndarray] = []
     engines: list[_StandInPremiumEngine] = []
 
@@ -317,10 +319,12 @@ class _TaxUnitIdPremiumEngine(_StandInPremiumEngine):
 
 def _tax_unit_id_frame() -> Frame:
     frame = _frame()
-    frame.table("person")["person_tax_unit_id"] = np.asarray(
-        [210, 201, 209, 202, 208, 203, 207, 204, 206, 205], dtype=np.int64
+    return frame.with_columns(
+        "person",
+        person_tax_unit_id=np.asarray(
+            [210, 201, 209, 202, 208, 203, 207, 204, 206, 205], dtype=np.int64
+        ),
     )
-    return frame
 
 
 def test_the_premium_batch_returns_its_tax_units_and_their_premiums() -> None:
@@ -536,15 +540,19 @@ def test_signal_gate_rejects_missing_default_and_measured_identity_violation(
     assert us_other_health_insurance_signal_gate(valid).passed
 
     missing = with_us_other_health_insurance_inputs(_frame(), seed=0, time_period=2024)
-    missing.table("person").drop(columns=[_OTHER], inplace=True)
+    missing = missing.replace_tables(
+        person=missing.table("person").drop(columns=[_OTHER])
+    )
     assert not us_other_health_insurance_signal_gate(missing).passed
 
     default = with_us_other_health_insurance_inputs(_frame(), seed=0, time_period=2024)
-    default.table("person")[_OTHER] = 0.0
+    default = default.with_columns("person", **{_OTHER: 0.0})
     assert not us_other_health_insurance_signal_gate(default).passed
 
     invalid = with_us_other_health_insurance_inputs(_frame(), seed=0, time_period=2024)
-    invalid.table("person").loc[0, _OTHER] = 1.0
+    person = invalid.table("person")
+    person.loc[0, _OTHER] = 1.0
+    invalid = invalid.replace_tables(person=person)
     gate = us_other_health_insurance_signal_gate(invalid)
     assert not gate.passed
     assert any("measured ASEC" in failure for failure in gate.failures)
@@ -675,20 +683,24 @@ def test_signal_gate_rejects_broken_or_absent_se_attribution(
     monkeypatch.setattr(module, "PolicyEngineUSEngine", _ZeroPremiumEngine)
 
     missing = with_us_other_health_insurance_inputs(_frame(), seed=0, time_period=2024)
-    missing.table("person").drop(columns=[_PREMIUMS_OUTPUT], inplace=True)
+    missing = missing.replace_tables(
+        person=missing.table("person").drop(columns=[_PREMIUMS_OUTPUT])
+    )
     gate = us_other_health_insurance_signal_gate(missing)
     assert not gate.passed
 
     structural_zero = with_us_other_health_insurance_inputs(
         _frame(), seed=0, time_period=2024
     )
-    structural_zero.table("person")[_PREMIUMS_OUTPUT] = 0.0
+    structural_zero = structural_zero.with_columns("person", **{_PREMIUMS_OUTPUT: 0.0})
     gate = us_other_health_insurance_signal_gate(structural_zero)
     assert not gate.passed
     assert any(_PREMIUMS_OUTPUT in failure for failure in gate.failures)
 
     invented = with_us_other_health_insurance_inputs(_frame(), seed=0, time_period=2024)
-    invented.table("person").loc[0, _PREMIUMS_OUTPUT] = 123.0
+    person = invented.table("person")
+    person.loc[0, _PREMIUMS_OUTPUT] = 123.0
+    invented = invented.replace_tables(person=person)
     gate = us_other_health_insurance_signal_gate(invented)
     assert not gate.passed
     assert any("attribution identity" in failure for failure in gate.failures)
@@ -696,7 +708,7 @@ def test_signal_gate_rejects_broken_or_absent_se_attribution(
     unflagged = with_us_other_health_insurance_inputs(
         _frame(), seed=0, time_period=2024
     )
-    unflagged.table("person")[_FLAG_OUTPUT] = False
+    unflagged = unflagged.with_columns("person", **{_FLAG_OUTPUT: False})
     gate = us_other_health_insurance_signal_gate(unflagged)
     assert not gate.passed
 
@@ -713,6 +725,7 @@ def test_signal_gate_rejects_malformed_flag_and_nonfinite_identity_sources(
     person[_FLAG_OUTPUT] = person[_FLAG_OUTPUT].astype(object)
     carrier_row = person.index[person[_FLAG_OUTPUT].astype(bool)][0]
     person.loc[carrier_row, _FLAG_OUTPUT] = np.nan
+    nan_flag = nan_flag.replace_tables(person=person)
     gate = us_other_health_insurance_signal_gate(nan_flag)
     assert not gate.passed
     assert any("non-boolean" in failure for failure in gate.failures)
@@ -725,6 +738,7 @@ def test_signal_gate_rejects_malformed_flag_and_nonfinite_identity_sources(
     person = nan_income.table("person")
     noncarrier_row = person.index[~person[_FLAG_OUTPUT]][0]
     person.loc[noncarrier_row, "self_employment_income_before_lsr"] = np.nan
+    nan_income = nan_income.replace_tables(person=person)
     gate = us_other_health_insurance_signal_gate(nan_income)
     assert not gate.passed
     assert any("nonfinite" in failure for failure in gate.failures)
@@ -737,6 +751,7 @@ def test_signal_gate_rejects_malformed_flag_and_nonfinite_identity_sources(
     )
     person = string_flag.table("person")
     person[_FLAG_OUTPUT] = np.where(person[_FLAG_OUTPUT], "1", "0")
+    string_flag = string_flag.replace_tables(person=person)
     gate = us_other_health_insurance_signal_gate(string_flag)
     assert not gate.passed
     assert any("non-boolean" in failure for failure in gate.failures)
@@ -747,8 +762,10 @@ def test_legacy_two_column_surface_is_rebuilt_or_refused(
 ) -> None:
     monkeypatch.setattr(module, "PolicyEngineUSEngine", _ZeroPremiumEngine)
     legacy = with_us_other_health_insurance_inputs(_frame(), seed=0, time_period=2024)
-    legacy.table("person").drop(
-        columns=list(US_SE_HEALTH_ATTRIBUTION_OUTPUT_COLUMNS), inplace=True
+    legacy = legacy.replace_tables(
+        person=legacy.table("person").drop(
+            columns=list(US_SE_HEALTH_ATTRIBUTION_OUTPUT_COLUMNS)
+        )
     )
 
     # With the measured reported premium still present, the stage re-runs in
@@ -774,6 +791,7 @@ def test_legacy_two_column_surface_is_rebuilt_or_refused(
         columns=list(US_SE_HEALTH_ATTRIBUTION_OUTPUT_COLUMNS), inplace=True
     )
     unsourced_person.rename(columns={_REPORTED: "retired_reported"}, inplace=True)
+    unsourced = unsourced.replace_tables(person=unsourced_person)
 
     with pytest.raises(ValueError, match="cannot heal"):
         with_us_other_health_insurance_inputs(

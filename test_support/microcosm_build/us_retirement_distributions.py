@@ -155,7 +155,7 @@ def _stacked_frame() -> Frame:
         acs,
         list(US_RETIREMENT_DISTRIBUTION_REQUIRED_SOURCE_COLUMNS),
     ] = np.nan
-    return stacked
+    return stacked.replace_tables(person=person)
 
 
 def _sha256(path: Path) -> str:

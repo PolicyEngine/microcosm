@@ -4223,10 +4223,10 @@ def test_mutating_and_retained_observers_cannot_change_execution_or_cache(
     retained = []
 
     def mutate(population):
-        population.frame.person.loc[:, "age"] += 100
+        population.frame._tables["person"].loc[:, "age"] += 100
         weights = population.frame.weights_for("household").values
-        weights.setflags(write=True)
-        weights[:] = 999
+        # numpy's ``ufunc.at`` writes into a read-only array.
+        np.add.at(weights, np.arange(len(weights)), 999)
         population.frame._metadata = {"observer": "changed"}
         object.__setattr__(population, "owners", {})
 
@@ -4341,20 +4341,21 @@ def test_observer_snapshot_detaches_complete_population_storage(tmp_path: Path) 
         frame.person["selected"].array._data,
     )
 
-    snapshot.frame.person.at[("a", 1), "object_cell"]["nested"].append(99)
-    snapshot.frame.person.attrs["nested"]["values"].append(99)
-    snapshot.frame.person.index.set_names(["changed", "row"], inplace=True)
-    level = snapshot.frame.person.index.levels[0].to_numpy(copy=False)
+    snapshot_person = snapshot.frame._tables["person"]
+    snapshot_person.at[("a", 1), "object_cell"]["nested"].append(99)
+    snapshot_person.attrs["nested"]["values"].append(99)
+    snapshot_person.index.set_names(["changed", "row"], inplace=True)
+    level = snapshot_person.index.levels[0].to_numpy(copy=False)
     level.setflags(write=True)
     level[0] = "changed"
-    categories = snapshot.frame.person["category"].cat.categories.to_numpy(copy=False)
+    categories = snapshot_person["category"].cat.categories.to_numpy(copy=False)
     categories.setflags(write=True)
     categories[0] = "changed"
-    snapshot.frame.link("relations").iloc[0, 0] = 999
-    snapshot.frame.strata.iloc[0] = "changed"
-    snapshot.frame.person["selected"].array._data[1] = False
-    snapshot.frame.weights_for("household").values.setflags(write=True)
-    snapshot.frame.weights_for("household").values[:] = 999
+    snapshot.frame._link_tables["relations"].iloc[0, 0] = 999
+    snapshot.frame._strata.iloc[0] = "changed"
+    snapshot_person["selected"].array._data[1] = False
+    # numpy's ``ufunc.at`` writes into a read-only array.
+    np.add.at(snapshot.frame.weights_for("household").values, [0, 1], 999)
     captured_metadata = snapshot.frame.metadata["nested"][0]
     object.__setattr__(captured_metadata, "_items", (("source", "changed"),))
     assert frame.metadata["nested"][0]["source"] == "fixture"
@@ -4515,13 +4516,13 @@ def test_a_seal_only_observer_receives_the_live_population(tmp_path: Path) -> No
     )
     attached = manifest.populations["survey"]
     assert any(
-        seen.frame.table(entity) is attached.table(entity)
+        seen.frame._tables[entity] is attached._tables[entity]
         for seen in live
         for entity in attached.entities
     )
     default_attached = detached_manifest.populations["survey"]
     assert not any(
-        seen.frame.table(entity) is default_attached.table(entity)
+        seen.frame._tables[entity] is default_attached._tables[entity]
         for seen in detached
         for entity in default_attached.entities
     )

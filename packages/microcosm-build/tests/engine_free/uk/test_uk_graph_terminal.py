@@ -45,6 +45,7 @@ def test_export_drops_native_aliases_and_keeps_identity_keyed_assignment(tmp_pat
     household["output_area_code"] = household["oa_code"]
     for alias in UK_NATIVE_ALIAS_COLUMNS[1:]:
         household[alias] = pd.array([pd.NA, pd.NA], dtype="string")
+    frame = frame.replace_tables(household=household)
     exported = _tables(frame)["household"].columns
     assert not set(UK_NATIVE_ALIAS_COLUMNS) & set(exported)
     assert {
@@ -86,6 +87,7 @@ def test_local_export_drops_the_national_boundarys_reviewed_columns():
         table = frame.table(entity)
         for column in columns:
             table[column] = 0.0
+        frame = frame.replace_tables(**{entity: table})
     exported = _tables(frame)
     descriptor = describe_uk_export(
         frame, bindings={"target_scope": "all"}, solve_year=2025
@@ -104,6 +106,7 @@ def test_local_export_distinguishes_observed_and_drawn_bands() -> None:
     household["household_support_channel"] = ["frs", "spi"]
     household["council_tax_band"] = ["D", "D"]
     household["council_tax_band_observed"] = [True, True]
+    frame = frame.replace_tables(household=household)
     exported = _tables(frame)["household"]
     assert exported["council_tax_band_observed"].tolist() == [True, False]
     assert exported["council_tax_band"].tolist() == ["D", "D"]

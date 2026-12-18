@@ -276,7 +276,9 @@ def test_household_chunks_refuse_population_aggregates(monkeypatch, tmp_path) ->
         aggregate_reads={"aggregate_probe": (aggregate,)},
     )
     monkeypatch.setattr(module, "project_input_only", lambda frame, **kw: (frame, {}))
-    monkeypatch.setattr(module, "fill_reviewed_nulls", lambda *args, **kw: None)
+    monkeypatch.setattr(
+        module, "fill_reviewed_nulls", lambda frame, *args, **kw: (frame, [], [])
+    )
     specs = (fixtures._variable("aggregate_total", base_variable="aggregate_probe"),)
 
     with pytest.raises(
@@ -3954,7 +3956,7 @@ def test_the_prepass_reads_pending_aca_cells_at_the_engine_default(
 
     def fill(view, summary_path, *, period, system):
         seen.append(view.table("tax_unit")[list(_ACA)].copy())
-        return [], []
+        return view, [], []
 
     monkeypatch.setattr(module, "_formula_owned_columns", lambda view: set())
     monkeypatch.setattr(module, "fill_reviewed_nulls", fill)
@@ -3989,12 +3991,13 @@ def test_the_prepass_builds_no_engine_system_without_a_pending_cell(
     tax_unit = view.table("tax_unit")
     for column, value in _ACA_ENGINE_DEFAULTS.items():
         tax_unit[column] = np.full(len(tax_unit), value, dtype=type(value))
+    view = view.replace_tables(tax_unit=tax_unit)
     assert not module._prepass_pending_nulls(view)
     seen = []
 
     def fill(view, summary_path, *, period, system):
         seen.append(system)
-        return [], []
+        return view, [], []
 
     # Any import of the engine now fails, as in the engine-free tier.
     monkeypatch.setitem(sys.modules, "policyengine_us", None)
@@ -5162,11 +5165,12 @@ def _stub_ssi_medicaid_engine(module, monkeypatch, fixtures, calls, *, eligible=
         return {"invented_formula_output"}
 
     monkeypatch.setattr(module, "_formula_owned_columns", classify)
-    monkeypatch.setattr(
-        module,
-        "fill_reviewed_nulls",
-        lambda frame, path, **kwargs: calls.append(("fill", path)),
-    )
+
+    def fill(frame, path, **kwargs):
+        calls.append(("fill", path))
+        return frame, [], []
+
+    monkeypatch.setattr(module, "fill_reviewed_nulls", fill)
 
     def helper(column, name):
         def evaluate(

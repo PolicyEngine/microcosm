@@ -125,7 +125,9 @@ def test_aggregate_admin_measurement_convention_and_refusals():
     )
 
     stripped = _frame()
-    stripped.table("household").drop(columns=["electricity_consumption"], inplace=True)
+    stripped = stripped.replace_tables(
+        household=stripped.table("household").drop(columns=["electricity_consumption"])
+    )
     with pytest.raises(ValueError, match="household.electricity_consumption"):
         calibration_run.uk_aggregate_admin_totals(stripped, manifest)
 
@@ -144,6 +146,7 @@ def test_nhs_anchor_composes_from_the_columns_the_spine_actually_carries():
     person["nhs_a_and_e_spending"] = [20.0, 20.0, 20.0, 20.0]
     person["nhs_admitted_patient_spending"] = [25.0, 25.0, 25.0, 25.0]
     person["nhs_outpatient_spending"] = [5.0, 5.0, 5.0, 5.0]
+    frame = frame.replace_tables(person=person)
     manifest = calibration_run._calibration_gate_manifest()
 
     totals, receipt = calibration_run.uk_aggregate_admin_totals(frame, manifest)
@@ -161,6 +164,7 @@ def test_partly_carried_derived_anchor_refuses_and_names_the_missing_part():
     person = frame.table("person")
     person.drop(columns=["nhs_spending"], inplace=True)
     person["nhs_a_and_e_spending"] = [20.0, 20.0, 20.0, 20.0]
+    frame = frame.replace_tables(person=person)
     manifest = calibration_run._calibration_gate_manifest()
 
     with pytest.raises(ValueError, match="nhs_admitted_patient_spending"):

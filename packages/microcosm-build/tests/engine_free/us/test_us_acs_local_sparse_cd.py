@@ -220,7 +220,9 @@ def _install_fake_materialization(module, fixtures, release, monkeypatch):
     monkeypatch.setattr(
         module, "project_input_only", lambda frame, **options: (frame, {})
     )
-    monkeypatch.setattr(module, "fill_reviewed_nulls", lambda *args, **options: None)
+    monkeypatch.setattr(
+        module, "fill_reviewed_nulls", lambda frame, *args, **options: (frame, [], [])
+    )
     return ledger
 
 

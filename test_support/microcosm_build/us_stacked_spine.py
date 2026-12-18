@@ -299,6 +299,7 @@ def _cloned_acs_earnings_universe_fixture() -> Frame:
         "SEMP",
     ):
         person.loc[structural, column] = np.nan
+    cloned = cloned.replace_tables(person=person)
     return stacked_spine_module._materialize_stacked_acs_earnings_universe(cloned).frame
 
 
@@ -1134,7 +1135,7 @@ def _late_universe_entry_fixture() -> Frame:
             "self_employment_income_before_lsr",
         ],
     ] = np.nan
-    return initial
+    return initial.replace_tables(person=initial_person)
 
 
 def _run_real_late_executor_fixture(
@@ -1154,6 +1155,7 @@ def _run_real_late_executor_fixture(
         initial_person.loc[asec_row, "employment_income_before_lsr"] += (
             asec_earnings_delta
         )
+        initial = initial.replace_tables(person=initial_person)
     events: list[str] = []
     finalizer_calls = 0
 
@@ -1239,6 +1241,7 @@ def _run_real_late_executor_fixture(
             .index
         )
         completed_person.loc[adult_carriers, "pre_subsidy_care_expenses"] = 1.0
+        completed = completed.replace_tables(person=completed_person)
         return stacked_spine_module.StackedPufPassResult(
             completed,
             {

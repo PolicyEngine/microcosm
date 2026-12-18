@@ -147,7 +147,9 @@ def test_puf_clone_preserves_source_spines_and_routes_by_clone_index() -> None:
 
 def test_puf_clone_rejects_support_channel_forged_through_mutable_table() -> None:
     assembled = _assembled_spines()
-    assembled.table("person").loc[0, support_channel_column("person")] = "forged_source"
+    person = assembled.table("person")
+    person.loc[0, support_channel_column("person")] = "forged_source"
+    assembled = assembled.replace_tables(person=person)
 
     with pytest.raises(ValueError, match="assembly manifest.*unknown channel"):
         clone_us_frame_for_puf_support(assembled)

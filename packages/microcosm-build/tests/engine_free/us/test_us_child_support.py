@@ -299,9 +299,11 @@ def test_signal_gate_rejects_missing_default_invalid_and_dead_puf_surface(
     ):
         candidate = with_us_child_support_inputs(_frame(), seed=0, time_period=2024)
         if replacement is None:
-            candidate.table("person").drop(columns=[column], inplace=True)
+            candidate = candidate.replace_tables(
+                person=candidate.table("person").drop(columns=[column])
+            )
         else:
-            candidate.table("person")[column] = replacement
+            candidate = candidate.with_columns("person", **{column: replacement})
         candidates.append(candidate)
     assert all(
         not us_child_support_signal_gate(candidate).passed for candidate in candidates

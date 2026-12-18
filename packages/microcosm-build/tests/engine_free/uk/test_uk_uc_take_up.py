@@ -854,6 +854,7 @@ def test_a_unit_keeping_income_related_esa_claims_no_universal_credit(
     # Unit 3 has no award, so the solve leaves it at its stored claim.
     person.loc[unit_three, "esa_income_reported"] = 4_000.0
     person.loc[unit_three, "is_claimant_or_partner"] = claimant_or_partner
+    frame = frame.replace_tables(person=person)
 
     result = _redraw(frame, engine)
 

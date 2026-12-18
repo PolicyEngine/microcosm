@@ -217,7 +217,7 @@ def test_in_place_frame_canonicalization_reuses_all_numeric_storage() -> None:
         in_place=True,
     )
 
-    assert canonical is frame
+    assert frame.table("person")["PERIDNUM"].dtype == np.dtype(object)
     for entity in US_SCHEMA.entities:
         table = canonical.table(entity)
         assert np.shares_memory(
@@ -232,9 +232,9 @@ def test_in_place_frame_canonicalization_reuses_all_numeric_storage() -> None:
 
 def test_in_place_frame_canonicalization_is_atomic_on_ambiguity() -> None:
     frame = _pool_frame_with_object_strings_on_every_entity()
-    frame.table("household")["household_source_label"] = pd.Series(
-        ["household-0", 2, None],
-        dtype=object,
+    frame = frame.with_columns(
+        "household",
+        household_source_label=pd.Series(["household-0", 2, None], dtype=object),
     )
 
     with pytest.raises(TypeError, match="household.household_source_label"):
@@ -324,9 +324,12 @@ def test_pool_export_rejects_ambiguous_object_strings_before_replacement(
 ) -> None:
     pytest.importorskip("tables")
     frame = _pool_frame_with_object_strings_on_every_entity()
-    frame.table("person")["PERIDNUM"] = pd.Series(
-        ["person-0", 2, None],
-        dtype=object,
+    frame = frame.with_columns(
+        "person",
+        PERIDNUM=pd.Series(
+            ["person-0", 2, None],
+            dtype=object,
+        ),
     )
     output = tmp_path / "existing.pool.h5"
     output.write_bytes(b"previous-good-pool")
@@ -373,9 +376,12 @@ def test_pool_export_rejects_untyped_all_missing_objects_before_replacement(
 ) -> None:
     pytest.importorskip("tables")
     frame = _pool_frame_with_object_strings_on_every_entity()
-    frame.table("household")["household_source_label"] = pd.Series(
-        [None] * len(frame.table("household")),
-        dtype=object,
+    frame = frame.with_columns(
+        "household",
+        household_source_label=pd.Series(
+            [None] * len(frame.table("household")),
+            dtype=object,
+        ),
     )
     output = tmp_path / "existing.pool.h5"
     output.write_bytes(b"previous-good-pool")
@@ -402,10 +408,13 @@ def test_pool_export_canonicalizes_explicit_all_missing_strings(
 ) -> None:
     pytest.importorskip("tables")
     frame = _pool_frame_with_object_strings_on_every_entity()
-    frame.table("household")["household_source_label"] = pd.Series(
-        pd.NA,
-        index=frame.table("household").index,
-        dtype=pd.StringDtype(storage="python", na_value=pd.NA),
+    frame = frame.with_columns(
+        "household",
+        household_source_label=pd.Series(
+            pd.NA,
+            index=frame.table("household").index,
+            dtype=pd.StringDtype(storage="python", na_value=pd.NA),
+        ),
     )
     output = tmp_path / "typed-all-missing.pool.h5"
 
@@ -1553,10 +1562,7 @@ def _rewrite_as_legacy_relocated_worker_pool(
     for row in dag["execution"]:
         if row.get("kind") != "post_clone_source":
             continue
-        if (
-            row.get("producer")
-            == "source:impute_us_housing_assistance_to_puf_support"
-        ):
+        if row.get("producer") == "source:impute_us_housing_assistance_to_puf_support":
             row["declared_inputs"] = [
                 declared_input
                 for declared_input in row["declared_inputs"]

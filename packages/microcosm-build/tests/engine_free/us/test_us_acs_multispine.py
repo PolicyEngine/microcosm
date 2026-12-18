@@ -737,7 +737,7 @@ def test__given_a_role_bearing_base__then_the_acs_spine_derives_the_role(
     """The pooled role is complete on both spines, so nothing registers it."""
 
     base = _base_donor_frame()
-    base.person[NATIVE_SPM_ROLE] = [True, True, True, False]
+    base = base.with_columns("person", **{NATIVE_SPM_ROLE: [True, True, True, False]})
     monkeypatch.setattr(
         acs_multispine,
         "build_acs_pums_unit_frame",
@@ -784,7 +784,7 @@ def test__given_a_role_bearing_base_and_the_spm_split__then_split_off_heads_hold
     """
 
     base = _base_donor_frame()
-    base.person[NATIVE_SPM_ROLE] = [True, True, True, False]
+    base = base.with_columns("person", **{NATIVE_SPM_ROLE: [True, True, True, False]})
     monkeypatch.setattr(
         acs_multispine,
         "build_acs_pums_unit_frame",
@@ -833,8 +833,7 @@ def test__given_a_partner_free_base__then_the_acs_spine_withholds_the_flag(
     """A base from before #38 leaves the flag off both spines, not half null."""
 
     raw = _raw_acs_frame()
-    raw.person["AGEP"] = [40, 38]
-    raw.person["RELSHIPP"] = [20, 22]
+    raw = raw.with_columns("person", AGEP=[40, 38], RELSHIPP=[20, 22])
     monkeypatch.setattr(
         acs_multispine,
         "build_acs_pums_unit_frame",
@@ -866,10 +865,11 @@ def test__given_a_partner_bearing_base__then_the_flag_is_complete_on_both_spines
     """RELSHIPP 22 marks the ACS partner; the base keeps its own values."""
 
     base = _base_donor_frame()
-    base.person[US_UNMARRIED_PARTNER_FLAG] = [False, True, False, False]
+    base = base.with_columns(
+        "person", **{US_UNMARRIED_PARTNER_FLAG: [False, True, False, False]}
+    )
     raw = _raw_acs_frame()
-    raw.person["AGEP"] = [40, 38]
-    raw.person["RELSHIPP"] = [20, 22]
+    raw = raw.with_columns("person", AGEP=[40, 38], RELSHIPP=[20, 22])
     monkeypatch.setattr(
         acs_multispine,
         "build_acs_pums_unit_frame",
@@ -919,7 +919,14 @@ def test__given_incomplete_or_non_boolean_donor_partner_flag__then_raises(
     )
     for bad_values in bad_series:
         base = _base_donor_frame()
-        base.person[US_UNMARRIED_PARTNER_FLAG] = bad_values.to_numpy() if bad_values.dtype == object else bad_values
+        base = base.with_columns(
+            "person",
+            **{
+                US_UNMARRIED_PARTNER_FLAG: bad_values.to_numpy()
+                if bad_values.dtype == object
+                else bad_values
+            },
+        )
         monkeypatch.setattr(
             acs_multispine,
             "build_acs_pums_unit_frame",
@@ -1045,7 +1052,7 @@ def test__given_the_interim_drop__then_group_quarters_children_leave_first(
     exactly the staged rows; without it, the receipt counts the child."""
 
     base = _base_donor_frame()
-    base.person[NATIVE_SPM_ROLE] = [True, True, True, False]
+    base = base.with_columns("person", **{NATIVE_SPM_ROLE: [True, True, True, False]})
     monkeypatch.setattr(
         acs_multispine,
         "build_acs_pums_unit_frame",
@@ -1096,7 +1103,7 @@ def test__given_the_drop_and_the_hours_completion__then_hours_receipts_agree(
     the native receipt counted it and the audit refused a valid staging."""
 
     base = _base_donor_frame()
-    base.person[NATIVE_SPM_ROLE] = [True, True, True, False]
+    base = base.with_columns("person", **{NATIVE_SPM_ROLE: [True, True, True, False]})
     monkeypatch.setattr(
         acs_multispine,
         "build_acs_pums_unit_frame",
@@ -1163,9 +1170,9 @@ def test__given_a_broken_acs_household__then_the_role_refuses_before_any_fit(
     tmp_path,
 ) -> None:
     base = _base_donor_frame()
-    base.person[NATIVE_SPM_ROLE] = [True, True, True, False]
+    base = base.with_columns("person", **{NATIVE_SPM_ROLE: [True, True, True, False]})
     raw = _raw_acs_frame()
-    raw.person["RELSHIPP"] = [25, 25]
+    raw = raw.with_columns("person", RELSHIPP=[25, 25])
     monkeypatch.setattr(
         acs_multispine,
         "build_acs_pums_unit_frame",
@@ -1294,8 +1301,13 @@ def test__given_a_base_with_the_attainment_columns__then_the_pool_leaves_them_ou
         SOME_COLLEGE_NO_DEGREE,
         NOT_IN_UNIVERSE,
     ]
-    base.person[US_ASEC_ATTAINMENT_SOURCE_COLUMN] = a_hga
-    base.person[US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN] = classes
+    base = base.with_columns(
+        "person",
+        **{
+            US_ASEC_ATTAINMENT_SOURCE_COLUMN: a_hga,
+            US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN: classes,
+        },
+    )
 
     result = _build_tiny_multispine(monkeypatch, tmp_path, base)
 

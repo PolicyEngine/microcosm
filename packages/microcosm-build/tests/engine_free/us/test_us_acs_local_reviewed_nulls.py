@@ -83,14 +83,16 @@ def test_a_complete_role_passes_and_ordinary_inputs_still_fill(tmp_path) -> None
     )
     summary = write_summary(tmp_path / "summary.json", {RENT: 1})
 
-    fills, drift = module.fill_reviewed_nulls(
+    filled, fills, drift = module.fill_reviewed_nulls(
         frame, summary, engine=FakeEngine(), system=FakeSystem()
     )
 
     assert [(fill["column"], fill["filled_rows"]) for fill in fills] == [(RENT, 1)]
     assert drift == []
-    assert frame.person[RENT].tolist() == [1.0, 0.0, 2.0]
-    assert frame.person[NATIVE_SPM_ROLE].tolist() == [True, False, True]
+    assert filled.person[RENT].tolist() == [1.0, 0.0, 2.0]
+    assert filled.person[NATIVE_SPM_ROLE].tolist() == [True, False, True]
+    # The frame it was given keeps its null.
+    assert frame.person[RENT].isna().tolist() == [False, True, False]
 
 
 def test_an_ordinary_unregistered_null_keeps_the_plain_error(tmp_path) -> None:

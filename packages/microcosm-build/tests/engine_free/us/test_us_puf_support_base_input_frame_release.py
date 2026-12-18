@@ -133,6 +133,7 @@ def _rewrite_input_person_ids_in_place(frame: Frame) -> Frame:
 
     person = frame.table("person")
     person["person_id"] = person["person_id"] + 1_000
+    frame = frame.replace_tables(person=person)
     return _with_person_column(frame, "after_in_place_rewrite")
 
 

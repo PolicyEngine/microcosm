@@ -434,15 +434,17 @@ def test_signal_gate_passes_plausible_coherent_surface() -> None:
 
 def test_signal_gate_rejects_zero_and_structurally_impossible_premium() -> None:
     frame = _plausible_surface()
-    frame.table("person")["fsla_overtime_premium"] = 0.0
+    frame = frame.with_columns("person", fsla_overtime_premium=0.0)
     gate = us_org_wages_signal_gate(frame)
     assert not gate.passed
     assert any("fsla_overtime_premium" in failure for failure in gate.failures)
 
     impossible = _plausible_surface()
-    impossible.table("person").loc[500, "fsla_overtime_premium"] = 1_000.0
-    impossible.table("person").loc[500, "hours_worked_last_week"] = 40.0
-    impossible.table("person").loc[500, "weekly_hours_worked_before_lsr"] = 40.0
+    person = impossible.table("person")
+    person.loc[500, "fsla_overtime_premium"] = 1_000.0
+    person.loc[500, "hours_worked_last_week"] = 40.0
+    person.loc[500, "weekly_hours_worked_before_lsr"] = 40.0
+    impossible = impossible.replace_tables(person=person)
     gate = us_org_wages_signal_gate(impossible)
     assert not gate.passed
     assert any("positive_without_overtime" in failure for failure in gate.failures)
@@ -450,9 +452,11 @@ def test_signal_gate_rejects_zero_and_structurally_impossible_premium() -> None:
     # An infinite hours signal reads as absent in the estimator, so a
     # fabricated positive premium riding on it must still trip the gate.
     nonfinite = _plausible_surface()
-    nonfinite.table("person").loc[500, "fsla_overtime_premium"] = 1_000.0
-    nonfinite.table("person").loc[500, "hours_worked_last_week"] = np.inf
-    nonfinite.table("person").loc[500, "weekly_hours_worked_before_lsr"] = 40.0
+    person = nonfinite.table("person")
+    person.loc[500, "fsla_overtime_premium"] = 1_000.0
+    person.loc[500, "hours_worked_last_week"] = np.inf
+    person.loc[500, "weekly_hours_worked_before_lsr"] = 40.0
+    nonfinite = nonfinite.replace_tables(person=person)
     gate = us_org_wages_signal_gate(nonfinite)
     assert not gate.passed
     assert any("positive_without_overtime" in failure for failure in gate.failures)

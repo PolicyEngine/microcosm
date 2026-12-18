@@ -1401,7 +1401,7 @@ def test_calibration_leaves_its_input_frame_unchanged_and_unreferenced(
         pd.testing.assert_frame_equal(
             frame.table(entity), table_before, check_exact=True
         )
-        assert result.frame.table(entity) is not frame.table(entity)
+        assert result.frame._tables[entity] is not frame._tables[entity]
         for column in table_before.columns:
             assert np.shares_memory(
                 frame.table(entity)[column].to_numpy(),
@@ -1413,7 +1413,7 @@ def test_calibration_leaves_its_input_frame_unchanged_and_unreferenced(
     assert frame.mass_log == ()
 
     # A pandas write into the calibrated frame's tables never reaches the input.
-    result.frame.table("household").loc[0, "x"] = -1.0
+    result.frame._tables["household"].loc[0, "x"] = -1.0
     pd.testing.assert_frame_equal(
         frame.table("household"), tables_before["household"], check_exact=True
     )

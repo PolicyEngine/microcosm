@@ -105,7 +105,7 @@ def _stacked_frame() -> Frame:
     )
     acs = person["person_support_channel"].eq("acs")
     person.loc[acs, ["RETCB_VAL", "WSAL_VAL", "SEMP_VAL"]] = np.nan
-    return stacked
+    return stacked.replace_tables(person=person)
 
 
 def test_stage_manifest_pins_sources_operations_and_five_desired_leaves() -> None:
@@ -196,6 +196,7 @@ def test_stacked_gate_validates_physical_source_and_reconciles_direct_role() -> 
         "person_support_clone_index"
     ].eq(1)
     person.loc[person.index[asec_puf_role][0], "RETCB_VAL"] = np.nan
+    stacked = stacked.replace_tables(person=person)
     with pytest.raises(SourceRuntimeError, match="RETCB_VAL"):
         us_retirement_contributions_summary(stacked)
 
@@ -276,7 +277,7 @@ def test_signal_gate_rejects_a_default_leaf() -> None:
         seed=0,
         time_period=2024,
     )
-    result.table("person")["roth_ira_contributions_desired"] = 0.0
+    result = result.with_columns("person", roth_ira_contributions_desired=0.0)
 
     gate = us_retirement_contributions_signal_gate(result)
 

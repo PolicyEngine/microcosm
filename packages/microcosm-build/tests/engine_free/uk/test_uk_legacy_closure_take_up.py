@@ -620,8 +620,8 @@ def test_the_stage_refuses_a_null_lineage() -> None:
         would_claim_uc=np.zeros(3, dtype=bool),
         weights=np.ones(3),
     )
-    frame.table("household")["source_household_id"] = pd.array(
-        [1, None, 3], dtype="Int64"
+    frame = frame.with_columns(
+        "household", source_household_id=pd.array([1, None, 3], dtype="Int64")
     )
     # A null would drop out of a distinct count or count as one source.
     with pytest.raises(ValueError, match="null"):

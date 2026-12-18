@@ -429,7 +429,8 @@ def test_expected_identity_check_finds_input_ids_rewritten_in_place() -> None:
     original = _source_frame()
     recorded = frame_identity(original)
     built_before_rewrite = _with_income(original, [4.0, 5.0, 6.0])
-    original.table("person")["source_row_id"] = np.array([5, 6, 7], dtype=np.int32)
+    original._tables["person"]["source_row_id"] = np.array([5, 6, 7], dtype=np.int32)
+    original.revalidate()
     carries_rewrite = _with_income(original, [1.0, 2.0, 3.0])
 
     assert_unchanged_identity(original, carries_rewrite, stage="in_place")

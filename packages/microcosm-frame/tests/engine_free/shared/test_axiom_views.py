@@ -412,9 +412,11 @@ def test_a_null_absent_or_non_bool_selector_refuses(monkeypatch, selector, match
     adapter, engine = _adapter(monkeypatch)
     frame = _frame([True, False])
     if selector is None:
-        frame.table("person").drop(columns="is_child", inplace=True)
+        frame = frame.replace_tables(
+            person=frame.table("person").drop(columns="is_child")
+        )
     else:
-        frame.table("person")["is_child"] = selector
+        frame = frame.with_columns("person", is_child=selector)
     with pytest.raises(ValueError, match=match):
         adapter.materialize(frame, VARIABLES, "2025")
     assert engine.programs["Child"].calls == []
@@ -733,7 +735,7 @@ def test_p4_no_views_no_change(relations, arithmetic, output_dtypes, population)
                 lambda self, bundle, entity, period: {"toy_member:0:1": "batch"},
             )
             frame = _frame(selected, ages, incomes)
-            frame.table("household")["scale"] = np.ones(1)
+            frame = frame.with_columns("household", scale=np.ones(1))
             adapter.materialize(frame, ["toy_total"], "2025")
             calls.append(
                 (
@@ -867,7 +869,7 @@ def test_p4_no_views_outputs_equal_the_base_path(
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(adapter, "_import_engine", lambda engine=engine: engine)
             frame = _frame(selected, ages, incomes)
-            frame.table("household")["scale"] = np.full(1, 7.0)
+            frame = frame.with_columns("household", scale=np.full(1, 7.0))
             result = materialize(adapter, frame, names, "2025")
         returned.append(
             (

@@ -393,7 +393,9 @@ def test_gate_rejects_channel_forged_against_assembly_manifest() -> None:
             channels=("asec", "acs"),
         ),
     )
-    frame.table("person").loc[0, support_channel_column("person")] = "forged_source"
+    person = frame.table("person")
+    person.loc[0, support_channel_column("person")] = "forged_source"
+    frame = frame.replace_tables(person=person)
 
     with pytest.raises(ValueError, match="assembly manifest.*unknown channel"):
         spine_agreement_gate(

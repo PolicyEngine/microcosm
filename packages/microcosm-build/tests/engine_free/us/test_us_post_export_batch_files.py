@@ -358,9 +358,9 @@ def test_a_pass_frees_each_batch_before_it_reads_the_next(
     def tracked_read(self, position):
         alive_at_each_read.append(sum(ref() is not None for ref in served))
         batch_frame = read_batch(self, position)
-        # A Frame takes no weak reference; its person table, the same object
-        # on every call, lives exactly as long as it.
-        served.append(weakref.ref(batch_frame.table("person")))
+        # A Frame takes no weak reference; the person table it stores lives
+        # exactly as long as it.
+        served.append(weakref.ref(batch_frame._tables["person"]))
         return batch_frame
 
     monkeypatch.setattr(batch_files, "__getitem__", tracked_read)

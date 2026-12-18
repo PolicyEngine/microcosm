@@ -104,7 +104,7 @@ def test_take_up_gate_seeded_fixture_passes() -> None:
 
 def test_take_up_gate_constant_column_fails() -> None:
     frame = _frame()
-    frame.table("benunit")["would_claim_tfc"] = True
+    frame = frame.with_columns("benunit", would_claim_tfc=True)
 
     result = uk_take_up_signal_gate(frame, contract=_Contract())
 
@@ -114,7 +114,7 @@ def test_take_up_gate_constant_column_fails() -> None:
 
 def test_take_up_gate_out_of_band_share_fails() -> None:
     frame = _frame()
-    frame.table("household")["property_purchased"] = [True] * 9 + [False]
+    frame = frame.with_columns("household", property_purchased=[True] * 9 + [False])
 
     result = uk_take_up_signal_gate(frame, contract=_Contract())
 
@@ -142,7 +142,7 @@ def test_brma_enum_domain_binding_fails_off_domain() -> None:
 
 def test_student_loan_enum_domain_binding_resolves_person_column() -> None:
     frame = _frame()
-    frame.table("person")["student_loan_plan"] = ["NONE"] * 13 + ["PLAN_4"]
+    frame = frame.with_columns("person", student_loan_plan=["NONE"] * 13 + ["PLAN_4"])
     binding = UK_GATE_REGISTRY["enum_domain"]
 
     result = binding.evaluate(
@@ -182,7 +182,7 @@ def test_take_up_gate_leaves_universal_credit_to_its_stage_gate() -> None:
     """
 
     frame = _frame()
-    frame.table("benunit")["would_claim_uc"] = True
+    frame = frame.with_columns("benunit", would_claim_uc=True)
 
     result = uk_take_up_signal_gate(frame, contract=_Contract())
 
@@ -201,8 +201,8 @@ def test_take_up_gate_measures_under_two_usage_over_claiming_children() -> None:
     assert details["target"] == 0.5
 
     frame = _frame()
-    frame.table("person").drop(
-        columns=["max_free_entitlement_hours_used"], inplace=True
+    frame = frame.replace_tables(
+        person=frame.table("person").drop(columns=["max_free_entitlement_hours_used"])
     )
     missing = uk_take_up_signal_gate(frame, contract=_Contract())
     assert missing.passed is False
@@ -354,6 +354,7 @@ def test_stage_receipt_counts_support_and_values_in_clone_zero() -> None:
     benunit.loc[clone > 0, UK_EXTENDED_CHILDCARE_OUTPUT] = True
     # Clone 0 claims Tax-Free Childcare in every unit; the others alternate.
     benunit.loc[clone == 0, "would_claim_tfc"] = True
+    frame = frame.replace_tables(benunit=benunit)
     rows = {row["output"]: row for row in _receipt(frame, "frs_take_up")["flags"]}
 
     usage = rows["person.max_free_entitlement_hours_used"]
@@ -398,7 +399,7 @@ def test_stage_receipt_counts_nesting_breaks_in_source_households() -> None:
         unit = benunit["benunit_id"].eq(201)
         benunit.loc[unit, UK_EXTENDED_CHILDCARE_OUTPUT] = True
         benunit.loc[unit, UK_UNIVERSAL_CHILDCARE_OUTPUT] = False
-        return frame
+        return frame.replace_tables(benunit=benunit)
 
     nested = {}
     for clones in (1, 3):
@@ -428,6 +429,7 @@ def test_stage_receipt_withholds_a_share_other_clones_carry_on_one_household() -
     # under-2 usage population is one child of one source household, none of
     # them in clone 0.
     benunit[UK_EXTENDED_CHILDCARE_OUTPUT] = benunit["benunit_id"].eq(201 + 10**9)
+    frame = frame.replace_tables(benunit=benunit)
     usage = {row["output"]: row for row in _receipt(frame, "frs_take_up")["flags"]}[
         "person.max_free_entitlement_hours_used"
     ]
@@ -488,7 +490,7 @@ def test_stage_take_up_signal_gate_passes_and_names_each_defect() -> None:
     assert passed.passed is True
     assert passed.details["household.property_purchased"]["absolute_deviation"] == 0
 
-    frame.table("household")["property_purchased"] = [True] * 9 + [False]
+    frame = frame.with_columns("household", property_purchased=[True] * 9 + [False])
     off = _stage_gate("frs_household_draws", _receipt(frame, "frs_household_draws"))
     assert off.passed is False
     assert any(
@@ -497,7 +499,7 @@ def test_stage_take_up_signal_gate_passes_and_names_each_defect() -> None:
     )
 
     frame = _frame()
-    frame.table("person")["would_claim_scp"] = True
+    frame = frame.with_columns("person", would_claim_scp=True)
     constant = _stage_gate("frs_person_draws", _receipt(frame, "frs_person_draws"))
     assert constant.passed is False
     assert any("would_claim_scp is constant" in f for f in constant.failures)

@@ -95,7 +95,7 @@ def test_direct_measure_resolver_refuses_dropped_uc_claimant_input(
     monkeypatch, tmp_path, missing_variable
 ):
     frame = FrameStub()
-    frame.table("person")["is_uc_claimant"] = [True, False, True]
+    frame._tables["person"]["is_uc_claimant"] = [True, False, True]
     simulation = SimulationStub(
         {"is_uc_claimant": ("person", np.array([True, False, True]))}
     )
@@ -143,8 +143,8 @@ def test_cgt_period_measures_bypass_stored_inputs_without_mutation(
 
     frame = FrameStub()
     frame.metadata = {"time_period": "2024"}
-    frame.table("person")["capital_gains"] = [2900.0, 3000.0, 20000.0]
-    frame.table("person")["capital_gains_tax"] = [99.0, 99.0, 99.0]
+    frame._tables["person"]["capital_gains"] = [2900.0, 3000.0, 20000.0]
+    frame._tables["person"]["capital_gains_tax"] = [99.0, 99.0, 99.0]
     original = frame.table("person").copy(deep=True)
     gains = original.capital_gains.to_numpy() * factor
     tax = np.maximum(gains - 3000, 0) * 0.18
@@ -256,7 +256,7 @@ def test_cgt_period_measures_bypass_stored_inputs_without_mutation(
 
 def test_resolver_refuses_persisted_cgt_measure_aliases(monkeypatch, tmp_path):
     frame = FrameStub()
-    frame.table("person")["cgt_calibration_gains"] = [1, 2, 3]
+    frame._tables["person"]["cgt_calibration_gains"] = [1, 2, 3]
     monkeypatch.setitem(
         sys.modules,
         "policyengine_uk",

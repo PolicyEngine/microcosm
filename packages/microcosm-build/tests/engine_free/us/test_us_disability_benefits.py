@@ -311,9 +311,11 @@ def test_signal_gate_rejects_missing_default_and_invalid_surfaces() -> None:
     ):
         candidate = with_us_disability_benefits(_frame(), seed=0, time_period=2024)
         if replacement is None:
-            candidate.table("person").drop(columns=[_OUTPUT], inplace=True)
+            candidate = candidate.replace_tables(
+                person=candidate.table("person").drop(columns=[_OUTPUT])
+            )
         else:
-            candidate.table("person")[_OUTPUT] = replacement
+            candidate = candidate.with_columns("person", **{_OUTPUT: replacement})
         candidates.append(candidate)
 
     assert all(
@@ -329,7 +331,9 @@ def test_signal_gate_rejects_either_dead_support_channel(dead_channel: str) -> N
     assert us_disability_benefits_signal_gate(expanded).passed
 
     channel = expanded.table("person")["person_support_channel"]
-    expanded.table("person").loc[channel == dead_channel, _OUTPUT] = 0.0
+    person = expanded.table("person")
+    person.loc[channel == dead_channel, _OUTPUT] = 0.0
+    expanded = expanded.replace_tables(person=person)
     gate = us_disability_benefits_signal_gate(expanded)
 
     assert not gate.passed

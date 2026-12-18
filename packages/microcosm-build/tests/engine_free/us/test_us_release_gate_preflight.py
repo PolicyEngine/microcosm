@@ -1802,7 +1802,7 @@ def test__cli__forwards_the_spm_unit_report_cap_to_run_preflight(
 
 def _mutate_person_table(frame: Frame, mutate) -> Frame:
     """Apply ``mutate`` to ``frame``'s stored person table, in place."""
-    mutate(frame.table("person"))
+    mutate(frame._tables["person"])
     return frame
 
 

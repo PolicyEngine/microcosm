@@ -2986,9 +2986,9 @@ def test_no_op_transfer_canonicalizes_object_strings(
     families: dict[str, dict[str, tuple[str, ...]]],
 ) -> None:
     recipient = _recipient_frame()
-    recipient.table("person")["native_label"] = recipient.table("person")[
-        "native_label"
-    ].astype(object)
+    recipient = recipient.with_columns(
+        "person", native_label=recipient.table("person")["native_label"].astype(object)
+    )
 
     result = transfer_acs_inputs(
         recipient,

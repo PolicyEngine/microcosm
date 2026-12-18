@@ -160,6 +160,7 @@ def test_stacked_gate_validates_physical_source_and_reconciles_direct_role() -> 
         "person_support_clone_index"
     ].eq(1)
     person.loc[person.index[asec_puf_role][0], "DST_SC1"] = np.nan
+    stacked = stacked.replace_tables(person=person)
     with pytest.raises(SourceRuntimeError, match="account codes"):
         us_retirement_distributions_summary(stacked)
 
@@ -176,6 +177,7 @@ def test_puf_half_uses_qrf_and_asec_half_remains_exact(
     puf_indices = expanded_person.index[puf_mask]
     expanded_person.loc[puf_mask, "taxable_ira_distributions"] = 0.0
     expanded_person.loc[puf_indices[3], "taxable_ira_distributions"] = 999.0
+    expanded = expanded.replace_tables(person=expanded_person)
     calls: dict[str, object] = {}
 
     class FakeFitted:
@@ -337,7 +339,9 @@ def test_incomplete_puf_surface_is_consume_only_and_fails_at_the_signal_gate(
 ) -> None:
     direct = with_us_retirement_distribution_inputs(_frame(), seed=0, time_period=2024)
     incomplete = clone_us_frame_for_puf_support(direct)
-    incomplete.table("person").drop(columns=[missing], inplace=True)
+    incomplete = incomplete.replace_tables(
+        person=incomplete.table("person").drop(columns=[missing])
+    )
 
     class UnexpectedQRF:
         def __init__(self, **kwargs: object) -> None:
@@ -359,7 +363,7 @@ def test_incomplete_puf_surface_is_consume_only_and_fails_at_the_signal_gate(
 
 def test_gate_rejects_a_default_or_source_divergent_leaf() -> None:
     result = with_us_retirement_distribution_inputs(_frame(), seed=0, time_period=2024)
-    result.table("person")["keogh_distributions"] = 0.0
+    result = result.with_columns("person", keogh_distributions=0.0)
     gate = us_retirement_distributions_signal_gate(result)
     assert not gate.passed
     assert any("keogh_distributions" in failure for failure in gate.failures)

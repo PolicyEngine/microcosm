@@ -259,7 +259,8 @@ def test_each_year_calibrates_the_base_to_its_own_cells_and_solves_total_factors
         calls.append(options["years"])
         result = real_static_aging(frame, **options)
         (year,) = options["years"]
-        calibrated_tables[:] = [weakref.ref(result.year(year).calibration.frame.person)]
+        calibrated_frame = result.year(year).calibration.frame
+        calibrated_tables[:] = [weakref.ref(calibrated_frame._tables["person"])]
         return result
 
     def checking_export(frame, base_year, years):

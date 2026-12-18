@@ -12,6 +12,7 @@ def test_puf_finalize_masks_earnings_allocation_to_age_15_plus() -> None:
         person[column] = False if column in US_QBI_BOOLEAN_OUTPUT_COLUMNS else 0.0
     person["long_term_capital_gains_before_response"] = 0.0
     person["non_sch_d_capital_gains"] = 0.0
+    frame = frame.replace_tables(person=person)
     tax_unit = frame.table("tax_unit")
     detail_tax_units = tax_unit[support_clone_index_column("tax_unit")].eq(1)
     predictions = pd.DataFrame(

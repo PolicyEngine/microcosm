@@ -496,8 +496,8 @@ def _run(frame, row, scenario, engines):
         kernel = SimulateCounterfactualKernel(engines)
     result = kernel.run(_context(frame, node, weighted_entities=("household",)))
     for (entity, column), values in result.columns.items():
-        frame.table(entity)[column] = values.to_numpy()
-    return result
+        frame = frame.with_columns(entity, **{column: values.to_numpy()})
+    return frame
 
 
 def _bridge(units, *, schedule=None, prefix="nz.as", branch="nz.scn.S0"):
@@ -510,7 +510,7 @@ def _bridge(units, *, schedule=None, prefix="nz.as", branch="nz.scn.S0"):
         f"{prefix}.bridge.cutout",
         f"{branch}.bridge.base_rate",
     ):
-        _run(frame, *_row(node_id), engines)
+        frame = _run(frame, *_row(node_id), engines)
     family = frame.table("family")
     ids = family["family_id"]
     base = dict(zip(ids, family[_BASE], strict=True))
@@ -725,7 +725,7 @@ def _youngest_received(units, *, masked=True):
                 item.pop("mask")
     frame = _frame(units)
     engines = _engines()
-    _run(frame, *_row("nz.as.bridge.masks"), engines)
+    frame = _run(frame, *_row("nz.as.bridge.masks"), engines)
     try:
         _run(frame, row, scenario, engines)
     finally:
@@ -799,20 +799,19 @@ _BRANCHES = (
 
 
 def _as_engine_outputs(frame, engines):
-    """Write the AS engine's payment and judgment as the branch's .as node would."""
+    """Add the AS engine's payment and judgment as the branch's .as node would."""
     engine = engines[_REFS["accommodation_supplement"]]
     values = engine.materialize(frame, engine.outputs, "2026-27")
-    for name, data in values.items():
-        frame.table("family")[name] = data
+    return frame.with_columns("family", **values)
 
 
 def _entitle(units, branch, *, undetermined=(), frame=None):
     """Run the branch's packaged positive-payment and entitled nodes."""
     frame = _frame(units) if frame is None else frame
     engines = _engines(undetermined=undetermined)
-    _as_engine_outputs(frame, engines)
+    frame = _as_engine_outputs(frame, engines)
     for suffix in (".positive_payment", ".as.entitled"):
-        _run(frame, *_row(branch + suffix), engines)
+        frame = _run(frame, *_row(branch + suffix), engines)
     family = frame.table("family")
     return frame, dict(zip(family["family_id"], family[_ENTITLED], strict=True))
 
@@ -842,7 +841,7 @@ def test_s1_differs_from_s0_for_a_unit_over_the_asset_limit():
     assert zeroed == frozenset({"accommodation_supplement_cash_assets"})
     frame = _frame([unit])
     for column in zeroed:
-        frame.table("family")[column] = 0.0
+        frame = frame.with_columns("family", **{column: 0.0})
     _, asset_test_off = _entitle([unit], "nz.scn.S1", frame=frame)
     assert central == {100: 0.0}
     assert asset_test_off == {100: 200.0}
@@ -876,7 +875,9 @@ def test_the_excluded_set_equals_the_superannuitant_receipt_group_cell():
         Unit(receipt_group="other", children=(3,)),
     ]
     frame = _frame(units)
-    frame.table("family").drop(columns="receipt_group", inplace=True)
+    frame = frame.replace_tables(
+        family=frame.table("family").drop(columns="receipt_group")
+    )
     registry = register_reporting_kernels(KernelRegistry())
     row, scenario = _row("nz.scn.S0.receipt_group")
     node = _node(row, scenario)
@@ -884,8 +885,8 @@ def test_the_excluded_set_equals_the_superannuitant_receipt_group_cell():
         _context(frame, node, weighted_entities=("household",))
     )
     for (entity, column), values in result.columns.items():
-        frame.table(entity)[column] = values.to_numpy()
-    _, entitled = _entitle(units, "nz.scn.S0", frame=frame)
+        frame = frame.with_columns(entity, **{column: values.to_numpy()})
+    frame, entitled = _entitle(units, "nz.scn.S0", frame=frame)
     family = frame.table("family")
     excluded = set(
         family.loc[
@@ -906,7 +907,7 @@ def _s5_base_rate(units):
         "nz.scn.S5.bridge.superannuitant_masks",
         "nz.scn.S5.bridge.base_rate",
     ):
-        _run(frame, *_row(node_id), engines)
+        frame = _run(frame, *_row(node_id), engines)
     family = frame.table("family")
     return dict(zip(family["family_id"], family[_BASE], strict=True))
 

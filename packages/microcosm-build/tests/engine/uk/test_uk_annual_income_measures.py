@@ -245,7 +245,9 @@ def test_the_income_tax_rows_read_the_tax_before_the_winter_fuel_charge(
     frame = _frame(**_DESCRIPTORS)
     # The 75-year-old's pension takes their income past the charge's
     # GBP 35,000 test.
-    frame.table("person").loc[4, "private_pension_income"] = 40_000.0
+    person = frame.table("person")
+    person.loc[4, "private_pension_income"] = 40_000.0
+    frame = frame.replace_tables(person=person)
     resolver = UKMeasureResolver(
         simulation_source=None, frame=frame, scratch_dir=tmp_path, year=2025
     )

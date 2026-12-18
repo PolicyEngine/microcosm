@@ -236,6 +236,7 @@ def test_validate_uk_national_frame_rechecks_benunit_nesting() -> None:
     )
     person = frame.table("person")
     person.loc[1, "person_household_id"] = 2
+    frame = frame.replace_tables(person=person)
 
     with pytest.raises(
         ValueError,

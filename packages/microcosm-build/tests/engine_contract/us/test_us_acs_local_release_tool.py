@@ -76,7 +76,7 @@ def test_the_engine_pass_runs_on_the_lane_frame_and_leaves_the_premium(
     before = staged.table("person")[EMPLOYER].to_numpy(copy=True)
 
     projected, _dropped = tool.project_input_only(staged)
-    fills, drift = tool.fill_reviewed_nulls(projected, summary_path)
+    projected, fills, drift = tool.fill_reviewed_nulls(projected, summary_path)
 
     person = projected.table("person")
     assert [fill["column"] for fill in fills] == [_REVIEWED_NULL]
