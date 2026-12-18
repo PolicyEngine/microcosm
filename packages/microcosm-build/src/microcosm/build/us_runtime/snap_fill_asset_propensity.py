@@ -760,17 +760,28 @@ def _refuse_column_types(table: pd.DataFrame, columns: Iterable[str]) -> None:
         )
 
 
-def _complex_held(values: pd.Series) -> np.ndarray:
-    """Where a column that can hold anything holds a complex number.
+def _holds_objects(values: pd.Series) -> bool:
+    """Whether a column gives its values back as Python objects that can be
+    complex: an object, categorical or sparse column of them, or a sparse
+    numeric column whose fill is a complex number."""
+    if values.dtype.kind == "O":
+        return True
+    return isinstance(values.dtype, pd.SparseDtype) and isinstance(
+        values.dtype.fill_value, (complex, np.complexfloating)
+    )
 
-    That covers a categorical or sparse column of such values. pandas reads a
-    complex number with a NaN part as missing, and one with no imaginary part as
-    equal to the real number, so a null check or a match against True and False
-    alone lets it through.
+
+def _complex_held(values: pd.Series) -> np.ndarray:
+    """Where a column holds a complex number.
+
+    pandas reads a complex number with a NaN part as missing, and one with no
+    imaginary part as equal to the real number, so a null check or a match
+    against True and False alone lets it through. A column of complex
+    categories gives a missing value back as NaN+0j, which stays missing.
     """
-    if values.dtype.kind != "O":
+    if not _holds_objects(values):
         return np.zeros(len(values), dtype=bool)
-    return np.fromiter(
+    held = np.fromiter(
         (
             isinstance(value, (complex, np.complexfloating))
             for value in values.to_numpy(dtype=object)
@@ -778,6 +789,9 @@ def _complex_held(values: pd.Series) -> np.ndarray:
         dtype=bool,
         count=len(values),
     )
+    if isinstance(values.dtype, pd.CategoricalDtype):
+        held &= np.asarray(values.array.codes) >= 0
+    return held
 
 
 def _read_amounts(values: pd.Series) -> tuple[np.ndarray, np.ndarray]:
@@ -789,7 +803,7 @@ def _read_amounts(values: pd.Series) -> tuple[np.ndarray, np.ndarray]:
     as missing here, and the caller decides what that means.
     """
     present = values.notna().to_numpy(dtype=bool) | _complex_held(values)
-    if values.dtype.kind not in "biuf":
+    if values.dtype.kind not in "biuf" or _holds_objects(values):
         held = values.to_numpy(dtype=object)
         readable = [isinstance(value, _READABLE_SCALARS) for value in held]
         values = pd.to_numeric(

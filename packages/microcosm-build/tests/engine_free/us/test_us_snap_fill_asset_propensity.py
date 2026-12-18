@@ -279,6 +279,18 @@ _NOT_AMOUNT_COLUMNS = {
 }
 
 
+#: A sparse numeric column whose fill is a complex number with a NaN part:
+#: pandas reads each value as missing, and gives it back as the fill.
+_COMPLEX_FILLS = {
+    "floats": pd.SparseDtype(float, complex(math.nan, 500.0)),
+    "integers": pd.SparseDtype(np.int64, complex(math.nan, 500.0)),
+}
+
+
+def _complex_fill(dtype, n: int = 1) -> pd.Series:
+    return pd.Series([math.nan] * n).astype(dtype)
+
+
 def _not_amounts(kind: str, index: pd.Index, *, present: bool) -> pd.Series:
     dtype, value, blank = _NOT_AMOUNT_COLUMNS[kind]
     values = [value if present else blank] * len(index)
@@ -343,6 +355,30 @@ def test_measurement_refuses_a_column_type_that_holds_no_amounts(
     rows[column] = _not_amounts(kind, rows.index, present=present)
     with pytest.raises(ValueError, match=rf"\['{column}'\] hold dates, durations, or"):
         _measure(rows)
+
+
+@pytest.mark.parametrize("dtype", _COMPLEX_FILLS.values(), ids=_COMPLEX_FILLS)
+def test_measurement_refuses_a_sipp_column_with_a_complex_fill(dtype) -> None:
+    rows = _households([_person("a", 1, snap=1), _person("b", 1)], copies=30)
+    rows["TVAL_BANK"] = _complex_fill(dtype, len(rows))
+    with pytest.raises(ValueError, match="present but not finite numbers"):
+        _measure(rows)
+
+
+def test_measurement_reads_a_missing_categorical_amount_as_missing() -> None:
+    """A column of complex categories gives a missing value back as NaN+0j. The
+    complex category sits in a household outside the measured states."""
+
+    sample = _households(
+        [_person("a", 1, snap=1), _person("b", 1), _person("c", 1, ratio=1.1)],
+        copies=30,
+    )
+    rows = pd.concat([sample, pd.DataFrame([_person("x", 1, state=16)])], ignore_index=True)
+    missing = rows.assign(TVAL_BANK=pd.Series([None] * len(rows), dtype=object))
+    values = [None] * len(rows)
+    values[-1] = 1j
+    rows["TVAL_BANK"] = pd.Categorical(values)
+    assert _measure(rows) == _measure(missing)
 
 
 @pytest.mark.parametrize("kind", _NOT_AMOUNT_COLUMNS)
@@ -912,6 +948,23 @@ def test_unit_income_refuses_an_object_that_is_no_amount(column, match, value) -
     person[column] = pd.Series([value], dtype=object)
     with pytest.raises(ValueError, match=match):
         us_snap_unit_income_ratio(_frame(person))
+
+
+@pytest.mark.parametrize("dtype", _COMPLEX_FILLS.values(), ids=_COMPLEX_FILLS)
+def test_unit_income_refuses_a_numeric_sparse_column_with_a_complex_fill(dtype) -> None:
+    person = _one_person(employment_income_before_lsr=12_000.0)
+    person["rental_income"] = _complex_fill(dtype)
+    with pytest.raises(ValueError, match=r"not finite numbers.*'rental_income': 1"):
+        us_snap_unit_income_ratio(_frame(person))
+
+
+def test_unit_income_reads_a_missing_categorical_amount_as_missing() -> None:
+    """A column of complex categories gives a missing value back as NaN+0j."""
+
+    person = _one_person(employment_income_before_lsr=12_000.0)
+    want = us_snap_unit_income_ratio(_frame(person.assign(rental_income=None)))
+    person["rental_income"] = pd.Series(pd.Categorical([None], categories=[1j]))
+    assert np.array_equal(us_snap_unit_income_ratio(_frame(person)), want)
 
 
 def test_unit_income_refuses_a_complex_amount_with_a_nan_part_in_a_sparse_column() -> None:
@@ -1728,6 +1781,15 @@ def test_the_joint_table_refuses_an_asset_column_type_that_holds_no_amounts(
         us_snap_unit_fill_propensity(_frame(person), _joint_sample())
 
 
+@pytest.mark.parametrize("dtype", _COMPLEX_FILLS.values(), ids=_COMPLEX_FILLS)
+def test_the_joint_table_refuses_an_asset_column_with_a_complex_fill(dtype) -> None:
+    person = _household_with_assets(bank_account_assets=_complex_fill(dtype))
+    with pytest.raises(
+        ValueError, match=r"asset inputs .*not finite numbers: {'bank_account_assets': 1}"
+    ):
+        us_snap_unit_fill_propensity(_frame(person), _joint_sample())
+
+
 @pytest.mark.parametrize("column", _ASSET_COLUMNS)
 @pytest.mark.parametrize("value", _NOT_AMOUNTS, ids=_NOT_AMOUNT_IDS)
 def test_the_joint_table_refuses_an_asset_it_cannot_read(column, value) -> None:
@@ -1783,8 +1845,9 @@ def test_the_joint_table_reads_a_missing_asset_as_zero(missing) -> None:
         pd.Series([pd.NaT], dtype="datetime64[ns]"),
         pd.Series([pd.Timedelta(days=1)], dtype="timedelta64[ns]"),
         pd.Series([1e308]),
+        pd.Series([complex(500.0, math.nan)], dtype=object),
     ],
-    ids=["text", "infinity", "missing_date", "duration", "huge"],
+    ids=["text", "infinity", "missing_date", "duration", "huge", "complex_with_a_nan_part"],
 )
 def test_an_asset_only_record_still_converts_assets_as_main_does(column, value) -> None:
     """The joint table's refusals don't reach an older release's replay: it
