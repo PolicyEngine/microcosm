@@ -41,13 +41,16 @@ class NationalRelease:
     ``download_certified`` answers as :func:`microcosm.data.loader.download_certified`
     does for the US national release: the current build, or a listed one
     named by ``build``; like the loader, it serves a withdrawn named build.
-    ``hub`` answers the release record's download as ``hf_hub_download``
-    does. Each records what it was asked for.
+    ``resolve_certified`` names the same build without writing its dataset,
+    as :func:`microcosm.data.loader.resolve_certified` does. ``hub`` answers
+    the release record's download as ``hf_hub_download`` does. Each records
+    what it was asked for.
     """
 
     def __init__(self, root: Path) -> None:
         self.root = root
         self.downloads: list[tuple[str, int, str | None]] = []
+        self.resolutions: list[tuple[str, int, str | None]] = []
         self.hub_reads: list[str] = []
         self.current: str | None = CURRENT_BUILD
         self.builds: dict[str, dict[str, Any]] = {
@@ -62,6 +65,17 @@ class NationalRelease:
 
     def download_certified(self, country, year, *, build=None, hub_download=None):
         self.downloads.append((country, year, build))
+        chosen = self._chosen(build)
+        path = self.root / "hub" / chosen / DATASET_FILENAME
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(self.builds[chosen]["content"])
+        return path, self._certified(chosen)
+
+    def resolve_certified(self, country, year, *, build=None, hub_download=None):
+        self.resolutions.append((country, year, build))
+        return self._certified(self._chosen(build))
+
+    def _chosen(self, build: str | None) -> str:
         chosen = build or self.current
         if chosen is None:
             raise ValueError(
@@ -70,11 +84,11 @@ class NationalRelease:
             )
         if chosen not in self.builds:
             raise ValueError(f"Build {chosen!r} is not listed in releases.json.")
+        return chosen
+
+    def _certified(self, chosen: str) -> SimpleNamespace:
         content = self.builds[chosen]["content"]
-        path = self.root / "hub" / chosen / DATASET_FILENAME
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
-        return path, SimpleNamespace(
+        return SimpleNamespace(
             release_id=US_NATIONAL_RELEASE_ID,
             artifact_repo_id=REPO_ID,
             artifact_path=f"releases/{US_NATIONAL_RELEASE_ID}/{chosen}/{DATASET_FILENAME}",
@@ -122,12 +136,14 @@ def scorecard(**changes: Any) -> dict[str, Any]:
         "crosswalk": "2" * 64,
         "age_targets": True,
         "allow_unaged_dollar_targets": False,
+        "soi_population": "filers",
         "microcosm_commit": "d" * 40,
     }
     identity.update(changes)
     return {
         "schema_version": 3,
         "yardstick": {
+            "soi_population": identity["soi_population"],
             "fiscal_registry": {
                 "ledger_facts": {"sha256": identity["ledger_facts"]},
                 "congressional_district_vintage_crosswalk": {
@@ -136,7 +152,7 @@ def scorecard(**changes: Any) -> dict[str, Any]:
                 "age_targets": identity["age_targets"],
                 "allow_unaged_dollar_targets": identity["allow_unaged_dollar_targets"],
                 "environment": {"microcosm_commit": identity["microcosm_commit"]},
-            }
+            },
         },
         "artifacts": {
             "incumbent": {"identity": {"sha256": identity["incumbent"]}},
@@ -169,6 +185,7 @@ SCORECARD_IDENTITY = {
     "crosswalk_sha256": "2" * 64,
     "age_targets": True,
     "allow_unaged_dollar_targets": False,
+    "soi_population": "filers",
     "microcosm_commit": "d" * 40,
 }
 

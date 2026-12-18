@@ -1,15 +1,18 @@
 """US gate scopes and bindings over today's gates (microcosm#1585 item 11).
 
 ``us/gates.json`` declares every US gate the four build tools evaluate; the
-battery decides the base builder's (PR 3b) and runs beside the other three
-tools' own gates in shadow (PR 2). These tests hold the spec to today's
-code. Each scope is a closed-world share of the spec with pinned digests;
-every declared threshold equals the constant or keyword default today's gate
-uses; every declared entry is wired at a site in its tool, a shadow site
-calling the gate its binding calls; and a fault injected into a shadowed gate
-fails it identically in today's code and in the battery, in the entry's own
-phase. The base builder's own fault injection, where the battery blocks, is
-in ``test_us_puf_support_base_gate_battery.py``.
+battery decides the base builder's (PR 3b) and the ACS local release tool's
+(PR 3c), and runs beside the other two tools' own gates in shadow (PR 2).
+These tests hold the spec to today's code. Each scope is a closed-world share
+of the spec with pinned digests; every declared threshold equals the
+constant or keyword default today's gate uses, but for the ACS local
+release's own thresholds, which only the spec holds; every declared entry is
+wired at a site in its tool, a shadow site calling the gate its binding calls; and
+a fault injected into a shadowed gate fails it identically in today's code
+and in the battery, in the entry's own phase. The fault injection of the
+tools whose gates the battery decides, where it blocks, is in
+``test_us_puf_support_base_gate_battery.py`` and
+``test_us_acs_local_gate_battery.py``.
 """
 
 from __future__ import annotations
@@ -19,6 +22,8 @@ import inspect
 import json
 from dataclasses import replace
 
+import numpy as np
+import pandas as pd
 import pytest
 
 from microcosm.build import FitWeightRecord
@@ -35,6 +40,7 @@ from microcosm.build.us_runtime.battery_bindings import (
     USCheckBinding,
     declared_value,
     resolve_reference,
+    us_entry_thresholds,
     us_gate_registry,
     us_gate_specs,
 )
@@ -54,6 +60,9 @@ from microcosm.build.us_runtime.gate_shadow import (
     shadow_gate,
     shadow_value,
 )
+from microcosm.build.us_runtime.take_up import US_TAKE_UP_SHARE_BAND
+from microcosm.calibrate.registry import TargetRegistry, TargetSpec
+from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_gate_shadow import (
     load_us_gate_tool,
     shadow_wiring,
@@ -61,8 +70,9 @@ from test_support.microcosm_build.us_gate_shadow import (
 
 #: The scopes PR 2 has declared so far, each wired in its tool.
 WIRED_SCOPES = ("us_base", "us_pool", "us_national", "us_local")
-#: The scopes their tools still run in shadow; the battery decides us_base's.
-SHADOW_SCOPES = ("us_pool", "us_national", "us_local")
+#: The scopes their tools still run in shadow; the battery decides us_base's
+#: and us_local's.
+SHADOW_SCOPES = ("us_pool", "us_national")
 
 #: Each scope's pinned digests. They move only when the scope's entries,
 #: parameters, phases or the manifest's policy line do. The policy line's
@@ -100,37 +110,77 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
     "us_national": {
         # Moved by the SSI take-up and release-gate entries that pin the
         # thresholds they compare against (review of #1635, round 2), and by
-        # the QRF tail gate's notes, which now say it grades base weights, and
-        # by the child-support channel floor (0.002 to 0.001, #1676), and by
-        # the relationship gate's unmarried-partner share band (#38), and by
-        # the CPS educational-attainment signal gate's entry (#1356).
+        # the QRF tail gate's notes, which now say it grades base weights, by
+        # the child-support channel floor (0.002 to 0.001, #1676), by the
+        # relationship gate's unmarried-partner share band (#38), by the CPS
+        # educational-attainment signal gate's entry (#1356), and by the
+        # infant-support entry (#1888), which grades only the age-0 count.
         # Moved by the policy text's rewrite (review of #2023).
+        # Moved by the export input-mass entry, which now compares with the
+        # national line's current build on the shared rule (microcosm#2088),
+        # then by its values, structural columns and summed term (María's
+        # ruling of 16 December 2026).
         "gates_manifest_sha256": (
-            "ccce1a45adccd3a434fca45f084859e583056272a3211a93e357c0a46028a4d9"
+            "1dec6518638f378f10b6dd77fdefca283122de94761684840383b53dfbe31d93"
         ),
         "policy_sha256": (
-            "d4fcc85226bf7d21fe17ef908f1af9d7510a312a0a687ed616c3a69f86052b06"
+            "b35ba63fe5b4b7134e6481bfbd5e3469491846fce007637924f962df2b53794c"
         ),
         "spec_fingerprint": (
-            "ba6620ee534f93019d0c4214c2d6b64da383ce6d0195227918dd1e719417a1a7"
+            "8bb1b25ccf51104c94461ae505d04b0f24c55dceb5cd60ca4d7214d4973ab78d"
         ),
     },
     "us_local": {
         # Moved by the entries that pin the thresholds they compare against
         # (review of #1635, rounds 1 and 2), then by the lane's two ESI
         # premium entries (microcosm#454, d2283 PR 0), then by the ACA
-        # take-up stage's diagnostic entry (microcosm#1720).
-        # Moved by the policy text's rewrite (review of #2023).
+        # take-up stage's diagnostic entry (microcosm#1720), then by the block
+        # location's run condition, the two ESI entries' waivability and the
+        # notes of those three and the district ESS entry (#1585 item 11,
+        # PR 3c).
+        # Moved by the policy text's rewrite (review of #2023), by the ACS
+        # SPM-unit entry (microcosm#1023), by the SNAP take-up stage's
+        # entry (microcosm#1712 part B), and by the take-up gate's ACS SNAP
+        # share band leaving it (review of #2135).
         "gates_manifest_sha256": (
-            "127e036dd1dcd0451c19f8c27d77f67f8a2d15cce9e92dd9a5697744c7d20026"
+            "425880e486ced4fde798e6d3c769b4f6fdb2893629792dd3c23ac237099e1990"
         ),
         "policy_sha256": (
-            "cb21d4dfa9a779fd680a7dabe97210886fd3b0fe9feb706f8f95f1329b2b8759"
+            "bcbb6369242dabd5500dbfe5412720c94cc2ee2a102137c0803ab042d2bb0351"
         ),
         "spec_fingerprint": (
-            "5e6f22c5d4522fa9307bb293573187468413c0015c361f73e597572bdea6b010"
+            "8b7381e90a04ff7f79861388e5bb35df7d13869c7b4a0584eb3ebe7d1fd36322"
         ),
     },
+}
+
+#: The ACS local release's own thresholds, by check: no other tool's code
+#: reads them, so their gates take them as keywords without a default and the
+#: check file is their only source (#1585 item 11, PR 3c). The thresholds the
+#: local gates share with another tool's code stay pinned.
+CHECK_FILE_ONLY_THRESHOLDS: dict[str, frozenset[str]] = {
+    "take_up_signal": frozenset(
+        {
+            "discretionary_share_factors",
+            "medicare_aged_share_floor",
+            "head_start_share_factors",
+        }
+    ),
+    "ssi_medicaid_take_up_signal": frozenset(
+        {
+            "residual_relative_tolerance",
+            "saturated_relative_tolerance",
+            "acs_local_ssi_band_relative_tolerance",
+        }
+    ),
+    "aca_take_up_signal": frozenset(
+        {
+            "residual_relative_tolerance",
+            "saturated_relative_tolerance",
+            "acs_local_aca_returns_relative_tolerance",
+        }
+    ),
+    "snap_take_up_signal": frozenset({"residual_relative_tolerance"}),
 }
 
 #: The arguments each tool's parser needs to report its defaults.
@@ -248,12 +298,87 @@ def test_every_routed_threshold_equals_todays_default(scope) -> None:
             binding.tool["_parse_args"](MINIMAL_ARGV[scope]) if spec.flags else None
         )
         for key in spec.parameters:
-            today = (
-                getattr(parsed, spec.flags[key])
-                if key in spec.flags
-                else defaults[key].default
-            )
+            if key in spec.flags:
+                today = getattr(parsed, spec.flags[key])
+            elif defaults[key].default is inspect.Parameter.empty:
+                # No value in code: the check file is the only source.
+                assert scope == "us_local", (entry.id, key)
+                assert key in CHECK_FILE_ONLY_THRESHOLDS[spec.check], (entry.id, key)
+                continue
+            else:
+                today = defaults[key].default
             assert _same(entry.parameters[key], today), (entry.id, key)
+
+
+def test_the_local_releases_own_thresholds_have_no_value_in_code() -> None:
+    binding = _check_binding("us_local")
+    for check, keys in CHECK_FILE_ONLY_THRESHOLDS.items():
+        spec = binding.checks[check]
+        assert keys <= spec.parameters, check
+        assert not keys & set(spec.pinned), check
+        gate = resolve_reference(spec.gate, tool=binding.tool)
+        parameters = inspect.signature(gate).parameters
+        for key in keys:
+            assert parameters[key].kind is inspect.Parameter.KEYWORD_ONLY, key
+            assert parameters[key].default is inspect.Parameter.empty, key
+
+
+def test_a_declared_local_threshold_is_the_one_its_gate_grades_with(
+    tmp_path, monkeypatch
+) -> None:
+    # Where a pinned threshold off today's constant fails its entry closed
+    # (below), the lane's own thresholds reach the gate as declared.
+    tool = load_us_gate_tool("us_local")
+    received: dict[str, object] = {}
+
+    def gate(frame, **thresholds):
+        received.update(thresholds)
+        return GateResult(name="acs_local_take_up_signal", passed=True)
+
+    monkeypatch.setattr(tool, "acs_local_take_up_signal_gate", gate)
+    scoped = us_scoped_gate_manifest("us_local")
+    altered = replace(
+        scoped,
+        gates=tuple(
+            replace(
+                entry,
+                parameters={**entry.parameters, "medicare_aged_share_floor": 0.5},
+            )
+            if entry.id == "us_local_take_up"
+            else entry
+            for entry in scoped.gates
+        ),
+    )
+    battery = USGateEnforcement(
+        altered,
+        scope="us_local",
+        release_id="us_local-declared-threshold",
+        report_path=tmp_path / "us_local.gate_battery_report.json",
+        registry=us_gate_registry("us_local", tool=vars(tool)),
+        release_candidate=True,
+        conditions={"staging_location_rule_block_v1": False},
+    )
+    battery.gate(["us_local_take_up"], EvidenceContext(frame=object()))
+    assert battery.outcome("us_local_take_up").status is GateStatus.PASSED
+    declared = us_entry_thresholds(altered, "us_local_take_up")
+    assert received == {
+        key: declared[key] for key in CHECK_FILE_ONLY_THRESHOLDS["take_up_signal"]
+    }
+    assert received["medicare_aged_share_floor"] == 0.5
+
+
+def test_the_local_take_up_share_bands_are_pinned_to_the_shared_bands() -> None:
+    # The bands the local take-up gate grades (TANF's; SNAP has none since
+    # microcosm#1712 part B) are the shared take-up bands other entries pin,
+    # so the entry's declared bands follow them as theirs do (review of
+    # #2041).
+    spec = _check_binding("us_local").checks["take_up_signal"]
+    assert "share_bands" in spec.pinned
+    assert "share_bands" not in spec.parameters
+    bands = resolve_reference(spec.pinned["share_bands"], tool=None)
+    assert bands
+    for column, band in bands.items():
+        assert band is US_TAKE_UP_SHARE_BAND[column], column
 
 
 @pytest.mark.parametrize("scope", WIRED_SCOPES)
@@ -476,48 +601,58 @@ def test_a_declared_threshold_off_todays_constant_fails_closed_and_blocks(
     assert "differs from today's" in outcome.result.failures[0]
 
 
-def test_a_blocking_district_collapse_fails_both_verdicts_on_one_line(
+def _local_battery(tmp_path, *, release_candidate: bool = True) -> USGateEnforcement:
+    return USGateEnforcement(
+        us_scoped_gate_manifest("us_local"),
+        scope="us_local",
+        release_id="us_local-district-ess",
+        report_path=tmp_path / "us_local.gate_battery_report.json",
+        registry=_registry("us_local"),
+        release_candidate=release_candidate,
+        conditions={"staging_location_rule_block_v1": False},
+    )
+
+
+def test_a_blocking_district_collapse_fails_on_one_line_and_does_not_block(
     tmp_path,
 ) -> None:
     # The district ESS gate fails a blocking collapse on its counts, with no
-    # failure line, and a result that fails must name why. Both verdicts read
-    # the line district_ess_collapse_failures makes from the counts; before,
-    # the battery recorded an evaluation error and today's verdict a pass.
+    # failure line, and a result that fails must name why: the binding reads
+    # the line district_ess_collapse_failures makes from the counts. The
+    # entry is diagnostic, so the battery records the failure and does not
+    # stop; under --district-ess-gate-blocking the tool's own code does.
     tool = vars(load_us_gate_tool("us_local"))
-    shadow = _shadow(tmp_path, "us_local")
+    battery = _local_battery(tmp_path)
     origin = {
         "design": {"effective_sample_size_by_district": {"0601": 100.0, "0602": 80.0}},
         "calibrated": {
             "effective_sample_size_by_district": {"0601": 20.0, "0602": 60.0}
         },
     }
-    with active_gate_shadow(shadow):
-        entry = shadow_value(
-            "us_local_district_ess_collapse",
-            lambda: tool["district_ess_collapse_gate"](
-                origin, relative_floor=0.25, absolute_floor=15.0, blocking=True
-            ),
-            EvidenceContext(
-                artifacts={"weight_origin": origin, "district_ess_blocking": True}
-            ),
-            verdict=tool["_legacy_district_ess_verdict"],
-        )
-    # Today's entry is written as before: failing, with its counts only.
+    # The tool's own entry is written as before: failing, with its counts only.
+    entry = tool["district_ess_collapse_gate"](
+        origin, relative_floor=0.25, absolute_floor=15.0, blocking=True
+    )
     assert (entry["passed"], entry["failures"], entry["n_collapsed"]) == (
         False,
         [],
         1,
+    )
+    (outcome,) = battery.gate(
+        ["us_local_district_ess_collapse"],
+        EvidenceContext(
+            artifacts={"weight_origin": origin, "district_ess_blocking": True}
+        ),
     )
     line = (
         "blocking district ESS gate: congressional districts with a calibrated "
         "Kish ESS 1 of 2 below 0.25 x their design-weight Kish ESS; 0 of 2 "
         "below 15"
     )
-    outcome = shadow.outcome("us_local_district_ess_collapse")
-    assert outcome is not None and outcome.status is GateStatus.FAILED
+    assert outcome.status is GateStatus.FAILED
     assert outcome.result.failures == (line,)
-    assert tool["_legacy_district_ess_verdict"](entry).failures == (line,)
-    assert shadow.differences() == ()
+    assert tool["district_ess_collapse_failures"](entry) == [line]
+    assert battery.blocked_at_phase is None
 
 
 @pytest.mark.parametrize(
@@ -533,36 +668,131 @@ def test_a_blocking_district_collapse_fails_both_verdicts_on_one_line(
         ),
     ],
 )
-def test_a_report_only_district_entry_it_cannot_evaluate_passes_both_verdicts(
+def test_a_report_only_district_entry_it_cannot_evaluate_passes(
     tmp_path, origin
 ) -> None:
     # Report-only, the district ESS gate passes an entry it cannot evaluate
     # and keeps the reason as a failure line. A result that passes must name
     # nothing, so the binding reads district_ess_collapse_failures, which
-    # gives no line for a passing entry, as today's verdict does; before,
-    # the binding kept the entry's line and GateResult refused it, which the
-    # shadow recorded as a difference (review of #1635).
+    # gives no line for a passing entry; before, the binding kept the entry's
+    # line and GateResult refused it (review of #1635).
     tool = vars(load_us_gate_tool("us_local"))
-    shadow = _shadow(tmp_path, "us_local")
-    with active_gate_shadow(shadow):
-        entry = shadow_value(
-            "us_local_district_ess_collapse",
-            lambda: tool["district_ess_collapse_gate"](
-                origin, relative_floor=0.25, absolute_floor=15.0, blocking=False
-            ),
-            EvidenceContext(
-                artifacts={"weight_origin": origin, "district_ess_blocking": False}
-            ),
-            verdict=tool["_legacy_district_ess_verdict"],
-        )
-    # Today's entry is written as before: passing, with its reason.
+    battery = _local_battery(tmp_path)
+    # The tool's own entry is written as before: passing, with its reason.
+    entry = tool["district_ess_collapse_gate"](
+        origin, relative_floor=0.25, absolute_floor=15.0, blocking=False
+    )
     assert entry["passed"] is True and entry["criteria_met"] is None
     assert len(entry["failures"]) == 1
-    outcome = shadow.outcome("us_local_district_ess_collapse")
-    assert outcome is not None and outcome.status is GateStatus.PASSED
+    (outcome,) = battery.gate(
+        ["us_local_district_ess_collapse"],
+        EvidenceContext(
+            artifacts={"weight_origin": origin, "district_ess_blocking": False}
+        ),
+    )
+    assert outcome.status is GateStatus.PASSED
     assert outcome.result.failures == ()
-    assert tool["_legacy_district_ess_verdict"](entry).failures == ()
-    # Differences include the shadow's own errors, such as a refused result.
+    assert tool["district_ess_collapse_failures"](entry) == []
+
+
+def _infant_frame(household_weights: list[float], *, infants: int) -> Frame:
+    """One adult per household, and one infant in each of the first ``infants``."""
+
+    ids = np.arange(1, len(household_weights) + 1, dtype="int64")
+    person = pd.concat(
+        [
+            pd.DataFrame({"person_household_id": ids, "age": 35.0}),
+            pd.DataFrame({"person_household_id": ids[:infants], "age": 0.0}),
+        ],
+        ignore_index=True,
+    )
+    person["person_id"] = np.arange(1, len(person) + 1, dtype="int64")
+    for offset, entity in enumerate(("tax_unit", "spm_unit", "family"), start=1):
+        person[f"person_{entity}_id"] = person["person_household_id"] + offset * 100_000
+    person["person_marital_unit_id"] = person["person_id"] + 400_000
+    tables = {
+        "person": person,
+        "household": pd.DataFrame({"household_id": ids}),
+        "tax_unit": pd.DataFrame({"tax_unit_id": ids + 100_000}),
+        "spm_unit": pd.DataFrame({"spm_unit_id": ids + 200_000}),
+        "family": pd.DataFrame({"family_id": ids + 300_000}),
+        "marital_unit": pd.DataFrame(
+            {"marital_unit_id": person["person_id"].to_numpy() + 400_000}
+        ),
+    }
+    weights = Weights(
+        values=np.asarray(household_weights, dtype=np.float64),
+        kind=WeightKind.CALIBRATED,
+    )
+    return Frame(tables, US_SCHEMA, {"household": weights})
+
+
+def _age_0_target(value: float, period: int) -> TargetSpec:
+    name = f"census_pep.cy{period}.national_resident_population_age.age_0.population"
+    return TargetSpec(
+        name=name,
+        entity="household",
+        value=value,
+        measure=name,
+        period=period,
+        source="Census PEP, synthetic",
+        family="census_population",
+        metadata={
+            "materializer": "population_age",
+            "target_role": "population_age",
+            "geography_scope": "national",
+            "age_lower_bound": "0",
+            "age_upper_bound": "1",
+        },
+    )
+
+
+@pytest.mark.parametrize("period", [2023, 2024])
+def test_the_infant_support_binding_passes_every_argument(tmp_path, period) -> None:
+    # The binding maps the registry, the base frame and the period onto the
+    # gate. A mixed-year registry needs the period, and the starting ESS
+    # comes from the base frame, so the battery's verdict and details match a
+    # direct call only when every argument arrives (review of #1892, round 2).
+    tool = vars(load_us_gate_tool("us_national"))
+    shadow = _shadow(tmp_path, "us_national")
+    registry = TargetRegistry(
+        [_age_0_target(90.0, 2023), _age_0_target(100.0, 2024)], country="us"
+    )
+    export = _infant_frame([100.0], infants=1)
+    base = _infant_frame([50.0, 50.0], infants=2)
+
+    def direct() -> GateResult:
+        return tool["us_infant_support_signal_gate"](
+            export, target_registry=registry, starting_frame=base, period=period
+        )
+
+    with active_gate_shadow(shadow):
+        result = shadow_gate(
+            "us_national_infant_support",
+            direct,
+            EvidenceContext(
+                frame=export,
+                artifacts={
+                    "target_registry": registry,
+                    "base_frame": base,
+                    "period": period,
+                },
+            ),
+        )
+    expected = direct()
+    assert result.passed is (period == 2024)
+    assert (result.passed, result.failures) == (expected.passed, expected.failures)
+    assert result.details["age_0_target"]["value"] == (
+        90.0 if period == 2023 else 100.0
+    )
+    assert result.details["starting_age_0_effective_sample_size"] == 2.0
+    outcome = shadow.outcome("us_national_infant_support")
+    assert outcome is not None
+    assert outcome.status is (
+        GateStatus.PASSED if period == 2024 else GateStatus.FAILED
+    )
+    assert outcome.result.failures == expected.failures
+    assert outcome.result.details == expected.details
     assert shadow.differences() == ()
 
 

@@ -12,6 +12,11 @@ import pandas as pd
 import pytest
 
 from microcosm.build import FitWeightRecord, GateResult
+from microcosm.build.stage_resource_use import (
+    FIGURE_NAMES,
+    MEMORY_MEASURE,
+    READING_INTERVAL_SECONDS,
+)
 from microcosm.build.us_runtime.acs_sources import (
     AcsSourceArtifact,
     AcsSourceManifest,
@@ -261,6 +266,7 @@ def test_parser_exposes_production_defaults_and_transfer_controls() -> None:
 def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    fake_telemetry_emitters,
     staging_hours_pass: bool,
     esi_premiums: str,
     allow_default: bool,
@@ -325,9 +331,15 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     # What build_optional_acs_multispine records for the separate ASEC-channel
     # income transfer pass (microcosm#1022).
     income_receipt = {"issue": "microcosm#1022", "donor_channel": "asec"}
+    # What build_optional_acs_multispine records for the ACS adult-nonrelative
+    # SPM-unit split (microcosm#1023).
+    spm_receipt = {"issue": "microcosm#1023", "persons_moved": 0}
     # What build_optional_acs_multispine records for the shared transfer's
     # tax-scale predictors (microcosm#2022).
     tax_scale_receipt = {"issue": "microcosm#2022", "sources": ["invented"]}
+    # What build_optional_acs_multispine records for the asset call that reads
+    # household SNAP receipt (microcosm#1712).
+    snap_asset_receipt = {"issue": "microcosm#1712", "fits": 1}
     # What build_optional_acs_multispine records for the native FS receipt
     # anchor (microcosm#1022).
     anchor_receipt = {"issue": "microcosm#1022", "snap": {"units_anchored": 1}}
@@ -477,7 +489,9 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
                 ],
                 "acs_local_work_disability": work_disability_receipt,
                 "acs_local_income_transfer": income_receipt,
+                "acs_local_spm_units": spm_receipt,
                 "acs_local_tax_scale_predictors": tax_scale_receipt,
+                "acs_local_snap_asset_predictors": snap_asset_receipt,
                 "acs_local_receipt_anchors": anchor_receipt,
                 "acs_local_status_inputs": status_receipt,
                 "acs_local_se_health_premiums": se_health_receipt,
@@ -538,6 +552,22 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
             details={"review_bar": 0.1},
         )
 
+    def fake_snap_asset_donor(frame):
+        assert frame is base
+        order.append("snap_asset_donor")
+
+    def fake_snap_asset_gate(frame, *, receipt, target_families):
+        assert frame is labelled
+        assert receipt is snap_asset_receipt
+        assert target_families is transfer_plan
+        order.append("snap_asset_gate")
+        return GateResult(
+            name="acs_local_snap_asset_predictors_signal",
+            passed=True,
+            failures=(),
+            details={"threshold": 3000.0},
+        )
+
     def fake_sipp_load(path, *, time_period):
         captured["sipp_load"] = (path, time_period)
         order.append("sipp_load")
@@ -584,6 +614,17 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
             passed=True,
             failures=(),
             details={"snap": {"units_anchored": 1}},
+        )
+
+    def fake_spm_unit_gate(frame, *, receipt):
+        assert frame is combined
+        assert receipt is spm_receipt
+        order.append("spm_unit_gate")
+        return GateResult(
+            name="acs_local_spm_unit_signal",
+            passed=True,
+            failures=(),
+            details={"adult_nonrelatives": 0},
         )
 
     def fake_work_disability_gate(frame, *, receipt):
@@ -696,6 +737,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     monkeypatch.setattr(
         builder, "acs_local_work_disability_signal_gate", fake_work_disability_gate
     )
+    monkeypatch.setattr(builder, "acs_local_spm_unit_signal_gate", fake_spm_unit_gate)
     monkeypatch.setattr(
         builder, "acs_local_receipt_anchor_signal_gate", fake_receipt_anchor_gate
     )
@@ -709,6 +751,10 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     )
     monkeypatch.setattr(
         builder, "acs_local_tax_scale_predictor_signal_gate", fake_tax_scale_gate
+    )
+    monkeypatch.setattr(builder, "require_acs_snap_asset_donor", fake_snap_asset_donor)
+    monkeypatch.setattr(
+        builder, "acs_local_snap_asset_predictor_signal_gate", fake_snap_asset_gate
     )
     monkeypatch.setattr(
         builder,
@@ -914,6 +960,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "work_disability_inputs": True,
         "status_inputs": True,
         "income_transfer": True,
+        "split_adult_nonrelative_spm_units": True,
         "se_health_premiums": True,
         "weeks_deferrals": True,
         "group_quarters_housing": True,
@@ -922,6 +969,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "wic_take_up": True,
         "semp_covers_partnership_income": True,
         "tax_scale_predictors": True,
+        "snap_asset_predictors": True,
         "donor_channel": builder.ACS_DONOR_CHANNEL_AUTO,
         "seed": 11,
         "n_estimators": 32,
@@ -939,8 +987,10 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     # microcosm#1022: the native FS receipt anchor's gate grades the pooled
     # frame first, before any stage that replaces the frame. microcosm#454:
     # the ESI premium donor is qualified first, and its gates run last,
-    # before the H5 is written.
+    # before the H5 is written. microcosm#1023: the SPM-unit gate grades the
+    # pooled frame after the receipt anchor's gate and the SPM role's check.
     assert order == [
+        "snap_asset_donor",
         "esi_premium_donor",
         "sipp_load",
         "filing_load",
@@ -949,10 +999,12 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "auto_loans_donor_load",
         "acs_fetch",
         "receipt_anchor_gate",
+        "spm_unit_gate",
         "immigration",
         "work_disability_gate",
         "income_gate",
         "tax_scale_gate",
+        "snap_asset_gate",
         "ssi_disability",
         "ssi_disability_gate",
         "voluntary_filing",
@@ -1024,6 +1076,15 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "failures": [],
         "details": {"review_bar": 0.1},
     }
+    # microcosm#1712: the asset call's receipt and its structural gate, graded
+    # on the declared plan whose shared family drew the three assets first.
+    assert summary["acs_local_snap_asset_predictors"] == snap_asset_receipt
+    assert summary["acs_local_snap_asset_predictors_gate"] == {
+        "name": "acs_local_snap_asset_predictors_signal",
+        "passed": True,
+        "failures": [],
+        "details": {"threshold": 3000.0},
+    }
     assert captured["ssi_donor_base"] is base
     assert captured["sipp_load"] == (sipp_path, 2024)
     assert captured["ssi_seed"] == 11
@@ -1051,6 +1112,13 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "passed": True,
         "failures": [],
         "details": {"snap": {"units_anchored": 1}},
+    }
+    assert summary["acs_local_spm_units"] == spm_receipt
+    assert summary["acs_local_spm_units_gate"] == {
+        "name": "acs_local_spm_unit_signal",
+        "passed": True,
+        "failures": [],
+        "details": {"adult_nonrelatives": 0},
     }
     assert summary["acs_local_work_disability"] == work_disability_receipt
     assert summary["acs_local_work_disability_gate"] == {
@@ -1173,6 +1241,29 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         },
     }
     assert summary["output"]["sha256"] == hashlib.sha256(b"combined-output").hexdigest()
+    # Tracker task 3.1 · 1: the memory footprint and CPU time of each step
+    # that ended before the summary was written, in the manifests' form.
+    # ``export`` is still open then, so its figures are in telemetry only.
+    assert "stage_resource_use" in summary
+    resource_use = summary["stage_resource_use"]
+    assert resource_use["memory_measure"] == MEMORY_MEASURE
+    assert resource_use["reading_interval_seconds"] == READING_INTERVAL_SECONDS
+    [emitter] = fake_telemetry_emitters
+    assert [
+        (entry["run_id"], entry["stage_id"], entry["status"])
+        for entry in resource_use["stages"]
+    ] == [
+        (emitter.run.run_id, step, "completed")
+        for step in (
+            "load_donor",
+            "fetch_acs_sources",
+            "build_multispine",
+            "local_inputs",
+            "audit_inputs",
+        )
+    ]
+    for entry in resource_use["stages"]:
+        assert set(FIGURE_NAMES) <= set(entry), entry["stage_id"]
 
 
 def test_esi_premium_donor_is_qualified_before_fetch(
@@ -1195,6 +1286,7 @@ def test_esi_premium_donor_is_qualified_before_fetch(
     # premium qualification only.
     monkeypatch.setattr(builder, "_require_immigration_donor", lambda *_a, **_k: None)
     monkeypatch.setattr(builder, "_require_income_donor", lambda *_a: None)
+    monkeypatch.setattr(builder, "_require_snap_asset_donor", lambda *_a: None)
     monkeypatch.setattr(builder, "_require_ssi_disability_donor", lambda *_a: None)
 
     def must_not_load_sipp(*_args, **_kwargs):
@@ -1475,6 +1567,67 @@ def test_tax_scale_predictor_gate_failures_abort_staging(monkeypatch) -> None:
     assert graded == [plan, plan]
 
 
+def test_snap_asset_predictor_gate_failures_abort_staging(monkeypatch) -> None:
+    """microcosm#1712: no receipt, or a failed gate, never reaches the audit."""
+
+    builder = _load_builder_module()
+    plan = {"person": {"model_required_numeric": ("bank_account_assets",)}}
+    without = builder.AcsMultispineResult(frame=_frame(), provenance={})
+    with pytest.raises(
+        SystemExit, match=r"no SNAP asset predictor receipt \(microcosm#1712\)"
+    ):
+        builder._require_local_snap_asset_predictors(without, plan=plan)
+
+    receipt = {"issue": "microcosm#1712"}
+    result = builder.AcsMultispineResult(
+        frame=_frame(), provenance={"acs_local_snap_asset_predictors": receipt}
+    )
+    graded: list[object] = []
+
+    def gate(passed):
+        def grade(frame, *, receipt, target_families):
+            graded.append(target_families)
+            return GateResult(
+                name="acs_local_snap_asset_predictors_signal",
+                passed=passed,
+                failures=() if passed else ("invented: drawn again on 1 of 2.",),
+            )
+
+        return grade
+
+    monkeypatch.setattr(
+        builder, "acs_local_snap_asset_predictor_signal_gate", gate(False)
+    )
+    with pytest.raises(
+        SystemExit,
+        match="Local staging SNAP asset predictor gate failed: invented: drawn",
+    ):
+        builder._require_local_snap_asset_predictors(result, plan=plan)
+
+    monkeypatch.setattr(
+        builder, "acs_local_snap_asset_predictor_signal_gate", gate(True)
+    )
+    entries = builder._require_local_snap_asset_predictors(result, plan=plan)
+    assert entries["acs_local_snap_asset_predictors"] is receipt
+    assert entries["acs_local_snap_asset_predictors_gate"]["passed"] is True
+    assert graded == [plan, plan]
+
+
+def test_donor_without_snap_receipt_fails_before_fetch() -> None:
+    """microcosm#1712: the asset call reads the donor's receives_snap; a donor
+    without it stops R1 before any fetch or fit."""
+
+    builder = _load_builder_module()
+    with pytest.raises(
+        SystemExit,
+        match=r"SNAP receipt predictor \(microcosm#1712\): .*carry no 'receives_snap'",
+    ):
+        builder._require_snap_asset_donor(_frame())
+    donor = _frame()
+    spm = donor.table("spm_unit").assign(receives_snap=[True, False])
+    builder._require_snap_asset_donor(donor.replace_tables(spm_unit=spm))
+
+
 def test_dense_donor_coverage_grades_each_call_on_its_rows(monkeypatch) -> None:
     """microcosm#2022 (tax-only): the shared plan's tax families fit on every
     donor row and the rest on --donor-channel, so the coverage gate grades
@@ -1619,6 +1772,44 @@ def test_receipt_anchor_gate_failures_abort_staging(monkeypatch) -> None:
     entries = builder._require_local_receipt_anchors(result)
     assert entries["acs_local_receipt_anchors"] is receipt
     assert entries["acs_local_receipt_anchors_gate"]["passed"] is True
+
+
+def test_spm_unit_gate_failures_abort_staging(monkeypatch) -> None:
+    """microcosm#1023: no receipt, or a failed gate, never reaches the audit."""
+
+    builder = _load_builder_module()
+    without = builder.AcsMultispineResult(frame=_frame(), provenance={})
+    with pytest.raises(SystemExit, match=r"no SPM-unit receipt \(microcosm#1023\)"):
+        builder._require_local_spm_units(without)
+
+    receipt = {"issue": "microcosm#1023"}
+    result = builder.AcsMultispineResult(
+        frame=_frame(), provenance={"acs_local_spm_units": receipt}
+    )
+    monkeypatch.setattr(
+        builder,
+        "acs_local_spm_unit_signal_gate",
+        lambda frame, *, receipt: GateResult(
+            name="acs_local_spm_unit_signal",
+            passed=False,
+            failures=("acs_2024_1yr: 2 adult roommate(s) share an SPM unit",),
+        ),
+    )
+    with pytest.raises(
+        SystemExit, match="Local staging SPM-unit gate failed: acs_2024_1yr"
+    ):
+        builder._require_local_spm_units(result)
+
+    monkeypatch.setattr(
+        builder,
+        "acs_local_spm_unit_signal_gate",
+        lambda frame, *, receipt: GateResult(
+            name="acs_local_spm_unit_signal", passed=True, failures=()
+        ),
+    )
+    entries = builder._require_local_spm_units(result)
+    assert entries["acs_local_spm_units"] is receipt
+    assert entries["acs_local_spm_units_gate"]["passed"] is True
 
 
 def test_ssi_disability_stage_failures_abort_staging(monkeypatch) -> None:
@@ -3027,6 +3218,7 @@ def test_donor_without_work_experience_fails_before_fetch(
     # work-experience preflight only.
     monkeypatch.setattr(builder, "_require_immigration_donor", lambda *_a, **_k: None)
     monkeypatch.setattr(builder, "_require_income_donor", lambda *_a: None)
+    monkeypatch.setattr(builder, "_require_snap_asset_donor", lambda *_a: None)
     monkeypatch.setattr(builder, "_require_ssi_disability_donor", lambda *_a: None)
 
     def must_not_fetch(*_args, **_kwargs):
@@ -3226,6 +3418,44 @@ def test_reviewed_limitations_document_the_acs_spm_role() -> None:
     assert limitation["rule"] == receipt["rule"]
     assert limitation["counts"]["housing_units_classified_only_by_role"] == 1
     assert limitation["validation"] == "experiments/acs-spm-role-asec-validation.md"
+    assert limitation["calibration_blocker"] is False
+    assert "split_validation" not in limitation
+
+
+def test_reviewed_limitations_document_the_acs_spm_role_on_the_split() -> None:
+    """microcosm#1061: a role derived on the split partition says so, with the
+    split-off units and the 15-to-17-year-olds who head them."""
+
+    builder = _load_builder_module()
+    frame = _frame(spines=("asec_puf", "acs_2024_1yr"))
+    frame.table("household")["TYPEHUGQ"] = [np.nan, 1.0]
+    receipt = {
+        **_spm_role_receipt(persons=1),
+        "partition": "household, with each split-off person alone",
+        "split_off_spm_units": 4,
+        "split_off_persons_aged_15_to_17": 1,
+    }
+    result = builder.AcsMultispineResult(
+        frame=frame,
+        provenance={
+            "geography_ladder": {"applied": True, "seed": 3},
+            "spm_independence_role": receipt,
+        },
+    )
+
+    limitation = builder._reviewed_limitations(
+        result, transfer_coverage={}, input_null_audit=[]
+    )[-1]
+
+    assert limitation["id"] == "acs_spm_independence_role_split_partition"
+    assert limitation["partition"] == receipt["partition"]
+    assert limitation["counts"]["split_off_spm_units"] == 4
+    assert limitation["counts"]["split_off_persons_aged_15_to_17"] == 1
+    assert "independent minor" in limitation["treatment"]
+    assert "microcosm#1023" in limitation["reason"]
+    assert limitation["split_validation"] == (
+        "experiments/acs-spm-role-split-heads-receipt.json"
+    )
     assert limitation["calibration_blocker"] is False
 
 

@@ -21,6 +21,8 @@ Before that, the same commands run files-only as a rehearsal (section 5).
 - Time: 13 h 35 min on the 5 December build, with 8 or more cores to use:
   R1 2 h 3 min, the two checks 5 min, R2 11 h 28 min (step 3). The checks'
   5 minutes also predate the AGI check's filing and take-up calculations.
+  R2's SNAP take-up pre-passes, which that build predates, add up to about
+  4.5 hours at its pace (step 3).
 - CPU: start every step from a Terminal, on mains power with the lid open, and
   under `caffeinate -ims` so that the machine stays awake. `ps -o pri,%cpu -p
   <pid>` shows a PRI of about 31 and several hundred percent while R1 draws. A
@@ -43,6 +45,7 @@ export RUN=/abs/path/county-files-final                    # outside the checkou
 export ACS_INPUTS=/abs/path/acs-pums-archives              # outside the checkout
 export DONOR_H5=/abs/path/microcosm_us_2024.h5              # the national build's H5
 export DONOR_MANIFEST=/abs/path/release_manifest.json       # its certified release manifest
+export DONOR_SNAP_TAKE_UP=/abs/path/us_snap_state_take_up.json  # beside that manifest
 export LADDER=/abs/path/us_puma_ladder_2020.npz             # SHA-256 39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8
 export FEED=/abs/path/us-chronicle-feed-00151520/consumer_facts.jsonl
 export FEED_SHA256=6742db9372cbe67247a87ef45403380d062f6fee9c6b0206cd635f0eeb67e5b5
@@ -55,6 +58,15 @@ export PYTHONUNBUFFERED=1
   release manifest from `releases/microcosm-us-2024-national/<build>/`, from
   the Hub once published or from the certified build's folder. R1 checks the
   H5's SHA-256 against the manifest's one microdata artifact.
+- `us_snap_state_take_up.json` is the donor's SNAP take-up report, which
+  certification writes in the same release folder. R2's materialize reads
+  its `fill_propensity` record, the fill factors the donor's SNAP stage
+  measured, and records the file's SHA-256 (microcosm#1712). A donor built
+  before microcosm#2125 stores factors by liquid assets alone; one built
+  after it stores a joint table by income relative to poverty and liquid
+  assets, and its ACS units are placed by their own income. A national
+  built before `b225af4479` has no such record, `12693b9db` among them, and
+  materialize refuses its file in its first minutes.
 - The ladder is the one the proof of concept used. A copy is in the private
   `policyengine/populace-us-staging` dataset at
   `inputs/us-puma-ladder/39a2ab2a/`.
@@ -121,10 +133,38 @@ is in `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`:
 - `donor_sparse_selection_training_set`: the donor manifest's microdata
   artifact. It holds only for a sparse selection, and drops for a dense
   full-row donor.
-- `social_security_cps_reporters_erased_inherited` (microcosm#1178): whether
-  the build's PUF-support records keep their CPS-reported Social Security,
-  which microcosm#1186 fixed where a national base is built. It drops when
-  they do.
+- `social_security_cps_reporters_erased_inherited` (microcosm#1178) covers
+  the erasure of CPS-reported Social Security that microcosm#1186 fixed
+  where a national base is built. Run
+  `tools/check_us_donor_social_security.py` on the donor's published H5.
+  The central deny-list check reads the file first and may read the whole
+  household table. The CLI's own loader selects only the person columns it
+  needs, household IDs and weights. Keep the JSON under the same access rules
+  as the H5 because a small cell can reveal a record's value. Write it outside
+  `$RUN` or explicitly exclude it from the archive in section 6.
+
+  A pass means no CPS reporter is erased in any role and each primary PUF
+  copy's components cover the reported amount after removing the inferred
+  rescaling factors. Coverage allows a relative shortfall up to 1e-6.
+  Every comparison uses binary64 arithmetic. A shortfall or factor spread
+  within rounding of the 1e-6 limit can fall on either side of it, as can a
+  comparison involving subnormal amounts.
+  Support clone 1 is primary. On a legacy table with only a channel column,
+  every PUF-support row counts as primary. A pass does not establish that
+  #1186 ran, that tail copies kept their amounts or that the components
+  match the CPS split.
+
+  If the check passes (exit 0), add the donor's build ID to
+  `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE` in the release tool. The limitation
+  drops only then, because the release reads that register and never runs the
+  check. Any definite fault in any role gives `fail` (exit 1). An erased
+  ASEC-only reporter is enough, and a short primary PUF copy fails even
+  alongside an undetermined one. Only when there are no definite faults can
+  the result be `inconclusive` (exit 1). This happens when no primary PUF copy
+  reports Social Security or when a primary's coverage is undetermined because
+  a required factor is unavailable or its unscaled total is non-finite. The tool
+  refuses an H5 without valid support-role metadata (exit 2). An inconclusive
+  result or a refusal calls for other evidence.
 
 ## 4. Steps
 
@@ -181,6 +221,11 @@ sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sy
   by spine and by state (microcosm#2022). The summary carries both
   (`acs_local_tax_scale_predictors`, `acs_local_start_receipts`). None of
   them needs a flag.
+- R1 then draws the ACS rows' bank, bond and stock assets again, in a call of
+  their own that reads household SNAP receipt: the donor's `receives_snap`
+  and the ACS `FS` answer (microcosm#1712). It checks the donor's
+  `receives_snap` in its first minutes, and the summary carries the call's
+  receipt (`acs_local_snap_asset_predictors`). This needs no flag either.
 
 ### Step 2: the two checks
 
@@ -217,6 +262,7 @@ r2() {
 }
 clean() { test -z "$(git status --porcelain)" || { git status --porcelain; echo "dirty tree"; return 1; }; }
 clean && r2 --stage materialize --feed "$FEED" --feed-sha256 "$FEED_SHA256" \
+  --donor-snap-take-up "$DONOR_SNAP_TAKE_UP" \
   --county-facts "$COUNTY_FACTS" --county-facts-sha256 "$COUNTY_FACTS_SHA256" --sample-fraction 1.0
 clean && r2 --stage calibrate
 r2 --stage qa
@@ -239,10 +285,33 @@ clean && r2 --stage package --out "$RUN/release"
   its remaining CMS APTC recipient count; as on the donor, the other takers
   follow each state's CMS 2024 FPL-band mix (microcosm#1905). Its grade in
   `run_identity.json` is report-only: it never stops the run.
+- After the ACA take-up, materialize assigns the ACS SPM units' SNAP take-up
+  with the national's state stage (microcosm#1712) and writes
+  `acs_local_snap_take_up.npz` to the checkpoint. Two more engine pre-passes
+  come first, over the donor households and then the ACS households, for
+  each unit's share of 2024's months with a SNAP benefit. Timed one batch at
+  a time on Colorado's rows and carried to the full file, in batches of
+  20,000 households, they take between about 16 minutes and about 4.5 hours,
+  depending on the engine's pace on the machine; the worker pool runs batches
+  side by side where memory allows. No full run has timed them yet. A unit
+  with `receives_snap` takes up. Staging sets it from the household's `FS`
+  answer, which says only that someone in the housing unit received SNAP,
+  so `FS` constrains which of the household's SPM units carry it. Of the
+  units with a SNAP month in 2024, the others are drawn to each state's FNS
+  households less the donor rows' part, ordered by the donor's fill
+  factors: liquid assets for an asset-only donor, and for a joint donor each
+  unit's own income relative to poverty and its household's liquid assets.
+  A unit with
+  no SNAP month draws at the state's full
+  rate: its FNS households over the donor and ACS units with a SNAP
+  benefit, counted by month. Its gate stops the run on a failure, before
+  the engine pass. Finalize's take-up gate reports the share of all ACS SPM
+  units taking SNAP up without grading it.
 - `age` in `--families` adds the Census Vintage 2025 state age groups, fifteen
   in each state and DC, and moves each state's population total to the same
-  estimates; the district and county totals keep their ladder shares of it
-  (microcosm#1528; [the state age groups](us-acs-local-state-age.md)).
+  estimates; each district total is the sum of its ACS age bands nested in
+  them (microcosm#2036), and the county totals keep their ladder shares of
+  it (microcosm#1528; [the state age groups](us-acs-local-state-age.md)).
 - `aca` in `--families` adds the CMS 2024 Marketplace APTC recipients of each
   state and DC, 51 rows: the counts the ACA take-up above aims at, so the
   solve targets them too instead of being free to move the takers' weights
@@ -271,6 +340,14 @@ clean && r2 --stage package --out "$RUN/release"
   commit it after materialize and before calibrate (section 3). The `clean`
   check before calibrate then holds, and calibrate refuses a donor without
   its entry before it solves.
+- QA's engine pass over each chunk also feeds two SNAP reports
+  (microcosm#1712), and package ships them in the release:
+  `us_snap_caseload_composition_holdout.json`, the national's held-out
+  composition report (#1714) over every row and for each spine apart, and
+  `us_snap_state_fit.json`, the calibration's state SNAP households and
+  benefits, target against fitted, beside the composition's figures for each
+  state. Both are informational and never graded; `spine_qa.json` records the
+  sha256 of each.
 - One stage per process, so a stop resumes at its stage.
 - `r2` and `clean` are shell functions, so the block runs the same in bash
   and zsh, the macOS default shell.
@@ -342,8 +419,10 @@ the rehearsal runs there.
 
 ## 6. What to send, and when to stop
 
-Send the logs and JSON records after step 2, and after step 4 or any stop,
-never the H5s:
+Send the logs and JSON records after step 2, and after step 4 or any stop.
+Keep the H5s and the donor Social Security check's JSON private. The command
+below collects every JSON under `$RUN`, so keep that report outside `$RUN`
+unless you explicitly exclude it from the archive.
 
 ```bash
 ( cd "$RUN" && out="$HOME/county-files-evidence-$(date -u +%Y%m%dT%H%M%SZ).tar.gz" && find . -type f \( -name '*.json' -o -name '*.log' -o -name '*.csv' \) -not -name '*.h5' -print0 | tar -czf "$out" --null -T - && echo "$out" )

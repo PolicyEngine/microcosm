@@ -31,6 +31,10 @@ from test_support.microcosm_build.frame_contents import (
     frame_contents_sha256,
     with_receipts,
 )
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    armed_local_gate_battery,
+    passing_self_employment_identity,
+)
 from test_support.microcosm_build.us_local_materialize_pool import (
     materialize_stand_in,
 )
@@ -1022,7 +1026,9 @@ def _materialize_county_fixture(
     )
     monkeypatch.setattr(module, "_require_local_hours", lambda *_a: None)
     monkeypatch.setattr(
-        module, "_require_acs_self_employment_identity", lambda *_a: None
+        module,
+        "_require_acs_self_employment_identity",
+        passing_self_employment_identity,
     )
     # microcosm#1019: the ACS take-up stage needs SPM-unit origin tags this
     # geography fixture does not carry; this test checks county hooks only.
@@ -1031,14 +1037,15 @@ def _materialize_county_fixture(
         "_with_local_take_up",
         lambda frame, *, seed: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
-    # microcosm#1020/#1021/#1022: this fixture's staging summary records no
-    # immigration, work/disability, income-transfer, SSI disability-criteria or
-    # SNAP receipt-anchor stage; this test checks county hooks only.
+    # microcosm#1020/#1021/#1022/#1023: this fixture's staging summary records
+    # no immigration, work/disability, income-transfer, SSI disability-criteria,
+    # SNAP receipt-anchor or SPM-unit stage; this test checks county hooks only.
     monkeypatch.setattr(module, "_require_local_immigration", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_work_disability", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_income_transfer", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_a: None)
+    monkeypatch.setattr(module, "_require_local_spm_units", lambda *_a: None)
     # Nor the engine it ran on; this test checks county hooks only.
     monkeypatch.setattr(module, "_require_staging_engine", lambda *_a, **_k: None)
 
@@ -1073,6 +1080,14 @@ def _materialize_county_fixture(
         lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
     monkeypatch.setattr(module, "_write_aca_take_up", lambda *_a: "stub")
+    # microcosm#1712 part B: likewise the SNAP take-up stage.
+    monkeypatch.setattr(module, "acs_local_snap_take_up_targets", lambda *_a, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_snap_take_up",
+        lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
+    )
+    monkeypatch.setattr(module, "_write_snap_take_up", lambda *_a: "stub")
     monkeypatch.setattr(
         module.cd_surface,
         "sample_staging_frame",
@@ -1297,6 +1312,13 @@ def _export_county_fixture(module, monkeypatch, run, out_h5, weights):
         lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
     )
     monkeypatch.setattr(module, "_with_recorded_aca_take_up", lambda frame, *a: frame)
+    # microcosm#1712 part B: and the recorded SNAP take-up.
+    monkeypatch.setattr(
+        module,
+        "_recorded_snap_take_up",
+        lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
+    )
+    monkeypatch.setattr(module, "_with_recorded_snap_take_up", lambda frame, *a: frame)
     monkeypatch.setattr(
         module,
         "_with_live_stored_inputs",
@@ -1307,13 +1329,16 @@ def _export_county_fixture(module, monkeypatch, run, out_h5, weights):
     # written above stands for that file, so the run identity names its digest.
     identity["staging_sha256"] = module._sha256(run.args.staging_h5)
     run.args.out_h5 = out_h5
-    module._write_calibrated_artifact(
-        run.args,
-        weights,
-        identity,
-        {},
-        code=module._repo_code_identity(allow_dirty=True),
-    )
+    # The calibrate stage arms the gate battery the write's checks go through
+    # (microcosm#1585 item 11).
+    with armed_local_gate_battery(module, run.args.checkpoint_dir):
+        module._write_calibrated_artifact(
+            run.args,
+            weights,
+            identity,
+            {},
+            code=module._repo_code_identity(allow_dirty=True),
+        )
     return pd.read_hdf(out_h5, "household")
 
 

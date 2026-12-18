@@ -110,10 +110,16 @@ POST_REFERENCE_ECPS_REQUIRED_INPUTS = (
     "detailed_industry_recode",
     "major_industry_recode",
     "worked_last_year",
+    # PolicyEngine/microcosm#776: the immigration stage's entry clock.
+    "years_since_us_entry",
     # PolicyEngine/microcosm#1068: public DB pension leaves split from private
     # pensions using ASEC PEN_SC1/PEN_SC2 and PEN_VAL1/PEN_VAL2.
     "taxable_public_pension_income",
     "tax_exempt_public_pension_income",
+    # PolicyEngine/microcosm#1239: the NIIT passive pass-through probe's input.
+    # The reform-coverage smoke is a diagnostic (microcosm#2088), so this gate
+    # is the structural check of every probe's binding inputs.
+    "passive_partnership_s_corp_income",
 )
 
 # Shared tail of the three #978 reported-receipt notes: why each is a hard
@@ -260,6 +266,19 @@ POST_REFERENCE_COLUMN_NOTES = {
             ("worked_last_year", "Worked at any time last year", "WKSWORK > 0"),
         )
     },
+    "years_since_us_entry": (
+        "Entry clock of the immigration stage (PolicyEngine/microcosm#776): "
+        "the time period minus an arrival year drawn within the CPS PEINUSYR "
+        "band for the foreign-born, age for the US-born. The engine's federal "
+        "five-year bar (8 USC 1613), Washington TANF's five-year bar and the "
+        "Washington RCA window read it (PolicyEngine-US 2.2.1), and "
+        "PolicyEngine-US 2.125.1 also reads it for the Missouri SSP waiting "
+        "period; without it every person gets the PolicyEngine-US default "
+        "of 5, past the bar, and PolicyEngine/policyengine-us#9732 removes "
+        "that default. Required with NO reviewed exclusion; artifacts "
+        "labelled before #776 do not persist it — the intended red gate "
+        "until a national build carries it."
+    ),
     **{
         column: (
             f"{description} (PolicyEngine/microcosm#1068): split from private "
@@ -1693,7 +1712,9 @@ def build_manifest() -> dict:
             "local-area transfer requires in its donor "
             "(PolicyEngine/microcosm#978 option 1), the work-experience inputs "
             "detailed_industry_recode, major_industry_recode, worked_last_year "
-            "(PolicyEngine/microcosm#719), the public defined-benefit pension "
+            "(PolicyEngine/microcosm#719), the immigration stage's entry clock "
+            "years_since_us_entry (PolicyEngine/microcosm#776), the public "
+            "defined-benefit pension "
             "leaves taxable_public_pension_income and "
             "tax_exempt_public_pension_income (PolicyEngine/microcosm#1068), "
             "and the engine's declared "

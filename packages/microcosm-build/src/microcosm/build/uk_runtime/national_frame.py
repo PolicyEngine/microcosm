@@ -79,6 +79,7 @@ __all__ = [
     "uk_time_period",
     "validate_uk_national_frame",
     "uk_published_release_frame",
+    "uk_release_band_observation",
     "uk_release_export_dropped_columns",
     "uk_release_export_frame",
     "write_uk_national_frame",
@@ -803,10 +804,9 @@ UK_RELEASE_EXPORT_DROPPED_COLUMNS: Mapping[str, tuple[str, ...]] = {
         # localise their homes and keeps it beside the localised value, and
         # regional_property_uprating divides by it. It is no engine input.
         "main_residence_value_rank_basis",
-        # The point each owner read its constituency's knots at, which
-        # was_wealth keeps so that a high-value support copy placed in another
-        # constituency reads its home there (microcosm#1815). It is no engine
-        # input.
+        # The point each owner read its cell or constituency knots at.
+        # was_wealth keeps it so a high-value support copy can read its home
+        # at a new key (microcosm#1815, microcosm#1521). It is no engine input.
         "main_residence_value_slice_point",
         # Since policyengine-uk 2.164.0 these add the person cash_isa_balance
         # and stocks_and_shares_isa_balance, which the isa_subscriptions stage
@@ -816,14 +816,15 @@ UK_RELEASE_EXPORT_DROPPED_COLUMNS: Mapping[str, tuple[str, ...]] = {
         # and the split reads them); the engine sums the person balances.
         "cash_isa",
         "stocks_and_shares_isa",
-        # The root's two area-conditioning carriers
+        # The root's IMD decile carrier
         # (frs_spine.FRS_AREA_CONDITIONING_COLUMNS, microcosm#931): each
-        # household's IMD decile within its nation and whether its council
-        # tax band is a band the FRS gives it that its region uses. The
-        # clone-first spine's area assignment reads them; they are no engine
-        # inputs.
+        # household's IMD decile within its nation, which the clone-first
+        # spine's area assignment reads; it is no engine input. The root's
+        # other area-conditioning carrier, council_tax_band_observed, leaves
+        # with the release (microcosm#1521): the household land overlay reads
+        # it to tell a band the survey gave from a placeholder or a drawn one
+        # (terminal_gates.UK_ALLOWED_EXTRA_EXPORT_COLUMNS).
         "imd_decile",
-        "council_tax_band_observed",
         # The council-tax localisation's two carriers (microcosm#931): each
         # bill's provenance from frs_council_tax
         # (frs_council_tax.FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN), which
@@ -1211,6 +1212,27 @@ def uk_household_totals(household: pd.DataFrame, weights: Any) -> pd.DataFrame:
     return household.assign(**totals)
 
 
+def uk_release_band_observation(household: pd.DataFrame) -> pd.DataFrame:
+    """Mark the bands drawn by the SPI housing shell as unobserved at export.
+
+    SPI households inherit their FRS parent's observation flag on the spine,
+    even when the shell draws a different band. Both release lines report
+    the provenance of the band they actually export (microcosm#1521).
+    """
+
+    from .frs_area_draw_columns import FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN
+    from .spi_support import SPI_SYNTHETIC_SUPPORT_CHANNEL, support_channel_column
+
+    flag = FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN
+    channel = support_channel_column("household")
+    if flag not in household or channel not in household:
+        return household
+    drawn = household[channel].eq(SPI_SYNTHETIC_SUPPORT_CHANNEL).fillna(False)
+    if not (drawn & household[flag]).any():
+        return household
+    return household.assign(**{flag: household[flag].mask(drawn, False)})
+
+
 def uk_release_export_frame(frame: Frame, *, line: str | None = None) -> Frame:
     """The frame the release boundary writes: reviewed export exclusions dropped.
 
@@ -1246,6 +1268,10 @@ def uk_release_export_frame(frame: Frame, *, line: str | None = None) -> Frame:
             table = table.drop(columns=dropped)
             changed = True
         if entity == "household":
+            observed = uk_release_band_observation(table)
+            if observed is not table:
+                table = observed
+                changed = True
             if any(ladder in table.columns for ladder in UK_EXPORT_AREA_CODE_COLUMNS):
                 table = export_area_code_columns(table)
                 changed = True

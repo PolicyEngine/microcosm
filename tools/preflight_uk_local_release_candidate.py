@@ -94,7 +94,7 @@ def check_env(
 
         ruled = (
             10.0,
-            "nation_grain_family_equal_sqrt_count",
+            "nation_nested_loss_family_sized_sqrt_count",
             5,
             2000,
             SIZE_DOCTRINE["dataset_households"],
@@ -248,7 +248,7 @@ def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> li
     doctrine = parameters.get("doctrine", {})
     expected = {
         "max_weight_ratio": 10.0,
-        "target_weight_rule": "nation_grain_family_equal_sqrt_count",
+        "target_weight_rule": "nation_nested_loss_family_sized_sqrt_count",
         "solve_epochs": 2000,
         "clone_count": 5,
         "frs_vintages": ["2022_23", "2023_24", "2024_25"],
