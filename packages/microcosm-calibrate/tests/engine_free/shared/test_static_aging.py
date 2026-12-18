@@ -40,6 +40,7 @@ from microcosm.calibrate import (
     MEAN_FORM,
     RAKING,
     CellPooling,
+    ColumnGroup,
     DemographicProjection,
     NestedMargin,
     PersonDistance,
@@ -5204,3 +5205,686 @@ def test_readers_refuse_an_age_cut_above_the_files_open_top_age(tmp_path) -> Non
     assert (
         ssa_population_projection(ssa, age_top=100).for_year(2025)["age"].max() == 100
     )
+
+
+# Column groups: members of one national total share one pooled factor.
+
+GROUP_GROWTH = {2025: 1.08, 2026: 1.20}
+
+
+def _benefit_columns(frame: Frame) -> Frame:
+    """Three benefit types on the banded frame: two person columns that
+    reweighting moves in opposite directions, one household column."""
+    person = frame.person
+    old = person["age"] >= 65
+    working = (person["age"] >= 25) & (person["age"] < 65)
+    household = frame.table("household")
+    return frame.with_columns(
+        "person",
+        retirement=np.where(old, 20_000.0, 0.0),
+        disability=np.where(working & (person["person_id"] % 7 == 0), 15_000.0, 0.0),
+    ).with_columns(
+        "household",
+        survivors=np.where(household["household_id"] % 5 == 0, 9_000.0, 0.0),
+    )
+
+
+def _benefit_series(frame: Frame) -> tuple[SeriesProjection, dict[str, str]]:
+    series, mapping = _series(frame)
+    totals = dict(series.totals)
+    totals["ss"] = {
+        BASE_YEAR: 1.0e9,
+        **{year: 1.0e9 * growth for year, growth in GROUP_GROWTH.items()},
+    }
+    mapping = {
+        **mapping,
+        "retirement": "ss",
+        "disability": "ss",
+        "survivors": "ss",
+    }
+    return SeriesProjection(totals=totals, indices=series.indices), mapping
+
+
+def _weighted_total(frame: Frame, column: str) -> float:
+    entity = frame.column_entity(column)
+    return float(
+        np.dot(frame.resolve_weights(entity).values, frame.table(entity)[column])
+    )
+
+
+@pytest.fixture(scope="module")
+def grouped():
+    frame, projection = _banded()
+    frame = _benefit_columns(frame)
+    series, mapping = _benefit_series(frame)
+    options = dict(
+        base_year=BASE_YEAR,
+        years=(2025, 2026),
+        demographics=projection,
+        series=series,
+        column_series=mapping,
+        method=RAKING,
+        min_weight_ratio=0.8,
+        max_weight_ratio=1.5,
+    )
+    per_column = static_aging(frame, **options)
+    pooled = static_aging(
+        frame,
+        **options,
+        column_groups={"social_security": ("retirement", "disability", "survivors")},
+    )
+    return frame, per_column, pooled
+
+
+def test_a_column_group_grows_its_members_sum_by_the_series(grouped) -> None:
+    frame, _, pooled = grouped
+    members = ("retirement", "disability", "survivors")
+    base_sum = sum(_weighted_total(frame, column) for column in members)
+    for projection in pooled.years:
+        factors = projection.factors
+        assert len({factors[column] for column in members}) == 1
+        aged = pooled.frame_for(frame, projection.year)
+        year_sum = sum(_weighted_total(aged, column) for column in members)
+        assert year_sum == pytest.approx(
+            base_sum * GROUP_GROWTH[projection.year], rel=1e-12
+        )
+        (group,) = projection.column_groups
+        assert group.name == "social_security"
+        assert group.columns == members
+        assert group.series == "ss"
+        assert group.growth == pytest.approx(GROUP_GROWTH[projection.year])
+        assert group.factor == factors["retirement"]
+        assert group.base_positive == pytest.approx(base_sum, rel=1e-12)
+        assert group.base_negative == 0.0 and group.aged_negative == 0.0
+        assert group.factor == pytest.approx(
+            group.growth * group.base_positive / group.aged_positive, rel=1e-15
+        )
+
+
+def test_the_pooled_factor_lies_between_the_members_own_factors(grouped) -> None:
+    """The pooled factor is a weighted mediant of the members' own factors:
+    it moves money toward the members the reweighting disfavoured."""
+    frame, per_column, pooled = grouped
+    members = ("retirement", "disability", "survivors")
+    for year in (2025, 2026):
+        own = [per_column.year(year).factors[column] for column in members]
+        shared = pooled.year(year).factors["retirement"]
+        assert min(own) <= shared <= max(own)
+        # The 65-and-over cells grow, so retirement's own factor is the lowest
+        # and the pooled factor sits strictly above it.
+        assert own[0] == min(own) < shared
+        aged = pooled.frame_for(frame, year)
+        growth = _weighted_total(aged, "retirement") / _weighted_total(
+            frame, "retirement"
+        )
+        assert growth > GROUP_GROWTH[year]
+
+
+def test_a_column_group_leaves_weights_and_other_factors_alone(grouped) -> None:
+    _, per_column, pooled = grouped
+    assert per_column.year(2026).column_groups == ()
+    for year in (2025, 2026):
+        assert np.array_equal(
+            pooled.year(year).weights.values, per_column.year(year).weights.values
+        )
+        assert (
+            pooled.year(year).factors["employment_income"]
+            == per_column.year(year).factors["employment_income"]
+        )
+        assert (
+            pooled.year(year).factors["rent"] == per_column.year(year).factors["rent"]
+        )
+
+
+def test_a_borrower_takes_the_group_factor_and_adds_nothing_to_its_totals(
+    grouped,
+) -> None:
+    """A column that only borrows the series, such as a lagged amount, takes
+    the members' factor; the factor and totals are the group's without it."""
+    frame, _, pooled = grouped
+    frame = frame.with_columns(
+        "person", lagged=0.5 * frame.table("person")["retirement"] + 100.0
+    )
+    series, mapping = _benefit_series(frame)
+    members = ("retirement", "disability", "survivors")
+    borrowed = static_aging(
+        frame,
+        base_year=BASE_YEAR,
+        years=(2025, 2026),
+        demographics=_banded()[1],
+        series=series,
+        column_series={**mapping, "lagged": "ss"},
+        method=RAKING,
+        min_weight_ratio=0.8,
+        max_weight_ratio=1.5,
+        column_groups={"social_security": ColumnGroup(members, ("lagged",))},
+    )
+    for year in (2025, 2026):
+        projection = borrowed.year(year)
+        (group,) = projection.column_groups
+        (plain,) = pooled.year(year).column_groups
+        assert (group.columns, group.borrowers) == (members, ("lagged",))
+        assert group.factor == plain.factor
+        assert (group.base_positive, group.aged_positive) == (
+            plain.base_positive,
+            plain.aged_positive,
+        )
+        assert projection.factors["lagged"] == group.factor
+        assert group.to_dict()["borrowers"] == ["lagged"]
+        aged = borrowed.frame_for(frame, year)
+        np.testing.assert_allclose(
+            aged.table("person")["lagged"],
+            frame.table("person")["lagged"] * group.factor,
+            rtol=1e-15,
+        )
+
+
+def test_group_factor_matches_a_hand_computed_pooled_factor() -> None:
+    """Two person columns and one household column, weights by hand."""
+    from microcosm.calibrate.static_aging import _group_factor
+    from microcosm.frame import MassChange
+
+    frame = Frame(
+        {
+            "person": pd.DataFrame(
+                {
+                    "person_id": [1, 2, 3],
+                    "person_household_id": [1, 1, 2],
+                    "a": [100.0, 0.0, 50.0],
+                    "b": [0.0, 30.0, 10.0],
+                }
+            ),
+            "household": pd.DataFrame({"household_id": [1, 2], "c": [20.0, 0.0]}),
+        },
+        SCHEMA,
+        {"household": Weights(np.array([2.0, 4.0]), WeightKind.CALIBRATED)},
+    )
+    aged = frame.with_weights(
+        "household",
+        Weights(np.array([3.0, 4.0]), WeightKind.CALIBRATED),
+        mass=MassChange(factor=None, reason="test demographic change"),
+    )
+    series = SeriesProjection(totals={"ss": {2024: 10.0, 2025: 11.0}})
+    group = _group_factor("g", ("a", "b", "c"), aged, frame, 2024, 2025, series, "ss")
+    # Persons take their household's weight: base 2, 2, 4; year 3, 3, 4.
+    base = 2 * 100 + 4 * 50 + 2 * 30 + 4 * 10 + 2 * 20
+    year = 3 * 100 + 4 * 50 + 3 * 30 + 4 * 10 + 3 * 20
+    assert (group.base_positive, group.aged_positive) == (base, year)
+    assert group.factor == pytest.approx(1.1 * base / year, rel=1e-15)
+    assert group.to_dict() == {
+        "name": "g",
+        "columns": ["a", "b", "c"],
+        "borrowers": [],
+        "series": "ss",
+        "growth": pytest.approx(1.1),
+        "factor": pytest.approx(1.1 * base / year),
+        "base_positive": base,
+        "base_negative": 0.0,
+        "aged_positive": year,
+        "aged_negative": 0.0,
+    }
+
+
+def test_a_mixed_sign_group_scales_each_pooled_sign_by_the_growth() -> None:
+    from microcosm.calibrate.static_aging import _group_factor
+    from microcosm.frame import MassChange, SignedScale
+
+    frame = Frame(
+        {
+            "person": pd.DataFrame(
+                {
+                    "person_id": [1, 2],
+                    "person_household_id": [1, 2],
+                    "gains": [100.0, 0.0],
+                    "net": [40.0, -80.0],
+                }
+            ),
+            "household": pd.DataFrame({"household_id": [1, 2]}),
+        },
+        SCHEMA,
+        {"household": Weights(np.ones(2), WeightKind.CALIBRATED)},
+    )
+    aged = frame.with_weights(
+        "household",
+        Weights(np.array([1.0, 3.0]), WeightKind.CALIBRATED),
+        mass=MassChange(factor=None, reason="test demographic change"),
+    )
+    series = SeriesProjection(totals={"total": {2024: 1.0, 2025: 1.25}})
+    group = _group_factor(
+        "g", ("gains", "net"), aged, frame, 2024, 2025, series, "total"
+    )
+    assert isinstance(group.factor, SignedScale)
+    # Positive amounts: 100 and 40, both on household 1 (weight 1 then 1).
+    assert group.factor.positive == pytest.approx(1.25 * 140 / 140)
+    # Losses: -80 on household 2 (weight 1 then 3).
+    assert group.factor.negative == pytest.approx(1.25 * -80 / -240)
+    assert group.to_dict()["factor"] == {
+        "positive": group.factor.positive,
+        "negative": group.factor.negative,
+    }
+
+
+def _one_member_group(value: float, weight: float, aged: float, growth: float):
+    """One person column ``a`` holding ``value`` on one household, weighted
+    ``weight`` in 2024 and ``aged`` in 2025, under a series growing by
+    ``growth``."""
+    from microcosm.frame import MassChange
+
+    frame = Frame(
+        {
+            "person": pd.DataFrame(
+                {"person_id": [1], "person_household_id": [1], "a": [value]}
+            ),
+            "household": pd.DataFrame({"household_id": [1]}),
+        },
+        SCHEMA,
+        {"household": Weights(np.array([weight]), WeightKind.CALIBRATED)},
+    )
+    year = frame.with_weights(
+        "household",
+        Weights(np.array([aged]), WeightKind.CALIBRATED),
+        mass=MassChange(factor=None, reason="test demographic change"),
+    )
+    series = SeriesProjection(totals={"ss": {2024: 1.0, 2025: growth}})
+    return year, frame, series
+
+
+@pytest.mark.parametrize(
+    "value, weight, aged, growth, factor, miss",
+    [
+        # One member amount of 1e20, weights 1 -> 1.5, growth 5e-324: the
+        # totals and g B are normal, but g B / A rounds up to 5e-324, which
+        # carries the year's total to 7.41e-304 against g B = 4.94e-304.
+        (1e20, 1.0, 1.5, 5e-324, "5e-324", "0.5"),
+        # B = A = 2 ** -1022 and g the next float above 2 ** -53: g B rounds
+        # to 2 ** -1074, so the quotient is 2 ** -52, nearly twice g.
+        (
+            2.0**-1022,
+            1.0,
+            1.0,
+            float(np.nextafter(2.0**-53, 1.0)),
+            "2.220446049250313e-16",
+            "1",
+        ),
+    ],
+)
+def test_a_group_factor_rounded_into_the_subnormals_is_refused(
+    value, weight, aged, growth, factor, miss
+) -> None:
+    """r2 of microcosm#1965, P0 1: both of the review's inputs."""
+    from microcosm.calibrate.static_aging import _group_factor
+
+    year, frame, series = _one_member_group(value, weight, aged, growth)
+    with pytest.raises(
+        ValueError,
+        match=rf"Column group 'g''s positive factor {factor} in 2025 misses by "
+        rf"a relative {miss}: times its weighted total",
+    ):
+        _group_factor("g", ("a",), year, frame, 2024, 2025, series, "ss")
+
+
+def test_a_group_whose_scaled_amounts_round_to_zero_is_refused() -> None:
+    """r2 of microcosm#1965, P0 2: an amount of ``2 ** -1022`` on an
+    unchanged weight of ``2 ** 54`` under growth ``2 ** -53``. The totals,
+    ``g B`` and the factor ``2 ** -53`` are normal and exact, but the scaled
+    amount ``2 ** -1075`` rounds to 0, so the year's weighted total would be
+    0 against ``g B = 2 ** -1021``."""
+    from microcosm.calibrate.static_aging import _group_factor
+
+    year, frame, series = _one_member_group(2.0**-1022, 2.0**54, 2.0**54, 2.0**-53)
+    with pytest.raises(
+        ValueError,
+        match=r"Column group 'g''s positive members, scaled by its factor "
+        r"1\.1102230246251565e-16, total 0\.0 under the 2025 weights",
+    ):
+        _group_factor("g", ("a",), year, frame, 2024, 2025, series, "ss")
+
+
+def test_an_all_zero_group_keeps_its_values_and_still_checks_the_series() -> None:
+    from microcosm.calibrate.static_aging import _group_factor
+
+    frame = _frame(n_households=3)
+    frame = frame.with_columns("person", a=0.0, b=0.0)
+    valid = SeriesProjection(totals={"ss": {2024: 1.0, 2025: 1.1}})
+    group = _group_factor("g", ("a", "b"), frame, frame, 2024, 2025, valid, "ss")
+    assert group.factor == 1.0
+    missing = SeriesProjection(totals={"ss": {2024: 1.0}})
+    with pytest.raises(KeyError, match="no value for 2025"):
+        _group_factor("g", ("a", "b"), frame, frame, 2024, 2025, missing, "ss")
+
+
+def test_a_group_refuses_borrowers_it_cannot_lend_one_factor_to() -> None:
+    from microcosm.calibrate.static_aging import _group_factor
+
+    frame = _frame(n_households=3)
+    series = SeriesProjection(totals={"ss": {2024: 1.0, 2025: 1.1}})
+
+    def factor(**columns):
+        group = frame.with_columns("person", **columns)
+        return _group_factor(
+            "g",
+            ("a", "b"),
+            group,
+            group,
+            2024,
+            2025,
+            series,
+            "ss",
+            borrowers=("lagged",),
+        )
+
+    # All-zero members have no factor to lend to a borrower that holds values.
+    with pytest.raises(ValueError, match="'g' has no weighted support in 2025"):
+        factor(a=0.0, b=0.0, lagged=100.0)
+    assert factor(a=0.0, b=0.0, lagged=0.0).factor == 1.0
+    # A mixed-sign group's factor has two scales; a borrower takes one.
+    with pytest.raises(ValueError, match="both signs in 2025"):
+        factor(a=100.0, b=-50.0, lagged=50.0)
+
+
+def _single_person_frames(
+    base: list[float], year: list[float], **person_columns: list[float]
+) -> tuple[Frame, Frame]:
+    """A frame of one-person households with the base household weights
+    ``base``, and the same frame under the year's weights ``year``."""
+    from microcosm.frame import MassChange
+
+    ids = list(range(1, len(base) + 1))
+    frame = Frame(
+        {
+            "person": pd.DataFrame(
+                {"person_id": ids, "person_household_id": ids, **person_columns}
+            ),
+            "household": pd.DataFrame({"household_id": ids}),
+        },
+        SCHEMA,
+        {"household": Weights(np.array(base), WeightKind.CALIBRATED)},
+    )
+    aged = frame.with_weights(
+        "household",
+        Weights(np.array(year), WeightKind.CALIBRATED),
+        mass=MassChange(factor=None, reason="test demographic change"),
+    )
+    return frame, aged
+
+
+#: The series every support and range test follows: growth 1.1 to 2025.
+_GROWING = SeriesProjection(totals={"ss": {2024: 1.0, 2025: 1.1}})
+
+
+def test_member_values_on_zero_weights_give_no_factor_to_lend() -> None:
+    """Sol review r1 of #1965: members [100, 0], a borrower [0, 100], weights
+    [0, 1] then [0, 2]. The member value sits on a zero weight in both years,
+    so both pooled totals are 0 and the members have no factor to lend,
+    although their raw values are not all zero."""
+    from microcosm.calibrate.static_aging import _group_factor
+
+    frame, aged = _single_person_frames(
+        [0.0, 1.0], [0.0, 2.0], a=[100.0, 0.0], lagged=[0.0, 100.0]
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"Column group 'g' has no weighted support in 2025: .* its "
+        r"borrowers \['lagged'\] hold values",
+    ):
+        _group_factor(
+            "g", ("a",), aged, frame, 2024, 2025, _GROWING, "ss", borrowers=("lagged",)
+        )
+    # With nothing to lend, the members keep factor 1, as one column with no
+    # weighted support does: their weighted total is 0 in both years.
+    alone = _group_factor("g", ("a",), aged, frame, 2024, 2025, _GROWING, "ss")
+    assert alone.factor == 1.0
+    assert (alone.base_positive, alone.aged_positive) == (0.0, 0.0)
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+def test_totals_that_underflow_give_a_column_its_factor_and_refuse_a_receipt(
+    sign,
+) -> None:
+    """Sol review r1 of #1965: an amount of 1e-300 on weights 1e-100, then
+    2e-100, under growth 1.1. Each weighted amount (1e-400) underflows to 0,
+    yet the record has support in both years: a column's factor is
+    1.1 * 1e-400 / 2e-400 = 0.55, not 1 [I]. A group's receipt would record
+    those totals as 0 beside that factor, and ``g * B / A`` recomputed from
+    it would divide by zero (the r1 fix verifiers on #1965), so the group
+    raises, naming itself, its totals and the year, as it does on overflow."""
+    from microcosm.calibrate.static_aging import (
+        _component_factor,
+        _factors,
+        _group_factor,
+    )
+
+    amount = sign * 1e-300
+    assert _component_factor(
+        np.array([amount]), np.array([1e-100]), np.array([2e-100]), 1.1, "a"
+    ) == pytest.approx(0.55, rel=1e-15)
+    frame, aged = _single_person_frames([1e-100], [2e-100], a=[amount])
+    assert _factors(aged, frame, 2024, 2025, _GROWING, {"a": "ss"})[
+        "a"
+    ] == pytest.approx(0.55, rel=1e-15)
+    held = "positive" if sign > 0 else "negative"
+    with pytest.raises(
+        ValueError,
+        match=rf"Column group 'g''s weighted totals \['aged_{held}', "
+        rf"'base_{held}'\] underflow float64 in 2025: each has weighted support",
+    ):
+        _group_factor("g", ("a",), aged, frame, 2024, 2025, _GROWING, "ss")
+    # Support in the base year alone has no positive factor, underflow or not.
+    with pytest.raises(ValueError, match=r"Column 'a' .*zero weighted support in 2025"):
+        _component_factor(
+            np.array([amount]), np.array([1e-100]), np.array([0.0]), 1.1, "a", year=2025
+        )
+
+
+def test_totals_that_overflow_give_a_column_its_factor_and_refuse_a_receipt() -> None:
+    """1e200 on weights 1e200, then 2e200: each weighted amount overflows to
+    infinity. The shifted totals still give the factor, 1.1 / 2; a group's
+    receipt cannot record an infinite total, so the group raises."""
+    from microcosm.calibrate.static_aging import _component_factor, _group_factor
+
+    # The plain products overflow by design; numpy's warning says nothing new.
+    with np.errstate(over="ignore"):
+        assert _component_factor(
+            np.array([1e200]), np.array([1e200]), np.array([2e200]), 1.1, "a"
+        ) == pytest.approx(0.55, rel=1e-15)
+        frame, aged = _single_person_frames([1e200], [2e200], a=[1e200])
+        with pytest.raises(
+            ValueError,
+            match=r"Column group 'g''s weighted totals \['aged_positive', "
+            r"'base_positive'\] overflow float64 in 2025",
+        ):
+            _group_factor("g", ("a",), aged, frame, 2024, 2025, _GROWING, "ss")
+
+
+def test_peaks_on_different_records_can_leave_the_shift_subnormal_and_raise() -> None:
+    """A known refusal that fails closed (docs/static-aging.md, income and
+    losses). The weight peak sits on one record and the value peak on the
+    other. The true totals are 1e-310 * 1 + 1 * 1e-310 = 2e-310 and
+    1e-310 * 2 + 1 * 2e-310 = 4e-310, so a factor exists, 1.1 * 0.5 = 0.55
+    [I]. But the one weight shift (2**-2, from the peak 2.0) and the one value
+    shift (2**-1, from the peak 1.0) leave every product subnormal: about
+    0.25 * 5e-311 = 1.25e-311 in the base year and 2.5e-311 in the year [I].
+    A larger shift would bring the totals into range, yet the year raises,
+    naming the column and the year, rather than read a factor from totals
+    that lost digits; none is lent."""
+    from microcosm.calibrate.static_aging import _component_factor
+
+    with pytest.raises(
+        ValueError,
+        match=r"Column 'a''s weighted totals in 2025 are not normal float64",
+    ):
+        _component_factor(
+            np.array([1e-310, 1.0]),
+            np.array([1.0, 1e-310]),
+            np.array([2.0, 2e-310]),
+            1.1,
+            "a",
+            year=2025,
+        )
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_ordinary_factors_stay_the_plain_quotient_to_the_bit(seed) -> None:
+    """With normal weighted totals the factor is ``growth * base / aged`` on
+    the plain float64 sums, bit for bit, one sign at a time and per column:
+    the support reading and the rescaling run only when a total is zero,
+    subnormal or infinite. A one-member group takes that same factor to the
+    bit, and its receipt's range checks pass these normal totals and record
+    them unchanged."""
+    from microcosm.calibrate.static_aging import (
+        _component_factor,
+        _factors,
+        _group_factor,
+    )
+    from microcosm.frame import SignedScale
+
+    rng = np.random.default_rng(seed)
+    size = 200
+    held = rng.choice([0.0, 1.0], size, p=[0.3, 0.7])
+    amounts = rng.lognormal(9.0, 1.5, size) * held
+    base_w = rng.uniform(0.5, 500.0, size)
+    year_w = base_w * rng.uniform(0.5, 1.5, size)
+    growth = 1.0 + float(rng.uniform(0.0, 0.3))
+
+    def plain(values: np.ndarray, base: np.ndarray, year: np.ndarray) -> float:
+        # The expression the factor was always computed by.
+        return growth * float((base * values).sum()) / float((year * values).sum())
+
+    for sign in (1.0, -1.0):
+        values = sign * amounts
+        factor = _component_factor(values, base_w, year_w, growth, "a", year=2025)
+        assert factor == plain(values, base_w, year_w)
+    signed = amounts * rng.choice([-1.0, 1.0], size)
+    frame, aged = _single_person_frames(
+        list(base_w), list(year_w), one_sign=list(amounts), mixed=list(signed)
+    )
+    series = SeriesProjection(totals={"ss": {2024: 1.0, 2025: growth}})
+    factors = _factors(
+        aged, frame, 2024, 2025, series, {"one_sign": "ss", "mixed": "ss"}
+    )
+    assert factors["one_sign"] == plain(amounts, base_w, year_w)
+    positive, negative = signed > 0, signed < 0
+    assert factors["mixed"] == SignedScale(
+        positive=plain(signed[positive], base_w[positive], year_w[positive]),
+        negative=plain(signed[negative], base_w[negative], year_w[negative]),
+    )
+    for column, values in (("one_sign", amounts), ("mixed", signed)):
+        group = _group_factor("g", (column,), aged, frame, 2024, 2025, series, "ss")
+        assert group.factor == factors[column]
+        held = values > 0
+        assert group.base_positive == float((base_w[held] * values[held]).sum())
+        assert group.aged_positive == float((year_w[held] * values[held]).sum())
+
+
+@pytest.mark.parametrize(
+    "year_weights, stored_sum, factor, sum_total",
+    [
+        # Sol review r1 of #1965: the sum's extra 100 sits on the record the
+        # new weights favour less, so it falls short of the series:
+        # 1.2 * 100 / 200 = 0.6, and 0.6 * (2 * 100 + 100) = 180 < 240 [I].
+        ([2.0, 1.0], [100.0, 100.0], 0.6, 180.0),
+        # verify-R1a-contract on #1965: the same sum, its extra 100 on the
+        # record the new weights favour more, overshoots the series:
+        # 1.2 * 100 / 100 = 1.2, and 1.2 * (100 + 2 * 100) = 360 > 240 [I].
+        ([1.0, 2.0], [100.0, 100.0], 1.2, 360.0),
+        # An ordinary sum that holds exactly the member grows by the series:
+        # 1.2 * 100 = 120 [I].
+        ([1.0, 2.0], [100.0, 0.0], 1.2, 120.0),
+    ],
+)
+def test_a_borrowed_sum_grows_by_its_own_ratio_over_the_members(
+    year_weights, stored_sum, factor, sum_total
+) -> None:
+    """A borrower's weighted total grows by ``g * (A_b / B_b) / (A / B)``:
+    by ``g`` when it holds exactly the members' sum, and above or below
+    ``g`` when it also holds a part no member stores. The factor is the
+    members' plain quotient to the bit; the borrower never enters it."""
+    from microcosm.calibrate.static_aging import _group_factor
+
+    member = np.array([100.0, 0.0])
+    held = np.array(stored_sum)
+    base_w, year_w = np.array([1.0, 1.0]), np.array(year_weights)
+    frame, aged = _single_person_frames(
+        list(base_w), year_weights, a=list(member), total=stored_sum
+    )
+    series = SeriesProjection(totals={"ss": {2024: 1.0, 2025: 1.2}})
+    group = _group_factor(
+        "g", ("a",), aged, frame, 2024, 2025, series, "ss", borrowers=("total",)
+    )
+    base_m, aged_m = float(base_w @ member), float(year_w @ member)
+    assert group.factor == 1.2 * base_m / aged_m
+    assert group.factor == pytest.approx(factor, rel=1e-15)
+    base_s, aged_s = float(base_w @ held), float(year_w @ held)
+    grown = group.factor * aged_s
+    assert grown == pytest.approx(sum_total, rel=1e-15)
+    assert grown / base_s == pytest.approx(
+        1.2 * (aged_s / base_s) / (aged_m / base_m), rel=1e-15
+    )
+    # Of these three, only the sum that holds exactly the member grows by the
+    # series; the other two miss it, one below and one above.
+    exact = list(held) == list(member)
+    assert (grown == pytest.approx(1.2 * base_s, rel=1e-15)) == exact
+
+
+@pytest.mark.parametrize(
+    "groups, match",
+    [
+        ({"": ("retirement",)}, "non-empty string name"),
+        ({"g": "retirement"}, "not a single string"),
+        ({"g": ()}, "no member columns"),
+        ({"g": ("retirement", "retirement")}, "lists a column twice"),
+        ({"g": ("retirement", "benefit")}, "without a mapped series"),
+        (
+            {"g": ("retirement",), "h": ("retirement", "disability")},
+            "one group only",
+        ),
+        ({"g": ("retirement", "employment_income")}, "different series"),
+        ({"g": ("rent",)}, "follows index"),
+        (
+            {"g": ColumnGroup(("retirement", "disability"), "survivors")},
+            "its borrowers, not a single string",
+        ),
+        (
+            {"g": ColumnGroup(("retirement", "disability"), ("disability",))},
+            "lists a column twice",
+        ),
+        (
+            {
+                "g": ColumnGroup(
+                    ("retirement", "disability", "survivors"), ("employment_income",)
+                )
+            },
+            r"borrowers \['employment_income'\] do not follow its series 'ss'",
+        ),
+        (
+            {"g": ("retirement", "disability"), "h": ("survivors",)},
+            "a series has one group",
+        ),
+        (
+            {"g": ("retirement", "disability")},
+            r"Columns \['survivors'\] follow 'ss'.*member or a borrower",
+        ),
+    ],
+)
+def test_column_groups_are_checked_before_any_work(groups, match, monkeypatch) -> None:
+    module = importlib.import_module("microcosm.calibrate.static_aging")
+
+    def no_calibration(*args, **kwargs):
+        raise AssertionError("calibration ran before the column groups were checked")
+
+    monkeypatch.setattr(module, "bounded_raking", no_calibration)
+    monkeypatch.setattr(module, "calibrate", no_calibration)
+    frame, projection = _banded()
+    frame = _benefit_columns(frame)
+    series, mapping = _benefit_series(frame)
+    with pytest.raises(ValueError, match=match):
+        static_aging(
+            frame,
+            base_year=BASE_YEAR,
+            years=(2025,),
+            demographics=projection,
+            series=series,
+            column_series=mapping,
+            method=RAKING,
+            column_groups=groups,
+        )

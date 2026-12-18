@@ -41,7 +41,7 @@ imposed, so a cell's realized count can miss it, within the calibration's fit
 and the ``max_weight_ratio`` cap; under ``aging_method="raking"`` each target
 the year keeps is met to ``margin_tolerance`` or the year fails. It
 then scales each monetary column that follows an engine uprating series by
-one national factor per column:
+one national factor per column, or per column group:
 
 * A column whose series is a national total gets ``growth * base weighted
   total / reweighted total``, where both totals are the column's base-year
@@ -51,6 +51,16 @@ one national factor per column:
   whose weight moves from 1 to 1.1, under growth of 1.2, becomes $109.09, not
   $120. A column with both positive amounts and losses gets two such factors,
   one solved over each sign.
+* On the national line by default (``social_security_factor="pooled"``,
+  :data:`DEFAULT_SOCIAL_SECURITY_FACTORS`), the Social Security columns
+  (:data:`SOCIAL_SECURITY_COLUMNS`) share one such factor, solved over their
+  sum: their summed national total grows by exactly the series' growth, and
+  each type's own total need not. A stored ``social_security`` sum borrows
+  that factor. Before any calibration the build checks that the installed
+  engine grows all four types and the sum by one national total, whichever
+  of them the base stores, and that a stored sum equals the types the base
+  stores, record by record; either failure refuses the build. The
+  local-area line keeps per-column factors unless asked.
 * A column whose series is a per-person rate or a price index gets the
   index's ratio directly.
 
@@ -122,6 +132,7 @@ from microcosm.calibrate import (
     RAKING,
     RATIO_BOUNDS,
     CellPooling,
+    ColumnGroup,
     DemographicProjection,
     SeriesProjection,
     age_band,
@@ -350,6 +361,45 @@ _MARITAL_COUNT_AGES = (60, 65)
 #: household is at least this many years younger. US bases store no
 #: relationship to the reference person, so generations are read from ages.
 _GENERATION_GAP = 20
+#: The Social Security benefit columns, one per type of benefit. PolicyEngine-US
+#: grows all four by the one national Social Security total.
+SOCIAL_SECURITY_COLUMNS = (
+    "social_security_retirement",
+    "social_security_disability",
+    "social_security_survivors",
+    "social_security_dependents",
+)
+#: Columns that follow the Social Security total without being one of its
+#: types: PolicyEngine-US's stored sum of the four, where a base keeps it.
+#: Each takes the pooled factor and adds nothing to the pooled totals, so
+#: before calibration the build checks that it equals, record by record, the
+#: sum of the types the base stores (:func:`check_social_security_sums`).
+SOCIAL_SECURITY_BORROWERS = ("social_security",)
+#: The relative gap a stored Social Security sum may show, per record, from
+#: the sum of the types the base stores, when every column is float64. A
+#: float64 sum of four values rounds by at most about 3 * 2**-53 (3.3e-16) of
+#: their magnitudes' sum, on each side of the comparison; 1e-12 leaves room
+#: for a few more float64 steps on the stored values (an uprating, another
+#: order of addition) and still refuses any gap above a millionth of a cent
+#: on a $10,000 sum (1e-12 * $10,000 = $1e-8). A float32 column widens it to
+#: four float32 machine epsilons (4 * 2**-23, about 4.8e-7), above the
+#: 3 * 2**-24 (about 1.8e-7) a float32 sum of four values can round by.
+SOCIAL_SECURITY_SUM_RELATIVE_TOLERANCE = 1e-12
+#: How the Social Security columns are factored: ``"pooled"`` gives every
+#: mapped column one factor, solved over their sum; ``"per_column"`` (legacy)
+#: solves each column's own factor, as the builder did before.
+POOLED_SOCIAL_SECURITY, PER_COLUMN_SOCIAL_SECURITY = "pooled", "per_column"
+SOCIAL_SECURITY_FACTORS = (POOLED_SOCIAL_SECURITY, PER_COLUMN_SOCIAL_SECURITY)
+#: Each line's Social Security factor when none is chosen. The national line
+#: pools; the local-area line keeps the per-column factors, so a default local
+#: rebuild keeps the County Files line's values.
+DEFAULT_SOCIAL_SECURITY_FACTORS: Mapping[str, str] = MappingProxyType(
+    {
+        NATIONAL_LINE: POOLED_SOCIAL_SECURITY,
+        LOCAL_LINE: PER_COLUMN_SOCIAL_SECURITY,
+    }
+)
+_SOCIAL_SECURITY_GROUP = "social_security"
 #: PyTables' own root attributes, which are not the artifact's.
 _PYTABLES_ROOT_ATTRIBUTES = frozenset(
     {"CLASS", "PYTABLES_FORMAT_VERSION", "TITLE", "VERSION"}
@@ -357,6 +407,194 @@ _PYTABLES_ROOT_ATTRIBUTES = frozenset(
 #: float64's smallest normal value: a nonzero quotient below it rounds to 0
 #: or keeps only some of its digits.
 _TINY = float(np.finfo(np.float64).tiny)
+
+
+def ungrouped_shared_series(
+    mapping: Mapping[str, str],
+    totals: Mapping[str, object],
+    column_groups: Mapping[str, ColumnGroup],
+) -> dict[str, list[str]]:
+    """The national totals that more than one mapped column follows outside
+    every column group, with those columns.
+
+    Each such column still solves its own factor against the shared total.
+    Grouping them (wages, taxable pensions and others), as Social Security
+    is grouped, is a follow-up; each receipt lists what remains.
+    """
+    grouped = {
+        column
+        for group in column_groups.values()
+        for column in (*group.columns, *group.borrowers)
+    }
+    shared: dict[str, list[str]] = {}
+    for column, series in mapping.items():
+        if series in totals and column not in grouped:
+            shared.setdefault(series, []).append(column)
+    return {
+        series: sorted(columns)
+        for series, columns in sorted(shared.items())
+        if len(columns) > 1
+    }
+
+
+def social_security_series(base_year: int, *, system: Any) -> str:
+    """The one national total the engine grows every declared Social
+    Security column by.
+
+    The whole declaration (:data:`SOCIAL_SECURITY_COLUMNS` and
+    :data:`SOCIAL_SECURITY_BORROWERS`) is looked up under ``system``, not
+    only the columns a base stores. Otherwise an engine that moved one type
+    to another total would let a base storing that type and another type's
+    twin pool the one type alone, while the twin kept a factor of its own.
+
+    Raises:
+        ValueError: If a declared column has no uprating series, follows an
+            index, or follows a total the others do not, naming each
+            column's series.
+    """
+    declared = (*SOCIAL_SECURITY_COLUMNS, *SOCIAL_SECURITY_BORROWERS)
+    totals, _, followed = uprating_series(declared, (base_year,), system=system)
+    names = {followed.get(column) for column in declared}
+    if len(names) != 1 or None in names or not names <= set(totals):
+        described = {
+            column: (
+                "no uprating series"
+                if column not in followed
+                else f"{followed[column]} (national total)"
+                if followed[column] in totals
+                else f"{followed[column]} (index)"
+            )
+            for column in declared
+        }
+        raise ValueError(
+            "The pooled Social Security factor needs every declared Social "
+            "Security column, stored in the base or not, to follow one "
+            f"national total under the installed engine, which maps {described}. "
+            "Pass social_security_factor='per_column', or revise "
+            "SOCIAL_SECURITY_COLUMNS and SOCIAL_SECURITY_BORROWERS for this "
+            "engine."
+        )
+    (series,) = names
+    return series
+
+
+def check_social_security_sums(
+    frame: Frame, members: tuple[str, ...], sums: tuple[str, ...]
+) -> None:
+    """Refuse a stored Social Security sum that is not its members' sum.
+
+    A sum borrows the members' pooled factor ``g * B / A``, so its weighted
+    total grows by ``g`` times its own weighted-total ratio over the
+    members' (``A_s / B_s`` over ``A / B``; no such ratio is defined when
+    its base-year weighted total ``B_s`` is zero). A sum that holds exactly
+    what the members hold grows by ``g``. One that also holds a type the base
+    does not store takes a factor solved without that type, so it misses
+    ``g``, up or down, unless its ratio happens to equal the members'. With
+    retirement ``[100, 0]`` alone beside a sum ``[100, 100]`` and growth
+    1.2, weights moving from ``[1, 1]`` to ``[2, 1]`` give the factor
+    ``1.2 * 100 / 200 = 0.6``, and the sum's total falls from 200 to 180
+    instead of growing to 240; weights moving to ``[1, 2]`` give
+    ``1.2 * 100 / 100 = 1.2``, and it rises to 360. The check reads no
+    weights, so it refuses such a sum whichever way the weights move.
+
+    Each record's stored sum must equal the sum of ``members`` on that record
+    to within :data:`SOCIAL_SECURITY_SUM_RELATIVE_TOLERANCE` of the larger of
+    the stored sum's magnitude and the members' magnitudes summed (float64's
+    rounding of the sum), plus each field's own storage rounding on that
+    record: four machine epsilons of its column's dtype times its value
+    there. A coarse column (float16, float32) widens the gap only by its own
+    amounts, so a float16 type that holds 0 adds nothing (r2 of
+    microcosm#1965: a zero float16 type let a float64 sum sit $70 off). A
+    record whose members are all zero therefore needs a stored sum of
+    exactly zero, and a non-finite
+    sum never matches. A record whose stored sum and members are finite but
+    whose magnitudes sum past float64's largest value (members of opposite
+    signs near it can still sum to a finite value) is refused too: the
+    tolerance of an infinite scale is infinite and would accept any stored
+    value. The sum and its members must sit on one entity, so records pair
+    one to one.
+
+    Raises:
+        ValueError: If a sum sits on another entity than a member, or any
+            record's magnitudes sum past float64's range, or any record
+            differs, naming the sum, the number of such records and the
+            first of them.
+    """
+    for column in sums:
+        entity = frame.column_entity(column)
+        astray = {
+            member: frame.column_entity(member)
+            for member in members
+            if frame.column_entity(member) != entity
+        }
+        if astray:
+            raise ValueError(
+                f"The stored {column!r} sits on {entity!r} but members {astray} "
+                "do not, so its records cannot be checked against their sum."
+            )
+        table = frame.table(entity)
+        stored = table[column].to_numpy(dtype=float)
+        parts = [table[member].to_numpy(dtype=float) for member in members]
+        # An overflow here is refused below, by name, so numpy need not warn.
+        with np.errstate(over="ignore", invalid="ignore"):
+            summed = np.sum(parts, axis=0)
+            scale = np.maximum(np.abs(stored), np.sum(np.abs(parts), axis=0))
+            gap = np.abs(stored - summed)
+            # Each field's storage rounding, on its own amount on the record.
+            rounding = sum(
+                4 * _machine_epsilon(table[name].dtype) * np.abs(values)
+                for name, values in zip(
+                    (column, *members), (stored, *parts), strict=True
+                )
+            )
+            allowed = SOCIAL_SECURITY_SUM_RELATIVE_TOLERANCE * scale + rounding
+        # Finite amounts whose magnitudes sum past float64's largest value give
+        # an infinite scale, and so an infinite tolerance that any stored value
+        # meets: refuse such a record rather than compare it.
+        unbounded = (
+            np.isfinite(stored) & np.isfinite(parts).all(axis=0) & ~np.isfinite(scale)
+        )
+        if unbounded.any():
+            first = int(np.flatnonzero(unbounded)[0])
+            raise ValueError(
+                f"The stored {column!r} cannot be checked against the sum of the "
+                f"types the base stores, {list(members)}: on "
+                f"{int(unbounded.sum())} of {unbounded.size} {entity} records the "
+                "magnitudes of the sum and its types add up past float64's "
+                "largest value, so no relative tolerance bounds their gap; the "
+                f"first is row {first} ({column} {float(stored[first])!r}, the "
+                f"types' sum {float(summed[first])!r}). Store amounts float64 can "
+                "sum, or pass social_security_factor='per_column'."
+            )
+        differs = ~np.isfinite(stored) | ~np.isfinite(summed) | ~(gap <= allowed)
+        if differs.any():
+            first = int(np.flatnonzero(differs)[0])
+            raise ValueError(
+                f"The stored {column!r} borrows the pooled Social Security "
+                "factor, so it must hold exactly the sum of the types the base "
+                f"stores, {list(members)}, record by record; "
+                f"{int(differs.sum())} of {differs.size} {entity} records differ "
+                f"by more than a relative {SOCIAL_SECURITY_SUM_RELATIVE_TOLERANCE:.3g} "
+                "plus each field's own storage rounding, the first at row "
+                f"{first} ({column} {float(stored[first])!r}, the types' sum "
+                f"{float(summed[first])!r}). A sum holding anything else, such as "
+                "a type the base does not store, takes a factor solved without it "
+                "and need not grow by the series: store every type it sums, drop "
+                "it, or pass social_security_factor='per_column'."
+            )
+
+
+def _machine_epsilon(dtype: Any) -> float:
+    """A floating column's machine epsilon; 0 for a column of exact numbers.
+
+    A pandas masked dtype is read through its NumPy dtype.
+    """
+    dtype = getattr(dtype, "numpy_dtype", dtype)
+    try:
+        floating = np.issubdtype(dtype, np.floating)
+    except TypeError:
+        return 0.0
+    return float(np.finfo(dtype).eps) if floating else 0.0
 
 
 def _sha256(path: Path) -> str:
@@ -1873,6 +2111,7 @@ def build_annual_static_aging(
     margin_tolerance: float | None = None,
     max_iterations: int | None = None,
     marital_margin: bool = False,
+    social_security_factor: str | None = None,
     base_dataset: str | None = None,
     base_build_dir: str | Path | None = None,
     base_artifact_root: str | Path | None = None,
@@ -1913,6 +2152,17 @@ def build_annual_static_aging(
     ``marital_margin`` adds the demographic file's split of each 15-and-over
     age band and sex by marital status (:func:`marital_cells`) within the age
     and sex cells; the base must store ``A_MARITL``.
+    ``social_security_factor="pooled"`` gives the mapped Social Security
+    columns (:data:`SOCIAL_SECURITY_COLUMNS`) one shared factor that makes
+    their summed weighted total grow by the national total's growth;
+    ``"per_column"`` (legacy) solves each column's own factor. Unset, the
+    national line pools and the local-area line keeps per-column factors
+    (:data:`DEFAULT_SOCIAL_SECURITY_FACTORS`). Pooling refuses the build,
+    before any calibration or output, unless the installed engine grows all
+    four types and the ``social_security`` sum by one national total
+    (:func:`social_security_series`), and unless a stored sum equals the
+    types the base stores, record by record
+    (:func:`check_social_security_sums`).
 
     ``demographic_source`` picks the file behind the weights' cells: SSA's
     Trustees Report table (``ssa_csv``, the default) or CBO's Social Security
@@ -1954,7 +2204,10 @@ def build_annual_static_aging(
     distance over persons beside its lower bound, the skipped cells, the
     cells whose source counts zero in both years (each keeps the base count),
     the bounds rung under the ladder, household composition
-    (:func:`composition_diagnostics`) and state and county share drift. A
+    (:func:`composition_diagnostics`), state and county share drift, each
+    column group's pooled factor (``column_groups``) and the national totals
+    several columns still follow outside any group
+    (``ungrouped_shared_series``). A
     complete candidate is not a certified release. Existing output
     directories are never reused, including failed attempts. A failure
     preserves its partial artifacts and status receipt.
@@ -1997,6 +2250,14 @@ def build_annual_static_aging(
             "cbo_csv is the weights' file under demographic_source='cbo'; to "
             "compare the weights' growth with CBO's January 2026 projection, "
             "pass that file as vintage_cbo_csv"
+        )
+    if (
+        social_security_factor is not None
+        and social_security_factor not in SOCIAL_SECURITY_FACTORS
+    ):
+        raise ValueError(
+            f"social_security_factor must be one of {SOCIAL_SECURITY_FACTORS}, "
+            f"got {social_security_factor!r}"
         )
     if aging_method == RAKING:
         moved = sorted(
@@ -2103,6 +2364,8 @@ def build_annual_static_aging(
         base_year, end_year, base_dataset=base_dataset, line=line, years=projected
     )
     local = line == LOCAL_LINE
+    if social_security_factor is None:
+        social_security_factor = DEFAULT_SOCIAL_SECURITY_FACTORS[line]
     # Hugging Face snapshot paths are .h5 symlinks to extensionless blobs.
     # Keep the logical suffix required by the native loader; hashing and reads
     # still follow the link to authenticate the actual bytes.
@@ -2267,6 +2530,39 @@ def build_annual_static_aging(
     provenance = series_provenance(
         totals, tuple(range(base_year, end_year + 1)), system=system
     )
+    column_groups: dict[str, ColumnGroup] = {}
+    if social_security_factor == POOLED_SOCIAL_SECURITY:
+        # The whole declaration must follow one total before the stored
+        # columns are picked from it.
+        social_security_total = social_security_series(base_year, system=system)
+        pooled = tuple(
+            column for column in SOCIAL_SECURITY_COLUMNS if column in mapping
+        )
+        if pooled:
+            borrowers = tuple(
+                column for column in SOCIAL_SECURITY_BORROWERS if column in mapping
+            )
+            check_social_security_sums(frame, pooled, borrowers)
+            column_groups[_SOCIAL_SECURITY_GROUP] = ColumnGroup(
+                columns=pooled, borrowers=borrowers
+            )
+        else:
+            # With no member stored there is no group, and so no check that
+            # every column on the series is declared: refuse them here.
+            followers = sorted(
+                column
+                for column, name in mapping.items()
+                if name == social_security_total
+            )
+            if followers:
+                raise ValueError(
+                    f"Columns {followers} follow the Social Security total, but "
+                    f"the base stores none of {list(SOCIAL_SECURITY_COLUMNS)}, "
+                    "the columns the pooled factor is solved over. Declare them "
+                    "as members or borrowers, or pass "
+                    "social_security_factor='per_column'."
+                )
+    shared_series = ungrouped_shared_series(mapping, totals, column_groups)
     if local:
         refuse_protected_factors(mapping, what="the uprating map")
         aged_frame = aging_frame(frame, mapping)
@@ -2309,6 +2605,12 @@ def build_annual_static_aging(
     }
     settings["aging_method"] = aging_method
     settings["demographic_source"] = demographic_source
+    settings["social_security_factor"] = social_security_factor
+    if column_groups:
+        settings["column_groups"] = {
+            name: {"columns": list(group.columns), "borrowers": list(group.borrowers)}
+            for name, group in column_groups.items()
+        }
     if aging_method == RAKING:
         for key in ("epochs", "seed", "learning_rate", "l2_lambda"):
             del settings[key]
@@ -2444,6 +2746,7 @@ def build_annual_static_aging(
                     column_series=mapping,
                     **aging_options,
                     **({"nested": nested} if nested else {}),
+                    **({"column_groups": column_groups} if column_groups else {}),
                 )
                 projection = result.year(year)
                 year_weights = projection.weights.values
@@ -2494,6 +2797,11 @@ def build_annual_static_aging(
                     receipt["marital_fit"] = projection.nested_fit[0].to_dict(
                         orient="records"
                     )
+                if projection.column_groups:
+                    receipt["column_groups"] = [
+                        group.to_dict() for group in projection.column_groups
+                    ]
+                receipt["ungrouped_shared_series"] = shared_series
                 if aging_method == RAKING:
                     options = projection.calibration.options
                     receipt["raking"] = {
@@ -2758,6 +3066,16 @@ def command_parser() -> argparse.ArgumentParser:
             "Without either, under --demographic-source cbo, --cbo-csv serves "
             "when it is that file. Without any of them, the receipts record "
             "the comparison as not made."
+        ),
+    )
+    parser.add_argument(
+        "--social-security-factor",
+        choices=SOCIAL_SECURITY_FACTORS,
+        default=None,
+        help=(
+            "pooled: one factor for the Social Security columns, solved over "
+            "their sum; per_column (legacy): each column's own factor. Default: "
+            "pooled on the national line, per_column on the local-area line."
         ),
     )
     parser.add_argument(
