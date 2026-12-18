@@ -432,7 +432,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#2040's regularised sign gate moves it again.
             # The capital-gains tail reading its input tables without copying
             # them moves it again through the seed protocol; no draw changes.
-            "spec_sha256": 'ff998659fa6516533192940816388885a9488b475b56b6891166437ce080079c',
+            "spec_sha256": '62fbe870e43d403f28c02ce1a99193ef95fa0b6d2e0040b90df74dbc050912c4',
         },
     }
 

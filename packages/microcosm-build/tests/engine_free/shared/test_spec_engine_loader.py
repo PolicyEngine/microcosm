@@ -80,7 +80,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # The capital-gains tail reading its input tables without copying them moves
     # it again through the seed protocol; no draw changes.
     assert first.spec_sha256 == (
-        '4f121aa4bb479f02654e713c8c5f928f7ede4331409186584b607d7c630d7f28'
+        '4c131795118b749ba1c5c9938e662761d108d2d0f64e16eb8b9f700c70f77047'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

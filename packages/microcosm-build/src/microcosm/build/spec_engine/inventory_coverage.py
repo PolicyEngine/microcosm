@@ -510,8 +510,8 @@ EXPECTED_HASHES = {
     # change.
     # The capital-gains tail reads its input tables without copying them, which
     # moves both seed digests again: its attested bytes change; no draw does.
-    "seed_map": '87a78f9d3fb3645e12e8d7cae17ab262a49aec524c462c3994b4ebaeee016dff',
-    "seed_protocol": '5424fbb68b93906a3c59d7ad467cb029aefdc8067c41f9fca8f95e0a703c758e',
+    "seed_map": '4b30dc51ade1c885d7e0ea66c06545b5bd7592017e8a50ef63c72c40c96a1b20',
+    "seed_protocol": '3f3a223ac86e76b9d375761b2d23182447917c0b6b250a7a536e558d914fee37',
     "source_manifest": '4532b6c680ff0eb3e729274e63d06892c6dffc5c1079c7d053c54d8dacc4edd3',
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
