@@ -74,7 +74,7 @@ def created_frame(
             keeps ``frame``'s.
 
     Returns:
-        A new validated frame.
+        A new validated frame. It holds no link tables: no country's graph has any.
 
     Raises:
         ValueError: If a table lacks a declared output; the message names

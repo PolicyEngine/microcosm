@@ -371,6 +371,10 @@ def table_with_weights(frame: Frame, entity: str) -> pd.DataFrame:
 
     Returns:
         A new DataFrame the caller may write to through pandas.
+
+    Raises:
+        ValueError: If :meth:`Frame.resolve_weights` finds no single set of
+            weights for the entity.
     """
 
     table = copy_for_pandas_writes(frame.table(entity))
