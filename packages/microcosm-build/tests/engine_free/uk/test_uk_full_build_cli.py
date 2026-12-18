@@ -4228,7 +4228,7 @@ def test_a_gate_block_closes_the_staging_run_as_blocked(tmp_path, monkeypatch):
 
 
 def test_a_preflight_refusal_is_blocked_at_preflight_not_passed(tmp_path, monkeypatch):
-    """Refused before solving, the run closes ``blocked`` at phase ``preflight``
+    """Refused before solving, the run closes ``blocked`` at ``national.preflight``
     with the refusing gate, and its Logbook receipts resolve in the preflight
     gate document."""
     pytest.importorskip("tables")

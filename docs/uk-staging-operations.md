@@ -208,7 +208,7 @@ A run ends in one of three terminal statuses:
   least 1; `blocking_gate_ids`, empty when the refusal named no gate, never a
   placeholder) and ends with a `blocked` event that also lists the gate statuses
   when the refusing report could be read. A dense build refused at the preflight
-  gates is blocked at phase `preflight`. A block whose details the staging
+  gates is blocked at phase `national.preflight`. A block whose details the staging
   content policy refuses closes the run `failed` with `GATE_BLOCK_UNRECORDED`
   instead, so no run is left `running`;
 - `failed`: the build raised, or returned without a recorded block. `failure`

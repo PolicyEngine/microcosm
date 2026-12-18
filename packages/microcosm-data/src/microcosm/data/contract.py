@@ -6102,8 +6102,8 @@ def _check_uk_dense_gate_report(
 ) -> None:
     """Verify the local gate-battery report the dense line ships.
 
-    Same producer as the exact-k terminal report, scoped to the local
-    battery: the six local entries, one terminal phase, the local scoped
+    Same producer as the exact-k terminal report, holding the check
+    file's ``local`` part: its six entries, its one stage ``local.end``, its
     digests, release posture attested, every release-blocking entry passed
     (or failed as its gate measured, on an entry the run waives), and
     ``gate_outcomes_sha256`` recomputed. The run's ``conditions`` and

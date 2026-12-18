@@ -687,9 +687,10 @@ US national builds carry the same record. The US golden,
 [`v1/c1/microcosm-us-2024-national/`](#golden-fixtures), freezes the two
 manifests the US builder writes for a run given only its required arguments
 and a staging block, without a record, so it freezes a shape, not a
-conforming release. Route A's base acts on the entries of its part of
-`us/checks.json`; the other US builders evaluate their parts' entries
-beside their own checks and compare the results, without acting on them.
+conforming release. Route A's base and the ACS local-area release tool act
+on the entries of their parts of `us/checks.json` (`base` and `local`); the
+other US builders evaluate their parts' entries beside their own checks and
+compare the results, without acting on them.
 
 ### C2: loader compatibility
 

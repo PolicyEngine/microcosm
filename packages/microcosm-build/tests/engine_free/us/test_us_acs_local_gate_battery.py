@@ -178,7 +178,7 @@ def test_the_finalize_summary_names_each_entry_the_battery_decides(acs) -> None:
 
 
 def test_a_gate_site_outside_an_armed_run_raises(acs) -> None:
-    with pytest.raises(RuntimeError, match="no 'us_local' gate battery is armed"):
+    with pytest.raises(RuntimeError, match="no 'local' gate battery is armed"):
         acs._battery_frame_gate("us_local_take_up", object())
 
 
@@ -225,7 +225,7 @@ def test_a_stage_saves_its_outcomes_only_when_it_returns(
     with pytest.raises(SystemExit, match="calibrate: refused"):
         acs._local_gate_stage("calibrate")(calibrate)(args)
     assert not acs._local_stage_outcomes_path(args, "calibrate").exists()
-    with pytest.raises(RuntimeError, match="no 'us_local' gate battery is armed"):
+    with pytest.raises(RuntimeError, match="no 'local' gate battery is armed"):
         current_gate_enforcement("local")
 
 

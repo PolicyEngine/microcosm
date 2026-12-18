@@ -9098,7 +9098,7 @@ def test_package_refuses_an_unmeasurable_release_before_any_release_dir(
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Gate battery blocked at phase 'terminal'")
+    assert message.startswith("Gate battery blocked at phase 'local.end'")
     assert (
         "[us_local_spm_measurement] Refusing to package: the SPM measurement gate "
         "failed"
@@ -9137,7 +9137,7 @@ def test_package_refuses_a_complex_role_after_the_h5_round_trip(tmp_path, monkey
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Gate battery blocked at phase 'terminal'")
+    assert message.startswith("Gate battery blocked at phase 'local.end'")
     assert (
         "[us_local_spm_measurement] Refusing to package: the SPM measurement gate "
         "failed"
@@ -9364,7 +9364,7 @@ def test_package_refuses_a_stale_stored_input_before_any_release_dir(
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Gate battery blocked at phase 'terminal'")
+    assert message.startswith("Gate battery blocked at phase 'local.end'")
     assert (
         "[us_local_stored_inputs] Refusing to package: stored-input contract "
         "refused the release: stored column 'would_claim_wic' (person table)"
@@ -11476,7 +11476,7 @@ def test_finalize_records_a_waived_esi_premium_gate_without_failing_on_it(
     assert not esi_entries & set(blocked.blocking_gate_ids)
     assert "esi_premiums" not in str(exc.value).splitlines()[-1]
     battery = json.loads(module._local_gate_battery_report_path(args).read_text())
-    assert battery["blocked_at_phase"] == "terminal"
+    assert battery["blocked_at_phase"] == "local.end"
     assert battery["waivers"] == {
         entry_id: ["--allow-esi-premium-gaps"] for entry_id in esi_entries
     }
@@ -11570,7 +11570,7 @@ def test_finalize_reports_each_esi_verdict_as_the_gate_battery_graded_it(
         assert all(gates[name]["passed"] for name in module.ESI_PREMIUM_GATE_NAMES)
     else:
         red = "esi_premiums_signal" if factor == 0.0 else "esi_premiums_anchor"
-        assert message.startswith("Gate battery blocked at phase 'terminal'")
+        assert message.startswith("Gate battery blocked at phase 'local.end'")
         assert f"[us_local_{red}]" in message
         assert gates[red]["passed"] is False
         assert gates["input_coverage"]["passed"] is False

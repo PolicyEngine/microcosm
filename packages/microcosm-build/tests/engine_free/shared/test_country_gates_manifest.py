@@ -195,8 +195,8 @@ def _old_entry_gate(raw: dict) -> None:
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (_old_header_phases, "stages must be a non-empty list"),
-        (_old_header_gates, "checks must be a non-empty list"),
+        (_old_header_phases, r"unknown keys \['phases'\]"),
+        (_old_header_gates, r"unknown keys \['gates'\]"),
         (_old_entry_phase, r"unknown keys \['phase'\]"),
         (_old_entry_gate, r"unknown keys \['gate'\]"),
     ],

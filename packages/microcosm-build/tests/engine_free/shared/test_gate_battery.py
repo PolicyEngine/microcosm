@@ -2246,7 +2246,8 @@ class TestReducedBuilds:
         )
         with pytest.raises(
             ValueError,
-            match="cannot have blocked phase 'assembled'.*size_dependent on a reduced",
+            match="cannot have blocked phase 'build.assembled'.*size_dependent on a "
+            "reduced",
         ):
             assemble_phase_report(
                 manifest,
@@ -2377,8 +2378,27 @@ class TestReducedBuilds:
             ]
         )
 
+        def as_check_file(payload: dict) -> dict:
+            """The payload under the check file's names: ``stages`` and
+            ``checks`` for ``phases`` and ``gates``."""
+            header = {key: payload[key] for key in ("version", "country", "policy")}
+            return {
+                **header,
+                "stages": [{"name": stage} for stage in payload["phases"]],
+                "checks": [
+                    {
+                        {"gate": "check", "phase": "stage"}.get(key, key): value
+                        for key, value in row.items()
+                    }
+                    for row in payload["gates"]
+                ],
+            }
+
         # An entry that declares none keeps its serialized form.
         assert "size_dependent" not in _gates_manifest_payload(plain)["gates"][0]
-        assert GatesManifest.from_mapping(_gates_manifest_payload(declared)) == declared
-        # A graph node's manifest parameter carries it too, and parses back.
-        assert GatesManifest.from_mapping(_gates_binding_payload(declared)) == declared
+        # A graph node's manifest parameter carries it as the digests do.
+        for payload in (
+            _gates_manifest_payload(declared),
+            _gates_binding_payload(declared),
+        ):
+            assert GatesManifest.from_mapping(as_check_file(payload)) == declared

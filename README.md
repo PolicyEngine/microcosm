@@ -978,4 +978,4 @@ the SHA-256 of every local file the release manifest lists and refuses a
 mismatch; it also refuses a national release whose manifest omits one of
 those five files, or whose certification's `candidate.sha256` differs from the
 SHA-256 the manifest records for the national dataset. Exact-k releases
-accept only the schema-4 check report.
+accept only the schema-5 check report.

@@ -433,7 +433,7 @@ class GateBatteryShadow:
         part: The part's name, written into both files (their ``scope``
             field).
         release_id: The build the report describes.
-        report_path: Where the battery writes its schema-4 report.
+        report_path: Where the battery writes its schema-5 report.
         comparison_path: Where the comparison is written.
         registry: The part's bindings.
         waivers: Entry id to the ``--allow-*`` flags this build used that

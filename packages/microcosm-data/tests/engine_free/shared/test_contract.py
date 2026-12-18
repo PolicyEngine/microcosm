@@ -6843,7 +6843,6 @@ def _green_uk_certification(
             "spec_fingerprint": contract._UK_GATE_BATTERY_SPEC_FINGERPRINT,
             "declared_entry_count": len(contract._UK_GATE_BATTERY_ENTRY_IDS),
             "declared_phases": list(contract._UK_GATE_BATTERY_PHASES),
-            "shared_gate_ids": sorted(contract._UK_CERTIFICATION_SHARED_GATE_IDS),
             "certification_excluded_gate_ids": sorted(
                 contract._UK_CERTIFICATION_EXCLUDED_GATE_IDS
             ),
