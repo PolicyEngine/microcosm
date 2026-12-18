@@ -536,7 +536,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # attested modules' bytes.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == 'ab45cff792e230709aa9130d6f5af864ec253863514d0fde10274baeb5b6e9d1'
+        == 'b64b2b4e2073dc148331d4fd041707150cfa5fbcf4df772729c6284e358475a3'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

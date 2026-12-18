@@ -504,9 +504,9 @@ EXPECTED_HASHES = {
     # attested modules' bytes change; no draw does.
     # microcosm#453's child-disability stage moves both again: its donor and
     # tie draws join the protocol, which attests the module that makes them.
-    "seed_map": '1ff5e770b51b32b5aec1c5e9206e6f9d0c865adc0bba15d5aa969e19827c1d3b',
-    "seed_protocol": 'dbe02314ff6124b6057c1ab7970c244ffb9e7d4e10c4e4135eed9dfb38d9a473',
-    "source_manifest": '621fa2d9fe864022d4f25a5042350dcbf649dcadd92e71b1de06880d247c8ebb',
+    "seed_map": 'd69eebe79166d8e457b1059111efbd52da4f67a1b4f0f1c3407029421c241000',
+    "seed_protocol": '377fe4927e4237b2b4f106823d1dfea6757d61d426308926c660e308b528a8fe',
+    "source_manifest": '9bc0d2f2c0dcf6cee7ae9bb78b01992593885f92c9500770deac0615ef3c92e1',
     "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
