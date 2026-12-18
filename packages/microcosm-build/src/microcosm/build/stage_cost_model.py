@@ -19,6 +19,11 @@ run it came from:
   pooled stage, the process that runs the pool);
 - ``worker_peak``: for a pooled stage, the largest memory any one worker
   reached;
+- ``one_worker_peak``: the largest total, at one reading of the process
+  tree, of the build's own process and its largest child process at that
+  reading: what the build process and one worker held at the same moment
+  (tracker task 3.1 · 2). Only the build's own figures when a stage ends
+  measure it, so a reading from before them has none;
 - ``cpu_seconds``: the CPU time the stage used, user and system;
 - ``wall_seconds``: the stage's elapsed time.
 
@@ -87,8 +92,9 @@ __all__ = [
 
 MODEL_KIND: Final = "microcosm_stage_cost_model"
 #: Schema 2 added ``survey_years`` and ``household_copies`` to each entry's
-#: key (tracker task 3.2 · 1); a schema-1 model is refused.
-SCHEMA_VERSION: Final = 2
+#: key (tracker task 3.2 · 1), and schema 3 ``one_worker_peak`` to every
+#: reading (tracker task 3.1 · 2); an earlier schema is refused.
+SCHEMA_VERSION: Final = 3
 MODEL_FILENAME: Final = "stage_cost_model.json"
 
 #: How many runs' readings each entry keeps: its figures are the largest over
@@ -126,6 +132,7 @@ FIGURE_NAMES: Final = (
     "tree_peak",
     "main_process_peak",
     "worker_peak",
+    "one_worker_peak",
     "cpu_seconds",
     "wall_seconds",
 )
@@ -139,7 +146,12 @@ MACHINE_FIELDS: Final = (
     "logical_cpus",
     "memory_total_bytes",
 )
-_PEAK_FIGURES: Final = ("tree_peak", "main_process_peak", "worker_peak")
+_PEAK_FIGURES: Final = (
+    "tree_peak",
+    "main_process_peak",
+    "worker_peak",
+    "one_worker_peak",
+)
 _MODEL_KEYS: Final = ("kind", "schema_version", "runs_kept", "entries")
 _ENTRY_KEYS: Final = (
     "pipeline",
@@ -164,6 +176,7 @@ _READING_KEYS: Final = (
     "tree_peak",
     "main_process_peak",
     "worker_peak",
+    "one_worker_peak",
     "cpu_seconds",
     "wall_seconds",
 )
@@ -277,8 +290,9 @@ class StageReading:
 
     ``machine`` holds :data:`MACHINE_FIELDS`; ``threads`` is the run's
     ``MICROCOSM_THREADS`` as its resource plan recorded it; ``batch_size``
-    the largest batch a pooled stage ran with. A figure the run did not
-    measure is ``None``.
+    the largest batch a pooled stage ran with; ``one_worker_peak`` the
+    build process and its largest child at one reading, for a pooled stage
+    or any other. A figure the run did not measure is ``None``.
     """
 
     run_id: str
@@ -291,6 +305,7 @@ class StageReading:
     tree_peak: Peak | None
     main_process_peak: Peak | None
     worker_peak: Peak | None
+    one_worker_peak: Peak | None
     cpu_seconds: CpuTime | None
     wall_seconds: float | None
 
@@ -557,6 +572,7 @@ def _reading(value: object, where: str, *, pooled: bool) -> StageReading:
             fields["main_process_peak"], f"{where} main_process_peak"
         ),
         worker_peak=_peak(fields["worker_peak"], f"{where} worker_peak"),
+        one_worker_peak=_peak(fields["one_worker_peak"], f"{where} one_worker_peak"),
         cpu_seconds=_cpu(fields["cpu_seconds"], f"{where} cpu_seconds"),
         wall_seconds=_seconds(
             fields["wall_seconds"], f"{where} wall_seconds", optional=True
@@ -750,6 +766,7 @@ def _reading_document(reading: StageReading) -> dict[str, object]:
         "tree_peak": _peak_document(reading.tree_peak),
         "main_process_peak": _peak_document(reading.main_process_peak),
         "worker_peak": _peak_document(reading.worker_peak),
+        "one_worker_peak": _peak_document(reading.one_worker_peak),
         "cpu_seconds": (
             None
             if reading.cpu_seconds is None
