@@ -945,10 +945,55 @@
         "source_person_key_precedence",
         "target"
        ]
+      },
+      "taxable_federal_pension_income": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "donor_filter": {
+         "const": "observed_pair_with_positive_public_dollars"
+        },
+        "enabled": {
+         "type": "boolean"
+        },
+        "encoding": {
+         "const": "federal_dollars_divided_by_public_dollars"
+        },
+        "invalid_pairs": {
+         "const": "refuse"
+        },
+        "parent": {
+         "const": "taxable_public_pension_income"
+        },
+        "positive_public_recipient": {
+         "const": "drawn_share_times_resolved_public_dollars"
+        },
+        "sha256": {
+         "$ref": "defs.schema.json#/$defs/sha256"
+        },
+        "target": {
+         "const": "taxable_federal_pension_income"
+        },
+        "zero_public_recipient": {
+         "const": "zero_without_draw"
+        }
+       },
+       "required": [
+        "donor_filter",
+        "enabled",
+        "encoding",
+        "invalid_pairs",
+        "parent",
+        "positive_public_recipient",
+        "sha256",
+        "target",
+        "zero_public_recipient"
+       ]
       }
      },
      "required": [
-      "is_pregnant"
+      "is_pregnant",
+      "taxable_federal_pension_income"
      ]
     },
     "tenure_codes": {
@@ -3498,6 +3543,92 @@
                   "seam"
                  ]
                 },
+                "donor_level_pin": {
+                 "type": "object",
+                 "additionalProperties": false,
+                 "properties": {
+                  "rule": {
+                   "type": "string"
+                  },
+                  "schema_version": {
+                   "type": "integer"
+                  },
+                  "scope": {
+                   "type": "string"
+                  },
+                  "excluded_output_classes": {
+                   "type": "array",
+                   "items": {
+                    "type": "string"
+                   }
+                  },
+                  "joint_outputs": {
+                   "type": "object",
+                   "additionalProperties": {
+                    "type": "array",
+                    "items": {
+                     "type": "string"
+                    }
+                   }
+                  },
+                  "unit": {
+                   "type": "string"
+                  },
+                  "legs": {
+                   "type": "string"
+                  },
+                  "level": {
+                   "type": "string"
+                  },
+                  "weights": {
+                   "type": "object",
+                   "additionalProperties": false,
+                   "properties": {
+                    "donor": {
+                     "type": "string"
+                    },
+                    "arm": {
+                     "type": "string"
+                    }
+                   },
+                   "required": [
+                    "donor",
+                    "arm"
+                   ]
+                  },
+                  "leg_the_donor_lacks": {
+                   "type": "string"
+                  },
+                  "leg_the_arm_lacks": {
+                   "type": "string"
+                  },
+                  "channel": {
+                   "type": "string"
+                  },
+                  "seam": {
+                   "type": "string"
+                  },
+                  "receipt_min_carriers": {
+                   "type": "integer"
+                  }
+                 },
+                 "required": [
+                  "rule",
+                  "schema_version",
+                  "scope",
+                  "excluded_output_classes",
+                  "joint_outputs",
+                  "unit",
+                  "legs",
+                  "level",
+                  "weights",
+                  "leg_the_donor_lacks",
+                  "leg_the_arm_lacks",
+                  "channel",
+                  "seam",
+                  "receipt_min_carriers"
+                 ]
+                },
                 "worker_execution": {
                  "x-spec-surface": "execution_profile",
                  "type": "object",
@@ -3585,6 +3716,7 @@
                 "invocation_mode",
                 "tail_bound_quantiles",
                 "recipient_share_bound",
+                "donor_level_pin",
                 "worker_execution"
                ]
               },

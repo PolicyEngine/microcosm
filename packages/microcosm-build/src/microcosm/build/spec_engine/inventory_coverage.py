@@ -355,6 +355,8 @@ EXPECTED_SEED_GROUPS: Mapping[str, tuple[str, ...]] = {
         "immigration_humanitarian_tps_other_designated_reconciliation",
         "immigration_ead_workers_assignment",
         "immigration_ead_students_assignment",
+        "child_disability_donor_draw",
+        "child_disability_tie_draw",
         "immigration_arrival_year_draw",
         "ssi_take_up_assignment",
         "medicaid_take_up_assignment",
@@ -406,15 +408,15 @@ EXPECTED_LEGACY_RELEASE_REGEX = EXPECTED_RELEASE_REGEX.replace(
 EXPECTED_HASHES = {
     "acs_group_predictors": "a927bb7ecf3e84f54c93583ab79318654514ac546aefafba67da5285615fbd60",
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
-    "authority": '785fcb453d095c72b59fbc00427f79359bacaf1b0bf678665b42646d12151248',  # HUB-REPIN
-    "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
-    "full_checkpoint": '805e39ac7d3b279a686befb3a8982f3c5a3b63ab471029a4b32fe38a3d5c5a58',  # HUB-REPIN
-    "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
-    "graph_nodes": 'b038b2252c5d0be89ca234424efe076ea2c0fc8702dde53ff6c3ed99418a3224',  # HUB-REPIN
+    "authority": 'f84558a7b117c733b65e66c9c6f7fdc68d2488c986c6c94b1fb449f0a7a428f6',
+    "early_families": 'acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a',
+    "full_checkpoint": '1de97b13df7f5fa0cc1a13b081692fb829c1c6ef535a89a681dc1e332c2d5ba0',
+    "gap_fill_schedule": 'e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0',
+    "graph_nodes": 'db0772ef010996f6c453c5082ba7ed4e4c0b6573c77c134bd907a0d12652a099',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": '3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462',
-    "late_resource_semantics": '876fd079de0f7b629511a490a23898cfadd199297e290cb73d166ec756cbd133',  # HUB-REPIN
-    "late_schedule": 'c99fcae40f1afa474d06cff7ce8fc239d9a57fc39642df8103c56b7cc5507430',  # HUB-REPIN
+    "late_resource_semantics": 'c5beb7f281e711965b2c8b86a474a533fcc4370196644efff9faa319f798fd09',
+    "late_schedule": '154cd01420268146cb235816bb2585c13d9fdc2b1f0fdb52e01b18299ba83b52',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
     # #1258: puf_support's source bytes carry the S-corp leaf from the
@@ -523,13 +525,28 @@ EXPECTED_HASHES = {
     # attested bytes; without them no draw changes.
     # microcosm#776 moves both again: the immigration stage's arrival-year
     # draw joins the protocol as the immigration_arrival_year_draw site.
-    # microcosm#767 moves the seed map, the protocol and the source manifest:
-    # the attested immigration kernel gains the humanitarian status draws and
-    # the immigration stage gains cited humanitarian stock targets.
-    "seed_map": 'e8bbe89e2091b1a2b26912239f04baf7fc3999a35b9349e11d1f947db08cbdce',  # HUB-REPIN
-    "seed_protocol": '8e40f490621875a3dd5d2ab1d3d75dbedc310b691411711c9b07b313a26663dc',  # HUB-REPIN
-    "source_manifest": '621fa2d9fe864022d4f25a5042350dcbf649dcadd92e71b1de06880d247c8ebb',  # HUB-REPIN
-    "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
+    # Taking the national gates' thresholds from us/gates.json alone, once the
+    # battery decided (microcosm#1585 item 11), moves both again: eight
+    # attested modules' bytes change; no draw does.
+    # microcosm#1248's PUF donor aging moves all three again: its spec step
+    # changes the source manifest, and the protocol's attested modules change.
+    # microcosm#2040's regularised sign gate in microcosm.fit.qrf (the shared
+    # classifier's settings, boosting stopped on held-out rows, a leaf minimum
+    # that falls on small donors), with microcosm.fit.categorical, whose
+    # settings it takes, now attested too, moves the seed map and protocol
+    # again. The gate's probabilities change, so every gated QRF draw can
+    # change.
+    # microcosm#453's child-disability stage moves both again: its donor and
+    # tie draws join the protocol, which attests the module that makes them.
+    # microcosm#2173's federal pension leaf moves both again: the ACS
+    # transfer's attested module changes; no draw does.
+    # microcosm#767 moves the seed map, the protocol and the source manifest
+    # again: the attested immigration kernel gains the humanitarian status
+    # draws and the immigration stage gains cited humanitarian stock targets.
+    "seed_map": 'e1df6a4350c1e7edd700551390d0f6eda9871151e2a60e2355683d623070daeb',
+    "seed_protocol": 'fe129b5ce0e05f0f411f64548616f75887edee4ce7690239b8f3d3a5003fc1cd',
+    "source_manifest": '4bd10d12b9533a68889170c749bac05f31409424a97ecfaceee5e3c288e0bcb9',
+    "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
 
@@ -585,7 +602,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "adapter_surfaces": 13,
     "authority_components": 9,
     "early_families": 13,
-    "early_targets": 50,
+    "early_targets": 51,
     "itemization_batches": 5,
     "itemization_targets": 39,
     "late_groups": 19,
@@ -594,19 +611,19 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "primary_effective_predictor_tuples": 65,
     "primary_families": 1,
     "primary_targets": 65,
-    "producer_authored_outputs": 93,
-    "producer_compiled_outputs": 230,
-    "producer_inputs": 2768,  # HUB-REPIN
+    "producer_authored_outputs": 94,
+    "producer_compiled_outputs": 231,
+    "producer_inputs": 2769,
     "producer_nodes": 38,
     "producer_virtual_resources": 75,
     "release_rungs": 5,
-    "resolved_references": 352,
-    "seed_owner_bindings": 138,
-    "seed_owner_rows": 54,
-    "seed_sites": 79,
+    "resolved_references": 353,
+    "seed_owner_bindings": 140,
+    "seed_owner_rows": 55,
+    "seed_sites": 81,
     "seed_streams": 14,
     "source_operators": 16,
-    "source_stages": 38,
+    "source_stages": 39,
     "stacked_checkpoint_full_components": 13,
     "stacked_checkpoint_pool_code_components": 20,
     "stacked_checkpoint_static_components": 10,
@@ -614,7 +631,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "take_up_pipeline_steps": 37,
     "take_up_programs": 24,
     "typed_artifacts": 84,
-    "typed_columns": 183,
+    "typed_columns": 184,
     "typed_entities": 8,
     "typed_scopes": 7,
 }
@@ -892,7 +909,7 @@ def build_inventory_coverage(
         "early_gap_fill_plan_exact",
         clauses={
             "early family count differs": len(early) == 13,
-            "early target count differs": early_targets == 50,
+            "early target count differs": early_targets == 51,
             "early family content digest differs": sha256_json(early)
             == EXPECTED_HASHES["early_families"],
             "compiled gap-fill plan differs": _json_equal(
@@ -909,7 +926,7 @@ def build_inventory_coverage(
         },
         expected={
             "families": 13,
-            "targets": 50,
+            "targets": 51,
             "sha256": EXPECTED_HASHES["early_families"],
         },
     )
@@ -1180,7 +1197,7 @@ def build_inventory_coverage(
         "producer_inputs_exact",
         clauses={
             "producer input rows differ": inputs_exact,
-            "input row count differs": input_count == 2768,  # HUB-REPIN
+            "input row count differs": input_count == 2769,
         },
         homes=("/imputation/producer_graph/nodes/*/inputs",),
         consumers=(
@@ -1188,7 +1205,7 @@ def build_inventory_coverage(
             "compiler_ir.node_slices",
         ),
         observed={"rows": input_count},
-        expected={"rows": 2768, "relation": "source rows preserved exactly"},  # HUB-REPIN
+        expected={"rows": 2769, "relation": "source rows preserved exactly"},
     )
     outputs_exact = set(expected_outputs) == set(compiled_by_id) and all(
         _json_equal(
@@ -1204,9 +1221,9 @@ def build_inventory_coverage(
         "producer_outputs_exact",
         clauses={
             "compiled outputs differ from typed closure": outputs_exact,
-            "authored output count differs": authored_output_count == 93,
+            "authored output count differs": authored_output_count == 94,
             "compiled output count differs": compiled.producer_graph.compiled_output_count
-            == 230,
+            == 231,
         },
         homes=(
             "/imputation/producer_graph/nodes/*/outputs",
@@ -1221,8 +1238,8 @@ def build_inventory_coverage(
             "compiled_rows": compiled.producer_graph.compiled_output_count,
         },
         expected={
-            "authored_rows": 93,
-            "compiled_rows": 230,
+            "authored_rows": 94,
+            "compiled_rows": 231,
             "relation": "typed closure exact",
         },
     )
@@ -1356,7 +1373,7 @@ def build_inventory_coverage(
             "source manifest digest differs": sha256_json(source_manifest)
             == EXPECTED_HASHES["source_manifest"],
             "stage count differs": len(_array(sources["stages"], "source stages"))
-            == 38,
+            == 39,
         },
         homes=("/sources/stage_manifest", "/sources/stages"),
         consumers=(
@@ -1367,7 +1384,7 @@ def build_inventory_coverage(
             "stages": len(_array(sources["stages"], "source stages")),
             "sha256": sha256_json(source_manifest),
         },
-        expected={"stages": 38, "sha256": EXPECTED_HASHES["source_manifest"]},
+        expected={"stages": 39, "sha256": EXPECTED_HASHES["source_manifest"]},
     )
     pipeline = _mapping(spine["pipeline_contract"], "spine pipeline contract")
     operator_order = tuple(
@@ -1946,7 +1963,7 @@ def build_inventory_coverage(
         "seed_site_definitions_exact",
         clauses={
             "seed site definitions differ": site_definitions_exact,
-            "seed site count differs": len(protocol_sites) == 79,
+            "seed site count differs": len(protocol_sites) == 81,
         },
         homes=("/bundle/seed_protocol",),
         consumers=("compiler_ir.seed_stream_map.sites", "compiler_ir.node_slices"),
@@ -1954,7 +1971,7 @@ def build_inventory_coverage(
             "sites": len(protocol_sites),
             "sha256": sha256_json([site.to_wire() for site in protocol.sites]),
         },
-        expected={"sites": 79, "relation": "all site fields preserved exactly"},
+        expected={"sites": 81, "relation": "all site fields preserved exactly"},
     )
     binding_by_site = {binding.site: binding for binding in spec.seed_site_bindings}
     binding_exact = set(binding_by_site) == set(compiled_sites) and all(
@@ -1969,7 +1986,7 @@ def build_inventory_coverage(
             "owner binding count differs": sum(
                 len(site.owners) for site in compiled_sites.values()
             )
-            == 138,
+            == 140,
             "one or more sites have no owner": all(
                 site.owners for site in compiled_sites.values()
             ),
@@ -1979,7 +1996,7 @@ def build_inventory_coverage(
         observed={
             "bindings": sum(len(site.owners) for site in compiled_sites.values())
         },
-        expected={"bindings": 138, "coverage": "all 79 sites"},
+        expected={"bindings": 140, "coverage": "all 81 sites"},
     )
     expected_owner_sites: dict[tuple[str, str], list[str]] = {}
     for site in protocol.sites:
@@ -2003,13 +2020,13 @@ def build_inventory_coverage(
             "seed owner rows differ": _json_equal(
                 compiled_owner_rows, expected_owner_rows
             ),
-            "seed owner row count differs": len(compiled_owner_rows) == 54,
+            "seed owner row count differs": len(compiled_owner_rows) == 55,
         },
         homes=("/spine/seed_site_bindings", "/bundle/seed_protocol"),
         consumers=("compiler_ir.seed_stream_map.owners",),
         observed={"owner_rows": len(compiled_owner_rows)},
         expected={
-            "owner_rows": 54,
+            "owner_rows": 55,
             "relation": "site-order-preserving owner aggregation",
         },
     )
@@ -2023,7 +2040,7 @@ def build_inventory_coverage(
             "seed groups overlap": groups_disjoint,
             "seed groups do not cover the protocol exactly": set(grouped_ids)
             == set(protocol_sites),
-            "seed group cardinality differs": len(grouped_ids) == 79,
+            "seed group cardinality differs": len(grouped_ids) == 81,
         },
         homes=("/bundle/seed_protocol", "/spine/seed_site_bindings"),
         consumers=("compiler_ir.seed_stream_map",),
@@ -2033,7 +2050,7 @@ def build_inventory_coverage(
         },
         expected={
             "groups": len(EXPECTED_SEED_GROUPS),
-            "sites": 79,
+            "sites": 81,
             "partition": "disjoint and exhaustive",
         },
     )

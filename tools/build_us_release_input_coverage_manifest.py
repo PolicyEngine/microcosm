@@ -116,6 +116,7 @@ POST_REFERENCE_ECPS_REQUIRED_INPUTS = (
     # pensions using ASEC PEN_SC1/PEN_SC2 and PEN_VAL1/PEN_VAL2.
     "taxable_public_pension_income",
     "tax_exempt_public_pension_income",
+    "taxable_federal_pension_income",
     # PolicyEngine/microcosm#1239: the NIIT passive pass-through probe's input.
     # The reform-coverage smoke is a diagnostic (microcosm#2088), so this gate
     # is the structural check of every probe's binding inputs.
@@ -266,6 +267,12 @@ POST_REFERENCE_COLUMN_NOTES = {
             ("worked_last_year", "Worked at any time last year", "WKSWORK > 0"),
         )
     },
+    "taxable_federal_pension_income": (
+        "Indiana and West Virginia use the taxable federal portion of public "
+        "pensions (PolicyEngine/microcosm#2173). The build uses code 3 in "
+        "either ASEC pension slot, reapplies the federal share to tax-detail "
+        "support amounts and models that share for ACS recipients."
+    ),
     "years_since_us_entry": (
         "Entry clock of the immigration stage (PolicyEngine/microcosm#776): "
         "the time period minus an arrival year drawn within the CPS PEINUSYR "
@@ -1870,6 +1877,8 @@ def build_manifest() -> dict:
             "defined-benefit pension "
             "leaves taxable_public_pension_income and "
             "tax_exempt_public_pension_income (PolicyEngine/microcosm#1068), "
+            "the federal subset taxable_federal_pension_income "
+            "(PolicyEngine/microcosm#2173), "
             "and the engine's declared "
             "dataset source input is_spm_independent_minor_role (the "
             "spm_independence_role base-builder stage; "

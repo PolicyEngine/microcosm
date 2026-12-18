@@ -162,11 +162,11 @@ def _graph_rows(
 def compile_producer_outputs(
     resources: Mapping[str, object],
 ) -> dict[str, tuple[Mapping[str, object], ...]]:
-    """Join family-owned modeled outputs to authored structural node outputs.
+    """Join family-owned modeled outputs to authored producer outputs.
 
     Primary and late family targets are the sole authority for modeled output
-    membership and row coverage.  Producer nodes retain only structural and
-    virtual outputs.  This compiler-owned join rejects ambiguous links and
+    membership and row coverage.  Producer nodes retain derived, structural
+    and virtual outputs.  This compiler-owned join rejects ambiguous links and
     collisions, then restores the constants-era ``(entity, column)`` order for
     every family-linked node.
     """

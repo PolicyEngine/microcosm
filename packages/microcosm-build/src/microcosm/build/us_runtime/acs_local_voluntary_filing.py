@@ -65,6 +65,7 @@ from microcosm.build.us_runtime.voluntary_filing import (
     us_voluntary_filing_stage_spec,
 )
 from microcosm.frame import Frame
+from microcosm.frame.table_rows import selected_rows
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -261,7 +262,12 @@ def with_acs_local_voluntary_filing(
         )
     missing = acs_unit & ~present
     view_person, view_unit, wage_blanks = _acs_view(
-        person.loc[acs_person], tax_unit.loc[acs_unit]
+        selected_rows(
+            person,
+            acs_person,
+            (*ACS_VOLUNTARY_FILING_SOURCE_COLUMNS, *_OPTIONAL_PERSON_COLUMNS),
+        ),
+        selected_rows(tax_unit, acs_unit, _TAX_UNIT_COLUMNS),
     )
     fill = missing[acs_unit]
     predicted = np.zeros(int(acs_unit.sum()), dtype=bool)

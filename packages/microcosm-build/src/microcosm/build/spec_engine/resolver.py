@@ -1099,9 +1099,9 @@ def _validate_imputation_structure(
             f"{orphan_primary_nodes!r}"
         )
 
-    # Modeled outputs are authored once on family targets.  Graph nodes retain
-    # structural/virtual outputs only; compilation joins the two sets and sorts
-    # them by (entity, column) to recreate the constants-era node contracts.
+    # Modeled outputs are authored once on family targets. Graph nodes retain
+    # derived, structural and virtual outputs. Compilation joins the two sets
+    # and sorts by (entity, column) to recreate the constants-era node contracts.
     for node_index, node_value in enumerate(node_rows):
         node_location = f"{graph_location}/nodes/{node_index}"
         node = _mapping(node_value, node_location)

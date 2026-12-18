@@ -175,6 +175,10 @@ AUDITED_SOURCE_BY_SITE = {
         ),
         "packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py",
     ),
+    **dict.fromkeys(
+        ("child_disability_donor_draw", "child_disability_tie_draw"),
+        "packages/microcosm-build/src/microcosm/build/us_runtime/child_disability_donor.py",
+    ),
     "ssi_take_up_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/ssi_take_up.py",
     "medicaid_take_up_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/medicaid_take_up.py",
     "snap_state_take_up_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/snap_state_take_up.py",
@@ -286,7 +290,9 @@ def test_f0_legacy_protocol_contains_no_block_first_draw_site() -> None:
 
 def test_audited_source_manifest_is_independent_and_total() -> None:
     assert set(AUDITED_SOURCE_BY_SITE) == (
-        EXPECTED_LEGACY_V1_SITES | EXPECTED_LEGACY_V1_1_ADDITIONS
+        EXPECTED_LEGACY_V1_SITES
+        | EXPECTED_LEGACY_V1_1_ADDITIONS
+        | {"child_disability_donor_draw", "child_disability_tie_draw"}
     )
     assert set(AUDITED_SOURCE_BY_SITE) == {
         site.id
@@ -590,20 +596,37 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
 
     assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1"}
     assert len(LEGACY_V1_PROTOCOL.sites) == 53
-    assert len(LEGACY_V1_1_PROTOCOL.sites) == 79
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 81
+    child_draws = {"child_disability_donor_draw", "child_disability_tie_draw"}
     assert {site.id for site in LEGACY_V1_1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_PROTOCOL.sites
-    } == EXPECTED_LEGACY_V1_1_ADDITIONS
+    } == child_draws | EXPECTED_LEGACY_V1_1_ADDITIONS
+    assert {
+        LEGACY_V1_1_PROTOCOL.site(site).seed_material[1:] for site in child_draws
+    } == {
+        ("literal_salt=child_disability:donor", "person_source_id"),
+        ("literal_salt=child_disability:tie", "person_source_id"),
+    }
     assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     } == {"source_joint_count_calibration"}
     # Any byte edit to a module the protocol attests moves this digest: last,
-    # microcosm#2040's gate probability in microcosm.fit.qrf and the SNAP
-    # state stage's supplied anchor, draw keys and rates for units outside
-    # the domain (microcosm#1712 part B).
+    # microcosm#2040's gate probability in microcosm.fit.qrf, the SNAP state
+    # stage's supplied anchor, draw keys and rates for units outside the
+    # domain (microcosm#1712 part B), and the PUF donor aging (microcosm#1248),
+    # whose donor-level pin receipt gives no donor level since 17 Dec.
+    # Taking the national gates' thresholds from us/gates.json alone
+    # (microcosm#1585 item 11) moves it again: eight attested modules'
+    # bytes change.
+    # microcosm#2040's regularised sign gate in microcosm.fit.qrf, with the
+    # shared classifier's settings in microcosm.fit.categorical, moves it
+    # again.
+    # microcosm#453's fixed-cutoff callback for the child SSI stage in
+    # source_runtime and the under-18 band's exact capacity and reporter
+    # floor in ssi_take_up move it again.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '6a3447ea77cd17d7ebf64d9becee7dad223fdd9a035a5fabbfba25621b8a1c8f'  # HUB-REPIN
+        == '7355d791a1caac182978e31fd3c6e918b181fb824100f02e0aad2a34d75e4516'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

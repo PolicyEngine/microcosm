@@ -13,11 +13,7 @@ import pandas as pd
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
-from microcosm.build.uk_runtime.donor_uprating import (
-    apply_donor_uprating,
-    donor_uprating_factors,
-    uprating_operation,
-)
+from microcosm.build.uk_runtime.donor_aging import age_uk_donor, declared_plan_name
 from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
 from microcosm.build.uk_runtime.geographic_clones import geographic_clone_count
 from microcosm.build.uk_runtime.household_income import (
@@ -84,7 +80,7 @@ class UKETBVATResult:
     frame: Frame
     support_clip: UKSupportClipReceipt
     donor_rate: dict[str, object] | None = None
-    donor_uprating: dict[str, object] | None = None
+    donor_aging: dict[str, object] | None = None
 
     def evidence(self) -> dict[str, object]:
         evidence: dict[str, object] = {
@@ -93,8 +89,8 @@ class UKETBVATResult:
         }
         if self.donor_rate is not None:
             evidence["donor_rate"] = dict(self.donor_rate)
-        if self.donor_uprating is not None:
-            evidence["donor_uprating"] = dict(self.donor_uprating)
+        if self.donor_aging is not None:
+            evidence["donor_aging"] = dict(self.donor_aging)
         return evidence
 
 
@@ -135,11 +131,16 @@ class UKETBVATStageTransform:
         )
         donor = clean_etb_vat_table(raw, **config)
         donor_rate = donor.attrs.get(UK_ETB_VAT_DONOR_RATE_RECEIPT)
-        uprating = uprating_operation(self.stage)
-        uprating_receipt = None
-        if uprating is not None:
-            factors, uprating_receipt = donor_uprating_factors(uprating)
-            donor = apply_donor_uprating(donor, factors)
+        aging_receipt = None
+        plan = declared_plan_name(self.stage)
+        if plan is not None:
+            # Every column of the cleaned donor but its weight must be declared.
+            donor, aging_receipt = age_uk_donor(
+                donor,
+                plan=plan,
+                weights=donor["weight"].to_numpy(dtype=float),
+                columns=[column for column in donor.columns if column != "weight"],
+            )
         predictors = recipient_predictors(frame, self.engine)
         imputed, record = impute_etb_vat(
             donor,
@@ -180,7 +181,7 @@ class UKETBVATStageTransform:
             frame=result,
             support_clip=clip_result.receipt,
             donor_rate=donor_rate,
-            donor_uprating=uprating_receipt,
+            donor_aging=aging_receipt,
         )
         return result
 

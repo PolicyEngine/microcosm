@@ -44,9 +44,19 @@ from microcosm.build.us_runtime.weeks_unemployed import (
     load_asec_2023_weeks_unemployed_source,
     us_weeks_unemployed_signal_gate,
     us_weeks_unemployed_stage_spec,
+    us_weeks_unemployed_summary,
     with_us_weeks_unemployed,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
+
+# The battery calls these at the thresholds us/gates.json declares.
+us_weeks_unemployed_signal_gate = at_declared_thresholds(
+    us_weeks_unemployed_signal_gate, "us_national_weeks_unemployed"
+)
+us_weeks_unemployed_summary = at_declared_thresholds(
+    us_weeks_unemployed_summary, "us_national_weeks_unemployed"
+)
 
 _OUTPUT = "weeks_unemployed"
 _PREFIX = "weeks_unemployed_predictor_"

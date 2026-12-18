@@ -613,7 +613,18 @@ def test_finalize_legacy_zero_fill_reproduces_the_audited_defect() -> None:
     )
 
 
-def test_finalize_legacy_zero_fill_matches_run_7_protocol_5_byte_pin() -> None:
+@pytest.mark.parametrize(
+    ("donor_level_pin_outputs", "digest"),
+    [
+        # Run 7's bytes: everything before the donor-level pin.
+        ((), "f2dc86f630a41c7b0eb060d7cd630bfadda423ae26c4311403116e3e6cb7720e"),
+        # The donor-level pin (microcosm#1248, R13) is the one later change.
+        (None, "014f11d4d535e05ab70f7258fd86f3e55fe6c7274e793d0800f2bd90b92a9de9"),
+    ],
+)
+def test_finalize_legacy_zero_fill_matches_run_7_protocol_5_byte_pin(
+    donor_level_pin_outputs: tuple[str, ...] | None, digest: str
+) -> None:
     """Pin every legacy run-7 output byte, not only its zero-region meaning."""
 
     cloned = _cloned_stacked_fixture()
@@ -625,6 +636,7 @@ def test_finalize_legacy_zero_fill_matches_run_7_protocol_5_byte_pin() -> None:
         person_outputs=("taxable_interest_income",),
         tax_unit_outputs=("health_savings_account_ald",),
         tail_bound_diagnostics=[],
+        donor_level_pin_outputs=donor_level_pin_outputs,
     )
 
     actual = (
@@ -633,9 +645,7 @@ def test_finalize_legacy_zero_fill_matches_run_7_protocol_5_byte_pin() -> None:
     )
     actual_bytes = pickle.dumps(actual, protocol=5)
     assert actual_bytes[:2] == b"\x80\x05"
-    assert hashlib.sha256(actual_bytes).hexdigest() == (
-        "f2dc86f630a41c7b0eb060d7cd630bfadda423ae26c4311403116e3e6cb7720e"
-    )
+    assert hashlib.sha256(actual_bytes).hexdigest() == digest
 
 
 def test_preserve_nulls_sparsification_never_rewrites_native_rows() -> None:
@@ -1152,9 +1162,9 @@ def test_canonical_metric_registry_covers_the_declared_target_split() -> None:
         for target in targets
     }
 
-    assert len(surface_targets) == 143
+    assert len(surface_targets) == 144
     assert Counter(entity for entity, _family, _target, _clone in surface_targets) == {
-        "person": 122,
+        "person": 123,
         "tax_unit": 12,
         "spm_unit": 9,
     }
@@ -1170,7 +1180,7 @@ def test_canonical_metric_registry_covers_the_declared_target_split() -> None:
     )
     assert set(registry) == surface_targets
     assert Counter(registry.values()) == {
-        "monetary_sign_separated": 83,
+        "monetary_sign_separated": 84,
         "boolean_incidence": 56,
         "categorical_tvd": 4,
     }
@@ -1210,14 +1220,14 @@ def test_canonical_metric_registry_covers_the_declared_target_split() -> None:
         for family, targets in families.items()
         for target in targets
     }
-    assert len(gap_targets) == 50
+    assert len(gap_targets) == 51
     assert len(post_puf_targets) == 72
     assert len(puf_producer_targets) == 44
     assert len(source_producer_targets) == 30
     assert len(puf_producer_targets & source_producer_targets) == 2
     assert puf_producer_targets | source_producer_targets == post_puf_targets
     assert gap_targets.isdisjoint(post_puf_targets)
-    assert len(gap_targets | post_puf_targets) == 122
+    assert len(gap_targets | post_puf_targets) == 123
     assert gap_targets | post_puf_targets < surface_targets
     assert not {
         "bank_account_assets",
@@ -1241,7 +1251,7 @@ def test_canonical_metric_registry_drives_checkpoint_round_trip(
     registry = stacked_spine_module.CANONICAL_ORIGIN_BATTERY_METRIC_REGISTRY
     nullable_booleans = _transferred_registry_boolean_targets()
     assert Counter(registry.values()) == {
-        "monetary_sign_separated": 83,
+        "monetary_sign_separated": 84,
         "boolean_incidence": 56,
         "categorical_tvd": 4,
     }
@@ -1414,7 +1424,7 @@ def test_registry_drives_every_late_callback_dtype_family_check() -> None:
         (entity, column): metric
         for (entity, _family, column, _clone_index), metric in registry.items()
     }
-    assert len(by_column) == len(registry) == 143
+    assert len(by_column) == len(registry) == 144
 
     representative = {
         "monetary_sign_separated": pd.Series([1.0, pd.NA], dtype="Float64"),
@@ -1456,11 +1466,11 @@ def test_registry_drives_every_late_callback_dtype_family_check() -> None:
         for output in contract.outputs
         if (key := (output.entity, output.column)) in by_column
     ]
-    assert len(registered_occurrences) == 168
+    assert len(registered_occurrences) == 169
     assert Counter(
         metric for _producer, _entity, _column, metric in registered_occurrences
     ) == {
-        "monetary_sign_separated": 125,
+        "monetary_sign_separated": 126,
         "boolean_incidence": 37,
         "categorical_tvd": 6,
     }
@@ -1468,9 +1478,9 @@ def test_registry_drives_every_late_callback_dtype_family_check() -> None:
         (entity, column): metric
         for _producer, entity, column, metric in registered_occurrences
     }
-    assert len(unique_late_targets) == 93
+    assert len(unique_late_targets) == 94
     assert Counter(unique_late_targets.values()) == {
-        "monetary_sign_separated": 70,
+        "monetary_sign_separated": 71,
         "boolean_incidence": 20,
         "categorical_tvd": 3,
     }
@@ -2080,9 +2090,9 @@ def test_every_declared_direction_producer_precedes_its_activation_check() -> No
     receipt = stacked_gap_fill_producer_schedule_receipt()
     assert receipt["status"] == "all_producers_precede_activation"
     assert receipt["direction_count"] == 2
-    assert receipt["target_count"] == 50
+    assert receipt["target_count"] == 51
     assert [direction["target_count"] for direction in receipt["directions"]] == [
-        49,
+        50,
         1,
     ]
 
@@ -4192,7 +4202,7 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
         "tax_unit_outputs": "canonical_default",
     }
     execution = baseline["tax_unit.@primary_puf_execution_config"]["binding"]
-    assert execution["schema_version"] == 6
+    assert execution["schema_version"] == 7
     assert execution["clone_attachment"]["support_channels"] == [
         stacked_spine_module.BASE_ASEC_SUPPORT_CHANNEL,
         stacked_spine_module.PUF_TAX_DETAIL_SUPPORT_CHANNEL,
@@ -4210,6 +4220,11 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
     assert execution["qrf"]["recipient_share_bound"]["rule"] == (
         "recipient_share_slice_mass"
     )
+    # microcosm#1248: schema 7 binds the donor-level pin.
+    assert execution["qrf"]["donor_level_pin"] == (
+        stacked_spine_module.puf_tax_detail_donor_level_pin_identity()
+    )
+    assert execution["qrf"]["donor_level_pin"]["rule"] == "donor_level_per_carrier"
     # microcosm#1258: the S-corp universe-zero doctrine is retired.
     assert execution["doctrines"] == {
         "require_complete_recipient_predictors": True,
@@ -7007,6 +7022,9 @@ def test_gap_fill_scopes_qrf_evidence_off_wide_unassigned_family(
         values = pd.Series(np.nan, index=person.index, dtype=np.float64)
         values.loc[donor_rows] = np.arange(1, int(donor_rows.sum()) + 1) + position
         person[target] = values
+    person["taxable_federal_pension_income"] = (
+        person["taxable_public_pension_income"] / 2
+    )
     tables = {entity: stacked.table(entity) for entity in stacked.entities}
     tables["person"] = person
     frame = Frame(
@@ -7047,6 +7065,11 @@ def test_gap_fill_scopes_qrf_evidence_off_wide_unassigned_family(
         target_banks=target_banks,
     )
 
+    filled = result.frame.table("person")
+    np.testing.assert_array_equal(
+        filled["taxable_federal_pension_income"],
+        filled["taxable_public_pension_income"] / 2,
+    )
     receipts = result.receipt["directions"][direction.name]["targets"]
     taxable_key = "person/puf_tax_itemization/taxable_interest_income"
     canonical_receipt = _canonical_gap_fill_calibration_receipt()
@@ -8326,7 +8349,7 @@ def test_completeness_receipts_bind_live_authority_per_target() -> None:
     )
     canonical = stacked_completeness_gate(frame)
     assert canonical.passed, canonical.failures
-    assert canonical.details["declared_targets"] == 143
+    assert canonical.details["declared_targets"] == 144
     authority = canonical.details["authority"]
     assert authority["authority_form"] == "CANONICAL"
     assert authority["canonical"] is True
@@ -8814,7 +8837,7 @@ def test_fresh_gate_result_cannot_graft_canonical_authority_onto_test_surface() 
 
     with pytest.raises(
         ValueError,
-        match="must declare exactly 143 targets.*manifest emission is forbidden",
+        match="must declare exactly 144 targets.*manifest emission is forbidden",
     ):
         GateReport((grafted,)).to_manifest()
 
@@ -8949,7 +8972,7 @@ def test_fresh_battery_result_cannot_forge_canonical_coverage_receipts() -> None
 
     with pytest.raises(
         ValueError,
-        match="coverage receipt must bind all 143 targets.*emission is forbidden",
+        match="coverage receipt must bind all 144 targets.*emission is forbidden",
     ):
         GateReport((forged,)).to_manifest()
 
@@ -9363,7 +9386,7 @@ def test_battery_taxable_interest_metric_cannot_be_relabelled_rare_incidence() -
     assert not result.passed
     assert result.details["tested_comparisons"] == 0
     metric_receipt = result.details["authority"]["components"]["metric_registry"]
-    assert metric_receipt["target_count"] == 143
+    assert metric_receipt["target_count"] == 144
     assert any(
         "person/puf_tax_itemization/taxable_interest_income[clone_0]" in failure
         and "authoritative metric 'monetary_sign_separated'" in failure
@@ -9845,5 +9868,22 @@ def test_primary_execution_binding_carries_the_recipient_share_bound() -> None:
 
     missing = deepcopy(binding)
     missing["qrf"].pop("recipient_share_bound")
+    with pytest.raises(ValueError, match="late primary-QRF config is malformed"):
+        _validate_primary_execution_binding(missing)
+
+
+def test_primary_execution_binding_carries_the_donor_level_pin() -> None:
+    # microcosm#1248: a pool finalized without the pin, or with another pin,
+    # does not pass the late-resource check.
+    binding = _primary_execution_binding()
+    _validate_primary_execution_binding(binding)
+
+    changed = deepcopy(binding)
+    changed["qrf"]["donor_level_pin"]["level"] = "weighted_amount_per_weight"
+    with pytest.raises(ValueError, match="donor-level pin changed"):
+        _validate_primary_execution_binding(changed)
+
+    missing = deepcopy(binding)
+    missing["qrf"].pop("donor_level_pin")
     with pytest.raises(ValueError, match="late primary-QRF config is malformed"):
         _validate_primary_execution_binding(missing)

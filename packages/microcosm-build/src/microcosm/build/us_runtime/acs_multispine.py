@@ -107,6 +107,7 @@ from microcosm.build.us_runtime.acs_transfer import (
     ASEC_PUF_DONOR_SPINE,
     DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT,
     TargetFamilies,
+    normalize_acs_pension_donor,
     transfer_acs_inputs,
 )
 from microcosm.build.us_runtime.base_pool import (
@@ -556,7 +557,8 @@ def build_optional_acs_multispine(
     hours_donor_channel = None
     hours_source = None
     usual_hours = "weekly_hours_worked_before_lsr"
-    needs_hours = (hours_donor is not None or hours_donor_factory is not None) and (
+    hours_donor_given = hours_donor is not None or hours_donor_factory is not None
+    needs_hours = hours_donor_given and (
         usual_hours not in mapped_frame.person
         or mapped_frame.person[usual_hours].isna().any()
     )
@@ -585,6 +587,8 @@ def build_optional_acs_multispine(
         hours_imputed_inputs = tuple(hours_transfer.imputed_inputs)
         hours_donor_channel = hours_transfer.resolved_donor_channel
         del hours_transfer
+    # The hours donor serves the hours fit alone; let it go before the join.
+    hours_donor = None
     income_fit_records = ()
     income_imputed_inputs = ()
     income_receipt = None
@@ -650,6 +654,13 @@ def build_optional_acs_multispine(
         esi_imputed_inputs = tuple(esi_transfer.imputed_inputs)
         esi_donor_channel = esi_transfer.resolved_donor_channel
         del esi_transfer, esi_donor
+    # The donor also supplies the base rows of the pool. Keep the synthetic
+    # federal zeros on both sides of the transfer, including the tax-scale call.
+    if target_families is None or any(
+        "taxable_public_pension_income" in columns
+        for columns in target_families.get("person", {}).values()
+    ):
+        base = normalize_acs_pension_donor(base)
     tax_scale_receipt = None
     if tax_scale_predictors:
         # Local lane only (microcosm#2022, tax-only): the shared plan in two
@@ -943,7 +954,7 @@ def build_optional_acs_multispine(
         provenance["acs_local_weeks_deferrals"] = _json_ready_mapping(
             weeks_deferrals_receipt
         )
-    if hours_donor is not None or hours_donor_factory is not None:
+    if hours_donor_given:
         provenance["fit_configuration"]["hours_donor_channel"] = hours_donor_channel
         provenance["local_hours_source"] = hours_source
     if modeled_hours is not None:

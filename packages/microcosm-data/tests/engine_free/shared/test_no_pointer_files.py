@@ -69,6 +69,7 @@ def test_a_dataset_spec_must_name_its_release() -> None:
             engine_module="policyengine_zz.data",
             engine_class="ZZSingleYearDataset",
             engine_package="policyengine-zz",
+            staged_bundle_repo="policyengine/populace-zz-staging",
         )
 
 

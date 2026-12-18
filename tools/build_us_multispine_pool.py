@@ -35,6 +35,7 @@ validity-domain receipt, not a relaxed tolerance. Example (the committed
      --puf-h5 "$PUF_H5" --puf-h5-sha256 "$PUF_SHA" \\
      --puf-source-year-csv "$PUF_CSV" \\
      --puf-source-year-csv-sha256 "$PUF_CSV_SHA" \\
+     --ledger-facts "$FEED" --ledger-facts-sha256 "$FEED_SHA" \\
      --puma-ladder "$PUMA_LADDER" --puma-ladder-sha256 "$PUMA_LADDER_SHA" \\
      --congressional-district-vintage-crosswalk "$CD_CROSSWALK" \\
      --congressional-district-vintage-crosswalk-sha256 "$CD_CROSSWALK_SHA" \\
@@ -77,6 +78,7 @@ from microcosm.build.gates import (
     GateResult,
     weights_audit_gate,
 )
+from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.logbook import record_build_attempt
 from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtypes
 from microcosm.build.spec_engine import (
@@ -340,9 +342,14 @@ POOL_STAGE_CHECKPOINT_SCHEMA_VERSION = 1
 #    pool and therefore cannot resume safely even when their bank is reusable.
 # 8: The pre-clone housing callback fills CPS bedrooms from the full mapped
 #    ACS-2024 donor. Earlier materializations lack this input and are stale.
-# 9: ACS native citizenship/origin/arrival inputs, pooled immigration control
+# 9: The PUF donor ages to the pool period by us/puf_donor_aging.json from the
+#    pinned feed, and finalization pins the PUF arm's level per carrier to the
+#    aged donor's (microcosm#1248). Earlier checkpoints hold draws from an
+#    unaged donor and are stale.
+# 10: ACS native citizenship/origin/arrival inputs, pooled immigration control
 #    scaling, and hard post-transfer humanitarian reconciliation change the
-#    assembled and transferred outputs. Earlier checkpoints cannot resume.
+#    assembled and transferred outputs (microcosm#767). Earlier checkpoints
+#    cannot resume.
 #
 # Bump this version whenever any producer above changes a stage output without
 # changing one of the explicit identity fields below. In particular, adding,
@@ -357,7 +364,7 @@ POOL_STAGE_CHECKPOINT_SCHEMA_VERSION = 1
 # normalizes that logical view in memory. Moving between those encodings does
 # not change a producer's scalar output and therefore does not advance this
 # ledger; changing string values or the canonical logical dtype policy does.
-POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION = 9
+POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION = 10
 
 _PRIMARY_QRF_N_ESTIMATORS = 100
 _ACS_TRANSFER_N_ESTIMATORS = 100
@@ -388,6 +395,8 @@ _STACKED_PIPELINE = "us-stacked-pool"
 _STACKED_CHECKPOINT_IDENTITY_ARTIFACT_KIND = (
     "populace_us_stacked_pool_checkpoint_identity"
 )
+# Version 15 ages the PUF donor from the pinned feed and pins the PUF arm's
+# level per carrier to the aged donor's (microcosm#1248).
 # Version 14 binds the full ACS-2024 bedroom donor and pre-clone CPS draw,
 # alongside native ACS humanitarian eligibility, pooled immigration control
 # scaling, reconciliation and the final composition gate.
@@ -399,7 +408,7 @@ _STACKED_CHECKPOINT_IDENTITY_ARTIFACT_KIND = (
 # Earlier checkpoints must rebuild rather than resume with a nullable
 # s_corp_income leaf. Version 10 bound the complete late-resource semantics and
 # corrected outer order (the primary PUF callback is nested inside the DAG).
-_STACKED_CHECKPOINT_MATERIALIZER_VERSION = 14
+_STACKED_CHECKPOINT_MATERIALIZER_VERSION = 15
 _STACKED_RELEASE_ID_PATTERN = re.compile(
     r"^populace-us-2024-stacked-f(?:001|004|010|025|100)-s[0-9]+-"
     r"asec[0-9]+-acs[0-9]+-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$"
@@ -656,6 +665,23 @@ def _parser() -> argparse.ArgumentParser:
         required=True,
         type=_sha256_argument,
         help="Expected SHA-256 of --puf-source-year-csv.",
+    )
+    parser.add_argument(
+        "--ledger-facts",
+        required=True,
+        type=Path,
+        help=(
+            "Ledger consumer facts JSONL. The PUF donor ages to the pool "
+            "period from its SOI rows and the targets' CBO series "
+            "(us/puf_donor_aging.json, microcosm#1248): pass the feed the "
+            "release compiles its targets from."
+        ),
+    )
+    parser.add_argument(
+        "--ledger-facts-sha256",
+        required=True,
+        type=_sha256_argument,
+        help="Expected SHA-256 of --ledger-facts.",
     )
     parser.add_argument(
         "--puma-ladder",
@@ -1466,6 +1492,11 @@ def _verify_inputs(
             args.puf_source_year_csv,
             args.puf_source_year_csv_sha256,
         ),
+        "ledger_facts": _verify_file(
+            "Ledger consumer facts",
+            args.ledger_facts,
+            args.ledger_facts_sha256,
+        ),
     }
     if not args.legacy_two_spine and _is_block_location(args):
         verified.update(_verify_block_location_inputs(args))
@@ -1533,6 +1564,7 @@ def _configured_source_paths(args: argparse.Namespace) -> set[Path]:
         Path(args.acs_rent_h5).resolve(),
         Path(args.puf_h5).resolve(),
         Path(args.puf_source_year_csv).resolve(),
+        Path(args.ledger_facts).resolve(),
     }
     if not args.legacy_two_spine and _is_block_location(args):
         _require_stacked_geography_arguments(args)
@@ -1666,6 +1698,8 @@ def _load_puf_donor(
         args.puf_h5,
         args.puf_source_year_csv,
         donor_build_summary=donor_build,
+        facts=load_ledger_consumer_artifact(args.ledger_facts).facts,
+        build_year=POOL_TIME_PERIOD,
     )
     return donor, donor_build
 
@@ -1857,6 +1891,7 @@ def _configured_input_pins_digest(args: argparse.Namespace) -> str:
         "asec_raw_stage": args.asec_raw_stage_h5_sha256,
         "processed_puf": args.puf_h5_sha256,
         "puf_source_year": args.puf_source_year_csv_sha256,
+        "ledger_facts": args.ledger_facts_sha256,
     }
     if not args.legacy_two_spine and _is_block_location(args):
         _require_stacked_geography_arguments(args)

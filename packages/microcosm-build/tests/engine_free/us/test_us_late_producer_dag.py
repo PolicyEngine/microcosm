@@ -36,8 +36,8 @@ from microcosm.build.us_runtime.puf_capital_gains_tail import (
     PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS,
 )
 from microcosm.build.us_runtime.puf_support import (
-    PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_PERSON_LEAVES,
 )
 from microcosm.build.us_runtime.us_late_overlap_ownership import (
     US_LATE_OVERLAP_OWNERSHIP_TARGETS,
@@ -356,10 +356,10 @@ def test_canonical_us_late_registry_has_exact_producer_surface() -> None:
         "late_transfer",
         "source_finalizer",
     }
-    assert len(registry[US_LATE_PRIMARY_PUF_STAGE].inputs) == 121
+    assert len(registry[US_LATE_PRIMARY_PUF_STAGE].inputs) == 122
     primary_outputs = registry[US_LATE_PRIMARY_PUF_STAGE].outputs
-    assert len(primary_outputs) == 100
-    assert sum(output.coverage_scope == "puf_clone" for output in primary_outputs) == 65
+    assert len(primary_outputs) == 101
+    assert sum(output.coverage_scope == "puf_clone" for output in primary_outputs) == 66
     assert (
         sum(output.coverage_scope == "whole_pool" for output in primary_outputs) == 34
     )
@@ -442,16 +442,16 @@ def test_late_overlap_ownership_exhausts_every_permitted_dual_write() -> None:
         *(("tax_unit", column) for column in PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS),
     }
     recipient_owned = {
-        *(("person", column) for column in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS),
+        *(("person", column) for column in PUF_TAX_DETAIL_PERSON_LEAVES),
         *(("tax_unit", column) for column in PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS),
     } - tail_owned
     declared = set(US_LATE_OVERLAP_OWNERSHIP_TARGETS)
 
-    assert len(primary) == 65
+    assert len(primary) == 66
     assert len(source_writes) == 36
     assert len(source_writes & transfer) == 30
     assert len(transfer) == 72
-    assert len(recipient_owned) == 60
+    assert len(recipient_owned) == 61
     assert (
         callback_passthroughs
         == {
@@ -558,7 +558,7 @@ def test_primary_puf_inventory_declares_exact_read_before_write_surface() -> Non
         for requirement in US_LATE_PRIMARY_PUF_INPUT_INVENTORY.requirements
     }
 
-    assert len(requirements) == 116
+    assert len(requirements) == 117
     assert tuple(
         (item.entity, item.column, item.value_kind)
         for item in requirements["filing_status"].alternatives[0]
@@ -569,10 +569,10 @@ def test_primary_puf_inventory_declares_exact_read_before_write_surface() -> Non
         for label in requirements
         if label.startswith("person_output_allocation_basis:")
     }
-    assert allocation_basis == set(PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS)
+    assert allocation_basis == set(PUF_TAX_DETAIL_PERSON_LEAVES)
     assert all(
         requirements[f"person_output_allocation_basis:{column}"].optional
-        for column in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+        for column in PUF_TAX_DETAIL_PERSON_LEAVES
     )
     tax_unit_passthrough = {
         label.removeprefix("tax_unit_output_passthrough:")
@@ -588,7 +588,7 @@ def test_primary_puf_inventory_declares_exact_read_before_write_surface() -> Non
 
     primary = CANONICAL_US_LATE_PRODUCER_REGISTRY[US_LATE_PRIMARY_PUF_STAGE]
     contract_inputs = {item.column: item for item in primary.inputs}
-    for column in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS:
+    for column in PUF_TAX_DETAIL_PERSON_LEAVES:
         label = f"person_output_allocation_basis:{column}"
         requirement = requirements[label]
         assert tuple(

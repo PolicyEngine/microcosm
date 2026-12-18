@@ -18,7 +18,9 @@ from microcosm.build.us_runtime.alimony import (
     derive_us_alimony_from_asec,
 )
 from microcosm.build.us_runtime.pension_source import (
+    asec_federal_pension_from_public,
     split_asec_pensions_public_private,
+    validate_federal_pension,
 )
 from microcosm.build.us_runtime.public_assistance_type_source import (
     PAW_TYPE_TANF_CODES,
@@ -42,7 +44,6 @@ __all__ = [
     "CPS_REPORTED_UNSUBSIDIZED_MARKETPLACE_RAW_COLUMN",
     "CPS_REPORTED_WIC_RAW_COLUMN",
     "US_REPORTED_COVERAGE_PERSON_INPUTS",
-    "US_REPORTED_COVERAGE_VINTAGE_GATE_MIN_ROWS",
     "WIC_CARRIER_ADJUDICATION_URL",
     "derive_us_cps_carried_inputs",
     "reported_snap_receipt_by_spm_unit",
@@ -80,12 +81,6 @@ US_REPORTED_COVERAGE_PERSON_INPUTS: tuple[str, ...] = (
     "has_va_health_coverage_at_interview",
 )
 
-# Below this row count a vintage is a smoke pool and zero reporters for a rare
-# flag is sampling noise; at or above it, a zero is a missing-source symptom
-# (the rarest flag, CHAMPVA at ~0.3% of persons, is expected ~15 times in
-# 5,000 rows).
-US_REPORTED_COVERAGE_VINTAGE_GATE_MIN_ROWS = 5_000
-
 CPS_CARRIED_FORMULA_OWNED_COLUMNS = frozenset(
     {
         "capital_gains",
@@ -117,6 +112,7 @@ CPS_CARRIED_PERSON_INPUTS = frozenset(
         "taxable_private_pension_income",
         "tax_exempt_private_pension_income",
         "taxable_public_pension_income",
+        "taxable_federal_pension_income",
         "tax_exempt_public_pension_income",
         "taxable_ira_distributions",
         "health_insurance_premiums_without_medicare_part_b",
@@ -540,8 +536,7 @@ def _fill_pension_leaves(
 ) -> None:
     """Populate the four private/public pension leaves without double-counting.
 
-    - If all four split leaves are already present, leave them untouched
-      (idempotent re-entry).
+    - Preserve a complete split on re-entry, adding only a missing federal subset.
     - If none of the four leaves are present, derive them from raw ASEC
       pension columns.
     - If only pre-split private leaves are present and raw ASEC pension source
@@ -552,9 +547,8 @@ def _fill_pension_leaves(
     """
 
     present = {col for col in _PENSION_LEAF_COLUMNS if col in person.columns}
-    if len(present) == len(_PENSION_LEAF_COLUMNS):
-        return
-    if present:
+    complete = len(present) == len(_PENSION_LEAF_COLUMNS)
+    if present and not complete:
         has_raw_pension_source = _has_complete_numeric_column(person, "PNSN_VAL") or (
             _has_complete_numeric_column(person, "PEN_VAL1")
             and _has_complete_numeric_column(person, "PEN_VAL2")
@@ -567,22 +561,33 @@ def _fill_pension_leaves(
                 "safely populate missing leaves without raw ASEC pension "
                 "source columns (microcosm#1068)."
             )
-    private_pensions, public_pensions = split_asec_pensions_public_private(
-        person,
-        pension_source=pension_source,
+    if not complete:
+        private_pensions, public_pensions, federal = split_asec_pensions_public_private(
+            person, pension_source=pension_source, include_federal=True
+        )
+        person["taxable_private_pension_income"] = (
+            private_pensions * TAXABLE_PENSION_FRACTION
+        ).astype("float64")
+        person["tax_exempt_private_pension_income"] = (
+            private_pensions * (1 - TAXABLE_PENSION_FRACTION)
+        ).astype("float64")
+        person["taxable_public_pension_income"] = (
+            public_pensions * TAXABLE_PENSION_FRACTION
+        ).astype("float64")
+        person["tax_exempt_public_pension_income"] = (
+            public_pensions * (1 - TAXABLE_PENSION_FRACTION)
+        ).astype("float64")
+        person["taxable_federal_pension_income"] = federal * TAXABLE_PENSION_FRACTION
+    elif "taxable_federal_pension_income" not in person:
+        person["taxable_federal_pension_income"] = asec_federal_pension_from_public(
+            person,
+            taxable_fraction=TAXABLE_PENSION_FRACTION,
+            pension_source=pension_source,
+        )
+    validate_federal_pension(
+        person["taxable_public_pension_income"].to_numpy(dtype=np.float64),
+        person["taxable_federal_pension_income"].to_numpy(dtype=np.float64),
     )
-    person["taxable_private_pension_income"] = (
-        private_pensions * TAXABLE_PENSION_FRACTION
-    ).astype("float64")
-    person["tax_exempt_private_pension_income"] = (
-        private_pensions * (1 - TAXABLE_PENSION_FRACTION)
-    ).astype("float64")
-    person["taxable_public_pension_income"] = (
-        public_pensions * TAXABLE_PENSION_FRACTION
-    ).astype("float64")
-    person["tax_exempt_public_pension_income"] = (
-        public_pensions * (1 - TAXABLE_PENSION_FRACTION)
-    ).astype("float64")
 
 
 def _fill_bool_missing(table: pd.DataFrame, column: str, values: np.ndarray) -> None:
@@ -649,6 +654,26 @@ def _fill_social_security_leaves(person: pd.DataFrame) -> None:
 
 
 def _fill_health_coverage_inputs(person: pd.DataFrame) -> None:
+    if (
+        "has_medicaid_health_coverage_at_interview" not in person.columns
+        and "NOW_MCAID" in person.columns
+    ):
+        if "NOW_CAID" not in person.columns:
+            raise ValueError(
+                "has_medicaid_health_coverage_at_interview requires NOW_CAID "
+                "rather than the broader NOW_MCAID recode (which includes CHIP "
+                "and other means-tested coverage; microcosm#1412)."
+            )
+        now_mcaid_present = pd.to_numeric(person["NOW_MCAID"], errors="coerce").notna()
+        now_caid_missing = pd.to_numeric(person["NOW_CAID"], errors="coerce").isna()
+        missing_with_mcaid = int((now_mcaid_present & now_caid_missing).sum())
+        if missing_with_mcaid:
+            raise ValueError(
+                "has_medicaid_health_coverage_at_interview requires NOW_CAID on "
+                f"every row carrying NOW_MCAID ({missing_with_mcaid} row(s) "
+                "carry NOW_MCAID with missing NOW_CAID; regenerate or restore "
+                "the ASEC source with NOW_CAID, microcosm#1412)."
+            )
     marketplace = _yes_code(person, "NOW_MRK")
     _fill_bool_missing(
         person,
@@ -657,7 +682,7 @@ def _fill_health_coverage_inputs(person: pd.DataFrame) -> None:
     )
     source_columns: Mapping[str, str] = {
         "has_non_marketplace_direct_purchase_health_coverage_at_interview": "NOW_NONM",
-        "has_medicaid_health_coverage_at_interview": "NOW_MCAID",
+        "has_medicaid_health_coverage_at_interview": "NOW_CAID",
         "has_esi": "NOW_GRP",
         "has_champva_health_coverage_at_interview": "NOW_CHAMPVA",
         "has_tricare_health_coverage_at_interview": "NOW_MIL",

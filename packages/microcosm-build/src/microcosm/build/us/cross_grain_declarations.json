@@ -397,6 +397,20 @@
           "reason": "Chronicle gives both rows the concept irs_soi.returns_with_taxable_income, over all individual income tax returns: since chronicle#463 Table 1.4 reads this line with the ids, concepts and labels of Historic Table 2. In tax year 2022 the Historic Table 2 US row is 0.9943 of the Publication 1304 Table 1.4 row, and 0.9955 in tax year 2023 (22in14ar.xls, sha256 93811f816933d4ac3250c402f7ddae5989a145b60ce47db413d0f19c71af6617, and 23in14ar.xls, sha256 b6c1f87fbb5533417e195f6938538e5de09b6a0825a6a54346bf9363a18d96af, as Chronicle pins them at 00151520). Fix 2 of microcosm#1760, at the re-pin to Chronicle 00151520: Table 1.4 holds the national level. Before it, the Historic Table 2 US row held it, and fix 1 retired the Table 4.3 row over the returns excluding dependents. The amount stays under its Table 1.2 row, which gives the value of the Table 1.4 row (11,944,446,990,000 dollars in tax year 2023)."
         },
         {
+          "lower_measure": "tax_exempt_interest_amount",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "tax_exempt_interest_amount",
+          "source_concept": "irs_soi.tax_exempt_interest",
+          "reason": "Chronicle gives both rows the concept irs_soi.tax_exempt_interest, over all individual income tax returns: since chronicle#474 Table 1.4 reads the all-returns tax-exempt interest line. In tax year 2022 the Historic Table 2 US row is 0.9914 of the Publication 1304 Table 1.4 row, and 0.9755 in tax year 2023 (22in14ar.xls, sha256 93811f816933d4ac3250c402f7ddae5989a145b60ce47db413d0f19c71af6617, and 23in14ar.xls, sha256 b6c1f87fbb5533417e195f6938538e5de09b6a0825a6a54346bf9363a18d96af, as Chronicle pins them at b3e7b412). The Historic Table 2 US row of tax year 2022 is from the feed of the re-pin to e24e290e. At the re-pin to Chronicle b3e7b412 (microcosm#2147) Table 1.4 holds the national level, as for the other Table 1.4 lines; before it, the Historic Table 2 US row held it."
+        },
+        {
+          "lower_measure": "tax_exempt_interest_returns",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "tax_exempt_interest_returns",
+          "source_concept": "irs_soi.returns_with_tax_exempt_interest",
+          "reason": "The pair of tax_exempt_interest_amount, for the returns: Chronicle gives both rows the concept irs_soi.returns_with_tax_exempt_interest, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9919 of the Publication 1304 Table 1.4 row, and 0.9783 in tax year 2023 (22in14ar.xls, sha256 93811f816933d4ac3250c402f7ddae5989a145b60ce47db413d0f19c71af6617, and 23in14ar.xls, sha256 b6c1f87fbb5533417e195f6938538e5de09b6a0825a6a54346bf9363a18d96af, as Chronicle pins them at b3e7b412)."
+        },
+        {
           "lower_measure": "eitc_amount",
           "control_record_set_family": "table_2_5",
           "control_measure": "total_earned_income_credit_amount",

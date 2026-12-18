@@ -42,6 +42,7 @@ from microcosm.frame import (
     copy_for_pandas_writes,
     fragmentation_warnings_silenced,
 )
+from microcosm.frame.table_rows import selected_rows
 
 _USUAL_HOURS = US_HOURS_WORKED_POOL_OUTPUT_COLUMNS[0]
 ACS_UNDER15_ZERO_POLICY = "us_hours_under15_zero_completion_v1"
@@ -383,10 +384,14 @@ def acs_local_hours_signal_gate(
         failures.append(f"Missing person origin tags: {tag}.")
     else:
         for spine in (ASEC_PUF_DONOR_SPINE, ACS_2024_1YR_SPINE):
-            selected = person.loc[person[tag].eq(spine)]
+            in_spine = person[tag].eq(spine).to_numpy(dtype=bool)
+            selected = selected_rows(
+                person, in_spine, US_HOURS_WORKED_POOL_OUTPUT_COLUMNS
+            )
             detail: dict[str, object] = {"rows": len(selected), "columns": {}}
             by_spine[spine] = detail
-            if selected.empty:
+            # The selection can hold no column, so count its rows directly.
+            if not in_spine.any():
                 failures.append(f"{spine}: no person rows.")
                 continue
             for column in US_HOURS_WORKED_POOL_OUTPUT_COLUMNS:

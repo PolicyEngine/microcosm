@@ -182,11 +182,13 @@ from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_PERSON_LEAVES,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     US_PUF_SUPPORT_FIT_NAME,
     bind_puf_clone_attachment_tail_descendant,
     clone_us_frame_for_puf_support,
     impute_us_puf_tax_detail_support,
+    puf_tax_detail_donor_level_pin_identity,
     puf_tax_detail_recipient_share_bound_identity,
     puf_tax_detail_tail_bound_quantiles_identity,
     validate_puf_clone_attachment,
@@ -303,6 +305,7 @@ _LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256 = (
 _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS = frozenset(
     {
         "taxable_public_pension_income",
+        "taxable_federal_pension_income",
         "tax_exempt_public_pension_income",
     }
 )
@@ -2650,6 +2653,7 @@ _EXPLICIT_ORIGIN_BATTERY_METRIC_DECLARATIONS: Mapping[
                 "puf_tax_itemization",
                 "taxable_public_pension_income",
             ),
+            ("person", "puf_tax_itemization", "taxable_federal_pension_income"),
             ("person", "puf_tax_itemization", "taxable_ira_distributions"),
             ("person", "puf_tax_itemization", "social_security_retirement"),
             ("person", "puf_tax_itemization", "social_security_disability"),
@@ -5934,9 +5938,10 @@ def _late_virtual_resource_kind(column: str) -> str:
 
 
 #: The primary PUF execution config's payload schema. Schema 6 adds the
-#: recipient-share bound (#1259). The builder, the late-resource validator,
-#: stacked publication and the pool loader all read this one value.
-PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 6
+#: recipient-share bound (#1259), and schema 7 the donor-level pin
+#: (microcosm#1248). The builder, the late-resource validator, stacked
+#: publication and the pool loader all read this one value.
+PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 7
 
 
 def _late_resource_binding_schema_version(
@@ -6163,12 +6168,15 @@ def _validate_late_resource_binding(
             "invocation_mode",
             "tail_bound_quantiles",
             "recipient_share_bound",
+            "donor_level_pin",
             "worker_execution",
         }
         if legacy_worker_authentication is not None:
             # The attested schema-4 pool predates the recipient-share bound and
-            # truthfully records none; it is admitted for scoring only.
+            # the donor-level pin and truthfully records neither; it is
+            # admitted for scoring only.
             qrf_keys.discard("recipient_share_bound")
+            qrf_keys.discard("donor_level_pin")
         if not isinstance(qrf, Mapping) or set(qrf) != qrf_keys:
             raise ValueError(f"{boundary}: late primary-QRF config is malformed.")
         require_nonnegative_integer(qrf.get("seed"), label="QRF seed")
@@ -6215,6 +6223,10 @@ def _validate_late_resource_binding(
             raise ValueError(
                 f"{boundary}: late primary-QRF recipient-share bound changed."
             )
+        if legacy_worker_authentication is None and qrf.get("donor_level_pin") != (
+            puf_tax_detail_donor_level_pin_identity()
+        ):
+            raise ValueError(f"{boundary}: late primary-QRF donor-level pin changed.")
         recorded_worker = qrf.get("worker_execution")
         if legacy_worker_authentication is not None:
             if (
@@ -6712,6 +6724,7 @@ def _late_primary_execution_config_binding(
             },
             "tail_bound_quantiles": (puf_tax_detail_tail_bound_quantiles_identity()),
             "recipient_share_bound": (puf_tax_detail_recipient_share_bound_identity()),
+            "donor_level_pin": puf_tax_detail_donor_level_pin_identity(),
             "worker_execution": _late_primary_qrf_worker_execution_binding(),
         },
         "doctrines": {
@@ -9636,9 +9649,9 @@ _canonical_full_transfer_keys = set(
     _surface_target_keys(_freeze_target_families(pool_transfer_target_families()))
 )
 if (
-    len(_canonical_surface_keys) != 143
-    or len(set(_canonical_surface_keys)) != 143
-    or len(_canonical_early_transfer_keys) != 50
+    len(_canonical_surface_keys) != 144
+    or len(set(_canonical_surface_keys)) != 144
+    or len(_canonical_early_transfer_keys) != 51
     or len(_canonical_late_transfer_keys) != 72
     or len(_canonical_late_puf_producer_keys) != 44
     or len(_canonical_late_source_producer_keys) != 30
@@ -9649,7 +9662,7 @@ if (
     or _canonical_early_transfer_keys & _canonical_late_transfer_keys
     or _canonical_early_transfer_keys | _canonical_late_transfer_keys
     != _canonical_full_transfer_keys
-    or len(_canonical_full_transfer_keys) != 122
+    or len(_canonical_full_transfer_keys) != 123
     or set(_plan_target_keys(_CANONICAL_STACKED_GAP_FILL_PLAN_ANCHOR))
     != _canonical_early_transfer_keys
     or not _canonical_full_transfer_keys.issubset(_canonical_surface_keys)
@@ -9669,9 +9682,9 @@ if (
     )
 ):
     raise RuntimeError(
-        "Canonical stacked authority must partition the exact 122-target "
-        "transfer surface into 50 early gap-fill and 72 post-PUF targets "
-        "inside an exact 143-target terminal surface and metric registry; "
+        "Canonical stacked authority must partition the exact 123-target "
+        "transfer surface into 51 early gap-fill and 72 post-PUF targets "
+        "inside an exact 144-target terminal surface and metric registry; "
         "the late surface must be exactly covered by 44 PUF-clone and 30 "
         "ASEC-source producer targets with their declared two-target overlap."
     )
@@ -13227,7 +13240,7 @@ def assert_stacked_tail_cells_preserved(
         (
             "person",
             frozenset(PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS),
-            PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
+            PUF_TAX_DETAIL_PERSON_LEAVES,
         ),
         (
             "tax_unit",

@@ -360,6 +360,9 @@ _QRF_KERNEL_MODULES = (
     "microcosm.build.us_runtime.sipp_financial_assets",
     "microcosm.build.us_runtime.sipp_vehicles",
     "microcosm.build.us_runtime.ssi_disability_criteria",
+    # The sign gate boosts with this module's shared classifier settings
+    # (microcosm#2180).
+    "microcosm.fit.categorical",
     "microcosm.fit.qrf",
 )
 
@@ -819,6 +822,18 @@ _LEGACY_SITES = (
     ),
     *_immigration_ead_sites(_IMMIGRATION_STATUS_KEYS),
     _stable_site(
+        "child_disability_donor_draw",
+        salt="child_disability:donor",
+        key_grammar=("person_source_id",),
+        candidate_universe="unique_source_person_ids_of_children_aged_0_to_14",
+    ),
+    _stable_site(
+        "child_disability_tie_draw",
+        salt="child_disability:tie",
+        key_grammar=("person_source_id",),
+        candidate_universe="unique_source_person_ids_of_children_aged_0_to_14",
+    ),
+    _stable_site(
         "immigration_arrival_year_draw",
         salt="immigration:arrival_year",
         key_grammar=("source_year:source_person_id_if_present", "else_person_id"),
@@ -968,8 +983,9 @@ _LEGACY_SITES = (
 )
 
 
-# Historical v1 predates the arrival-year and humanitarian draws and used
-# the source year and person alone for its two EAD sites.
+# Historical v1 predates the child-disability stage's two draws and the
+# immigration stage's arrival-year and humanitarian draws, and used the source
+# year and person alone for its two EAD sites.
 _V1_EAD_SITES = {
     site.id: site
     for site in _immigration_ead_sites(
@@ -979,7 +995,12 @@ _V1_EAD_SITES = {
 LEGACY_V1_SITES = tuple(
     _V1_EAD_SITES.get(site.id, site)
     for site in _LEGACY_SITES
-    if site.id != "immigration_arrival_year_draw"
+    if site.id
+    not in {
+        "child_disability_donor_draw",
+        "child_disability_tie_draw",
+        "immigration_arrival_year_draw",
+    }
     and not site.id.startswith("immigration_humanitarian_")
 )
 
@@ -999,14 +1020,17 @@ LEGACY_V1_PROTOCOL = _validated_legacy_v1()
 # legacy-v1.1 retires the unused ``source_joint_count_calibration`` site after
 # decision d3800 dropped the stale TY2022 IRS SOI PTC joint-calibration override
 # from ``aca_marketplace_inputs`` and attests ``us_runtime.aca_take_up`` and
-# the ACS local immigration key builder. Historical and non-US bundles
-# carrying ``seed_protocol: legacy-v1`` retain their original module inventory.
+# the ACS local immigration key builder. It also holds the child-disability
+# stage's two draws and attests the module that makes them (microcosm#453).
+# Historical and non-US bundles carrying ``seed_protocol: legacy-v1`` retain
+# their original module inventory.
 _DIRECT_KERNEL_MODULES_V1_1 = tuple(
     sorted(
         (
             *_DIRECT_KERNEL_MODULES,
             "microcosm.build.us_runtime.aca_take_up",
             "microcosm.build.us_runtime.acs_local_immigration",
+            "microcosm.build.us_runtime.child_disability_donor",
         )
     )
 )

@@ -55,7 +55,8 @@ transfer's draws are unchanged for every other caller.
     microcosm#1065).
 - **No double counting.** The shared plan already transfers
   ``taxable_private_pension_income``, ``tax_exempt_private_pension_income``,
-  ``taxable_public_pension_income``, ``tax_exempt_public_pension_income``
+  ``taxable_public_pension_income`` (including its federal subset
+  ``taxable_federal_pension_income``), ``tax_exempt_public_pension_income``
   and ``taxable_ira_distributions`` onto ACS rows, so this pass transfers only
   the account types it does not: 401(k), 403(b), SEP, Keogh and Roth-IRA
   (``tax_exempt_ira_distributions``). :func:`acs_local_income_transfer_target_families`
@@ -97,6 +98,7 @@ from microcosm.frame import (
     copy_for_pandas_writes,
     fragmentation_warnings_silenced,
 )
+from microcosm.frame.table_rows import selected_rows
 
 __all__ = [
     "ACS_LOCAL_ALIGNED_RETIREMENT_DONOR_COMPONENTS",
@@ -162,6 +164,7 @@ ACS_LOCAL_INCOME_SHARED_RETIREMENT_COMPONENTS: tuple[str, ...] = (
     "taxable_private_pension_income",
     "tax_exempt_private_pension_income",
     "taxable_public_pension_income",
+    "taxable_federal_pension_income",
     "tax_exempt_public_pension_income",
     "taxable_ira_distributions",
 )
@@ -785,7 +788,7 @@ def acs_local_income_transfer_signal_gate(
         if not selected.any():
             failures.append(f"{spine}: no person rows.")
             continue
-        rows = person.loc[selected]
+        rows = selected_rows(person, selected, ACS_LOCAL_INCOME_TRANSFER_COLUMNS)
         for column in ACS_LOCAL_INCOME_TRANSFER_COLUMNS:
             if column not in rows:
                 failures.append(

@@ -3648,14 +3648,28 @@ def _spm_unit_receipt(**overrides) -> dict:
 
 
 def _staging_spm_unit_summary(**overrides) -> dict:
-    """A current staging run through the SPM-unit split (microcosm#1023)."""
+    """A current staging run with the SPM-unit split and shared pension transfer."""
 
+    pensions = ["taxable_public_pension_income", "taxable_federal_pension_income"]
     summary = _staging_receipt_anchor_summary(
         acs_local_spm_units=_spm_unit_receipt(),
         acs_local_spm_units_gate={
             "name": "acs_local_spm_unit_signal",
             "passed": True,
             "failures": [],
+        },
+        transfer_coverage={"registered_inputs": pensions},
+        orchestration={
+            "provenance": {
+                "imputed_inputs": [
+                    {
+                        "entity": "person",
+                        "column": column,
+                        "unmodeled_recipient_rows": 0,
+                    }
+                    for column in pensions
+                ]
+            }
         },
     )
     summary.update(overrides)
@@ -3804,6 +3818,71 @@ def test_consumer_export_refuses_a_pre_spm_unit_staging_before_loading_it(
             {"acs_local_take_up": _TAKE_UP_RECEIPT},
             {},
             code=_STARTED_CODE,
+        )
+
+
+@pytest.mark.parametrize("missing", ["register", "receipt", "schema"])
+def test_materialize_requires_federal_pension(tmp_path, monkeypatch, missing) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(_materialize_argv(tmp_path))
+    summary = _staging_spm_unit_summary(
+        engine_versions={"policyengine_us": module._installed_engine_version()}
+    )
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    module._require_local_pensions(summary, [public, federal])
+    if missing == "register":
+        summary["transfer_coverage"]["registered_inputs"].remove(federal)
+    elif missing == "receipt":
+        summary["orchestration"]["provenance"]["imputed_inputs"].pop()
+    module._staging_summary_path(args).write_text(json.dumps(summary))
+    monkeypatch.setattr(
+        module, "state_admin_surface", lambda *a, **k: module.AdminSurface([], [], {})
+    )
+    for name in (
+        "population_ladder_input",
+        "require_one_label_per_geography",
+        "acs_local_ssi_medicaid_take_up_targets",
+        "acs_local_aca_take_up_targets",
+        "acs_local_snap_take_up_targets",
+        "_local_materialize_workers",
+    ):
+        monkeypatch.setattr(module, name, lambda *a, **k: None)
+    hashed = []
+    monkeypatch.setattr(module, "_sha256", lambda path: hashed.append(path))
+    person = pd.DataFrame({public: [800.0], federal: [200.0]})
+    if missing == "schema":
+        person = person.drop(columns=federal)
+    frame = SimpleNamespace(table=lambda entity: person)
+    monkeypatch.setattr(module, "_staging_rung", lambda *a, **k: (frame, {}, {}))
+    with pytest.raises(SystemExit, match=f"{federal}.*Rebuild staging"):
+        module.do_materialize(args)
+    # A missing receipt must stop the run before it hashes or loads anything.
+    assert bool(hashed) == (missing == "schema")
+
+
+def test_calibrated_writer_refuses_public_only_staging(tmp_path, monkeypatch) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(_calibrate_argv(tmp_path))
+    module._staging_summary_path(args).write_text(
+        json.dumps(_staging_spm_unit_summary())
+    )
+    for name in (
+        "_recorded_ssi_medicaid_take_up",
+        "_recorded_aca_take_up",
+        "_recorded_snap_take_up",
+    ):
+        monkeypatch.setattr(module, name, lambda *a: ({}, None))
+    staging = SimpleNamespace(
+        columns=lambda entity: ["taxable_public_pension_income"], close=lambda: None
+    )
+    monkeypatch.setattr(
+        module, "_open_staging_for_calibrated_write", lambda *a, **k: staging
+    )
+    identity = {"acs_local_take_up": _TAKE_UP_RECEIPT, "staging_sha256": "synthetic"}
+    with pytest.raises(SystemExit, match="taxable_federal_pension_income.*Rebuild"):
+        module._write_calibrated_artifact(
+            args, np.ones(1), identity, {}, code=_STARTED_CODE
         )
 
 
@@ -4617,6 +4696,7 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
 
 
 def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
+    tmp_path,
     monkeypatch,
 ) -> None:
     """With a joint donor, the stage reads the staging register's reviewed
@@ -4652,13 +4732,14 @@ def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
     monkeypatch.setattr(
         module,
         "acs_local_snap_take_up_signal_gate",
-        lambda frame, *, receipt: GateResult(
+        lambda frame, *, receipt, **_thresholds: GateResult(
             name="acs_local_snap_take_up_signal", passed=True
         ),
     )
-    module._with_local_snap_take_up(
-        frame, seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
-    )
+    with armed_local_gate_battery(module, tmp_path):
+        module._with_local_snap_take_up(
+            frame, seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
+        )
     assert read == [(Path("s"), person.dtypes.to_dict())]
     assert str(read[0][1]["is_household_head"]) == "Int64"
     assert calls[0]["reviewed_income_nulls"] == ("s_corp_income",)
@@ -10255,6 +10336,10 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
     monkeypatch.setattr(module, "calibrate_surface", recording_solve)
 
     class StagingRead:
+        def columns(self, entity):
+            assert entity == "person"
+            return ["taxable_public_pension_income", "taxable_federal_pension_income"]
+
         def require_unchanged(self):
             pass
 
@@ -11109,6 +11194,8 @@ def _write_calibrated(
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
+        # This block location fixture has no pension columns.
+        "_require_local_pensions",
     ):
         monkeypatch.setattr(module, name, lambda *a, **k: None)
     monkeypatch.setattr(
@@ -12292,6 +12379,7 @@ _LOCAL_STAGE_FIGURES = (
     "tree_peak_footprint_bytes",
     "main_process_peak_footprint_bytes",
     "largest_child_peak_footprint_bytes",
+    "main_and_largest_child_peak_footprint_bytes",
     "tree_cpu_user_seconds",
     "tree_cpu_system_seconds",
     "footprint_readings",
@@ -12308,8 +12396,11 @@ def _local_stage_entry(stage_id: str, run_id: str = "earlier-run") -> dict:
     }
 
 
-def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages):
-    """Run ``main`` for ``stages`` with each stage's work replaced by nothing."""
+def _run_local_main_with_stubbed_stages(
+    module, monkeypatch, checkpoint, stages, *, materialize=None
+):
+    """Run ``main`` for ``stages`` with each stage's work replaced by nothing,
+    or materialize's by ``materialize`` when given."""
 
     # hh_chunk, sample_fraction and the staging file (whose summary records
     # any household cap), which the parser always gives, size the run's
@@ -12333,6 +12424,8 @@ def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages)
         # The package stage is also handed the resource plans its manifests
         # record.
         monkeypatch.setattr(module, name, lambda stage_args, **options: None)
+    if materialize is not None:
+        monkeypatch.setattr(module, "do_materialize", materialize)
     return module.main([])
 
 
@@ -12392,6 +12485,75 @@ def test_a_stage_run_again_replaces_its_entry_and_those_of_later_stages(
         ("materialize", "earlier-run"),
         ("calibrate", emitter.run.run_id),
     ]
+
+
+def test_materialize_s_pools_report_to_telemetry_as_progress_of_the_stage(
+    tmp_path: Path, monkeypatch, fake_telemetry_emitters
+) -> None:
+    """Tracker task 3.1 · 2: ``main`` hands materialize a function that sends
+    a local-area pool's record as progress of the ``materialize`` stage,
+    under ``pool_records`` by the pool's stage name, as every US pool reports
+    and as the per-stage cost model's reader reads it, while the stage stays
+    open and still ends once with its figures."""
+    from microcosm.build.stage_cost_readings import POOL_RECORDS_DETAIL
+
+    module = _load_tool_module()
+    checkpoint = tmp_path / "ckpt"
+    plan = {"stage": "materialize_chunks", "mode": "pooled", "workers": 3}
+    pool = {"units_completed": 4, "peak_worker_memory_bytes": 7 * 2**30}
+
+    def materialize(stage_args, *, report_pool) -> None:
+        report_pool("materialize_chunks", {"plan": plan})
+        report_pool("materialize_chunks", {"plan": plan, "pool": pool})
+
+    assert (
+        _run_local_main_with_stubbed_stages(
+            module, monkeypatch, checkpoint, ["materialize"], materialize=materialize
+        )
+        == 0
+    )
+
+    [emitter] = fake_telemetry_emitters
+    reports = [
+        event
+        for event in emitter.events
+        if event["event_type"] == "stage" and "pool_records" in event["details"]
+    ]
+    assert POOL_RECORDS_DETAIL == "pool_records"
+    assert [(event["stage_id"], event["status"]) for event in reports] == [
+        ("materialize", "progress"),
+        ("materialize", "progress"),
+    ]
+    assert [event["details"]["pool_records"] for event in reports] == [
+        {"materialize_chunks": {"plan": plan}},
+        {"materialize_chunks": {"plan": plan, "pool": pool}},
+    ]
+    [ended] = [
+        event
+        for event in emitter.events
+        if event["event_type"] == "stage"
+        and event["stage_id"] == "materialize"
+        and event["status"] == "completed"
+    ]
+    assert set(_LOCAL_STAGE_FIGURES) <= set(ended["details"])
+
+
+def test_a_pool_report_telemetry_cannot_take_is_a_warning(capsys) -> None:
+    """A pool's record is run metadata: when telemetry raises, the stage
+    goes on with a warning that names the pool."""
+    module = _load_tool_module()
+
+    class RefusingTelemetry:
+        def transition_stage(self, *arguments, **options) -> None:
+            raise RuntimeError("the emitter has stopped")
+
+    module._report_local_pool(
+        RefusingTelemetry(), "medicaid_eligibility", {"plan": {"mode": "pooled"}}
+    )
+
+    error = capsys.readouterr().err
+    assert "medicaid_eligibility" in error
+    assert "the emitter has stopped" in error
 
 
 def test_package_records_each_stage_s_resource_use_in_both_manifests(

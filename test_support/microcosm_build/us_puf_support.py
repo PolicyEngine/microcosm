@@ -27,7 +27,6 @@ from microcosm.build.us_runtime import (
     support_source_id_column,
 )
 from microcosm.build.us_runtime.puf_support import (
-    _PUF_TAX_DETAIL_SIGNED_MASS_CALIBRATED_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     PUF_TAX_DETAIL_FORMULA_OWNED_OUTPUTS,
@@ -149,7 +148,8 @@ def _raw_asec_predictor_frame(*, with_tax_unit_roles: bool = False) -> Frame:
                 "DST_VAL1": [500.0, 200.0, 0.0],
                 "NOW_MRK": [1, 2, 1],
                 "NOW_NONM": [2, 1, 2],
-                "NOW_MCAID": [1, 2, 2],
+                "NOW_CAID": [1, 2, 2],
+                "NOW_MCAID": [1, 1, 2],
                 "NOW_GRP": [2, 1, 1],
                 "NOW_CHAMPVA": [2, 2, 1],
                 "NOW_MIL": [1, 2, 2],
@@ -443,6 +443,67 @@ def _per_weight_legs(
     positive = float((np.maximum(values, 0.0) * weights).sum() / total)
     negative = float((np.minimum(values, 0.0) * weights).sum() / total)
     return positive, negative
+
+
+def _per_carrier_levels(
+    values: Sequence[float], weights: Sequence[float]
+) -> tuple[float | None, float | None]:
+    """Return the (positive, negative) weighted level per weighted carrier.
+
+    A leg with no weighted carrier has no level (None).
+    """
+
+    values = np.asarray(values, dtype=np.float64)
+    weights = np.asarray(weights, dtype=np.float64)
+    levels: list[float | None] = []
+    for in_leg in (values > 0.0, values < 0.0):
+        carriers = in_leg & (weights > 0.0)
+        carrier_weight = float(weights[carriers].sum())
+        levels.append(
+            float((values[carriers] * weights[carriers]).sum()) / carrier_weight
+            if carrier_weight > 0.0
+            else None
+        )
+    return levels[0], levels[1]
+
+
+def _puf_channel_tax_unit_totals(
+    frame: Frame, columns: Sequence[str]
+) -> tuple[np.ndarray, np.ndarray]:
+    """PUF-channel tax-unit totals of person columns, with household weights."""
+
+    person = frame.table("person")
+    tax_unit = frame.table("tax_unit")
+    household_weight = pd.Series(
+        frame.weights_for("household").values,
+        index=frame.table("household")["household_id"],
+    )
+    puf_person = person[
+        person[support_channel_column("person")] == PUF_TAX_DETAIL_SUPPORT_CHANNEL
+    ]
+    totals = (
+        puf_person.loc[:, list(columns)]
+        .apply(pd.to_numeric, errors="coerce")
+        .fillna(0.0)
+        .sum(axis=1)
+        .groupby(puf_person["person_tax_unit_id"], sort=False)
+        .sum()
+    )
+    unit_household = puf_person.groupby("person_tax_unit_id", sort=False)[
+        "person_household_id"
+    ].first()
+    puf_tax_unit_ids = tax_unit.loc[
+        tax_unit[support_channel_column("tax_unit")] == PUF_TAX_DETAIL_SUPPORT_CHANNEL,
+        "tax_unit_id",
+    ]
+    values = totals.reindex(puf_tax_unit_ids).fillna(0.0).to_numpy(dtype=np.float64)
+    weights = (
+        unit_household.reindex(puf_tax_unit_ids)
+        .map(household_weight)
+        .fillna(0.0)
+        .to_numpy(dtype=np.float64)
+    )
+    return values, weights
 
 
 def _puf_channel_person_legs(frame: Frame, column: str) -> tuple[float, float]:

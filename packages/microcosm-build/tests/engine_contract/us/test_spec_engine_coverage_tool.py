@@ -83,22 +83,22 @@ def test_us_coverage_is_exact_complete_and_honest(
     assert_coverage_complete(coverage_report)
     assert coverage_report["status"] == "pass"
     fields = coverage_report["field_usage"]
-    assert fields["configuration_field_count"] == 52421  # HUB-REPIN
-    assert fields["authored_normative_field_count"] == 33463  # HUB-REPIN
-    assert fields["resolved_binding_field_count"] == 18958  # HUB-REPIN
-    assert fields["consumed_field_count"] == 52421  # HUB-REPIN
+    assert fields["configuration_field_count"] == 52578
+    assert fields["authored_normative_field_count"] == 33582
+    assert fields["resolved_binding_field_count"] == 18996
+    assert fields["consumed_field_count"] == 52578
     assert fields["unused_field_count"] == 0
     assert fields["multiple_primary_use_field_count"] == 0
     assert fields["claim_count"] == 49
     assert fields["mode_counts"] == {
-        "legacy_behavior": 23697,  # HUB-REPIN
-        "compiler_semantic": 27996,  # HUB-REPIN
-        "front_end_validation": 624,  # HUB-REPIN
-        "identity_only": 104,  # HUB-REPIN
+        "legacy_behavior": 23759,
+        "compiler_semantic": 28085,
+        "front_end_validation": 630,
+        "identity_only": 104,
     }
     assert fields["generation0_effect_counts"] == {
-        "legacy_behavior": 48474,  # HUB-REPIN
-        "no_generation0_effect": 3947,  # HUB-REPIN
+        "legacy_behavior": 48572,
+        "no_generation0_effect": 4006,
     }
 
     inventory = coverage_report["inventory_coverage"]
@@ -106,10 +106,10 @@ def test_us_coverage_is_exact_complete_and_honest(
     assert inventory["covered_item_count"] == 41
     assert inventory["missing_item_count"] == 0
     assert inventory["missing_items"] == []
-    assert inventory["counts"]["producer_inputs"] == 2768  # HUB-REPIN
+    assert inventory["counts"]["producer_inputs"] == 2769
     assert inventory["counts"]["ownership_rows"] == 18
     assert inventory["counts"]["tail_control_fields"] == 939
-    assert inventory["counts"]["seed_owner_bindings"] == 138
+    assert inventory["counts"]["seed_owner_bindings"] == 140
 
 
 @pytest.mark.parametrize(

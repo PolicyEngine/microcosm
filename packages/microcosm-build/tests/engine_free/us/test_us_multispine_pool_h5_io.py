@@ -2071,6 +2071,8 @@ def _rewrite_as_legacy_relocated_worker_pool(
     config["qrf"]["worker_execution"] = recorded_worker
     # A schema-4 pool predates the recipient-share bound and records none.
     config["qrf"].pop("recipient_share_bound")
+    # It predates the donor-level pin too (microcosm#1248) and records none.
+    config["qrf"].pop("donor_level_pin")
     # A schema-9/16 pool predates the public-pension split (microcosm#1068).
     config["qrf"]["person_outputs"] = [
         column
@@ -2107,13 +2109,20 @@ def _rewrite_as_legacy_relocated_worker_pool(
                 "person",
                 "@effective:person_output_allocation_basis:taxable_public_pension_income",
             ),
+            (
+                "person",
+                "@effective:person_output_allocation_basis:taxable_federal_pension_income",
+            ),
         }
     ]
     primary["output_surface"] = [
         output
         for output in primary["output_surface"]
         if (output["entity"], output["column"])
-        != ("person", "taxable_public_pension_income")
+        not in {
+            ("person", "taxable_public_pension_income"),
+            ("person", "taxable_federal_pension_income"),
+        }
     ]
     for declared_input in primary["declared_inputs"]:
         evidence = declared_input["evidence"]
