@@ -12566,6 +12566,35 @@ def _county_surface_tests():
     return module
 
 
+#: Each county's ACS household count in the county configuration.
+_COUNTY_ACS_HOUSEHOLDS = {
+    "06001": 4_973,
+    "06003": 1_728,
+    "36001": 3_385,
+    "36003": 2_353,
+}
+
+
+def _county_acs_values(households: int) -> dict:
+    """One county's ACS table values, computed from its household count.
+
+    The county tests' own helper draws them with NumPy's ``multinomial``, which
+    returns other counts on Linux than on macOS, so a digest of them would
+    hold on one of the two only.
+    """
+
+    in_each_bracket, left_over = divmod(households, 16)
+    return {
+        "households": households,
+        "earning_households": households * 3 // 4,
+        "earnings": households * 60_000,
+        "income": households * 80_000,
+        "brackets": [in_each_bracket + (index < left_over) for index in range(16)],
+        "median": 70_000 + households,
+        "population": households * 5 // 2,
+    }
+
+
 def _county_admin_surface(module, monkeypatch):
     """The compile's surface for a county run: each state's SOI return count
     and AGI, the county tier on them, and the ladder's populations."""
@@ -12589,7 +12618,12 @@ def _county_admin_surface(module, monkeypatch):
             for measure in ("return_count", "adjusted_gross_income")
             for code, value in zip(codes, (3.0, 1.0, 3.0, 1.0), strict=True)
         ),
-        *rows_module._production()._acs_rows(codes),
+        *rows_module._production()._acs_rows(
+            codes,
+            values={
+                code: _county_acs_values(_COUNTY_ACS_HOUSEHOLDS[code]) for code in codes
+            },
+        ),
     )
     pin = rows_module.load_us_chronicle_county_facts_pin()
 
@@ -12803,22 +12837,28 @@ def _run_materialize_for_outputs(
 
 
 #: The digests of each serial configuration's outputs, recorded on main at
-#: 186b81e9d, before the take-up steps' callables took a mask and columns.
-#: A pooled configuration writes what the serial one of its fraction and
-#: --hh-chunk writes.
+#: e97a918a7 with this test's stand-ins, before the take-up steps'
+#: callables took a mask and columns. A pooled configuration writes what
+#: the serial one of its fraction and --hh-chunk writes.
 _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
     "f001": {
         "acs_local_aca_take_up": (
-            "60482ccb50dceae389e44d15d156181f4481ff967917601b6e0766cd25951a61"
+            "404c3b682fdc5f76fb3959dcad70127510ba480f313eb141ba81315fc823d794"
         ),
         "acs_local_aca_take_up.npz": (
-            "c106b9b0111edeed39ad3d4e9e9ac2af9071f1f6843fda1e6ea39f6af1a0bc98"
+            "d4a0343f91f91cd369c817f02aa3c335e1c5c99e9e398ea7b8c955d22f81c761"
+        ),
+        "acs_local_snap_take_up": (
+            "e92803a87157d694ef76b2a353c418fc93d2fab4e019f795ade6287b84b5a6cf"
+        ),
+        "acs_local_snap_take_up.npz": (
+            "b7f9d743b927a2119ad0fc33c5b36f858b6c4197816c97b47c1c0d76791e8db4"
         ),
         "acs_local_ssi_medicaid_take_up": (
-            "cdece6c0a86ebcdedada5bd71fc3105ce7036d74c84cce39e0b5b7011c2ce4c1"
+            "516d16035652e9174b7ac7670ae0087e10930bb9a4aeafb75287bcdfcc0f863c"
         ),
         "acs_local_ssi_medicaid_take_up.npz": (
-            "5f5f5a959f32cd1f374e9a2d70b68133866a1ceb43b65362a5f3fa0a6a45a506"
+            "9ff4f958f7379d68ebcbf17c451b261bcad3b1ce196d3d3995f04f76ce4a95cf"
         ),
         "held_back_columns.json": (
             "9ca5bf57cf61e854ef493b3414d1e7c716988e4fc714837da2203b85ab48e480"
@@ -12830,7 +12870,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "bef33c2678dda2814631cc27bdae5bd7aad319aa33c258bf73d9be965c687972"
         ),
         "target_matrix.npz": (
-            "b1dc4e89ce3d4d9ee9cc584b0b743cd11ace316c10705aea4506fa29710aa1ad"
+            "37a61b2847bec46bf545b3f6176e2c24bc3dd1ce809a501b5b6c4f3c52eb47a9"
         ),
         "target_registry.json": (
             "b014a6b19f950d9e12f7dfea7bb878c3a46f1006dfcd60cf4ff28bd2babcb8e9"
@@ -12841,16 +12881,22 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
     },
     "f004": {
         "acs_local_aca_take_up": (
-            "58391534a0ae13ff2c0da8a94cea90df3b553b905880e44c2f9cd76e09112c2d"
+            "9f129a866b5aa65463f49b1c180e4523300b0fca094770fdaa59c87c7bf2536d"
         ),
         "acs_local_aca_take_up.npz": (
-            "2f9477838130fdd2e4467c5d16191b28231e7bfdbb5431cd61fe995a3800b54c"
+            "eb9aaaa659cdf0a84b6036ef18c232557c269b1524b770aad36c31348c58bcaf"
+        ),
+        "acs_local_snap_take_up": (
+            "ed70c3f2fa8d9f1781ec1ade5a64f06e10bde28af66b2b34911a36c61e937039"
+        ),
+        "acs_local_snap_take_up.npz": (
+            "3a3bef80141420f7c752c609e6ebe6ebbb2ef278b30854f99f27eebcca990de6"
         ),
         "acs_local_ssi_medicaid_take_up": (
-            "c31f8cf415f7a776935981e17f11aef6f55b7bf126eaa2c879faf2985c2b20bc"
+            "bd28de5af4182a38a885670ba0ec93954efceac31c16de0d5f14faff72bc7c25"
         ),
         "acs_local_ssi_medicaid_take_up.npz": (
-            "9babf2b1493f5736dcc6aeaac131e03a325335a75963044bbe8dbaef9ad6e6fd"
+            "99408e5ad55a5821a44427c86f6b24c936e7555afe388acb3ee039b14519d399"
         ),
         "held_back_columns.json": (
             "9ca5bf57cf61e854ef493b3414d1e7c716988e4fc714837da2203b85ab48e480"
@@ -12862,7 +12908,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "fc889eb3dff1d97c3b911aabcb6891274e50a95e3df028a958e46768d4b34701"
         ),
         "target_matrix.npz": (
-            "5e258b81c7b5b18849711aa9ee604285f86162e204dadd28ec36ed049247db77"
+            "55e6700a5c94335ed6d27f5e28dca1c2ae386019cc501e18c22d26b83d89da43"
         ),
         "target_registry.json": (
             "b014a6b19f950d9e12f7dfea7bb878c3a46f1006dfcd60cf4ff28bd2babcb8e9"
@@ -12873,16 +12919,22 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
     },
     "f010": {
         "acs_local_aca_take_up": (
-            "beaa7b824dddee74dfcb2f4fb43a84f735c19e4b5914b72eb9dd7c3c682d053c"
+            "1839cad6fd12ad66c77e1b435f22b35ebc19f226a0ff24a8b94351d864e0e26e"
         ),
         "acs_local_aca_take_up.npz": (
-            "4a9aab6d69ab786aa74796072bf60bd1b78684594b20d86c84bc6bf3b03f95c8"
+            "92471f51147d193aebfdc39a792552461460961289106b398b8aecad0af062fc"
+        ),
+        "acs_local_snap_take_up": (
+            "6cd3cd629306d7ee76c0e05870064588a442a47dfb63f38988beb6e5791aa82a"
+        ),
+        "acs_local_snap_take_up.npz": (
+            "596cd3a208db3940eba2ff608c7e1676c9117db3b0fe2454d6df40d66f51a6f2"
         ),
         "acs_local_ssi_medicaid_take_up": (
-            "350b029fc8f25954a404f02e7289fe08f80fcb37306cafd3a3e116d19969ec29"
+            "2dc42d6c9fce4fb74fb06a8ad9ce26b50fc1705f024f166eb53cb8a66c174a5b"
         ),
         "acs_local_ssi_medicaid_take_up.npz": (
-            "e17e09d54895fdcf882427c3d2623c95165a4c39090823009d762d1b7ef20bac"
+            "e68d7c9d4863f7145e0119ed7be839909a591d5925e08090dc9c0f727cf8f1af"
         ),
         "held_back_columns.json": (
             "9ca5bf57cf61e854ef493b3414d1e7c716988e4fc714837da2203b85ab48e480"
@@ -12894,7 +12946,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "1c6cef22aa8055e23d4b582c1ad39f21d20ab395638177c10754ce895a8c1513"
         ),
         "target_matrix.npz": (
-            "208d61ef512373d515bdc5cb2ce9918e56687e52f1b028a8beee8a61560108de"
+            "383b1f468f66e9b694e9db2800fba574fbb2f5a661608c7900c32bdfee1b8063"
         ),
         "target_registry.json": (
             "b014a6b19f950d9e12f7dfea7bb878c3a46f1006dfcd60cf4ff28bd2babcb8e9"
@@ -12905,16 +12957,22 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
     },
     "f025": {
         "acs_local_aca_take_up": (
-            "c9c3da22d8b42f6069d413c51b4ec70a0d97e863ac1caa5727fc57539e1ef532"
+            "2b73a267633efd644289bcbe6b3f9d21ca069314b872476c62a526d66e0c42c6"
         ),
         "acs_local_aca_take_up.npz": (
-            "fbdb16fefde3b59d73a00b7f20d788fe587c1a4ce581a49ff63ed56078ca7da8"
+            "eef0ad69a13871879fc4c5146c4a24778682284ef991989ff77a848a90e67de5"
+        ),
+        "acs_local_snap_take_up": (
+            "ca5fb19bca7dfcf75c7b8e202f2194d244510e41fd6094b73368816fff217188"
+        ),
+        "acs_local_snap_take_up.npz": (
+            "af68d5b2a618d5dc8c9a65bf15b1eea6d464fa15b47ef60957938c710a0e25b1"
         ),
         "acs_local_ssi_medicaid_take_up": (
-            "54952c84a48a9518f669bc1aa0cf8be1e95c3910aaf5c6748285b9dabfa7bfed"
+            "4bc4f9cffe4d7be7545e9615ec2875486d222bbafc032ea82074d864c356e7c8"
         ),
         "acs_local_ssi_medicaid_take_up.npz": (
-            "78f82ed875ac6abdc4c8ec902bc937a7fefe64901eb9e9cf1d80be82d73d964d"
+            "d3a45adb88eda7af2ed090c1a3f775c7936eb0ec5cc7722e6c376ec174b40c3b"
         ),
         "held_back_columns.json": (
             "9ca5bf57cf61e854ef493b3414d1e7c716988e4fc714837da2203b85ab48e480"
@@ -12926,7 +12984,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "262e9d0c0b04cd34c8631cbf3cd4b6c152083ebaed3a439b6810006ad07db5b7"
         ),
         "target_matrix.npz": (
-            "fedace48042a1b05329bd5a2791c8a10919d27c102fd686448f565e524511d92"
+            "3758eb0675d59263a4f4352e663f8a9421158e21c5060c949fac5eb81dda04a2"
         ),
         "target_registry.json": (
             "b014a6b19f950d9e12f7dfea7bb878c3a46f1006dfcd60cf4ff28bd2babcb8e9"
@@ -12937,16 +12995,22 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
     },
     "f100": {
         "acs_local_aca_take_up": (
-            "a4df9c04128db9b28c526fb65ed02682073e68c89d5ec126ed4033f876741b97"
+            "a14b0adcefb1d17c7a0c7aa840a7a92f1f73606e558aee9b5dfc1314d9622109"
         ),
         "acs_local_aca_take_up.npz": (
-            "e6d315f019fc02097b4ae190d5f893607d1028faed13f4110024815de5ab1855"
+            "3412a852942d07c678374632659eefb1b95f19b0872f1a99071b78496b22e830"
+        ),
+        "acs_local_snap_take_up": (
+            "6f8635668c45910f126c776bd900583a9d0b48828f39049a2352951a18187748"
+        ),
+        "acs_local_snap_take_up.npz": (
+            "7ad83b2e937865be2fe0565f3a42f251bebef5b821703622d51e867099ba3008"
         ),
         "acs_local_ssi_medicaid_take_up": (
-            "2dab4ddb502bfc612eaa43f4bb017871b8d4b6f6e387282fbc5300c464f6fdaf"
+            "518ec24f889d7ce8a21dd3f2f1fdc4f802ad7d6ca05990d7ee0457ad04003b0d"
         ),
         "acs_local_ssi_medicaid_take_up.npz": (
-            "35153416f7c7e987967f1fc3155866436f6aae8f20c7ac19d47ba0bf761af61a"
+            "ef236b0f9e7bf940c1f400425b960306c1d8d0fc91408c7b420cbe63eb6359c7"
         ),
         "held_back_columns.json": (
             "9ca5bf57cf61e854ef493b3414d1e7c716988e4fc714837da2203b85ab48e480"
@@ -12958,7 +13022,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "1a30904922bee74060d8beb8338d26367274678f6bed4b2628727ca75da544e4"
         ),
         "target_matrix.npz": (
-            "05096d7e60d99f60d5d221ccaf26aeece369a3581d27e9b4360df206597edf9f"
+            "db3d84bde3d9a41fb4b367b390be3705022146f4b8506a567cb5d392fc0899f0"
         ),
         "target_registry.json": (
             "b014a6b19f950d9e12f7dfea7bb878c3a46f1006dfcd60cf4ff28bd2babcb8e9"
@@ -12969,16 +13033,22 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
     },
     "county-f025": {
         "acs_local_aca_take_up": (
-            "c9c3da22d8b42f6069d413c51b4ec70a0d97e863ac1caa5727fc57539e1ef532"
+            "2b73a267633efd644289bcbe6b3f9d21ca069314b872476c62a526d66e0c42c6"
         ),
         "acs_local_aca_take_up.npz": (
-            "fbdb16fefde3b59d73a00b7f20d788fe587c1a4ce581a49ff63ed56078ca7da8"
+            "eef0ad69a13871879fc4c5146c4a24778682284ef991989ff77a848a90e67de5"
+        ),
+        "acs_local_snap_take_up": (
+            "ca5fb19bca7dfcf75c7b8e202f2194d244510e41fd6094b73368816fff217188"
+        ),
+        "acs_local_snap_take_up.npz": (
+            "af68d5b2a618d5dc8c9a65bf15b1eea6d464fa15b47ef60957938c710a0e25b1"
         ),
         "acs_local_ssi_medicaid_take_up": (
-            "54952c84a48a9518f669bc1aa0cf8be1e95c3910aaf5c6748285b9dabfa7bfed"
+            "4bc4f9cffe4d7be7545e9615ec2875486d222bbafc032ea82074d864c356e7c8"
         ),
         "acs_local_ssi_medicaid_take_up.npz": (
-            "78f82ed875ac6abdc4c8ec902bc937a7fefe64901eb9e9cf1d80be82d73d964d"
+            "d3a45adb88eda7af2ed090c1a3f775c7936eb0ec5cc7722e6c376ec174b40c3b"
         ),
         "county_support.json": (
             "be801b276257c4b1352eb8dcf075eba1777dddcbb321ab2a61d2d5601bba2441"
@@ -12987,7 +13057,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "f35c4afc8e9a2a9f3ab498bfc506b1d6c0e77307506df1a720f757f5c0c6592b"
         ),
         "county_validation.json": (
-            "d96544d33483ab7c9a56c717fd64c7916c55055594bf96561ba9ce8d0901a5cc"
+            "a0aa89ac435a39eb5bee8c2e715666c19a7d04b941f07b1651808956368bd6a4"
         ),
         "county_validation_measures.npz": (
             "7bb7ee98b69b424776e5ba7a5c221b09a93bdb603b89658df4b823e8ca1ea879"
@@ -12996,7 +13066,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "9ca5bf57cf61e854ef493b3414d1e7c716988e4fc714837da2203b85ab48e480"
         ),
         "household_agi": (
-            "a5c2bcb4a2946d6e411c81741c49c2df3d496a70dc3854fc520f36437b1af3c0"
+            "6beccf855cdd78c176825c30747d97af229bf2df7d628bf7f23816dc9b938bd7"
         ),
         "reviewed_null_fills.json": (
             "4aa1205411b8f1e04576884bcb812619923f797c62d9483b45b03c8fd6f31251"
@@ -13005,7 +13075,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "895d55c18c6df87a3c7d63069df504daba48e6ff845b93c4d01c7e31a3a069bb"
         ),
         "target_matrix.npz": (
-            "472d486473be7437e53472123a3eba9eb1d25565c1322ada7e59965043e2ef5a"
+            "a707af90c5abc21ce9b17d658b58110b8c8ba1e9d9dbcacd03a1d79bc0761ad9"
         ),
         "target_registry.json": (
             "5d34dbd120e2b06d6eb35058e9f6775548537980e2bfc69d9115e4ee4a6bf4cc"
