@@ -1,13 +1,19 @@
-"""Draft 2020-12 JSON Schemas for calibration diagnostics schemas 8 and 9.
+"""Draft 2020-12 JSON Schemas generated from the diagnostics models.
 
-Each schema is generated from its model (:class:`CalibrationDiagnosticsV8`,
-:class:`CalibrationDiagnosticsV9`), so it cannot drift from the models in field
-names, types, bounds, enumerations, required fields or undeclared-field
-refusal. The models remain the authority: some of their rules cannot be
-written in a schema generated this way, and each schema's description lists
-them (:data:`CALIBRATION_DIAGNOSTICS_V8_JSON_SCHEMA_GAPS`,
-:data:`CALIBRATION_DIAGNOSTICS_V9_JSON_SCHEMA_GAPS`). Current builds publish
-schema 9; the schema-8 file stays for documents published before it.
+Calibration diagnostics schemas 8 and 9, the check results file
+(``check_results.json``, schema 1) and the verification report
+(``verification_report.json``, schema 1). Each schema is generated from its
+model (:class:`CalibrationDiagnosticsV8`, :class:`CalibrationDiagnosticsV9`,
+:class:`CheckResultsV1`, :class:`VerificationReportV1`), so it cannot drift from
+the models in field names, types, bounds, enumerations, required fields or
+undeclared-field refusal. The models remain the authority: some of their rules
+cannot be written in a schema generated this way, and each schema's
+description lists them (:data:`CALIBRATION_DIAGNOSTICS_V8_JSON_SCHEMA_GAPS`,
+:data:`CALIBRATION_DIAGNOSTICS_V9_JSON_SCHEMA_GAPS`,
+:data:`CHECK_RESULTS_V1_JSON_SCHEMA_GAPS`,
+:data:`VERIFICATION_REPORT_V1_JSON_SCHEMA_GAPS`). Current builds publish
+calibration diagnostics schema 9; the schema-8 file stays for documents
+published before it.
 """
 
 from __future__ import annotations
@@ -18,12 +24,15 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Final
 
-from pydantic import JsonValue
+from pydantic import BaseModel, JsonValue
 
+from microcosm.diagnostics.check_constants import CHECK_FAIL_CLOSED_DETAIL_KEYS
+from microcosm.diagnostics.check_results import CheckResultsV1
 from microcosm.diagnostics.schema import (
     CalibrationDiagnosticsV8,
     CalibrationDiagnosticsV9,
 )
+from microcosm.diagnostics.verification_report import VerificationReportV1
 
 JSON_SCHEMA_DRAFT_2020_12: Final = "https://json-schema.org/draft/2020-12/schema"
 CALIBRATION_DIAGNOSTICS_V8_JSON_SCHEMA_ID: Final = (
@@ -40,7 +49,7 @@ _REGENERATE_COMMAND: Final = (
 
 @dataclass(frozen=True)
 class JsonSchemaGap:
-    """A rule the schema-8 models enforce that the generated schema leaves out.
+    """A rule a model enforces that the schema generated from it leaves out.
 
     ``validators`` names the model validator functions that enforce the rule,
     by qualified name; it is empty when the rule comes from model
@@ -539,3 +548,459 @@ def assert_calibration_diagnostics_v9_json_schema_current(
             f"{source} differs from the schema the models generate; "
             f"regenerate it with `{_REGENERATE_COMMAND}`."
         )
+
+
+# ---------------------------------------------------------------------------
+# Check results and verification report, schema 1
+# ---------------------------------------------------------------------------
+
+CHECK_RESULTS_V1_JSON_SCHEMA_ID: Final = "check_results.v1.schema.json"
+#: The committed schema, relative to the ``microcosm.diagnostics`` package.
+CHECK_RESULTS_V1_JSON_SCHEMA_RESOURCE: Final = (
+    f"schemas/{CHECK_RESULTS_V1_JSON_SCHEMA_ID}"
+)
+VERIFICATION_REPORT_V1_JSON_SCHEMA_ID: Final = "verification_report.v1.schema.json"
+#: The committed schema, relative to the ``microcosm.diagnostics`` package.
+VERIFICATION_REPORT_V1_JSON_SCHEMA_RESOURCE: Final = (
+    f"schemas/{VERIFICATION_REPORT_V1_JSON_SCHEMA_ID}"
+)
+_CHECK_SCHEMAS_REGENERATE_COMMAND: Final = (
+    "uv run --no-sync python tools/generate_check_results_json_schemas.py"
+)
+_FAIL_CLOSED_KEY_LIST: Final = ", ".join(CHECK_FAIL_CLOSED_DETAIL_KEYS)
+
+
+def _finite_numbers_gap(where: str) -> JsonSchemaGap:
+    return JsonSchemaGap(
+        key="finite-numbers",
+        rule=(
+            f"Every number is finite, at any depth, including {where}. JSON has "
+            "no NaN or Infinity, but lenient parsers such as Python's json "
+            "module accept those tokens, and a JSON Schema number cannot "
+            "exclude the values they produce, so parse documents with a parser "
+            "that refuses them."
+        ),
+        validators=("DiagnosticsModel.reject_non_finite_numbers",),
+    )
+
+
+def _strict_integers_gap(fields: str) -> JsonSchemaGap:
+    return JsonSchemaGap(
+        key="strict-integers",
+        rule=(
+            f"Integer fields ({fields}) hold integers written without a fraction "
+            "or exponent. JSON Schema counts 2.0 and 1e3 as integers; the strict "
+            "models refuse them, because Python's json module decodes them as "
+            "floats."
+        ),
+    )
+
+
+def _non_blank_text_gap(fields: str) -> JsonSchemaGap:
+    return JsonSchemaGap(
+        key="non-blank-text",
+        rule=(
+            "Strings the models type as non-blank contain at least one "
+            f"character that is not whitespace: {fields}."
+        ),
+        validators=("_require_non_blank",),
+    )
+
+
+def _pattern_anchoring_gap(fields: str) -> JsonSchemaGap:
+    return JsonSchemaGap(
+        key="pattern-anchoring",
+        rule=(
+            f"{fields} match their pattern with nothing after it. In the ECMA-262 "
+            "regular expressions JSON Schema specifies, $ matches only at the "
+            "end of the string, but validators that evaluate pattern with "
+            "Python's re module also let $ match before a final newline, so "
+            "they accept such a value followed by a newline."
+        ),
+    )
+
+
+_REDUCED_BUILD_GAP: Final = JsonSchemaGap(
+    key="reduced-build",
+    rule=(
+        "A reduced build that is not null states a sample_fraction, a "
+        "household_cap or both: at least one of the two is not null."
+    ),
+    validators=("ReducedBuildV1.states_a_reduction",),
+)
+
+CHECK_RESULTS_V1_JSON_SCHEMA_GAPS: Final[tuple[JsonSchemaGap, ...]] = (
+    _finite_numbers_gap("inside an outcome's details"),
+    _strict_integers_gap("checks_file.version and run.reduced_build.household_cap"),
+    _non_blank_text_gap(
+        "the country, part, stage, entry and check names, decided_at, "
+        "stopped_at, reasons, checks_file.path, the keys of run.conditions "
+        "and run.waivers, and the options each waiver lists"
+    ),
+    _pattern_anchoring_gap("SHA-256 digests"),
+    JsonSchemaGap(
+        key="unique-names",
+        rule=(
+            "Part names are unique in the file. In a part, stage names are "
+            "unique, and each entry appears in one stage only. The writer lists "
+            "parts and stages in the order of the country's checks.json, which "
+            "neither the models nor this schema read."
+        ),
+        validators=(
+            "CheckResultsV1.parts_are_unique",
+            "PartResultV1.stages_and_entries_are_unique",
+        ),
+    ),
+    JsonSchemaGap(
+        key="outcome-result",
+        rule=(
+            "An outcome with status not_applicable or evidence_absent has a "
+            "reason. One with status not_applicable, evidence_absent or "
+            "unreached has no failures and empty details, because its check "
+            "did not evaluate. A passed outcome has no failures, and a failed "
+            "outcome names at least one."
+        ),
+        validators=("EntryOutcomeV1.result_matches_status",),
+    ),
+    JsonSchemaGap(
+        key="blocking-outcome",
+        rule=(
+            "blocking is true only on a release_blocking outcome whose status "
+            "is failed or evidence_absent."
+        ),
+        validators=("EntryOutcomeV1.blocks_only_a_release_blocking_failure",),
+    ),
+    JsonSchemaGap(
+        key="waived-outcome",
+        rule=(
+            "waived is true only when a waiver excused a failure the check "
+            "measured: status failed, blocking false, details holding none of "
+            f"the keys the runner writes when a check could not measure "
+            f"({_FAIL_CLOSED_KEY_LIST}), and the entry named in its part's "
+            "run.waivers."
+        ),
+        validators=(
+            "EntryOutcomeV1.excuses_only_a_measured_failure",
+            "PartResultV1.waived_outcomes_name_run_waivers",
+        ),
+    ),
+    JsonSchemaGap(
+        key="reduced-build-record",
+        rule=(
+            "A reduced_build_record that is not null means a reduced build let "
+            "a failure the check measured through: status failed, blocking "
+            f"false, details holding none of {_FAIL_CLOSED_KEY_LIST}, and its "
+            "part's run.reduced_build not null. waived may be true on the same "
+            "outcome."
+        ),
+        validators=(
+            "EntryOutcomeV1.excuses_only_a_measured_failure",
+            "PartResultV1.reduced_build_records_need_a_reduced_run",
+        ),
+    ),
+    _REDUCED_BUILD_GAP,
+    JsonSchemaGap(
+        key="stage-status",
+        rule=(
+            "A pending stage names in decided_at the stage whose call will "
+            "decide it. A failed stage has at least one blocking outcome, and a "
+            "passed stage none. An unreached stage has decided_at null and holds "
+            "only unreached, evidence_absent and not_applicable outcomes."
+        ),
+        validators=("StageResultV1.status_matches_outcomes",),
+    ),
+    JsonSchemaGap(
+        key="finished-part",
+        rule=(
+            "A finished part has at least one stage, unless its run.mode is "
+            "skip, and none of its stages is pending. An unfinished part may "
+            "have no stage, when the process that saved it ran none."
+        ),
+        validators=("PartResultV1.finished_part_is_decided",),
+    ),
+    JsonSchemaGap(
+        key="skipped-part",
+        rule=(
+            "A part whose run.mode is skip is finished, has no stages and has a "
+            "null stopped_at."
+        ),
+        validators=("PartResultV1.skipped_part_ran_nothing",),
+    ),
+    JsonSchemaGap(
+        key="unreached-after-stop",
+        rule=(
+            "A stage or an outcome is unreached only in a part whose run stopped: "
+            "stopped_at is not null."
+        ),
+        validators=("PartResultV1.unreached_entries_follow_a_stop",),
+    ),
+    JsonSchemaGap(
+        key="stopped-at",
+        rule=(
+            "stopped_at, when not null, names a failed stage of its part or the "
+            "decided_at of one, its part's run.mode is enforce, and finished is "
+            "true."
+        ),
+        validators=("PartResultV1.stop_names_a_failed_decision",),
+    ),
+    JsonSchemaGap(
+        key="release-candidate-outcomes",
+        rule=(
+            "On a release candidate, every release_blocking outcome that failed "
+            "or whose evidence is absent has blocking true, unless it is waived "
+            "or its stage is unreached."
+        ),
+        validators=("PartResultV1.release_candidate_outcomes_block",),
+    ),
+    JsonSchemaGap(
+        key="release-candidate-run",
+        rule=(
+            "A release candidate's run is neither a synthetic smoke build nor a "
+            "reduced build: release_candidate true needs synthetic_smoke false "
+            "and reduced_build null. A synthetic smoke build may be reduced."
+        ),
+        validators=("PartRunV1.release_candidate_is_full_size_and_real",),
+    ),
+)
+
+VERIFICATION_REPORT_V1_JSON_SCHEMA_GAPS: Final[tuple[JsonSchemaGap, ...]] = (
+    _finite_numbers_gap("each reduced part's sample_fraction"),
+    _strict_integers_gap("each group's entries and each reduced part's household_cap"),
+    _non_blank_text_gap(
+        "the country, release and build, the keys of reduced_parts, the "
+        "blocking entry ids and every path"
+    ),
+    _pattern_anchoring_gap("SHA-256 digests, commits and verified_at"),
+    JsonSchemaGap(
+        key="utc-timestamp",
+        rule=(
+            "verified_at is a real UTC time: its pattern also matches a month "
+            "13 or a minute 61, which the models refuse."
+        ),
+        validators=("_require_utc_second",),
+    ),
+    _REDUCED_BUILD_GAP,
+    JsonSchemaGap(
+        key="group-verdict",
+        rule=(
+            "In each group, the blocking entry ids are unique and no more than "
+            "entries, and verdict is failed exactly when blocking is not empty "
+            "or mode is skip."
+        ),
+        validators=("ReportGroupV1.verdict_matches_blocking",),
+    ),
+    JsonSchemaGap(
+        key="report-verdict",
+        rule="verdict is passed exactly when both groups passed.",
+        validators=("VerificationReportV1.verdict_matches_groups",),
+    ),
+    JsonSchemaGap(
+        key="release-candidate-not-reduced",
+        rule="A release candidate has an empty reduced_parts.",
+        validators=("VerificationReportV1.release_candidate_has_no_reduced_part",),
+    ),
+    JsonSchemaGap(
+        key="unique-data-files",
+        rule="data_files paths are unique.",
+        validators=("VerificationReportV1.data_file_paths_are_unique",),
+    ),
+)
+
+CHECK_SCHEMAS_V1_JSON_SCHEMA_LITERAL_NOTE: Final = (
+    "schema_version and kind hold exactly their declared JSON value. The models "
+    "compare literals with Python equality, so their parser also accepts true "
+    "for schema_version 1. The writers always emit the declared value, which "
+    "this schema requires."
+)
+
+
+@dataclass(frozen=True)
+class _CheckSchema:
+    """One schema-1 document's model, committed file and description."""
+
+    model: type[BaseModel]
+    schema_id: str
+    resource: str
+    title: str
+    document: str
+
+    def generate(self, gaps: tuple[JsonSchemaGap, ...]) -> dict[str, JsonValue]:
+        generated = self.model.model_json_schema(mode="validation")
+        generated.pop("title", None)
+        generated.pop("description", None)
+        gap_lines = "\n".join(f"- {gap.rule}" for gap in gaps)
+        description = (
+            f"{self.document} The pydantic models it is generated from remain "
+            "the authority. A document that satisfies this schema can still "
+            "break one of the rules below, which the models enforce and this "
+            "schema does not express, so validate with "
+            f"microcosm.diagnostics.{self.model.__name__} for the complete "
+            "contract.\n\n"
+            "Rules the models enforce that this schema does not express:\n"
+            f"{gap_lines}\n\n"
+            "Where this schema is stricter than the models' parser:\n"
+            f"- {CHECK_SCHEMAS_V1_JSON_SCHEMA_LITERAL_NOTE}"
+        )
+        return {
+            "$schema": JSON_SCHEMA_DRAFT_2020_12,
+            "$id": self.schema_id,
+            "$comment": (
+                f"Generated from microcosm.diagnostics.{self.model.__name__}. Do "
+                "not edit it; regenerate it with "
+                f"`{_CHECK_SCHEMAS_REGENERATE_COMMAND}`."
+            ),
+            "title": self.title,
+            "description": description,
+            **generated,
+        }
+
+    def committed_path(self) -> Path:
+        return Path(str(files("microcosm.diagnostics").joinpath(self.resource)))
+
+    def source(self, path: str | Path | None) -> Path:
+        return self.committed_path() if path is None else Path(path)
+
+
+_CHECK_RESULTS_V1: Final = _CheckSchema(
+    model=CheckResultsV1,
+    schema_id=CHECK_RESULTS_V1_JSON_SCHEMA_ID,
+    resource=CHECK_RESULTS_V1_JSON_SCHEMA_RESOURCE,
+    title="Microcosm check results, schema 1",
+    document=(
+        "The check_results.json document, schema 1, that Microcosm's check "
+        "runner writes for a build: for each part of the country's checks.json "
+        "the build ran, the check file and run settings it ran with, and each "
+        "stage's status and entry outcomes."
+    ),
+)
+_VERIFICATION_REPORT_V1: Final = _CheckSchema(
+    model=VerificationReportV1,
+    schema_id=VERIFICATION_REPORT_V1_JSON_SCHEMA_ID,
+    resource=VERIFICATION_REPORT_V1_JSON_SCHEMA_RESOURCE,
+    title="Microcosm verification report, schema 1",
+    document=(
+        "The verification_report.json document, schema 1, that verifying a "
+        "Microcosm build for a release writes: the build's verdict, the entries "
+        "that block in each group, and the SHA-256 of its check_results.json "
+        "and of each data file the verdict covers. The build group's mode is the "
+        "least strict of the modes its parts ran in, as check_results.json "
+        "records them. Neither the models nor this schema check that, because "
+        "they read only the report."
+    ),
+)
+
+
+def _render(schema: dict[str, JsonValue]) -> str:
+    return json.dumps(schema, indent=2, ensure_ascii=False) + "\n"
+
+
+def _assert_current(source: Path, expected: str) -> None:
+    if source.read_bytes() != expected.encode("utf-8"):
+        raise ValueError(
+            f"{source} differs from the schema the models generate; "
+            f"regenerate it with `{_CHECK_SCHEMAS_REGENERATE_COMMAND}`."
+        )
+
+
+def _write(output: Path, text: str) -> Path:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(text.encode("utf-8"))
+    return output
+
+
+def check_results_v1_json_schema() -> dict[str, JsonValue]:
+    """Return the check results JSON Schema generated from :class:`CheckResultsV1`."""
+
+    return _CHECK_RESULTS_V1.generate(CHECK_RESULTS_V1_JSON_SCHEMA_GAPS)
+
+
+def render_check_results_v1_json_schema() -> str:
+    """Return the check results schema as the exact text committed to the
+    repository."""
+
+    return _render(check_results_v1_json_schema())
+
+
+def committed_check_results_v1_json_schema_path() -> Path:
+    """Return the committed check results schema file, shipped inside the
+    package."""
+
+    return _CHECK_RESULTS_V1.committed_path()
+
+
+def load_check_results_v1_json_schema(
+    path: str | Path | None = None,
+) -> dict[str, JsonValue]:
+    """Read the committed check results schema, or the schema file at ``path``."""
+
+    return json.loads(_CHECK_RESULTS_V1.source(path).read_bytes())
+
+
+def write_check_results_v1_json_schema(path: str | Path | None = None) -> Path:
+    """Write freshly generated check results schema text to the committed file
+    or ``path``."""
+
+    return _write(_CHECK_RESULTS_V1.source(path), render_check_results_v1_json_schema())
+
+
+def assert_check_results_v1_json_schema_current(
+    path: str | Path | None = None,
+) -> None:
+    """Raise unless the check results schema file is byte-identical to freshly
+    generated text."""
+
+    _assert_current(
+        _CHECK_RESULTS_V1.source(path), render_check_results_v1_json_schema()
+    )
+
+
+def verification_report_v1_json_schema() -> dict[str, JsonValue]:
+    """Return the verification report JSON Schema generated from
+    :class:`VerificationReportV1`."""
+
+    return _VERIFICATION_REPORT_V1.generate(VERIFICATION_REPORT_V1_JSON_SCHEMA_GAPS)
+
+
+def render_verification_report_v1_json_schema() -> str:
+    """Return the verification report schema as the exact text committed to the
+    repository."""
+
+    return _render(verification_report_v1_json_schema())
+
+
+def committed_verification_report_v1_json_schema_path() -> Path:
+    """Return the committed verification report schema file, shipped inside the
+    package."""
+
+    return _VERIFICATION_REPORT_V1.committed_path()
+
+
+def load_verification_report_v1_json_schema(
+    path: str | Path | None = None,
+) -> dict[str, JsonValue]:
+    """Read the committed verification report schema, or the schema file at
+    ``path``."""
+
+    return json.loads(_VERIFICATION_REPORT_V1.source(path).read_bytes())
+
+
+def write_verification_report_v1_json_schema(path: str | Path | None = None) -> Path:
+    """Write freshly generated verification report schema text to the committed
+    file or ``path``."""
+
+    return _write(
+        _VERIFICATION_REPORT_V1.source(path),
+        render_verification_report_v1_json_schema(),
+    )
+
+
+def assert_verification_report_v1_json_schema_current(
+    path: str | Path | None = None,
+) -> None:
+    """Raise unless the verification report schema file is byte-identical to
+    freshly generated text."""
+
+    _assert_current(
+        _VERIFICATION_REPORT_V1.source(path),
+        render_verification_report_v1_json_schema(),
+    )

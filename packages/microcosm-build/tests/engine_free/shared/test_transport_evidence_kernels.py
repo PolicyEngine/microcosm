@@ -140,6 +140,12 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # calibrate calls for target rows stored before calibration.
         "microcosm.calibrate.stored_rows",
         "microcosm.diagnostics.catalogs",
+        # microcosm#2156: the microcosm.diagnostics package imports the check
+        # values (check_constants, which gate_battery also imports) and the
+        # check results and verification report models.
+        "microcosm.diagnostics.check_constants",
+        "microcosm.diagnostics.check_results",
+        "microcosm.diagnostics.verification_report",
         # microcosm#1490: microcosm.fit exports its categorical classifier,
         # held-out scores and keyed donors, so a binding that imports the
         # package reaches them.

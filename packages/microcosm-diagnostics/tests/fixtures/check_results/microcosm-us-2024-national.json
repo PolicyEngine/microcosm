@@ -1,0 +1,381 @@
+{
+  "schema_version": 1,
+  "kind": "microcosm_check_results",
+  "country": "us",
+  "parts": [
+    {
+      "part": "base",
+      "checks_file": {
+        "path": "packages/microcosm-build/src/microcosm/build/us/checks.json",
+        "sha256": "3c3c3ca1038c5878e90e97ee81785ba2a9551ee7c53fb3b36e6a1d9379753664",
+        "version": 1
+      },
+      "run": {
+        "release_candidate": true,
+        "reduced_build": null,
+        "synthetic_smoke": false,
+        "mode": "enforce",
+        "conditions": {
+          "block_ladder_artifact": true,
+          "location_rule_block_v1": false
+        },
+        "waivers": {
+          "us_base_geography_ladder": [
+            "--allow-geography-ladder-gate-failures"
+          ]
+        },
+        "policy_sha256": "fb13b080882c997d227a2f673f6042c7f59863098a0a744b11884b931f4b4559"
+      },
+      "finished": true,
+      "stopped_at": null,
+      "stages": [
+        {
+          "stage": "base.assembled",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "us_base_relationship_inputs",
+              "check": "stage_health",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "household_head_share": 0.4127,
+                "separated_share": 0.0189
+              },
+              "evidence_sha256": "e114b6c958d0cedf0a2f2f3bec2a3b85d7cc1a674e10668ad8902018c5d2e9e7"
+            },
+            {
+              "entry": "us_base_spm_independence_role",
+              "check": "stage_health",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "rows_checked": 151344
+              },
+              "evidence_sha256": "2a3b99311a4484bf280c272fcfcf6550720a4e516aaaaaa2edf63b394fbc75bf"
+            }
+          ]
+        },
+        {
+          "stage": "base.transferred",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "us_base_weights_audit",
+              "check": "weights_audit",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "negative_weights": 0,
+                "zero_weight_households": 0
+              },
+              "evidence_sha256": "88f7850c8b53b7e378d09d41bcf57d0363168091e9e2931310409751eb0f3400"
+            },
+            {
+              "entry": "us_base_prior_year_income",
+              "check": "stage_health",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "negative_prior_year_income_records": 0
+              },
+              "evidence_sha256": "deb7649739dc9973cdfe04ac057d271b08c6a84f8fedc71291c802aea28167b3"
+            }
+          ]
+        },
+        {
+          "stage": "base.end",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "us_base_geography_ladder",
+              "check": "stage_health",
+              "criticality": "release_blocking",
+              "status": "failed",
+              "blocking": false,
+              "waived": true,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [
+                "3 of 3,143 counties assign no block group from the ladder (allowed 0)."
+              ],
+              "details": {
+                "counties_without_block_group": 3,
+                "counties": 3143
+              },
+              "evidence_sha256": "893c6e3aacbce822f6f54e35aa402ad66b144d6c9dc561751282577a76e93fce"
+            },
+            {
+              "entry": "us_base_block_location",
+              "check": "stage_health",
+              "criticality": "release_blocking",
+              "status": "not_applicable",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": "The run uses the legacy location rule, which draws no household blocks; this check covers the --location-rule block_v1 draw.",
+              "failures": [],
+              "details": {},
+              "evidence_sha256": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "part": "pool",
+      "checks_file": {
+        "path": "packages/microcosm-build/src/microcosm/build/us/checks.json",
+        "sha256": "3c3c3ca1038c5878e90e97ee81785ba2a9551ee7c53fb3b36e6a1d9379753664",
+        "version": 1
+      },
+      "run": {
+        "release_candidate": true,
+        "reduced_build": null,
+        "synthetic_smoke": false,
+        "mode": "report",
+        "conditions": {},
+        "waivers": {},
+        "policy_sha256": "4ddec6286b839485e13f27d95cacd060a1dadf9d9ed8b16a9a6ba036810aa50e"
+      },
+      "finished": true,
+      "stopped_at": null,
+      "stages": [
+        {
+          "stage": "pool.assembled",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "us_pool_puma_ladder",
+              "check": "stage_health",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "pumas": 2462
+              },
+              "evidence_sha256": "a3ccead9cb2527787be9c587b954b965d38256e0ad7671e53f443c1e7e1eb8d9"
+            }
+          ]
+        },
+        {
+          "stage": "pool.transferred",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "us_pool_weights_audit",
+              "check": "weights_audit",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "negative_weights": 0
+              },
+              "evidence_sha256": "5acdf0fce3314e0a39a8e9628401ff350be6794e3872a2a4ab656f4c1cbdbf54"
+            }
+          ]
+        },
+        {
+          "stage": "pool.end",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "us_pool_stacked_completeness",
+              "check": "stage_health",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "missing_columns": 0
+              },
+              "evidence_sha256": "57f5fc9bae08366c401658d510149a49e45cc306b436a7c61805ad1d9c7bbc4f"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "part": "national",
+      "checks_file": {
+        "path": "packages/microcosm-build/src/microcosm/build/us/checks.json",
+        "sha256": "3c3c3ca1038c5878e90e97ee81785ba2a9551ee7c53fb3b36e6a1d9379753664",
+        "version": 1
+      },
+      "run": {
+        "release_candidate": false,
+        "reduced_build": {
+          "sample_fraction": 0.05,
+          "household_cap": null
+        },
+        "synthetic_smoke": false,
+        "mode": "enforce",
+        "conditions": {},
+        "waivers": {},
+        "policy_sha256": "f5115fe4dcdd1fafc99a95806641a6048c952543b2b287799fa6603aae2e941d"
+      },
+      "finished": true,
+      "stopped_at": null,
+      "stages": [
+        {
+          "stage": "national.preflight",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "us_national_target_parity",
+              "check": "stage_health",
+              "criticality": "release_blocking",
+              "status": "evidence_absent",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": "No frozen target parity reference was supplied to this run.",
+              "failures": [],
+              "details": {},
+              "evidence_sha256": null
+            }
+          ]
+        },
+        {
+          "stage": "national.assembled",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "us_national_casualty_loss",
+              "check": "stage_health",
+              "criticality": "release_blocking",
+              "status": "failed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": {
+                "classification": "size_dependent",
+                "reason": "The value is rare, so a floor of 0.01% of persons requires a few positive records, which a sample of a twentieth of the households may not hold."
+              },
+              "reason": null,
+              "failures": [
+                "casualty_loss is positive on 0.004% of persons (floor 0.01%)."
+              ],
+              "details": {
+                "positive_person_share": 4e-05,
+                "floor": 0.0001
+              },
+              "evidence_sha256": "b731bdad13bf8cd673f2f657efaf9fd85f5e819749e86601dd60407551e99761"
+            },
+            {
+              "entry": "us_national_misc_itemized",
+              "check": "stage_health",
+              "criticality": "release_blocking",
+              "status": "failed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": {
+                "classification": "unclear",
+                "reason": "The value is only on PUF-copy records, and the code does not record the full file's pooled share that decides the check."
+              },
+              "reason": null,
+              "failures": [
+                "misc_itemized pooled share 0.0009 is below 0.001."
+              ],
+              "details": {
+                "pooled_share": 0.0009,
+                "floor": 0.001
+              },
+              "evidence_sha256": "e5e4962a93c114f8f4ddc2128007669591fc4c92de27a869e95be815f441f11b"
+            },
+            {
+              "entry": "us_national_weeks_unemployed",
+              "check": "stage_health",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "positive_person_share": 0.031
+              },
+              "evidence_sha256": "dd99036279d433988e94cc086cdddec4976c1fced692f9082785356d1282a461"
+            }
+          ]
+        },
+        {
+          "stage": "national.end",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "us_national_release_gates",
+              "check": "stage_health",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "critical_targets_within_tolerance": 412
+              },
+              "evidence_sha256": "ecc9a405a32c585048d45249193fa6d87b9f320eafe1dc26607e317d7ed13514"
+            },
+            {
+              "entry": "us_national_ssi_take_up_final",
+              "check": "stage_health",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "take_up_rate": 0.62
+              },
+              "evidence_sha256": "4455d81c26c9628d0a0ed1a6590745379a4d00437e5a4f06a86e67d60f274dc0"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

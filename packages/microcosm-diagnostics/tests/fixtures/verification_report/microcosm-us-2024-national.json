@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "kind": "microcosm_verification_report",
+  "country": "us",
+  "release": "microcosm-us-2024-national",
+  "build": "microcosm-us-2024-national-sample-20261214",
+  "build_commit": "29c1b109628ef13e204830bf8dc0b2b355fd0794",
+  "verification_commit": "41e4a2e2e6c0192d180d896a69f0f00359d4f39f",
+  "verified_at": "2026-12-14T18:42:07Z",
+  "verdict": "passed",
+  "release_candidate": false,
+  "reduced_parts": {
+    "national": {
+      "sample_fraction": 0.05,
+      "household_cap": null
+    }
+  },
+  "groups": {
+    "build": {
+      "mode": "report",
+      "verdict": "passed",
+      "entries": 15,
+      "blocking": []
+    },
+    "promotion": {
+      "mode": "enforce",
+      "verdict": "passed",
+      "entries": 0,
+      "blocking": []
+    }
+  },
+  "check_results": {
+    "path": "check_results.json",
+    "sha256": "954c1111522b9755aaf4b6086385d4db1abdc7048ae2a0a2d7fc71965f324d0a"
+  },
+  "data_files": [
+    {
+      "path": "microcosm_us_2024.h5",
+      "sha256": "e8b1ef0337c727f00a2d91224c251629db814052ab5b444e3a6194c1206012b3"
+    },
+    {
+      "path": "calibration_diagnostics.json",
+      "sha256": "37bad28f886b34c570d33fc5cfb01de9355cd1ed08d37adb665b225bea5cd1cc"
+    }
+  ]
+}

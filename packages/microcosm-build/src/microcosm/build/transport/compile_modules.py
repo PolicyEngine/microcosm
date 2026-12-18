@@ -101,6 +101,13 @@ EXCLUDED_DIRECT_IMPORTS: Mapping[str, str] = MappingProxyType(
             "artifact_types imports the diagnostics schema version to declare "
             "the diagnostics output type; target compilation emits no diagnostics"
         ),
+        "microcosm.diagnostics.check_constants": (
+            "country_spec's check file parser and target profile loader check "
+            "an entry's or a criticality tier's criticality, and an entry's "
+            "size-dependence class, against it; the "
+            "reference validators target compilation calls, "
+            "_validate_target_references and _carried_value_keys, do not read it"
+        ),
         "microcosm.frame.bundle": (
             "the population container: graph_inputs.context_frame builds one, "
             "calibrate.target measures a target on one and country_spec's stage "

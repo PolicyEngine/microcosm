@@ -5,9 +5,10 @@ runtime validation, and the only atomic JSON writer for current documents.
 Solver adapters assemble a typed schema-8 model, but they do not write the
 artifact directly: the writer publishes it as schema 9. Release assemblers
 validate and copy current documents without rewriting them; compatibility code
-may still adapt historical schema-6 and schema-7 documents. This package
-deliberately does not depend on the calibration solver or distribution
-packages.
+may still adapt historical schema-6 and schema-7 documents. The package also
+owns the check results and verification report models and the check values that
+every package shares. It deliberately does not depend on the calibration solver
+or distribution packages.
 
 ## Schemas 8 and 9
 
@@ -83,3 +84,66 @@ model, regenerate both with
 the tool to one of them. A test fails while a committed file differs from
 freshly generated output, and the US, UK and transport build tests validate the
 diagnostics they write against the schema-9 file.
+
+## Check results and verification report
+
+`CheckResultsV1` models `check_results.json`, schema 1: a build's check
+results. It holds one or more parts of the country's `checks.json` (for
+example the US `base`, `pool` and `national` parts), each with the check file
+it ran (path from the repository root, SHA-256 of its bytes, and its
+`version`), its run settings (`release_candidate`, `reduced_build`,
+`synthetic_smoke`, `mode`, `conditions`, `waivers` and `policy_sha256`),
+whether it is `finished`, the stage it `stopped_at`, and each stage's status
+and entry outcomes. The `mode` is `enforce` (a blocking failure stops the
+build), `report` (the checks run and are recorded, and nothing stops) or `skip`
+(no check ran, so the part has no stages). Each outcome records its status,
+whether it blocks the build, whether a waiver or a reduced build
+(`reduced_build_record`) excused a failure the check measured, and the check's
+failures and details.
+
+`VerificationReportV1` models `verification_report.json`, schema 1: the one
+overall result of verifying a build for a release. It names the release, the
+build, the commit the build was made at and the commit of the code that
+verified it, and records the `verdict` (`passed` or `failed`), whether every
+part is a release candidate, each reduced part's reduction, the `build` and
+`promotion` groups' modes and verdicts with the entries that block, and the
+SHA-256 of the build's `check_results.json` and of each data file the verdict
+covers. Their paths are relative to the build folder; neither the model nor the
+schema checks that, so a reader that opens them must.
+
+The `build` group's mode is the least strict of the modes its parts ran in:
+`skip` when any of them was skipped, otherwise `report` when any only recorded,
+otherwise `enforce`. The report's model doesn't read `check_results.json`, so it
+can't check that. A skipped group's verdict is `failed`, so a reader that looks
+only at the verdict never takes it as passed.
+
+`microcosm.diagnostics.check_constants` holds the one definition of the five
+outcome statuses, the four stage statuses, the two criticalities, the two
+size-dependence classes, the three modes a group of checks can run in, and the
+four detail keys the runner writes when a check could not measure. The two
+models, the check runner, the check file parser, the release contract and the UK
+Orrery gate summary import the ones they use from there.
+
+`check_results_v1_json_schema()` and `verification_report_v1_json_schema()`
+generate Draft 2020-12 JSON Schemas from the two models, for the emitter, the
+collector, the dashboard and .py, which don't install this package. As for the
+calibration diagnostics schemas, the models remain the authority: each
+schema's description lists the rules they enforce that it doesn't express
+(`CHECK_RESULTS_V1_JSON_SCHEMA_GAPS`,
+`VERIFICATION_REPORT_V1_JSON_SCHEMA_GAPS`), and a test fails if a model
+validator is added without being listed. The schemas are committed, and
+shipped in the wheel, at
+
+`packages/microcosm-diagnostics/src/microcosm/diagnostics/schemas/check_results.v1.schema.json`
+
+and
+
+`packages/microcosm-diagnostics/src/microcosm/diagnostics/schemas/verification_report.v1.schema.json`.
+
+After changing a model, regenerate both with
+`uv run --no-sync python tools/generate_check_results_json_schemas.py`;
+`--check` reports a stale file without writing, and `--out-dir` writes or
+checks them in another directory. A test fails while a committed file differs
+from freshly generated output. A fixture of each of the four releases' two
+files is in `packages/microcosm-diagnostics/tests/fixtures/check_results/` and
+`tests/fixtures/verification_report/`.

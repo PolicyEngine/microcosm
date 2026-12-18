@@ -1,0 +1,304 @@
+{
+  "schema_version": 1,
+  "kind": "microcosm_check_results",
+  "country": "uk",
+  "parts": [
+    {
+      "part": "spine",
+      "checks_file": {
+        "path": "packages/microcosm-build/src/microcosm/build/uk/checks.json",
+        "sha256": "4147e174c9221acc5b2a8c3664d9acd0ad3d64932d3ce015333b9e14e07e7d04",
+        "version": 1
+      },
+      "run": {
+        "release_candidate": true,
+        "reduced_build": null,
+        "synthetic_smoke": false,
+        "mode": "enforce",
+        "conditions": {},
+        "waivers": {},
+        "policy_sha256": "08bca7c778b003830fb487ff74fb397086bb017b1200bfac34dc049612cb0b75"
+      },
+      "finished": true,
+      "stopped_at": null,
+      "stages": [
+        {
+          "stage": "spine.assembled",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "uk_stage_age_tail_targets",
+              "check": "stage_health",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "age_tail_cells": 12
+              },
+              "evidence_sha256": "689c15960525c4d2ccc91c6518da9064bd93b4b85ef74921399bb93b5130e8b0"
+            },
+            {
+              "entry": "uk_stage_frs_relationships_composition",
+              "check": "stage_health",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "benefit_units": 25112
+              },
+              "evidence_sha256": "88efaf310f8baaf48a4c82ba937a684b45b491eb7526117fb36b4efee3d76837"
+            }
+          ]
+        },
+        {
+          "stage": "spine.transferred",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "uk_stage_was_wealth_support",
+              "check": "stage_health",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "support_rows": 19876
+              },
+              "evidence_sha256": "8d5e7c2c0b080eaf018a9ffbbc68cd12382782323d8a46d615e0e9bf1b851c35"
+            },
+            {
+              "entry": "uk_stage_lcfs_consumption_decile_fit",
+              "check": "stage_health",
+              "criticality": "diagnostic",
+              "status": "failed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [
+                "Decile 10 petrol spending is 12.4% above the LCFS share (tolerance 10%)."
+              ],
+              "details": {
+                "worst_decile": 10,
+                "relative_error": 0.124
+              },
+              "evidence_sha256": "9b019a435799907d77ca985fe63b003e2f9380557483e92124a111ca3f706724"
+            },
+            {
+              "entry": "uk_stage_etb_vat_support",
+              "check": "stage_health",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "support_rows": 17654
+              },
+              "evidence_sha256": "772973fea8d48ae307da93bf03c2714fd11453e96e0714a9a93998440acf4d6e"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "part": "calibration",
+      "checks_file": {
+        "path": "packages/microcosm-build/src/microcosm/build/uk/checks.json",
+        "sha256": "4147e174c9221acc5b2a8c3664d9acd0ad3d64932d3ce015333b9e14e07e7d04",
+        "version": 1
+      },
+      "run": {
+        "release_candidate": true,
+        "reduced_build": null,
+        "synthetic_smoke": false,
+        "mode": "enforce",
+        "conditions": {},
+        "waivers": {},
+        "policy_sha256": "aeb0a61ce2dcd2987f538126e4547c4caf91d548c3a266063984927057b90df7"
+      },
+      "finished": true,
+      "stopped_at": null,
+      "stages": [
+        {
+          "stage": "calibration.end",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "uk_target_fit",
+              "check": "target_fit",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "targets_within_tolerance": 2961,
+                "targets": 2994
+              },
+              "evidence_sha256": "6144fd7b330f99239e6044cd3207f19791c0a155b62143c05ac0f185059956e6"
+            },
+            {
+              "entry": "uk_weight_ratio",
+              "check": "weight_ratio",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "max_to_median_weight": 41.7
+              },
+              "evidence_sha256": "79cc061b16721f91c4b91d0c4c2ad5a2a215b7b9ecf92090ea59ee9d6c7095c5"
+            },
+            {
+              "entry": "uk_calibration_aggregate_admin",
+              "check": "aggregate_admin",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "aggregates": 14
+              },
+              "evidence_sha256": "5bc1fec6a2b080c4d5ca6439abe4197c5b4684d94adbae2dc5c8ec9024016fdb"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "part": "national",
+      "checks_file": {
+        "path": "packages/microcosm-build/src/microcosm/build/uk/checks.json",
+        "sha256": "4147e174c9221acc5b2a8c3664d9acd0ad3d64932d3ce015333b9e14e07e7d04",
+        "version": 1
+      },
+      "run": {
+        "release_candidate": true,
+        "reduced_build": null,
+        "synthetic_smoke": false,
+        "mode": "enforce",
+        "conditions": {},
+        "waivers": {},
+        "policy_sha256": "2608c500465d6e5c13b9c8a35dedb682817d598ba9ca71822d9cd2cb907903e1"
+      },
+      "finished": true,
+      "stopped_at": null,
+      "stages": [
+        {
+          "stage": "national.preflight",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "uk_release_input_coverage_manifest_current",
+              "check": "release_input_coverage",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "columns": 412
+              },
+              "evidence_sha256": "903d5a723235a4e151bf2b6077ca38f0b15091c2654517a6b10db7626c28fd3b"
+            },
+            {
+              "entry": "uk_release_family_build_stages",
+              "check": "source_coverage",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "families": 38
+              },
+              "evidence_sha256": "aeabdd27a139e176155ea5d829159d355562d1579cb72c9a4798617e06928e8f"
+            }
+          ]
+        },
+        {
+          "stage": "national.end",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "uk_support",
+              "check": "support",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "columns_checked": 214
+              },
+              "evidence_sha256": "759b5ec83262823dda73b0813cedc558139cbed88b2d2a0732f78863a3d733c3"
+            },
+            {
+              "entry": "uk_aggregate_admin",
+              "check": "aggregate_admin",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "aggregates": 14
+              },
+              "evidence_sha256": "57d66653fafd30cb1af40d96e4fcf7094761f0933ab0175d00ba48af962c80a1"
+            },
+            {
+              "entry": "uk_export_surface",
+              "check": "export_surface",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "columns": 388
+              },
+              "evidence_sha256": "2599d6e574ae56ae7f02918f25f5a8e685f913b994ad5fc63fe8081b58429e70"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

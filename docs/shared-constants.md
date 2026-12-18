@@ -116,3 +116,36 @@ initializer. It currently defines:
 
 Add another view of these codes there, derived from its canonical table,
 rather than in a consumer.
+
+## Check constants
+
+[`microcosm.diagnostics.check_constants`](../packages/microcosm-diagnostics/src/microcosm/diagnostics/check_constants.py)
+holds the values a check outcome and a check results file carry. Each is a
+`Literal` type, which the check results and verification report models use,
+with a tuple in order and a `frozenset` derived from it beside it:
+
+- the five outcome statuses (`CHECK_OUTCOME_STATUSES`), which are the values of
+  the runner's `GateStatus` in order, and which the release contract and the UK
+  Orrery gate summary read
+- the four stage statuses (`CHECK_STAGE_STATUSES`), the outcome statuses a
+  stage can reach plus `pending`
+- the two criticalities (`CHECK_CRITICALITIES`), which the check file parser
+  reads
+- the two size-dependence classes (`SIZE_DEPENDENCE_CLASSIFICATIONS`), which the
+  check file parser reads
+- the three modes a group of checks can run in (`CHECK_GROUP_MODES`), from the
+  strictest to the least strict, which the check results and verification report
+  models read
+- the four detail keys the runner writes only when a check could not measure
+  (`CHECK_FAIL_CLOSED_DETAIL_KEYS`), which the runner and the release contract
+  read to tell a measured failure from one the runner failed closed
+
+`microcosm-diagnostics` is the lowest package the runner, the parser and the
+contract share, so the data package reads them without importing the build
+package. A graph kernel that hashes the runner or the contract also hashes this
+module. The kernels that hash the parser only because they compile targets
+don't, because target compilation reads none of these values
+(`EXCLUDED_DIRECT_IMPORTS` in `transport/compile_modules.py` records that).
+`test_check_constants_consistency.py` fails if `GateStatus`
+drifts from the outcome statuses, or if any other module in a package's `src` or
+in `tools/` spells out one of these sets.

@@ -399,6 +399,7 @@ class UKFullCertificationKernel(KernelBase):
 
     def implementation_hash(self):
         from microcosm.data import contract
+        from microcosm.diagnostics import check_constants
 
         from .. import artifact_files, gate_battery, gates, trace
         from . import full_gates, gate_scopes, graph_evidence, graph_terminal
@@ -416,6 +417,7 @@ class UKFullCertificationKernel(KernelBase):
             artifact_files,
             trace,
             gate_battery,
+            check_constants,
             gates,
             graph_evidence,
             gate_scopes,
