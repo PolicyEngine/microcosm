@@ -497,10 +497,13 @@ EXPECTED_HASHES = {
     # attested bytes; without them no draw changes.
     # microcosm#776 moves both again: the immigration stage's arrival-year
     # draw joins the protocol as the immigration_arrival_year_draw site.
+    # Taking the national gates' thresholds from us/gates.json alone, once the
+    # battery decided (microcosm#1585 item 11), moves both again: eight
+    # attested modules' bytes change; no draw does.
     # microcosm#1248's PUF donor aging moves all three again: its spec step
     # changes the source manifest, and the protocol's attested modules change.
-    "seed_map": '6a7e449f04f211fbf6decf915a06cc81f002dd3efa0dd713ba13745edd01bf7f',
-    "seed_protocol": '54ca42c0ad42886eda960b7770b88f5df23c3a332c376551f97fe5129ade5d07',
+    "seed_map": '468a291d5e868fb4e8be58d2d9eaabaa60069e2ad432659e16646eb08704319e',
+    "seed_protocol": 'bb07e217e533b47d1cd3f9193ea2a858d43c70bc29a05ca172423c33caebdcb1',
     "source_manifest": '4532b6c680ff0eb3e729274e63d06892c6dffc5c1079c7d053c54d8dacc4edd3',
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

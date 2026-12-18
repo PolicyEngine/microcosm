@@ -520,9 +520,12 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # stage's supplied anchor, draw keys and rates for units outside the
     # domain (microcosm#1712 part B), and the PUF donor aging (microcosm#1248),
     # whose donor-level pin receipt gives no donor level since 17 Dec.
+    # Taking the national gates' thresholds from us/gates.json alone
+    # (microcosm#1585 item 11) moves it again: eight attested modules'
+    # bytes change.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == 'e02a1acfad00a8f833ec759a207a9aa96e9f16679df008ad96fb29e684099147'
+        == '47722e38ed0dae85e1b6837559adbe3de6f09e26df83e2c3741c234d4127054a'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
