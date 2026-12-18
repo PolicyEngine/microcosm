@@ -143,6 +143,7 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "derive_adult_care_inputs",
         "derive_annual_income_spells",
         "derive_childcare_inputs",
+        "derive_child_disability",
         "derive_child_support_inputs",
         "derive_disability_benefits",
         "disaggregate_top_coded_ages",

@@ -410,6 +410,14 @@ seed_site_bindings:
   owners:
   - kind: source_stage
     id: immigration_status
+- site: child_disability_donor_draw
+  owners:
+  - kind: source_stage
+    id: child_disability
+- site: child_disability_tie_draw
+  owners:
+  - kind: source_stage
+    id: child_disability
 - site: immigration_arrival_year_draw
   owners:
   - kind: source_stage

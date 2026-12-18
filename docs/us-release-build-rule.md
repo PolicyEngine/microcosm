@@ -1463,7 +1463,10 @@ It differs from a full build in these ways:
   not read, still fails it, as either fails the build. The report's
   `inputs.sample` names the sample. The failures the build let through
   before the dry run stopped are in its check results, in
-  `<report stem>.check_results.json`.
+  `<report stem>.check_results.json`. Like a full build's dry run, it adds
+  `-dry-run` to the telemetry run ID its options give (the release ID, when
+  there is one), so that the release that follows has a telemetry run ID of
+  its own.
 - Options refused. `--sample-receipt` requires `--base-h5` and `--no-staging`
   (the staging contract records full runs only), and refuses
   `--pool-manifest`, `--exact-k`, `--evidence-release` (no tier certifies a

@@ -1714,6 +1714,57 @@
       "notes": "Restores the retired Head Start take-up export from a measured person-month response instead of replaying its unsourced NIEER scalar or stochastic draw. The official 2023 SIPP dictionary defines EEDHEADST for nursery/preschool enrollees and records AEDHEADST allocation status; the survey instrument describes a federally sponsored preschool and names Head Start, Even Start, and Fair Start as examples, so this is documented as a measured Head Start proxy rather than a program-only identifier. The immutable December (December 2022 reference-month) donor keeps only direct age-3--5 answers and strict structural negatives whose upstream enrollment or grade screen is also reported, excluding hot-decked target answers and imputed upstream screens. The reviewed transform yields 785 training people (45 positive, 740 negative), 7,978,494.5412483 of total weight, 491,970.1041311 positive weight, and a 0.06166202177461505 weighted true share. The positive weighted count is close to the independent 2023--24 PIR age-matched cumulative count, but cumulative enrollment includes turnover and funded enrollment is capacity, so neither aggregate is used for calibration or person assignment. A weighted QRF predicts once per stable source-person identity on the age-3--5 receiver domain, fans the same decision to both support clones, and leaves every out-of-domain person false; modeled eligibility remains solely in PolicyEngine-US."
     },
     {
+      "stage": "child_disability",
+      "survey": "Census SIPP",
+      "source": "https://www.census.gov/programs-surveys/sipp.html",
+      "grain": "person",
+      "artifacts": [
+        {
+          "kind": "public_microdata",
+          "format": "pipe_delimited_csv",
+          "vintage": "2023",
+          "locator": "Census SIPP 2023 public-use file; immutable mirror revision 21280dca5995e978d706740a8a4b9b7860cfd7b6",
+          "sha256": "5c30439e365fc26483318ef61d1d8f4bb2f0e9d6bb47c22c06756a7698733ee2",
+          "size_bytes": 3726010471
+        }
+      ],
+      "operations": [
+        {
+          "kind": "read_table",
+          "table": "sipp_person",
+          "delimiter": "|",
+          "month_column": "MONTHCODE",
+          "month": 12,
+          "source_columns": [
+            "SSUID",
+            "MONTHCODE",
+            "WPFINWGT",
+            "TAGE",
+            "ESEX",
+            "THHLDSTATUS",
+            "EHEARING",
+            "ESEEING",
+            "ECOGNIT",
+            "EAMBULAT",
+            "ESELFCARE",
+            "EDDELAY",
+            "EPLAYDIF",
+            "ESCHOOLWK"
+          ]
+        },
+        {
+          "kind": "derive_child_disability"
+        }
+      ],
+      "outputs": [
+        "meets_ssi_disability_criteria"
+      ],
+      "rewrites": [
+        "meets_ssi_disability_criteria"
+      ],
+      "notes": "For ages 0–14, draw a December SIPP difficulty count by exact age and sex using WPFINWGT. Infants use the age-one distribution. A seeded fraction orders equal counts and source ID breaks exact ties. The national builder probes December financial eligibility with all children under 15 medically qualified. The requested under-18 probe capacity is T/r, the registry target T divided by the claiming rate r in the take-up contract. The cutoff includes the first source child whose weight brings capacity to or above T/r, so realized probe capacity can exceed the request. Pin reporters and apply the reference cutoff even to children currently ineligible on financial grounds. Ages 15 and above retain their existing criteria. Record the sensitivity solve and recompute December SSI independently at a fixed cutoff of two difficulties."
+    },
+    {
       "stage": "ssi_take_up",
       "survey": "CPS ASEC reported SSI + SSA SSI Monthly Statistics December 2024",
       "source": "https://www.ssa.gov/policy/docs/statcomps/ssi_monthly/2024-12/table01.html",
@@ -1786,7 +1837,7 @@
             "18_64": "18 <= age < 65",
             "65_plus": "age >= 65"
           },
-          "rate_derivation": "(band_target - basis_reporter_candidate_floor) / (basis_candidate_capacity - basis_reporter_candidate_floor) over uncapped_ssi > 0 candidates, so anchored-plus-drawn mass expects the target; basis = this frame's weights, or a prior attempt's delivered-weight us_ssi_take_up.json diagnostics (microcosm#507/#508); zero once the reporter floor meets the target; min(basis_reporter_candidate_floor / capacity, 1) once capacity cannot subsample the target",
+          "rate_derivation": "(band_target - basis_reporter_candidate_floor) / (basis_candidate_capacity - basis_reporter_candidate_floor) over uncapped_ssi > 0 candidates. After child_disability, the under-18 basis is the assignment pass, including retries, and requires reporter floor <= target < capacity. Adult bands use this frame or a prior attempt's delivered-weight us_ssi_take_up.json diagnostics (microcosm#507/#508). The prior is zero when the floor meets the target. Adult bands otherwise use the reporter share if capacity cannot exceed the target.",
           "rate_target_role": "ssa_ssi_age_band_recipients",
           "target_source": "https://www.ssa.gov/policy/docs/statcomps/ssi_monthly/2024-12/table01.html",
           "target_period": "2024-12",
@@ -1796,7 +1847,7 @@
       "outputs": [
         "takes_up_ssi_if_eligible"
       ],
-      "notes": "Restores the final retired eCPS SSI take-up export from source-backed evidence at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe. datasets/cps/cps.py lines 1497-1499 map the direct ASEC SSI_VAL reporter signal to the temporary ssi_reported anchor, line 584 loads the retired SSI rate, lines 650-657 derive the take-up leaf from both, and lines 759-766 drop the anchor and save the leaf; datasets/cps/takeup.py lines 10-35 define the retired stable random assignment. The retired all-age 0.50 rate has no full-population administrative source and is not reused. utils/ssi_targets.py lines 41-74 preserve the archived age-target method and cite SSA SSI Monthly Statistics, December 2024, Table 1, row Total with—Federal payment, by the three published age bands; those recipient counts enter the build only as ledger-fed calibration registry targets (role ssa_ssi_age_band_recipients, microcosm#469 and microcosm#470), never as count-matching goals in this stage. Direct SSI_VAL reporters remain true. Every other source-person identity draws once against the documented band prior — the anchored-mass-corrected count-truthful threshold (band target minus basis reporter floor) over (basis candidate capacity minus basis reporter floor) on weighted uncapped_ssi > 0 candidates, zero once the reporter floor meets the target, falling back to the basis reporter share of capacity when capacity cannot subsample the target — seeded and stable per person_source_id, with the decision fanned identically to both support clones. The capacity basis is this frame's weights by default, or a prior attempt's delivered-weight us_ssi_take_up.json diagnostics (microcosm#507/#508); either way the draw happens exactly once, with no reconcile loop. Delivered recipients on release weights are gated per enforced band (18_64, 65_plus) within a documented relative tolerance; the under-18 band is fenced pending microcosm#453/#509 and its gap ships in the release scorecard."
+      "notes": "Restores the final retired eCPS SSI take-up export from source-backed evidence at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe. datasets/cps/cps.py lines 1497-1499 map the direct ASEC SSI_VAL reporter signal to the temporary ssi_reported anchor, line 584 loads the retired SSI rate, lines 650-657 derive the take-up leaf from both, and lines 759-766 drop the anchor and save the leaf; datasets/cps/takeup.py lines 10-35 define the retired stable random assignment. The retired all-age 0.50 rate has no full-population administrative source and is not reused. utils/ssi_targets.py lines 41-74 preserve the archived age-target method and cite SSA SSI Monthly Statistics, December 2024, Table 1, row Total with—Federal payment, by the three published age bands; those recipient counts enter the build only as ledger-fed calibration registry targets (role ssa_ssi_age_band_recipients, microcosm#469 and microcosm#470), never as count-matching goals in this stage. Direct SSI_VAL reporters remain true. Every other person_source_id gets one seeded Bernoulli draw shared across its support copies. After child_disability, the national assignment pass measures under-18 candidate capacity C and eligible reporter floor F on current weights, including on retry. The nonreporter prior is (T - F) / (C - F) for registry target T, with F <= T < C. Only adult bands can use a prior attempt's delivered-weight basis (microcosm#507/#508). Delivery on release weights is gated separately for each enforced adult band (18_64, 65_plus). The under-18 gap ships in the release scorecard until child_disability (microcosm#453/#509) demonstrates acceptable delivery on release weights."
     },
     {
       "stage": "sipp_tips",

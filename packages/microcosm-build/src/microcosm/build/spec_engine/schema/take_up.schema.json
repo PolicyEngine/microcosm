@@ -84,6 +84,21 @@
    "properties": {
     "anchor_month_note": {"type": "string"},
     "fact_family": {"type": "string"},
+    "research_rate_exception": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["age_band", "authorization", "population", "source", "reference_rate", "interpretation", "sensitivity_rate", "sensitivity_source"],
+     "properties": {
+      "age_band": {"const": "under_18"},
+      "authorization": {"type": "string", "minLength": 1},
+      "population": {"type": "string", "minLength": 1},
+      "source": {"type": "string", "minLength": 1},
+      "reference_rate": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+      "interpretation": {"type": "string", "minLength": 1},
+      "sensitivity_rate": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+      "sensitivity_source": {"type": "string", "minLength": 1}
+     }
+    },
     "semantics": {"type": "string"}
    }
   },
@@ -91,6 +106,15 @@
    "type": "object",
    "additionalProperties": false,
    "required": ["kind", "kernel", "source_operation_ref"],
+   "if": {"properties": {"kernel": {"const": "kernel:ssi_probability_seed"}}},
+   "then": {
+    "required": ["calibration_review"],
+    "properties": {
+     "source_operation_ref": {"properties": {"stage": {"const": "ssi_take_up"}}},
+     "calibration_review": {"required": ["research_rate_exception"]}
+    }
+   },
+   "else": {"properties": {"calibration_review": {"not": {"required": ["research_rate_exception"]}}}},
    "properties": {
     "kind": {"enum": ["assignment", "count_calibration", "imputed_transfer", "measured_map", "probability_seed"]},
     "kernel": {"$ref": "defs.schema.json#/$defs/kernel_ref"},
