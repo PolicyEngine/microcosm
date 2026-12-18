@@ -893,6 +893,21 @@ _PUMA_LADDER_KEYWORDS = frozenset(
     {"assign_tract", "nyc_share_bounds", "nyc_share_of_new_york_bounds"}
 )
 
+#: The pool and the national release call the same gate for their own period.
+_IMMIGRATION_COMPOSITION = USGateSpec(
+    check="immigration_composition",
+    legacy_name="immigration_composition",
+    gate="tool:us_immigration_composition_gate",
+    positional=(FRAME,),
+    arguments={"time_period": "time_period"},
+    pinned=_pins(
+        "immigration",
+        "_NON_CITIZEN_SHARE_BAND",
+        "_UNDOCUMENTED_ANCHOR_RELATIVE_BAND",
+        "_HUMANITARIAN_TARGET_RELATIVE_BAND",
+    ),
+)
+
 
 def _us_pool_specs() -> tuple[USGateSpec, ...]:
     return (
@@ -942,6 +957,7 @@ def _us_pool_specs() -> tuple[USGateSpec, ...]:
                 "_MASS_RTOL",
             ),
         ),
+        _IMMIGRATION_COMPOSITION,
     )
 
 
@@ -1132,19 +1148,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             "wic_claim_input_signal",
             "esi_premiums_signal",
         ),
-        USGateSpec(
-            check="immigration_composition",
-            legacy_name="immigration_composition",
-            gate="tool:us_immigration_composition_gate",
-            positional=(FRAME,),
-            arguments={"time_period": "time_period"},
-            pinned=_pins(
-                "immigration",
-                "_NON_CITIZEN_SHARE_BAND",
-                "_UNDOCUMENTED_ANCHOR_RELATIVE_BAND",
-                "_HUMANITARIAN_TARGET_RELATIVE_BAND",
-            ),
-        ),
+        _IMMIGRATION_COMPOSITION,
         *(
             _frame_check(check, legacy, gate, module, *constants)
             for check, legacy, gate, module, constants in _NATIONAL_FRAME_SIGNALS
@@ -1545,14 +1549,8 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             gate="tool:acs_local_immigration_signal_gate",
             positional=(FRAME,),
             arguments={"time_period": "time_period"},
-            # The ACS spine's non-citizen band, and the whole file's
-            # composition gate, as the national entry pins them.
-            pinned=_pins(
-                "immigration",
-                "_NON_CITIZEN_SHARE_BAND",
-                "_UNDOCUMENTED_ANCHOR_RELATIVE_BAND",
-                "_HUMANITARIAN_TARGET_RELATIVE_BAND",
-            ),
+            # The ACS spine's non-citizen band and the whole file's gate.
+            pinned=_IMMIGRATION_COMPOSITION.pinned,
         ),
         USGateSpec(
             check="work_disability_signal",

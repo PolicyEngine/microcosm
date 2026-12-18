@@ -906,6 +906,28 @@
       "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: the terminal by-origin battery. It marks today, as the completeness gate does. Its first four thresholds are the ones us/spec/battery.yaml mirrors."
     },
     {
+      "id": "us_pool_immigration_composition",
+      "gate": "stage_health",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "check": "immigration_composition",
+        "non_citizen_share_band": [
+          0.03,
+          0.12
+        ],
+        "undocumented_anchor_relative_band": [
+          0.5,
+          1.6
+        ],
+        "humanitarian_target_relative_band": [
+          0.35,
+          1.5
+        ]
+      },
+      "notes": "The stacked US multispine pool (tools/build_us_multispine_pool.py) checks immigration composition on the persistent frame for the pool period. A failure marks the pool gate_failed alongside the other terminal gates."
+    },
+    {
       "id": "us_national_validation_input_coverage",
       "gate": "stage_health",
       "phase": "preflight",

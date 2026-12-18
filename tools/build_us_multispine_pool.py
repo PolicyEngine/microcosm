@@ -5388,7 +5388,11 @@ def build_stacked_pool(
         ),
         terminal_evidence,
     )
-    immigration = us_immigration_composition_gate(current, time_period=POOL_TIME_PERIOD)
+    immigration = shadow_gate(
+        "us_pool_immigration_composition",
+        lambda: us_immigration_composition_gate(current, time_period=POOL_TIME_PERIOD),
+        EvidenceContext(frame=current, artifacts={"time_period": POOL_TIME_PERIOD}),
+    )
     # Manifest conversion is itself the final canonical-authority check and
     # deliberately happens before publication or readiness is asserted.
     GateReport((completeness, battery, immigration)).to_manifest()
