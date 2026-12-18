@@ -90,8 +90,9 @@ declared SHA-256 values:
 
 The raw artifact is a second producer output, not a relabeling of
 `pre_clone_enrichment`. It contains pooled ASEC unit structure and measured raw
-columns. The only enrichment allowed there is faithful source mapping:
-`LKWEEKS` and `ED_VAL` are restored by exact, pinned Census identity joins.
+columns. The raw-stage validator requires exactly six source mappings.
+Pinned Census joins on `source_year` and `PERIDNUM` restore `A_LFSR`,
+`ED_VAL`, `LKWEEKS`, `PAW_TYP`, `PEN_VAL1`, and `PEN_VAL2` on the person table.
 No `weeks_unemployed`, `educational_assistance`, carried-income split,
 eligibility, pregnancy, take-up, childcare, retirement, or immigration output
 is present. The producer still emits its historical enriched checkpoint and
@@ -110,9 +111,10 @@ are allowed only when named by the ACS native-input receipt.
 
 ### Default sequence
 
-The exact outer `US_STACKED_POOL_OPERATOR_ORDER` is byte-stable and contains
-these eleven entries. The numbered paragraphs below explain those phases; nested
-callbacks are not additional outer entries.
+Schema 10 records the twelve entries of `US_STACKED_POOL_OPERATOR_ORDER`
+below. Attested schema-9 pools use the first eleven entries, ending at
+`by_origin_battery`. The numbered paragraphs group the phases and their
+nested callbacks.
 
 ```text
 assemble_stacked_spine
@@ -126,6 +128,7 @@ seed_multispine_pool_inputs
 materialize_multispine_agreement_outputs
 stacked_completeness_gate
 by_origin_battery
+us_immigration_composition_gate
 ```
 
 1. `assemble_stacked_spine(...)` selects whole households independently from
@@ -357,8 +360,8 @@ by_origin_battery
    authority. The tool
    retains the existing `assembled`, `transferred`, and `simulated` #599
    boundaries.
-9. A fresh `us_stacked_completeness` gate proves every declared input is
-   observed or has exact source-by-role absence authority. The terminal
+9. On the simulation frame, `us_stacked_completeness` proves every declared
+   input is observed or has exact source-by-role absence authority.
    `us_by_origin_battery` then evaluates all 143 declared targets (122 person,
    12 tax-unit, 9 SPM-unit), plus joint immigration structure, using an
    immutable live-digested per-column metric registry. Metric choice never
@@ -368,17 +371,21 @@ by_origin_battery
    emission revalidates the exact structural-rule schema, row arithmetic,
    per-role proofs, and battery exclusion count from the immutable gate
    snapshot, so authority metadata cannot be grafted onto invented absence.
-   Both terminal gates reauthenticate the tail manifest and project its exact
+   These two gates reauthenticate the tail manifest and project its exact
    per-status support receipt into gate details. A missing, altered, or rebound
    status, observed count, required minimum, attachment decision, or manifest
    digest fails closed.
    At small rungs, comparisons outside the validity domain receipt
    `insufficient_support`; tolerances do not widen.
-10. Only after both gates run does publication write the nullable H5,
-   diagnostics, and readiness manifest. Success, failed gate, and exception
-   paths each append a durable Logbook spool row beside the output, with the
-   fraction token, seed, code/input/identity pins, phases, gate-receipt
-   pointers, wall time, artifact location, and disposition.
+10. `us_immigration_composition_gate` runs last on the persistent input-only
+    frame at `POOL_TIME_PERIOD`. It checks the SSN and immigration labels
+    against source evidence, cohort rules and weighted population controls,
+    and validates the stored entry clock. Its result is `immigration_composition`.
+11. Only after all three gates run does publication write the nullable H5,
+    diagnostics, and readiness manifest. Success, failed gate, and exception
+    paths each append a durable Logbook spool row beside the output, with the
+    fraction token, seed, code/input/identity pins, phases, gate-receipt
+    pointers, wall time, artifact location, and disposition.
 
 ### Late producer/input DAG
 
@@ -435,10 +442,10 @@ under-15 structural universe, and emits both mapped earnings columns plus
 `frame.@acs_pums_earnings_universe_application`. Primary PUF consumes all
 three outputs directly, making the universe-to-primary edge unavoidable.
 
-The primary PUF producer has 115 external logical requirements: the following
-84-input QRF/tail/tenure bundle `Q84`, plus the 31-item validation bundle `V0` below.
-`Q84` consists of 17 required core rows, the optional finite
-`is_full_time_college_student` tuition fallback, all 57 optional person-output
+The primary PUF producer has 116 external logical requirements across the
+85-input QRF/tail/tenure bundle `Q85` and the 31-item validation bundle `V0`.
+`Q85` consists of 17 required core rows, the optional finite
+`is_full_time_college_student` tuition fallback, all 58 optional person-output
 allocation bases, all seven optional tax-unit passthroughs, and the two
 optional housing-tenure columns (`household.tenure_type` and
 `spm_unit.spm_unit_tenure_type`). Each optional
@@ -448,7 +455,7 @@ only the post-PUF clone-attachment manifest removed, because primary PUF
 creates that manifest.
 The raw ACS `WAGP`/`SEMP` authority, the two ACS-scoped mapped-earnings outputs,
 and the application receipt add five direct dependencies, giving the executable
-primary contract exactly 120 inputs.
+primary contract exactly 121 inputs.
 
 ```text
 F(p.age)
@@ -476,7 +483,7 @@ tu.@primary_qrf_checkpoint
 tu.@primary_puf_execution_config
 ```
 
-The 57 optional finite person allocation bases are, in canonical order:
+The 58 optional finite person allocation bases appear below in canonical order.
 
 ```text
 employment_income_before_lsr, self_employment_income_before_lsr,
@@ -484,7 +491,8 @@ taxable_interest_income, qualified_dividend_income,
 non_qualified_dividend_income, tax_exempt_interest_income,
 short_term_capital_gains, long_term_capital_gains_before_response,
 long_term_capital_gains_on_collectibles, non_sch_d_capital_gains,
-taxable_private_pension_income, taxable_ira_distributions,
+taxable_private_pension_income, taxable_public_pension_income,
+taxable_ira_distributions,
 social_security_retirement, social_security_disability,
 social_security_dependents, social_security_survivors, alimony_income,
 alimony_expense, salt_refund_income, charitable_cash_donations,
@@ -626,7 +634,7 @@ earlier Pew controls. The transfer binding uses the earlier three-component
 retirement definition and omits the humanitarian predictors, reconciliation
 and entry-clock constraint.
 
-The pool's operator order must be the
+The attested schema-9 pool must use the
 literal eleven-step order ending at `by_origin_battery`, from before
 `us_immigration_composition_gate` existed, and the loader replays its
 immigration transfer targets as ordinary transfer receipts, without the paired
@@ -757,13 +765,21 @@ three deliberately deferred SCF columns
 absence receipts. This makes finalization a DAG node rather than a hidden
 mutation after the schedule.
 
-Every transfer consumes the 46-row external logical inventory `V + T(E)` plus
-direct producer evidence for every primary/source-owned physical input and
-target in the next table. The adult-care transfer alone adds the required
-47th logical row `p.tax_unit_role_input`, consumed by its deterministic
-post-fit reconciliation. `V` is the exact common validation surface: 28
-physical columns, the resolved household weight, and three immutable metadata
-receipts.
+Every transfer consumes the 46-row external logical inventory `V + T(E)`.
+Adult care adds `p.tax_unit_role_input` for post-fit reconciliation, giving
+47 logical requirements. Immigration adds seven requirements for humanitarian
+reconciliation, giving 53 in total.
+
+- Stable person lineage across the pool requires `source_year` with
+  `source_household_id` and `source_person_id`, `source_year` with
+  `source_person_id`, or `person_id`.
+- ASEC rows require finite `PRCITSHP`, `PENATVTY`, and `PEINUSYR`.
+- ACS rows require finite `CIT` and `POBP` and the presence of `YOEP`.
+  The runtime requires a finite arrival year for foreign-born rows
+  (`CIT` 4 or 5) and permits native-born structural blanks.
+
+The common validation surface `V` comprises 28 physical columns, the resolved
+household weight, and three immutable metadata receipts.
 
 ```text
 V = support channel + F(clone index) on p, h, tu, s, family, marital_unit
@@ -798,6 +814,8 @@ T(E) = F(p.age) + F(p.is_female) + p.@weight + E.@weight
         | F(p.acs_social_security_income)] ?R
      + [(F(p.taxable_private_pension_income)
          + F(p.tax_exempt_private_pension_income)
+         + F(p.taxable_public_pension_income)
+         + F(p.tax_exempt_public_pension_income)
          + F(p.taxable_ira_distributions))
         | F(p.acs_retirement_income)] ?R
      + [(F(p.taxable_interest_income) + F(p.tax_exempt_interest_income)
@@ -805,19 +823,17 @@ T(E) = F(p.age) + F(p.is_female) + p.@weight + E.@weight
          + F(p.non_qualified_dividend_income) + F(p.rental_income)
          + F(p.estate_income))
         | F(p.acs_interest_dividend_rental_income)] ?R
-     + (F(p.is_household_head) | F(p.RELSHIPP) | F(p.A_EXPRRP)
-        | F(p.A_LINENO)) ?R
-     + (p.tenure_type | s.spm_unit_tenure_type | F(h.TEN)
-        | F(h.H_TENURE)) ?R
+     + (F(p.is_household_head) | F(p.A_EXPRRP) | F(p.A_LINENO)) ?R
+     + (p.tenure_type | s.spm_unit_tenure_type) ?R
 ```
 
 Every one of the 19 transfer nodes also requires direct primary-PUF evidence
 for every primary-owned physical alternative in `V + T(E)`, including
 `p.tax_exempt_interest_income` and `p.estate_income`, plus direct producer
 evidence for every target listed below. A target shown in both producer columns
-requires both scopes; that is the two-target PUF/source overlap. Thus the table
-is the complete per-node producer delta over `V + T(E)`, as well as the exact
-72-target partition. Transfer rows abbreviate the registry's leading
+requires both scopes. The table partitions the 72 targets and lists the
+producer inputs they require in addition to the shared dependencies.
+Transfer rows abbreviate the registry's leading
 `transfer:`; source names in these tables abbreviate the leading `source:`.
 
 For every transfer, schema-v3 `@late_transfer_model_config` binds that node's
@@ -847,39 +863,40 @@ finalizer applies the same rule to each of its sixteen source-receipt inputs.
 | `person/source_operator_child_support` | `child_support_expense`, `child_support_received` | — | both from `with_us_child_support_inputs` |
 | `person/source_operator_disability_benefits` | `disability_benefits` | — | from `with_us_disability_benefits` |
 | `person/source_operator_education_inputs` | `attends_eligible_educational_institution_for_american_opportunity_credit`, `educational_assistance`, `has_american_opportunity_credit_1098_t_or_exception`, `has_american_opportunity_credit_institution_ein`, `is_enrolled_at_least_half_time_for_american_opportunity_credit`, `is_pursuing_credential_for_american_opportunity_credit` | — | all from `with_us_education_inputs` |
-| `person/source_operator_immigration` | `immigration_status_str`, `ssn_card_type`, `years_since_us_entry` | — | all from `with_us_immigration_inputs` |
+| `person/source_operator_immigration` | `ssn_card_type`, `immigration_status_str`, `years_since_us_entry` | — | all from `with_us_immigration_inputs` |
 | `person/source_operator_medicare_take_up` | `takes_up_medicare_if_eligible` | — | from `with_us_medicare_take_up_input` |
 | `person/source_operator_retirement_contributions` | `roth_401k_contributions_desired`, `roth_ira_contributions_desired`, `traditional_401k_contributions_desired` | — | all from `with_us_retirement_contribution_inputs` |
 | `person/source_operator_retirement_distributions` | `keogh_distributions`, `tax_exempt_ira_distributions`, `taxable_401k_distributions`, `taxable_403b_distributions`, `taxable_sep_distributions` | — | all from `with_us_retirement_distribution_inputs` |
 | `person/source_operator_weeks_unemployed` | `weeks_unemployed` | — | from `with_us_weeks_unemployed` |
 | `person/source_operator_wic_claim` | `takes_up_wic_if_eligible` | — | from `with_us_wic_claim_input` |
 | `person/source_operator_workers_compensation` | `workers_compensation` | — | from `with_us_workers_compensation` |
-| `tax_unit/puf_tax_itemization` | `domestic_production_ald`, `unrecaptured_section_1250_gain`, `first_home_mortgage_balance`, `first_home_mortgage_interest`, `first_home_mortgage_origination_year`, `health_savings_account_ald` | all targets | — |
+| `tax_unit/puf_tax_itemization` | `domestic_production_ald`, `unrecaptured_section_1250_gain`, `first_home_mortgage_balance`, `first_home_mortgage_origination_year`, `health_savings_account_ald` | all targets | — |
 | `spm_unit/source_operator_energy_subsidy` | `spm_unit_energy_subsidy` | — | from `with_us_energy_subsidy_input` |
 
-The resulting executable transfer contracts contain 92–100 inputs; 46 is the
-common logical inventory, not the complete contract count:
+The executable transfer contracts contain 93–102 inputs. Immigration has
+53 logical requirements, 46 direct primary-PUF dependencies and three
+source targets, for a total of 102.
 
 | Transfer producer | Executable contract inputs |
 |---|---:|
-| `person/adult_care` | 94 |
-| `person/model_required_boolean` | 92 |
-| `person/puf_tax_itemization__batch_1` | 98 |
-| `person/puf_tax_itemization__batch_2` | 100 |
-| `person/puf_tax_itemization__batch_3` | 99 |
-| `person/puf_tax_itemization__batch_4` | 99 |
-| `person/puf_tax_itemization__batch_5` | 96 |
-| `person/source_operator_child_support` | 93 |
-| `person/source_operator_disability_benefits` | 92 |
-| `person/source_operator_education_inputs` | 97 |
+| `person/adult_care` | 95 |
+| `person/model_required_boolean` | 93 |
+| `person/puf_tax_itemization__batch_1` | 99 |
+| `person/puf_tax_itemization__batch_2` | 101 |
+| `person/puf_tax_itemization__batch_3` | 100 |
+| `person/puf_tax_itemization__batch_4` | 100 |
+| `person/puf_tax_itemization__batch_5` | 99 |
+| `person/source_operator_child_support` | 94 |
+| `person/source_operator_disability_benefits` | 93 |
+| `person/source_operator_education_inputs` | 98 |
 | `person/source_operator_immigration` | 102 |
-| `person/source_operator_medicare_take_up` | 92 |
-| `person/source_operator_retirement_contributions` | 94 |
-| `person/source_operator_retirement_distributions` | 96 |
-| `person/source_operator_weeks_unemployed` | 92 |
-| `person/source_operator_wic_claim` | 92 |
-| `person/source_operator_workers_compensation` | 92 |
-| `spm_unit/source_operator_energy_subsidy` | 93 |
+| `person/source_operator_medicare_take_up` | 93 |
+| `person/source_operator_retirement_contributions` | 95 |
+| `person/source_operator_retirement_distributions` | 97 |
+| `person/source_operator_weeks_unemployed` | 93 |
+| `person/source_operator_wic_claim` | 93 |
+| `person/source_operator_workers_compensation` | 93 |
+| `spm_unit/source_operator_energy_subsidy` | 94 |
 | `tax_unit/puf_tax_itemization` | 98 |
 
 #### Complete dependency edges
@@ -926,15 +943,16 @@ primary-PUF-to-source edges:
 | `with_us_wic_claim_input` | — |
 | `with_us_workers_compensation` | person support channel; employment; self-employment; four Social Security components |
 
-There are also 19 primary-PUF-to-transfer edges: one to every row of the
-transfer table above. `B(E)` is the exact set of primary-owned physical
-alternatives in the published `V + T(E)` inventory plus the shared PUF-clone
-predictors `tax_exempt_interest_income` and `estate_income`. `B(person)` has 45
-inputs; `B(tax_unit)` and `B(spm_unit)` each have 46 because their target
-weight is distinct from the person weight. Every primary-to-transfer edge
-carries `B(E)` plus each PUF-owned target in that row which is not already in
-`B(E)`. The transfer target table and its contract counts therefore enumerate
-the complete input reasons for all 19 edges.
+Each of the 19 transfers has an edge from primary PUF. `B(E)` contains the
+distinct primary-owned inputs in `V + T(E)`. For person transfers, these
+are 28 physical validation columns, the clone-attachment manifest, the
+household and person weights, and 15 income predictors, including
+`taxable_public_pension_income`. This gives `B(person)` 46 inputs.
+`B(tax_unit)` and `B(spm_unit)` each have 47 because their target weight
+is distinct from the person weight. Each edge carries `B(E)` plus the
+PUF-owned targets in that row. The registry counts `tax_exempt_interest_income`
+and `estate_income` only once each where they serve as both predictor and
+target.
 
 The remaining 19 edges are:
 
@@ -1018,14 +1036,15 @@ and valid. Neither receipt authorizes an upstream null.
 | Late producer DAG | Before any callback, all declared inputs are filled on their required scopes or carry an input-specific counted absence receipt; numeric inputs are finite. The exact derived order, readiness rows, once-only source finalizer, and bounded transfer receipts must validate. | ACS earnings-universe materialization, primary PUF/tail, 16 source producers, and 19 bounded transfer groups execute in six derived waves. | No. The refusing producer names the unfilled input and its declared producing stage. A cycle fails at import with its path. |
 | Late transfer completion | Every declared PUF-clone or ASEC source-producer cell is nonnull; all complementary recipients are filled; the allowed count for both unmodeled and residual rows is zero. | Forty-four PUF and 30 source targets, with two overlaps, supply the 72-target late surface. | No. A missing producer or recipient value is terminal at this boundary. |
 | Fit-weight audit | Every primary and post-PUF QRF fit receipts its resolved entity weight kind, and the collected fit records pass the weights audit before a transferred checkpoint can exist. | Calibrated household weights mapped by the frame to each modeled entity. | No. A missing, inconsistent, or manually substituted weight declaration fails before checkpoint emission. |
-| Tail preservation | Tail manifest, support decisions, attached descendants, IDs, weights, provenance, joint vector, and non-tail QRF cells remain exact after completion, transfer, derive, seed, and simulation. | The schema-v2 tail manifest and support receipt bound during the PUF pass and projected into both terminal gates. | A support receipt cannot authorize mutation. Any byte or identity change in an attached status, any descendant for a skipped status, or any receipt change fails. |
+| Tail preservation | Tail manifest, support decisions, attached descendants, IDs, weights, provenance, joint vector, and non-tail QRF cells remain exact after completion, transfer, derive, seed, and simulation. | The schema-v2 tail manifest and support receipt bound during the PUF pass and projected into the completeness gate and by-origin battery. | A support receipt cannot authorize mutation. Any byte or identity change in an attached status, any descendant for a skipped status, or any receipt change fails. |
 | Schedule-D derive | Both transferred parent columns are finite for every person and align to every tax unit. Bounded late-transfer groups do not write this leaf; the whole-pool tax-unit derive is its sole canonical owner. | Completed late transfer plus tail replacements. | No. A residual would fail late transfer first and derive again by name. |
 | QBI derive | All QBI detail outputs are finite; self-employment is finite wherever its source applies; every independent archived QBI identity holds. The declared surface includes the base self-employment rewrite and binds pre/post digests. Its exact receipt is recomputed and authenticated at every persisted and publication boundary. | PUF/source detail plus ACS/ASEC native self-employment. Raw under-15 ACS `SEMP` remains structurally blank; mapped `self_employment_income_before_lsr` is a named, receipted universe zero. | No silent starvation. Every mapped ACS under-15 base value is held at its receipted universe zero across clone roles; all derived QBI cells remain in scope, and an in-universe null, forged receipt, or non-kernel output fails. |
 | Take-up seed | Every administratively seeded variable completes; transfer-owned take-up cannot use a default; only explicitly non-transfer-owned inputs may use receipted engine defaults. | Seed kernels, the complete transfer surface, and declared defaults. | Transfer-owned residuals fail. A declared default is a separate modeled state, not an insufficient-support receipt. |
-| SSI simulation projection | Every nullable engine input has a declared default on the disposable projection; the engine returns exactly one SSI value per person. | The persistent derived/seeded pool plus separately receipted ephemeral defaults. | A projection default can enable simulation but cannot cure the persistent pool; terminal evaluation returns to the original inputs plus SSI. |
+| SSI simulation projection | Every nullable engine input has a declared default on the disposable projection; the engine returns exactly one SSI value per person. | The persistent derived/seeded pool plus separately receipted ephemeral defaults. | A projection default can enable simulation but cannot cure the persistent pool. Only completeness and the by-origin battery use the original inputs plus SSI. |
 | Simulated checkpoint pair and resume | The persistent input-only frame and temporary evaluation frame must share exact assembly provenance; SSI exists only on the evaluation half. The live QBI receipt must authenticate the persistent frame at emission, durable write/load, and resume. | Derived/seeded persistent inputs plus the separately materialized SSI evaluation output. | No. A forged QBI receipt, altered persistent value, invalid SSI binding, or mismatched pair invalidates the simulated checkpoint and falls back only to an independently valid earlier stage. |
 | Terminal completeness | All 143 registered targets exist; every positive-weight value is metric-valid; a null needs exact source/role authority, and post-PUF targets forbid absence authority. | The 50 early targets, 72 late targets, derived leaves, take-up inputs, and SSI output. | No. Only the canonical group-quarters rent rule reaches this gate as null; base WAGP/SEMP leaves are outside the 143-target terminal surface. |
 | By-origin battery | All 143 clone-0 comparison surfaces are complete and valid before support is measured. | The terminal simulation frame, comparing ASEC and ACS native origins. | No. `insufficient_support` is assigned only after null and validity checks, so it cannot hide an upstream missing value. |
+| Immigration composition | SSN and immigration labels agree with source cohorts, the entry clock is valid, and weighted populations meet the declared controls. | The persistent input-only frame and pool period. | No. Invalid source evidence fails the gate regardless of the by-origin support result. |
 | Manifest construction and canonical publication closure | Legacy and stacked builders reauthenticate QBI live output, canonical stacked authority, terminal-gate receipts, H5/diagnostics run IDs, and artifact digests before readiness can be asserted. | The validated persistent pool, immutable stage receipts, terminal gate snapshot, and atomically staged publication files. | No. Construction rejects forged or wrong-route receipts; publication begins with a non-ready tombstone, and only one fully authenticated run can replace it with a ready manifest. |
 
 The audit leaves no generic “receipted but null” path into a hard consumer.
@@ -1173,11 +1192,12 @@ concepts separate.
 
 ## Canonical executable ordering
 
-The production US multispine build order is:
+The production US multispine build follows the schema-10 order.
 
 ```text
 source ingestion and faithful schema harmonization
     -> uniformly sample both survey arms and assemble one stack
+    -> assign household geography
     -> prepare native predictors
     -> banked cross-origin gap-fill
     -> derived 38-node late producer DAG:
@@ -1185,10 +1205,12 @@ source ingestion and faithful schema harmonization
        -> PUF QRF plus clone-2 capital-gains tail
        -> interleaved source completion and 19 bounded transfer groups
        -> exact source finalization and transfer aggregation
-    -> derive
+    -> prepare the tail and derive pool inputs
     -> seed take-up and other stochastic inputs
     -> simulate
-    -> completeness gate plus 143-target by-origin battery
+    -> completeness gate
+    -> 143-target by-origin battery
+    -> immigration composition gate
     -> emit input-only pool, receipts, and terminal Logbook row
 ```
 
@@ -1230,14 +1252,14 @@ The new provenance contract is:
 not made read-only by the dataframe API. Enforcement instead uses a private,
 deeply frozen frame-metadata receipt. At assembly it records the declared
 channel set and the native row count for every entity/channel pair. Assembly
-output, PUF clone entry/output, and both stacked terminal gates validate live
-channels and clone-index-zero row counts against that receipt. They also
-require every person's channel to agree with each linked group row, including
-its household. An unknown/forged channel, a drifted native count, a missing
-receipt on an assembled frame, or a cross-grain mismatch raises `ValueError`
-that names the assembly manifest. US runtime frame rebuilds carry the receipt
-whenever they carry the source frame's mass log, and a structural test rejects
-a mass-log-preserving rebuild that drops it.
+output, PUF clone entry/output, the completeness gate, and the by-origin
+battery validate live channels and clone-index-zero row counts against that
+receipt. They also require every person's channel to agree with each linked
+group row, including its household. An unknown or forged channel, a drifted
+native count, a missing receipt on an assembled frame, or a cross-grain
+mismatch raises `ValueError` that names the assembly manifest. US runtime
+frame rebuilds carry the receipt whenever they carry the source frame's mass
+log, and a structural test rejects a mass-log-preserving rebuild that drops it.
 
 Assembly, provenance reporting, gap-fill routing, completeness, and the
 by-origin battery may read source channels. Population operators must not. In
@@ -1291,14 +1313,17 @@ contracts while making the first shared mutable population state explicit.
 
 ## Gate and calibration boundary
 
-The completeness gate and by-origin battery run after simulation and before
-publication or calibration. Their authority bundle freezes the complete
-declared surface, gap-fill plan, per-column metric registry, joint metrics,
-and support profile; live content digests are recomputed at evaluation and
-manifest emission. Each canonical result is also sealed to the exact evidence
-snapshot minted by its evaluator, so even another internally valid canonical
-receipt cannot be grafted onto it. Production entrypoints accept no
-caller-supplied surface, metric, or tolerance authority.
+After simulation, schema 10 runs the completeness gate and by-origin battery
+on the evaluation frame, then the immigration composition gate on the
+persistent frame. The first two gates share an authority bundle that freezes
+the complete declared surface, gap-fill plan, per-column metric registry,
+joint metrics and support profile. The evaluators and manifest writer
+recompute live content digests. Each canonical result is also sealed to the
+exact evidence snapshot minted by its evaluator. Substituting another
+internally valid receipt fails validation. Production entrypoints accept
+no caller-supplied surface, metric, or tolerance authority. No source-specific
+target, loss term, seed, inferred dtype metric, or caller threshold may shape
+a passing result.
 
 Each declared comparison uses positive record weights and exactly one named
 metric: boolean/rare incidence, monetary sign-separated incidence plus
@@ -1324,10 +1349,14 @@ role and receipts those cells as recipient-exact structural absence.
 Completeness proves the exact mask; the battery excludes only the same clone-0
 cells before applying the unchanged support floor and tolerances.
 
-Both gates return batched `GateResult` failures. Calibration cannot consume a
-frame whose completeness or by-origin gate failed, and no source-specific
-target, loss term, seed, inferred dtype metric, or caller threshold may shape
-a passing result.
+The immigration composition gate uses the pool period to derive cohorts
+from ASEC and ACS evidence. It checks the weighted non-citizen share,
+unauthorized population and humanitarian stocks, including explicit zero
+targets. All three gates return `GateResult` records. A failure in any one
+leaves the pool marked `gate_failed`. Fiscal refresh can consume such a pool
+via `--base-h5` only with `--allow-gate-failed-base-pool` and preserves the
+failures in the release receipt. The exact-k `--pool-manifest` path always
+requires a simulation-ready pool.
 
 ## Validation boundary
 
