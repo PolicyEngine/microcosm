@@ -642,6 +642,26 @@ def _fill_social_security_leaves(person: pd.DataFrame) -> None:
 
 
 def _fill_health_coverage_inputs(person: pd.DataFrame) -> None:
+    if (
+        "has_medicaid_health_coverage_at_interview" not in person.columns
+        and "NOW_MCAID" in person.columns
+    ):
+        if "NOW_CAID" not in person.columns:
+            raise ValueError(
+                "has_medicaid_health_coverage_at_interview requires NOW_CAID "
+                "rather than the broader NOW_MCAID recode (which includes CHIP "
+                "and other means-tested coverage; microcosm#1412)."
+            )
+        now_mcaid_present = pd.to_numeric(person["NOW_MCAID"], errors="coerce").notna()
+        now_caid_missing = pd.to_numeric(person["NOW_CAID"], errors="coerce").isna()
+        missing_with_mcaid = int((now_mcaid_present & now_caid_missing).sum())
+        if missing_with_mcaid:
+            raise ValueError(
+                "has_medicaid_health_coverage_at_interview requires NOW_CAID on "
+                f"every row carrying NOW_MCAID ({missing_with_mcaid} row(s) "
+                "carry NOW_MCAID with missing NOW_CAID; regenerate or restore "
+                "the ASEC source with NOW_CAID, microcosm#1412)."
+            )
     marketplace = _yes_code(person, "NOW_MRK")
     _fill_bool_missing(
         person,
@@ -650,7 +670,7 @@ def _fill_health_coverage_inputs(person: pd.DataFrame) -> None:
     )
     source_columns: Mapping[str, str] = {
         "has_non_marketplace_direct_purchase_health_coverage_at_interview": "NOW_NONM",
-        "has_medicaid_health_coverage_at_interview": "NOW_MCAID",
+        "has_medicaid_health_coverage_at_interview": "NOW_CAID",
         "has_esi": "NOW_GRP",
         "has_champva_health_coverage_at_interview": "NOW_CHAMPVA",
         "has_tricare_health_coverage_at_interview": "NOW_MIL",
