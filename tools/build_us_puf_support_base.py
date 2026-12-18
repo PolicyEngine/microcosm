@@ -86,6 +86,7 @@ from microcosm.build.gate_battery import (
     EvidenceContext,
     GateBatteryBlockedError,
     GateOutcome,
+    ReducedBuild,
 )
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.outer_stage_runtime import (
@@ -526,7 +527,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--asec-max-households",
         type=int,
-        help="Optional smoke limit applied to every raw ASEC source.",
+        help=(
+            "Optional smoke limit applied to every raw ASEC source: the number "
+            "of households kept from each, 1 or more."
+        ),
     )
     parser.add_argument(
         "--support-spine-spec",
@@ -809,6 +813,13 @@ def _validate_block_v1_args(
 def _validate_common_args(
     parser: argparse.ArgumentParser, args: argparse.Namespace
 ) -> argparse.Namespace:
+    if args.asec_max_households is not None and args.asec_max_households < 1:
+        # The ASEC pool keeps the first N households of each source, so 0
+        # would keep none and a negative value would drop them from the end.
+        parser.error(
+            "--asec-max-households must be 1 or more: it is the number of "
+            "households kept from each raw ASEC source"
+        )
     if args.support_spine_spec is not None and args.asec_h5 is None:
         parser.error("--support-spine-spec requires --asec-h5")
     if args.stage != "all" and args.checkpoint_dir is None:
@@ -1782,6 +1793,21 @@ def _gate_release_candidate(args: argparse.Namespace) -> bool:
     return getattr(args, "asec_max_households", None) is None
 
 
+def _gate_reduced_build(args: argparse.Namespace) -> ReducedBuild | None:
+    """The run's reduction: the household cap of a sample build that reads
+    raw ASEC sources (``--asec-max-households``), and ``None`` otherwise.
+
+    A base read from ``--base-h5`` is loaded whole whatever the cap says, so
+    it states no reduction: letting size-dependent failures through on it
+    would excuse them on a full-size population.
+    """
+
+    cap = getattr(args, "asec_max_households", None)
+    if cap is None or getattr(args, "base_h5", None) is not None:
+        return None
+    return ReducedBuild(household_cap=cap)
+
+
 def _gate_battery_report_path(args: argparse.Namespace) -> Path:
     """``<out>/gate_battery/us_base.gate_battery_report.json``."""
 
@@ -1807,6 +1833,7 @@ def _base_gate_battery(args: argparse.Namespace) -> USGateEnforcement:
         release_candidate=_gate_release_candidate(args),
         conditions=_gate_conditions(args),
         waivers=_gate_waivers(args),
+        reduced_build=_gate_reduced_build(args),
     )
 
 

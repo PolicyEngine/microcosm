@@ -10,16 +10,15 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.us_runtime import acs_local_snap_take_up as snap_stage
+from microcosm.build.us_runtime import acs_local_take_up as take_up_stage
 from microcosm.build.us_runtime.acs_local_snap_take_up import (
-    acs_local_snap_take_up_signal_gate,
     with_acs_local_snap_take_up,
 )
 from microcosm.build.us_runtime.acs_local_take_up import (
     ACS_LOCAL_TAKE_UP_GATE_NAME,
     US_EITC_TAKE_UP_OUTPUT_COLUMN,
     US_TANF_TAKE_UP_OUTPUT_COLUMN,
-    acs_local_take_up_signal_gate,
-    with_acs_local_take_up_inputs,
 )
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
@@ -43,6 +42,21 @@ from test_support.microcosm_build.frame_contents import (
     frame_columns_in_other_memory,
     frame_contents_sha256,
     with_receipts,
+)
+from test_support.microcosm_build.us_local_gate_thresholds import (
+    with_declared_thresholds,
+)
+
+#: The stage and its gate at the thresholds the take-up entry of
+#: us/gates.json declares, their only source.
+with_acs_local_take_up_inputs = with_declared_thresholds(
+    take_up_stage.with_acs_local_take_up_inputs, "us_local_take_up"
+)
+acs_local_take_up_signal_gate = with_declared_thresholds(
+    take_up_stage.acs_local_take_up_signal_gate, "us_local_take_up"
+)
+acs_local_snap_take_up_signal_gate = with_declared_thresholds(
+    snap_stage.acs_local_snap_take_up_signal_gate, "us_local_snap_take_up_materialize"
 )
 
 SNAP = US_SNAP_TAKE_UP_OUTPUT_COLUMN
