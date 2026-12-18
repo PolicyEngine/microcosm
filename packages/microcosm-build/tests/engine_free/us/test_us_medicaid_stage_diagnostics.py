@@ -192,7 +192,16 @@ def test_actual_acs_stage_keeps_fixed_donor_evidence_separate(target):
         with_acs_local_ssi_medicaid_take_up,
     )
     from microcosm.build.us_runtime.take_up_engine_view import take_up_engine_view
+    from test_support.microcosm_build.us_local_gate_thresholds import (
+        with_declared_thresholds,
+    )
 
+    # The stage reads its SSI band tolerance from the materialize entry of
+    # us/gates.json, its only source (microcosm#1585 item 11).
+    stage = with_declared_thresholds(
+        with_acs_local_ssi_medicaid_take_up,
+        "us_local_ssi_medicaid_take_up_materialize",
+    )
     frame = _frame((2.5, 3.5, 4), donor=True)
     person = frame.table("person")
     person["SPORDER"] = [1, 2, 1, 2, 1]
@@ -220,7 +229,7 @@ def test_actual_acs_stage_keeps_fixed_donor_evidence_separate(target):
         return pd.Series(0.0, index=frame.table("person")["person_id"][mask].to_numpy())
 
     targets = _targets(target)
-    assigned, receipt = with_acs_local_ssi_medicaid_take_up(
+    assigned, receipt = stage(
         frame,
         seed=14,
         ssi_band_targets={"under_18": 1, "18_64": 1, "65_plus": 1},

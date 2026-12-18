@@ -76,7 +76,29 @@ def test_available_lists_default_variant_keys_only_sorted(monkeypatch) -> None:
 def test_available_variants_lists_registered_variant_keys_sorted() -> None:
     keys = available_variants()
     assert ("us", 2024, DEFAULT_VARIANT) in keys
+    assert ("us", 2024, "local") in keys
     assert keys == sorted(keys)
+
+
+def test_us_2024_local_is_registered_with_a_complete_spec() -> None:
+    """The US local-area release has its own key, apart from the UK
+    local-area releases, each of which a ``("uk", 2025, "local-k<N>")`` key
+    names once registered."""
+    assert ("us", 2024, "local") in REGISTRY
+    spec = REGISTRY[("us", 2024, "local")]
+    assert spec.country == "us"
+    assert spec.year == 2024
+    assert spec.variant == "local" != DEFAULT_VARIANT
+    # The same repository as the US national release.
+    assert spec.hf_repo == REGISTRY[("us", 2024, DEFAULT_VARIANT)].hf_repo
+    # The older published builds declare the first name; the newest the
+    # second.
+    assert spec.filename == "populace_us_2024_acs_local.h5"
+    assert spec.build_folder_filename == "microcosm_us_2024_acs_local.h5"
+    assert spec.release == "microcosm-us-2024-local"
+    assert spec.engine_module == "policyengine_us.data"
+    assert spec.engine_class == "USSingleYearDataset"
+    assert spec.engine_package == "policyengine-us"
 
 
 def test_register_is_idempotent_for_the_same_spec() -> None:
@@ -172,6 +194,7 @@ def test_each_registry_entry_names_its_release():
     releases.json."""
     assert {spec.key: spec.release for spec in REGISTRY.values()} == {
         ("us", 2024, DEFAULT_VARIANT): "microcosm-us-2024-national",
+        ("us", 2024, "local"): "microcosm-us-2024-local",
         ("uk", 2023, DEFAULT_VARIANT): "populace-uk-2023",
         ("uk", 2025, DEFAULT_VARIANT): "microcosm-uk-2024-25-national",
         ("uk", 2025, "dense"): "microcosm-uk-2024-25-dense",

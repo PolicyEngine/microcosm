@@ -376,9 +376,13 @@ tracked), set the machine paths and inputs, and set `COMMIT` to the full SHA
 of the `main` commit to build, so `main` moving on cannot change what is
 built. The example file names every setting and its default; the build
 commit pins every input's digest (the ASEC pool and person archives, the
-Chronicle feed, the block ladder, the district crosswalk, the SCF summary
-extract and the export-mass comparison file), and `--resolve` refuses a file
-whose digest is not the commit's pin.
+Chronicle feed, the block ladder, the district crosswalk and the SCF summary
+extract), and `--resolve` refuses a file whose digest is not the commit's pin.
+The export input-mass check's reference is no setting: the run resolves the
+national line's current build from the Hub's `releases.json` at its start,
+with `tools/resolve_us_reference.py`, and keeps it in `$RUN_ROOT/reference`
+for every rerun (microcosm#2088). Set `REFERENCE_BUILD` only to compare with
+another listed build.
 
 - Build the Chronicle feed once, at the Chronicle commit
   `us/chronicle_feed.json` names, with

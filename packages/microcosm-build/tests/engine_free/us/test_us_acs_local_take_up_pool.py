@@ -61,6 +61,9 @@ from microcosm.build.us_runtime.local_take_up_pool import (
 )
 from microcosm.build.worker_pool import WorkerPoolUnitError
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    armed_local_gate_battery,
+)
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import load_tool_module
 from test_support.microcosm_build.us_pool_stand_ins import (
     CALL_LOG,
@@ -440,16 +443,19 @@ class _TakeUpRuns:
         log_directory = self.tmp_path / f"engine-log-{label}"
         log_directory.mkdir()
         self.monkeypatch.setenv(CALL_LOG, str(log_directory))
-        result, receipt = self.module._with_local_ssi_medicaid_take_up(
-            self.frame(),
-            seed=5,
-            targets=self.targets,
-            summary_path=self.tmp_path / "staging.summary.json",
-            hh_chunk=hh_chunk,
-            workers=workers,
-            batch_directory=batch_directory,
-            worker_setup=install_stand_ins_in_worker,
-        )
+        # Materialize arms the gate battery the step's signal check goes
+        # through (microcosm#1585 item 11); each run here arms its own.
+        with armed_local_gate_battery(self.module, self.tmp_path / f"gates-{label}"):
+            result, receipt = self.module._with_local_ssi_medicaid_take_up(
+                self.frame(),
+                seed=5,
+                targets=self.targets,
+                summary_path=self.tmp_path / "staging.summary.json",
+                hh_chunk=hh_chunk,
+                workers=workers,
+                batch_directory=batch_directory,
+                worker_setup=install_stand_ins_in_worker,
+            )
         engines = call_log(log_directory)
         for events in engines.values():
             for event in events:
@@ -911,16 +917,21 @@ class _SnapTakeUpRuns:
         log_directory = self.tmp_path / f"snap-engine-log-{label}"
         log_directory.mkdir()
         self.monkeypatch.setenv(CALL_LOG, str(log_directory))
-        result, receipt = self.module._with_local_snap_take_up(
-            self.frame(),
-            seed=5,
-            targets=self.targets,
-            summary_path=self.tmp_path / "staging.summary.json",
-            hh_chunk=_HH_CHUNK,
-            workers=workers,
-            batch_directory=batch_directory,
-            worker_setup=install_stand_ins_in_worker,
-        )
+        # Materialize arms the gate battery the step's signal check goes
+        # through (microcosm#1585 item 11); each run here arms its own.
+        with armed_local_gate_battery(
+            self.module, self.tmp_path / f"snap-gates-{label}"
+        ):
+            result, receipt = self.module._with_local_snap_take_up(
+                self.frame(),
+                seed=5,
+                targets=self.targets,
+                summary_path=self.tmp_path / "staging.summary.json",
+                hh_chunk=_HH_CHUNK,
+                workers=workers,
+                batch_directory=batch_directory,
+                worker_setup=install_stand_ins_in_worker,
+            )
         return result, receipt, call_log(log_directory)
 
     def pooled(self, workers: int, *, label: str):

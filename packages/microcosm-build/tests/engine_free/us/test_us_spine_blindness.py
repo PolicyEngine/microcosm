@@ -511,6 +511,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # column and applies no population treatment.
         "infant_support.py",
         "input_mass.py",
+        # The national export input-mass check's declarations, its current-
+        # build reference record and receipts on the shared rule
+        # (microcosm#2088): weighted totals of input columns, and a count of
+        # nonzero records per column; no population treatment.
+        "input_mass_reference.py",
         # The units and worker plan of the release's population-wide input
         # runs in the shared worker pool; reads no frame and treats no
         # population.

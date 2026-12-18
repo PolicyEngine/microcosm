@@ -113,7 +113,7 @@ from microcosm.build.us_runtime.input_run_pool import (
 )
 from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SNAP_FILL_ASSET_BAND_LABELS,
-    SnapFillAssetPropensity,
+    SnapFillAssetOnlyPropensity,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.frame_contents import platform_independent_floats
@@ -943,7 +943,7 @@ SNAP_TARGETS = {
     "state_targets": pd.DataFrame(
         {"state_fips": ["06", "36"], "target": [2_000.0, 2_000.0]}
     ),
-    "fill_propensity": SnapFillAssetPropensity(
+    "fill_propensity": SnapFillAssetOnlyPropensity(
         factors=tuple(
             float(value)
             for value in np.linspace(1.6, 0.4, len(SNAP_FILL_ASSET_BAND_LABELS))

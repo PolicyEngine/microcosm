@@ -12,6 +12,11 @@ import pandas as pd
 import pytest
 
 from microcosm.build import FitWeightRecord, GateResult
+from microcosm.build.stage_resource_use import (
+    FIGURE_NAMES,
+    MEMORY_MEASURE,
+    READING_INTERVAL_SECONDS,
+)
 from microcosm.build.us_runtime.acs_sources import (
     AcsSourceArtifact,
     AcsSourceManifest,
@@ -250,6 +255,7 @@ def test_parser_exposes_production_defaults_and_transfer_controls() -> None:
 def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    fake_telemetry_emitters,
     staging_hours_pass: bool,
     esi_premiums: str,
     allow_default: bool,
@@ -1224,6 +1230,29 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         },
     }
     assert summary["output"]["sha256"] == hashlib.sha256(b"combined-output").hexdigest()
+    # Tracker task 3.1 · 1: the memory footprint and CPU time of each step
+    # that ended before the summary was written, in the manifests' form.
+    # ``export`` is still open then, so its figures are in telemetry only.
+    assert "stage_resource_use" in summary
+    resource_use = summary["stage_resource_use"]
+    assert resource_use["memory_measure"] == MEMORY_MEASURE
+    assert resource_use["reading_interval_seconds"] == READING_INTERVAL_SECONDS
+    [emitter] = fake_telemetry_emitters
+    assert [
+        (entry["run_id"], entry["stage_id"], entry["status"])
+        for entry in resource_use["stages"]
+    ] == [
+        (emitter.run.run_id, step, "completed")
+        for step in (
+            "load_donor",
+            "fetch_acs_sources",
+            "build_multispine",
+            "local_inputs",
+            "audit_inputs",
+        )
+    ]
+    for entry in resource_use["stages"]:
+        assert set(FIGURE_NAMES) <= set(entry), entry["stage_id"]
 
 
 def test_esi_premium_donor_is_qualified_before_fetch(
