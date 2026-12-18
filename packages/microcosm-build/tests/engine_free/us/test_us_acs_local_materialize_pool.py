@@ -276,6 +276,15 @@ class _PooledRuns:
         self.module = self.sparse_tests._load_tool_module()
         import build_us_fiscal_refresh_release as release
 
+        import microcosm.build.us_runtime.take_up_contract as take_up_contract
+
+        # A pool hands its workers this process's policyengine-us lock-check
+        # record. Where policyengine-us is installed and nothing in this
+        # process has checked it yet, that check would read the fake engine
+        # installed below, and refuse it.
+        monkeypatch.setattr(
+            take_up_contract, "us_engine_abi_lock_check_environment", lambda: {}
+        )
         self.fixtures = self.sparse_tests._load_fixtures()
         self.monkeypatch = monkeypatch
         self.tmp_path = tmp_path
