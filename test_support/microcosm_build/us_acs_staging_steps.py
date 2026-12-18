@@ -37,6 +37,9 @@ from microcosm.build.us_runtime.acs_local_income import (
     ACS_LOCAL_INCOME_TRANSFER_COLUMNS,
     acs_local_income_transfer_signal_gate,
 )
+from microcosm.build.us_runtime.acs_local_spm_units import (
+    acs_local_spm_unit_signal_gate,
+)
 from microcosm.build.us_runtime.acs_local_ssi_disability import (
     ACS_LOCAL_SSI_DISABILITY_COLUMN,
     with_acs_local_ssi_disability_criteria,
@@ -298,6 +301,9 @@ def _acs_frame() -> Frame:
                 "person_marital_unit_id": index + 1,
                 **record,
                 "SPORDER": order,
+                # The reference person and a brother or sister, who share the
+                # household's SPM unit.
+                "RELSHIPP": 20 if order == 1 else 28,
                 "A_LINENO": order,
                 "age": float(age),
                 "is_female": index % 2 == 1,
@@ -447,6 +453,10 @@ def staging_steps() -> tuple[StagingStep, ...]:
                     frame.table("person"), rows=_acs_people(frame)
                 )
             ),
+        ),
+        StagingStep(
+            "SPM unit check",
+            _check(lambda frame: acs_local_spm_unit_signal_gate(frame, receipt=None)),
         ),
         StagingStep(
             "immigration step",
