@@ -1,0 +1,705 @@
+{
+  "schema_version": 1,
+  "description": "Each UK imputation donor's aging to the build's calendar-2024 price basis, read by microcosm.build.uk_runtime.donor_aging onto the shared kernel (microcosm.build.donor_aging). A stage's age_donor_columns operation names its plan. Every column the plan's stage passes must be declared: in a group with the index that moves it, as a follower of group members, or unaged with a kind and a reason. A plan may also declare a recipient_deflation: a predictor that the donor holds at its own levels, which the recipient reads as engine parts, each taken back to the donor's placement by its own index.",
+  "to_period": 2024,
+  "plans": {
+    "lcfs_consumption": {
+      "description": "The LCFS 2024-25 household donor: a diary year from April 2024 to March 2025, read at weekly amounts and annualised before it ages.",
+      "from": {
+        "fiscal_years": [
+          2024
+        ]
+      },
+      "groups": [
+        {
+          "name": "diary_prices",
+          "members": [
+            "food_and_non_alcoholic_beverages_consumption",
+            "alcohol_and_tobacco_consumption",
+            "clothing_and_footwear_consumption",
+            "housing_water_and_electricity_consumption",
+            "household_furnishings_consumption",
+            "health_consumption",
+            "transport_consumption",
+            "communication_consumption",
+            "recreation_consumption",
+            "education_consumption",
+            "restaurants_and_hotels_consumption",
+            "miscellaneous_consumption",
+            "bus_fare_spending",
+            "liquid_fuel_consumption",
+            "solid_fuel_consumption"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "engine_parameter",
+              "parameter_path": "gov.economic_assumptions.indices.obr.consumer_price_index"
+            }
+          ],
+          "note": "The diary's spend moves from its April-to-March year to calendar-2024 prices, a quarter back (microcosm#1113)."
+        },
+        {
+          "name": "earnings",
+          "members": [
+            "employment_income",
+            "hbai_household_net_income",
+            "household_gross_income"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "engine_parameter",
+              "parameter_path": "gov.economic_assumptions.indices.obr.average_earnings",
+              "from": {
+                "calendar_year": 2024
+              }
+            }
+          ],
+          "note": "The diary year is the FRS 2024-25 spine's own year, so the incomes stay on its basis: a step from 2024 to 2024 (microcosm#1164)."
+        },
+        {
+          "name": "self_employment",
+          "members": [
+            "self_employment_income"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "engine_parameter",
+              "parameter_path": "gov.economic_assumptions.indices.obr.per_capita.mixed_income",
+              "from": {
+                "calendar_year": 2024
+              }
+            }
+          ],
+          "note": "As the earnings group (microcosm#1164)."
+        },
+        {
+          "name": "private_pensions",
+          "members": [
+            "private_pension_income"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "engine_parameter",
+              "parameter_path": "gov.economic_assumptions.indices.obr.private_pension_index",
+              "from": {
+                "calendar_year": 2024
+              }
+            }
+          ],
+          "note": "As the earnings group (microcosm#1164)."
+        },
+        {
+          "name": "petrol",
+          "members": [
+            "petrol_spending"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "vendored_litre_proxy",
+              "resource": "road_fuel_anchors.json",
+              "population_concept": "ons.mid_year_population_estimate",
+              "from": {
+                "calendar_year": 2024
+              },
+              "price_concept": "desnz.road_fuel.annual_ulsp_pump_price",
+              "litres_concept": "hmrc.hydrocarbon_oils.total_petrol_quantity",
+              "audit_parameter_path": "gov.economic_assumptions.indices.obr.petrol_spending_litre_proxy"
+            }
+          ],
+          "note": "Publisher outturn, not the engine's litre-proxy index, which is recorded beside it (María's ruling of 2026-09-14); the road-fuel audit reads the same resource and concepts."
+        },
+        {
+          "name": "diesel",
+          "members": [
+            "diesel_spending"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "vendored_litre_proxy",
+              "resource": "road_fuel_anchors.json",
+              "population_concept": "ons.mid_year_population_estimate",
+              "from": {
+                "calendar_year": 2024
+              },
+              "price_concept": "desnz.road_fuel.annual_ulsd_pump_price",
+              "litres_concept": "hmrc.hydrocarbon_oils.total_diesel_quantity",
+              "audit_parameter_path": "gov.economic_assumptions.indices.obr.diesel_spending_litre_proxy"
+            }
+          ],
+          "note": "As petrol."
+        }
+      ],
+      "unaged": {
+        "electricity_consumption": {
+          "kind": "replaced",
+          "reason": "price_domestic_energy converts the diary's spend to kWh and prices it back at calendar-2024 regional average prices"
+        },
+        "gas_consumption": {
+          "kind": "replaced",
+          "reason": "price_domestic_energy converts the diary's spend to kWh and prices it back at calendar-2024 regional average prices"
+        },
+        "domestic_energy_consumption": {
+          "kind": "replaced",
+          "reason": "the cleaning recomputes it from the priced fuels after price_domestic_energy"
+        }
+      }
+    },
+    "etb_vat": {
+      "description": "The ETB financial year ending 2024 household donor (April 2023 to March 2024), read at weekly amounts and annualised before it ages.",
+      "from": {
+        "calendar_year": 2023
+      },
+      "groups": [
+        {
+          "name": "earnings",
+          "members": [
+            "etb_disposable_income"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "engine_parameter",
+              "parameter_path": "gov.economic_assumptions.indices.obr.average_earnings"
+            }
+          ],
+          "note": "A full step from 2023 to 2024."
+        }
+      ],
+      "unaged": {
+        "is_adult": {
+          "kind": "structural",
+          "reason": "a count of the household's members or items"
+        },
+        "is_child": {
+          "kind": "structural",
+          "reason": "a count of the household's members or items"
+        },
+        "is_SP_age": {
+          "kind": "structural",
+          "reason": "a count of the household's members or items"
+        },
+        "full_rate_vat_expenditure_rate": {
+          "kind": "structural",
+          "reason": "a rate: full-rate VAT spending over spending after VAT"
+        }
+      }
+    },
+    "etb_services": {
+      "description": "The ETB financial year ending 2024 household donor (April 2023 to March 2024), read at weekly amounts and annualised before it ages.",
+      "from": {
+        "calendar_year": 2023
+      },
+      "groups": [
+        {
+          "name": "education_prices",
+          "members": [
+            "dfe_education_spending"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "engine_parameter",
+              "parameter_path": "gov.economic_assumptions.indices.obr.consumer_price_index"
+            }
+          ],
+          "note": "A full step from 2023 to 2024."
+        },
+        {
+          "name": "earnings",
+          "members": [
+            "hbai_household_net_income"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "engine_parameter",
+              "parameter_path": "gov.economic_assumptions.indices.obr.average_earnings"
+            }
+          ],
+          "note": "A full step from 2023 to 2024."
+        },
+        {
+          "name": "rail_support",
+          "members": [
+            "rail_subsidy_spending"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "vendored_ratio",
+              "resource": "orr_rail_facts.json",
+              "concept": "orr.rail.total_government_support",
+              "numerator_period": "2024-04-01",
+              "denominator_period": "2023-04-01"
+            }
+          ]
+        },
+        {
+          "name": "bus_support",
+          "members": [
+            "bus_subsidy_spending"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "vendored_ratio",
+              "resource": "dft_bus_value_anchors.json",
+              "concept": "dft.local_bus_total_estimated_net_support",
+              "geography_id": "E92000001",
+              "numerator_period": "2024-04-01",
+              "denominator_period": "2023-04-01"
+            }
+          ]
+        }
+      ],
+      "unaged": {
+        "is_adult": {
+          "kind": "structural",
+          "reason": "a count of the household's members or items"
+        },
+        "is_child": {
+          "kind": "structural",
+          "reason": "a count of the household's members or items"
+        },
+        "is_SP_age": {
+          "kind": "structural",
+          "reason": "a count of the household's members or items"
+        },
+        "count_primary_education": {
+          "kind": "structural",
+          "reason": "a count of the household's members or items"
+        },
+        "count_secondary_education": {
+          "kind": "structural",
+          "reason": "a count of the household's members or items"
+        },
+        "count_further_education": {
+          "kind": "structural",
+          "reason": "a count of the household's members or items"
+        },
+        "dla": {
+          "kind": "held",
+          "reason": "read as the ETB tab gives it (disliv), neither annualised nor aged; this stage does not establish its unit"
+        },
+        "pip": {
+          "kind": "held",
+          "reason": "read as the ETB tab gives it (pips), neither annualised nor aged; this stage does not establish its unit"
+        }
+      }
+    },
+    "was_wealth": {
+      "description": "The WAS round 8 household donor: interviews from April 2020 to March 2022, about half in each financial year, placed at the round's centre (ruling of 17 Dec 2026). It ages right after cleaning, so the chain, its sign gates, the support clip, the derived-total caps and the regional property factor all read calendar-2024 levels. Its capital-income predictor is the exception: WAS records interest and dividends as one amount, so the donor keeps its round-8 amount and the recipient's parts are taken back to the round's centre (recipient_deflation; ruling of 18 Dec 2026).",
+      "from": {
+        "fiscal_years": [
+          2020,
+          2021
+        ]
+      },
+      "groups": [
+        {
+          "name": "house_prices",
+          "members": [
+            "main_residence_value",
+            "other_residential_property_value",
+            "other_property_value",
+            "buy_to_let_property_value"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "engine_variable",
+              "variables": [
+                "main_residence_value",
+                "other_residential_property_value"
+              ]
+            }
+          ],
+          "note": "The engine's house-price index. The property remainder (buy-to-let, overseas and other property) and the buy-to-let part of other residential property take it with the property they sit in."
+        },
+        {
+          "name": "gdp_per_head",
+          "members": [
+            "owned_land",
+            "non_residential_property_value",
+            "savings",
+            "cash_isa",
+            "stocks_and_shares_isa",
+            "corporate_wealth_excl_isa",
+            "corporate_wealth",
+            "directly_held_shares",
+            "unit_and_investment_trusts",
+            "other_financial_assets",
+            "gross_financial_wealth",
+            "private_pension_wealth",
+            "consumer_debt",
+            "student_loan_balance",
+            "net_financial_wealth",
+            "main_residence_mortgage",
+            "other_property_mortgage",
+            "other_mortgage",
+            "mortgage_debt",
+            "other_residential_property_secured_debt",
+            "non_residential_property_secured_debt"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "engine_variable",
+              "variables": [
+                "owned_land",
+                "non_residential_property_value",
+                "savings",
+                "corporate_wealth",
+                "directly_held_shares",
+                "unit_and_investment_trusts",
+                "gross_financial_wealth",
+                "net_financial_wealth",
+                "private_pension_wealth",
+                "consumer_debt",
+                "mortgage_debt",
+                "other_residential_property_secured_debt",
+                "non_residential_property_secured_debt"
+              ]
+            }
+          ],
+          "note": "The engine's GDP-per-head index: land and buildings, every financial holding and every debt. The ISAs, the student loan balance and the drawn remainders carry no engine index of their own and sit inside totals that take this one. A total whose parts all take this index is a member, so its identity holds."
+        },
+        {
+          "name": "earnings",
+          "members": [
+            "employment_income",
+            "hbai_household_net_income"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "engine_variable",
+              "variables": [
+                "employment_income_before_lsr"
+              ]
+            }
+          ],
+          "note": "A predictor. The household's net income carries no engine index and takes earnings' (ruling of 17 Dec 2026)."
+        },
+        {
+          "name": "self_employment",
+          "members": [
+            "self_employment_income"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "engine_variable",
+              "variables": [
+                "self_employment_income"
+              ]
+            }
+          ],
+          "note": "A predictor."
+        },
+        {
+          "name": "private_pensions",
+          "members": [
+            "private_pension_income"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "engine_variable",
+              "variables": [
+                "private_pension_income"
+              ]
+            }
+          ],
+          "note": "A predictor."
+        },
+        {
+          "name": "rental_income",
+          "members": [
+            "rental_income"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "engine_variable",
+              "variables": [
+                "property_income"
+              ]
+            }
+          ],
+          "note": "A predictor, read against the recipient's property income, whose engine index it takes."
+        }
+      ],
+      "helpers": [
+        "owned_land",
+        "main_residence_value",
+        "other_residential_property_value",
+        "non_residential_property_value",
+        "property_remainder"
+      ],
+      "follows": [
+        {
+          "column": "property_wealth",
+          "rule": "components",
+          "components": [
+            [
+              "owned_land",
+              "owned_land"
+            ],
+            [
+              "main_residence_value",
+              "main_residence_value"
+            ],
+            [
+              "other_residential_property_value",
+              "other_residential_property_value"
+            ],
+            [
+              "non_residential_property_value",
+              "non_residential_property_value"
+            ],
+            [
+              "property_remainder",
+              "other_property_value"
+            ]
+          ],
+          "note": "Its parts take two indices. The remainder helper is the total less the four named parts, before the clip at zero, so the parts sum to the total on every row."
+        }
+      ],
+      "unaged": {
+        "num_adults": {
+          "kind": "structural",
+          "reason": "a count of the household's members or items"
+        },
+        "num_children": {
+          "kind": "structural",
+          "reason": "a count of the household's members or items"
+        },
+        "num_bedrooms": {
+          "kind": "structural",
+          "reason": "a count of the household's members or items"
+        },
+        "num_vehicles": {
+          "kind": "structural",
+          "reason": "a count of the household's members or items"
+        },
+        "region": {
+          "kind": "structural",
+          "reason": "a flag or a category"
+        },
+        "tenure_category": {
+          "kind": "structural",
+          "reason": "a flag or a category"
+        },
+        "tenure_code_unclassified": {
+          "kind": "structural",
+          "reason": "a flag or a category"
+        },
+        "is_renting": {
+          "kind": "structural",
+          "reason": "a flag or a category"
+        },
+        "tenure_owned_with_mortgage": {
+          "kind": "structural",
+          "reason": "a flag or a category"
+        },
+        "tenure_private_rent": {
+          "kind": "structural",
+          "reason": "a flag or a category"
+        },
+        "tenure_social_rent": {
+          "kind": "structural",
+          "reason": "a flag or a category"
+        },
+        "directly_held_share_fraction": {
+          "kind": "structural",
+          "reason": "a fraction of the non-ISA share-like holdings"
+        },
+        "buy_to_let_property_fraction": {
+          "kind": "structural",
+          "reason": "a fraction of other residential property"
+        },
+        "council_tax": {
+          "kind": "held",
+          "reason": "the engine uprates council tax by no index; the predictor is held (ruling of 17 Dec 2026)"
+        },
+        "capital_income": {
+          "kind": "held",
+          "reason": "WAS records investment income as one amount whose parts the engine ages on different indices; the donor keeps its round-8 amount and the recipient's parts are taken back to the round's centre instead (recipient_deflation; ruling of 18 Dec 2026)"
+        }
+      },
+      "recipient_deflation": {
+        "column": "capital_income",
+        "total": "capital_income",
+        "parts": [
+          {
+            "name": "interest",
+            "variables": [
+              "savings_interest_income",
+              "tax_free_savings_income"
+            ],
+            "basis": "engine_parameter",
+            "parameter_path": "gov.economic_assumptions.indices.ons.household_interest_income",
+            "note": "Savings interest, which the engine uprates on this index, and ISA interest, whose default the engine uprates on the same index."
+          },
+          {
+            "name": "dividends_and_other",
+            "variables": [
+              "dividend_income",
+              "individual_savings_account_dividend_income",
+              "other_investment_income"
+            ],
+            "basis": "engine_variable",
+            "note": "Dividends inside and outside ISAs and other investment income, which the engine uprates on GDP per head."
+          }
+        ],
+        "note": "WAS records investment income as one amount, interest and dividends together, and the engine ages those parts on indices about four times apart, so no one factor ages the donor's amount. The donor keeps it at round-8 levels. The recipient's capital income is read part by part instead, each part taken back to the round's centre by its own index and summed, so the predictor pair meets on round-8 terms with each household's own mix of parts. The parts must sum to the engine's capital_income on every recipient (ruling of 18 Dec 2026)."
+      }
+    },
+    "was_lisa": {
+      "description": "The WAS round 8 person donor of the Lifetime ISA stage, placed as was_wealth's round. It ages after its credibility rule, whose ceiling screens round-8 balances.",
+      "from": {
+        "fiscal_years": [
+          2020,
+          2021
+        ]
+      },
+      "groups": [
+        {
+          "name": "lifetime_isa",
+          "members": [
+            "lifetime_isa_balance"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "engine_variable",
+              "variables": [
+                "lifetime_isa_balance"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "household_financial_wealth",
+          "members": [
+            "gross_financial_wealth",
+            "savings",
+            "cash_isa",
+            "stocks_and_shares_isa"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "plan_group",
+              "plan": "was_wealth",
+              "group": "gdp_per_head"
+            }
+          ],
+          "note": "The recipient's copies are was_wealth's aged draws, so the donor's take was_wealth's factor."
+        },
+        {
+          "name": "earnings",
+          "members": [
+            "employment_income",
+            "hbai_household_net_income"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "plan_group",
+              "plan": "was_wealth",
+              "group": "earnings"
+            }
+          ],
+          "note": "As was_wealth's earnings."
+        }
+      ],
+      "unaged": {
+        "household_key": {
+          "kind": "structural",
+          "reason": "the donor household's key"
+        },
+        "person_number": {
+          "kind": "structural",
+          "reason": "the person's number in the household"
+        },
+        "age_band": {
+          "kind": "structural",
+          "reason": "an age band code"
+        },
+        "age_floor": {
+          "kind": "structural",
+          "reason": "the age band's lower bound"
+        },
+        "is_female": {
+          "kind": "structural",
+          "reason": "a flag or a category"
+        },
+        "num_adults": {
+          "kind": "structural",
+          "reason": "a count of the household's members or items"
+        },
+        "num_children": {
+          "kind": "structural",
+          "reason": "a count of the household's members or items"
+        },
+        "is_private_renter": {
+          "kind": "structural",
+          "reason": "a flag or a category"
+        },
+        "holds": {
+          "kind": "structural",
+          "reason": "a flag or a category"
+        },
+        "lisa_response_class": {
+          "kind": "structural",
+          "reason": "a flag or a category"
+        }
+      }
+    },
+    "company_cars": {
+      "description": "WAS round 8's company cars with a list price (the person tab), placed as was_wealth's round.",
+      "from": {
+        "fiscal_years": [
+          2020,
+          2021
+        ]
+      },
+      "groups": [
+        {
+          "name": "list_prices",
+          "members": [
+            "company_car_list_price"
+          ],
+          "legs": [
+            {
+              "leg": "signed",
+              "basis": "engine_variable",
+              "variables": [
+                "company_car_list_price"
+              ]
+            }
+          ],
+          "note": "The engine's index for list prices, CPI."
+        }
+      ],
+      "unaged": {
+        "is_electric": {
+          "kind": "structural",
+          "reason": "a flag or a category"
+        },
+        "household": {
+          "kind": "structural",
+          "reason": "the donor household's key"
+        }
+      }
+    }
+  }
+}
