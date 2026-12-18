@@ -2146,8 +2146,6 @@ def _rewrite_as_legacy_relocated_worker_pool(
     # the immigration targets the ordinary transfer receipts they had before
     # the paired reconciliation and QRF evidence existed.
     if historical_contract:
-        _restore_schema9_producer_bindings(dag)
-
         schedule = json.loads(
             json.dumps(
                 dict(
@@ -2161,8 +2159,9 @@ def _rewrite_as_legacy_relocated_worker_pool(
             group_receipt = dag["post_puf_transfer"]["groups"].get(row["producer"])
             if group_receipt is not None:
                 row["producer_receipt"] = json.loads(json.dumps(group_receipt))
-        # Seal the two immigration rows on the synthetic input frame with
-        # the production readiness and evidence builders.
+        # The readiness builder validates resources against live bindings.
+        # Seal the historical input lists while those bindings still validate,
+        # then replace the bindings and their hashes in the sealed evidence.
         _seal_execution_rows(
             dag,
             _immigration_row_contracts(
@@ -2171,6 +2170,7 @@ def _rewrite_as_legacy_relocated_worker_pool(
             ),
             _late_dag_input_frame(manifest),
         )
+        _restore_schema9_producer_bindings(dag)
         manifest["operator_order"] = list(h5_io._SCHEMA9_STACKED_POOL_OPERATOR_ORDER)
     else:
         schedule = dag["producer_schedule"]
@@ -3173,6 +3173,19 @@ def test_scoring_loader_accepts_legacy_worker_alias_relocation_only(
     assert len(live[_IMMIGRATION_TRANSFER_PRODUCER].inputs) == 93 + 7 + 1 + 1
     assert {"WSAL_VAL", "SEMP_VAL"} <= _declared_input_columns(source_row)
     assert "A_LFSR" not in _declared_input_columns(source_row)
+    for row, resource in (
+        (source_row, stacked_spine_module.US_LATE_SOURCE_EXECUTION_CONFIG_INPUT),
+        (transfer_row, stacked_spine_module.US_LATE_TRANSFER_MODEL_CONFIG_INPUT),
+    ):
+        binding = next(
+            column
+            for declared in row["declared_inputs"]
+            for alternative in declared["evidence"]["alternatives"]
+            for column in alternative
+            if column["column"] == resource
+        )
+        assert binding["status"] == "present"
+        assert binding["missing_rows"] == 0
     manifest_sha256 = _sha256(manifest_path)
     attestation_path = _write_legacy_worker_attestation(
         manifest_path,
