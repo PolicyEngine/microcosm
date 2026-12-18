@@ -438,7 +438,10 @@ def test_a_loaded_files_number_columns_each_lie_in_one_piece_of_memory(
     assert number_columns_not_in_one_piece(loaded_tables) == {}
     copied = _frame_built_by_the_constructor(loaded, stored)
     for entity, table in loaded_tables.items():
-        assert block_layout(table) == block_layout(copied.table(entity)), entity
+        # The same blocks; copy_table may list them in another order.
+        assert sorted(map(repr, block_layout(table))) == sorted(
+            map(repr, block_layout(copied.table(entity)))
+        ), entity
     assert frame_contents_sha256(loaded) == frame_contents_sha256(copied)
 
 

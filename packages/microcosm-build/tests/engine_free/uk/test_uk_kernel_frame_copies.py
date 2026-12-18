@@ -675,11 +675,14 @@ def test_the_older_stage_runner_gives_each_stage_one_copy_of_each_column():
         mass_log=returned.mass_log,
         metadata=returned.metadata,
     )
-    assert block_layout(person) != block_layout(copied.table("person"))
+    assert len(block_layout(person)) > len(block_layout(copied.table("person")))
     assert frame_contents_sha256(frame) == frame_contents_sha256(copied)
     for entity in returned.entities:
         table = frame.table(entity)
-        assert block_layout(table) == block_layout(copied.table(entity)), entity
+        # The same blocks; copy_table may list them in another order.
+        assert sorted(map(repr, block_layout(table))) == sorted(
+            map(repr, block_layout(copied.table(entity)))
+        ), entity
         assert shares_memory(table, returned.table(entity)) == [], entity
 
 

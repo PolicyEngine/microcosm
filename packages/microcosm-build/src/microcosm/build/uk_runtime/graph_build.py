@@ -280,6 +280,7 @@ class UKBoundSpineKernel(KernelBase):
 
     def implementation_hash(self) -> str:
         from microcosm.frame import materialize as frame_materialize
+        from microcosm.frame import table_copies
         from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
 
         from .. import gate_battery, gates, input_mass, trace
@@ -292,7 +293,8 @@ class UKBoundSpineKernel(KernelBase):
         )
 
         # The node also computes through the H5 it loads (frame_materialize,
-        # the engine adapter's contracts), the checkpoint's content identity
+        # the engine adapter's contracts) and the one copy the loader makes of
+        # each column (table_copies), the checkpoint's content identity
         # and pinned engine (content_identity, hmrc_uprating), the frame's
         # geographic clone count it holds the sidecar's to (geographic_clones),
         # the gate digests it derives through a battery run (gate_battery,
@@ -311,6 +313,7 @@ class UKBoundSpineKernel(KernelBase):
             geographic_clones,
             release_certification,
             frame_materialize,
+            table_copies,
             uk_engine_adapter,
             content_identity,
             hmrc_uprating,
