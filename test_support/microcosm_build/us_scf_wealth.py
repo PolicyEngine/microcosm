@@ -61,6 +61,15 @@ from microcosm.build.us_runtime.sipp_financial_assets import (
     recipient_household_snap_reported,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
+
+# The battery calls these at the thresholds us/gates.json declares.
+us_scf_wealth_signal_gate = at_declared_thresholds(
+    us_scf_wealth_signal_gate, "us_national_scf_wealth"
+)
+us_scf_wealth_summary = at_declared_thresholds(
+    us_scf_wealth_summary, "us_national_scf_wealth"
+)
 
 TIME_PERIOD = 2024
 
