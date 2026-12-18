@@ -502,8 +502,10 @@ EXPECTED_HASHES = {
     # attested modules' bytes change; no draw does.
     # microcosm#1248's PUF donor aging moves all three again: its spec step
     # changes the source manifest, and the protocol's attested modules change.
-    "seed_map": '468a291d5e868fb4e8be58d2d9eaabaa60069e2ad432659e16646eb08704319e',
-    "seed_protocol": 'bb07e217e533b47d1cd3f9193ea2a858d43c70bc29a05ca172423c33caebdcb1',
+    # The capital-gains tail reads its input tables without copying them, which
+    # moves both seed digests again: its attested bytes change; no draw does.
+    "seed_map": '5b8b7dbd4afaad10f8faa99747e9c825cef1e117a215dfb5c742fe4d1971d6e4',
+    "seed_protocol": '38bd612de4a89d732c22649b1234c8859142691b86a5ca0585aa3871eac53613',
     "source_manifest": '4532b6c680ff0eb3e729274e63d06892c6dffc5c1079c7d053c54d8dacc4edd3',
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

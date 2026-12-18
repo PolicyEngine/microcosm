@@ -523,9 +523,11 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # Taking the national gates' thresholds from us/gates.json alone
     # (microcosm#1585 item 11) moves it again: eight attested modules'
     # bytes change.
+    # The capital-gains tail reading its input tables without copying them
+    # moves it again: its bytes change, and no draw does.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '47722e38ed0dae85e1b6837559adbe3de6f09e26df83e2c3741c234d4127054a'
+        == '6bbfdda21b15c7a57f59e27165bee0740b849e2299e4379ff7eb1725deae5f03'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
