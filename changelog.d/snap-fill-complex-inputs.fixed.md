@@ -1,0 +1,1 @@
+The US SNAP take-up fill refuses complex numbers in the household head flag and complex income or asset amounts with a NaN part, which it read as a match or as missing, and checks the SIPP rows' column types before copying them.

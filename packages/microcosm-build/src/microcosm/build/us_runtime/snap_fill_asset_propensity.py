@@ -760,14 +760,34 @@ def _refuse_column_types(table: pd.DataFrame, columns: Iterable[str]) -> None:
         )
 
 
+def _complex_held(values: pd.Series) -> np.ndarray:
+    """Where a column that can hold anything holds a complex number.
+
+    pandas reads a complex number with a NaN part as missing, and one with no
+    imaginary part as equal to the real number, so a null check or a match
+    against True and False alone lets it through.
+    """
+    if values.dtype != object:
+        return np.zeros(len(values), dtype=bool)
+    return np.fromiter(
+        (
+            isinstance(value, (complex, np.complexfloating))
+            for value in values.to_numpy(dtype=object)
+        ),
+        dtype=bool,
+        count=len(values),
+    )
+
+
 def _read_amounts(values: pd.Series) -> tuple[np.ndarray, np.ndarray]:
     """A column's amounts as float64, and where one is present but unreadable.
 
     A value is unreadable if it isn't a finite number, or, in a column that can
-    hold anything, is neither text nor a real number of at most 64 bits. It
-    reads as missing here, and the caller decides what that means.
+    hold anything, is neither text nor a real number of at most 64 bits. A
+    complex number is present even with a NaN part. An unreadable value reads
+    as missing here, and the caller decides what that means.
     """
-    present = values.notna().to_numpy(dtype=bool)
+    present = values.notna().to_numpy(dtype=bool) | _complex_held(values)
     if values.dtype.kind not in "biuf":
         held = values.to_numpy(dtype=object)
         readable = [isinstance(value, _READABLE_SCALARS) for value in held]
@@ -858,15 +878,18 @@ def measure_snap_fill_asset_propensity(
     if not states:
         raise ValueError("SNAP fill propensity needs at least one measurement state.")
 
-    rows = copy_for_pandas_writes(
-        december_person_rows.loc[:, SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS]
-    )
     numeric = [
         column
         for column in SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS
         if column != "SSUID"
     ]
-    _refuse_column_types(rows, numeric)
+    # Check the caller's columns: a copy can store columns of float64 and
+    # extended precision together, where the two are the same width, and the
+    # copy's float64 columns would then read as extended precision too.
+    _refuse_column_types(december_person_rows, numeric)
+    rows = copy_for_pandas_writes(
+        december_person_rows.loc[:, SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS]
+    )
     unreadable = np.zeros(len(rows), dtype=bool)
     for column in numeric:
         if column in _SIPP_AMOUNT_COLUMNS:
@@ -1199,7 +1222,9 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
     _refuse_column_types(person, (*income_columns, "age", "is_household_head"))
     income, unreadable = _sum_amounts(person, income_columns)
     head_flag = person["is_household_head"]
-    bad_head = head_flag.notna() & ~head_flag.isin([True, False])
+    bad_head = _complex_held(head_flag) | (
+        head_flag.notna() & ~head_flag.isin([True, False])
+    ).to_numpy(dtype=bool)
     if bad_head.any():
         unreadable["is_household_head"] = int(bad_head.sum())
     if unreadable:

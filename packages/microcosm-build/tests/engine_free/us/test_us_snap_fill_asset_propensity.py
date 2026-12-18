@@ -228,8 +228,9 @@ def test_measurement_refuses_missing_columns_and_empty_inputs() -> None:
 
 
 #: Values an object column can hold that aren't amounts. The date and the
-#: duration are 500 nanoseconds, and the numbers 500, so that reading one as
-#: an amount gives an ordinary one instead of failing for another reason.
+#: duration are 500 nanoseconds, and the numbers 500, or 0 and 1, so that
+#: reading one as an amount or a flag gives an ordinary one instead of failing
+#: for another reason.
 _NOT_AMOUNTS = [
     "unknown",
     "1e400",
@@ -237,6 +238,9 @@ _NOT_AMOUNTS = [
     -math.inf,
     complex(0.0, 1.0),
     complex(500.0, 0.0),
+    complex(500.0, math.nan),
+    complex(1.0, 0.0),
+    complex(0.0, 0.0),
     np.clongdouble(500.0),
     np.longdouble(500.0),
     pd.Timestamp(500),
@@ -249,6 +253,9 @@ _NOT_AMOUNT_IDS = [
     "minus_infinity",
     "imaginary",
     "complex_with_no_imaginary_part",
+    "complex_with_a_nan_part",
+    "complex_one",
+    "complex_zero",
     "extended_complex",
     "extended_precision",
     "date",
@@ -261,9 +268,9 @@ _NOT_AMOUNT_COLUMNS = {
     "dates": ("datetime64[ns]", pd.Timestamp(500), pd.NaT),
     "dates_with_zone": ("datetime64[ns, UTC]", pd.Timestamp(500, tz="UTC"), pd.NaT),
     "durations": ("timedelta64[ns]", pd.Timedelta(500), pd.NaT),
-    "complex": (np.complex128, 500.0, 500.0),
-    "extended_complex": (np.clongdouble, 500.0, 500.0),
-    "extended_precision": (np.longdouble, 500.0, 500.0),
+    "complex": (np.complex128, 500.0, math.nan),
+    "extended_complex": (np.clongdouble, 500.0, math.nan),
+    "extended_precision": (np.longdouble, 500.0, math.nan),
 }
 
 
@@ -903,6 +910,18 @@ def _two_person_unit(first: dict, second: dict) -> pd.DataFrame:
             }
         )
     )
+
+
+def test_unit_income_refuses_complex_head_flags_equal_to_true_and_false() -> None:
+    """pandas matches 0j and 1+0j to False and True. Read that way, the second
+    person would be the head, and the unit's poverty threshold would follow
+    their age."""
+
+    person = _two_person_unit({"employment_income_before_lsr": 12_000.0}, {})
+    person["age"] = [40, 70]
+    person["is_household_head"] = pd.Series([0j, 1 + 0j], dtype=object)
+    with pytest.raises(ValueError, match=r"not finite numbers.*'is_household_head': 2"):
+        us_snap_unit_income_ratio(_frame(person))
 
 
 @pytest.mark.parametrize(
@@ -1678,14 +1697,21 @@ def test_the_joint_table_refuses_an_asset_it_cannot_read(column, value) -> None:
         us_snap_unit_fill_propensity(_frame(person), _joint_sample())
 
 
-@pytest.mark.parametrize("case", ["one_person", "two_people"])
+@pytest.mark.parametrize("case", ["one_person", "two_people", "two_finite_people"])
 def test_the_joint_table_refuses_assets_that_sum_past_the_float_range(case) -> None:
     """Each amount is finite, but the household's sum isn't. Together the two
-    people's balances come to nothing, which added in order they can't show."""
+    people's balances come to nothing, which added in order they can't show.
+    Each of the two finite people's totals is finite, and only the household's
+    passes the float range."""
 
     big = 1e308
     if case == "one_person":
         person = _household_with_assets(bank_account_assets=big, stock_assets=big)
+    elif case == "two_finite_people":
+        person = _two_person_unit(
+            {"bank_account_assets": big, "stock_assets": 0.0, "bond_assets": 0.0},
+            {"bank_account_assets": big, "stock_assets": 0.0, "bond_assets": 0.0},
+        )
     else:
         person = _two_person_unit(
             {"bank_account_assets": big, "stock_assets": big, "bond_assets": 0.0},
