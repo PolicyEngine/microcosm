@@ -17,12 +17,13 @@ PolicyEngine/microcosm#1706 rebuilds on them.
 - :mod:`.official_totals`: model totals beside sourced official figures, as a
   diagnostic table that never invents a gap.
 
-The firm-only ``Frame`` is not here yet: it needs ``EntitySchema`` to allow a
-root population with no person or group entities. Until it is, these pieces
-work on plain arrays and data frames, which is also why the rules seam and
-the engine-input checks are separate from ``microcosm.frame.rules``
-(``RulesEngine``, ``ExportContract``): those take a ``Frame``. They are meant
-to fold into it once a firm-only ``Frame`` exists.
+A firm-only ``Frame`` now exists: ``EntitySchema.root("firm")``, one entity
+and no groups (microcosm#2090, step B1). The rules seam has a ``Frame`` route,
+:class:`~.rules.FirmRulesEngine`, which materializes but does not export. The
+build still runs on plain arrays and data frames: it calls the array seam, and
+the engine-input checks are still separate from ``microcosm.frame.rules``
+(``ExportContract``). Folding those in waits for a rules engine with a firm
+entity to export to.
 
 Thinning and registration draw from one sequential ``numpy`` generator per
 call, not the identity-keyed draws of ``microcosm.build.stochastic_assignment``:
@@ -60,7 +61,13 @@ from .registration import (
     registration_propensity,
     select_to_weighted_target,
 )
-from .rules import FirmRuleOutputs, FirmRules, align_rule_outputs, weighted_totals
+from .rules import (
+    FirmRuleOutputs,
+    FirmRules,
+    FirmRulesEngine,
+    align_rule_outputs,
+    weighted_totals,
+)
 from .thinning import stratified_thin
 
 __all__ = [
@@ -70,6 +77,7 @@ __all__ = [
     "EntityVariables",
     "FirmRuleOutputs",
     "FirmRules",
+    "FirmRulesEngine",
     "INPUT_NOT_POPULATED",
     "INPUT_STATUSES",
     "NO_MODEL_TOTAL",

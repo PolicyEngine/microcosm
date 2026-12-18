@@ -1,7 +1,9 @@
 """Entity schemas, link declarations, and variable metadata for the kernel.
 
 An :class:`EntitySchema` declares the entity structure of a frame once, at
-assembly: a person entity plus the group entities persons belong to. Linkage
+assembly: a person entity plus the group entities persons belong to. A *root*
+schema (:meth:`EntitySchema.root`) declares one entity and no groups, for a
+population that is not people in households, such as firms. Linkage
 columns follow a fixed convention — the person table carries one membership
 column ``person_{group}_id`` per group, and each group table carries its own
 id column ``{group}_id`` — so every operator reads structure the same way.
@@ -69,19 +71,27 @@ class LinkSpec:
 class EntitySchema:
     """Entity structure of a frame: one person entity plus group entities.
 
+    A schema with no group entities is a *root* schema: its one entity is the
+    unit of the frame, and it carries its own weights. :meth:`root` builds one
+    and :attr:`is_root` tells one apart. A root schema is stored like any
+    other, as ``{"person_entity": <entity>, "group_entities": [], "links":
+    []}``, so ``person_entity`` names the root entity even when it is not a
+    person (``"firm"``, say).
+
     Attributes:
-        person_entity: Name of the person-level entity. Defaults to
-            ``"person"``.
+        person_entity: Name of the person-level entity, or of the root entity
+            of a root schema. Defaults to ``"person"``.
         group_entities: Names of the group entities persons belong to (e.g.
-            ``("household", "tax_unit")``). Order is preserved.
+            ``("household", "tax_unit")``). Order is preserved. Empty for a
+            root schema.
         links: Declared associations between entities (see
             :class:`LinkSpec`). A documented placeholder: declared links are
             validated here and their tables are validated by the frame, but
             link-aware operators come later.
 
     Raises:
-        ValueError: If ``group_entities`` is empty, contains duplicates or
-            empty names, or contains the person entity; or if ``links``
+        ValueError: If ``group_entities`` contains duplicates or empty
+            names, or contains the person entity; or if ``links``
             contains duplicate names, names that collide with an entity, or
             sides that are not declared entities.
     """
@@ -93,8 +103,6 @@ class EntitySchema:
     def __post_init__(self) -> None:
         if not self.person_entity:
             raise ValueError("person_entity must be a non-empty name.")
-        if not self.group_entities:
-            raise ValueError("group_entities must declare at least one group.")
         if any(not name for name in self.group_entities):
             raise ValueError("group_entities must not contain empty names.")
         if len(set(self.group_entities)) != len(self.group_entities):
@@ -124,6 +132,26 @@ class EntitySchema:
                         f"Link {link.name!r} references unknown entity "
                         f"{side!r}; declared entities: {list(self.entities)}."
                     )
+
+    @classmethod
+    def root(cls, entity: str) -> "EntitySchema":
+        """A root schema: ``entity`` alone, with no groups and no links.
+
+        Args:
+            entity: Name of the root entity, e.g. ``"firm"``.
+
+        Returns:
+            ``EntitySchema(person_entity=entity, group_entities=())``.
+
+        Raises:
+            ValueError: If ``entity`` is empty.
+        """
+        return cls(person_entity=entity, group_entities=())
+
+    @property
+    def is_root(self) -> bool:
+        """True for a root schema: one entity and no group entities."""
+        return not self.group_entities
 
     @property
     def entities(self) -> tuple[str, ...]:
