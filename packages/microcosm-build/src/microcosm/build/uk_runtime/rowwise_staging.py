@@ -304,23 +304,29 @@ def active_emitter() -> LocalTelemetryEmitter | None:
 def keep_stage_resource_file(path: Path) -> StageResourceFile | None:
     """Keep the active emitter's stage figures in the file at ``path``.
 
-    The stages ended so far are written at once; each stage that ends later
-    is added as it ends, and the open stage's figures so far are shown at
-    each of the recorder's reports, so a build stopped for lack of memory
-    still leaves its figures. ``None``, and no file, when no emitter records
-    figures.
+    The stages ended so far are written at once, and again as each later
+    stage ends; the open stage's figures so far are shown at each of the
+    recorder's reports, so a build stopped for lack of memory still leaves
+    its figures. Each of those writes holds every stage the recorder has seen
+    end, so a build that opens the file again, because an interrupt stopped
+    it while it opened it, lists no stage twice. ``None``, and no file, when
+    no emitter records figures.
     """
 
     recorder = getattr(_ACTIVE_EMITTER, "stage_resources", None)
     if recorder is None:
         return None
     figures = StageResourceFile(path)
+
+    def write_ended_stages(_entry: Mapping[str, Any] | None = None) -> None:
+        if ended := recorder.completed_stages():
+            figures.replace(ended)
+
     try:
-        for entry in recorder.completed_stages():
-            figures.add(entry)
+        write_ended_stages()
     except OSError as error:
         _warn_telemetry(f"could not write the stage figures file {path}", error)
-    recorder.add_stage_end_listener(figures.add)
+    recorder.add_stage_end_listener(write_ended_stages)
     recorder.add_reading_listener(figures.show_running)
     return figures
 

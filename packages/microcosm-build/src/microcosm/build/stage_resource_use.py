@@ -767,12 +767,13 @@ class StageResourceFile:
 
     The file is a list of entries in the order the stages ended, written
     whole through a temporary file and a rename, as ``json.dumps(entries,
-    indent=1)``. A build registers :meth:`add` as a stage-end listener, and
-    may register :meth:`show_running` as a reading listener: the file then
-    also shows the open stage's figures so far, as a last entry whose status
-    is :data:`RUNNING_STATUS`, which :meth:`entries` and the next write leave
-    out. A build whose stages can run in separate invocations drops a stage's
-    entries before it runs the stage again (:meth:`drop_stages`).
+    indent=1)``. A build's stage-end listener adds the ended stage
+    (:meth:`add`), or writes every stage that has ended (:meth:`replace`). A
+    build may register :meth:`show_running` as a reading listener: the file
+    then also shows the open stage's figures so far, as a last entry whose
+    status is :data:`RUNNING_STATUS`, which :meth:`entries` and the next write
+    leave out. A build whose stages can run in separate invocations drops a
+    stage's entries before it runs the stage again (:meth:`drop_stages`).
 
     One object per file: a lock keeps its writes in order between the
     build's thread and the recorder's.
@@ -792,6 +793,11 @@ class StageResourceFile:
         """Add an ended stage's entry after the others."""
         with self._lock:
             self._write([*self._ended(), dict(entry)])
+
+    def replace(self, entries: Iterable[Mapping[str, Any]]) -> None:
+        """Hold ``entries`` as the ended stages', in place of all it held."""
+        with self._lock:
+            self._write([dict(entry) for entry in entries])
 
     def show_running(self, entry: Mapping[str, Any]) -> None:
         """Show the open stage's figures so far after the ended stages'."""
