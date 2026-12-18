@@ -259,9 +259,10 @@ class StageResultV1(DiagnosticsModel):
 class PartResultV1(DiagnosticsModel):
     """One part's check file, run settings and stages.
 
-    ``finished`` is false while a later process still has to decide a
-    ``pending`` stage. ``stopped_at`` names the stage whose decision stopped
-    the run, or is null when the run did not stop.
+    ``finished`` is false in the file a process saves for the part's later
+    processes, which still have stages to run or to decide. Such a file has no
+    stages when that process ran none. ``stopped_at`` names the stage whose
+    decision stopped the run, or is null when the run did not stop.
     """
 
     part: NonBlankText
@@ -269,7 +270,7 @@ class PartResultV1(DiagnosticsModel):
     run: PartRunV1
     finished: bool
     stopped_at: NonBlankText | None
-    stages: list[StageResultV1] = Field(min_length=1)
+    stages: list[StageResultV1]
 
     @model_validator(mode="after")
     def stages_and_entries_are_unique(self) -> PartResultV1:
@@ -284,9 +285,15 @@ class PartResultV1(DiagnosticsModel):
         return self
 
     @model_validator(mode="after")
-    def finished_part_has_no_pending_stage(self) -> PartResultV1:
+    def finished_part_is_decided(self) -> PartResultV1:
+        if not self.finished:
+            return self
+        if not self.stages:
+            raise ValueError(
+                f"part {self.part!r}: a finished part has at least one stage"
+            )
         pending = [stage.stage for stage in self.stages if stage.status == "pending"]
-        if self.finished and pending:
+        if pending:
             raise ValueError(
                 f"part {self.part!r}: a finished part has no pending stage, but "
                 f"{pending} are pending"
@@ -310,6 +317,21 @@ class PartResultV1(DiagnosticsModel):
             raise ValueError(
                 f"part {self.part!r}: only an enforcing run stops, and a stopped "
                 "part is finished"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def unreached_entries_follow_a_stop(self) -> PartResultV1:
+        unreached = [
+            stage.stage
+            for stage in self.stages
+            if stage.status == "unreached"
+            or any(outcome.status == "unreached" for outcome in stage.outcomes)
+        ]
+        if unreached and self.stopped_at is None:
+            raise ValueError(
+                f"part {self.part!r}: stages {unreached} hold unreached entries, "
+                "but stopped_at is null: only a stop leaves an entry unreached"
             )
         return self
 

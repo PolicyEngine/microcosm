@@ -88,7 +88,11 @@ class ReportGroupsV1(DiagnosticsModel):
 
 class ReportFileV1(DiagnosticsModel):
     """A file the report covers, by its path in the build folder and the
-    SHA-256 of its bytes."""
+    SHA-256 of its bytes.
+
+    Neither the model nor the JSON Schema checks that the path is relative and
+    stays inside the build folder, so a reader that opens it must.
+    """
 
     path: NonBlankText
     sha256: Sha256Hex

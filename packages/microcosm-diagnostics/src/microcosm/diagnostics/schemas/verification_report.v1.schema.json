@@ -44,7 +44,7 @@
     },
     "ReportFileV1": {
       "additionalProperties": false,
-      "description": "A file the report covers, by its path in the build folder and the\nSHA-256 of its bytes.",
+      "description": "A file the report covers, by its path in the build folder and the\nSHA-256 of its bytes.\n\nNeither the model nor the JSON Schema checks that the path is relative and\nstays inside the build folder, so a reader that opens it must.",
       "properties": {
         "path": {
           "title": "Path",

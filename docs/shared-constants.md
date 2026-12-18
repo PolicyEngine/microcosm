@@ -138,7 +138,10 @@ with a tuple in order and a `frozenset` derived from it beside it:
 
 `microcosm-diagnostics` is the lowest package the runner, the parser and the
 contract share, so the data package reads them without importing the build
-package. A graph kernel that hashes the runner, the parser or the contract also
-hashes this module. `test_check_constants_consistency.py` fails if `GateStatus`
+package. A graph kernel that hashes the runner or the contract also hashes this
+module. The kernels that hash the parser only because they compile targets
+don't, because target compilation reads none of these values
+(`EXCLUDED_DIRECT_IMPORTS` in `transport/compile_modules.py` records that).
+`test_check_constants_consistency.py` fails if `GateStatus`
 drifts from the outcome statuses, or if any other module in a package's `src` or
 in `tools/` spells out one of these sets.

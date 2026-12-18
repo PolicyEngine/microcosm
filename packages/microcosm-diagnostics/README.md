@@ -104,12 +104,14 @@ verified it, and records the `verdict` (`passed` or `failed`), whether every
 part is a release candidate, each reduced part's reduction, the `build` and
 `promotion` groups' verdicts with the entries that block, and the SHA-256 of
 the build's `check_results.json` and of each data file the verdict covers.
+Their paths are relative to the build folder; neither the model nor the schema
+checks that, so a reader that opens them must.
 
 `microcosm.diagnostics.check_constants` holds the one definition of the five
 outcome statuses, the four stage statuses, the two criticalities, the two
 size-dependence classes and the four detail keys the runner writes when a
-check could not measure. The check runner, the check file parser and the
-release contract import them from there.
+check could not measure. The check runner, the check file parser, the release
+contract and the UK Orrery gate summary import them from there.
 
 `check_results_v1_json_schema()` and `verification_report_v1_json_schema()`
 generate Draft 2020-12 JSON Schemas from the two models, for the emitter, the

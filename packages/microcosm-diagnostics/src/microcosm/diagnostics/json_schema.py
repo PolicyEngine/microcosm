@@ -711,8 +711,20 @@ CHECK_RESULTS_V1_JSON_SCHEMA_GAPS: Final[tuple[JsonSchemaGap, ...]] = (
     ),
     JsonSchemaGap(
         key="finished-part",
-        rule="A finished part has no pending stage.",
-        validators=("PartResultV1.finished_part_has_no_pending_stage",),
+        rule=(
+            "A finished part has at least one stage, and none of its stages is "
+            "pending. An unfinished part may have no stage, when the process "
+            "that saved it ran none."
+        ),
+        validators=("PartResultV1.finished_part_is_decided",),
+    ),
+    JsonSchemaGap(
+        key="unreached-after-stop",
+        rule=(
+            "A stage or an outcome is unreached only in a part whose run stopped: "
+            "stopped_at is not null."
+        ),
+        validators=("PartResultV1.unreached_entries_follow_a_stop",),
     ),
     JsonSchemaGap(
         key="stopped-at",

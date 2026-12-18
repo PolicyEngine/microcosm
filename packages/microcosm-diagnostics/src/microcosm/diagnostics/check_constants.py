@@ -2,9 +2,9 @@
 
 The check runner (``microcosm.build.gate_battery``), the check file parser
 (``microcosm.build.country_spec``), the release contract
-(``microcosm.data.contract``) and the check results and verification report
-models (:mod:`microcosm.diagnostics.check_results`,
-:mod:`microcosm.diagnostics.verification_report`) all read these. Both
+(``microcosm.data.contract``), the UK Orrery gate summary
+(``microcosm.build.uk_runtime.orrery_contract``) and the check results model
+(:mod:`microcosm.diagnostics.check_results`) all read these. Both
 ``microcosm-build`` and ``microcosm-data`` depend on this package, so this is
 the lowest package every reader shares (``docs/shared-constants.md``). Import
 them from here; do not keep a copy.
