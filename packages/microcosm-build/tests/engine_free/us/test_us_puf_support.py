@@ -2259,12 +2259,11 @@ def test_finalize_pins_signed_person_leg_masses_to_loss_heavy_donor(
     assert final_pos + final_neg < 0.0
 
 
-def test_regime_gated_qrf_farm_net_flips_and_calibration_restores_the_source_sign() -> (
-    None
-):
+def test_regime_gated_qrf_farm_draw_is_restored_to_the_source_legs() -> None:
     """End-to-end: fit the chain's real QRF on a faithful loss-heavy Schedule-F
-    donor, show the raw draw flips the national net sign, and confirm the
-    signed-mass calibration restores the source's net-negative mass."""
+    donor, show the raw draw misses the donor's signed legs, and confirm the
+    signed-mass calibration restores each leg, and with them the source's
+    net-negative mass."""
 
     column = "farm_operations_income"
     seed = 7
@@ -2350,16 +2349,16 @@ def test_regime_gated_qrf_farm_net_flips_and_calibration_restores_the_source_sig
     raw_pos, raw_neg = _per_weight_legs(
         raw_holder["raw"], tax_unit_weight[puf_tax_unit]
     )
-    raw_net = raw_pos + raw_neg
-    # The defect: the raw QRF draw regresses the net toward a balance point far
-    # from the loss-heavy source. The dominant loss leg collapses and the
-    # positive leg inflates, so the imputed net badly mis-tracks the donor --
-    # it flips outright on base-m, and here it lands near or past zero. These
-    # are mechanism properties (robust across solver builds); the exact draw is
-    # not, which is why the fix pins the mass rather than trusting the draw.
-    assert raw_neg > donor_neg  # the loss leg collapses (less negative)
-    assert raw_pos > donor_pos  # the positive leg inflates
-    assert abs(raw_net) < 0.5 * abs(donor_net)  # net regresses toward balance
+    # The raw QRF draw misses the donor's legs. By how much, and in which
+    # direction, is no property of the draw: here the sign does not depend on
+    # the predictors, the weights are very unequal and both legs are
+    # heavy-tailed, so each leg moves by tens of percent from one seed or sign
+    # gate to the next (microcosm#2180). That is why the fix pins the mass
+    # rather than trusting the draw. The test needs only that the pin has work
+    # to do.
+    assert raw_pos != pytest.approx(donor_pos, rel=0.1) or raw_neg != pytest.approx(
+        donor_neg, rel=0.1
+    )
 
     final_pos, final_neg = _puf_channel_person_legs(imputed, column)
     # The fix: each PUF-channel leg is pinned to the donor's per-unit-weight
