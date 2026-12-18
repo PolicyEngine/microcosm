@@ -80,6 +80,7 @@ from microcosm.build.uk_runtime.ledger_targets import (
     compile_uk_local_target_registry,
     compile_uk_target_registry,
     load_uk_local_area_crosswalk,
+    uk_fact_filter,
     uk_registry_on_calibration_line,
 )
 from microcosm.build.uk_runtime.measure_simulation import (
@@ -646,10 +647,13 @@ def _run(
     )
     append_phase(state, "inputs_bound")
 
+    # The national and local-area compiles below read only the facts their
+    # references select; the file is still read and checked whole.
     artifact = load_ledger_consumer_artifact(
         inputs.ledger_facts,
         expected_facts_sha256=inputs.ledger_facts_sha256,
         expected_manifest_sha256=inputs.ledger_manifest_sha256,
+        keep_fact=uk_fact_filter(national=True, local=True),
     )
     # The rows' row contracts: the committed pin's on the committed feed, and
     # declared ones on any other.
