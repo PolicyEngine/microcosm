@@ -2041,6 +2041,7 @@ class TestEntryClockStageOutput:
             + [
                 _noncitizen(
                     PEINUSYR=code,
+                    A_LFSR=1 if index % 2 else 7,
                     WSAL_VAL=10_000.0 * (index % 2),
                     A_HSCOL=2 if index % 3 == 0 else 0,
                     CAID=1 if index % 4 == 0 else 2,
@@ -2050,17 +2051,29 @@ class TestEntryClockStageOutput:
                 for index, code in enumerate(codes)
             ]
             + [_noncitizen(PENATVTY=327, CAID=1, PEINUSYR=27, source_year=2024)]
+            + [
+                _noncitizen(
+                    PENATVTY=200, PEINUSYR=27, source_year=2024, source_person_id=key
+                )
+                for key in ("AF1", "AF2")
+            ]
         )
         return _person_table(rows)
 
     def test_asec_labels_and_columns_are_otherwise_byte_identical(self) -> None:
         person = self._mixed_population()
-        output = _run(person.copy(deep=True), workers=2.0, students=1.0)
+        targets = dict(
+            workers=2.0,
+            students=1.0,
+            anchor=10.0,
+            humanitarian=_humanitarian_block(paroled_one_year={"afghanistan": 1.0}),
+        )
+        output = _run(person.copy(deep=True), **targets)
 
         # Running both label kernels directly reproduces the stage's output
         # before the clock, including the humanitarian marks.
         controls = _controls_from_parameters(
-            _stage_spec(workers=2.0, students=1.0, anchor=10.0).operations[1].parameters
+            _stage_spec(**targets).operations[1].parameters
         )
         codes, marks = _assign_ssn_card_codes(
             person,
@@ -2081,6 +2094,14 @@ class TestEntryClockStageOutput:
         expected["immigration_status_str"] = _derive_immigration_status(
             person, codes, marks, time_period=TIME_PERIOD
         )
+        # The parole candidates are outside the labor force. An EAD on a
+        # non-student worker must therefore come from the worker draw.
+        workers = person["A_LFSR"].eq(1) & person["A_HSCOL"].ne(2)
+        assert (marks == "PAROLED_ONE_YEAR").sum() == 1
+        for result in (expected, output):
+            worker_ssns = result.loc[workers, "ssn_card_type"]
+            assert worker_ssns.eq("NON_CITIZEN_VALID_EAD").any()
+            assert result["immigration_status_str"].eq("PAROLED_ONE_YEAR").sum() == 1
         pd.testing.assert_frame_equal(output.drop(columns=[YEARS]), expected)
         assert list(output.columns) == [*expected.columns, YEARS]
         assert output[YEARS].dtype == np.float64
