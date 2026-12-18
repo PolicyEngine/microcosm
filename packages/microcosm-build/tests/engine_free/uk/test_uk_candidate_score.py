@@ -881,6 +881,10 @@ class _StandInSimulation:
         self.itself = self
 
 
+def _count_alive(simulations: list) -> int:
+    return sum(simulation() is not None for simulation in simulations)
+
+
 class _ResolverHoldingAStandIn:
     """A measure resolver whose simulation is a stand-in. It computes nothing:
     the new file carries both measures, and the published file's probe names
@@ -896,7 +900,10 @@ class _ResolverHoldingAStandIn:
         },
     }
 
-    def __init__(self, simulations: list, released: list) -> None:
+    def __init__(
+        self, simulations: list, released: list, alive_when_built: list
+    ) -> None:
+        alive_when_built.append(_count_alive(simulations))
         self.simulation = _StandInSimulation()
         self._released = released
         simulations.append(weakref.ref(self.simulation))
@@ -921,19 +928,20 @@ def test_no_stand_in_simulation_is_alive_when_a_file_s_columns_are_prepared(
     """With automatic collection off, a simulation that refers to itself
     stays alive until a collection runs. Each file's scored columns are
     prepared after every resolver's simulation is released and collected:
-    the new file's, and the published file's after a probe that raised."""
+    the new file's, and the published file's after a probe that raised. Nor
+    is an earlier simulation alive when a resolver is built, so the
+    published file's second probe never holds its first one's."""
 
     pytest.importorskip("tables")
     candidate, reference = _twins(tmp_path)
     simulations: list[weakref.ref] = []
     released: list[bool] = []
+    alive_when_built: list[int] = []
     alive_when_prepared: list[int] = []
     original = candidate_score.prepare_uk_target_frame
 
     def hooked(frame, registry, **kwargs):
-        alive_when_prepared.append(
-            sum(simulation() is not None for simulation in simulations)
-        )
+        alive_when_prepared.append(_count_alive(simulations))
         return original(frame, registry, **kwargs)
 
     monkeypatch.setattr(candidate_score, "prepare_uk_target_frame", hooked)
@@ -944,7 +952,7 @@ def test_no_stand_in_simulation_is_alive_when_a_file_s_columns_are_prepared(
             candidate,
             reference,
             measure_resolver_factory=lambda path, frame: _ResolverHoldingAStandIn(
-                simulations, released
+                simulations, released, alive_when_built
             ),
         )
     finally:
@@ -955,6 +963,7 @@ def test_no_stand_in_simulation_is_alive_when_a_file_s_columns_are_prepared(
     # probe that raised and its probe that succeeded. Each was released.
     assert len(simulations) == 3
     assert released == [True, True, True]
+    assert alive_when_built == [0, 0, 0]
     # The new file's columns, then the published file's.
     assert alive_when_prepared == [0, 0]
     assert score["reference_unresolvable_pruned"]["measures"] == [MEASURE_B]

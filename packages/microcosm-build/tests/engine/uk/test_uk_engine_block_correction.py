@@ -17,6 +17,7 @@ bitwise as they did without the correction. Every household here is made up.
 from __future__ import annotations
 
 import math
+import weakref
 
 import numpy as np
 import pandas as pd
@@ -38,6 +39,7 @@ from microcosm.frame.adapters.engine_population import (
     pool_share_atol,
     pool_share_rtol,
 )
+from microcosm.frame.adapters.engine_release import collect_pass_garbage
 from microcosm.frame.adapters.policyengine_uk_population import UK_ENGINE_POPULATION
 
 K = 3
@@ -540,6 +542,34 @@ def test_no_share_reader_is_known_before_the_shares_are_set(monkeypatch, tmp_pat
     resolver.close_engine_block()
     reach = resolver.receipt()["engine_population_reach"]
     assert reach["clean"] is True, reach["violations"]
+
+
+def test_a_released_block_resolver_holds_no_simulation(tmp_path):
+    """A block's :class:`EngineBlock` names its main simulation and every
+    sibling built through it. ``release`` lets go of the block as well, so a
+    collection frees them all while the resolver itself is still held."""
+
+    resolver = _block_resolver(_pool(differ=True), tmp_path)
+    resolver.counterfactual_delta(
+        {
+            "kind": "input_substitution_counterfactual",
+            "zeroed_input": "employment_income",
+            "output_variable": "income_tax",
+        },
+        P,
+    )
+    simulations = [
+        weakref.ref(simulation)
+        for simulation in (resolver.simulation, *resolver._counterfactuals.values())
+    ]
+    assert len(simulations) == 2
+    resolver.close_engine_block()
+    assert "engine_population_reach" in resolver.receipt()
+
+    resolver.release()
+    collect_pass_garbage()
+
+    assert [simulation() for simulation in simulations] == [None, None]
 
 
 class _ReadsAnIncomeDecile(UKMeasureResolver):

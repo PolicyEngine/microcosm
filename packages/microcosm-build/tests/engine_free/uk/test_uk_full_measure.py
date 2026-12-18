@@ -2,6 +2,7 @@
 
 import copy
 import math
+import weakref
 from types import SimpleNamespace
 
 import numpy as np
@@ -540,6 +541,63 @@ def test_each_engine_block_is_released_and_collected_before_the_next_loads(
         local_grains=(),
     )
     assert events == ["built", "receipt", "released", "collected"] * blocks
+
+
+def test_a_block_s_resolver_is_freed_before_the_next_block_s_is_built(
+    monkeypatch, tmp_path
+):
+    """A block that takes the pool's shares is judged through its resolver's
+    ``close_engine_block``. That bound method holds the resolver, so the loop
+    keeps no name for it: no earlier block's resolver, nor the engine block
+    it holds, is alive when the next block's resolver is built."""
+
+    frame = source_frame()
+    built: list[weakref.ref] = []
+    alive_when_built: list[int] = []
+    judged: list[bool] = []
+
+    class EngineBlockStandIn:
+        """Refers to itself, as a policyengine simulation does."""
+
+        def __init__(self):
+            self.itself = self
+
+    class Resolver:
+        def __init__(self, *, engine_pool_shares, **kwargs):
+            alive_when_built.append(sum(held() is not None for held in built))
+            self.simulation = object()
+            self.engine_block = EngineBlockStandIn()
+            built.extend([weakref.ref(self), weakref.ref(self.engine_block)])
+
+        def close_engine_block(self):
+            judged.append(True)
+
+        def receipt(self):
+            return {"mode": "stub", "policyengine_uk_version": "test"}
+
+        def release(self):
+            self.simulation = None
+
+    monkeypatch.setattr(
+        full_measure,
+        "resolve_target_measures",
+        lambda _factory, _registry, provider, **kwargs: SimpleNamespace(
+            receipt={"attached": {}, "provider": {}, "rounds": []},
+            measure_inputs={},
+        ),
+    )
+    full_measure._run_engine_blocks(
+        [(clone, frame) for clone in range(3)],
+        TargetRegistry([], country="uk"),
+        period=2025,
+        scratch_dir=tmp_path / "scratch",
+        resolver_factory=Resolver,
+        local_grains=(),
+        on_block=lambda _frame, _inputs: None,
+        engine_pool_shares={str(clone): {} for clone in range(3)},
+    )
+    assert judged == [True, True, True]
+    assert alive_when_built == [0, 0, 0]
 
 
 def _national_problem_fixture(monkeypatch, toy_ladder):
