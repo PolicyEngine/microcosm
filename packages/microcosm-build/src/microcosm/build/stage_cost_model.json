@@ -1,6 +1,6 @@
 {
   "kind": "microcosm_stage_cost_model",
-  "schema_version": 2,
+  "schema_version": 3,
   "runs_kept": 3,
   "entries": [
     {
@@ -12,8 +12,38 @@
       "household_copies": null,
       "batch_band": null,
       "pooled": false,
-      "unmeasured": "No local-area release run has completed this stage yet: the only one, on 4 December 2026, stopped reporting during materialize.",
-      "readings": []
+      "unmeasured": null,
+      "readings": [
+        {
+          "run_id": "us-acs-local-release-20261205T012740Z-4a4ff5eb",
+          "run_started_at": "2026-12-05T01:27:41.493309Z",
+          "stage_ended_at": "2026-12-05T02:15:17.763010Z",
+          "commit": "5e8944bfa10bf48c87a047c97d2d27bfe5b6b949",
+          "machine": {
+            "kind": "local",
+            "os": "Darwin",
+            "architecture": "arm64",
+            "cpu_model": "Apple M5 Max",
+            "logical_cpus": 18,
+            "memory_total_bytes": 137438953472
+          },
+          "threads": null,
+          "batch_size": null,
+          "tree_peak": {
+            "bytes": 63453955224,
+            "measure": "footprint",
+            "source": "heartbeat_readings"
+          },
+          "main_process_peak": null,
+          "worker_peak": null,
+          "one_worker_peak": null,
+          "cpu_seconds": {
+            "seconds": 3337.928795588852,
+            "source": "heartbeat_readings"
+          },
+          "wall_seconds": 2856.192012
+        }
+      ]
     },
     {
       "pipeline": "us_acs_local_release",
@@ -24,8 +54,38 @@
       "household_copies": null,
       "batch_band": null,
       "pooled": false,
-      "unmeasured": "No local-area release run has completed this stage yet: the only one, on 4 December 2026, stopped reporting during materialize.",
-      "readings": []
+      "unmeasured": null,
+      "readings": [
+        {
+          "run_id": "us-acs-local-release-20261205T213416Z-ab9f29fa",
+          "run_started_at": "2026-12-05T21:34:16.635424Z",
+          "stage_ended_at": "2026-12-05T21:36:51.423803Z",
+          "commit": "5e8944bfa10bf48c87a047c97d2d27bfe5b6b949",
+          "machine": {
+            "kind": "local",
+            "os": "Darwin",
+            "architecture": "arm64",
+            "cpu_model": "Apple M5 Max",
+            "logical_cpus": 18,
+            "memory_total_bytes": 137438953472
+          },
+          "threads": null,
+          "batch_size": null,
+          "tree_peak": {
+            "bytes": 37091194616,
+            "measure": "footprint",
+            "source": "heartbeat_readings"
+          },
+          "main_process_peak": null,
+          "worker_peak": null,
+          "one_worker_peak": null,
+          "cpu_seconds": {
+            "seconds": 154.65168142688276,
+            "source": "heartbeat_readings"
+          },
+          "wall_seconds": 154.744097
+        }
+      ]
     },
     {
       "pipeline": "us_acs_local_release",
@@ -36,8 +96,38 @@
       "household_copies": null,
       "batch_band": null,
       "pooled": false,
-      "unmeasured": "No local-area release run has completed this stage yet: the only one, on 4 December 2026, stopped reporting during materialize.",
-      "readings": []
+      "unmeasured": null,
+      "readings": [
+        {
+          "run_id": "us-acs-local-release-20261204T170804Z-680e3474",
+          "run_started_at": "2026-12-04T17:08:04.958472Z",
+          "stage_ended_at": "2026-12-05T01:26:28.137425Z",
+          "commit": "5e8944bfa10bf48c87a047c97d2d27bfe5b6b949",
+          "machine": {
+            "kind": "local",
+            "os": "Darwin",
+            "architecture": "arm64",
+            "cpu_model": "Apple M5 Max",
+            "logical_cpus": 18,
+            "memory_total_bytes": 137438953472
+          },
+          "threads": null,
+          "batch_size": null,
+          "tree_peak": {
+            "bytes": 75078197936,
+            "measure": "footprint",
+            "source": "heartbeat_readings"
+          },
+          "main_process_peak": null,
+          "worker_peak": null,
+          "one_worker_peak": null,
+          "cpu_seconds": {
+            "seconds": 21481.727417403476,
+            "source": "heartbeat_readings"
+          },
+          "wall_seconds": 29903.113393
+        }
+      ]
     },
     {
       "pipeline": "us_acs_local_release",
@@ -48,8 +138,38 @@
       "household_copies": null,
       "batch_band": null,
       "pooled": false,
-      "unmeasured": "No local-area release run has completed this stage yet: the only one, on 4 December 2026, stopped reporting during materialize.",
-      "readings": []
+      "unmeasured": null,
+      "readings": [
+        {
+          "run_id": "us-acs-local-release-20261205T213735Z-b70d85a0",
+          "run_started_at": "2026-12-05T21:37:35.635469Z",
+          "stage_ended_at": "2026-12-05T21:39:12.044348Z",
+          "commit": "5e8944bfa10bf48c87a047c97d2d27bfe5b6b949",
+          "machine": {
+            "kind": "local",
+            "os": "Darwin",
+            "architecture": "arm64",
+            "cpu_model": "Apple M5 Max",
+            "logical_cpus": 18,
+            "memory_total_bytes": 137438953472
+          },
+          "threads": null,
+          "batch_size": null,
+          "tree_peak": {
+            "bytes": 32274426112,
+            "measure": "footprint",
+            "source": "heartbeat_readings"
+          },
+          "main_process_peak": null,
+          "worker_peak": null,
+          "one_worker_peak": null,
+          "cpu_seconds": {
+            "seconds": 92.6009977380991,
+            "source": "heartbeat_readings"
+          },
+          "wall_seconds": 96.350642
+        }
+      ]
     },
     {
       "pipeline": "us_acs_local_release",
@@ -60,8 +180,38 @@
       "household_copies": null,
       "batch_band": null,
       "pooled": false,
-      "unmeasured": "No local-area release run has completed this stage yet: the only one, on 4 December 2026, stopped reporting during materialize.",
-      "readings": []
+      "unmeasured": null,
+      "readings": [
+        {
+          "run_id": "us-acs-local-release-20261205T192014Z-7a13ddce",
+          "run_started_at": "2026-12-05T19:20:14.848735Z",
+          "stage_ended_at": "2026-12-05T21:33:26.653324Z",
+          "commit": "5e8944bfa10bf48c87a047c97d2d27bfe5b6b949",
+          "machine": {
+            "kind": "local",
+            "os": "Darwin",
+            "architecture": "arm64",
+            "cpu_model": "Apple M5 Max",
+            "logical_cpus": 18,
+            "memory_total_bytes": 137438953472
+          },
+          "threads": null,
+          "batch_size": null,
+          "tree_peak": {
+            "bytes": 33214932504,
+            "measure": "footprint",
+            "source": "heartbeat_readings"
+          },
+          "main_process_peak": null,
+          "worker_peak": null,
+          "one_worker_peak": null,
+          "cpu_seconds": {
+            "seconds": 8036.225616050653,
+            "source": "heartbeat_readings"
+          },
+          "wall_seconds": 7991.744749
+        }
+      ]
     },
     {
       "pipeline": "us_acs_multispine_staging",
@@ -96,6 +246,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 42.743275135040285,
             "source": "heartbeat_readings"
@@ -137,6 +288,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 25700.4463149589,
             "source": "heartbeat_readings"
@@ -178,6 +330,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 81.25691274394988,
             "source": "heartbeat_readings"
@@ -219,6 +372,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.34118120541572566,
             "source": "heartbeat_readings"
@@ -247,6 +401,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 17.826370631098747,
             "source": "heartbeat_readings"
@@ -288,6 +443,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 46.61778675587177,
             "source": "heartbeat_readings"
@@ -316,6 +472,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 76.41446289496422,
             "source": "heartbeat_readings"
@@ -357,6 +514,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 91.05845370459558,
             "source": "heartbeat_readings"
@@ -398,6 +556,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 82.18843066599369,
             "source": "heartbeat_readings"
@@ -439,6 +598,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.8778547199981404,
             "source": "stage_events"
@@ -480,6 +640,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 79.17792393128872,
             "source": "heartbeat_readings"
@@ -521,6 +682,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 3.4913320959967677,
             "source": "stage_events"
@@ -586,6 +748,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 16677.389424070025,
             "source": "heartbeat_readings"
@@ -627,6 +790,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 21657.59081949121,
             "source": "heartbeat_readings"
@@ -668,6 +832,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.015990783998859115,
             "source": "stage_events"
@@ -709,6 +874,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 151.4621302842617,
             "source": "heartbeat_readings"
@@ -750,6 +916,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.02496921600686619,
             "source": "stage_events"
@@ -791,6 +958,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.020662601470947266,
             "source": "heartbeat_readings"
@@ -819,6 +987,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.010803561234474183,
             "source": "heartbeat_readings"
@@ -860,6 +1029,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.03605643689632416,
             "source": "heartbeat_readings"
@@ -888,6 +1058,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.041149009704589845,
             "source": "heartbeat_readings"
@@ -929,6 +1100,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 21.3233682605505,
             "source": "heartbeat_readings"
@@ -970,6 +1142,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.846750787615776,
             "source": "heartbeat_readings"
@@ -998,6 +1171,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.48850284414291384,
             "source": "heartbeat_readings"
@@ -1039,6 +1213,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 1.0000448957681656,
             "source": "heartbeat_readings"
@@ -1067,6 +1242,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.6222596824169159,
             "source": "heartbeat_readings"
@@ -1108,6 +1284,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 2.2435178250074386,
             "source": "heartbeat_readings"
@@ -1136,6 +1313,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 2.445434440612793,
             "source": "heartbeat_readings"
@@ -1177,6 +1355,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.017685275316238404,
             "source": "heartbeat_readings"
@@ -1205,6 +1384,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.010365233516693115,
             "source": "heartbeat_readings"
@@ -1246,6 +1426,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 1.0436492722034454,
             "source": "heartbeat_readings"
@@ -1274,6 +1455,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 1.0428779182434083,
             "source": "heartbeat_readings"
@@ -1315,6 +1497,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 8.718148829627037,
             "source": "heartbeat_readings"
@@ -1343,6 +1526,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 8.839638604354858,
             "source": "heartbeat_readings"
@@ -1384,6 +1568,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 347.25654829452037,
             "source": "heartbeat_readings"
@@ -1425,6 +1610,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 1.5532848589420318,
             "source": "heartbeat_readings"
@@ -1453,6 +1639,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.8695296954631805,
             "source": "heartbeat_readings"
@@ -1494,6 +1681,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 30.45804959177971,
             "source": "heartbeat_readings"
@@ -1522,6 +1710,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 33.292106037139895,
             "source": "heartbeat_readings"
@@ -1563,6 +1752,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 10163.932361955616,
             "source": "heartbeat_readings"
@@ -1604,6 +1794,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 776.804024554491,
             "source": "heartbeat_readings"
@@ -1645,6 +1836,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 55.95083013110161,
             "source": "heartbeat_readings"
@@ -1673,6 +1865,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 57.41548820934295,
             "source": "heartbeat_readings"
@@ -1714,6 +1907,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.5952164781093597,
             "source": "heartbeat_readings"
@@ -1742,6 +1936,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.34857075989246367,
             "source": "heartbeat_readings"
@@ -1783,6 +1978,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 1.298826477408409,
             "source": "heartbeat_readings"
@@ -1811,6 +2007,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.759478348326683,
             "source": "heartbeat_readings"
@@ -1852,6 +2049,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.2066557949781418,
             "source": "heartbeat_readings"
@@ -1880,6 +2078,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.1210119945526123,
             "source": "heartbeat_readings"
@@ -1921,6 +2120,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 15.005326928973199,
             "source": "heartbeat_readings"
@@ -1949,6 +2149,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 16.966180269241335,
             "source": "heartbeat_readings"
@@ -1990,6 +2191,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.6982870390415192,
             "source": "heartbeat_readings"
@@ -2018,6 +2220,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.41499285185337065,
             "source": "heartbeat_readings"
@@ -2059,6 +2262,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 59.848013121581076,
             "source": "heartbeat_readings"
@@ -2087,6 +2291,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 30.835063032817843,
             "source": "heartbeat_readings"
@@ -2128,6 +2333,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 68.1722482045412,
             "source": "heartbeat_readings"
@@ -2169,6 +2375,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 112.55400419211388,
             "source": "heartbeat_readings"
@@ -2197,6 +2404,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 152.80307412512303,
             "source": "heartbeat_readings"
@@ -2238,6 +2446,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 32.89490372157097,
             "source": "heartbeat_readings"
@@ -2266,6 +2475,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 31.573776930570606,
             "source": "heartbeat_readings"
@@ -2307,6 +2517,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 28.713710174274443,
             "source": "heartbeat_readings"
@@ -2348,6 +2559,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 101.13225246586799,
             "source": "heartbeat_readings"
@@ -2389,6 +2601,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 1.9083353823423386,
             "source": "heartbeat_readings"
@@ -2417,6 +2630,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 1.1180932150363923,
             "source": "heartbeat_readings"
@@ -2458,6 +2672,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 351.8630926585913,
             "source": "heartbeat_readings"
@@ -2499,6 +2714,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 14.22445872426033,
             "source": "heartbeat_readings"
@@ -2527,6 +2743,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 10.268420192909241,
             "source": "heartbeat_readings"
@@ -2568,6 +2785,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.034490608334541324,
             "source": "heartbeat_readings"
@@ -2596,6 +2814,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.03724848175048828,
             "source": "heartbeat_readings"
@@ -2637,6 +2856,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 386.97973121302124,
             "source": "heartbeat_readings"
@@ -2678,6 +2898,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 8.080815992474555,
             "source": "heartbeat_readings"
@@ -2706,6 +2927,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 10.091111379933357,
             "source": "heartbeat_readings"
@@ -2747,6 +2969,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 109.8457171485424,
             "source": "heartbeat_readings"
@@ -2775,6 +2998,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 80.77191394209862,
             "source": "heartbeat_readings"
@@ -2816,6 +3040,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 49.29747839608192,
             "source": "heartbeat_readings"
@@ -2844,6 +3069,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 45.57213858799935,
             "source": "heartbeat_readings"
@@ -2885,6 +3111,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 34.43130239188671,
             "source": "heartbeat_readings"
@@ -2913,6 +3140,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 36.822574522018435,
             "source": "heartbeat_readings"
@@ -2954,6 +3182,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.01603481562137604,
             "source": "heartbeat_readings"
@@ -2982,6 +3211,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.016737044143676758,
             "source": "heartbeat_readings"
@@ -3023,6 +3253,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 592.2441858141183,
             "source": "heartbeat_readings"
@@ -3064,6 +3295,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 2.425642297625542,
             "source": "heartbeat_readings"
@@ -3092,6 +3324,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 3.6573045108795164,
             "source": "heartbeat_readings"
@@ -3133,6 +3366,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 3.264702944517136,
             "source": "heartbeat_readings"
@@ -3161,6 +3395,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 1.90494464867115,
             "source": "heartbeat_readings"
@@ -3226,6 +3461,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.011856132793426514,
             "source": "heartbeat_readings"
@@ -3267,6 +3503,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.03688091740608215,
             "source": "heartbeat_readings"
@@ -3308,6 +3545,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 1611.009916843939,
             "source": "heartbeat_readings"
@@ -3373,6 +3611,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 11.536148069000244,
             "source": "heartbeat_readings"
@@ -3414,6 +3653,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.6032305948734283,
             "source": "heartbeat_readings"
@@ -3455,6 +3695,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.7128817218780518,
             "source": "heartbeat_readings"
@@ -3496,6 +3737,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 210.4586320059538,
             "source": "heartbeat_readings"
@@ -3537,6 +3779,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.015361470794677734,
             "source": "heartbeat_readings"
@@ -3578,6 +3821,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.010664603233337401,
             "source": "heartbeat_readings"
@@ -3619,6 +3863,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 2.325627262830734,
             "source": "heartbeat_readings"
@@ -3660,6 +3905,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.011982600784301757,
             "source": "heartbeat_readings"
@@ -3701,6 +3947,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 1.0184723052978515,
             "source": "heartbeat_readings"
@@ -3742,6 +3989,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 8.846057011938095,
             "source": "heartbeat_readings"
@@ -3807,6 +4055,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 349.469027442336,
             "source": "heartbeat_readings"
@@ -3848,6 +4097,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 1.028874305987358,
             "source": "heartbeat_readings"
@@ -3889,6 +4139,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 31.971487279844283,
             "source": "heartbeat_readings"
@@ -3930,6 +4181,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 10121.12873915622,
             "source": "heartbeat_readings"
@@ -3971,6 +4223,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 794.7074159728049,
             "source": "heartbeat_readings"
@@ -4060,6 +4313,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 56.330105874729156,
             "source": "heartbeat_readings"
@@ -4101,6 +4355,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.42474395411014554,
             "source": "heartbeat_readings"
@@ -4142,6 +4397,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.8980658564329147,
             "source": "heartbeat_readings"
@@ -4183,6 +4439,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.1439772911310196,
             "source": "heartbeat_readings"
@@ -4224,6 +4481,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 1.8443093444824217,
             "source": "heartbeat_readings"
@@ -4265,6 +4523,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 15.980182474565504,
             "source": "heartbeat_readings"
@@ -4306,6 +4565,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.5055890999794006,
             "source": "heartbeat_readings"
@@ -4347,6 +4607,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 105.44789075388908,
             "source": "heartbeat_readings"
@@ -4388,6 +4649,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 115.52674384889603,
             "source": "heartbeat_readings"
@@ -4429,6 +4691,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 130.70579657673835,
             "source": "heartbeat_readings"
@@ -4470,6 +4733,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 33.357118395090104,
             "source": "heartbeat_readings"
@@ -4511,6 +4775,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 22.375822961330414,
             "source": "heartbeat_readings"
@@ -4552,6 +4817,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 62.27981574110984,
             "source": "heartbeat_readings"
@@ -4593,6 +4859,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 1.332314459300041,
             "source": "heartbeat_readings"
@@ -4658,6 +4925,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 353.15841087458136,
             "source": "heartbeat_readings"
@@ -4699,6 +4967,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 10.650126709890365,
             "source": "heartbeat_readings"
@@ -4740,6 +5009,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.03476062989234924,
             "source": "heartbeat_readings"
@@ -4781,6 +5051,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 390.56964880363944,
             "source": "heartbeat_readings"
@@ -4822,6 +5093,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 5.638218414855003,
             "source": "heartbeat_readings"
@@ -4863,6 +5135,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 106.47959036905765,
             "source": "heartbeat_readings"
@@ -4904,6 +5177,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 47.664593353939054,
             "source": "heartbeat_readings"
@@ -4945,6 +5219,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 395.9322591548682,
             "source": "heartbeat_readings"
@@ -4986,6 +5261,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 36.77656897058487,
             "source": "heartbeat_readings"
@@ -5027,6 +5303,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 10546.29402620469,
             "source": "heartbeat_readings"
@@ -5068,6 +5345,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 0.018810466146469116,
             "source": "heartbeat_readings"
@@ -5109,6 +5387,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 746.2164878089667,
             "source": "heartbeat_readings"
@@ -5150,6 +5429,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 3.3388037744522094,
             "source": "heartbeat_readings"
@@ -5191,6 +5471,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 2.274786992406845,
             "source": "heartbeat_readings"
@@ -5232,6 +5513,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 3.7256151039982797,
             "source": "stage_events"
@@ -5273,6 +5555,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 44.04263745968342,
             "source": "heartbeat_readings"
@@ -5314,6 +5597,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 45.38174002707005,
             "source": "heartbeat_readings"
@@ -5342,6 +5626,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 44.25286418044567,
             "source": "heartbeat_readings"
@@ -5383,6 +5668,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 51.54628997745514,
             "source": "heartbeat_readings"
@@ -5411,6 +5697,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 52.3463245404005,
             "source": "heartbeat_readings"
@@ -5452,6 +5739,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 84.43655928428174,
             "source": "heartbeat_readings"
@@ -5493,6 +5781,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 63.90175962572098,
             "source": "heartbeat_readings"
@@ -5534,6 +5823,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 43.327772714805604,
             "source": "heartbeat_readings"
@@ -5562,6 +5852,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 42.06853172516823,
             "source": "heartbeat_readings"
@@ -5603,6 +5894,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 52.457350651168824,
             "source": "heartbeat_readings"
@@ -5644,6 +5936,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 49.40137784972191,
             "source": "heartbeat_readings"
@@ -5685,6 +5978,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 58.89486835832595,
             "source": "heartbeat_readings"
@@ -5726,6 +6020,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 201.52845167434214,
             "source": "heartbeat_readings"
@@ -5767,6 +6062,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 50.33539189598561,
             "source": "heartbeat_readings"
@@ -5808,6 +6104,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 56.089047519183154,
             "source": "heartbeat_readings"
@@ -5836,6 +6133,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 50.31905596232414,
             "source": "heartbeat_readings"
@@ -5877,6 +6175,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 69.98683765001297,
             "source": "heartbeat_readings"
@@ -5905,6 +6204,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 68.95668503584861,
             "source": "heartbeat_readings"
@@ -5946,6 +6246,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 5402.030997197009,
             "source": "heartbeat_readings"
@@ -5974,6 +6275,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 5177.765326747344,
             "source": "heartbeat_readings"
@@ -6015,6 +6317,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 79.8561199067831,
             "source": "heartbeat_readings"
@@ -6043,6 +6346,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 95.41616110498904,
             "source": "heartbeat_readings"
@@ -6084,6 +6388,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 42.78751841754914,
             "source": "heartbeat_readings"
@@ -6112,6 +6417,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 42.92571130371094,
             "source": "heartbeat_readings"
@@ -6153,6 +6459,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 62.198378083229066,
             "source": "heartbeat_readings"
@@ -6181,6 +6488,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 54.657671657061584,
             "source": "heartbeat_readings"
@@ -6222,6 +6530,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 83.19188492872715,
             "source": "heartbeat_readings"
@@ -6263,6 +6572,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 109.98583242557048,
             "source": "heartbeat_readings"
@@ -6304,6 +6614,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 71.18001686425208,
             "source": "heartbeat_readings"
@@ -6332,6 +6643,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 71.68781619799137,
             "source": "heartbeat_readings"
@@ -6373,6 +6685,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 55.884627187132836,
             "source": "heartbeat_readings"
@@ -6414,6 +6727,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 45.808918658328054,
             "source": "heartbeat_readings"
@@ -6442,6 +6756,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 44.72134113674164,
             "source": "heartbeat_readings"
@@ -6483,6 +6798,7 @@
           },
           "main_process_peak": null,
           "worker_peak": null,
+          "one_worker_peak": null,
           "cpu_seconds": {
             "seconds": 65.6489105812788,
             "source": "heartbeat_readings"
