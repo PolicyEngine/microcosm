@@ -70,6 +70,7 @@ import pandas as pd
 from quantile_forest import RandomForestQuantileRegressor
 from sklearn.ensemble import HistGradientBoostingClassifier
 
+from microcosm.fit.categorical import BoostedClassifierSettings
 from microcosm.fit.model import (
     DESIGN_WEIGHTS,
     WeightSpec,
@@ -414,43 +415,18 @@ def _weighted_bootstrap(
     return x[selected], y[selected]
 
 
-@dataclass(frozen=True)
-class _GateSettings:
-    """The sign gate's boosting settings (:data:`_GATE_SETTINGS`): the fields of
-    :class:`~microcosm.fit.categorical.BoostedClassifierSettings`."""
-
-    learning_rate: float
-    max_leaf_nodes: int
-    min_samples_leaf: int
-    l2_regularization: float
-    early_stopping: bool
-    validation_fraction: float
-    n_iter_no_change: int
-    max_iter: int
-
-
-#: The sign gate's boosting settings: those of the shared regularised
-#: classifier, :class:`~microcosm.fit.categorical.BoostedClassifierSettings`'s
-#: defaults (a test holds them equal). They are written out here, not built
-#: from that class, so this module's source, which the build hashes into every
-#: QRF stage, carries them, and no QRF stage computes through the classifier's
-#: module (microcosm#2180).
+#: The sign gate's boosting settings: the shared regularised classifier's,
+#: the defaults of :class:`~microcosm.fit.categorical.BoostedClassifierSettings`,
+#: which are held only there. Every QRF stage hashes that module with this one
+#: (the UK graph's QRF modules, the US seed protocol's QRF kernel modules), so
+#: an edit to the defaults re-keys every QRF stage (microcosm#2180).
 #: scikit-learn's own defaults (31 leaves, no penalty, 100 rounds, early
 #: stopping only above 10,000 rows) let a gate memorise a small donor's rows:
 #: out of fold such a gate ranks rows worse than a smaller one, and a
 #: cross-fitted calibration then pulls every row's log-odds toward the class
 #: rate, so groups that the predictors separate draw too close together
 #: (microcosm#2040).
-_GATE_SETTINGS = _GateSettings(
-    learning_rate=0.05,
-    max_leaf_nodes=15,
-    min_samples_leaf=40,
-    l2_regularization=1.0,
-    early_stopping=True,
-    validation_fraction=0.2,
-    n_iter_no_change=20,
-    max_iter=500,
-)
+_GATE_SETTINGS = BoostedClassifierSettings()
 
 #: Folds a gate's rows are dealt to when it holds rows out to stop its
 #: boosting early. The last fold is held out: at the settings' validation

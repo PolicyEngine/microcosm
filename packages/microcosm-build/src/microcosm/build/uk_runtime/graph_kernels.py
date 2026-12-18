@@ -327,10 +327,12 @@ _PINNED_TAB_MODULES = (frs_spine, weekly_annualisation, trace)
 # frs_pool's per-year transforms (microcosm#1765).
 _FRS_YEAR_MODULES = (frs_pool,)
 # The QRF donor stages fit and draw through microcosm.fit's regime-gated QRF,
-# which resolves its fit columns and weights through fit.model. The
-# categorical fitters resolve theirs through fit.model too, and their held-out
-# scores and folds use the QRF's gate calibration and folds (microcosm#931).
-_QRF_MODULES = (fit_qrf, fit_model)
+# which resolves its fit columns and weights through fit.model, and whose sign
+# gate boosts with fit.categorical's shared classifier settings
+# (microcosm#2180). The categorical fitters resolve theirs through fit.model
+# too, and their held-out scores and folds use the QRF's gate calibration and
+# folds (microcosm#931).
+_QRF_MODULES = (fit_qrf, fit_model, fit_categorical)
 
 _STAGE_HELPER_MODULES = {
     # The three FRS draw stages' receipts measure their take-up flags through
