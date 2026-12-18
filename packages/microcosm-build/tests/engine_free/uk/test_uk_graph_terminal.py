@@ -1454,35 +1454,43 @@ def test_the_candidate_manifest_records_the_exclusions_each_signed_gate_stood_on
     from microcosm.data.contract import _UK_DENSE_SIGNED_EXCLUSION_GATES
 
     document = {
-        "report": {
-            "outcomes": [
-                {
-                    "id": "uk_target_fit",
-                    "details": {
-                        "reviewed_exclusions": {
-                            "synthetic.row_b@2025": {"reason": "synthetic"},
-                            "synthetic.row_a@2025": {"reason": "synthetic"},
+        "stage_reports": [
+            {
+                "phase": "calibration.end",
+                "outcomes": [
+                    {
+                        "id": "uk_target_fit",
+                        "details": {
+                            "reviewed_exclusions": {
+                                "synthetic.row_b@2025": {"reason": "synthetic"},
+                                "synthetic.row_a@2025": {"reason": "synthetic"},
+                            },
+                            "dormant_exclusions": [],
                         },
-                        "dormant_exclusions": [],
                     },
-                },
-                {
-                    "id": "uk_input_mass_parity",
-                    "details": {
-                        "reviewed_exclusions": {
-                            "synthetic_column": "synthetic reason",
-                            "synthetic_dormant": "never measured",
+                    # A gate outside the signed set is not recorded.
+                    {
+                        "id": "uk_weight_ratio",
+                        "details": {"reviewed_exclusions": {"synthetic": "x"}},
+                    },
+                ],
+            },
+            {
+                "phase": "national.end",
+                "outcomes": [
+                    {
+                        "id": "uk_input_mass_parity",
+                        "details": {
+                            "reviewed_exclusions": {
+                                "synthetic_column": "synthetic reason",
+                                "synthetic_dormant": "never measured",
+                            },
+                            "dormant_exclusions": ["synthetic_dormant"],
                         },
-                        "dormant_exclusions": ["synthetic_dormant"],
                     },
-                },
-                # A gate outside the signed set is not recorded.
-                {
-                    "id": "uk_weight_ratio",
-                    "details": {"reviewed_exclusions": {"synthetic": "x"}},
-                },
-            ]
-        }
+                ],
+            },
+        ]
     }
     record = _reviewed_exclusions_stood_on(_gate_rows(document))
     assert tuple(record) == _UK_DENSE_SIGNED_EXCLUSION_GATES
