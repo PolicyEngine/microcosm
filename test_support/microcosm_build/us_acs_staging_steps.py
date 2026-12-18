@@ -61,9 +61,13 @@ from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_voluntary_filing import _donor as filing_donor
 
 PERIOD = 2024
-#: How many times the fixture repeats its donor and ACS populations.
-_COPIES = 5
-_DONOR_PEOPLE_PER_COPY = 100
+#: How many times the fixture repeats its donor and ACS populations: 2,000
+#: people each. With fewer donor people, a step that copied whole donor rows
+#: would hold too little more for the tracing test to see it.
+_DONOR_COPIES = 20
+_ACS_COPIES = 5
+#: What each source population's household weights add up to.
+_HOUSEHOLD_WEIGHT_TOTAL = 5.5e8
 _ACS_HOUSEHOLDS_PER_COPY = 200
 _SSI = ACS_LOCAL_SSI_DISABILITY_COLUMN
 _FILING = ACS_LOCAL_VOLUNTARY_FILING_COLUMN
@@ -217,7 +221,7 @@ def _donor_base() -> Frame:
     """One donor person per household, with what the donor release carries."""
 
     records: list[dict[str, object]] = []
-    population = _donor_population() * _COPIES
+    population = _donor_population() * _DONOR_COPIES
     for index, row in enumerate(population):
         person_id = index + 1
         worker = index % 3 != 0
@@ -270,7 +274,12 @@ def _donor_base() -> Frame:
     return Frame(
         tables,
         US_SCHEMA,
-        {"household": Weights(np.full(len(ids), 1.1e6), WeightKind.CALIBRATED)},
+        {
+            "household": Weights(
+                np.full(len(ids), _HOUSEHOLD_WEIGHT_TOTAL / len(ids)),
+                WeightKind.CALIBRATED,
+            )
+        },
     )
 
 
@@ -278,7 +287,7 @@ def _acs_frame() -> Frame:
     """ACS households of two, as the staging tool hands them to the join."""
 
     records: list[dict[str, object]] = []
-    population = _acs_population() * _COPIES
+    population = _acs_population() * _ACS_COPIES
     for index, row in enumerate(population):
         record = {**_ACS_CITIZEN, **row}
         household_id = index // 2 + 1
@@ -352,7 +361,12 @@ def _acs_frame() -> Frame:
     return Frame(
         tables,
         US_SCHEMA,
-        {"household": Weights(np.full(len(households), 0.55e6), WeightKind.DESIGN)},
+        {
+            "household": Weights(
+                np.full(len(households), _HOUSEHOLD_WEIGHT_TOTAL / len(households)),
+                WeightKind.DESIGN,
+            )
+        },
     )
 
 

@@ -39,8 +39,9 @@ DEFAULT_ACS_SHARE = 0.5
 QUARTER_ACS_SHARE = 0.25
 MEMORY_BENCHMARK_ROWS = 25_000
 MEMORY_BENCHMARK_COLUMNS_PER_SPINE = 48
-#: The join may add at most this multiple of the pooled tables' bytes, plus
-#: the fixed allowance (3.1 · 3: it held 2.7 to 2.8 times before).
+#: The join may add at most this multiple of the pooled tables' bytes (3.1 · 3:
+#: it held 2.7 to 2.8 times before). The fixed allowance applies to the
+#: process's resident memory only, not to the traced allocations.
 MEMORY_POOLED_TABLE_MULTIPLE = 1.25
 MEMORY_FIXED_ALLOWANCE_BYTES = 32 * 1024 * 1024
 
@@ -825,9 +826,14 @@ def test__given_rounding_boundary_weights__then_pool_assembly_succeeds() -> None
 
 def test__given_representative_wide_frames__then_peak_memory_is_bounded() -> None:
     """The join adds at most 1.25 times the pooled tables' bytes to the
-    process's peak resident memory (``ru_maxrss``), on Linux and macOS: it
-    builds each pooled column once and empties each ACS table once its pooled
-    table is built."""
+    process's memory, on Linux and macOS: it builds each pooled column once
+    and empties each ACS table once its pooled table is built.
+
+    Two readings of two joins of the same tables. The growth of the peak
+    resident memory (``ru_maxrss``) can read low: making the inputs already
+    raised that peak, and on Linux a new process starts at its parent's. The
+    second join's traced allocations have neither problem, so they get no
+    allowance."""
 
     # Given
     test_file = str(Path(__file__).resolve())
@@ -838,6 +844,8 @@ import runpy
 import sys
 
 import numpy as np
+
+from test_support.microcosm_build.traced_memory import traced_peak_bytes
 
 namespace = runpy.run_path({test_file!r})
 make_frame = namespace["_one_person_household_frame"]
@@ -851,11 +859,15 @@ base = make_frame(
     extra_prefix="base_only",
     n_extra_columns=columns,
 )
-acs = make_frame(
-    np.full(rows, 50.0),
-    extra_prefix="acs_only",
-    n_extra_columns=columns,
-)
+
+def make_acs():
+    return make_frame(
+        np.full(rows, 50.0),
+        extra_prefix="acs_only",
+        n_extra_columns=columns,
+    )
+
+acs = make_acs()
 input_bytes = sum(
     int(frame.table(entity).memory_usage(index=True, deep=True).sum())
     for frame in (base, acs)
@@ -874,12 +886,17 @@ pooled_bytes = sum(
     int(result.table(entity).memory_usage(index=True, deep=True).sum())
     for entity in result.entities
 )
+n_person = result.n("person")
+del result
+# The first join took its ACS frame over, so the second gets a new one.
+traced_bytes, _ = traced_peak_bytes(combine, base, make_acs())
 print(json.dumps({{
     "input_bytes": input_bytes,
     "pooled_bytes": pooled_bytes,
     "estimated_peak_bytes": estimated_peak_bytes,
     "peak_growth_bytes": max(0, after - before),
-    "n_person": result.n("person"),
+    "traced_bytes": traced_bytes,
+    "n_person": n_person,
 }}))
 """
 
@@ -896,6 +913,9 @@ print(json.dumps({{
 
     # Then
     assert measurement["n_person"] == 2 * MEMORY_BENCHMARK_ROWS
+    assert measurement["traced_bytes"] <= (
+        MEMORY_POOLED_TABLE_MULTIPLE * measurement["pooled_bytes"]
+    ), measurement
     assert measurement["peak_growth_bytes"] <= (
         MEMORY_POOLED_TABLE_MULTIPLE * measurement["pooled_bytes"]
         + MEMORY_FIXED_ALLOWANCE_BYTES
@@ -980,8 +1000,8 @@ def test__given_assigned_geography__then_the_preflight_budgets_a_household_copy(
     None
 ):
     """Assigning geography replaces the pooled household table, so a join
-    that assigns it needs one household table more than the estimate, which
-    counts a join without geography."""
+    that assigns it needs more than the estimate, which counts a join without
+    geography."""
 
     # Given
     options = {

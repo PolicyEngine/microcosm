@@ -3561,13 +3561,13 @@ def test_the_loaded_base_frame_and_its_rewrite_are_unchanged(tmp_path) -> None:
 #: from that frame, measured before the join built its tables one column at
 #: a time and the steps stopped selecting whole rows.
 _POOLED_STAGING_FRAME_SHA256 = (
-    "5c19455bb526962a1659c5e9e4c4061d6921166186bc5b1011a53424b57e5d1e"
+    "5d06f62611043c1e0f45e02612112f944d40f8b1ccde14298d43ee07b80dcb75"
 )
 _STAGED_FRAME_SHA256 = (
-    "ca77c2e2f6c9970a5674bb937737dc69adc53d75c1b446e75fe6fb73543762ac"
+    "4aabf55a75c751791605034d34d2a71c381211ba33e2603b3c06334bac0fdfc4"
 )
 _STAGING_FILE_SHA256 = (
-    "e8de8618f84939a9093171e4df5095fb14507119df03369368b338ba121b9f9d"
+    "505eacbb625ad267f2c302a1de4480d338545ba71c73456c2a2e720dc14562d3"
 )
 
 #: A step may hold at most this share of the bytes of columns it never reads.
