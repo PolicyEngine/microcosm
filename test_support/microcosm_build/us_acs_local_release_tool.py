@@ -39,10 +39,10 @@ def load_staging_builder_module() -> ModuleType:
 
 
 # ---------------------------------------------------------------------------
-# The release tool's gate battery (us/gates.json, scope us_local)
+# The release tool's gate battery (the local part of us/checks.json)
 # ---------------------------------------------------------------------------
 
-#: Which stage evaluates each ``us_local`` entry (qa evaluates none). The
+#: Which tool stage evaluates each ``local`` entry (qa evaluates none). The
 #: block location runs only on block_v1 staging.
 US_LOCAL_STAGE_ENTRIES: Mapping[str, tuple[str, ...]] = {
     "materialize": (
@@ -99,17 +99,15 @@ def passing_self_employment_identity(*_args, **_kwargs):
 
 
 def _passing_registry():
-    """A ``stage_health`` binding under which every ``us_local`` entry passes,
+    """A ``stage_health`` binding under which every ``local`` entry passes,
     on no evidence."""
 
     from microcosm.build.gate_battery import FunctionBinding
     from microcosm.build.gates import GateResult
-    from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 
     keys = frozenset(
-        key
-        for entry in us_scoped_gate_manifest("us_local").gates
-        for key in entry.parameters
+        key for entry in us_part_manifest("local").gates for key in entry.parameters
     )
     return {
         "stage_health": FunctionBinding(
@@ -140,16 +138,16 @@ def save_passing_local_gate_outcomes(
         USGateEnforcement,
         gate_battery_report_path,
         stage_outcomes_path,
+        us_part_manifest,
     )
-    from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
     from microcosm.data.contract import US_LOCAL_RELEASE_ID
 
     for stage in stages:
         battery = USGateEnforcement(
-            us_scoped_gate_manifest("us_local"),
-            scope="us_local",
+            us_part_manifest("local"),
+            part="local",
             release_id=US_LOCAL_RELEASE_ID,
-            report_path=gate_battery_report_path(checkpoint_dir, "us_local"),
+            report_path=gate_battery_report_path(checkpoint_dir, "local"),
             registry=_passing_registry(),
             release_candidate=True,
             conditions={"staging_location_rule_block_v1": block_v1},
@@ -174,7 +172,7 @@ def armed_local_gate_battery(
     block_v1: bool = False,
     waivers: Mapping[str, tuple[str, ...]] | None = None,
 ) -> Iterator[object]:
-    """Arm a ``us_local`` gate battery over ``tool``'s gates, for a test that
+    """Arm a ``local`` gate battery over ``tool``'s gates, for a test that
     calls one of its gate sites outside the stage that arms one.
 
     A sample build by default, so an entry the call gives no evidence does
@@ -188,15 +186,15 @@ def armed_local_gate_battery(
         USGateEnforcement,
         active_gate_enforcement,
         gate_battery_report_path,
+        us_part_manifest,
     )
-    from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
 
     battery = USGateEnforcement(
-        us_scoped_gate_manifest("us_local"),
-        scope="us_local",
+        us_part_manifest("local"),
+        part="local",
         release_id=tool.US_LOCAL_RELEASE_ID,
-        report_path=gate_battery_report_path(directory, "us_local"),
-        registry=us_gate_registry("us_local", tool=vars(tool)),
+        report_path=gate_battery_report_path(directory, "local"),
+        registry=us_gate_registry("local", tool=vars(tool)),
         release_candidate=release_candidate,
         conditions={"staging_location_rule_block_v1": block_v1},
         waivers=waivers,

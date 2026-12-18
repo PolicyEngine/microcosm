@@ -537,7 +537,7 @@ def us_spm_independence_role_summary(
 
 
 # The gate takes ``role_share_band`` and ``minor_role_share_band`` from its
-# entry in us/gates.json.
+# entry in us/checks.json.
 # Plausibility bands, measured on the three Build P vintages (income years
 # 2022-2024; the 2023-2025 default pool measured 0.628 and 1.81 %): the role share
 # among all persons (the SPM head plus spouses; 0.601-0.603 per vintage on the

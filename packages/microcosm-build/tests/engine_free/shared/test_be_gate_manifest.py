@@ -1,4 +1,4 @@
-"""Belgium's gates.json against the transport gate registry.
+"""Belgium's checks.json against the transport gate registry.
 
 Belgium's transport graph declares a terminal ``gates.battery@1`` node.
 These tests run the battery's parameter validators on the packaged manifest.
@@ -71,7 +71,7 @@ def test_every_gate_is_bound_or_declared_not_applicable(spec) -> None:
 def test_skeleton_evidence_gates_are_release_blocking(spec, entry_id, gate) -> None:
     entry = _entry(spec, entry_id)
     assert entry.gate == gate
-    assert entry.phase == "terminal"
+    assert entry.phase == "build.end"
     assert entry.criticality == "release_blocking"
     assert entry.not_applicable is None
     assert entry.evidence_absent_blocks
@@ -121,7 +121,7 @@ def test_be_mc6_weight_gates_use_ruled_thresholds(
 ) -> None:
     entry = _entry(spec, entry_id)
     assert entry.gate == gate
-    assert entry.phase == "terminal"
+    assert entry.phase == "build.end"
     assert entry.criticality == "release_blocking"
     assert entry.not_applicable is None
     assert entry.evidence_absent_blocks
@@ -136,7 +136,7 @@ def test_be_mc6_weight_gates_use_ruled_thresholds(
 def test_be_mc6_cell_support_blocks_without_diagnostics(spec) -> None:
     entry = _entry(spec, "reported_cell_support")
     assert entry.gate == "cell_support"
-    assert entry.phase == "terminal"
+    assert entry.phase == "build.end"
     assert entry.criticality == "release_blocking"
     assert entry.not_applicable is None
     assert entry.evidence_absent_blocks

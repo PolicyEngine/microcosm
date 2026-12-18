@@ -427,11 +427,13 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # again.
             # microcosm#2125's joint SNAP fill note in the stage assets moves
             # it again.
-            # Taking the national gates' thresholds from us/gates.json alone
+            # Taking the national gates' thresholds from us/checks.json alone
             # (microcosm#1585 item 11) moves it again through the seed protocol.
             # microcosm#2040's regularised sign gate moves it again.
             # microcosm#453's child-disability stage moves it again.
-            "spec_sha256": '4c924e898e5232accae310a7d7555a605a05b13451de600c62b89284219ac588',
+            # One check file per country (microcosm#2174) moves it again: the
+            # package declares us/checks.json, and attested modules name it.
+            "spec_sha256": 'c33e66b311d33538c99951558e1fdd67d65ede41e1a6c491ed7ee98a6ed33413',
         },
     }
 

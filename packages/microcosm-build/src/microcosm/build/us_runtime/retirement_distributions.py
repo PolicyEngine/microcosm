@@ -754,7 +754,7 @@ def us_retirement_distributions_summary(
     }
 
 
-# The gate takes ``nonzero_share_bands`` from its entry in us/gates.json.
+# The gate takes ``nonzero_share_bands`` from its entry in us/checks.json.
 # Weighted shares are intentionally broad but family-specific.  Their purpose
 # is to reject a missing/default surface while accommodating source-year and
 # L0-selection variation.  The pinned eCPS shares range from 0.00002 (Keogh) to

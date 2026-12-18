@@ -933,24 +933,24 @@ def _parent_id_invariant_failures(person: pd.DataFrame) -> list[str]:
     return failures
 
 
-# The gate takes ``disabled_share_band`` from its entry in us/gates.json.
+# The gate takes ``disabled_share_band`` from its entry in us/checks.json.
 # Weighted share of all persons flagged disabled must land in this band.
 # The six-item ASEC difficulty battery yields ~10% of all persons
 # (children included); the SSI alignment adds a fraction of a point.
 #
 # The gate takes ``full_time_student_share_band`` from its entry in
-# us/gates.json.
+# us/checks.json.
 # Weighted share of all persons enrolled full-time in college must land
 # in this band (NCES: ~11M full-time postsecondary students ≈ 3-4% of
 # the population).
 #
-# The gate takes ``parent_share_band`` from its entry in us/gates.json.
+# The gate takes ``parent_share_band`` from its entry in us/checks.json.
 # Weighted share of all persons with at least one own child in the
 # household must land in this band (roughly a quarter of persons are
 # parents of a co-resident child).
 #
 # The gate takes ``veterans_benefits_share_band`` from its entry in
-# us/gates.json.
+# us/checks.json.
 # Weighted share of all persons with positive veterans' payments must
 # land in this band (VA compensation/pension reaches ~2% of persons;
 # the ASEC measures somewhat less).

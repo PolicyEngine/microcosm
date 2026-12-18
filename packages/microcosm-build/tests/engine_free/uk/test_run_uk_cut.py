@@ -154,7 +154,7 @@ def test_a_member_outside_the_conditioned_register_is_refused(tmp_path):
 def test_the_chronicle_path_follows_the_feed_pin(tmp_path):
     """A re-pin of chronicle_feed.json needs no edit to the inputs manifest."""
 
-    for name in ("source_stages.json", "frs_release.json", "gates.json"):
+    for name in ("source_stages.json", "frs_release.json", "checks.json"):
         (tmp_path / name).write_bytes((cut.UK_DIR / name).read_bytes())
     feed = json.loads((cut.UK_DIR / "chronicle_feed.json").read_text())
     feed["source_commit"] = "f" * 40

@@ -47,17 +47,19 @@ def _manifest(gates: list[dict], phases: list[str] | None = None) -> GatesManife
             "version": 1,
             "country": "us",
             "policy": "test shadow scope",
-            "phases": phases or ["assembled", "terminal"],
-            "gates": gates,
+            "stages": [
+                {"name": stage} for stage in (phases or ["test.assembled", "test.end"])
+            ],
+            "checks": gates,
         }
     )
 
 
-def _entry(id_: str, check: str, phase: str = "assembled", **overrides) -> dict:
+def _entry(id_: str, check: str, phase: str = "test.assembled", **overrides) -> dict:
     entry = {
         "id": id_,
-        "gate": "stage_health",
-        "phase": phase,
+        "check": "stage_health",
+        "stage": phase,
         "criticality": "release_blocking",
         "parameters": {"check": check},
     }
@@ -128,7 +130,7 @@ def _shadow(tmp_path, gates, **kwargs) -> GateBatteryShadow:
     report, comparison = shadow_file_paths(tmp_path, "us_test")
     return GateBatteryShadow(
         gates,
-        scope="us_test",
+        part="us_test",
         release_id="us-test-build",
         report_path=report,
         comparison_path=comparison,
@@ -145,7 +147,7 @@ def _two_phase_gates() -> GatesManifest:
             _entry(
                 "us_test_final",
                 "alpha",
-                phase="terminal",
+                phase="test.end",
                 parameters={"check": "alpha", "cap": 1.0},
             ),
         ]
@@ -289,7 +291,7 @@ def test_a_matching_run_writes_both_files_and_passes(tmp_path) -> None:
     comparison = json.loads(shadow.comparison_path.read_text())
     assert comparison["run_completed"] is True
     assert comparison["verdict_difference"] is False
-    assert comparison["phases_recorded"] == ["assembled", "terminal"]
+    assert comparison["phases_recorded"] == ["test.assembled", "test.end"]
     assert [row["id"] for row in comparison["entries"]] == [
         "us_test_alpha",
         "us_test_beta",
@@ -362,7 +364,7 @@ def test_a_crash_in_both_is_a_match_and_todays_exception_propagates(tmp_path) ->
     assert payload["stopped_by"]["type"] == "KeyError"
     # The crash blocks: its phase is recorded with the rest unreached.
     report = json.loads(shadow.report_path.read_text())
-    assert report["blocked_at_phase"] == "assembled"
+    assert report["blocked_at_phase"] == "test.assembled"
     assert report["gates"]["us_test_alpha"]["status"] == "unreached"
 
 
@@ -395,7 +397,7 @@ def test_a_difference_is_flagged_and_reported_without_failing_the_run(
     assert [row["id"] for row in payload["differences"]] == ["us_test_alpha"]
     assert shadow.report_path.is_file()
     warning = capsys.readouterr().err
-    assert "scope 'us_test' disagrees with today's gates" in warning
+    assert "part 'us_test' disagrees with today's gates" in warning
     assert str(shadow.comparison_path) in warning
     assert "the build's exit is unchanged" in warning
     assert "  - [us_test_alpha] " in warning
@@ -439,7 +441,7 @@ def test_shadow_files_it_cannot_clear_or_write_only_warn(tmp_path, capsys) -> No
     report, _ = shadow_file_paths(tmp_path, "us_test")
     shadow = GateBatteryShadow(
         _two_phase_gates(),
-        scope="us_test",
+        part="us_test",
         release_id="us-test-build",
         report_path=report,
         comparison_path=blocker / "us_test.gate_battery_shadow_comparison.json",
@@ -477,7 +479,7 @@ def test_a_difference_is_printed_when_the_comparison_cannot_be_written(
     comparison = blocker / "us_test.gate_battery_shadow_comparison.json"
     shadow = GateBatteryShadow(
         _two_phase_gates(),
-        scope="us_test",
+        part="us_test",
         release_id="us-test-build",
         report_path=report,
         comparison_path=comparison,
@@ -504,7 +506,7 @@ def test_a_difference_is_printed_when_the_comparison_cannot_be_written(
     assert not comparison.exists()
     err = capsys.readouterr().err
     assert f"could not write {comparison}" in err
-    warning = err[err.index("scope 'us_test' disagrees with today's gates") :]
+    warning = err[err.index("part 'us_test' disagrees with today's gates") :]
     assert f"its comparison could not be written to {comparison}" in warning
     assert "the build's exit is unchanged" in warning
     assert "  - [us_test_alpha] " in warning
@@ -526,7 +528,7 @@ def test_an_unwired_entry_is_flagged_on_a_finished_run(tmp_path) -> None:
     assert shadow.finish()["verdict_difference"] is True
     payload = json.loads(shadow.comparison_path.read_text())
     assert payload["not_observed"] == ["us_test_final"]
-    assert payload["phases_recorded"] == ["assembled"]
+    assert payload["phases_recorded"] == ["test.assembled"]
     (unwired,) = payload["shadow_errors"]
     assert unwired.endswith("this entry; its site is not wired.")
 
@@ -585,7 +587,7 @@ def test_a_stop_inside_a_phase_names_the_last_blocking_entry(tmp_path) -> None:
             _entry("us_test_first", "alpha"),
             _entry("us_test_second", "beta"),
             _entry("us_test_third", "alpha"),
-            _entry("us_test_final", "alpha", phase="terminal"),
+            _entry("us_test_final", "alpha", phase="test.end"),
         ]
     )
     shadow = _shadow(tmp_path, gates)
@@ -605,13 +607,13 @@ def test_a_stop_inside_a_phase_names_the_last_blocking_entry(tmp_path) -> None:
             if not result.passed:
                 raise error
     report = json.loads(shadow.report_path.read_text())
-    assert report["blocked_at_phase"] == "assembled"
+    assert report["blocked_at_phase"] == "test.assembled"
     assert report["gates"]["us_test_second"]["status"] == "failed"
     assert report["gates"]["us_test_third"]["status"] == "unreached"
     assert "us_test_second" in report["gates"]["us_test_third"]["reason"]
     assert report["gates"]["us_test_final"]["status"] == "unreached"
     payload = json.loads(shadow.comparison_path.read_text())
-    assert payload["phases_recorded"] == ["assembled"]
+    assert payload["phases_recorded"] == ["test.assembled"]
     assert payload["stopped_by"] == {
         "type": "RuntimeError",
         "message": "Release gates failed: beta",
@@ -645,7 +647,7 @@ def _stopping_gates() -> GatesManifest:
             _entry("us_test_first", "alpha"),
             _entry("us_test_second", "beta"),
             _entry("us_test_third", "alpha"),
-            _entry("us_test_final", "alpha", phase="terminal"),
+            _entry("us_test_final", "alpha", phase="test.end"),
         ]
     )
 
@@ -756,7 +758,7 @@ def test_a_note_of_missing_observations_alone_passes_a_finished_run(
     payload = json.loads(shadow.comparison_path.read_text())
     assert payload["run_completed"] is True
     assert payload["verdict_difference"] is False
-    assert payload["phases_recorded"] == ["assembled", "terminal"]
+    assert payload["phases_recorded"] == ["test.assembled", "test.end"]
     assert payload["observations_missing"] == ["the qa stage saved no observations"]
 
 
@@ -770,9 +772,9 @@ def test_the_run_refuses_a_stopped_phase_that_drops_an_entry_it_evaluated(
     gates = _manifest(
         [
             _entry("us_test_alpha", "alpha"),
-            _entry("us_test_first", "alpha", phase="terminal"),
-            _entry("us_test_second", "beta", phase="terminal"),
-            _entry("us_test_third", "alpha", phase="terminal"),
+            _entry("us_test_first", "alpha", phase="test.end"),
+            _entry("us_test_second", "beta", phase="test.end"),
+            _entry("us_test_third", "alpha", phase="test.end"),
         ]
     )
     shadow = _shadow(tmp_path, gates)
@@ -787,7 +789,7 @@ def test_the_run_refuses_a_stopped_phase_that_drops_an_entry_it_evaluated(
     )
     _stop_on_a_failed_beta(shadow)
     payload = json.loads(shadow.comparison_path.read_text())
-    assert payload["phases_recorded"] == ["assembled"]
+    assert payload["phases_recorded"] == ["test.assembled"]
     assert payload["report_file"] == shadow.report_path.name
     report = json.loads(shadow.report_path.read_text())
     assert report["blocked_at_phase"] is None
@@ -827,7 +829,7 @@ def test_a_gate_reached_twice_keeps_the_outcome_the_run_produced(tmp_path) -> No
     )
     assert shadow.finish()["verdict_difference"] is True
     payload = json.loads(shadow.comparison_path.read_text())
-    assert payload["phases_recorded"] == ["assembled", "terminal"]
+    assert payload["phases_recorded"] == ["test.assembled", "test.end"]
     (error,) = payload["shadow_errors"]
     assert "[us_test_alpha]" in error and "more than once" in error
     report = json.loads(shadow.report_path.read_text())
@@ -952,7 +954,7 @@ def test_failure_line_gates_compare_their_lines(tmp_path) -> None:
         ),
     )
     gates = _manifest(
-        [_entry("us_test_spm", "spm", phase="terminal")], phases=["terminal"]
+        [_entry("us_test_spm", "spm", phase="test.end")], phases=["test.end"]
     )
     registry = us_check_binding("stage_health", specs, tool={"spm_lines": spm_lines})
     shadow = _shadow(tmp_path, gates, registry=registry)
@@ -1040,9 +1042,9 @@ def test_the_suite_runs_the_tools_without_their_shadows(monkeypatch) -> None:
 
 
 def test_waivers_and_overrides_must_name_scope_entries(tmp_path) -> None:
-    with pytest.raises(ValueError, match="outside scope"):
+    with pytest.raises(ValueError, match="outside part"):
         _shadow(tmp_path, _two_phase_gates(), waivers={"us_elsewhere": ["--allow-x"]})
-    with pytest.raises(ValueError, match="outside scope"):
+    with pytest.raises(ValueError, match="outside part"):
         _shadow(
             tmp_path,
             _two_phase_gates(),
@@ -1051,7 +1053,7 @@ def test_waivers_and_overrides_must_name_scope_entries(tmp_path) -> None:
 
 
 def test_shadow_file_names_follow_the_scope() -> None:
-    report, comparison = shadow_file_paths("/out/gate_battery_shadow", "us_national")
+    report, comparison = shadow_file_paths("/out/gate_battery_shadow", "national")
     assert report.name == "us_national.gate_battery_shadow_report.json"
     assert comparison.name == "us_national.gate_battery_shadow_comparison.json"
     with pytest.raises(ValueError):

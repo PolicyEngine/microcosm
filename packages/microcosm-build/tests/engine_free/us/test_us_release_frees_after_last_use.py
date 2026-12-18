@@ -399,12 +399,12 @@ def _national_battery_gates(trees: list[ast.AST]) -> set[str]:
     """The tool functions the national gate battery's bindings call for the
     entries ``trees`` name (``tool:`` gates, microcosm#1585 item 11)."""
     from microcosm.build.us_runtime.battery_bindings import us_gate_specs
-    from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 
-    gates = {spec.check: spec.gate for spec in us_gate_specs("us_national")}
+    gates = {spec.check: spec.gate for spec in us_gate_specs("national")}
     checks = {
         entry.id: entry.parameters["check"]
-        for entry in us_scoped_gate_manifest("us_national").gates
+        for entry in us_part_manifest("national").gates
     }
     named = {
         node.value
@@ -658,7 +658,6 @@ def test_main_loads_the_export_reference_record_before_any_compute(builder) -> N
         "reference": "export_mass_reference",
         "reviewed_exclusions": "export_mass_receipts",
         "terminal_gate_failures": "terminal_gate_failures",
-        "sample_checks": "sample_checks",
     }
 
 
@@ -962,7 +961,12 @@ def test_main_drops_the_constraint_matrix_before_rebinding_the_ladder_outcome(
     battery_gates = _national_battery_gates(
         [*later_statements, *(node for name in reached for node in definitions[name])]
     )
-    assert "_release_gate_failures" in battery_gates
+    assert {
+        "_release_gate_failures",
+        "_release_zero_support_target_failures",
+        "_release_critical_target_fit_failures",
+        "_release_soi_table_1_4_national_dollar_fit_failures",
+    } <= battery_gates
     reached |= _tool_definitions_reached(
         definitions, battery_gates & definitions.keys()
     )

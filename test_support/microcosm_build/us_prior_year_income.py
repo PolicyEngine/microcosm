@@ -50,7 +50,7 @@ from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
 
-# The battery calls these at the thresholds us/gates.json declares.
+# The battery calls these at the thresholds us/checks.json declares.
 us_prior_year_income_signal_gate = at_declared_thresholds(
     us_prior_year_income_signal_gate, "us_national_prior_year_income"
 )

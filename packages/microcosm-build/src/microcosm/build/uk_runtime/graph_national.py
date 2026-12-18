@@ -52,6 +52,7 @@ from microcosm.build.gate_battery import (
     _json_safe,
     evaluate_phase,
     gate_phase_report_payload,
+    part_manifest,
 )
 from microcosm.build.target_materialization import assert_calibration_input_finite
 from microcosm.calibrate import TargetRegistry, build_constraint_matrix
@@ -96,15 +97,10 @@ from . import (
 )
 from . import support_floor as support_floor_rules
 from .battery_bindings import UK_GATE_REGISTRY, uk_gate_registry_modules
-from .calibration_run import (
-    UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS,
-    uk_local_gate_scope_exclusions,
-)
 from .cgt_projection import UK_CGT_PROJECTION_ARTIFACT_KEY
 from .content_identity import uk_frame_content_identity
 from .diagnostics import uk_target_geography_levels
 from .full_targets import CHRONICLE_SOURCE_CODEC, load_uk_national_target_inputs
-from .gate_scopes import uk_scoped_gate_manifest
 from .graph_build import SPINE_PROVENANCE_TYPE
 from .graph_calibration import (
     UKCalibrationNodes,
@@ -140,7 +136,10 @@ from .target_sets import uk_target_level
 from .weight_year import uk_dataset_year_frame, uk_weight_projection_factor
 
 NATIONAL_TARGET_TYPE = ArtifactType("microcosm.uk.national-target-registry", 1)
-NATIONAL_GATE_REPORT_TYPE = ArtifactType("microcosm.uk.national-gate-report", 1)
+#: Version 2 names the ``part`` it evaluated in place of version 1's
+#: ``policy_suffix``, ``scope`` and ``scope_exclusions`` (1.1 · 4).
+NATIONAL_GATE_REPORT_TYPE = ArtifactType("microcosm.uk.national-gate-report", 2)
+NATIONAL_GATE_DOCUMENT_SCHEMA_VERSION = 2
 NATIONAL_EVIDENCE_TYPE = ArtifactType("microcosm.uk.national-calibration-evidence", 1)
 NATIONAL_READBACK_TYPE = ArtifactType("microcosm.uk.national-export-readback", 1)
 NATIONAL_MATERIALIZATION = "uk_national_measure"
@@ -269,13 +268,13 @@ SPINE_SIDECAR_SOURCE = "uk_spine_evidence"
 
 
 def uk_national_gate_manifest(posture: UKRowwisePosture = UK_ROWWISE_NATIONAL_POSTURE):
-    """The calibration-seam scope, filtered from the declared spec."""
+    """The posture's part of ``uk/checks.json`` (``calibration`` for the seam)."""
 
-    return uk_scoped_gate_manifest(
-        tuple(posture.gate_scope),
-        phases=("terminal",),
-        policy_suffix=posture.gate_policy_suffix,
-    )
+    return _uk_part_manifest(posture.gate_part)
+
+
+def _uk_part_manifest(part: str):
+    return part_manifest(load_country_spec("uk").gates, part)
 
 
 def uk_national_graph(
@@ -393,10 +392,10 @@ def uk_national_graph(
                 "time_period": str(config.time_period),
                 "review_date": review_date,
                 "gate_posture": posture.gate_posture,
-                "gate_policy_suffix": posture.gate_policy_suffix,
-                # The scope the kernel evaluates is the posture's, read from
-                # the node; the manifest digest below pins its compilation.
-                "gate_scope": canonical_json(list(posture.gate_scope)).decode(),
+                # The part of uk/checks.json the kernel evaluates is the
+                # posture's, read from the node; the manifest digest below
+                # pins its compilation.
+                "gate_part": posture.gate_part,
                 "gate_manifest": canonical_json(_gates_binding_payload(gates)).decode(),
                 "doctrine": canonical_json(
                     national_doctrine_payload(doctrine)
@@ -1186,7 +1185,6 @@ class UKNationalGateKernel(_NationalKernel):
             diagnostics,
             donor_aging,
             etb_services,
-            gate_scopes,
             geographic_clones,
             graph_population,
             graph_targets,
@@ -1196,7 +1194,7 @@ class UKNationalGateKernel(_NationalKernel):
             weighted_integrity,
         )
 
-        # The battery evaluates whichever gates its node's gate scope names,
+        # The battery evaluates whichever part of the check file its node names,
         # so it keys on everything the gate registry's bindings compute
         # through (uk_gate_registry_modules; microcosm#931 ruling 6). Its own
         # code also computes through the shared gates' evaluators (gates),
@@ -1219,7 +1217,6 @@ class UKNationalGateKernel(_NationalKernel):
                         gate_battery,
                         battery_bindings,
                         calibration_run,
-                        gate_scopes,
                         weighted_integrity,
                         # The reviewed exclusions' strict reader and windows
                         # (microcosm#1759).
@@ -1263,14 +1260,10 @@ class UKNationalGateKernel(_NationalKernel):
         )
         national = solved_national_registry(registry_document, measure_exclusions)
         doctrine = json.loads(str(context.params["doctrine"]))
-        scope = tuple(
-            str(gate) for gate in json.loads(str(context.params["gate_scope"]))
-        )
-        gates = uk_scoped_gate_manifest(
-            scope,
-            phases=("terminal",),
-            policy_suffix=str(context.params["gate_policy_suffix"]),
-        )
+        part = str(context.params["gate_part"])
+        gates = _uk_part_manifest(part)
+        # A part holds one stage: the battery evaluates it.
+        (stage,) = gates.phases
         if (
             canonical_json(_gates_binding_payload(gates)).decode()
             != context.params["gate_manifest"]
@@ -1311,19 +1304,17 @@ class UKNationalGateKernel(_NationalKernel):
         }
         report = evaluate_phase(
             gates,
-            "terminal",
+            stage,
             EvidenceContext(frame=frame, artifacts=artifacts),
             registry=UK_GATE_REGISTRY,
         )
         blocking = report.blocking_outcomes(release_candidate=False)
         report_payload = gate_phase_report_payload(report, gates=gates)
         payload = {
-            "schema_version": 1,
+            "schema_version": NATIONAL_GATE_DOCUMENT_SCHEMA_VERSION,
             "kind": "uk_national_gate_report",
             "posture": str(context.params["gate_posture"]),
-            "policy_suffix": str(context.params["gate_policy_suffix"]),
-            "scope": list(scope),
-            "scope_exclusions": dict(UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS),
+            "part": part,
             "report": report_payload,
             "aggregate_admin_measurement": _json_safe(admin_receipt),
             "blocking": [outcome.entry.id for outcome in blocking],
@@ -1570,8 +1561,8 @@ def replay_uk_national_gate_battery(
     battery is replayed from that stored phase report through the same
     write-then-block boundary the seam used (``GateBatteryRun.record_phase``,
     microcosm#901), the diagnostics digest measured from the written file
-    rides its attestation, and the scoped trio is grafted exactly as the
-    seam grafted it. A blocking outcome raises
+    rides its attestation, and the part report's fields are grafted exactly
+    as the seam grafted them. A blocking outcome raises
     :class:`~microcosm.build.gate_battery.GateBatteryBlockedError` after the
     report, block included, is on disk.
     """
@@ -1584,16 +1575,13 @@ def replay_uk_national_gate_battery(
 
     if (
         report_document.get("kind") != "uk_national_gate_report"
-        or report_document.get("schema_version") != 1
+        or report_document.get("schema_version")
+        != NATIONAL_GATE_DOCUMENT_SCHEMA_VERSION
     ):
         raise ValueError("Unsupported UK national gate report artifact.")
-    gates = uk_scoped_gate_manifest(
-        tuple(posture.gate_scope),
-        phases=("terminal",),
-        policy_suffix=posture.gate_policy_suffix,
-    )
-    if report_document.get("policy_suffix") != posture.gate_policy_suffix:
-        raise ValueError("UK national gate report was evaluated under another scope.")
+    gates = _uk_part_manifest(posture.gate_part)
+    if report_document.get("part") != posture.gate_part:
+        raise ValueError("UK national gate report was evaluated for another part.")
     report = gate_phase_report_from_payload(report_document["report"], gates=gates)
     battery = GateBatteryRun(
         gates,
@@ -1607,12 +1595,11 @@ def replay_uk_national_gate_battery(
         release_evidence={"calibration_diagnostics_sha256": diagnostics_sha256},
     )
     battery.record_phase(report)
-    battery.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+    battery.enforce(report.phase, mode=BlockingMode.BLOCKS_ARTIFACT)
     payload = battery.report_payload()
     calibration_run.finalize_uk_scoped_gate_report(
         payload,
         posture=str(report_document["posture"]),
-        scope_exclusions=dict(report_document["scope_exclusions"]),
         aggregate_admin_measurement=report_document["aggregate_admin_measurement"],
     )
     calibration_run._write_json(report_path, payload)
@@ -1638,13 +1625,14 @@ def replay_uk_dense_gate_battery(
 
     The graph evaluated every UK gate once (``uk.full.gates.calibrated``);
     the dense line ships the six-gate local battery, bound to its Logbook
-    attempt by release id. The stored terminal outcomes are projected onto the
-    local scope in the scoped manifest's order — nothing is re-evaluated:
-    both manifests hold the same frozen declarations, and the projection
-    checks it — then replayed through the battery's write boundary under
-    ``MARKS_ARTIFACT`` (the graph's own enforcement decides the build's exit
-    status, so the replay never raises a block), and the scoped-report trio
-    is grafted as the legacy local battery grafted it.
+    attempt by release id. The outcomes of the full document's ``local.end``
+    stage report are projected onto the ``local`` part in the part's order —
+    nothing is re-evaluated: both manifests hold the same frozen
+    declarations, and the projection checks it — then replayed through the
+    battery's write boundary under ``MARKS_ARTIFACT`` (the graph's own
+    enforcement decides the build's exit status, so the replay never raises a
+    block), and the part report's fields are grafted as the legacy local
+    battery grafted them.
 
     A build no attempt bound (``release_id`` is ``None``) writes the report
     under :data:`UK_DENSE_UNBOUND_RELEASE_ID`, and it is never shippable.
@@ -1664,24 +1652,26 @@ def replay_uk_dense_gate_battery(
     from .full_gates import uk_full_gate_scope_receipt
     from .graph_terminal import decode_full_gate_report
 
-    report, _ = decode_full_gate_report(gate_document)
-    if report.phase != "terminal":
-        raise ValueError("The dense gate report replays the terminal phase only.")
+    stage_reports, _ = decode_full_gate_report(gate_document)
+    gates = _uk_part_manifest(posture.gate_part)
+    (stage,) = gates.phases
+    by_stage = {report.phase: report for report in stage_reports}
+    if stage not in by_stage:
+        raise ValueError(
+            f"The dense gate report replays the full document's {stage} stage "
+            "report; the document holds none."
+        )
+    report = by_stage[stage]
     if bool(gate_document["release_candidate"]) != bool(release_candidate):
         raise ValueError("The graph evaluated the gates under another release posture.")
     scope = uk_full_gate_scope_receipt(gate_document["selection_receipt"])
     if not scope["local_fit_claim"]:
         return None
-    gates = uk_scoped_gate_manifest(
-        tuple(posture.gate_scope),
-        phases=("terminal",),
-        policy_suffix=posture.gate_policy_suffix,
-    )
     by_id = {outcome.entry.id: outcome for outcome in report.outcomes}
     missing = [entry.id for entry in gates.gates if entry.id not in by_id]
     if missing:
         raise ValueError(
-            f"The graph's terminal gate report has no outcome for local gate(s) "
+            f"The graph's {stage} stage report has no outcome for local gate(s) "
             f"{missing}."
         )
     projected = tuple(by_id[entry.id] for entry in gates.gates)
@@ -1696,15 +1686,14 @@ def replay_uk_dense_gate_battery(
         release_candidate=release_candidate,
         registry=UK_GATE_REGISTRY,
     )
-    battery.record_phase(GatePhaseReport("terminal", projected))
-    battery.enforce("terminal", mode=BlockingMode.MARKS_ARTIFACT)
+    battery.record_phase(GatePhaseReport(stage, projected))
+    battery.enforce(stage, mode=BlockingMode.MARKS_ARTIFACT)
     payload = battery.report_payload()
     if release_id is None:
         payload["shippable"] = False
     calibration_run.finalize_uk_scoped_gate_report(
         payload,
         posture="local_candidate",
-        scope_exclusions=uk_local_gate_scope_exclusions(),
         aggregate_admin_measurement=None,
     )
     calibration_run._write_json(report_path, payload)

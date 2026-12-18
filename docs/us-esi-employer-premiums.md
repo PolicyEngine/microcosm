@@ -478,8 +478,8 @@ without refusing it, the failures and every recorded figure agree bit for bit.
   carries them as `esi_premiums_signal` and `esi_premiums_anchor`, each bound
   to the artifact's SHA-256, and either one red fails finalize once the report
   is written. The report's `input_coverage` entry used to be a fixed pass; it
-  now passes only if both gates do. Each gate is a `us_local` entry of
-  `us/gates.json` (`us_local_esi_premiums_signal`,
+  now passes only if both gates do. Each gate is an entry of the `local`
+  part of `us/checks.json` (`us_local_esi_premiums_signal`,
   `us_local_esi_premiums_anchor`), bound to the lane's row-kind gates, and the
   gate battery (microcosm#1585 item 11) evaluates it and decides whether it
   stops finalize.
@@ -502,7 +502,7 @@ the ACS rows stay null and `fill_reviewed_nulls` refuses the frame. In
 finalize the flag records a red verdict without failing, and the gate entry
 keeps the failures with `enforced: false`. Package takes a red verdict only as
 that recorded waiver: with the flag it still refuses a red verdict finalize
-enforced. Both ESI entries are declared `waivable` in `us/gates.json`, and
+enforced. Both ESI entries are declared `waivable` in `us/checks.json`, and
 the release tool maps the flag to them: under it the gate battery records a
 red verdict its gate measured as `failed`, beside the flag, and the stage
 goes on, while a gate that could not run still stops it. Each stage process

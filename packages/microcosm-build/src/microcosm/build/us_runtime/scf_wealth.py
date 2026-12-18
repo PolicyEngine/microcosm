@@ -1952,7 +1952,7 @@ def us_scf_wealth_summary(
 
 
 # The gate takes ``bank_nonzero_share_band``, ``stock_nonzero_share_band`` and
-# ``bond_nonzero_share_band`` from its entry in us/gates.json.
+# ``bond_nonzero_share_band`` from its entry in us/checks.json.
 # Weighted person-level nonzero-share plausibility bands. Centred on the
 # pinned incumbent eCPS parity reference (bank 0.54, stock 0.16, bond 0.03)
 # with generous width — the gate exists to catch an all-zero or constant
@@ -1960,7 +1960,7 @@ def us_scf_wealth_summary(
 #
 # The gate takes ``net_worth_nonzero_share_band``,
 # ``net_worth_positive_share_band`` and ``net_worth_negative_share_band`` from
-# its entry in us/gates.json.
+# its entry in us/checks.json.
 # Household net worth is nearly always nonzero and legitimately signed. The
 # pinned eCPS nonzero share is 0.997241; the SHA-pinned SCF donor is 0.996678
 # nonzero, 0.921249 positive, and 0.075429 negative by survey weight.

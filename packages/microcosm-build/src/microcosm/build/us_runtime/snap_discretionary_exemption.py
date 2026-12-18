@@ -296,7 +296,7 @@ def us_snap_discretionary_exemption_summary(
     }
 
 
-# The gate takes ``exempt_share_band`` from its entry in us/gates.json.
+# The gate takes ``exempt_share_band`` from its entry in us/checks.json.
 # Weighted share of all persons flagged exempt must land in this band.
 # Expected ≈ rate (8%) x the adult-18-64 share of the population
 # (~60%) ≈ 4.8%; the band brackets that with room for weighting.

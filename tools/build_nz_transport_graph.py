@@ -1331,8 +1331,8 @@ def documents():
                 inputs=population,
                 params={
                     "country": "nz",
-                    **document("gates", "gates"),
-                    "phase": "terminal",
+                    **document("gates", "checks"),
+                    "phase": "build.end",
                     "release_candidate": False,
                     "entities": list(ENTITIES),
                     "weight_entity": "household",

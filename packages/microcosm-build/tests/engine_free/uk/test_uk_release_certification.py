@@ -14,26 +14,18 @@ import pytest
 
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.uk_runtime import release_certification
-from microcosm.build.uk_runtime.calibration_run import (
-    UK_CALIBRATION_GATE_SCOPE,
-    UK_LOCAL_DIAGNOSTIC_GATE_SCOPE,
-    UK_LOCAL_GATE_SCOPE,
-    UK_NATIONAL_GATE_SCOPE,
-    UK_SHARED_GATE_IDS,
-    UK_SPINE_GATE_SCOPE,
-)
 from microcosm.build.uk_runtime.cgt_projection import UK_CGT_PROJECTION_PINS_ENGINE
 from microcosm.build.uk_runtime.release_certification import (
     UKReleaseCertificationError,
     compose_uk_release_certification,
     rehydrate_uk_fit_weight_records,
     run_uk_release_cut_battery,
-    uk_release_cut_scope_exclusions,
 )
 from microcosm.data.release_certification import (
     RELEASE_CERTIFICATION_COUNTRY_PART_FIELDS,
     RELEASE_CERTIFICATION_FIELDS,
 )
+from test_support.microcosm_build.uk_check_parts import uk_part_ids
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -59,12 +51,76 @@ _stub_registry = _FIXTURES.stub_registry
 _SHARED_FIXTURES = (_green_certification_inputs_fixture,)
 
 
-def test_scope_exclusions_cover_every_non_national_gate():
-    exclusions = uk_release_cut_scope_exclusions()
-    declared = {entry.id for entry in load_country_spec("uk").gates.gates}
-    assert set(exclusions) | set(UK_NATIONAL_GATE_SCOPE) == declared
-    assert not set(exclusions) & set(UK_NATIONAL_GATE_SCOPE)
-    assert all(exclusions.values())
+def test_the_release_cut_battery_is_the_national_part():
+    """The release cut evaluates the entries the check file declares at the
+    national part's two stages, in declared order, and no other."""
+    declared = load_country_spec("uk").gates
+    national = release_certification._uk_part("national")
+    assert national.phases == ("national.preflight", "national.end")
+    assert [entry.id for entry in national.gates] == [
+        entry.id
+        for entry in declared.gates
+        if entry.phase in ("national.preflight", "national.end")
+    ]
+    assert len(national.gates) == 21
+
+
+def _union_parts(**extra_ids):
+    """Three certification parts over the parts' stages, as reports hold them."""
+
+    def part(ids, stages):
+        return ({"gates": dict.fromkeys(ids, {}), "phases": list(stages)}, b"")
+
+    ids = {
+        "spine": ["uk_stage_uc_take_up"],
+        "calibration_seam": ["uk_calibration_aggregate_admin"],
+        "release_cut": ["uk_aggregate_admin"],
+    }
+    for name, more in extra_ids.items():
+        ids[name] = [*ids[name], *more]
+    return {
+        "spine": part(ids["spine"], ("spine.assembled", "spine.transferred")),
+        "calibration_seam": part(ids["calibration_seam"], ("calibration.end",)),
+        "release_cut": part(ids["release_cut"], ("national.preflight", "national.end")),
+    }
+
+
+_UNION_STAGES = (
+    "spine.assembled",
+    "spine.transferred",
+    "calibration.end",
+    "national.preflight",
+    "national.end",
+)
+
+
+def test_the_certification_union_allows_no_entry_in_two_parts():
+    """Every entry has one stage, so no id may be certified by two parts, the
+    aggregate-admin entry included (1.1 · 4)."""
+
+    declared = {
+        "uk_stage_uc_take_up",
+        "uk_calibration_aggregate_admin",
+        "uk_aggregate_admin",
+    }
+    release_certification._verify_union(
+        _union_parts(), declared_ids=declared, declared_phases=_UNION_STAGES
+    )
+    with pytest.raises(
+        UKReleaseCertificationError,
+        match=r"more than one part: \['uk_aggregate_admin'\]",
+    ):
+        release_certification._verify_union(
+            _union_parts(calibration_seam=["uk_aggregate_admin"]),
+            declared_ids=declared,
+            declared_phases=_UNION_STAGES,
+        )
+    with pytest.raises(UKReleaseCertificationError, match="stage coverage"):
+        release_certification._verify_union(
+            _union_parts(),
+            declared_ids=declared,
+            declared_phases=(*_UNION_STAGES, "local.end"),
+        )
 
 
 def test_rehydrate_fit_weight_records():
@@ -177,9 +233,9 @@ def test_compose_green_certification(green_certification_inputs):
         union.update(part["entry_ids"])
     assert union | set(uk_part["spec"]["certification_excluded_gate_ids"]) == (declared)
     assert uk_part["spec"]["certification_excluded_gate_ids"] == sorted(
-        set(UK_LOCAL_GATE_SCOPE) | set(UK_LOCAL_DIAGNOSTIC_GATE_SCOPE)
+        set(uk_part_ids("local")) | set(uk_part_ids("local_diagnostic"))
     )
-    assert uk_part["spec"]["shared_gate_ids"] == sorted(UK_SHARED_GATE_IDS)
+    assert "shared_gate_ids" not in uk_part["spec"]
     assert uk_part["doctrine"]["overrides"] == {
         "epochs": {"default": 256, "effective": 1500}
     }
@@ -228,7 +284,7 @@ def test_compose_refuses_entry_id_gap(green_certification_inputs):
 def test_compose_refuses_blocked_part(green_certification_inputs):
     spine_path = green_certification_inputs["spine_report_path"]
     payload = json.loads(spine_path.read_text(encoding="utf-8"))
-    payload["blocked_at_phase"] = "transferred"
+    payload["blocked_at_phase"] = "spine.transferred"
     spine_path.write_text(
         json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
     )
@@ -643,7 +699,6 @@ def test_finalizing_a_scoped_report_needs_no_signing_key(monkeypatch):
         finalize_uk_scoped_gate_report(
             payload,
             posture="release_cut",
-            scope_exclusions={"uk_other_gate": "another part runs it"},
             aggregate_admin_measurement=None,
         )
     except RuntimeError as error:
@@ -651,7 +706,6 @@ def test_finalizing_a_scoped_report_needs_no_signing_key(monkeypatch):
     assert payload == {
         "attestation": {"schema_version": 7},
         "posture": "release_cut",
-        "scope_exclusions": {"uk_other_gate": "another part runs it"},
         "aggregate_admin_measurement": None,
     }
 
@@ -713,14 +767,9 @@ def test_release_cut_battery_runs_and_writes_its_report(tmp_path: Path, monkeypa
     assert payload["posture"] == "release_cut"
     assert payload["release_candidate"] is True
     assert payload["shippable"] is True
-    assert set(payload["gates"]) == set(UK_NATIONAL_GATE_SCOPE)
+    assert set(payload["gates"]) == set(uk_part_ids("national"))
     assert payload["blocked_at_phase"] is None
-    assert set(payload["scope_exclusions"]) == (
-        set(UK_SPINE_GATE_SCOPE)
-        | set(UK_CALIBRATION_GATE_SCOPE)
-        | set(UK_LOCAL_GATE_SCOPE)
-        | set(UK_LOCAL_DIAGNOSTIC_GATE_SCOPE)
-    ) - set(UK_NATIONAL_GATE_SCOPE)
+    assert "scope_exclusions" not in payload
     on_disk = json.loads(report_path.read_text(encoding="utf-8"))
     assert (
         on_disk["attestation"]["gate_outcomes_sha256"]

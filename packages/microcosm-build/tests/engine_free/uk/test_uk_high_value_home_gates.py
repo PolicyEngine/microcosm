@@ -12,10 +12,6 @@ import pytest
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.uk_runtime import high_value_homes
 from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
-from microcosm.build.uk_runtime.calibration_run import (
-    UK_LOCAL_DIAGNOSTIC_GATE_SCOPE,
-    uk_local_gate_scope_exclusions,
-)
 from microcosm.build.uk_runtime.high_value_home_gates import (
     HIGH_VALUE_HOME_SCOPE,
     high_value_home_benchmarks_gate,
@@ -25,6 +21,7 @@ from microcosm.build.uk_runtime.high_value_home_gates import (
 from microcosm.build.uk_runtime.release_certification import (
     UK_CERTIFICATION_EXCLUDED_GATE_IDS,
 )
+from test_support.microcosm_build.uk_check_parts import uk_part_ids
 
 
 def _facts(
@@ -269,10 +266,10 @@ def test_benchmarks_gate_keeps_a_suppressed_regions_gap_out_of_what_it_ships() -
 
 def test_gates_are_declared_diagnostic_bound_and_outside_the_release_contract() -> None:
     entries = {entry.id: entry for entry in load_country_spec("uk").gates.gates}
-    for gate_id in UK_LOCAL_DIAGNOSTIC_GATE_SCOPE:
+    for gate_id in uk_part_ids("local_diagnostic"):
         entry = entries[gate_id]
         assert entry.criticality == "diagnostic"
-        assert entry.phase == "terminal"
+        assert entry.phase == "local_diagnostic.end"
         assert entry.gate in UK_GATE_REGISTRY
         binding = UK_GATE_REGISTRY[entry.gate]
         assert set(entry.parameters) <= binding.parameter_keys
@@ -280,7 +277,7 @@ def test_gates_are_declared_diagnostic_bound_and_outside_the_release_contract() 
             "uk_high_value_home_evidence"
         }
         assert gate_id in UK_CERTIFICATION_EXCLUDED_GATE_IDS
-        assert gate_id in uk_local_gate_scope_exclusions()
+        assert gate_id not in uk_part_ids("local")
 
 
 # The OBR leg reads the vendored costing rows (microcosm#1278: it had looked

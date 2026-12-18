@@ -2,14 +2,16 @@
   "version": 2,
   "country": "be",
   "policy": "Belgian terminal gate posture. Belgium has no incumbent dataset, so incumbent-comparison gates (parity, export_surface, target_surface) are not selected. National and NUTS1 references are declared release-blocking and commune-grain references diagnostic. The target-profile tiers remain unwired. BE-MC6 weight quality, cell support and fit tolerances were adopted (Max, 2026-12-07, d3517). External-oracle implementation (EUROMOD-BE baselines and Federal Planning Bureau reform scores) remains separate work in #264 and is not implemented here.",
-  "phases": [
-    "terminal"
+  "stages": [
+    {
+      "name": "build.end"
+    }
   ],
-  "gates": [
+  "checks": [
     {
       "id": "calibration_per_family_fit",
-      "gate": "per_family_fit",
-      "phase": "terminal",
+      "check": "per_family_fit",
+      "stage": "build.end",
       "criticality": "release_blocking",
       "parameters": {
         "within": 0.05,
@@ -23,8 +25,8 @@
     },
     {
       "id": "national_and_nuts1_admin_aggregates",
-      "gate": "aggregate_admin",
-      "phase": "terminal",
+      "check": "aggregate_admin",
+      "stage": "build.end",
       "criticality": "release_blocking",
       "parameters": {
         "geography_levels": [
@@ -37,16 +39,16 @@
     },
     {
       "id": "commune_fiscal_income_fit",
-      "gate": "aggregate_admin",
-      "phase": "terminal",
+      "check": "aggregate_admin",
+      "stage": "build.end",
       "criticality": "diagnostic",
       "not_applicable": "Belgium has no commune-grain fiscal income calibration reference: commune fiscal income waits for a later commune spine gate, and no ruling sets a commune tolerance, so aggregate_admin has no anchor to select and no default_rtol to apply.",
       "notes": "Commune-grain diagnostics should render per-target fit with the 25 worst-fit communes named; promotion to release_blocking is a spine-quality decision (populace#263), not a default. Activate with commune fiscal-income calibration references, families [fiscal_income], geography_levels [commune] and a ruled default_rtol. aggregate_admin names every anchor that misses default_rtol, with its miss; a ranked worst-25 list that also shows passing communes needs a shared binding parameter first."
     },
     {
       "id": "target_profile_coverage",
-      "gate": "target_profile_coverage",
-      "phase": "terminal",
+      "check": "target_profile_coverage",
+      "stage": "build.end",
       "criticality": "release_blocking",
       "parameters": {
         "required_families": [
@@ -61,8 +63,8 @@
     },
     {
       "id": "release_input_coverage",
-      "gate": "release_input_coverage",
-      "phase": "terminal",
+      "check": "release_input_coverage",
+      "stage": "build.end",
       "criticality": "release_blocking",
       "parameters": {
         "allow_engine_optional": false
@@ -72,8 +74,8 @@
     },
     {
       "id": "demographics_vs_statbel",
-      "gate": "aggregate_admin",
-      "phase": "terminal",
+      "check": "aggregate_admin",
+      "stage": "build.end",
       "criticality": "release_blocking",
       "parameters": {
         "families": [
@@ -85,16 +87,16 @@
     },
     {
       "id": "exported_nonzero",
-      "gate": "exported_nonzero",
-      "phase": "terminal",
+      "check": "exported_nonzero",
+      "stage": "build.end",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "No all-zero stored layers: an all-zero column is a pipeline bug or dead scaffolding masking engine defaults."
     },
     {
       "id": "formula_owned_export",
-      "gate": "formula_owned_export",
-      "phase": "terminal",
+      "check": "formula_owned_export",
+      "stage": "build.end",
       "criticality": "release_blocking",
       "parameters": {
         "formula_owned_columns": [
@@ -120,8 +122,8 @@
     },
     {
       "id": "nonnegative_columns",
-      "gate": "nonnegative_columns",
-      "phase": "terminal",
+      "check": "nonnegative_columns",
+      "stage": "build.end",
       "criticality": "release_blocking",
       "parameters": {
         "columns": [
@@ -133,8 +135,8 @@
     },
     {
       "id": "macro_realism_nbb",
-      "gate": "macro_realism",
-      "phase": "terminal",
+      "check": "macro_realism",
+      "stage": "build.end",
       "criticality": "release_blocking",
       "parameters": {
         "bands": {
@@ -148,8 +150,8 @@
     },
     {
       "id": "calibration_reference_inventory",
-      "gate": "calibration_reference_coverage",
-      "phase": "terminal",
+      "check": "calibration_reference_coverage",
+      "stage": "build.end",
       "criticality": "release_blocking",
       "parameters": {},
       "evidence_absent_blocks": true,
@@ -157,8 +159,8 @@
     },
     {
       "id": "calibration_weights_audit",
-      "gate": "weights_audit",
-      "phase": "terminal",
+      "check": "weights_audit",
+      "stage": "build.end",
       "criticality": "release_blocking",
       "parameters": {
         "maximum_relative_mass_change": 0.025
@@ -168,8 +170,8 @@
     },
     {
       "id": "donor_support_bounds",
-      "gate": "support",
-      "phase": "terminal",
+      "check": "support",
+      "stage": "build.end",
       "criticality": "release_blocking",
       "parameters": {
         "structural_columns": [
@@ -245,8 +247,8 @@
     },
     {
       "id": "weight_effective_sample_size",
-      "gate": "weight_ess",
-      "phase": "terminal",
+      "check": "weight_ess",
+      "stage": "build.end",
       "criticality": "release_blocking",
       "parameters": {
         "aggregation_column": "source_household_id",
@@ -259,8 +261,8 @@
     },
     {
       "id": "weight_max_to_median_ratio",
-      "gate": "weight_ratio",
-      "phase": "terminal",
+      "check": "weight_ratio",
+      "stage": "build.end",
       "criticality": "release_blocking",
       "parameters": {
         "aggregation_column": "source_household_id",
@@ -273,8 +275,8 @@
     },
     {
       "id": "reported_cell_support",
-      "gate": "cell_support",
-      "phase": "terminal",
+      "check": "cell_support",
+      "stage": "build.end",
       "criticality": "release_blocking",
       "parameters": {
         "aggregation_column": "source_household_id",

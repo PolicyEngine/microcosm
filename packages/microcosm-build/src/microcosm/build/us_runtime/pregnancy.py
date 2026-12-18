@@ -419,7 +419,7 @@ def us_pregnancy_summary(
     }
 
 
-# The gate takes ``pregnant_share_band`` from its entry in us/gates.json.
+# The gate takes ``pregnant_share_band`` from its entry in us/checks.json.
 # Weighted share of all persons flagged pregnant must land in this band.
 # Expected ≈ rate (4.1%) x the female-15-44 share of the population
 # (~19%) ≈ 0.8%; the band brackets that with room for weighting.

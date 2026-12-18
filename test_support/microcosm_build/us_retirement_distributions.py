@@ -38,7 +38,7 @@ from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
 from test_support.paths import paths_for
 
-# The battery calls these at the thresholds us/gates.json declares.
+# The battery calls these at the thresholds us/checks.json declares.
 us_retirement_distributions_signal_gate = at_declared_thresholds(
     us_retirement_distributions_signal_gate, "us_national_retirement_distributions"
 )

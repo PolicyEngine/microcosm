@@ -125,7 +125,7 @@ def test_full_build_passes_its_gates_readback_and_package(toy_run) -> None:
     assert receipt["gates"] == {
         "gate_report": {
             "outcome": "pass",
-            "phase": "terminal",
+            "phase": "build.end",
             "gates_sha256": DEFAULT_CONFIG.gates_sha256,
             "release_candidate": False,
             "synthetic_smoke": False,
@@ -504,7 +504,7 @@ def _report(
     release_candidate: bool,
     gates=None,
     gates_sha256: str = "2" * 64,
-    phase: str = "terminal",
+    phase: str = "build.end",
 ) -> bytes:
     node = Node(
         "gate",
@@ -574,18 +574,18 @@ def test_prepare_refuses_blocking_gates_and_an_ungated_export() -> None:
 def test_prepare_reads_one_batterys_reports_through_its_last_blocking_phase() -> None:
     terminal = _value(_report(release_candidate=False), GATE_REPORT_TYPE)
     preflight = _value(
-        _report(release_candidate=False, phase="preflight"), GATE_REPORT_TYPE
+        _report(release_candidate=False, phase="build.preflight"), GATE_REPORT_TYPE
     )
     result = EXPORT_PREPARE.run(
         _prepare_context({"terminal": terminal, "preflight": preflight})
     )
     bindings = json.loads(result.artifacts["export_descriptor"])["bindings"]["gates"]
     assert {alias: entry["phase"] for alias, entry in bindings.items()} == {
-        "terminal": "terminal",
-        "preflight": "preflight",
+        "terminal": "build.end",
+        "preflight": "build.preflight",
     }
     # The preflight phase cannot block. Its report alone cannot permit export.
-    with pytest.raises(ValueError, match="last phase that can block, 'terminal'"):
+    with pytest.raises(ValueError, match="last phase that can block, 'build.end'"):
         EXPORT_PREPARE.run(_prepare_context({"preflight": preflight}))
     other_manifest = _value(
         _report(release_candidate=False, gates=toy_gates(max_ratio=9.0)),
@@ -651,7 +651,7 @@ def test_package_reads_the_gate_reports_the_export_was_prepared_under(
     assert receipt["gates"] == {
         "gates": {
             "outcome": "pass",
-            "phase": "terminal",
+            "phase": "build.end",
             "gates_sha256": DEFAULT_CONFIG.gates_sha256,
             "release_candidate": False,
             "synthetic_smoke": False,

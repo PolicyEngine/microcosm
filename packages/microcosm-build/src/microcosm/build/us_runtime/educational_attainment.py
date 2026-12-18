@@ -670,7 +670,7 @@ def us_cps_educational_attainment_summary(
 
 
 # The gate takes ``less_than_high_school_share_band`` and
-# ``bachelors_or_higher_share_band`` from its entry in us/gates.json.
+# ``bachelors_or_higher_share_band`` from its entry in us/checks.json.
 # Weighted shares of the population 25 and over the gate requires. ACS 2024
 # S1501 nationally: about 10% below a diploma, 37% bachelor's or higher.
 def us_cps_educational_attainment_signal_gate(

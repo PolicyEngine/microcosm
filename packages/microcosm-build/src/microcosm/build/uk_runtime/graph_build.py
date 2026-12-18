@@ -285,7 +285,6 @@ class UKBoundSpineKernel(KernelBase):
         from .. import gate_battery, gates, input_mass, trace
         from . import (
             content_identity,
-            gate_scopes,
             geographic_clones,
             graph_frames,
             hmrc_uprating,
@@ -297,17 +296,15 @@ class UKBoundSpineKernel(KernelBase):
         # geographic clone count it holds the sidecar's to (geographic_clones),
         # the gate digests it derives through a battery run (gate_battery,
         # gates, with the structural columns the shared input-mass check
-        # skips, input_mass, and trace) over the spine gate scope and its
-        # scoped manifest
-        # (gate_scopes), the create-frame normalisation it shares with the
-        # spine's root (graph_frames, not the spine's kernel module, so an
+        # skips, input_mass, and trace) over the spine part of the check file,
+        # which gate_battery selects, the create-frame normalisation it shares
+        # with the spine's root (graph_frames, not the spine's kernel module, so an
         # edit there does not re-key the national line) and the canonical
         # encoding of its artifacts (microcosm#931).
         return source_hash(
             type(self),
             national_frame,
             calibration_run,
-            gate_scopes,
             geographic_clones,
             release_certification,
             frame_materialize,

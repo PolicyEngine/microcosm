@@ -1400,7 +1400,7 @@ def _weeks_unemployed_gate_scopes(
 
 
 # The gate takes ``channel_positive_share_bands`` and
-# ``channel_weighted_mean_weeks_bands`` from its entry in us/gates.json.
+# ``channel_weighted_mean_weeks_bands`` from its entry in us/checks.json.
 # Deliberately broad source-plausibility bands. The full official 2023 ASEC
 # source has a 3.1456% weighted positive share and 0.5234 weighted weeks per
 # person; the persisted sparse production smoke has 5.2182% / 0.9036 on ASEC

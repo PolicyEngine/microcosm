@@ -42,7 +42,7 @@ _FRAME = paths_for("microcosm-frame")
 _BE = _BUILD.package / "src/microcosm/build/be"
 CLOSURE_PATH = _BE / "axiom_input_closure.json"
 BINDINGS_PATH = _BE / "axiom_rules_bindings.json"
-GATES_PATH = _BE / "gates.json"
+GATES_PATH = _BE / "checks.json"
 SURFACE_PATH = _FRAME.tests / "fixtures/axiom_input_surfaces/be.json"
 
 LOGICAL_ENTITY = "Child"
@@ -588,8 +588,8 @@ class TestBindings:
 
 class TestGate:
     def test_release_input_coverage_never_lets_an_engine_default_close(self) -> None:
-        gates = json.loads(GATES_PATH.read_text(encoding="utf-8"))["gates"]
-        (gate,) = (gate for gate in gates if gate["gate"] == "release_input_coverage")
+        gates = json.loads(GATES_PATH.read_text(encoding="utf-8"))["checks"]
+        (gate,) = (gate for gate in gates if gate["check"] == "release_input_coverage")
         assert gate["id"] == "release_input_coverage"
         assert gate["criticality"] == "release_blocking"
         assert gate["parameters"] == {"allow_engine_optional": False}

@@ -39,14 +39,14 @@ _EXACT_K = {
 }
 
 
-def _manifest(gates: list[dict], phases: list[str] | None = None) -> GatesManifest:
+def _manifest(checks: list[dict]) -> GatesManifest:
     return GatesManifest.from_mapping(
         {
             "version": 1,
             "country": "xx",
             "policy": "test battery",
-            "phases": phases or ["preflight", "terminal"],
-            "gates": gates,
+            "stages": [{"name": "build.preflight"}, {"name": "build.end"}],
+            "checks": checks,
         }
     )
 
@@ -54,8 +54,8 @@ def _manifest(gates: list[dict], phases: list[str] | None = None) -> GatesManife
 def _entry(id_: str, **overrides) -> dict:
     entry = {
         "id": id_,
-        "gate": "exported_nonzero",
-        "phase": "terminal",
+        "check": "exported_nonzero",
+        "stage": "build.end",
         "criticality": "release_blocking",
     }
     entry.update(overrides)
@@ -170,7 +170,7 @@ class TestCheckFile:
             GateSelectionSpec(
                 id="t_gate",
                 gate="exported_nonzero",
-                phase="terminal",
+                phase="build.end",
                 criticality="release_blocking",
                 not_applicable="never",
                 waivable=True,
@@ -179,7 +179,7 @@ class TestCheckFile:
             GateSelectionSpec(
                 id="t_gate",
                 gate="exported_nonzero",
-                phase="terminal",
+                phase="build.end",
                 criticality="release_blocking",
                 applies_when="exact_k",
             )
@@ -221,15 +221,14 @@ class TestDigests:
             assert policy_sha != plain[1]
         assert len({conditional, waivable, reasoned}) == 3
 
-    def test_a_manifest_round_trips_through_its_payload(self):
+    def test_the_digested_payload_states_the_declared_run_policy(self):
         manifest = _manifest(
-            [
-                _entry("t_exact_k", applies_when=_EXACT_K, waivable=True),
-                _entry("t_gate"),
-            ]
+            [_entry("t_exact_k", applies_when=_EXACT_K, waivable=True)]
         )
 
-        assert GatesManifest.from_mapping(_gates_manifest_payload(manifest)) == manifest
+        (entry,) = _gates_manifest_payload(manifest)["gates"]
+        assert entry["applies_when"] == _EXACT_K
+        assert entry["waivable"] is True
 
 
 # ---------------------------------------------------------------------------
@@ -244,13 +243,13 @@ class TestRunConditions:
                 _entry("t_exact_k", applies_when=_EXACT_K),
                 _entry(
                     "t_frozen",
-                    gate="support",
+                    check="support",
                     applies_when={
                         "condition": "frozen_support",
                         "otherwise": "no frozen-support selection source",
                     },
                 ),
-                _entry("t_always", gate="nonconstant_columns"),
+                _entry("t_always", check="nonconstant_columns"),
             ]
         )
 
@@ -298,8 +297,8 @@ class TestRunConditions:
             conditions={"exact_k": False, "frozen_support": True},
         )
 
-        run.run_phase("preflight", EvidenceContext())
-        report = run.run_phase("terminal", EvidenceContext())
+        run.run_phase("build.preflight", EvidenceContext())
+        report = run.run_phase("build.end", EvidenceContext())
 
         statuses = {outcome.entry.id: outcome.status for outcome in report.outcomes}
         assert statuses == {
@@ -325,11 +324,11 @@ class TestRunConditions:
             conditions={"exact_k": True, "frozen_support": True},
         )
 
-        run.run_phase("preflight", EvidenceContext())
-        run.run_phase("terminal", EvidenceContext())
+        run.run_phase("build.preflight", EvidenceContext())
+        run.run_phase("build.end", EvidenceContext())
 
         with pytest.raises(GateBatteryBlockedError) as blocked:
-            run.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+            run.enforce("build.end", mode=BlockingMode.BLOCKS_ARTIFACT)
         assert blocked.value.blocking_gate_ids == ("t_exact_k",)
 
     def test_the_same_run_ships_when_the_condition_is_false(self, tmp_path):
@@ -343,7 +342,7 @@ class TestRunConditions:
             conditions={"exact_k": False, "frozen_support": True},
         )
 
-        for phase in ("preflight", "terminal"):
+        for phase in ("build.preflight", "build.end"):
             run.run_phase(phase, EvidenceContext())
             assert run.enforce(phase, mode=BlockingMode.BLOCKS_ARTIFACT) is False
 
@@ -360,7 +359,7 @@ class TestRunConditions:
             conditions={"exact_k": False, "frozen_support": True},
         )
 
-        run.run_phase("preflight", EvidenceContext())
+        run.run_phase("build.preflight", EvidenceContext())
 
         gates = _report(tmp_path)["gates"]
         assert gates["t_exact_k"]["status"] == "not_applicable"
@@ -370,11 +369,11 @@ class TestRunConditions:
         manifest = self._conditional()
 
         with pytest.raises(ValueError, match="states no value"):
-            evaluate_phase(manifest, "terminal", EvidenceContext(), registry={})
+            evaluate_phase(manifest, "build.end", EvidenceContext(), registry={})
         with pytest.raises(ValueError, match="states no value"):
             evaluate_entries(manifest, ["t_always"], EvidenceContext(), registry={})
         with pytest.raises(ValueError, match="states no value"):
-            assemble_phase_report(manifest, "preflight", [])
+            assemble_phase_report(manifest, "build.preflight", [])
 
     def test_stage_evaluation_and_assembly_honour_the_conditions(self):
         manifest = self._conditional()
@@ -397,7 +396,7 @@ class TestRunConditions:
 
         # Without its outcome, the exempt entry is filled in with its reason.
         report = assemble_phase_report(
-            manifest, "terminal", [frozen, always], conditions=conditions
+            manifest, "build.end", [frozen, always], conditions=conditions
         )
         assert [outcome.status for outcome in report.outcomes] == [
             GateStatus.NOT_APPLICABLE,
@@ -427,14 +426,14 @@ class TestRunConditions:
         with pytest.raises(ValueError, match="does not apply on this run"):
             assemble_phase_report(
                 manifest,
-                "terminal",
+                "build.end",
                 [ran],
                 conditions={"exact_k": False, "frozen_support": False},
             )
         with pytest.raises(ValueError, match="applies on this run"):
             assemble_phase_report(
                 manifest,
-                "terminal",
+                "build.end",
                 [exempt],
                 conditions={"exact_k": True, "frozen_support": False},
             )
@@ -454,7 +453,7 @@ class TestRunConditions:
         with pytest.raises(ValueError, match="does not apply on this run"):
             assemble_phase_report(
                 manifest,
-                "terminal",
+                "build.end",
                 [blocker],
                 blocked_by="t_frozen",
                 unreached=["t_exact_k", "t_always"],
@@ -463,7 +462,7 @@ class TestRunConditions:
             )
         report = assemble_phase_report(
             manifest,
-            "terminal",
+            "build.end",
             [blocker],
             blocked_by="t_frozen",
             unreached=["t_always"],
@@ -488,7 +487,7 @@ class TestRunConditions:
         carried = gate_phase_report_payload(
             evaluate_phase(
                 manifest,
-                "terminal",
+                "build.end",
                 EvidenceContext(),
                 registry=registry,
                 conditions={"exact_k": True, "frozen_support": True},
@@ -501,7 +500,7 @@ class TestRunConditions:
             registry,
             conditions={"exact_k": False, "frozen_support": True},
         )
-        run.run_phase("preflight", EvidenceContext())
+        run.run_phase("build.preflight", EvidenceContext())
 
         with pytest.raises(ValueError, match="does not apply on this run"):
             run.record_phase(gate_phase_report_from_payload(carried, gates=manifest))
@@ -555,7 +554,7 @@ class TestRunConditions:
         )
         assert dict(run.conditions) == {"exact_k": False, "frozen_support": False}
 
-        run.run_phase("preflight", EvidenceContext())
+        run.run_phase("build.preflight", EvidenceContext())
 
         report = _report(tmp_path)
         assert report["conditions"] == {"exact_k": False, "frozen_support": False}
@@ -570,7 +569,7 @@ class TestRunConditions:
             {"exported_nonzero": _binding("exported_nonzero")},
         )
 
-        run.run_phase("preflight", EvidenceContext())
+        run.run_phase("build.preflight", EvidenceContext())
 
         report = _report(tmp_path)
         for record in (report, report["attestation"]):
@@ -588,10 +587,10 @@ class TestWaivers:
         return _manifest(
             [
                 _entry("t_waivable", waivable=True),
-                _entry("t_strict", gate="nonconstant_columns"),
+                _entry("t_strict", check="nonconstant_columns"),
                 _entry(
                     "t_diagnostic",
-                    gate="support",
+                    check="support",
                     criticality="diagnostic",
                     waivable=True,
                 ),
@@ -628,10 +627,10 @@ class TestWaivers:
         )
         assert dict(run.waivers) == {"t_waivable": ("--allow-x",)}
 
-        run.run_phase("preflight", EvidenceContext())
-        run.run_phase("terminal", EvidenceContext())
+        run.run_phase("build.preflight", EvidenceContext())
+        run.run_phase("build.end", EvidenceContext())
 
-        assert run.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT) is False
+        assert run.enforce("build.end", mode=BlockingMode.BLOCKS_ARTIFACT) is False
         report = _report(tmp_path)
         assert report["gates"]["t_waivable"]["status"] == "failed"
         assert report["gates"]["t_waivable"]["failures"] == ["exported_nonzero failed"]
@@ -683,11 +682,11 @@ class TestWaivers:
             },
             waivers={"t_waivable": ("--allow-x",)},
         )
-        run.run_phase("preflight", EvidenceContext())
-        run.run_phase("terminal", EvidenceContext())
+        run.run_phase("build.preflight", EvidenceContext())
+        run.run_phase("build.end", EvidenceContext())
 
         with pytest.raises(GateBatteryBlockedError) as blocked:
-            run.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+            run.enforce("build.end", mode=BlockingMode.BLOCKS_ARTIFACT)
         assert blocked.value.blocking_gate_ids == ("t_waivable",)
         assert _report(tmp_path)["shippable"] is False
 
@@ -712,8 +711,8 @@ class TestWaivers:
                 "support": _binding("support"),
             },
         )
-        run.run_phase("preflight", EvidenceContext())
-        report = run.run_phase("terminal", EvidenceContext())
+        run.run_phase("build.preflight", EvidenceContext())
+        report = run.run_phase("build.end", EvidenceContext())
 
         outcome = report.outcomes[0]
         assert outcome.status is GateStatus.FAILED
@@ -726,7 +725,7 @@ class TestWaivers:
             "Gate failed and its evidence could not be attested: ValueError"
         )
         with pytest.raises(GateBatteryBlockedError) as blocked:
-            run.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+            run.enforce("build.end", mode=BlockingMode.BLOCKS_ARTIFACT)
         assert blocked.value.blocking_gate_ids == ("t_waivable",)
         written = _report(tmp_path)
         assert written["shippable"] is False
@@ -742,12 +741,12 @@ class TestWaivers:
             {"exported_nonzero": _binding("exported_nonzero", passes=False)},
             waivers={"t_waivable": ("--allow-x",)},
         )
-        run.run_phase("preflight", EvidenceContext())
+        run.run_phase("build.preflight", EvidenceContext())
         (waived,) = run.evaluate_entries(["t_waivable"], EvidenceContext())
         assert waived.status is GateStatus.FAILED
         assert run.report_payload()["shippable"] is False
 
-        run.record_phase(assemble_phase_report(manifest, "terminal", [waived]))
+        run.record_phase(assemble_phase_report(manifest, "build.end", [waived]))
 
         assert run.report_payload()["shippable"] is True
 
@@ -763,11 +762,11 @@ class TestWaivers:
                 "support": _binding("support"),
             },
         )
-        run.run_phase("preflight", EvidenceContext())
-        run.run_phase("terminal", EvidenceContext())
+        run.run_phase("build.preflight", EvidenceContext())
+        run.run_phase("build.end", EvidenceContext())
 
         with pytest.raises(GateBatteryBlockedError) as blocked:
-            run.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+            run.enforce("build.end", mode=BlockingMode.BLOCKS_ARTIFACT)
         assert blocked.value.blocking_gate_ids == ("t_waivable",)
         assert _report(tmp_path)["shippable"] is False
 
@@ -781,11 +780,11 @@ class TestWaivers:
             },
             waivers={"t_waivable": ("--allow-x",)},
         )
-        run.run_phase("preflight", EvidenceContext())
-        run.run_phase("terminal", EvidenceContext())
+        run.run_phase("build.preflight", EvidenceContext())
+        run.run_phase("build.end", EvidenceContext())
 
         with pytest.raises(GateBatteryBlockedError) as blocked:
-            run.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+            run.enforce("build.end", mode=BlockingMode.BLOCKS_ARTIFACT)
         assert blocked.value.blocking_gate_ids == ("t_waivable",)
 
     def test_an_unwaived_failure_still_blocks_beside_a_waived_one(self, tmp_path):
@@ -799,18 +798,18 @@ class TestWaivers:
             },
             waivers={"t_waivable": ("--allow-x",), "t_diagnostic": ("--allow-y",)},
         )
-        run.run_phase("preflight", EvidenceContext())
-        run.run_phase("terminal", EvidenceContext())
+        run.run_phase("build.preflight", EvidenceContext())
+        run.run_phase("build.end", EvidenceContext())
 
         with pytest.raises(GateBatteryBlockedError) as blocked:
-            run.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+            run.enforce("build.end", mode=BlockingMode.BLOCKS_ARTIFACT)
         assert blocked.value.blocking_gate_ids == ("t_strict",)
 
     def test_blocking_outcomes_take_the_waived_entries(self):
         manifest = self._waivable()
         outcomes = evaluate_phase(
             manifest,
-            "terminal",
+            "build.end",
             EvidenceContext(),
             registry={
                 "exported_nonzero": _binding("exported_nonzero", passes=False),
@@ -858,7 +857,7 @@ class TestWaivers:
         with pytest.raises(ValueError, match="the run waives it"):
             assemble_phase_report(
                 manifest,
-                "terminal",
+                "build.end",
                 [waived],
                 blocked_by="t_waivable",
                 unreached=["t_strict", "t_diagnostic"],
@@ -870,12 +869,12 @@ class TestWaivers:
         manifest = self._waivable()
         registry = {"exported_nonzero": _binding("exported_nonzero", passes=False)}
         run = _run(tmp_path, manifest, registry, waivers={"t_waivable": ("--allow-x",)})
-        run.run_phase("preflight", EvidenceContext())
+        run.run_phase("build.preflight", EvidenceContext())
         (waived,) = run.evaluate_entries(["t_waivable"], EvidenceContext())
         # Assembled as an unwaived run would have stopped.
         stopped = assemble_phase_report(
             manifest,
-            "terminal",
+            "build.end",
             [waived],
             blocked_by="t_waivable",
             unreached=["t_strict", "t_diagnostic"],
@@ -899,8 +898,8 @@ class TestWaiversOfExemptEntries:
         return _manifest(
             [
                 _entry("t_exact_k", applies_when=_EXACT_K, waivable=True),
-                _entry("t_exact_k_strict", gate="support", applies_when=_EXACT_K),
-                _entry("t_waivable", gate="nonconstant_columns", waivable=True),
+                _entry("t_exact_k_strict", check="support", applies_when=_EXACT_K),
+                _entry("t_waivable", check="nonconstant_columns", waivable=True),
             ]
         )
 
@@ -920,7 +919,7 @@ class TestWaiversOfExemptEntries:
         )
         assert dict(run.waivers) == {}
 
-        for phase in ("preflight", "terminal"):
+        for phase in ("build.preflight", "build.end"):
             run.run_phase(phase, EvidenceContext())
             assert run.enforce(phase, mode=BlockingMode.BLOCKS_ARTIFACT) is False
 
@@ -942,7 +941,7 @@ class TestWaiversOfExemptEntries:
         )
         assert dict(run.waivers) == {"t_exact_k": ("--allow-x",)}
 
-        for phase in ("preflight", "terminal"):
+        for phase in ("build.preflight", "build.end"):
             run.run_phase(phase, EvidenceContext())
             assert run.enforce(phase, mode=BlockingMode.BLOCKS_ARTIFACT) is False
 
@@ -962,10 +961,10 @@ class TestWaiversOfExemptEntries:
         )
         assert dict(run.waivers) == {"t_waivable": ("--allow-y",)}
 
-        run.run_phase("preflight", EvidenceContext())
-        run.run_phase("terminal", EvidenceContext())
+        run.run_phase("build.preflight", EvidenceContext())
+        run.run_phase("build.end", EvidenceContext())
 
-        assert run.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT) is False
+        assert run.enforce("build.end", mode=BlockingMode.BLOCKS_ARTIFACT) is False
         report = _report(tmp_path)
         assert report["waivers"] == {"t_waivable": ["--allow-y"]}
         assert report["attestation"]["waivers"] == report["waivers"]
@@ -981,10 +980,10 @@ class TestWaiversOfExemptEntries:
                 conditions={"exact_k": False},
                 **kwargs,
             )
-            run.run_phase("preflight", EvidenceContext())
-            run.run_phase("terminal", EvidenceContext())
+            run.run_phase("build.preflight", EvidenceContext())
+            run.run_phase("build.end", EvidenceContext())
             with pytest.raises(GateBatteryBlockedError) as blocked:
-                run.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+                run.enforce("build.end", mode=BlockingMode.BLOCKS_ARTIFACT)
             assert blocked.value.blocking_gate_ids == ("t_waivable",)
             return _report(directory)
 

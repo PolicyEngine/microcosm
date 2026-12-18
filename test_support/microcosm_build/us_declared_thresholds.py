@@ -1,4 +1,4 @@
-"""Call a US gate at the thresholds ``us/gates.json`` declares for its entry.
+"""Call a US gate at the thresholds ``us/checks.json`` declares for its entry.
 
 A gate whose module constant went once the national release decided through
 the battery (microcosm#1585 item 11, PR 3d) takes its thresholds as required

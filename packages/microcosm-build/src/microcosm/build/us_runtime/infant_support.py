@@ -22,7 +22,7 @@ weights mapped to persons:
 
 :func:`us_infant_support_signal_gate` grades only the count: when the
 target is on the surface, the weighted age-0 persons must be within the
-relative tolerance its ``us/gates.json`` entry declares
+relative tolerance its ``us/checks.json`` entry declares
 (``age_0_target_relative_tolerance``) of it. Without the target the count
 is recorded, not graded. The ESS figures are recorded as information and do
 not fail the gate: the weighted count is what #1888 is about, and its
@@ -434,7 +434,7 @@ def _failures(summary: Mapping[str, Any]) -> list[str]:
 
 
 # The gate takes ``age_0_target_relative_tolerance`` from its entry in
-# us/gates.json (us_national_infant_support). Pass rule (microcosm#1888): the
+# us/checks.json (us_national_infant_support). Pass rule (microcosm#1888): the
 # gate grades one thing, the weighted age-0 count against the national PEP
 # age-0 target, within that relative tolerance, the acceptance check
 # microcosm#1888 asks for (ask 3). The age-0 Kish ESS is recorded beside the

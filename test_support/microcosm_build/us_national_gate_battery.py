@@ -19,11 +19,11 @@ import pytest
 
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.us_runtime.battery_bindings import us_gate_specs
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 from test_support.microcosm_build.us_gate_shadow import stand_in_gates
 
-#: The scope the national release's battery decides.
-NATIONAL_SCOPE = "us_national"
+#: The part of us/checks.json the national release's battery decides.
+NATIONAL_PART = "national"
 #: The release ID the test batteries report under.
 NATIONAL_TEST_RELEASE_ID = "microcosm-us-test"
 
@@ -65,13 +65,13 @@ def pass_national_phases_before(
     evaluated.
     """
 
-    manifest = us_scoped_gate_manifest(NATIONAL_SCOPE)
+    manifest = us_part_manifest(NATIONAL_PART)
     earlier = manifest.phases[: manifest.phases.index(phase)]
-    specs = {spec.check: spec for spec in us_gate_specs(NATIONAL_SCOPE)}
+    specs = {spec.check: spec for spec in us_gate_specs(NATIONAL_PART)}
     conditions = release._national_gate_conditions(args)
     evaluated: list[str] = []
     with pytest.MonkeyPatch.context() as monkeypatch:
-        stand_in_gates(monkeypatch, NATIONAL_SCOPE, release)
+        stand_in_gates(monkeypatch, NATIONAL_PART, release)
         for name in earlier:
             for entry in manifest.gates:
                 if entry.phase != name or (
@@ -86,7 +86,6 @@ def pass_national_phases_before(
                         frame=object() if spec.needs_frame else None,
                         artifacts={key: object() for key in spec.artifact_keys},
                     ),
-                    sample_checks=None,
                 )
                 evaluated.append(entry.id)
     return evaluated

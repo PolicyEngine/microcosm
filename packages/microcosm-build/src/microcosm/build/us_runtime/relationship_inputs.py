@@ -517,7 +517,7 @@ def us_relationship_inputs_summary(
 
 
 # The gate takes ``unmarried_partner_share_band`` from its entry in
-# us/gates.json.
+# us/checks.json.
 # Person-weighted share of PERRP 43/44/46/47 in the pinned Census person
 # files: 2.80%, 2.86%, 2.75% and 2.64% for income years 2022-2025
 # (MARSUPWT, 2026-12-01). The band brackets those with room for pooling.
