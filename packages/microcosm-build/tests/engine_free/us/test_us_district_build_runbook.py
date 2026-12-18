@@ -164,6 +164,13 @@ def _settings() -> str:
     return _block("settled()")
 
 
+#: The markers of the two blocks that run calibrate: step 4's chain, and the
+#: chain that packages at a new commit, which calibrates again from the saved
+#: weights.
+_LATER_STAGES = "r2 --stage calibrate \\\n"
+_RESUMED_STAGES = "r2 --stage calibrate --resume"
+
+
 def _r2_block() -> str:
     """The stage commands of step 4: the functions, materialize, the rest."""
 
@@ -171,7 +178,7 @@ def _r2_block() -> str:
         (
             _block("r2() {"),
             _block("r2 --stage materialize"),
-            _block("r2 --stage calibrate"),
+            _block(_LATER_STAGES),
         )
     )
 
@@ -628,6 +635,43 @@ def test_a_stage_that_fails_stops_the_later_stages(shell, failing):
     )
 
 
+def test_packaging_at_a_new_commit_calibrates_again_from_the_saved_weights(
+    shell, release_tool
+):
+    # Package refuses a calibrated file another commit wrote. At the new
+    # commit, calibrate --resume writes it again from the saved weights and
+    # refuses weights saved under other solver settings, so every stage keeps
+    # step 4's arguments and only calibrate adds --resume.
+    first = _r2_stages(shell)
+    result = shell.run(
+        _inputs(), _settings(), _rulings(), _block("r2() {"), _block(_RESUMED_STAGES)
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    step_4 = {
+        args.stage: vars(args)
+        for args in (release_tool._parse_args(command[1:]) for command in first)
+    }
+    resumed = [
+        release_tool._parse_args(command[1:])
+        for command in shell.recorded()[len(first) :]
+    ]
+    assert [args.stage for args in resumed] == [
+        "calibrate",
+        "qa",
+        "finalize",
+        "package",
+    ]
+    for args in resumed:
+        assert vars(args) == {**step_4[args.stage], "resume": args.stage == "calibrate"}
+    # The stages log where step 4's do.
+    logs = shell.root / "district-build" / "logs"
+    assert sorted(path.name for path in logs.iterdir()) == sorted(
+        f"r2_{stage}.log" for stage in step_4
+    )
+    for guarded in ("calibrate --resume", "package"):
+        assert f"settled && clean && r2 --stage {guarded}" in _block(_RESUMED_STAGES)
+
+
 def test_the_long_commands_keep_the_mac_awake():
     # R1 and every R2 stage run for hours; the Mac must not sleep under them.
     timed = "caffeinate -ims /usr/bin/time -l uv run --no-sync python tools/"
@@ -654,7 +698,7 @@ def test_materialize_and_the_later_stages_are_separate_commands():
     # The donor's lineage entry may come into the checkout between the two,
     # and calibrate refuses a checkout that moves while it runs.
     materialize = _block("r2 --stage materialize")
-    later = _block("r2 --stage calibrate")
+    later = _block(_LATER_STAGES)
     assert materialize.strip().count("\n") == 0
     assert "--stage calibrate" not in materialize
     for stage in ("calibrate", "qa", "finalize", "package"):

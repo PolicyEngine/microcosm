@@ -511,7 +511,8 @@ settled && clean && r2 --stage calibrate \
 - The second command runs its four stages one after another and stops at
   the first that fails. Each stage is one process, so a stop resumes at its
   stage: run the same line from that stage on. Materialize starts again
-  from its beginning.
+  from its beginning. A package refusal that only a new commit fixes is the
+  exception: see "Packaging at a new commit" below.
 - With the lineage entry in the checkout before materialize starts, the two
   commands can run unattended as one: join them with `&&`.
 - Each stage's output goes to the screen and to `$RUN/logs/r2_<stage>.log`,
@@ -588,6 +589,38 @@ the variable, and run step 4's second command. That is about 3 hours on the
 5 December times, with no new materialize. M8 is finalize's setting: run
 that command from finalize on. M2 and M7 need a new materialize, and the
 share needs a new R1.
+
+### Packaging at a new commit
+
+Package refuses a calibrated H5 that another commit wrote, so a package
+refusal that only a new commit fixes (a register entry, as on 17 December)
+is not met by running package again at that commit. Bring the commit into
+the checkout and run the `uv sync` line from section 1 again. Keep
+`$RUN/checkpoints` as it is, `weights_latest.npz` and
+`calibration_summary.json` above all, and the shell's `R2_*` settings as
+they were. Every stage appends to its log, so copy `$RUN/logs` aside first.
+Then run calibrate with `--resume`, and qa, finalize and package after it:
+
+```bash
+settled && clean && r2 --stage calibrate --resume \
+  && r2 --stage qa \
+  && r2 --stage finalize \
+  && settled && clean && r2 --stage package --out "$RUN/release"
+```
+
+- With the saved weights at `--epochs`, calibrate solves nothing. Its log
+  shows `RESUME from 1500 epochs` (M6), then `calibration already complete
+  at 1500 epochs`, and no `batch` line. It computes the evidence in
+  `calibration_summary.json` again from the checkpoint and the saved
+  weights, refuses if that differs, and writes the calibrated H5 again under
+  the new commit. On 17 December the part of calibrate outside the solve
+  took about 8 minutes, and the solve 1 h 43 min.
+- The write changes the H5's bytes, and qa and finalize are bound to them,
+  so both run again: 2 h 3 min and 2 min on 17 December.
+- Without `--resume`, or without `weights_latest.npz`, calibrate deletes its
+  outputs and solves again from the start, and its weights are no longer
+  the ones step 5 read. If calibrate refuses the saved weights or the
+  summary, stop and send the log. Do not delete the weights.
 
 ## 6. The rehearsal, before certification ends (files only)
 
