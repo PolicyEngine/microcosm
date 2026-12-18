@@ -382,12 +382,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": '785fcb453d095c72b59fbc00427f79359bacaf1b0bf678665b42646d12151248',
     "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
-    "full_checkpoint": '805e39ac7d3b279a686befb3a8982f3c5a3b63ab471029a4b32fe38a3d5c5a58',
+    "full_checkpoint": '89f653ab296d062d65677879a08a58bc43c4df68ede51278c553613ccfb14361',
     "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
-    "graph_nodes": 'b038b2252c5d0be89ca234424efe076ea2c0fc8702dde53ff6c3ed99418a3224',
+    "graph_nodes": '58fcdf4504418e12c4a13a7cfa6090cfcfaa6a2ee9f551ebb77da4cc07684ae9',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": '3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462',
-    "late_resource_semantics": '876fd079de0f7b629511a490a23898cfadd199297e290cb73d166ec756cbd133',
+    "late_resource_semantics": '709091ce573a57dce4c40a76864e80d961776eea467648a959c3c151899d70fa',
     "late_schedule": 'c99fcae40f1afa474d06cff7ce8fc239d9a57fc39642df8103c56b7cc5507430',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -497,9 +497,14 @@ EXPECTED_HASHES = {
     # attested bytes; without them no draw changes.
     # microcosm#776 moves both again: the immigration stage's arrival-year
     # draw joins the protocol as the immigration_arrival_year_draw site.
-    "seed_map": 'e8bbe89e2091b1a2b26912239f04baf7fc3999a35b9349e11d1f947db08cbdce',
-    "seed_protocol": '8e40f490621875a3dd5d2ab1d3d75dbedc310b691411711c9b07b313a26663dc',
-    "source_manifest": '621fa2d9fe864022d4f25a5042350dcbf649dcadd92e71b1de06880d247c8ebb',
+    # Taking the national gates' thresholds from us/gates.json alone, once the
+    # battery decided (microcosm#1585 item 11), moves both again: eight
+    # attested modules' bytes change; no draw does.
+    # microcosm#1248's PUF donor aging moves all three again: its spec step
+    # changes the source manifest, and the protocol's attested modules change.
+    "seed_map": '468a291d5e868fb4e8be58d2d9eaabaa60069e2ad432659e16646eb08704319e',
+    "seed_protocol": 'bb07e217e533b47d1cd3f9193ea2a858d43c70bc29a05ca172423c33caebdcb1',
+    "source_manifest": '4532b6c680ff0eb3e729274e63d06892c6dffc5c1079c7d053c54d8dacc4edd3',
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }

@@ -1334,6 +1334,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     release = _load_release()
     from microcosm.build.us_runtime import compile_us_fiscal_target_registry
+    from microcosm.build.us_runtime.battery_bindings import us_declared_thresholds
     from microcosm.build.us_runtime.fsa_student_loan_targets import (
         FSA_TARGET_FAMILY,
         fsa_student_loan_target_receipt,
@@ -1425,7 +1426,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         scf_education_debt_donor=donor,
     )
     del base
-    gate = us_scf_education_debt_signal_gate(frame)
+    gate = us_scf_education_debt_signal_gate(
+        frame, **us_declared_thresholds("us_national_scf_education_debt")
+    )
     _log(f"stage gate passed={gate.passed}")
     frame, engine_adaptation = engine_ready_frame(release, frame)
     _log(f"engine adaptation: {engine_adaptation}")

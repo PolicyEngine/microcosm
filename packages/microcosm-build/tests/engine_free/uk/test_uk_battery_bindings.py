@@ -7,6 +7,7 @@ survived the differential receipt.
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import patch
@@ -16,7 +17,7 @@ import pandas as pd
 import pytest
 
 from microcosm.build import load_country_spec
-from microcosm.build.country_spec import GatesManifest
+from microcosm.build.country_spec import GatesManifest, country_resource
 from microcosm.build.gate_battery import (
     BlockingMode,
     EvidenceContext,
@@ -28,6 +29,7 @@ from microcosm.build.gate_battery import (
     validate_gate_parameters,
 )
 from microcosm.build.gates import FitWeightRecord, GateResult
+from microcosm.build.uk_runtime import donor_aging as uk_donor_aging
 from microcosm.build.uk_runtime.battery_bindings import (
     UK_GATE_REGISTRY,
     UKGateBinding,
@@ -51,6 +53,9 @@ from microcosm.build.uk_runtime.weighted_integrity import UKReviewedExclusion
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.frame import engine_tables
 from test_support.microcosm_build.uk_cut_reference import reference_surface
+from test_support.microcosm_build.uk_donor_aging import (
+    install_invented_engine_indices,
+)
 from tools.generate_uk_local_target_references import SUPPORT_FLOOR_DEFERRED_AREA_IDS
 
 #: The shared exclusion-expiry clock, fixed inside the committed registers'
@@ -915,7 +920,8 @@ class TestUKSurfaceAdapter:
 
         assert result.passed is True
 
-    def test_support_binding_passes_in_range_was_outputs(self) -> None:
+    def test_support_binding_passes_in_range_was_outputs(self, monkeypatch) -> None:
+        install_invented_engine_indices(monkeypatch)
         person, benunit, household = _tables(n=2)
         household["owned_land"] = [0.0, 100.0]
         household["cash_isa"] = [0.0, 1000.0]
@@ -944,8 +950,46 @@ class TestUKSurfaceAdapter:
         # The fixture's other residential and non-residential property are
         # WAS outputs too.
         assert result.details["columns_checked"] == 5
+        aged = result.details["aged_bounds"]["was_wealth_support_bounds.json"]
+        assert aged["plan"] == "uk:was_wealth"
+        assert "num_vehicles" not in aged["factors"]
 
-    def test_support_binding_fails_out_of_range_was_outputs(self) -> None:
+    def test_support_binding_moves_was_bounds_by_the_declared_aging(
+        self, monkeypatch
+    ) -> None:
+        # The committed WAS bounds are at round-8 levels; the draws are aged.
+        # A balance above the committed bound but inside the aged one passes.
+        indices = install_invented_engine_indices(monkeypatch)
+        factors = uk_donor_aging.plan_column_factors(
+            uk_donor_aging.resolve_uk_donor_aging_plan("was_wealth", indices=indices)
+        )
+        assert factors["cash_isa"] > 1.0
+        high = float(
+            json.loads(
+                country_resource("uk", "was_wealth_support_bounds.json").read_text()
+            )["bounds"]["cash_isa"][1]
+        )
+        binding = UK_GATE_REGISTRY["support"]
+
+        def evaluate(value: float) -> GateResult:
+            person, benunit, household = _tables(n=1)
+            household["cash_isa"] = [value]
+            frame = uk_national_frame(
+                person=person,
+                benunit=benunit,
+                household=household,
+                time_period="2023",
+            )
+            return binding.evaluate(
+                EvidenceContext(frame=frame, artifacts={}),
+                {"support_bounds_resource": "was_wealth_support_bounds.json"},
+            )
+
+        assert evaluate(high * (1.0 + factors["cash_isa"]) / 2.0).passed is True
+        assert evaluate(high * factors["cash_isa"] * 1.01).passed is False
+
+    def test_support_binding_fails_out_of_range_was_outputs(self, monkeypatch) -> None:
+        install_invented_engine_indices(monkeypatch)
         person, benunit, household = _tables(n=1)
         household["cash_isa"] = [99_999_999.0]
         frame = uk_national_frame(
@@ -1068,7 +1112,9 @@ class TestUKCompatibility:
 
 
 class TestBatteryRegressions:
-    def test_fully_armed_battery_evaluates_gate_for_gate(self) -> None:
+    def test_fully_armed_battery_evaluates_gate_for_gate(self, monkeypatch) -> None:
+        # uk_support ages the WAS bounds by the declared plan's factors.
+        install_invented_engine_indices(monkeypatch)
         battery = _run_battery(
             _tables(),
             parity=_parity(),
@@ -1268,7 +1314,8 @@ class TestUnevidencedArms:
     (``uk_weights_audit`` — "an absent audit is not a passing audit", the
     legacy strictness ported during the #654 retirement)."""
 
-    def test_battery_records_evidence_absent(self, uk_gates) -> None:
+    def test_battery_records_evidence_absent(self, uk_gates, monkeypatch) -> None:
+        install_invented_engine_indices(monkeypatch)
         battery = _run_battery(_tables(), armed=False)
 
         absent = {

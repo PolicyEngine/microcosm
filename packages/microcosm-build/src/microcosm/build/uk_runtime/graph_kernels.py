@@ -69,6 +69,7 @@ from .. import (
     chronicle_epoch,
     clone_expansion,
     derived_resource,
+    donor_aging_declaration,
     gates,
     graph_frames,
     ledger_targets,
@@ -83,6 +84,7 @@ from .. import (
     trace,
     weighted_quantiles,
 )
+from .. import donor_aging as shared_donor_aging
 from . import (
     advani_summers,
     annuity_trust_column,
@@ -106,7 +108,6 @@ from . import (
     council_tax_band_d,
     council_tax_constants,
     dfe_spring_term,
-    donor_uprating,
     employer_pension_contributions,
     energy_pricing,
     etb_vat,
@@ -174,6 +175,7 @@ from . import (
     was_wealth,
     weekly_annualisation,
 )
+from . import donor_aging as uk_donor_aging
 from .graph import UK_SPINE_STRUCTURAL_STAGES
 from .national_frame import UK_NATIONAL_SCHEMA
 
@@ -331,6 +333,9 @@ _FRS_YEAR_MODULES = (frs_pool,)
 # categorical fitters resolve theirs through fit.model too, and their held-out
 # scores and folds use the QRF's gate calibration and folds (microcosm#931).
 _QRF_MODULES = (fit_qrf, fit_model)
+#: A donor's aging to the build year: the UK plan resolver, the shared plan
+#: reader and the shared kernel (microcosm#1248).
+_DONOR_AGING_MODULES = (uk_donor_aging, donor_aging_declaration, shared_donor_aging)
 
 _STAGE_HELPER_MODULES = {
     # The three FRS draw stages' receipts measure their take-up flags through
@@ -601,10 +606,14 @@ _STAGE_HELPER_MODULES = {
     # annuity_trust_column, as the root does (microcosm#931, ruled 9 Nov
     # (late)). It takes the carer link again on the copies by frs_disability's
     # rule, whose outside carers are placed through Carer's Allowance's
-    # balanced positions (microcosm#1095, A3).
+    # balanced positions (microcosm#1095, A3). Its income uprating reads the
+    # engine's indices through the UK donor-aging resolver's reader and growth
+    # check, whose refusal is the shared kernel's error.
     "hmrc_spi_income_spine": (
         spi_income,
         spi_rank_transport,
+        uk_donor_aging,
+        shared_donor_aging,
         annuity_trust_column,
         carers_allowance_take_up,
         copy_id_table,
@@ -868,10 +877,14 @@ _STAGE_HELPER_MODULES = {
     # regions from the FRS region map, and counts its evidence in true source
     # households, as its donor-range cap counts the sources it adjusts; so it
     # and the LISA stage, which binds it, are counting stages (microcosm#931).
+    # Its donor is aged to the build year on its declared plan, whose resolver
+    # reads vendored indices as feed-pinned ledger facts.
     "was_wealth": (
         *_ENGINE_STAGE_MODULES,
         *_PINNED_TAB_MODULES,
         *_QRF_MODULES,
+        *_DONOR_AGING_MODULES,
+        *_FEED_FACT_MODULES,
         area_home_values,
         derived_resource,
         frs_area_draw_columns,
@@ -903,6 +916,7 @@ _STAGE_HELPER_MODULES = {
         *_PINNED_TAB_MODULES,
         *_FEED_FACT_MODULES,
         *_QRF_MODULES,
+        *_DONOR_AGING_MODULES,
         frs_brma,
         gates,
         household_income,
@@ -916,11 +930,14 @@ _STAGE_HELPER_MODULES = {
     # and the support channel's names (microcosm#1106); the loader checks the
     # feed, the preparation reads the donors' age model over the take-up
     # population and uprates savings income, and the fits record their weight
-    # kinds (microcosm#931).
+    # kinds (microcosm#931). The income stage's uprating reads the engine's
+    # indices through the UK donor-aging resolver, as that stage's does.
     "property_components": (
         hmrc_property_rental,
         spi_income,
         spi_support,
+        uk_donor_aging,
+        shared_donor_aging,
         *_FEED_FACT_MODULES,
         *_QRF_MODULES,
         frs_take_up,
@@ -951,8 +968,9 @@ _STAGE_HELPER_MODULES = {
     ),
     # The energy level and prices are energy_pricing's (microcosm#1418): a
     # code-only change to them must re-key the stage (the independent review
-    # of microcosm#1420, finding 5). The LCFS and ETB donors are uprated
-    # through donor_uprating on vendored indices, the recipients' household
+    # of microcosm#1420, finding 5). The LCFS and ETB donors are aged through
+    # their declared plans on the engine's and vendored indices, the
+    # recipients' household
     # income and family roles are predictors, and bus fares are priced over
     # calendar and fiscal-year windows; the LCFS stage also rakes its energy,
     # assigns car attributes, tops up gambling and reads the DfT boardings of
@@ -966,7 +984,7 @@ _STAGE_HELPER_MODULES = {
         *_FEED_FACT_MODULES,
         *_QRF_MODULES,
         bus_fare_pricing,
-        donor_uprating,
+        *_DONOR_AGING_MODULES,
         fit_donors,
         gambling_participation,
         gates,
@@ -984,7 +1002,7 @@ _STAGE_HELPER_MODULES = {
         *_PINNED_TAB_MODULES,
         *_FEED_FACT_MODULES,
         *_QRF_MODULES,
-        donor_uprating,
+        *_DONOR_AGING_MODULES,
         gates,
         household_income,
         support_clip,
@@ -1000,7 +1018,7 @@ _STAGE_HELPER_MODULES = {
         *_QRF_MODULES,
         bus_fare_pricing,
         bus_support_pricing,
-        donor_uprating,
+        *_DONOR_AGING_MODULES,
         energy_pricing,
         etb_vat,
         gates,
@@ -1230,8 +1248,9 @@ _STAGE_HELPER_MODULES = {
         stochastic_assignment,
     ),
     # The company cars read their carriers' names and codes from frs_spine,
-    # HMRC's company car tables through their typed loader, the engine's CPI
-    # index and contribution cap, the SPI channel's EPB and tape-row flag, and
+    # HMRC's company car tables through their typed loader, the engine's
+    # contribution cap, the donor's declared aging on the engine's CPI index,
+    # the SPI channel's EPB and tape-row flag, and
     # price the cars twice through the engine adapter; their draws are keyed on
     # identity, and their receipts' support is rounded
     # (PolicyEngine/uk-autumn-budget-dashboard-2026#316). The loader checks the
@@ -1246,6 +1265,7 @@ _STAGE_HELPER_MODULES = {
         spi_support,
         trace,
         *_FEED_FACT_MODULES,
+        *_DONOR_AGING_MODULES,
         stochastic_assignment,
         *_ENGINE_STAGE_MODULES,
     ),
