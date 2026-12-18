@@ -402,13 +402,14 @@ class CheckRun:
 
     # -- carrying earlier steps -------------------------------------------------
 
-    def _carry(self, step: str, source: Path) -> None:
+    def _carry(self, step: str, source: Path, missing_file_advice: str | None) -> None:
         """Hold the stages one earlier step process saved, or note the step."""
 
         if not source.is_file():
-            self._missing.append(
-                f"the {step} step saved no check results: run that step again"
-            )
+            note = f"the {step} step saved no check results"
+            if missing_file_advice is not None:
+                note = f"{note}: {missing_file_advice}"
+            self._missing.append(note)
             return
         try:
             stages, outcomes = self._read_saved(source)
@@ -989,6 +990,7 @@ def open_check_run(
     registry: Mapping[str, GateBinding] | None = None,
     save_path: Path | str | None = None,
     carry_from: Iterable[tuple[str, Path | str]] = (),
+    missing_file_advice: str | None = None,
     discard: Iterable[Path | str] = (),
     tool: Mapping[str, Any] | None = None,
     reduced_build: ReducedBuild | None = None,
@@ -1022,6 +1024,8 @@ def open_check_run(
             set of conditions, release-candidate status or reduction is noted
             with its step's name instead, and its entries have no outcome
             here.
+        missing_file_advice: What to do about a step that saved no file, as
+            its tool's steps run; the note of such a step ends with it.
         discard: Files that steps after this one saved on an earlier run,
             removed now: what they hold came from this step's earlier result.
         tool: The namespace a US ``tool:`` check reference resolves against.
@@ -1070,7 +1074,7 @@ def open_check_run(
     for stale in discard:
         Path(stale).unlink(missing_ok=True)
     for step, source in carry_from:
-        run._carry(str(step), Path(source))
+        run._carry(str(step), Path(source), missing_file_advice)
     return run
 
 

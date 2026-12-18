@@ -520,7 +520,9 @@ conditions, release-candidate status or reduction differs from its own
 run's. A completed step whose file is missing, unreadable or noted leaves
 its entries without an outcome: on a release candidate the run stops at the
 first stage holding one of them (`evidence_absent`), and the stages after it
-are `unreached`. A build resumed from steps that ran before the tools saved
+are `unreached`. Where a file is missing, a local release runs that step
+again, and a base starts again in a new checkpoint directory, because it
+skips completed steps. A build resumed from steps that ran before the tools saved
 `check_results/<step>.json` files (microcosm#2172) has none of them: a local
 release starts again from `materialize`, and a base refuses the older
 checkpoint directory.

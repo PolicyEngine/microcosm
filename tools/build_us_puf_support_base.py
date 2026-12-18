@@ -1837,6 +1837,10 @@ def _open_base_check_run(
         results_path=_check_results_path(args),
         save_path=save_path,
         carry_from=carry_from,
+        missing_file_advice=(
+            "start the build again in a new checkpoint directory, because a "
+            "completed step does not run again"
+        ),
         tool=globals(),
         release_candidate=_gate_release_candidate(args),
         reduced_build=_gate_reduced_build(args),

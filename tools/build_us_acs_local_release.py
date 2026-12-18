@@ -3889,15 +3889,14 @@ def _local_gate_conditions(args) -> dict[str, bool]:
     return {"staging_location_rule_block_v1": rule == BLOCK_V1_LOCATION_RULE}
 
 
-def _local_gate_reduced_build(args, step: str) -> ReducedBuild | None:
-    """The run's reduction, and ``None`` for a full build.
+def _local_gate_sample(args, step: str) -> tuple[float | None, int | None]:
+    """The run's sample fraction and its staging file's household cap, each
+    ``None`` where the run has none.
 
     A sample build draws a development rung (``--sample-fraction`` below 1,
     which the steps after materialize read from the checkpoint's run
     identity, as the resource plan does), runs on a staging file built with
-    ``--max-households``, or both. The reduction states the fraction and the
-    cap, never how many households were drawn, so every step of one run
-    states the same one.
+    ``--max-households``, or both.
     """
 
     known, sample = (
@@ -3911,7 +3910,21 @@ def _local_gate_reduced_build(args, step: str) -> ReducedBuild | None:
         fraction = getattr(args, "sample_fraction", None)
         if fraction is not None and fraction >= 1:
             fraction = None
-    household_cap = _staging_household_cap(args)
+    return fraction, _staging_household_cap(args)
+
+
+def _local_gate_reduced_build(args, step: str) -> ReducedBuild | None:
+    """The run's reduction, and ``None`` for a full build.
+
+    The reduction states the fraction and the cap
+    (:func:`_local_gate_sample`), never how many households were drawn, so
+    every step of one run states the same one. It leaves out a recorded cap
+    below 1, which no reduction can state: package refuses the staging file.
+    """
+
+    fraction, household_cap = _local_gate_sample(args, step)
+    if household_cap is not None and household_cap < 1:
+        household_cap = None
     if fraction is None and household_cap is None:
         return None
     return ReducedBuild(sample_fraction=fraction, household_cap=household_cap)
@@ -3919,10 +3932,10 @@ def _local_gate_reduced_build(args, step: str) -> ReducedBuild | None:
 
 def _local_gate_release_candidate(args, step: str) -> bool:
     """Whether the run may ship: a full build is a release candidate, and a
-    sample build (:func:`_local_gate_reduced_build`) is not. Package refuses
-    a sample build before its checks."""
+    sample build (:func:`_local_gate_sample`) is not. Package refuses a
+    sample build before its checks."""
 
-    return _local_gate_reduced_build(args, step) is None
+    return _local_gate_sample(args, step) == (None, None)
 
 
 def _local_check_results_path(args) -> Path:
@@ -3977,6 +3990,7 @@ def _open_local_check_run(args, step: str) -> CheckRun:
             (earlier, _local_step_check_results_path(args, earlier))
             for earlier in _LOCAL_GATE_STAGES[:index]
         ],
+        missing_file_advice="run that step again",
         discard=[
             _local_step_check_results_path(args, later)
             for later in _LOCAL_GATE_STAGES[index + 1 :]
