@@ -363,7 +363,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#1543's fit input checks in microcosm.fit.qrf move it again.
             # microcosm#1641 moves it again: docstring and comment wording in
             # solve and ssi_take_up, and the calibration contract's renamed modes.
-            # microcosm#1585's us/checks.json row in country_package.json moves it.
+            # microcosm#1585's us/gates.json row in country_package.json moves it.
             # The in-place QRF leaf array in microcosm.fit.qrf moves it again.
             # The ACS transfer fitting and drawing one QRF target at a time
             # moves it again (acs_transfer's attested bytes; no draw changes).
@@ -427,7 +427,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # again.
             # microcosm#2125's joint SNAP fill note in the stage assets moves
             # it again.
-            "spec_sha256": "10069aa325f8abdac33f7d1ecf367d3f368331eb9e9e89f7042db8bcfed51902",
+            # Taking the national gates' thresholds from us/checks.json alone
+            # (microcosm#1585 item 11) moves it again through the seed protocol.
+            "spec_sha256": '88aa99a96fb269556c7ba728892579694f37186119f9ebd0003204531e3c32e8',
         },
     }
 

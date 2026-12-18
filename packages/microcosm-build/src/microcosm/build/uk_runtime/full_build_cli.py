@@ -78,6 +78,7 @@ from microcosm.build.run_outcome import (
     classify_return,
 )
 from microcosm.build.termination import BuildTerminatedError, raise_on_sigterm
+from microcosm.data.registry import spec_for_release
 from microcosm.graph import (
     ArtifactInput,
     CompiledGraph,
@@ -260,7 +261,7 @@ from .spine_posture import (
     spec_roster,
     stage_roster,
 )
-from .staging import UK_STAGED_DATASET_REPOSITORY, UK_STAGING_REPOSITORY
+from .staging import UK_STAGING_REPOSITORY
 from .weight_year import uk_dataset_year_frame
 
 if TYPE_CHECKING:
@@ -853,10 +854,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Validate the request and print the compiled operation inventory without fitting or writing files.",
     )
     add_staging_arguments(parser, repository=UK_STAGING_REPOSITORY)
-    add_staged_dataset_arguments(parser, repository=UK_STAGED_DATASET_REPOSITORY)
+    add_staged_dataset_arguments(parser)
     args = parser.parse_args(argv)
     validate_staging_arguments(parser, args)
-    validate_staged_dataset_arguments(parser, args)
     if args.input_h5 is None and any(
         (args.input_sidecar, args.input_spine_gates, args.input_sha256)
     ):
@@ -867,7 +867,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error(
             "Historical size checkpoints bind an input H5; raw builds resume using --graph-store."
         )
-    resolve_role_arguments(args)
+    posture = resolve_role_arguments(args)
+    if args.staged_dataset_repo_id is None:
+        # The release's registry entry names where its bundles are staged; a
+        # release with no entry leaves the option unset, which remote
+        # staging refuses below.
+        try:
+            args.staged_dataset_repo_id = spec_for_release(
+                posture.release_id
+            ).staged_bundle_repo
+        except ValueError:
+            pass
+    validate_staged_dataset_arguments(parser, args)
     return args
 
 

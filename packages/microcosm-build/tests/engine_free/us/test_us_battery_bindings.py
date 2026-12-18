@@ -1,17 +1,20 @@
 """US check-file parts and bindings over today's gates (microcosm#1585 item 11).
 
 ``us/checks.json`` declares every US gate the four build tools evaluate; the
-battery decides the base builder's (PR 3b) and the ACS local release tool's
-(PR 3c), and runs beside the other two tools' own gates in shadow (PR 2).
-These tests hold the spec to today's code. Each part (base, pool, national, local)
-holds the entries of its stages, with pinned digests; every declared threshold equals the
-constant or keyword default today's gate uses, but for the ACS local
-release's own thresholds, which only the spec holds; every declared entry is
-wired at a site in its tool, a shadow site calling the gate its binding calls; and
-a fault injected into a shadowed gate fails it identically in today's code
-and in the battery, in the entry's own phase. The fault injection of the
-tools whose gates the battery decides, where it blocks, is in
-``test_us_puf_support_base_gate_battery.py`` and
+battery decides the base builder's (PR 3b), the national release's (PR 3d)
+and the ACS local release tool's (PR 3c), and runs beside the pool tool's
+own gates in shadow (PR 2). These tests hold the spec to today's code. Each
+part (base, pool, national, local) holds the entries of its stages, with
+pinned digests; every declared threshold equals the constant or keyword
+default today's gate uses, but for the thresholds whose constant went once
+their tool decided (PR 3c, PR 3d), which only the spec holds and the gate
+takes from its entry; every declared entry is wired at a site in its tool, a
+shadow site calling the gate its binding calls; and a fault injected into a
+shadowed gate fails it identically in today's code and in the battery, in
+the entry's own stage. The fault injection of the tools whose gates the
+battery decides, where it blocks, is in
+``test_us_puf_support_base_gate_battery.py``,
+``test_us_fiscal_refresh_gate_battery.py`` and
 ``test_us_acs_local_gate_battery.py``.
 """
 
@@ -40,6 +43,7 @@ from microcosm.build.us_runtime.battery_bindings import (
     USCheckBinding,
     declared_value,
     resolve_reference,
+    us_declared_thresholds,
     us_entry_thresholds,
     us_gate_registry,
     us_gate_specs,
@@ -67,9 +71,9 @@ from test_support.microcosm_build.us_gate_shadow import (
 
 #: The parts of us/checks.json, each wired in its tool.
 WIRED_PARTS = ("base", "pool", "national", "local")
-#: The parts their tools still run in shadow; the battery decides base's and
-#: local's.
-SHADOW_PARTS = ("pool", "national")
+#: The part its tool still runs in shadow; the battery decides base's,
+#: national's and local's.
+SHADOW_PARTS = ("pool",)
 
 #: Each part's pinned digests. They move only when the part's entries,
 #: parameters, stages or the manifest's policy line do. The policy line's
@@ -112,21 +116,24 @@ PART_PINS: dict[str, dict[str, str]] = {
         # the QRF tail gate's notes, which now say it grades base weights, by
         # the child-support channel floor (0.002 to 0.001, #1676), by the
         # relationship gate's unmarried-partner share band (#38), by the CPS
-        # educational-attainment signal gate's entry (#1356), and by the
-        # infant-support entry (#1888), which grades only the age-0 count.
+        # educational-attainment signal gate's entry (#1356), by the
+        # infant-support entry (#1888), which grades only the age-0 count, by
+        # the removal of the base-versus-reference input-mass entry, and by the
+        # six entries' run conditions, the waivable entries and their notes
+        # and the release checks' sample record (#1585 item 11, PR 3d).
         # Moved by the policy text's rewrite (review of #2023).
         # Moved by the export input-mass entry, which now compares with the
         # national line's current build on the shared rule (microcosm#2088),
         # then by its values, structural columns and summed term (María's
         # ruling of 16 December 2026).
         "gates_manifest_sha256": (
-            "5cd19e99f787e73ca993573382270dda7539d8c062898d1836528540c3959964"
+            "497ac8b2e46a9bc86f9fa8a0725d048e4ce098c7d694aaeb0e8680887a7633b9"
         ),
         "policy_sha256": (
-            "43012b02d9e398ff5e5924042a4a99513ccf04d57efd3836aefa9a3873b03ca6"
+            "94cce5a6dbfb378ca4d162a83fd08908df7592fdb3d58fdc7f58feb1840aba7b"
         ),
         "spec_fingerprint": (
-            "8c27c6fb0d0ead681fd2def19bc05312ed13d48e5a21a22719a683ee1c9c636c"
+            "1bdc8fb8bedacea638e1bfee82bf6cbfb45a6b331472c248d936d87a1c824344"
         ),
     },
     "local": {
@@ -284,9 +291,11 @@ def test_every_routed_threshold_equals_todays_default(part) -> None:
             if key in spec.flags:
                 today = getattr(parsed, spec.flags[key])
             elif defaults[key].default is inspect.Parameter.empty:
-                # No value in code: the check file is the only source.
-                assert part == "local", (entry.id, key)
-                assert key in CHECK_FILE_ONLY_THRESHOLDS[spec.check], (entry.id, key)
+                # No value in code: the check file is the only source. ACS
+                # local's are listed in CHECK_FILE_ONLY_THRESHOLDS; the
+                # national release's went once it decided (PR 3d).
+                local_only = CHECK_FILE_ONLY_THRESHOLDS.get(spec.check, frozenset())
+                assert part != "local" or key in local_only, (entry.id, key)
                 continue
             else:
                 today = defaults[key].default
@@ -362,6 +371,37 @@ def test_the_local_take_up_share_bands_are_pinned_to_the_shared_bands() -> None:
     assert bands
     for column, band in bands.items():
         assert band is US_TAKE_UP_SHARE_BAND[column], column
+
+
+@pytest.mark.parametrize("part", WIRED_PARTS)
+def test_the_battery_gives_every_gate_each_keyword_it_requires(part) -> None:
+    # A gate whose constant went takes the threshold as a keyword with no
+    # default, so its binding must route it, and every entry declare it.
+    binding = _check_binding(part)
+    for check, spec in binding.checks.items():
+        gate = resolve_reference(spec.gate, tool=binding.tool)
+        required = {
+            name
+            for name, parameter in inspect.signature(gate).parameters.items()
+            if parameter.kind is inspect.Parameter.KEYWORD_ONLY
+            and parameter.default is inspect.Parameter.empty
+        }
+        assert required <= set(spec.parameters) | set(spec.arguments), (
+            check,
+            sorted(required - set(spec.parameters) - set(spec.arguments)),
+        )
+
+
+@pytest.mark.parametrize("part", ("base", "national"))
+def test_declared_thresholds_are_what_the_battery_routes(part) -> None:
+    binding = _check_binding(part)
+    for entry in _check_entries(part):
+        spec = binding.checks[entry.parameters["check"]]
+        declared = us_declared_thresholds(entry.id)
+        assert set(declared) == set(spec.parameters) & set(entry.parameters)
+        assert _same(declared, {key: entry.parameters[key] for key in declared})
+    with pytest.raises(ValueError, match="declares no entry"):
+        us_declared_thresholds(f"us_{part}_no_such_entry")
 
 
 @pytest.mark.parametrize("part", WIRED_PARTS)
@@ -543,25 +583,28 @@ def test_the_audit_site_calls_the_shared_bindings_own_gate(part) -> None:
     assert tool.weights_audit_gate is DEFAULT_REGISTRY["weights_audit"].gate
 
 
-def test_a_declared_threshold_off_todays_constant_fails_closed_and_blocks(
-    tmp_path,
-) -> None:
-    # The pin is live: a spec edit that today's constant does not follow
-    # fails the gate closed at its next evaluation, and the base builder's
-    # battery, which decides, blocks there.
+def _altered_base_manifest(entry_id: str, **parameters):
     base_part = us_part_manifest("base")
-    altered = replace(
+    return replace(
         base_part,
         gates=tuple(
-            replace(
-                entry,
-                parameters={**entry.parameters, "pregnant_share_band": [0.0, 1.0]},
-            )
-            if entry.id == "us_base_pregnancy"
+            replace(entry, parameters={**entry.parameters, **parameters})
+            if entry.id == entry_id
             else entry
             for entry in base_part.gates
         ),
     )
+
+
+def test_a_declared_threshold_off_todays_constant_fails_closed_and_blocks(
+    tmp_path,
+) -> None:
+    # The pin is live where a constant stays (code outside the battery still
+    # reads it): a spec edit that the constant does not follow fails the gate
+    # closed at its next evaluation, and the base builder's battery, which
+    # decides, blocks there.
+    entry_id = "us_base_housing_inputs_pre_clone"
+    altered = _altered_base_manifest(entry_id, rent_share_band=[0.0, 1.0])
     battery = USGateEnforcement(
         altered,
         part="base",
@@ -572,12 +615,41 @@ def test_a_declared_threshold_off_todays_constant_fails_closed_and_blocks(
         conditions={"block_ladder_artifact": True, "location_rule_block_v1": False},
     )
     with pytest.raises(GateBatteryBlockedError) as blocked:
-        battery.gate(["us_base_pregnancy"], EvidenceContext(frame=object()))
-    assert blocked.value.blocking_gate_ids == ("us_base_pregnancy",)
-    outcome = battery.outcome("us_base_pregnancy")
+        battery.gate([entry_id], EvidenceContext(frame=object()))
+    assert blocked.value.blocking_gate_ids == (entry_id,)
+    outcome = battery.outcome(entry_id)
     assert outcome.status is GateStatus.FAILED
     assert "evaluation_error" in outcome.result.details
     assert "differs from today's" in outcome.result.failures[0]
+
+
+def test_a_routed_threshold_reaches_its_gate_from_the_entry(
+    tmp_path, monkeypatch
+) -> None:
+    # Its constant went: the gate takes the entry's value, whatever it is.
+    altered = _altered_base_manifest(
+        "us_base_pregnancy", pregnant_share_band=[0.0, 1.0]
+    )
+    tool = vars(load_us_gate_tool("base"))
+    seen = []
+
+    def gate(frame, **thresholds):
+        seen.append(thresholds)
+        return GateResult(name="pregnancy_signal", passed=True)
+
+    monkeypatch.setitem(tool, "us_pregnancy_signal_gate", gate)
+    battery = USGateEnforcement(
+        altered,
+        part="base",
+        release_id="us-base-altered",
+        report_path=tmp_path / "us_base.gate_battery_report.json",
+        registry=us_gate_registry("base", tool=tool),
+        release_candidate=True,
+        conditions={"block_ladder_artifact": True, "location_rule_block_v1": False},
+    )
+    battery.gate(["us_base_pregnancy"], EvidenceContext(frame=object()))
+    assert seen == [{"pregnant_share_band": (0.0, 1.0)}]
+    assert battery.outcome("us_base_pregnancy").status is GateStatus.PASSED
 
 
 def _local_battery(tmp_path, *, release_candidate: bool = True) -> USGateEnforcement:
@@ -733,46 +805,55 @@ def test_the_infant_support_binding_passes_every_argument(tmp_path, period) -> N
     # comes from the base frame, so the battery's verdict and details match a
     # direct call only when every argument arrives (review of #1892, round 2).
     tool = vars(load_us_gate_tool("national"))
-    shadow = _shadow(tmp_path, "national")
+    battery = USGateEnforcement(
+        us_part_manifest("national"),
+        part="national",
+        release_id="us-national-infant-support",
+        report_path=tmp_path / "us_national.gate_battery_report.json",
+        registry=us_gate_registry("national", tool=tool),
+        release_candidate=True,
+        conditions={
+            "frozen_support_selection": False,
+            "exact_k_arm": False,
+            "cps_educational_attainment": False,
+            "scf_education_debt": False,
+        },
+    )
     registry = TargetRegistry(
         [_age_0_target(90.0, 2023), _age_0_target(100.0, 2024)], country="us"
     )
     export = _infant_frame([100.0], infants=1)
     base = _infant_frame([50.0, 50.0], infants=2)
 
-    def direct() -> GateResult:
-        return tool["us_infant_support_signal_gate"](
-            export, target_registry=registry, starting_frame=base, period=period
-        )
-
-    with active_gate_shadow(shadow):
-        result = shadow_gate(
-            "us_national_infant_support",
-            direct,
-            EvidenceContext(
-                frame=export,
-                artifacts={
-                    "target_registry": registry,
-                    "base_frame": base,
-                    "period": period,
-                },
-            ),
-        )
-    expected = direct()
-    assert result.passed is (period == 2024)
-    assert (result.passed, result.failures) == (expected.passed, expected.failures)
-    assert result.details["age_0_target"]["value"] == (
-        90.0 if period == 2023 else 100.0
+    # The terminal batch's path: evaluated without stopping.
+    (outcome,) = battery.evaluate(
+        ("us_national_infant_support",),
+        EvidenceContext(
+            frame=export,
+            artifacts={
+                "target_registry": registry,
+                "base_frame": base,
+                "period": period,
+            },
+        ),
     )
-    assert result.details["starting_age_0_effective_sample_size"] == 2.0
-    outcome = shadow.outcome("us_national_infant_support")
-    assert outcome is not None
+    expected = tool["us_infant_support_signal_gate"](
+        export,
+        target_registry=registry,
+        starting_frame=base,
+        period=period,
+        **us_declared_thresholds("us_national_infant_support"),
+    )
+    assert expected.passed is (period == 2024)
     assert outcome.status is (
         GateStatus.PASSED if period == 2024 else GateStatus.FAILED
     )
     assert outcome.result.failures == expected.failures
     assert outcome.result.details == expected.details
-    assert shadow.differences() == ()
+    assert outcome.result.details["age_0_target"]["value"] == (
+        90.0 if period == 2023 else 100.0
+    )
+    assert outcome.result.details["starting_age_0_effective_sample_size"] == 2.0
 
 
 def test_only_a_mapping_gate_takes_a_failure_line_maker() -> None:
