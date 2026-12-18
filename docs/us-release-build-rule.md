@@ -339,8 +339,12 @@ A US national build and its certification are two steps (microcosm#1585 item
   process and all its descendants (worker-pool processes, child interpreters
   and the emitter), read every 0.5 seconds: the largest total
   (`tree_peak_footprint_bytes`), the tool's own process's largest
-  (`main_process_peak_footprint_bytes`) and the largest any one descendant
-  reached (`largest_child_peak_footprint_bytes`). They also record the tree's
+  (`main_process_peak_footprint_bytes`), the largest any one descendant
+  reached (`largest_child_peak_footprint_bytes`) and the largest total, at one
+  reading, of the tool's own process and its largest descendant at that
+  reading (`main_and_largest_child_peak_footprint_bytes`): what the tool and
+  one worker held at the same moment, which the per-stage cost model keeps as
+  `one_worker_peak` (tracker task 3.1 · 2). They also record the tree's
   CPU time during the stage (`tree_cpu_user_seconds`,
   `tree_cpu_system_seconds`), the number of footprint readings
   (`footprint_readings`) and the stage's elapsed time (`wall_seconds`). The
