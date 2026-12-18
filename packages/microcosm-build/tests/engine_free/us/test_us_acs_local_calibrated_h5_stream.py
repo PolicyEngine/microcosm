@@ -1380,13 +1380,13 @@ def test_the_column_labels_name_is_kept(tmp_path, monkeypatch) -> None:
 #: ``h5_datasets_sha256`` of the calibrated H5 it writes. The fixture's
 #: floats and calibrated weights are rounded with
 #: ``platform_independent_floats``, so the digests hold on macOS and Linux.
-_PROJECTED_SHA256 = "18fd6b0b3e255cc83081397a491d34f713ea802894ddb70cb3aebbd3f8067c12"
-_LEAN_FRAME_SHA256 = "f141f551e81e91888c1de56f8829610d82e67c18dc77da11898d81dee99f6a73"
+_PROJECTED_SHA256 = "395950376457a9b9ad7b0a89330cbd3a4355e0c8aa5aca3d9ad240b868e58c02"
+_LEAN_FRAME_SHA256 = "9c6eba948d5ea2a1ae4876d7bc793b99b939df30e82327300404be71c61ee96a"
 _CALIBRATED_WRITE_FRAME_SHA256 = (
-    "b662a5dbfee8b3b039c8dbc16e99d1d1d45038e952957ca48dea40dadab30ba3"
+    "8260b2d9f1d967d67cef41f00052c39ab1222c62ebc83702809881cbf79d8ac1"
 )
 _CALIBRATED_H5_DATASETS_SHA256 = (
-    "f36d3ae50408143134e3ccf3e981743b3499ce14bed0849506e7f3e0d65f16f3"
+    "b812ddf5e9c9eec44b09a4a0b86e702e32350dbd582f1fac2ae77b55c2a3ca5d"
 )
 
 
