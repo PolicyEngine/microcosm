@@ -428,7 +428,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#2125's joint SNAP fill note in the stage assets moves
             # it again.
             # microcosm#453's child-disability stage moves it again.
-            "spec_sha256": '10069aa325f8abdac33f7d1ecf367d3f368331eb9e9e89f7042db8bcfed51902',
+            "spec_sha256": 'd600284356fe4d7469f574f40f6cd7a0c2ae76f4db499e335c81201ee4fd3153',
         },
     }
 

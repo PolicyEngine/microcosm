@@ -430,8 +430,8 @@ _PINS: dict[str, tuple[int, str]] = {
         3,
         "6a781915fd491d2c4b16d2b7d482f69cf362c904130093c59f9629f7a319269b",
     ),
-    "resolved_seed_protocol": (861, 'bea99ad6425b3f4c1371e4a5083546b0b644746d0fee62221f30c31090ed193e'),
-    "resolved_seed_site_bindings": (283, '368fc19a8f07c4abf38ebcf2fbc4414d33c403c0f1f9881c2d2e3f5d6160feb6'),
+    "resolved_seed_protocol": (861, '452cf832be1016ecac8e423176c73d6cf9b74e194b3ffc2e38f946935daa7f59'),
+    "resolved_seed_site_bindings": (283, 'd491b548a2b230fc55cde448c29af37f062cf5f2a185f0bdfc6053d7979ebe05'),
     "resolved_vintage_authorities": (
         67,
         "3f49902e745368ce8df0ad338a1697b76fd3299d35959977d36a8c09690ffb10",
@@ -456,7 +456,7 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "d6782c5de5bbed1bdc6bf653c4a6d4aadcad4ccc72d35e1092e130fcb04680a3",
     ),
-    "source_stages": (2023, '4ecf5d5871483bcb0e598df3a7d1d72c3d68aff8ea076c97fa43f3c7d11a4b95'),
+    "source_stages": (2023, '6088b6c5d181a72d89799d70301085eeddb58afed4e81e4ea7dad4c0e278a8aa'),
     "spine_assembly_household_mass_shares": (
         2,
         "2ef5d8ca4955d8fa99c723192e4cd948adfc5cb6d05b0c1edef1e28d110cdb2f",
@@ -478,7 +478,7 @@ _PINS: dict[str, tuple[int, str]] = {
         17,
         "29c6c1b3243e178783e7ab139993ba3a9b42d62edd4e9e4e1f3b28688daf2c6d",
     ),
-    "spine_seed_site_bindings": (283, 'dfa7ae701f62f7b1f06954798d29cfba3fc53a0be21e1751646d1f5bafd6071f'),
+    "spine_seed_site_bindings": (283, 'd2974ad3222a7ca0027a6ca987869626814cb5bd26482050919b5e5505f5acd2'),
     "spine_support_roles": (
         29,
         "287f107f82a17a06c57cf50fbd81532ab616f7a1f8c0fdd2038a35065291addf",

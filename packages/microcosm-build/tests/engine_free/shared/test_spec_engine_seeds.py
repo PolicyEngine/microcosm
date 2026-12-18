@@ -534,7 +534,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # (microcosm#453).
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '6a3447ea77cd17d7ebf64d9becee7dad223fdd9a035a5fabbfba25621b8a1c8f'
+        == 'e666860f12f908bf3d0b5ada616c2bb1620b8549c7ea48ea3acd0871a1686f92'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
