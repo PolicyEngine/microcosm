@@ -382,15 +382,15 @@ EXPECTED_LEGACY_RELEASE_REGEX = EXPECTED_RELEASE_REGEX.replace(
 EXPECTED_HASHES = {
     "acs_group_predictors": "a927bb7ecf3e84f54c93583ab79318654514ac546aefafba67da5285615fbd60",
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
-    "authority": '785fcb453d095c72b59fbc00427f79359bacaf1b0bf678665b42646d12151248',
-    "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
-    "full_checkpoint": 'be2a399bdda839515b46f59e0dd902d625109bdaca5251066c7d6a30b63688ba',
-    "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
-    "graph_nodes": '58fcdf4504418e12c4a13a7cfa6090cfcfaa6a2ee9f551ebb77da4cc07684ae9',
+    "authority": 'f84558a7b117c733b65e66c9c6f7fdc68d2488c986c6c94b1fb449f0a7a428f6',
+    "early_families": 'acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a',
+    "full_checkpoint": '1de97b13df7f5fa0cc1a13b081692fb829c1c6ef535a89a681dc1e332c2d5ba0',
+    "gap_fill_schedule": 'e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0',
+    "graph_nodes": 'db0772ef010996f6c453c5082ba7ed4e4c0b6573c77c134bd907a0d12652a099',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": '3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462',
-    "late_resource_semantics": 'af406e3e4cb2d2b0a4ed6e3f9024ae60bd482c9e718fca78fe0c59ae16a79b43',
-    "late_schedule": 'c99fcae40f1afa474d06cff7ce8fc239d9a57fc39642df8103c56b7cc5507430',
+    "late_resource_semantics": 'c5beb7f281e711965b2c8b86a474a533fcc4370196644efff9faa319f798fd09',
+    "late_schedule": '154cd01420268146cb235816bb2585c13d9fdc2b1f0fdb52e01b18299ba83b52',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
     # #1258: puf_support's source bytes carry the S-corp leaf from the
@@ -512,8 +512,10 @@ EXPECTED_HASHES = {
     # change.
     # microcosm#453's child-disability stage moves both again: its donor and
     # tie draws join the protocol, which attests the module that makes them.
-    "seed_map": '675de3ea0f034bb1eede8e4081266b5062b2345e2281f439e6f7b32a88143045',
-    "seed_protocol": '9e6e4dde669cfdef74c7e50e949c561adbb55dbaaed736154d99e9a2f655928c',
+    # microcosm#2173's federal pension leaf moves both again: the ACS
+    # transfer's attested module changes; no draw does.
+    "seed_map": 'e1df6a4350c1e7edd700551390d0f6eda9871151e2a60e2355683d623070daeb',
+    "seed_protocol": 'fe129b5ce0e05f0f411f64548616f75887edee4ce7690239b8f3d3a5003fc1cd',
     "source_manifest": '4bd10d12b9533a68889170c749bac05f31409424a97ecfaceee5e3c288e0bcb9',
     "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
@@ -571,7 +573,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "adapter_surfaces": 13,
     "authority_components": 9,
     "early_families": 13,
-    "early_targets": 50,
+    "early_targets": 51,
     "itemization_batches": 5,
     "itemization_targets": 39,
     "late_groups": 19,
@@ -580,13 +582,13 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "primary_effective_predictor_tuples": 65,
     "primary_families": 1,
     "primary_targets": 65,
-    "producer_authored_outputs": 93,
-    "producer_compiled_outputs": 230,
-    "producer_inputs": 2768,
+    "producer_authored_outputs": 94,
+    "producer_compiled_outputs": 231,
+    "producer_inputs": 2769,
     "producer_nodes": 38,
     "producer_virtual_resources": 75,
     "release_rungs": 5,
-    "resolved_references": 352,
+    "resolved_references": 353,
     "seed_owner_bindings": 114,
     "seed_owner_rows": 55,
     "seed_sites": 55,
@@ -600,7 +602,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "take_up_pipeline_steps": 37,
     "take_up_programs": 24,
     "typed_artifacts": 84,
-    "typed_columns": 183,
+    "typed_columns": 184,
     "typed_entities": 8,
     "typed_scopes": 7,
 }
@@ -878,7 +880,7 @@ def build_inventory_coverage(
         "early_gap_fill_plan_exact",
         clauses={
             "early family count differs": len(early) == 13,
-            "early target count differs": early_targets == 50,
+            "early target count differs": early_targets == 51,
             "early family content digest differs": sha256_json(early)
             == EXPECTED_HASHES["early_families"],
             "compiled gap-fill plan differs": _json_equal(
@@ -895,7 +897,7 @@ def build_inventory_coverage(
         },
         expected={
             "families": 13,
-            "targets": 50,
+            "targets": 51,
             "sha256": EXPECTED_HASHES["early_families"],
         },
     )
@@ -1166,7 +1168,7 @@ def build_inventory_coverage(
         "producer_inputs_exact",
         clauses={
             "producer input rows differ": inputs_exact,
-            "input row count differs": input_count == 2768,
+            "input row count differs": input_count == 2769,
         },
         homes=("/imputation/producer_graph/nodes/*/inputs",),
         consumers=(
@@ -1174,7 +1176,7 @@ def build_inventory_coverage(
             "compiler_ir.node_slices",
         ),
         observed={"rows": input_count},
-        expected={"rows": 2768, "relation": "source rows preserved exactly"},
+        expected={"rows": 2769, "relation": "source rows preserved exactly"},
     )
     outputs_exact = set(expected_outputs) == set(compiled_by_id) and all(
         _json_equal(
@@ -1190,9 +1192,9 @@ def build_inventory_coverage(
         "producer_outputs_exact",
         clauses={
             "compiled outputs differ from typed closure": outputs_exact,
-            "authored output count differs": authored_output_count == 93,
+            "authored output count differs": authored_output_count == 94,
             "compiled output count differs": compiled.producer_graph.compiled_output_count
-            == 230,
+            == 231,
         },
         homes=(
             "/imputation/producer_graph/nodes/*/outputs",
@@ -1207,8 +1209,8 @@ def build_inventory_coverage(
             "compiled_rows": compiled.producer_graph.compiled_output_count,
         },
         expected={
-            "authored_rows": 93,
-            "compiled_rows": 230,
+            "authored_rows": 94,
+            "compiled_rows": 231,
             "relation": "typed closure exact",
         },
     )

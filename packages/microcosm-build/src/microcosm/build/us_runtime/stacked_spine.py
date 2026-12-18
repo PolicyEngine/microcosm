@@ -178,6 +178,7 @@ from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_PERSON_LEAVES,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     US_PUF_SUPPORT_FIT_NAME,
     bind_puf_clone_attachment_tail_descendant,
@@ -300,6 +301,7 @@ _LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256 = (
 _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS = frozenset(
     {
         "taxable_public_pension_income",
+        "taxable_federal_pension_income",
         "tax_exempt_public_pension_income",
     }
 )
@@ -2647,6 +2649,7 @@ _EXPLICIT_ORIGIN_BATTERY_METRIC_DECLARATIONS: Mapping[
                 "puf_tax_itemization",
                 "taxable_public_pension_income",
             ),
+            ("person", "puf_tax_itemization", "taxable_federal_pension_income"),
             ("person", "puf_tax_itemization", "taxable_ira_distributions"),
             ("person", "puf_tax_itemization", "social_security_retirement"),
             ("person", "puf_tax_itemization", "social_security_disability"),
@@ -9183,9 +9186,9 @@ _canonical_full_transfer_keys = set(
     _surface_target_keys(_freeze_target_families(pool_transfer_target_families()))
 )
 if (
-    len(_canonical_surface_keys) != 143
-    or len(set(_canonical_surface_keys)) != 143
-    or len(_canonical_early_transfer_keys) != 50
+    len(_canonical_surface_keys) != 144
+    or len(set(_canonical_surface_keys)) != 144
+    or len(_canonical_early_transfer_keys) != 51
     or len(_canonical_late_transfer_keys) != 72
     or len(_canonical_late_puf_producer_keys) != 44
     or len(_canonical_late_source_producer_keys) != 30
@@ -9196,7 +9199,7 @@ if (
     or _canonical_early_transfer_keys & _canonical_late_transfer_keys
     or _canonical_early_transfer_keys | _canonical_late_transfer_keys
     != _canonical_full_transfer_keys
-    or len(_canonical_full_transfer_keys) != 122
+    or len(_canonical_full_transfer_keys) != 123
     or set(_plan_target_keys(_CANONICAL_STACKED_GAP_FILL_PLAN_ANCHOR))
     != _canonical_early_transfer_keys
     or not _canonical_full_transfer_keys.issubset(_canonical_surface_keys)
@@ -9216,9 +9219,9 @@ if (
     )
 ):
     raise RuntimeError(
-        "Canonical stacked authority must partition the exact 122-target "
-        "transfer surface into 50 early gap-fill and 72 post-PUF targets "
-        "inside an exact 143-target terminal surface and metric registry; "
+        "Canonical stacked authority must partition the exact 123-target "
+        "transfer surface into 51 early gap-fill and 72 post-PUF targets "
+        "inside an exact 144-target terminal surface and metric registry; "
         "the late surface must be exactly covered by 44 PUF-clone and 30 "
         "ASEC-source producer targets with their declared two-target overlap."
     )
@@ -12734,7 +12737,7 @@ def assert_stacked_tail_cells_preserved(
         (
             "person",
             frozenset(PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS),
-            PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
+            PUF_TAX_DETAIL_PERSON_LEAVES,
         ),
         (
             "tax_unit",

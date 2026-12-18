@@ -1123,7 +1123,10 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # microcosm#453 moves the identity again: it binds the take-up
         # contract, which gains the under-18 research-rate exception. pool_h5
         # and agreement remain unchanged.
-        "manifest": "efaef156839a9eef85e6125def79565042b151b94d222ebbcd36655921e97f70",
+        # microcosm#2173 moves it again: the federal pension share policy joins
+        # the ACS transfer contract and the pool engine contracts; pool_h5 and
+        # agreement are still unchanged.
+        "manifest": "1d923364f396f2265cc4fb107df6039518bd90a6b78333dce21598e5ff7be26e",
     }
 
 

@@ -872,10 +872,55 @@
         "source_person_key_precedence",
         "target"
        ]
+      },
+      "taxable_federal_pension_income": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "donor_filter": {
+         "const": "observed_pair_with_positive_public_dollars"
+        },
+        "enabled": {
+         "type": "boolean"
+        },
+        "encoding": {
+         "const": "federal_dollars_divided_by_public_dollars"
+        },
+        "invalid_pairs": {
+         "const": "refuse"
+        },
+        "parent": {
+         "const": "taxable_public_pension_income"
+        },
+        "positive_public_recipient": {
+         "const": "drawn_share_times_resolved_public_dollars"
+        },
+        "sha256": {
+         "$ref": "defs.schema.json#/$defs/sha256"
+        },
+        "target": {
+         "const": "taxable_federal_pension_income"
+        },
+        "zero_public_recipient": {
+         "const": "zero_without_draw"
+        }
+       },
+       "required": [
+        "donor_filter",
+        "enabled",
+        "encoding",
+        "invalid_pairs",
+        "parent",
+        "positive_public_recipient",
+        "sha256",
+        "target",
+        "zero_public_recipient"
+       ]
       }
      },
      "required": [
-      "is_pregnant"
+      "is_pregnant",
+      "taxable_federal_pension_income"
      ]
     },
     "tenure_codes": {

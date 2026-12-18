@@ -1047,6 +1047,8 @@ def _materialize_county_fixture(
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_spm_units", lambda *_a: None)
+    # This county fixture has no pension columns.
+    monkeypatch.setattr(module, "_require_local_pensions", lambda *_a: None)
     # Nor the engine it ran on; this test checks county hooks only.
     monkeypatch.setattr(module, "_require_staging_engine", lambda *_a, **_k: None)
 

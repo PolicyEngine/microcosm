@@ -827,6 +827,8 @@ def test_materialize_binds_the_age_groups_and_their_state_totals(
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
+        # This state age fixture has no pension columns.
+        "_require_local_pensions",
         # The fixture's staging summary records no engine, which materialize
         # refuses (microcosm#1661); the release-tool tests cover that refusal.
         "_require_staging_engine",
