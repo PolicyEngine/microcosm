@@ -997,7 +997,7 @@
         },
         "evidence_sha256": "9edfc43dd73a0e0a8b6bd24a21b9828bb53d4b688c2ef1b4b8b9721f2df78809",
         "failures": [
-          "lcfs_consumption: the stage recorded no donor_uprating receipt.",
+          "lcfs_consumption: the stage recorded no donor_aging receipt.",
           "lcfs_consumption: the stage recorded no energy_pricing receipt.",
           "lcfs_consumption: the stage recorded no bus_pricing receipt.",
           "lcfs_consumption: the stage recorded no road_fuel_level receipt."
@@ -3476,5 +3476,5 @@
     }
   },
   "procedure": "Run with main's code at recorded_at, before microcosm.build.check_registry existed, and its own name tables. Each US scope's tool loaded, its gates replaced with test_support.microcosm_build.check_outcomes.install_stand_in_gates, and every phase run with comparison_outcomes on us_comparison_context; the UK file run the same way on uk_comparison_context, with its real gates.",
-  "recorded_at": "04a16e1dc7747ff76f5346589299d30dcf004a7e"
+  "recorded_at": "0b5704a00d3754bd92a1e9e94e09b88e559e8edb"
 }
