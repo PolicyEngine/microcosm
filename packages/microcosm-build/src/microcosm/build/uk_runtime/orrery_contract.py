@@ -405,6 +405,9 @@ _FULL_BUILD_GROUPS = {
         # The household land leaf, which writes a release column after the
         # solve and before the export (microcosm#1521).
         "uk.full.household_land",
+        # The main-home purchase probability leaf, beside it (microcosm#1521,
+        # workstream 6).
+        "uk.full.purchase_probability",
         "uk.full.export.prepare",
         "uk.full.export.readback",
         "uk.full.package",

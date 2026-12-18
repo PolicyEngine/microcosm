@@ -1552,6 +1552,8 @@
           "household.council_tax_band_observed",
           "household.main_residence_land_value",
           "household.main_residence_land_value_supplied",
+          "household.main_residence_purchase_probability",
+          "household.main_residence_first_purchase_share",
           "household.uk_total_corporate_wealth",
           "household.uk_total_private_pension_wealth",
           "household.uk_total_food_and_non_alcoholic_beverages_consumption",

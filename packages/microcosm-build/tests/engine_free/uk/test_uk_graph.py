@@ -2132,6 +2132,9 @@ def _uk_graph_kernels() -> MappingProxyType:
     from microcosm.build.uk_runtime.inspection_export import (
         register_uk_inspection_export_kernel,
     )
+    from microcosm.build.uk_runtime.purchase_probability_leaf import (
+        register_uk_purchase_probability_kernel,
+    )
 
     registry = uk_registry(graph=uk_spine_graph())
     register_spine_gate_kernel(
@@ -2146,6 +2149,7 @@ def _uk_graph_kernels() -> MappingProxyType:
     )
     register_uk_terminal_kernels(registry)
     register_uk_household_land_kernel(registry)
+    register_uk_purchase_probability_kernel(registry)
     register_uk_full_certification_kernel(registry)
     register_uk_inspection_export_kernel(registry)
     register_uk_national_kernels(registry, resolver_factory=None)

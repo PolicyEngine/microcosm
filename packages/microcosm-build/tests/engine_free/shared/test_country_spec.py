@@ -1145,6 +1145,9 @@ class TestUKCountryPackage:
             "hmrc_cgt_asset_type_facts.json",
             "hmrc_property_rental_income_facts.json",
             "hmrc_stamp_tax_facts.json",
+            # microcosm#1521: HMRC's purchases by the purchaser's age and by
+            # region, which the purchase probability leaf reads after the solve.
+            "hmrc_stamp_tax_purchaser_facts.json",
             "hmrc_isa_statistics_facts.json",
             "hmrc_benefits_in_kind_facts.json",
             # microcosm#1095: no spine stage reads it since the dense band node
@@ -1367,6 +1370,9 @@ class TestExistingPackagesGeneralize:
             "hmrc_cgt_asset_type_facts.json",
             "hmrc_property_rental_income_facts.json",
             "hmrc_stamp_tax_facts.json",
+            # microcosm#1521: HMRC's purchases by the purchaser's age and by
+            # region, which the purchase probability leaf reads after the solve.
+            "hmrc_stamp_tax_purchaser_facts.json",
             "hmrc_isa_statistics_facts.json",
             "hmrc_benefits_in_kind_facts.json",
             # microcosm#1095: no spine stage reads it since the dense band node

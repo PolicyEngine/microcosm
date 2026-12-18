@@ -993,7 +993,16 @@ _POST_SOLVE_LEAVES = frozenset(
     {
         "microcosm.build.uk_runtime.household_land_leaf",
         "microcosm.build.uk_runtime.household_land_overlay",
+        # The main-home purchase probability and its leaf (microcosm#1521,
+        # workstream 6).
+        "microcosm.build.uk_runtime.purchase_probability_leaf",
+        "microcosm.build.uk_runtime.purchase_probability",
     }
+)
+#: The leaves the dense line composes, which reach every module above.
+_POST_SOLVE_LEAF_ROOTS = (
+    "microcosm.build.uk_runtime.household_land_leaf",
+    "microcosm.build.uk_runtime.purchase_probability_leaf",
 )
 
 
@@ -1117,14 +1126,14 @@ def _import_closure(roots) -> set[str]:
 
 
 def test_no_solve_module_reaches_a_post_solve_leaf():
-    """The household land leaf and the overlay it calls (microcosm#1521) are
+    """The household land leaf and the overlay it calls, and the purchase
+    probability leaf and the probability it calls (microcosm#1521), are
     outside every import chain of the solve's modules, so no solve kernel can
-    read the land model; the leaf itself reaches the overlay (the control)."""
+    read the land model or the probability; the leaves themselves reach both
+    (the control)."""
     roots = (*UK_TARGET_COMPILE_MODULE_NAMES, *_SOLVE_MODULES)
     assert all(_source_of(name) is not None for name in roots)
     solve = _import_closure(roots)
     assert "microcosm.build.uk_runtime.graph_terminal" in solve
     assert not solve & _POST_SOLVE_LEAVES, sorted(solve & _POST_SOLVE_LEAVES)
-    assert _POST_SOLVE_LEAVES <= _import_closure(
-        ("microcosm.build.uk_runtime.household_land_leaf",)
-    )
+    assert _POST_SOLVE_LEAVES <= _import_closure(_POST_SOLVE_LEAF_ROOTS)
