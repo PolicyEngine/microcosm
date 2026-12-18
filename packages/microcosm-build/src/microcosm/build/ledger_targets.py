@@ -1140,7 +1140,7 @@ def target_spec_from_ledger_reference(
                 representative_fact,
                 fact_key=_fact_key(representative_fact),
             ),
-            **_multi_fact_reference_metadata(facts),
+            **_multi_fact_reference_metadata(facts, reference_name=reference.name),
             **publication_metadata,
             **_diagnostic_target_label_metadata(identity_facts, target_period=period),
             "ledger_resolved_assertion": _fact_assertion(representative_fact),
@@ -1369,12 +1369,16 @@ def _validate_fact_aggregation(
         )
 
 
-def _multi_fact_reference_metadata(facts: tuple[object, ...]) -> dict[str, str]:
+def _multi_fact_reference_metadata(
+    facts: tuple[object, ...],
+    *,
+    reference_name: str | None = None,
+) -> dict[str, str]:
     if len(facts) == 1:
         return {}
     member_keys = tuple(_fact_key(fact) or _source_record_id(fact) for fact in facts)
     payload = json.dumps(member_keys, separators=(",", ":"))
-    varying_dimensions = _varying_dimension_ids(facts)
+    varying_dimensions = _varying_dimension_ids(facts, reference_name=reference_name)
     return {
         "ledger_member_fact_count": str(len(facts)),
         "ledger_member_aggregate_fact_keys": payload,
@@ -1420,7 +1424,7 @@ def _calibration_hierarchy(
                 label=geography_label,
                 level=geography_level,
             ),
-            dimensions=_inherited_dimensions(facts),
+            dimensions=_inherited_dimensions(facts, reference_name=reference.name),
             target=HierarchyNode(
                 id=reference.name,
                 label=_target_label(
@@ -1480,7 +1484,7 @@ def _calibration_hierarchy(
             label=geography_label,
             level=geography_level,
         ),
-        dimensions=_inherited_dimensions(facts),
+        dimensions=_inherited_dimensions(facts, reference_name=reference.name),
         target=HierarchyNode(
             id=reference.name,
             label=target_label,
@@ -1539,26 +1543,12 @@ def _validate_chronicle_hierarchy_labels(
             fact, fact_id=fact_id, reference_name=reference_name
         )
 
-        raw_dimensions = _dimensions(fact)
-        dimensions = {str(key): value for key, value in raw_dimensions.items()}
-        groupby_id = _str_at(fact, "layout", "groupby_dimension").strip()
-        groupby_value_id = _str_at(fact, "layout", "groupby_value_id").strip()
-        if groupby_id and groupby_value_id:
-            dimensions.setdefault(groupby_id, groupby_value_id)
+        dimensions = _effective_dimensions(
+            fact, fact_id=fact_id, reference_name=reference_name
+        )
 
-        for dimension_id, value in dimensions.items():
-            labels = {
-                str(label).strip()
-                for label in (
-                    _mapping_value(fact, "dimension_labels", dimension_id),
-                    (
-                        _at(fact, "layout", "groupby_dimension_label")
-                        if dimension_id == groupby_id
-                        else None
-                    ),
-                )
-                if label is not None and str(label).strip()
-            }
+        for dimension_id, value_id in dimensions.items():
+            labels = _fact_dimension_labels(fact, dimension_id)
             if len(labels) != 1:
                 raise LedgerHierarchyMetadataError(
                     f"Ledger target reference {reference_name!r}: Chronicle fact "
@@ -1567,24 +1557,7 @@ def _validate_chronicle_hierarchy_labels(
                 )
             dimension_labels.setdefault(dimension_id, set()).update(labels)
 
-            value_id = _dimension_value_id(value)
-            value_labels = {
-                str(label).strip()
-                for label in (
-                    _nested_mapping_value(
-                        fact,
-                        "dimension_value_labels",
-                        dimension_id,
-                        value_id,
-                    ),
-                    (
-                        _at(fact, "layout", "groupby_value_label")
-                        if dimension_id == groupby_id and value_id == groupby_value_id
-                        else None
-                    ),
-                )
-                if label is not None and str(label).strip()
-            }
+            value_labels = _fact_dimension_value_labels(fact, dimension_id, value_id)
             if len(value_labels) != 1:
                 raise LedgerHierarchyMetadataError(
                     f"Ledger target reference {reference_name!r}: Chronicle fact "
@@ -1674,7 +1647,11 @@ def _requires_microcosm_target_label(
     )
 
 
-def _inherited_dimensions(facts: tuple[object, ...]) -> tuple[HierarchyDimension, ...]:
+def _inherited_dimensions(
+    facts: tuple[object, ...],
+    *,
+    reference_name: str | None = None,
+) -> tuple[HierarchyDimension, ...]:
     """Return dimensions constant across all facts in deterministic order.
 
     The group-by dimension's value takes its source position as its
@@ -1682,35 +1659,29 @@ def _inherited_dimensions(facts: tuple[object, ...]) -> tuple[HierarchyDimension
     dimensions' values none.
     """
 
-    common = _common_dimensions(facts)
+    common = _common_dimensions(facts, reference_name=reference_name)
     dimensions: list[HierarchyDimension] = []
     groupby_id = _constant_text(facts, "layout", "groupby_dimension")
     groupby_value_id = _constant_text(facts, "layout", "groupby_value_id")
-    if groupby_id and groupby_value_id:
-        raw_value = common.pop(groupby_id, groupby_value_id)
+    if groupby_id and groupby_value_id and groupby_id in common:
+        value_id = common.pop(groupby_id)
         dimensions.append(
             HierarchyDimension(
                 id=groupby_id,
-                label=(
-                    _constant_text(facts, "layout", "groupby_dimension_label")
-                    or _dimension_label(facts, groupby_id)
-                ),
-                value_id=_dimension_value_id(groupby_value_id),
-                value_label=(
-                    _constant_text(facts, "layout", "groupby_value_label")
-                    or _dimension_value_label(facts, groupby_id, raw_value)
-                ),
+                label=_dimension_label(facts, groupby_id),
+                value_id=value_id,
+                value_label=_dimension_value_label(facts, groupby_id, value_id),
                 value_rank=_groupby_value_rank(facts),
             )
         )
     for dimension_id in sorted(common):
-        value = common[dimension_id]
+        value_id = common[dimension_id]
         dimensions.append(
             HierarchyDimension(
                 id=dimension_id,
                 label=_dimension_label(facts, dimension_id),
-                value_id=_dimension_value_id(value),
-                value_label=_dimension_value_label(facts, dimension_id, value),
+                value_id=value_id,
+                value_label=_dimension_value_label(facts, dimension_id, value_id),
             )
         )
     return tuple(dimensions)
@@ -1739,38 +1710,73 @@ def _groupby_value_rank(facts: tuple[object, ...]) -> int | None:
     return ordinal
 
 
-def _common_dimensions(facts: tuple[object, ...]) -> dict[str, object]:
-    first = {str(key): value for key, value in _dimensions(facts[0]).items()}
+def _effective_dimensions(
+    fact: object,
+    *,
+    fact_id: str | None = None,
+    reference_name: str | None = None,
+) -> dict[str, str]:
+    """Return a fact's canonical dimensions merged with its layout group-by."""
+
+    dimensions = {
+        str(key): _dimension_value_id(value) for key, value in _dimensions(fact).items()
+    }
+    groupby_id = _str_at(fact, "layout", "groupby_dimension").strip()
+    groupby_value_id = _str_at(fact, "layout", "groupby_value_id").strip()
+    if groupby_id and groupby_value_id:
+        existing = dimensions.get(groupby_id, _ABSENT)
+        if existing is not _ABSENT and existing != groupby_value_id:
+            resolved_fact_id = (
+                fact_id or _fact_key(fact) or _source_record_id(fact) or "<unknown>"
+            )
+            prefix = (
+                f"Ledger target reference {reference_name!r}: "
+                if reference_name
+                else ""
+            )
+            raise LedgerHierarchyMetadataError(
+                f"{prefix}Chronicle fact {resolved_fact_id!r} dimension "
+                f"{groupby_id!r} has conflicting values between dimensions "
+                f"({existing!r}) and layout.groupby_value_id "
+                f"({groupby_value_id!r})."
+            )
+        dimensions[groupby_id] = groupby_value_id
+    return dimensions
+
+
+def _common_dimensions(
+    facts: tuple[object, ...],
+    *,
+    reference_name: str | None = None,
+) -> dict[str, str]:
+    if not facts:
+        return {}
+    per_fact = [
+        _effective_dimensions(fact, reference_name=reference_name) for fact in facts
+    ]
+    first = per_fact[0]
     return {
-        key: value
-        for key, value in first.items()
-        if all(
-            key in _dimensions(fact) and _dimensions(fact)[key] == value
-            for fact in facts[1:]
-        )
+        key: value_id
+        for key, value_id in first.items()
+        if all(dims.get(key, _ABSENT) == value_id for dims in per_fact[1:])
     }
 
 
-def _varying_dimension_ids(facts: tuple[object, ...]) -> list[str]:
+def _varying_dimension_ids(
+    facts: tuple[object, ...],
+    *,
+    reference_name: str | None = None,
+) -> list[str]:
     if len(facts) < 2:
         return []
-    dimension_ids = sorted(
-        {str(key) for fact in facts for key in _dimensions(fact).keys()}
-    )
+    per_fact = [
+        _effective_dimensions(fact, reference_name=reference_name) for fact in facts
+    ]
+    dimension_ids = sorted({key for dims in per_fact for key in dims})
     return [
         dimension_id
         for dimension_id in dimension_ids
-        if len(
-            {
-                json.dumps(
-                    _dimensions(fact).get(dimension_id),
-                    sort_keys=True,
-                    separators=(",", ":"),
-                )
-                for fact in facts
-            }
-        )
-        > 1
+        if len({dims.get(dimension_id, _ABSENT) for dims in per_fact}) > 1
     ]
 
 
@@ -1779,13 +1785,50 @@ def _constant_text(facts: tuple[object, ...], *path: str) -> str:
     return next(iter(values)) if len(values) == 1 else ""
 
 
-def _dimension_label(facts: tuple[object, ...], dimension_id: str) -> str:
-    labels = {
+def _fact_dimension_labels(fact: object, dimension_id: str) -> set[str]:
+    groupby_id = _str_at(fact, "layout", "groupby_dimension").strip()
+    return {
         str(label).strip()
-        for fact in facts
-        for label in (_mapping_value(fact, "dimension_labels", dimension_id),)
+        for label in (
+            _mapping_value(fact, "dimension_labels", dimension_id),
+            (
+                _at(fact, "layout", "groupby_dimension_label")
+                if dimension_id == groupby_id
+                else None
+            ),
+        )
         if label is not None and str(label).strip()
     }
+
+
+def _fact_dimension_value_labels(
+    fact: object, dimension_id: str, value_id: str
+) -> set[str]:
+    groupby_id = _str_at(fact, "layout", "groupby_dimension").strip()
+    groupby_value_id = _str_at(fact, "layout", "groupby_value_id").strip()
+    return {
+        str(label).strip()
+        for label in (
+            _nested_mapping_value(
+                fact,
+                "dimension_value_labels",
+                dimension_id,
+                value_id,
+            ),
+            (
+                _at(fact, "layout", "groupby_value_label")
+                if dimension_id == groupby_id and value_id == groupby_value_id
+                else None
+            ),
+        )
+        if label is not None and str(label).strip()
+    }
+
+
+def _dimension_label(facts: tuple[object, ...], dimension_id: str) -> str:
+    labels: set[str] = set()
+    for fact in facts:
+        labels.update(_fact_dimension_labels(fact, dimension_id))
     if len(labels) != 1:
         raise LedgerHierarchyMetadataError(
             f"Chronicle dimension {dimension_id!r} requires exactly one "
@@ -1797,21 +1840,11 @@ def _dimension_label(facts: tuple[object, ...], dimension_id: str) -> str:
 def _dimension_value_label(
     facts: tuple[object, ...], dimension_id: str, value: object
 ) -> str:
-    labels = {
-        str(label).strip()
-        for fact in facts
-        for label in (
-            _nested_mapping_value(
-                fact,
-                "dimension_value_labels",
-                dimension_id,
-                _dimension_value_id(value),
-            ),
-        )
-        if label is not None and str(label).strip()
-    }
+    value_id = _dimension_value_id(value)
+    labels: set[str] = set()
+    for fact in facts:
+        labels.update(_fact_dimension_value_labels(fact, dimension_id, value_id))
     if len(labels) != 1:
-        value_id = _dimension_value_id(value)
         raise LedgerHierarchyMetadataError(
             f"Chronicle dimension {dimension_id!r} value {value_id!r} requires "
             "exactly one non-empty label across selected facts, got "
