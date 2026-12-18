@@ -502,7 +502,9 @@ def test_a_batch_whose_own_tree_moved_a_restated_parameter_is_refused(
                 node = getattr(node, part)
             (node if child is None else node.children[child]).update(value=value)
             self.tax_benefit_system.reset_parameter_caches()
-            built.append(self)
+            built.append(
+                {name: self.get_holder(name) for name in ("age", "income_tax")}
+            )
 
     engine = PolicyEngineUKEngine()
     engine._system = system
@@ -514,5 +516,8 @@ def test_a_batch_whose_own_tree_moved_a_restated_parameter_is_refused(
     with pytest.raises(ValueError, match=re.escape(f"['{path}'] at {P}")):
         _quiet(engine.materialize, _frame(), ["income_tax"], P, dataset_period=D)
     # The first batch's engine is refused before it computes what was asked.
-    (simulation,) = built
-    assert not simulation.get_holder("income_tax").get_known_periods()
+    # The refusal releases the engine, but a holder kept from before still
+    # says what it held: the ages the frame gave, and no income tax.
+    (holders,) = built
+    assert holders["age"].get_known_periods()
+    assert not holders["income_tax"].get_known_periods()

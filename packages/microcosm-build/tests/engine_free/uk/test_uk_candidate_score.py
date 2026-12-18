@@ -873,6 +873,35 @@ def test_without_pruning_each_file_is_prepared_once_on_the_full_register(
     assert score["reference_unresolvable_pruned"]["n_pruned"] == 0
 
 
+@pytest.mark.parametrize("prune", [True, False])
+def test_every_preparation_takes_the_caller_s_band_edges(monkeypatch, tmp_path, prune):
+    """The national calibration passes its full contract register for the band
+    edges, which holds more targets than the scored register. The new file,
+    the published file and each of its probes are prepared on those edges
+    (#803), never on the scored register's own."""
+
+    pytest.importorskip("tables")
+    candidate, reference = _twins(tmp_path) if prune else _both_measures(tmp_path)
+    contract = _registry()
+    calls = _intercept(
+        monkeypatch,
+        failing_h5=reference if prune else tmp_path / "no-file-fails.h5",
+        message=f"provider does not know {MEASURE_B}",
+        receipt=_SKIP_RECEIPT,
+    )
+
+    _evaluate(
+        candidate,
+        reference,
+        band_edge_registry=contract,
+        prune_reference_unresolvable_measures=prune,
+    )
+
+    probes = [reference, reference] if prune else [reference]
+    assert [call["h5"] for call in calls] == [candidate, *probes]
+    assert all(call["band_edge_registry"] is contract for call in calls)
+
+
 class _StandInSimulation:
     """Refers to itself, as a policyengine simulation does, so only a
     collection frees it once nothing else holds it."""

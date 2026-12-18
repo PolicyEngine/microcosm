@@ -228,10 +228,23 @@ def _land_rtol(frame) -> float:
     )
 
 
+class _KeepsItsShareValues(UKMeasureResolver):
+    """Reads its engine's share values as the run releases it, once the block
+    is resolved and judged: the release empties the engine."""
+
+    def release(self):
+        self.household_ids = np.asarray(self.simulation.calculate("household_id", P))
+        self.share_values = {
+            name: np.asarray(self.simulation.calculate(name, P), dtype=np.float64)
+            for name, _key in SHARE_VALUES
+        }
+        super().release()
+
+
 @pytest.fixture(scope="module")
 def differing(tmp_path_factory):
     """The differing pool resolved in one block and in three, with the
-    resolvers each run built (kept, so their engines can be read after)."""
+    resolvers each run built, which keep their engines' share values."""
 
     frame = _pool(differ=True)
     runs, resolvers = {}, {}
@@ -239,7 +252,7 @@ def differing(tmp_path_factory):
         built = resolvers.setdefault(blocks, [])
 
         def keep(*, _built=built, **kwargs):
-            resolver = UKMeasureResolver(**kwargs)
+            resolver = _KeepsItsShareValues(**kwargs)
             _built.append(resolver)
             return resolver
 
@@ -377,18 +390,13 @@ def test_every_corrected_formula_takes_the_pools_value_in_every_block(differing)
             assert correction == pytest.approx(expected, rel=1e-12)
     (pool,) = resolvers[1]
     assert len(resolvers[K]) == K
-    pool_ids = np.asarray(pool.simulation.calculate("household_id", P))
+    pool_ids = pool.household_ids
     for name, key in SHARE_VALUES:
-        reference = pd.Series(
-            np.asarray(pool.simulation.calculate(name, P), dtype=np.float64),
-            index=pool_ids,
-        )
+        reference = pd.Series(pool.share_values[name], index=pool_ids)
         assert np.any(reference.to_numpy() != 0), name
         for resolver in resolvers[K]:
-            ids = np.asarray(resolver.simulation.calculate("household_id", P))
-            values = np.asarray(
-                resolver.simulation.calculate(name, P), dtype=np.float64
-            )
+            ids = resolver.household_ids
+            values = resolver.share_values[name]
             rtol = pool_share_rtol(
                 len(ids),
                 len(pool_ids),
