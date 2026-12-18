@@ -62,6 +62,7 @@ from pathlib import Path
 from microcosm.build.country_spec import (
     GateSelectionSpec,
     GatesManifest,
+    SizeDependence,
     load_gates_manifest,
 )
 
@@ -309,6 +310,12 @@ class USGateEnforcement:
         """The run's reduction, or ``None`` for a full-size run."""
 
         return self._run.reduced_build
+
+    def size_dependence(self, entry_id: str) -> SizeDependence | None:
+        """Why this run lets a failure of ``entry_id`` through, or ``None``
+        where it blocks (:meth:`GateBatteryRun.size_dependence`)."""
+
+        return self._run.size_dependence(entry_id)
 
     @property
     def enforcing(self) -> bool:

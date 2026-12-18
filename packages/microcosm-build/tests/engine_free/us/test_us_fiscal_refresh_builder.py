@@ -8574,8 +8574,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     at the evidence tier, into the evidence release.
     In ``infant_support`` the failed verdict joins the terminal batch. The CLI
     exits 3 after writing the build record. Certification requires the
-    evidence tier and an owner. In ``infant_support_sample`` a sample records
-    the same failure as information.
+    evidence tier and an owner. In ``infant_support_sample`` a sample build
+    records the same failure and goes on.
     ``stored_input_refused``: the green run, except that the stored-input gate
     (microcosm#1026) refuses ``would_claim_wic``. Its line must be the batched
     pre-export raise's only failure, and no H5 may be written.

@@ -2367,7 +2367,8 @@ def test_a_sample_dry_run_enforces_a_group_whose_entry_declares_nothing(
     # The two groups a sample build splits off are not split.
     assert list(sampled) == list(full)
     for name in ("export_input_mass", "pre_solve_battery", "export_signal_regrades"):
-        assert sampled[name].status == full[name].status != "SKIPPED", name
+        assert "sample_build" not in sampled[name].details, name
+        assert sampled[name].status == full[name].status, name
         assert sampled[name].failures == full[name].failures, name
     assert sampled["pre_solve_battery"].status == "FAIL"
     assert sampled["ecps_parity_register"].status == "SKIPPED"

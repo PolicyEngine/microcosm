@@ -1073,14 +1073,16 @@ number (SN 9638) and conditions that
 
 **The US national golden.** The generator runs the US builder's own
 `_build_manifests` on stub input files, then `_finish_build_folder_release`,
-so `rewrite_release_dir` writes the bytes. It replaces four globals of the
+so `rewrite_release_dir` writes the bytes. It replaces five globals of the
 builder's module, which its docstring names:
 
 - `_runtime_versions` returns synthetic package versions;
 - `_git_output` returns one synthetic commit for `rev-parse HEAD`;
 - `datetime` becomes a clock fixed at `2026-01-01T00:00:00+00:00`;
-- `_release_gate_failures` returns no failures, so the build manifest records
-  `gates.calibration.passed: true` and an empty `failures`.
+- `_release_gate_failures` returns no failures and
+  `_release_gate_target_fit_failures` none for any of its three parts, so the
+  build manifest records `gates.calibration.passed: true` and an empty
+  `failures`.
 
 The stub dataset and calibration files hold `release-contract-fixture:<name>`.
 The three JSON files the builder hashes (`calibration_diagnostics.json`,

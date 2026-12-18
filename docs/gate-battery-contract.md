@@ -467,9 +467,9 @@ spine's: its preflight node `national.preflight`, and its end node
 in declared order, writing one stage report per stage.
 
 US adoption is in progress (microcosm#1585 item 11), in four steps, and
-`us/checks.json` now declares 149 entries in four parts, one for each US
+`us/checks.json` now declares 152 entries in four parts, one for each US
 build tool: `base` (Route A's base, 37), `pool` (the multispine pool's
-stacked path, 6), `national` (the national release, 77) and `local` (ACS
+stacked path, 6), `national` (the national release, 80) and `local` (ACS
 local, 29). Each part's stages are `<part>.assembled` and so on, and each
 entry id still starts with `us_<part>`. For `us_national_infant_support`, the
 builder passes the release year as `period` so only national PEP age-0
@@ -530,15 +530,19 @@ does not clear its declared five-times positive-mass target
 (`_capital_gains_tail_transfer_stage`).
 
 A full national build is a release candidate; a sample build
-(`--sample-receipt`) is not, and that flag waives the entries of the checks
-a sample build records as information (`US_SAMPLE_INFORMATIONAL_CHECKS`),
-but for the release checks' entry, whose target-fit parts its evaluation
-leaves out on a sample. A stage's gate stops the build at its site. The
-terminal batch evaluates its entries without stopping, and a failure joins
-the batched failures when the battery's rule blocks on it. The battery
-records every phase once the written file's own check has run, so a build it
-blocks there keeps its H5 and record and exits 3 with the battery's message,
-or 1 where the written file failed its own check.
+(`--sample-receipt`) is not. It is a reduced build with its receipt's
+sampled fraction, so a measured failure of one of the 33 entries of the
+part that declare `size_dependent` is recorded with its class and reason and
+does not stop it; the flag waives nothing. The release checks are four
+entries evaluated one after another on the same solve
+(`_evaluate_release_checks`): `us_national_release_gates`, which fails a
+sample build too, and the zero-support, critical-target and SOI Table 1.4
+fits, which declare `size_dependent`. A stage's gate stops the build at its
+site. The terminal batch evaluates its entries without stopping, and a
+failure joins the batched failures when the battery's rule blocks on it. The
+battery records every phase once the written file's own check has run, so a
+build it blocks there keeps its H5 and record and exits 3 with the battery's
+message, or 1 where the written file failed its own check.
 With earlier terminal failures on record, a terminal gate that raised is one
 more failure line, as before (microcosm#547). The frozen-support, exact-k,
 CPS educational-attainment and SCF education-debt entries apply when the
@@ -560,7 +564,9 @@ and found at or below the threshold, or did not check, joins the build's
 failures even where the battery passes the gate's own entry
 (`us_national_qrf_tail_concentration`) or `--allow-qrf-tail-concentration`
 waives it (`_qrf_tail_gate_lines`), and no evidence-tier certification may
-own it. A sample build records it as information. The release's other
+own it. A sample build, where that entry declares `size_dependent`, lets the
+register's lines through and lists them in its build record's
+`sample.size_dependent_lines`. The release's other
 refusals stop it as before, such as an input whose digest does not match
 or a stage's own contract, and one of them checks a measured result that
 `us/checks.json` does not declare: with `--audit-export-targets`, the export

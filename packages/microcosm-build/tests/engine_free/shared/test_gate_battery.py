@@ -2083,7 +2083,7 @@ class TestReducedBuilds:
         manifest = _manifest(
             [
                 _entry("t_small_states", size_dependent=_SIZE_DEPENDENT),
-                _entry("t_enforced", gate="fit"),
+                _entry("t_enforced"),
             ]
         )
 

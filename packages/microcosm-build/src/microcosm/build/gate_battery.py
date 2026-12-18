@@ -76,7 +76,12 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Protocol
 
-from microcosm.build.country_spec import CountrySpec, GateSelectionSpec, GatesManifest
+from microcosm.build.country_spec import (
+    CountrySpec,
+    GateSelectionSpec,
+    GatesManifest,
+    SizeDependence,
+)
 from microcosm.build.gates import (
     GateResult,
     column_implication_gate,
@@ -749,13 +754,20 @@ def reduced_build_record(
     it, so a report shows the size dependence of every failure it covers.
     """
 
-    if (
-        _require_reduced_build(reduced_build) is None
-        or outcome.entry.size_dependent is None
-        or not _measured_failure(outcome)
-    ):
+    declared = _size_dependence_on(outcome.entry, reduced_build=reduced_build)
+    if declared is None or not _measured_failure(outcome):
         return None
-    return outcome.entry.size_dependent.to_payload()
+    return declared.to_payload()
+
+
+def _size_dependence_on(
+    entry: GateSelectionSpec, *, reduced_build: ReducedBuild | None
+) -> SizeDependence | None:
+    """``entry``'s declared size dependence on a reduced run, else ``None``."""
+
+    if _require_reduced_build(reduced_build) is None:
+        return None
+    return entry.size_dependent
 
 
 def blocking_outcomes(
@@ -1826,6 +1838,24 @@ class GateBatteryRun:
         """The run's reduction, or ``None`` for a full-size run."""
 
         return self._reduced_build
+
+    def size_dependence(self, entry_id: str) -> SizeDependence | None:
+        """Why this run lets a failure of ``entry_id`` through, or ``None``
+        where it blocks: the size dependence the entry declares, on a reduced
+        run.
+
+        It reads the entry, not an outcome, so a tool can ask it for what it
+        writes beside the entry's own failures. A failure the entry's gate
+        did not measure still blocks (:func:`reduced_build_record`).
+
+        Raises:
+            KeyError: The run's manifest declares no such entry.
+        """
+
+        for entry in self._gates.gates:
+            if entry.id == entry_id:
+                return _size_dependence_on(entry, reduced_build=self._reduced_build)
+        raise KeyError(f"the run's manifest declares no entry {entry_id!r}.")
 
     def blocking_outcomes(
         self, outcomes: Iterable[GateOutcome]
