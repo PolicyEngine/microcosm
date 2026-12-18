@@ -1907,7 +1907,7 @@ def test__given_an_hours_donor_factory__then_its_donor_is_freed_before_the_join(
             {"household": base.weights_for("household")},
             base.strata,
         )
-        donor_person_tables.append(weakref.ref(donor.table("person")))
+        donor_person_tables.append(weakref.ref(donor._tables["person"]))
         return base, donor, {"source": "fixture"}
 
     donor_held_at_join: list[bool] = []
