@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 33490
-EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18959
-EXPECTED_CONFIGURATION_FIELD_COUNT = 52449
+EXPECTED_AUTHORED_FIELD_COUNT = 33534
+EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18996
+EXPECTED_CONFIGURATION_FIELD_COUNT = 52530
 
 
 class FieldUsageError(AssertionError):
@@ -430,8 +430,8 @@ _PINS: dict[str, tuple[int, str]] = {
         3,
         "6a781915fd491d2c4b16d2b7d482f69cf362c904130093c59f9629f7a319269b",
     ),
-    "resolved_seed_protocol": (831, '5f7817e4877faa39044b637e989c0f6c8d27d08ab7f5036fc9d04b99370790be'),
-    "resolved_seed_site_bindings": (277, '368fc19a8f07c4abf38ebcf2fbc4414d33c403c0f1f9881c2d2e3f5d6160feb6'),
+    "resolved_seed_protocol": (862, 'e62bc912018ea660ae7d867228a33100f37dea8c589001ff1d36005935ffde18'),
+    "resolved_seed_site_bindings": (283, 'd491b548a2b230fc55cde448c29af37f062cf5f2a185f0bdfc6053d7979ebe05'),
     "resolved_vintage_authorities": (
         67,
         "3f49902e745368ce8df0ad338a1697b76fd3299d35959977d36a8c09690ffb10",
@@ -456,7 +456,7 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "d6782c5de5bbed1bdc6bf653c4a6d4aadcad4ccc72d35e1092e130fcb04680a3",
     ),
-    "source_stages": (1994, '1d998d709ff1c5da106bf80fe442d189f8502b9cfb3172b6fb1578719e76361c'),
+    "source_stages": (2024, 'b9d6e311fb6188ac56df0a2d4167c86d3f83b6c4230130ac7605e6eaaea2959f'),
     "spine_assembly_household_mass_shares": (
         2,
         "2ef5d8ca4955d8fa99c723192e4cd948adfc5cb6d05b0c1edef1e28d110cdb2f",
@@ -478,7 +478,7 @@ _PINS: dict[str, tuple[int, str]] = {
         17,
         "29c6c1b3243e178783e7ab139993ba3a9b42d62edd4e9e4e1f3b28688daf2c6d",
     ),
-    "spine_seed_site_bindings": (277, 'dfa7ae701f62f7b1f06954798d29cfba3fc53a0be21e1751646d1f5bafd6071f'),
+    "spine_seed_site_bindings": (283, 'd2974ad3222a7ca0027a6ca987869626814cb5bd26482050919b5e5505f5acd2'),
     "spine_support_roles": (
         29,
         "287f107f82a17a06c57cf50fbd81532ab616f7a1f8c0fdd2038a35065291addf",
@@ -492,8 +492,8 @@ _PINS: dict[str, tuple[int, str]] = {
         "d0de9c71fb388104cbd2fad9889b1eb18dd0b844c7344fd8a75ffda9d3cb9814",
     ),
     "take_up": (
-        404,
-        "3706fdf207bed33d91da6120c0d22026b6084cad50ae26d48a9853d32a083736",
+        412,
+        "376b2446340392e9b2fcbe31abc1772deb47057df14a3aa7bbcf02addab0e068",
     ),
     "target_sets": (251, 'ca26ba8db097054f4c2b0212abc467c77ed52249f83393ab0792d85635f7058c'),
     "vintage_records": (
