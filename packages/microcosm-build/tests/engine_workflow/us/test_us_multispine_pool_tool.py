@@ -427,7 +427,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # again.
             # microcosm#2125's joint SNAP fill note in the stage assets moves
             # it again.
-            "spec_sha256": '10069aa325f8abdac33f7d1ecf367d3f368331eb9e9e89f7042db8bcfed51902',
+            # Taking the national gates' thresholds from us/gates.json alone
+            # (microcosm#1585 item 11) moves it again through the seed protocol.
+            "spec_sha256": '88aa99a96fb269556c7ba728892579694f37186119f9ebd0003204531e3c32e8',
         },
     }
 

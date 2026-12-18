@@ -4583,6 +4583,7 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
 
 
 def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
+    tmp_path,
     monkeypatch,
 ) -> None:
     """With a joint donor, the stage reads the staging register's reviewed
@@ -4618,13 +4619,14 @@ def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
     monkeypatch.setattr(
         module,
         "acs_local_snap_take_up_signal_gate",
-        lambda frame, *, receipt: GateResult(
+        lambda frame, *, receipt, **_thresholds: GateResult(
             name="acs_local_snap_take_up_signal", passed=True
         ),
     )
-    module._with_local_snap_take_up(
-        frame, seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
-    )
+    with armed_local_gate_battery(module, tmp_path):
+        module._with_local_snap_take_up(
+            frame, seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
+        )
     assert read == [(Path("s"), person.dtypes.to_dict())]
     assert str(read[0][1]["is_household_head"]) == "Int64"
     assert calls[0]["reviewed_income_nulls"] == ("s_corp_income",)
@@ -12238,6 +12240,7 @@ _LOCAL_STAGE_FIGURES = (
     "tree_peak_footprint_bytes",
     "main_process_peak_footprint_bytes",
     "largest_child_peak_footprint_bytes",
+    "main_and_largest_child_peak_footprint_bytes",
     "tree_cpu_user_seconds",
     "tree_cpu_system_seconds",
     "footprint_readings",
@@ -12254,8 +12257,11 @@ def _local_stage_entry(stage_id: str, run_id: str = "earlier-run") -> dict:
     }
 
 
-def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages):
-    """Run ``main`` for ``stages`` with each stage's work replaced by nothing."""
+def _run_local_main_with_stubbed_stages(
+    module, monkeypatch, checkpoint, stages, *, materialize=None
+):
+    """Run ``main`` for ``stages`` with each stage's work replaced by nothing,
+    or materialize's by ``materialize`` when given."""
 
     # hh_chunk, sample_fraction and the staging file (whose summary records
     # any household cap), which the parser always gives, size the run's
@@ -12279,6 +12285,8 @@ def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages)
         # The package stage is also handed the resource plans its manifests
         # record.
         monkeypatch.setattr(module, name, lambda stage_args, **options: None)
+    if materialize is not None:
+        monkeypatch.setattr(module, "do_materialize", materialize)
     return module.main([])
 
 
@@ -12338,6 +12346,75 @@ def test_a_stage_run_again_replaces_its_entry_and_those_of_later_stages(
         ("materialize", "earlier-run"),
         ("calibrate", emitter.run.run_id),
     ]
+
+
+def test_materialize_s_pools_report_to_telemetry_as_progress_of_the_stage(
+    tmp_path: Path, monkeypatch, fake_telemetry_emitters
+) -> None:
+    """Tracker task 3.1 · 2: ``main`` hands materialize a function that sends
+    a local-area pool's record as progress of the ``materialize`` stage,
+    under ``pool_records`` by the pool's stage name, as every US pool reports
+    and as the per-stage cost model's reader reads it, while the stage stays
+    open and still ends once with its figures."""
+    from microcosm.build.stage_cost_readings import POOL_RECORDS_DETAIL
+
+    module = _load_tool_module()
+    checkpoint = tmp_path / "ckpt"
+    plan = {"stage": "materialize_chunks", "mode": "pooled", "workers": 3}
+    pool = {"units_completed": 4, "peak_worker_memory_bytes": 7 * 2**30}
+
+    def materialize(stage_args, *, report_pool) -> None:
+        report_pool("materialize_chunks", {"plan": plan})
+        report_pool("materialize_chunks", {"plan": plan, "pool": pool})
+
+    assert (
+        _run_local_main_with_stubbed_stages(
+            module, monkeypatch, checkpoint, ["materialize"], materialize=materialize
+        )
+        == 0
+    )
+
+    [emitter] = fake_telemetry_emitters
+    reports = [
+        event
+        for event in emitter.events
+        if event["event_type"] == "stage" and "pool_records" in event["details"]
+    ]
+    assert POOL_RECORDS_DETAIL == "pool_records"
+    assert [(event["stage_id"], event["status"]) for event in reports] == [
+        ("materialize", "progress"),
+        ("materialize", "progress"),
+    ]
+    assert [event["details"]["pool_records"] for event in reports] == [
+        {"materialize_chunks": {"plan": plan}},
+        {"materialize_chunks": {"plan": plan, "pool": pool}},
+    ]
+    [ended] = [
+        event
+        for event in emitter.events
+        if event["event_type"] == "stage"
+        and event["stage_id"] == "materialize"
+        and event["status"] == "completed"
+    ]
+    assert set(_LOCAL_STAGE_FIGURES) <= set(ended["details"])
+
+
+def test_a_pool_report_telemetry_cannot_take_is_a_warning(capsys) -> None:
+    """A pool's record is run metadata: when telemetry raises, the stage
+    goes on with a warning that names the pool."""
+    module = _load_tool_module()
+
+    class RefusingTelemetry:
+        def transition_stage(self, *arguments, **options) -> None:
+            raise RuntimeError("the emitter has stopped")
+
+    module._report_local_pool(
+        RefusingTelemetry(), "medicaid_eligibility", {"plan": {"mode": "pooled"}}
+    )
+
+    error = capsys.readouterr().err
+    assert "medicaid_eligibility" in error
+    assert "the emitter has stopped" in error
 
 
 def test_package_records_each_stage_s_resource_use_in_both_manifests(
@@ -12438,9 +12515,9 @@ def test_package_with_a_malformed_entry_file_records_no_stages(
 #: Each configuration of the stage the outputs are recorded for: its sample
 #: fraction, its MICROCOSM_LOCAL_MATERIALIZE_WORKERS setting, whether it is a
 #: county run, and its --hh-chunk, which splits each take-up view of the
-#: sample into two batches and its households into several chunks. The
-#: pooled runs keep to these few batches and chunks: a worker is replaced
-#: after two.
+#: sample into two batches and its households into several chunks: a pool of
+#: one batch or chunk would run in the materialize process. The pooled runs
+#: keep to these few batches and chunks: a worker is replaced after two.
 _MATERIALIZE_CONFIGURATIONS = {
     "f001": (0.01, "serial", False, 1),
     "f004": (0.04, "serial", False, 5),
@@ -12722,10 +12799,9 @@ def _run_materialize_for_outputs(
     household AGI the county AGI pass handed to minimum support.
     """
 
+    from microcosm.build import stage_cost_model
     from microcosm.build import worker_pool as worker_pool_module
-    from microcosm.build.us_runtime.local_materialize_pool import (
-        LOCAL_MATERIALIZE_WORKERS_VARIABLE,
-    )
+    from microcosm.build.pool_planner import LOCAL_AREA_STAGES
     from test_support.microcosm_build import us_pool_stand_ins as stand_ins
 
     fraction, workers, county, hh_chunk = _MATERIALIZE_CONFIGURATIONS[configuration]
@@ -12824,7 +12900,29 @@ def _run_materialize_for_outputs(
     # Pools read this machine's free memory before each batch and worker
     # start; psutil, which reads it, is not installed in the engine-free job.
     monkeypatch.setattr(worker_pool_module, "_free_memory_bytes", lambda: 2**40)
-    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, workers)
+    # With no room for one worker the planner runs a pool's work in this
+    # process (tracker task 3.1 · 2), so the pools are planned for a machine
+    # of 64 GiB and 8 cores with no build recorded in its cost model, whatever
+    # this machine and the packaged model hold.
+    monkeypatch.setattr(
+        module,
+        "_LocalPoolPlanning",
+        functools.partial(
+            module._LocalPoolPlanning,
+            model=stage_cost_model.read_stage_cost_model_document(
+                {
+                    "kind": stage_cost_model.MODEL_KIND,
+                    "schema_version": stage_cost_model.SCHEMA_VERSION,
+                    "runs_kept": stage_cost_model.RUNS_KEPT,
+                    "entries": [],
+                }
+            ),
+            total_memory_bytes=64 * 2**30,
+            usable_cores=8,
+        ),
+    )
+    chunks_stage = LOCAL_AREA_STAGES[module.MATERIALIZE_CHUNKS_STAGE]
+    monkeypatch.setenv(chunks_stage.workers_setting, workers)
     stand_ins.reset_changes()
     module.do_materialize(args, worker_setup=stand_ins.install_stand_ins_in_worker)
     digests = _materialize_output_digests(checkpoint_dir, county=county)

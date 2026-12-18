@@ -88,28 +88,26 @@ def validate_staging_arguments(
             parser.error("remote staging requires a non-empty --staging-repo-id.")
 
 
-def add_staged_dataset_arguments(
-    parser: argparse.ArgumentParser,
-    *,
-    repository: StagingRepositoryConfig,
-) -> None:
+def add_staged_dataset_arguments(parser: argparse.ArgumentParser) -> None:
     """Add the staged-dataset options beside the shared staging options.
 
     The finished bundle follows the staging mode switch: ``--no-staging``
     keeps nothing, ``--staging-local-only`` keeps the bundle and its sidecars
-    on disk, and the default uploads it to ``repository`` under
-    ``staged/<run_id>/``. ``--no-staged-dataset`` retains only the staging run
-    files: the dataset bundle is neither inventoried nor uploaded.
+    on disk, and the default uploads it under ``staged/<run_id>/`` to
+    ``--staged-dataset-repo-id``. The option has no default of its own: the
+    caller fills an unset value with the release's ``staged_bundle_repo``
+    from the dataset registry. ``--no-staged-dataset`` retains only the
+    staging run files: the dataset bundle is neither inventoried nor
+    uploaded.
     """
 
     parser.add_argument(
         "--staged-dataset-repo-id",
-        default=repository.repo_id(os.environ),
+        default=None,
         help=(
-            "Private Hugging Face dataset repository that receives the finished "
-            "run bundle under staged/<run_id>/ (default from "
-            f"{repository.repo_id_environment_variable}, else "
-            f"{repository.default_repo_id})."
+            "Hugging Face dataset repository that receives the finished run "
+            "bundle under staged/<run_id>/ (default: the release's "
+            "staged_bundle_repo in the dataset registry)."
         ),
     )
     parser.add_argument(
