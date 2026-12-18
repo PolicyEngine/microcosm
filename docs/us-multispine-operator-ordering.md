@@ -1196,10 +1196,10 @@ The new provenance contract is:
   assembled source record; the PUF-detail clone is identified by its clone
   index rather than by changing the source channel.
 
-`Frame.table()` exposes mutable pandas tables, so the provenance columns are
-not made read-only by the dataframe API. Enforcement instead uses a private,
-deeply frozen frame-metadata receipt. At assembly it records the declared
-channel set and the native row count for every entity/channel pair. Assembly
+`Frame.table()` returns read-only tables, but an operator can still build a
+frame with other provenance columns, so the dataframe API does not protect
+them. Enforcement instead uses a private, deeply frozen frame-metadata
+receipt. At assembly it records the declared channel set and the native row count for every entity/channel pair. Assembly
 output, PUF clone entry/output, and both stacked terminal gates validate live
 channels and clone-index-zero row counts against that receipt. They also
 require every person's channel to agree with each linked group row, including
