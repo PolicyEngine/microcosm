@@ -884,6 +884,15 @@ def _normalise_transfer_execution(
         )
     )
     adult_care.pop("enabled")
+    entry_clock = deepcopy(
+        dict(
+            _mapping_like(
+                post_transfer["immigration_clock_age_bound"],
+                "immigration clock age-bound post-transfer contract",
+            )
+        )
+    )
+    entry_clock.pop("enabled")
     passive = deepcopy(
         dict(
             _mapping_like(
@@ -922,6 +931,10 @@ def _normalise_transfer_execution(
                 ]
             },
             "contract": adult_care,
+        },
+        "immigration_clock_age_bound": {
+            "activation": {"all_targets": [str(entry_clock["target"])]},
+            "contract": entry_clock,
         },
         "schedule_d_capital_gain_distributions": {
             "activation": {
@@ -2097,12 +2110,12 @@ def _assert_invariants(
         # policyengine-us#9605 retired the PUF QRF's two tax-unit
         # first/second_home_mortgage_interest outputs (one of them late).
         "primary_puf_qrf": (1, 65),
-        "late_producer_dag": (19, 71),
+        "late_producer_dag": (19, 72),
     }
     expected_dtypes = {
         "gap_fill_stacked_spine": {"bool": 20, "float": 29, "int": 1},
         "primary_puf_qrf": {"bool": 8, "float": 55, "int": 2},
-        "late_producer_dag": {"bool": 17, "float": 51, "int": 1, "str": 2},
+        "late_producer_dag": {"bool": 17, "float": 52, "int": 1, "str": 2},
     }
     for stage, (family_count, target_count) in expected.items():
         rows = by_stage.get(stage, [])
@@ -2163,7 +2176,9 @@ def _assert_invariants(
     # tax_exempt_public_pension_income to the late optional retirement inputs
     # and taxable_public_pension_income to primary_puf_qrf (+20 inputs,
     # +1 compiled output, +1 optional-absence receipt).
-    expected_graph_counts = (2767, 92, 228, 35, 0, 215)
+    # years_since_us_entry adds one input, one authored output and two
+    # compiled outputs (microcosm#776).
+    expected_graph_counts = (2768, 93, 230, 35, 0, 215)
     if graph_counts != expected_graph_counts:
         raise RuntimeError(
             "US producer graph input/output/absence counts changed: "

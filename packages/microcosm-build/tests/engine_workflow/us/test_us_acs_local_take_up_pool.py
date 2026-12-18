@@ -5,8 +5,8 @@ Before materialize's chunks, ``_with_local_ssi_medicaid_take_up``
 (``tools/build_us_acs_local_release.py``) runs policyengine-us four times:
 December ``uncapped_ssi`` and ``is_medicaid_eligible`` over the donor
 households, then over the ACS households, the second with the SSI take-up the
-step has just assigned. With materialize's worker plan each run's household
-batches run in spawned pool workers, each loading policyengine-us and the
+step has just assigned. With materialize's request to plan each run's pool
+when it starts, each run's household batches run in spawned pool workers, each loading policyengine-us and the
 release tools itself. Two workers must give the serial step's engine values,
 assignment file, assignment digest and take-up columns, byte for byte.
 ``engine_free/us/test_us_acs_local_take_up_pool.py`` checks the same over
@@ -30,10 +30,6 @@ import pandas as pd
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
-from microcosm.build.us_runtime.local_materialize_pool import (
-    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
-    plan_local_materialize_workers,
-)
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     RENT,
@@ -155,11 +151,13 @@ class _Step:
         self.summary = write_summary(tmp_path / "staging.summary.json", {RENT: 0})
         # The signal check reads SSA and CMS counts this frame is too small
         # for; the comparison here is of the engine values and the assignment.
+        # The step evaluates it through the gate battery (microcosm#1585 item
+        # 11), so the battery's gate site passes here.
         monkeypatch.setattr(
             self.module,
-            "shadow_gate",
-            lambda name, _check, _context: SimpleNamespace(
-                name=name, passed=True, failures=()
+            "_battery_gate",
+            lambda entry_id, _context, **_options: SimpleNamespace(
+                name=entry_id, passed=True, failures=()
             ),
         )
         self.values: list[np.ndarray] = []
@@ -220,13 +218,14 @@ def test_pooled_take_up_runs_give_the_serial_values_and_assignment_with_the_real
     assert eligible_donor.dtype == np.bool_ and eligible_donor.any()
     assert eligible_acs.dtype == np.bool_ and eligible_acs.any()
 
-    plan = plan_local_materialize_workers(
-        {LOCAL_MATERIALIZE_WORKERS_VARIABLE: "2"},
+    # The materialize stage's request to plan each run's pool when it starts
+    # (tracker task 3.1 · 2).
+    planning = step.module._LocalPoolPlanning(
+        {"MICROCOSM_LOCAL_MATERIALIZE_WORKERS": "2"},
         total_memory_bytes=64 * 2**30,
         usable_cores=8,
-        batch_size=_HH_CHUNK,
     )
-    pooled, receipt = step.run(label="pooled", workers=plan)
+    pooled, receipt = step.run(label="pooled", workers=planning)
     engine_runs = receipt["engine_prepass"].get("engine_runs")
     assert engine_runs is not None
     assert [entry["plan"]["mode"] for entry in engine_runs] == ["pooled"] * 4
@@ -288,7 +287,7 @@ def _snap_frame() -> Frame:
 def _snap_targets() -> dict:
     from microcosm.build.us_runtime.snap_fill_asset_propensity import (
         SNAP_FILL_ASSET_BAND_LABELS,
-        SnapFillAssetPropensity,
+        SnapFillAssetOnlyPropensity,
     )
 
     bands = len(SNAP_FILL_ASSET_BAND_LABELS)
@@ -296,7 +295,7 @@ def _snap_targets() -> dict:
         "state_targets": pd.DataFrame(
             {"state_fips": ["06", "36", "48"], "target": [4.0, 3.0, 2.0]}
         ),
-        "fill_propensity": SnapFillAssetPropensity(
+        "fill_propensity": SnapFillAssetOnlyPropensity(
             factors=tuple(float(value) for value in np.linspace(1.5, 0.5, bands)),
             donor_households=(100,) * bands,
             observed_receipt=(0.3,) * bands,
@@ -315,11 +314,13 @@ class _SnapStep:
         self.tmp_path = tmp_path
         self.summary = write_summary(tmp_path / "staging.summary.json", {RENT: 0})
         # The state gate on this frame's few units is not what is compared.
+        # The step evaluates it through the gate battery (microcosm#1585 item
+        # 11), so the battery's gate site passes here.
         monkeypatch.setattr(
             self.module,
-            "shadow_gate",
-            lambda name, _check, _context: SimpleNamespace(
-                name=name, passed=True, failures=()
+            "_battery_gate",
+            lambda entry_id, _context, **_options: SimpleNamespace(
+                name=entry_id, passed=True, failures=()
             ),
         )
         self.values: list[np.ndarray] = []
@@ -384,13 +385,14 @@ def test_pooled_snap_runs_give_the_serial_month_shares_and_assignment_with_the_r
     flags = serial["take_up"].set_index("spm_unit_id")[SNAP]
     assert bool(flags[400]) is True
 
-    plan = plan_local_materialize_workers(
-        {LOCAL_MATERIALIZE_WORKERS_VARIABLE: "2"},
+    # The materialize stage's request to plan each run's pool when it starts
+    # (tracker task 3.1 · 2).
+    planning = step.module._LocalPoolPlanning(
+        {"MICROCOSM_LOCAL_MATERIALIZE_WORKERS": "2"},
         total_memory_bytes=64 * 2**30,
         usable_cores=8,
-        batch_size=_HH_CHUNK,
     )
-    pooled, receipt = step.run(label="pooled", workers=plan)
+    pooled, receipt = step.run(label="pooled", workers=planning)
     engine_runs = receipt["engine_prepass"].get("engine_runs")
     assert engine_runs is not None
     assert [entry["plan"]["mode"] for entry in engine_runs] == ["pooled"] * 2

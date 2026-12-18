@@ -168,12 +168,15 @@ from microcosm.build.us_runtime import (
     SOI_VARIABLE_MAP,
     US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS,
     US_ACA_UNSUBSIDIZED_TARGET_TABLE,
+    US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS,
     US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
     US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS,
     US_FISCAL_TARGET_SUPPORT_EXCLUSIONS,
     US_JCT_TAX_EXPENDITURE_REFORMS,
     US_MEDICAID_ENROLLMENT_TARGET_TABLE,
     US_MEDICAID_TAKE_UP_VARIABLE,
+    US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS,
+    US_RETIREMENT_DISTRIBUTION_OUTPUT_COLUMNS,
     US_SOURCE_MANIFEST,
     SimpleTaxExpenditureReform,
     apply_us_medicaid_enrollment_substitutions,
@@ -615,7 +618,8 @@ from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS,
     SnapFillAssetPropensity,
     measure_snap_fill_asset_propensity,
-    snap_bbce_no_asset_test_state_fips,
+    snap_bbce_measurement_state_fips,
+    us_snap_fill_income_columns,
     us_snap_unit_fill_propensity,
 )
 from microcosm.build.us_runtime.ssi_social_security_holdout import (
@@ -636,7 +640,6 @@ from microcosm.build.us_runtime.target_compilation_pool import (
     WorkerFailure,
     WorkerTracebackError,
     plan_target_compilation_workers,
-    pool_report_record,
     run_release_tool_unit,
     start_release_tool_worker,
     target_compilation_units,
@@ -675,6 +678,7 @@ from microcosm.build.worker_pool import (
     WorkerPoolReport,
     WorkerPoolSettings,
     WorkerPoolUnitError,
+    pool_report_record,
     process_memory_bytes,
 )
 from microcosm.calibrate import (
@@ -5691,8 +5695,10 @@ def _input_run_pooling(
     run's plan reaches ``telemetry`` at the run's stage
     (:data:`_INPUT_RUN_TELEMETRY_STAGES`) as its details, and a pooled run's
     plan and pool report again once its pool has closed (the run's stage is
-    still the current one, so that is progress within it); a telemetry
-    failure is printed as a warning and the run goes on."""
+    still the current one, so that is progress within it), under
+    ``pool_records`` by the record's name, the detail every US pool planned
+    when it starts reports under (tracker task 3.1 · 2); a telemetry failure
+    is printed as a warning and the run goes on."""
 
     report = None
     if telemetry is not None:
@@ -5707,7 +5713,7 @@ def _input_run_pooling(
                 telemetry.stage(
                     _INPUT_RUN_TELEMETRY_STAGES[record_name],
                     message=message,
-                    input_run_workers={record_name: record},
+                    pool_records={record_name: record},
                 )
             except Exception as error:
                 print(
@@ -7155,7 +7161,8 @@ def _with_snap_state_take_up_outputs(
     """Assign state-calibrated SNAP take-up (microcosm #372): frame + diagnostics.
 
     ``fill_propensity``, measured from the build's SIPP rows, orders the fill
-    by household liquid assets (microcosm#1712 part 2).
+    by the unit's carried income relative to poverty and household liquid
+    assets.
 
     ``input_run_workers`` runs the eligibility batches in the shared worker
     pool when the operator's setting and the machine allow.
@@ -7166,6 +7173,13 @@ def _with_snap_state_take_up_outputs(
             "SNAP state take-up requires FNS state household caseload targets "
             "(snap_households); none were compiled from the ledger facts."
         )
+    # The fill reads no eligibility, so read its inputs first: a frame that
+    # lacks one stops before the eligibility batches.
+    unit_fill_propensity = (
+        None
+        if fill_propensity is None
+        else us_snap_unit_fill_propensity(frame, fill_propensity)
+    )
     # Count units by the months they would receive (microcosm#1713): the
     # stage's domain is a unit with any such month, and it weighs each unit by
     # its share of the year, matching the FNS average month.
@@ -7183,19 +7197,15 @@ def _with_snap_state_take_up_outputs(
         state_targets=target_table,
         seed=seed,
         benefit_month_share=benefit_month_share,
-        fill_propensity=(
-            None
-            if fill_propensity is None
-            else us_snap_unit_fill_propensity(frame, fill_propensity)
-        ),
+        fill_propensity=unit_fill_propensity,
         fill_propensity_record=(
             None if fill_propensity is None else fill_propensity.record()
         ),
     )
 
 
-def _engine_bbce_asset_limits(instant: str) -> dict[str, float]:
-    """The installed engine's ``gov.hhs.tanf.non_cash.asset_limit`` at ``instant``.
+def _engine_bbce_limits(instant: str, parameter: str) -> dict[str, float]:
+    """Read a state table under the installed engine's ``gov.hhs.tanf.non_cash``.
 
     Read with policyengine-core's parameter-file loader from the installed
     package, so this imports no ``policyengine_us`` module (which would build a
@@ -7207,21 +7217,51 @@ def _engine_bbce_asset_limits(instant: str) -> dict[str, float]:
     if spec is None or not spec.submodule_search_locations:
         raise RuntimeError("policyengine-us is not installed.")
     root = Path(next(iter(spec.submodule_search_locations)))
-    path = (
-        root / "parameters" / "gov" / "hhs" / "tanf" / "non_cash" / "asset_limit.yaml"
-    )
-    node = load_parameter_file(str(path), "asset_limit")(instant)
+    root = root / "parameters" / "gov" / "hhs" / "tanf" / "non_cash"
+    path = root / f"{parameter}.yaml"
+    node = load_parameter_file(str(path), path.stem)(instant)
     return {state: float(node[state]) for state in node._children}
 
 
+def _engine_bbce_asset_limits(instant: str) -> dict[str, float]:
+    return _engine_bbce_limits(instant, "asset_limit")
+
+
+def _engine_bbce_gross_limits(instant: str) -> dict[str, float]:
+    return _engine_bbce_limits(instant, "income_limit/gross")
+
+
+def _refuse_base_without_snap_fill_inputs(frame: Frame, *, pooled_base: bool) -> None:
+    """Stop a build whose base the SNAP take-up fill can't read, before long steps.
+
+    On a base without a pool, the relationship, retirement-distribution and
+    eligibility stages can still supply their outputs, so those pass here. Each
+    stage has its own gate, and the retirement-distribution stage leaves a frame
+    with support roles as it is, so the fill checks again before its eligibility
+    batches. A pooled base skips those stages, so it gets no allowance for
+    their outputs.
+    """
+    us_snap_fill_income_columns(
+        frame.table("person").columns,
+        added_later=()
+        if pooled_base
+        else (
+            *US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS,
+            *US_RETIREMENT_DISTRIBUTION_OUTPUT_COLUMNS,
+            *US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS,
+        ),
+    )
+
+
 def _snap_fill_asset_propensity(sipp_december_person_rows) -> SnapFillAssetPropensity:
-    """The SNAP fill's liquid-asset propensity from the build's SIPP rows."""
+    """The SNAP fill's joint income and asset propensity from the build's SIPP rows."""
     return measure_snap_fill_asset_propensity(
         sipp_december_person_rows.source_table(
             SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS, ssuid_as_text=True
         ),
-        no_asset_test_state_fips=snap_bbce_no_asset_test_state_fips(
-            _engine_bbce_asset_limits(SIPP_2023_REFERENCE_DECEMBER)
+        measurement_state_fips=snap_bbce_measurement_state_fips(
+            _engine_bbce_asset_limits(SIPP_2023_REFERENCE_DECEMBER),
+            _engine_bbce_gross_limits(SIPP_2023_REFERENCE_DECEMBER),
         ),
     )
 
@@ -11881,9 +11921,10 @@ def _target_compilation_pooling(
     reaches ``telemetry``'s ``stage`` as its details, and, when the pool ran,
     the plan, the units and the pool's report again once the pool has closed
     (the stage is still the current one, so that is progress within it, from
-    which the stage cost model's reader reads the pool's figures); a
-    telemetry failure is printed as a warning and the compilation goes
-    on."""
+    which the stage cost model's reader reads the pool's figures), under
+    ``pool_records`` by the planner's stage name, the detail every US pool
+    planned when it starts reports under (tracker task 3.1 · 2); a telemetry
+    failure is printed as a warning and the compilation goes on."""
 
     report = None
     if telemetry is not None:
@@ -11898,7 +11939,7 @@ def _target_compilation_pooling(
                 telemetry.stage(
                     stage,
                     message=message,
-                    target_compilation_workers=record,
+                    pool_records={TARGET_COMPILATION.name: record},
                 )
             except Exception as error:
                 print(
@@ -21614,7 +21655,7 @@ def _with_cps_educational_attainment_stage(
     return base_frame
 
 
-# Every column the five donor tables built from the full SIPP 2023 file use.
+# Shared columns for the SIPP 2023 donor tables and SNAP fill measurement.
 _SIPP_2023_DONOR_SOURCE_COLUMNS = tuple(
     sorted(
         {
@@ -21763,6 +21804,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 consumer="builder base dataset identity"
             )
             base_h5 = authenticated_pool_h5.path
+    # A pool is loaded here, before the target compilation and the build's
+    # incomplete mark, so a pool the SNAP fill can't read stops here. A legacy
+    # base is checked where it loads, below.
+    if pool_frame is not None:
+        _refuse_base_without_snap_fill_inputs(pool_frame, pooled_base=True)
     digest = base_dataset_sha256[:7]
     build_timestamp = datetime.now(UTC)
     full_commit = _git_output("rev-parse", "HEAD")
@@ -22142,6 +22188,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             f"--base-h5 {base_h5} holds {base_frame.n('household')} households, "
             f"and its --sample-receipt sampled {args.sample['households']}."
         )
+    if pool_frame is None:
+        _refuse_base_without_snap_fill_inputs(base_frame, pooled_base=False)
     capital_gains_tail_presence = _shadow_tail_survival(
         "us_national_capital_gains_tail_presence", base_frame, base_frame
     )
