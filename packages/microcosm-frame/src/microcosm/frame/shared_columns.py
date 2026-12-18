@@ -59,8 +59,6 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 
-from microcosm.frame.read_only import memory_owner
-
 _NULLABLE_ARRAY_TYPES = (
     pd.arrays.BooleanArray,
     pd.arrays.FloatingArray,
@@ -171,6 +169,51 @@ def _column_buffers(column: pd.Series | pd.Index) -> tuple[_StoredArray, ...]:
         )
         return (_StoredArray(values.sp_values), *map(_StoredArray, positions))
     return ()
+
+
+class ReadOnlyMemory:
+    """Memory another array owns, offered to NumPy as read-only.
+
+    ``ndarray.view()`` keeps the array it views as its ``base``. For a frame's
+    column that base is the frame's own writable array, often the whole block
+    holding every column of one dtype, so a caller could write through
+    ``view.base``, or make the view writable again with
+    ``setflags(write=True)``. An array NumPy builds from this object's array
+    interface has this object as its ``base`` instead. It exposes no array, so
+    NumPy refuses both. :mod:`microcosm.frame.read_only` builds every such view.
+    The class is here because :func:`memory_owner` has to recognise it.
+    """
+
+    __slots__ = ("__array_interface__", "_owner")
+
+    def __init__(self, owner: np.ndarray) -> None:
+        interface = dict(owner.__array_interface__)
+        interface["data"] = (interface["data"][0], True)
+        self.__array_interface__ = interface
+        self._owner = owner  # keeps the memory alive
+
+    def __setitem__(self, _key: object, _value: object) -> None:
+        """Refuse a write through ``.base`` with the error NumPy raises."""
+
+        raise ValueError("assignment destination is read-only")
+
+
+def memory_owner(array: np.ndarray) -> np.ndarray:
+    """The array that owns the memory of ``array``.
+
+    Follows views, and the :class:`ReadOnlyMemory` between a read-only view and
+    the array it views.
+    """
+
+    owner = array
+    while True:
+        base = owner.base
+        if isinstance(base, ReadOnlyMemory):
+            owner = base._owner
+        elif isinstance(base, np.ndarray):
+            owner = base
+        else:
+            return owner
 
 
 def _array_address(array: np.ndarray) -> int:

@@ -182,7 +182,7 @@ _REVIEWED_FINDINGS: dict[tuple[str, str, str, str, str], str] = {
         "3b3bf162672a",
     ): (
         "Read only: a nullable column's values go to read_only_array, which "
-        "builds a read-only array whose base is a _ReadOnlyMemory, so an item "
+        "builds a read-only array whose base is a ReadOnlyMemory, so an item "
         "write into a column that a frame or a kernel's context (graph "
         "amendment 31) returns, into its .base or after setflags(write=True) "
         "raises instead of reaching the stored table. Review again if either "
@@ -196,7 +196,7 @@ _REVIEWED_FINDINGS: dict[tuple[str, str, str, str, str], str] = {
         "3b3bf162672a",
     ): (
         "Read only: a nullable column's mask goes to read_only_array, which "
-        "builds a read-only array whose base is a _ReadOnlyMemory, so an item "
+        "builds a read-only array whose base is a ReadOnlyMemory, so an item "
         "write into a column that a frame or a kernel's context (graph "
         "amendment 31) returns, into its .base or after setflags(write=True) "
         "raises instead of reaching the stored table. Review again if either "
@@ -250,11 +250,11 @@ _REVIEWED_HELPERS: dict[tuple[str, str], str] = {
     (
         "packages/microcosm-frame/src/microcosm/frame/read_only.py",
         "read_only_array",
-    ): "1eec0fa3db2c",
+    ): "4e6ff9e205e0",
     (
-        "packages/microcosm-frame/src/microcosm/frame/read_only.py",
-        "_ReadOnlyMemory",
-    ): "c2a5df4346d0",
+        "packages/microcosm-frame/src/microcosm/frame/shared_columns.py",
+        "ReadOnlyMemory",
+    ): "55ecd464a57c",
     (
         "packages/microcosm-frame/src/microcosm/frame/read_only.py",
         "_read_only_values",

@@ -26,7 +26,7 @@ What still gets through:
   shared-column check (:mod:`microcosm.frame.shared_columns`) finds such a write
   in memory that frames share, and the executor's before/after comparison of a
   kernel's context finds one into a kernel's inputs.
-- Private attributes, such as ``Frame._tables`` or ``_ReadOnlyMemory._owner``.
+- Private attributes, such as ``Frame._tables`` or ``ReadOnlyMemory._owner``.
 - A change to an object that a column of ``object`` dtype refers to, for example
   appending to a list. A deep copy made by pandas refers to the same objects.
 - The ``name`` of a column's categories, which every copy of one view shares.
@@ -43,11 +43,11 @@ import numpy as np
 import pandas as pd
 from pandas.api.extensions import ExtensionArray
 
+from microcosm.frame.shared_columns import ReadOnlyMemory
 from microcosm.frame.table_copies import _copied_index, create_dataframe_from_blocks
 
 __all__ = [
     "copied_before_written",
-    "memory_owner",
     "read_only_array",
     "read_only_series",
     "read_only_strata",
@@ -64,32 +64,6 @@ _MASKED_ARRAY_TYPES = (
 #: The object :func:`copied_before_written` registers with pandas. pandas counts
 #: the live objects that refer to a block's memory, and this one is never freed.
 _PERMANENT_REFERENCE = pd.Index([], dtype=object)
-
-
-class _ReadOnlyMemory:
-    """Memory another array owns, offered to NumPy as read-only.
-
-    ``ndarray.view()`` keeps the array it views as its ``base``. For a frame's
-    column that base is the frame's own writable array, often the whole block
-    holding every column of one dtype, so a caller could write through
-    ``view.base``, or make the view writable again with
-    ``setflags(write=True)``. An array NumPy builds from this object's array
-    interface has this object as its ``base`` instead. It exposes no array, so
-    NumPy refuses both.
-    """
-
-    __slots__ = ("__array_interface__", "_owner")
-
-    def __init__(self, owner: np.ndarray) -> None:
-        interface = dict(owner.__array_interface__)
-        interface["data"] = (interface["data"][0], True)
-        self.__array_interface__ = interface
-        self._owner = owner  # keeps the memory alive
-
-    def __setitem__(self, _key: object, _value: object) -> None:
-        """Refuse a write through ``.base`` with the error NumPy raises."""
-
-        raise ValueError("assignment destination is read-only")
 
 
 class _StridedMemoryError(Exception):
@@ -116,27 +90,9 @@ def read_only_array(values: np.ndarray, *, contiguous: bool = True) -> np.ndarra
 
     if contiguous and not values.flags.c_contiguous:
         raise _StridedMemoryError
-    if isinstance(values.base, _ReadOnlyMemory):
+    if isinstance(values.base, ReadOnlyMemory):
         return values
-    return np.asarray(_ReadOnlyMemory(values))
-
-
-def memory_owner(array: np.ndarray) -> np.ndarray:
-    """The array that owns the memory of ``array``.
-
-    Follows views, and the read-only memory that :func:`read_only_array` puts
-    between a view and the array it views.
-    """
-
-    owner = array
-    while True:
-        base = owner.base
-        if isinstance(base, _ReadOnlyMemory):
-            owner = base._owner
-        elif isinstance(base, np.ndarray):
-            owner = base
-        else:
-            return owner
+    return np.asarray(ReadOnlyMemory(values))
 
 
 def copied_before_written[PandasData: (pd.DataFrame, pd.Series)](
