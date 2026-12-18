@@ -170,6 +170,16 @@ def _unreached_stage_with_not_applicable(document: dict) -> None:
     outcome["reason"] = "The run has no administrative totals."
 
 
+def _unreached_stage_without_evidence(document: dict) -> None:
+    """A stopped release candidate's unreached stage also lacks an entry's
+    evidence, which no call decided, so it doesn't block."""
+
+    _stopped_uk_national_part(document)
+    outcome = document["parts"][2]["stages"][1]["outcomes"][0]
+    outcome["status"] = "evidence_absent"
+    outcome["reason"] = "An earlier process saved no file."
+
+
 def _stopped_by_absent_evidence(document: dict) -> None:
     """A release candidate whose last stage lacks an entry's evidence."""
 
@@ -244,6 +254,11 @@ VALID_VARIANTS = [
         UK_NATIONAL,
         _unreached_stage_with_not_applicable,
         id="unreached-stage-with-not-applicable",
+    ),
+    pytest.param(
+        UK_NATIONAL,
+        _unreached_stage_without_evidence,
+        id="unreached-stage-without-evidence",
     ),
     pytest.param(
         US_LOCAL, _stopped_by_absent_evidence, id="stopped-by-absent-evidence"
@@ -807,6 +822,30 @@ GAP_CASES = [
         _unreached_last_outcome,
         r"\['local.end'\] hold unreached entries, but stopped_at is null",
         id="unreached-outcome-on-a-run-that-did-not-stop",
+    ),
+    pytest.param(
+        "release-candidate-outcomes",
+        US_LOCAL,
+        _without_evidence((*LOCAL_LAST_STAGE, "outcomes", 0), blocking=False),
+        r"\['us_local_puma_ladder'\] neither block a release candidate nor",
+        id="absent-evidence-a-release-candidate-ignores",
+    ),
+    pytest.param(
+        "release-candidate-outcomes",
+        US_LOCAL,
+        _fail((*LOCAL_LAST_STAGE, "outcomes", 0), blocking=False),
+        r"\['us_local_puma_ladder'\] neither block a release candidate nor",
+        id="failure-a-release-candidate-ignores",
+    ),
+    pytest.param(
+        "release-candidate-outcomes",
+        US_LOCAL,
+        all_of(
+            _pending_first_process,
+            _without_evidence((*LOCAL_FIRST_STAGE, "outcomes", 0), blocking=False),
+        ),
+        r"\['us_local_hours_materialize'\] neither block a release candidate nor",
+        id="pending-absent-evidence-a-release-candidate-ignores",
     ),
     pytest.param(
         "stopped-at",
