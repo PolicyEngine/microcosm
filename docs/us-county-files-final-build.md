@@ -139,9 +139,9 @@ uv run --no-sync python tools/build_us_chronicle_feed.py \
 
 ## 3. Settings that are María's calls
 
-Each line below is a placeholder until María confirms it. Replace every
-`MARIA_TO_SET` with her ruling. The commands that read a setting refuse to
-start while one is not filled in.
+Each line below is a placeholder until it holds María's ruling. Replace
+every `MARIA_TO_SET` with the value the table's last column gives. The
+commands that read a setting refuse to start while one is not filled in.
 
 ```bash
 export ACS_SHARE=MARIA_TO_SET
@@ -153,14 +153,19 @@ settled() { if env | grep -q '=MARIA_TO_SET$'; then env | grep '=MARIA_TO_SET$';
 
 | | Setting | Variable and values | Measured | María |
 | --- | --- | --- | --- | --- |
-| C1 | The build commit | No variable: the checkout. A commit that holds the `household.bedrooms` entry of the reviewed-fill register, the lineage entry of the national of 17 December and the two ACA anchor columns of the stored-input register (microcosm#2164). `15dab735d3`, the district build's commit from calibrate on, holds all three. `main` at `04a16e1dc7` holds none of them | The district build's package refused, after finalize, at a commit without the anchor columns | To name |
-| C2 | The staging, and with it the ACS share | `ACS_SHARE`: `0.8`, with the district build's staging, where the ACS rows hold 80% of the household weight (step 1), or `0.5`, the 5 December build's share, with a new R1 | The share changes household weights and no row, and the county support moves count rows. No county solve has run at 0.8. R1 took 28.9 min on 17 December | 18 December 2026: the district build's staging. To confirm |
-| C3 | The county AGI check before materialize | No variable: step 2's second command runs, or is left out | With the feed, the check runs materialize's SSI and Medicaid take-up and its ACA take-up before it computes the AGI, each in one process: it has no worker pool. In one process the SSI and Medicaid pre-pass took 3 h 17 min on 5 December, and the ACA pre-pass 1 h 59 min on 17 December. The check as a whole has not been timed since they joined it. Materialize runs the same passes, makes the same support moves and refuses the same counties before its engine pass | Open |
-| C4 | Epochs | `R2_EPOCHS`: `800` (the tool's default, and the 5 December county build's) or `1500` (the district build's) | On 5 December the county solve took 39 of calibrate's 48 minutes, at 800 epochs on 16,440 rows. Nothing is measured past 800 on county rows | Open |
-| C5 | The SSA rows' weight | `R2_SSA_MULTIPLIER`: empty for none, or a number | qa records SSI recipients and payments against SSA (`ssa_ssi_comparison`, step 3). The district build ran `ssa` with no multiplier; the national build runs it at 4 | None since microcosm#1982. To confirm |
-| C6 | How materialize's engine passes run | `MICROCOSM_LOCAL_MATERIALIZE_WORKERS`: `3`, `auto` (11 workers on a 128 GiB machine with 12 or more cores) or `serial` | With `3`, the district build's materialize took 6 h 4 min on 17 December. `serial` took 8 h 19 min on 5 December, before the ACA and SNAP take-up passes. `auto` has not run at this size | Open |
+| C1 | The build commit | No variable: the checkout. A commit that holds the `household.bedrooms` entry of the reviewed-fill register, the lineage entry of the national of 17 December and the two ACA anchor columns of the stored-input register (microcosm#2164). `15dab735d3`, the district build's commit from calibrate on, holds all three. `main` at `04a16e1dc7` holds none of them | The district build's package refused, after finalize, at a commit without the anchor columns | 18 December 2026: `15dab735d3` |
+| C2 | The staging, and with it the ACS share | `ACS_SHARE`: `0.8`, with the district build's staging, where the ACS rows hold 80% of the household weight (step 1), or `0.5`, the 5 December build's share, with a new R1 | The share changes household weights and no row, and the county support moves count rows. No county solve has run at 0.8. R1 took 28.9 min on 17 December | 18 December 2026: `0.8`, the district build's staging |
+| C3 | The county AGI check before materialize | No variable: step 2's second command runs, or is left out | With the feed, the check runs materialize's SSI and Medicaid take-up and its ACA take-up before it computes the AGI, each in one process: it has no worker pool. In one process the SSI and Medicaid pre-pass took 3 h 17 min on 5 December, and the ACA pre-pass 1 h 59 min on 17 December. The check as a whole has not been timed since they joined it. Materialize runs the same passes, makes the same support moves and refuses the same counties before its engine pass | 18 December 2026: left out |
+| C4 | Epochs | `R2_EPOCHS`: `800` (the tool's default, and the 5 December county build's) or `1500` (the district build's) | On 5 December the county solve took 39 of calibrate's 48 minutes, at 800 epochs on 16,440 rows. Nothing is measured past 800 on county rows | 18 December 2026: `1500` |
+| C5 | The SSA rows' weight | `R2_SSA_MULTIPLIER`: empty for none, or a number | qa records SSI recipients and payments against SSA (`ssa_ssi_comparison`, step 3). The district build ran `ssa` with no multiplier; the national build runs it at 4 | 18 December 2026: none |
+| C6 | How materialize's engine passes run | `MICROCOSM_LOCAL_MATERIALIZE_WORKERS`: `3`, `auto` (11 workers on a 128 GiB machine with 12 or more cores) or `serial` | With `3`, the district build's materialize took 6 h 4 min on 17 December. `serial` took 8 h 19 min on 5 December, before the ACA and SNAP take-up passes. `auto` has not run at this size | 18 December 2026: `3` |
 | C7 | Which build becomes current for `microcosm-us-2024-local` | No variable. The district build and the County Files package as builds of the same release, with the same dataset file name | | Open, with Max |
 
+- Her rulings of 18 December 2026: the build commit is `15dab735d3`, the
+  staging is the district build's at a share of 0.8, the county AGI check is
+  left out, the epochs are 1,500, the SSA rows have no multiplier and
+  materialize runs 3 workers. With `1500` the solve runs batches of 400,
+  400, 400 and 300 epochs. C7 is open.
 - C1: calibrate records the commit and package accepts no other, so the
   stages from calibrate to package run at one commit. Section 4 gives the
   two data entries that commit needs.
