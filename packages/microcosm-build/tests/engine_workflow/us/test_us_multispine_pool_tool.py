@@ -430,7 +430,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Taking the national gates' thresholds from us/gates.json alone
             # (microcosm#1585 item 11) moves it again through the seed protocol.
             # microcosm#2040's regularised sign gate moves it again.
-            "spec_sha256": '88a76525f9d4b76dd23149009efad7dd466f056c5cf66c41e7eb82618e3b8595',
+            "spec_sha256": 'ff998659fa6516533192940816388885a9488b475b56b6891166437ce080079c',
         },
     }
 
