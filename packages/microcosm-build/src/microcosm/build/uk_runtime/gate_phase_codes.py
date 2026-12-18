@@ -63,7 +63,7 @@ def uk_spine_transferred_only_code_hash() -> str:
     consumption basis and gambling checks' published facts and pricing
     (``nts_bus_travel``, ``bus_use_incidence``, ``bus_fare_pricing``,
     ``bus_support_pricing``, ``etb_services``, ``lcfs_consumption``,
-    ``donor_uprating``, ``gambling_participation``, the shared ledger's
+    ``donor_aging``, ``gambling_participation``, the shared ledger's
     calendar-year weights, and the vendored-fact reader with the chronicle
     feed and its schema epochs); the annual income spells check
     (``frs_annual_income``); the apprentice draw's take-up contract
@@ -137,7 +137,7 @@ def uk_spine_transferred_only_code_hash() -> str:
         chronicle_feed,
         copy_id_table,
         council_tax_band_d,
-        donor_uprating,
+        donor_aging,
         energy_pricing,
         etb_services,
         float_tolerance,
@@ -167,7 +167,7 @@ def uk_spine_transferred_only_code_hash() -> str:
         nts_bus_travel,
         etb_services,
         gambling_participation,
-        donor_uprating,
+        donor_aging,
         frs_annual_income,
         take_up_contract,
         cgt_asset_type,
@@ -233,13 +233,15 @@ def uk_terminal_only_code_hash() -> str:
     ``cut_reference`` and ``reference_surface``. ``uk_runtime.diagnostics``
     re-solves only the national line, whose problem kernel hashes it.
     ``calibration_run`` and ``release_certification`` re-solve only on a
-    bound spine, whose kernel hashes both, and nine that upstream of the
+    bound spine, whose kernel hashes both, and eleven that upstream of the
     solve only the spine's stage and gate nodes hash re-solve only in the
-    in-graph build (``donor_uprating``, ``etb_services``, ``etb_vat``,
-    ``frs_take_up``, ``hmrc_capital_gains``, ``household_lineage``,
-    ``source_lineage``, ``take_up_contract``, ``uc_capital_coherence``). That
-    is the terminal branch of the full gate kernel's run, and what the
-    terminal gates compute through beyond the preflight's:
+    in-graph build (``donor_aging``, the shared
+    ``microcosm.build.donor_aging`` and ``donor_aging_declaration``,
+    ``etb_services``, ``etb_vat``, ``frs_take_up``, ``hmrc_capital_gains``,
+    ``household_lineage``, ``source_lineage``, ``take_up_contract``,
+    ``uc_capital_coherence``). That is the terminal branch of the full gate
+    kernel's run, and what the terminal gates compute through beyond the
+    preflight's:
 
     - the release input coverage of the frame the release writes, which is a
       check of its own beside the preflight's of the committed manifest: the
@@ -268,8 +270,11 @@ def uk_terminal_only_code_hash() -> str:
       (``graph_population``), the area-support summary (``local_rowwise``),
       the support floors, admin anchors and CGT projection it builds the
       gate context with (``support_floor``, ``etb_services``,
-      ``cgt_projection``, ``donor_uprating``, and the runner's admin totals
-      and projection artifact, ``calibration_run``), the input-mass reference
+      ``cgt_projection``, ``donor_aging``, and the runner's admin totals
+      and projection artifact, ``calibration_run``), the WAS support bounds'
+      aging on their donors' declared plans (``donor_aging``'s resolver, on
+      the shared plan reader and kernel, ``donor_aging_declaration`` and
+      ``microcosm.build.donor_aging``), the input-mass reference
       (``weighted_integrity``), whose candidate carriers it counts in true
       source households through the shared lineage reader on the UK's copy
       lineage (``source_lineage``, ``household_lineage``) and whose signed
@@ -310,11 +315,13 @@ def uk_terminal_only_code_hash() -> str:
     from .. import (
         chronicle_epoch,
         declared_registers,
+        donor_aging_declaration,
         input_mass,
         input_mass_policy,
         reviewed_exclusions,
         source_lineage,
     )
+    from .. import donor_aging as shared_donor_aging
     from . import (
         calibration_run,
         cgt_projection,
@@ -323,7 +330,7 @@ def uk_terminal_only_code_hash() -> str:
         dfe_spring_term,
         diagnostics,
         domestic_energy_targets,
-        donor_uprating,
+        donor_aging,
         energy_pricing,
         etb_services,
         etb_vat,
@@ -389,7 +396,9 @@ def uk_terminal_only_code_hash() -> str:
         energy_pricing,
         lcfs_consumption,
         cgt_projection,
-        donor_uprating,
+        donor_aging,
+        donor_aging_declaration,
+        shared_donor_aging,
         hmrc_capital_gains,
         frs_take_up,
         take_up_contract,

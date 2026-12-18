@@ -1013,6 +1013,7 @@ def _stacked_main_argv(
         "acs-rent-h5",
         "puf-h5",
         "puf-source-year-csv",
+        "ledger-facts",
     ):
         arguments.extend([f"--{option}", str(tmp_path / option)])
         arguments.extend([f"--{option}-sha256", "1" * 64])
