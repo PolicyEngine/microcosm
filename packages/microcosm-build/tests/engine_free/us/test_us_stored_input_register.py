@@ -6,6 +6,10 @@ from pathlib import Path  # noqa: E402
 
 import pytest  # noqa: E402
 
+from microcosm.build.us_runtime import acs_local_coverage_anchors
+from microcosm.build.us_runtime.acs_local_coverage_anchors import (
+    acs_local_aca_reported_true_anchor,
+)
 from microcosm.build.us_runtime.county_vintage import COUNTY_FIPS_2023_COLUMN
 from microcosm.data import contract  # noqa: E402
 from microcosm.data.contract import (  # noqa: E402
@@ -22,6 +26,19 @@ from microcosm.data.stored_inputs import (  # noqa: E402
 from test_support.microcosm_build.us_stored_input_register import *
 
 
+def _aca_anchors() -> dict[str, str]:
+    """The ACA take-up flag -> the anchor column the ACS local lane's staging
+    writes for it, named from the manifest (microcosm#1720, #1985)."""
+
+    return {
+        flag: acs_local_aca_reported_true_anchor(flag)
+        for flag in (
+            acs_local_coverage_anchors._ANCHOR_OUTPUT,
+            acs_local_coverage_anchors._UNSUBSIDIZED_OUTPUT,
+        )
+    }
+
+
 def test_the_register_spells_the_us_entities_in_schema_order():
     assert _US_ENTITIES == tuple(US_SCHEMA.entities)
 
@@ -31,8 +48,9 @@ def test_every_register_entry_is_a_named_producer_column():
     base-spine tag of every US entity, the pooled-source provenance columns,
     microunit's filing-status construction column, the PUF capital-gains tail
     provenance columns, the ACS-native acs_ amounts and acs_pums's puma_geoid
-    alias, and the auxiliary attainment class. policyengine-us 2.145.3 defines
-    the tax-unit role, the parent ids and the federal student loan inputs as
+    alias, the auxiliary attainment class, and the two ACA take-up anchors the
+    ACS local lane's staging writes. policyengine-us 2.145.3 defines the
+    tax-unit role, the parent ids and the federal student loan inputs as
     engine inputs, so they left it."""
 
     support = {
@@ -65,6 +83,7 @@ def test_every_register_entry_is_a_named_producer_column():
         | {"puma_geoid"}
         | {COUNTY_FIPS_2023_COLUMN}
         | {US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN}
+        | set(_aca_anchors().values())
     )
     assert not set(US_STORED_NON_VARIABLE_COLUMNS) & {
         _TAX_UNIT_ROLE_COLUMN,
@@ -74,8 +93,8 @@ def test_every_register_entry_is_a_named_producer_column():
     assert len(_ACS_NATIVE_AMOUNTS) == 6
     # 56 entries before policyengine-us 2.145.3 defined seven of them
     # (the role, the two parent ids, the four student loan inputs), plus
-    # the auxiliary attainment class.
-    assert len(US_STORED_NON_VARIABLE_COLUMNS) == 56 - 7 + 1
+    # the auxiliary attainment class and the two ACA take-up anchors.
+    assert len(US_STORED_NON_VARIABLE_COLUMNS) == 56 - 7 + 1 + 2
 
 
 def test_every_register_reason_names_where_its_column_comes_from():
@@ -107,6 +126,10 @@ def test_every_register_reason_names_where_its_column_comes_from():
         US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN: (
             "microcosm.build.us_runtime.educational_attainment"
         ),
+        **{
+            anchor: "microcosm.build.us_runtime.acs_local_coverage_anchors"
+            for anchor in _aca_anchors().values()
+        },
     }
     for column, owner in expected_owner.items():
         assert owner in US_STORED_NON_VARIABLE_COLUMNS[column], column
@@ -116,6 +139,26 @@ def test_every_register_reason_names_where_its_column_comes_from():
                 "microcosm.build.us_runtime.puf_capital_gains_tail"
                 in US_STORED_NON_VARIABLE_COLUMNS[column]
             )
+
+
+def test_the_aca_anchor_reasons_name_the_take_up_each_anchors():
+    """Each ACA anchor's reason names the take-up flag the manifest assigns
+    from it, the materialize stage that reads it, and the ACS items it comes
+    from; the two flags have two distinct anchors."""
+
+    anchors = _aca_anchors()
+    assert set(anchors) == {
+        "takes_up_aca_if_eligible",
+        "takes_up_unsubsidized_aca_marketplace",
+    }
+    assert len(set(anchors.values())) == 2
+    for flag, anchor in anchors.items():
+        reason = US_STORED_NON_VARIABLE_COLUMNS[anchor]
+        assert f"the anchor of {flag}." in reason, anchor
+        assert f"aca_marketplace_inputs manifest stage's {flag}" in reason, anchor
+        assert "microcosm.build.us_runtime.acs_local_aca_take_up" in reason, anchor
+        assert "ACS HINS2" in reason and "HIMRKS" in reason, anchor
+        assert "donor rows are not written" in reason, anchor
 
 
 def test_the_acs_native_reasons_name_what_the_build_does_with_them():
