@@ -425,7 +425,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # package's declared resources, which moves it again.
             # microcosm#776's entry clock and arrival-year seed site move it
             # again.
-            "spec_sha256": '88cf97bc2b4d4db910480a476a04ecd2a16daa67bfad4b201d30f9a07a560af6',
+            # microcosm#2125's joint SNAP fill note in the stage assets moves
+            # it again.
+            "spec_sha256": '10069aa325f8abdac33f7d1ecf367d3f368331eb9e9e89f7042db8bcfed51902',
         },
     }
 

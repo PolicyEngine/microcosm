@@ -30,7 +30,7 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
 )
 from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SNAP_FILL_ASSET_BAND_LABELS,
-    SnapFillAssetPropensity,
+    SnapFillAssetOnlyPropensity,
 )
 from microcosm.build.us_runtime.snap_take_up import (
     US_SNAP_TAKE_UP_OUTPUT_COLUMN,
@@ -474,7 +474,7 @@ def test_gate_passes_on_the_acs_snap_stage_output() -> None:
         benefit_month_share=lambda view: share.reindex(
             view.table("spm_unit")["spm_unit_id"]
         ).to_numpy(),
-        fill_propensity=SnapFillAssetPropensity(
+        fill_propensity=SnapFillAssetOnlyPropensity(
             factors=tuple(float(value) for value in np.linspace(1.6, 0.4, bands)),
             donor_households=(100,) * bands,
             observed_receipt=(0.3,) * bands,

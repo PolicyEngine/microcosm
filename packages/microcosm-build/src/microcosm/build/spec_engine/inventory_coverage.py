@@ -382,12 +382,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": '785fcb453d095c72b59fbc00427f79359bacaf1b0bf678665b42646d12151248',
     "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
-    "full_checkpoint": '4babe37ded70a00239a0a6be8eaea59c7145d446889656737a452e70f6de48e0',
+    "full_checkpoint": '805e39ac7d3b279a686befb3a8982f3c5a3b63ab471029a4b32fe38a3d5c5a58',
     "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
     "graph_nodes": 'b038b2252c5d0be89ca234424efe076ea2c0fc8702dde53ff6c3ed99418a3224',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": '3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462',
-    "late_resource_semantics": 'd348103b43ad4eec2ac4a61ceed881b284ad1aa8a55f7a68e8d2ba273b3f40a3',
+    "late_resource_semantics": '876fd079de0f7b629511a490a23898cfadd199297e290cb73d166ec756cbd133',
     "late_schedule": 'c99fcae40f1afa474d06cff7ce8fc239d9a57fc39642df8103c56b7cc5507430',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -497,9 +497,9 @@ EXPECTED_HASHES = {
     # attested bytes; without them no draw changes.
     # microcosm#776 moves both again: the immigration stage's arrival-year
     # draw joins the protocol as the immigration_arrival_year_draw site.
-    "seed_map": 'e272c0e3db00b14f323f9b9e2695e66d4d79e2434ba6459b6796a74581e83d48',
-    "seed_protocol": '7efa047d06b8a7f5ee4fb319e2715e08f2479e7e052ca6aaedd1eca6b3105b3d',
-    "source_manifest": 'abfd37c926ae169bfdb1b91be19698de76f7528d077713321e7b3b9150c848a6',
+    "seed_map": 'e8bbe89e2091b1a2b26912239f04baf7fc3999a35b9349e11d1f947db08cbdce',
+    "seed_protocol": '8e40f490621875a3dd5d2ab1d3d75dbedc310b691411711c9b07b313a26663dc',
+    "source_manifest": '621fa2d9fe864022d4f25a5042350dcbf649dcadd92e71b1de06880d247c8ebb',
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
