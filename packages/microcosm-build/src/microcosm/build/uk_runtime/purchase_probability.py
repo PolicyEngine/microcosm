@@ -84,9 +84,16 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.margin_rates import MarginRates, fit_margin_rates
+from microcosm.build.replicate_strata import ReplicateStratum
+from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.uk_runtime.property_localisation import owner_mask
 from microcosm.build.uk_runtime.property_purchases import (
     HMRC_SDLT_MINIMUM_CONSIDERATION,
+    MAIN_RESIDENCE_FIRST_HOME_COLUMN,
+    MAIN_RESIDENCE_FIRST_PURCHASE_SHARE_COLUMN,
+    MAIN_RESIDENCE_OUTPUT_COLUMNS,
+    MAIN_RESIDENCE_PROBABILITY_COLUMN,
+    MAIN_RESIDENCE_PURCHASED_COLUMN,
     PROPERTY_PURCHASE_BAND_IDS,
     PROPERTY_PURCHASES_BUILD_PERIOD,
     PROPERTY_PURCHASES_RESOURCE,
@@ -112,21 +119,29 @@ __all__ = [
     "CHECK_THRESHOLDS",
     "FIRST_PURCHASE_CLAIM_WINDOW",
     "FIRST_PURCHASE_SHARE_COLUMN",
+    "DRAW_SEED",
+    "FIRST_HOME_COLUMN",
     "METHOD_VERSION",
     "MINIMUM_SOURCE_HOUSEHOLDS",
     "PRICE_BAND_IDS",
     "PROBABILITY_CAP",
     "PROBABILITY_COLUMN",
+    "PURCHASED_COLUMN",
+    "PURCHASER_FACTS_ARTIFACT_ROLE",
+    "PURCHASER_FACTS_RECORD_SETS",
     "PURCHASER_FACTS_RESOURCE",
     "OUTSIDE_SDLT_REGIONS",
     "MainHomeCharges",
+    "MainResidenceDraws",
     "MainResidencePurchases",
     "MainResidenceRates",
     "PurchaseCheckThresholds",
     "PurchaseColumns",
     "PurchaserFacts",
     "age_band_codes",
+    "draw_main_residence_purchases",
     "load_purchaser_facts",
+    "main_residence_operation_parameters",
     "main_residence_purchase_report",
     "main_residence_purchases",
     "main_residence_rates",
@@ -136,8 +151,15 @@ __all__ = [
 ]
 
 METHOD_VERSION = "uk-main-residence-purchase-probability-v1"
-PROBABILITY_COLUMN = "main_residence_purchase_probability"
-FIRST_PURCHASE_SHARE_COLUMN = "main_residence_first_purchase_share"
+#: The four columns, which the property purchases stage writes and names.
+PROBABILITY_COLUMN = MAIN_RESIDENCE_PROBABILITY_COLUMN
+FIRST_PURCHASE_SHARE_COLUMN = MAIN_RESIDENCE_FIRST_PURCHASE_SHARE_COLUMN
+PURCHASED_COLUMN = MAIN_RESIDENCE_PURCHASED_COLUMN
+FIRST_HOME_COLUMN = MAIN_RESIDENCE_FIRST_HOME_COLUMN
+#: The seed of the two flags' streams. Each stream is the identity-keyed
+#: uniform at the flag's own name, the stream of the flat draw the flag
+#: replaces, so a household keeps the uniform the flat draw read.
+DRAW_SEED = 0
 
 #: The vendored HMRC rows the probability reads: Tables 7, 5a, 9a and 9d of
 #: the 2024-25 edition. The additional dwellings' purchases come from the
@@ -155,6 +177,16 @@ _FIRST_BY_REGION_TABLE = _RECORD_SET_STEM + "table_9a.ftbr.fy2024"
 _FIRST_BY_AGE_TABLE = _RECORD_SET_STEM + "table_9d.ftbr.fy2024"
 _HRAD_TABLE = _RECORD_SET_STEM + "table_6b.hrad.fy2024"
 _INDIVIDUALS_TABLE = _RECORD_SET_STEM + "table_8a.individuals.fy2024"
+#: The record sets the stage's manifest declares for
+#: :data:`PURCHASER_FACTS_RESOURCE` (a prefix ends in a dot; a whole record
+#: set does not), and the resource's artifact role there.
+PURCHASER_FACTS_RECORD_SETS = (
+    _BY_AGE_TABLE,
+    _BY_REGION_TABLE,
+    _FIRST_BY_REGION_TABLE,
+    _FIRST_BY_AGE_TABLE + ".",
+)
+PURCHASER_FACTS_ARTIFACT_ROLE = "stamp_tax_purchaser_facts"
 _ALL_COUNTRIES = "hmrc:england_and_northern_ireland"
 _ALL_PRICE_BANDS = "all_price_bands"
 _NORTHERN_IRELAND = "N92000002"
@@ -272,8 +304,8 @@ class PurchaseColumns:
     region: str = "region"
     tenure: str = "tenure_type"
     value: str = "main_residence_value"
-    purchased: str = "property_purchased"
-    first_home: str = "main_residential_property_purchased_is_first_home"
+    purchased: str = PURCHASED_COLUMN
+    first_home: str = FIRST_HOME_COLUMN
     age: str = "age"
     reference_person: str = "is_household_head"
 
@@ -1359,4 +1391,223 @@ def main_residence_purchases(
         probability=rates.probability,
         first_purchase_share=rates.first_purchase_share,
         report=report,
+    )
+
+
+def main_residence_operation_parameters() -> dict[str, object]:
+    """The main home's part of the property purchases stage's reviewed
+    operation, which the manifest carries verbatim."""
+
+    return {
+        "method": METHOD_VERSION,
+        "outputs": list(MAIN_RESIDENCE_OUTPUT_COLUMNS),
+        "eligibility": (
+            "an owner household with a reference person whose main home is "
+            "worth at least minimum_price"
+        ),
+        "purchaser_age": "household_reference_person",
+        "probability": (
+            "within each price band, an age band factor times a region factor, "
+            "raked so that the weighted expected purchases of the owners in the "
+            "fit regions meet the published purchases by age band and by "
+            "region; an age band or region carried by fewer than "
+            "minimum_source_households distinct source households in a price "
+            "band is pooled; cut at probability_cap"
+        ),
+        "first_purchase_share": (
+            "an age band factor times a region factor, raked on the expected "
+            "purchases of the homes in first_purchase_claim_window so that the "
+            "expected first purchases meet the published relief claims by age "
+            "band and by region; pooled as the probability; cut at 1"
+        ),
+        "outside_fit_regions": OUTSIDE_SDLT_REGIONS,
+        "additional_dwellings": ADDITIONAL_DWELLINGS,
+        "minimum_source_households": MINIMUM_SOURCE_HOUSEHOLDS,
+        "probability_cap": PROBABILITY_CAP,
+        "first_purchase_claim_window": list(FIRST_PURCHASE_CLAIM_WINDOW),
+        "weights": (
+            "within each geographic clone, at the clone count times the spine "
+            "design weights"
+        ),
+        "draws": {
+            flag: {"below": rate, "salt": flag, "seed": DRAW_SEED}
+            for flag, rate in (
+                (FIRST_HOME_COLUMN, FIRST_PURCHASE_SHARE_COLUMN),
+                (PURCHASED_COLUMN, PROBABILITY_COLUMN),
+            )
+        },
+        "targets": (
+            "Table 7 individuals' residential purchases by price band and age "
+            "band, and Table 5a's regional shares of each price band, less the "
+            "additional dwellings this stage allocates to households; Tables 9a "
+            "and 9d First Time Buyers' Relief claims by region and by age band; "
+            "2024-25"
+        ),
+    }
+
+
+@dataclass(frozen=True)
+class MainResidenceDraws:
+    """The main home's four columns, in the households' row order, and the
+    stage's report."""
+
+    probability: np.ndarray
+    first_purchase_share: np.ndarray
+    purchased: np.ndarray
+    first_home: np.ndarray
+    receipt: dict[str, object]
+
+    def columns(self) -> dict[str, np.ndarray]:
+        return {
+            PROBABILITY_COLUMN: self.probability,
+            FIRST_PURCHASE_SHARE_COLUMN: self.first_purchase_share,
+            PURCHASED_COLUMN: self.purchased,
+            FIRST_HOME_COLUMN: self.first_home,
+        }
+
+
+def _relative_gap(report: Mapping[str, Any]) -> float | None:
+    """The report's largest gap of expected purchases by price band."""
+
+    gap = report["checks"]["purchases_by_price_band"]["largest_relative_gap"]
+    return None if gap is None else float(gap)
+
+
+def _draw_deviation(report: Mapping[str, Any]) -> float | None:
+    """The drawn buyers' relative deviation from the expected purchases, where
+    the report gives both."""
+
+    probability = report["probability"]
+    drawn, expected = (
+        probability["realised_purchases"],
+        probability["expected_purchases"],
+    )
+    if isinstance(drawn, str) or drawn is None or not expected:
+        return None
+    return abs(float(drawn) / float(expected) - 1.0)
+
+
+def draw_main_residence_purchases(
+    households: pd.DataFrame,
+    reference_ages: np.ndarray,
+    weights: np.ndarray,
+    sources: np.ndarray,
+    household_ids: np.ndarray,
+    strata: Sequence[ReplicateStratum],
+    facts: PurchaserFacts,
+    *,
+    columns: PurchaseColumns = DEFAULT_COLUMNS,
+) -> MainResidenceDraws:
+    """The main home's rates, fitted within each clone, and the two flags.
+
+    ``strata`` are the households of each geographic clone
+    (``clone_strata``). Each clone's rates are fitted on that clone's
+    households alone, at the weights of a one-clone spine, as the stage's
+    prices are (microcosm#1815), so that every clone's expected purchases
+    meet HMRC's and clone 0's rates do not move with the other clones.
+
+    A household buys where the identity-keyed uniform at
+    :data:`PURCHASED_COLUMN` is below its probability, and buys as a first
+    purchase where the one at :data:`FIRST_HOME_COLUMN` is below its first
+    purchase share: two independent streams, so among the buyers of a cell
+    the expected share of first purchases is the cell's share. A household
+    that does not buy keeps its first purchase flag, which the engine reads
+    only with a purchase.
+
+    The receipt is clone 0's report at one-clone weights. With more than one
+    clone it has a ``clones`` block: over the clones whose reports give the
+    figures, the largest relative gap of expected purchases by price band and
+    the largest relative deviation of the drawn buyers from the expected
+    purchases. No check judges it.
+    """
+
+    weights = np.asarray(weights, dtype=float)
+    ages = np.asarray(reference_ages, dtype=float)
+    sources = np.asarray(sources)
+    ids = np.asarray(household_ids)
+    count = len(households)
+    if not (len(weights) == len(ages) == len(sources) == len(ids) == count):
+        raise ValueError(
+            "The ages, weights, sources and ids do not align with the households."
+        )
+    if pd.Index(ids).has_duplicates:
+        raise ValueError("A household id repeats; the draws are keyed by it.")
+    probability = np.zeros(count, dtype=float)
+    share = np.zeros(count, dtype=float)
+    fits: list[tuple[ReplicateStratum, MainResidenceRates]] = []
+    for stratum in strata:
+        rows = stratum.rows
+        rates = main_residence_rates(
+            households.iloc[rows],
+            ages[rows],
+            weights[rows] * stratum.weight_factor,
+            sources[rows],
+            facts,
+            columns=columns,
+        )
+        probability[rows] = rates.probability
+        share[rows] = rates.first_purchase_share
+        fits.append((stratum, rates))
+    purchased = (
+        stable_identity_uniforms(ids, seed=DRAW_SEED, salt=PURCHASED_COLUMN)
+        < probability
+    )
+    first_home = (
+        stable_identity_uniforms(ids, seed=DRAW_SEED, salt=FIRST_HOME_COLUMN) < share
+    )
+
+    drawn = households.assign(
+        **{columns.purchased: purchased, columns.first_home: first_home}
+    )
+    first: dict[str, object] | None = None
+    gaps: list[float] = []
+    deviations: list[float] = []
+    for stratum, rates in fits:
+        rows = stratum.rows
+        report = main_residence_purchase_report(
+            drawn.iloc[rows],
+            ages[rows],
+            weights[rows] * stratum.weight_factor,
+            sources[rows],
+            facts,
+            rates.probability,
+            rates.first_purchase_share,
+            columns=columns,
+            rates=rates,
+        )
+        gaps.extend(gap for gap in (_relative_gap(report),) if gap is not None)
+        deviations.extend(gap for gap in (_draw_deviation(report),) if gap is not None)
+        if stratum.replicate == 0:
+            first = report
+    if first is None:
+        raise ValueError("The property purchases stage found no geographic clone 0.")
+    receipt: dict[str, object] = {
+        **first,
+        "draws": {
+            flag: {"below": rate, "salt": flag, "seed": DRAW_SEED}
+            for flag, rate in (
+                (FIRST_HOME_COLUMN, FIRST_PURCHASE_SHARE_COLUMN),
+                (PURCHASED_COLUMN, PROBABILITY_COLUMN),
+            )
+        },
+    }
+    if len(fits) > 1:
+        receipt["clones"] = {
+            "fit": (
+                "each geographic clone's rates fitted on their own at one-clone "
+                "weights; the figures given are clone 0's"
+            ),
+            "largest_price_band_relative_gap": max(gaps) if gaps else None,
+            "largest_drawn_purchases_relative_deviation": float(
+                f"{max(deviations):.3g}"
+            )
+            if deviations
+            else None,
+        }
+    return MainResidenceDraws(
+        probability=probability,
+        first_purchase_share=share,
+        purchased=purchased,
+        first_home=first_home,
+        receipt=receipt,
     )

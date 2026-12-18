@@ -15,6 +15,12 @@ from microcosm.build.uk_runtime.frs_take_up import (
     uk_take_up_signal_gate,
 )
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
+from microcosm.build.uk_runtime.property_purchases import (
+    MAIN_RESIDENCE_FLAG_COLUMNS,
+    MAIN_RESIDENCE_PROBABILITY_COLUMN,
+    MAIN_RESIDENCE_RATE_COLUMNS,
+    PROPERTY_PURCHASES_OUTPUT_COLUMNS,
+)
 
 
 class _Contract:
@@ -38,8 +44,6 @@ class _Contract:
             "marriage_allowance": 0.5,
             "scp_under_6": 0.5,
             "scp_6_plus": 0.5,
-            "first_time_buyer_rate": 0.5,
-            "property_purchase_rate": 0.5,
         }
         return rates[key]
 
@@ -81,6 +85,12 @@ def _frame(*, brma_values=("LONDON_A", "LONDON_B")):
     person["max_free_entitlement_hours_used"] = [30.0] * n + [30.0, 0.0, 30.0, 30.0]
     for column in FRS_HOUSEHOLD_DRAW_OUTPUT_COLUMNS:
         household[column] = alternating
+    # The two purchase flags, each drawn from the household's own rate
+    # (microcosm#1521): the rate column is the flag's target.
+    for column in MAIN_RESIDENCE_FLAG_COLUMNS:
+        household[column] = alternating
+    for column in MAIN_RESIDENCE_RATE_COLUMNS:
+        household[column] = 0.5
     return uk_national_frame(
         person=person,
         benunit=benunit,
@@ -216,21 +226,28 @@ class _OffRateContract(_Contract):
         if key in (
             "extended_childcare_age_0_usage",
             "extended_childcare_age_1_usage",
-            "property_purchase_rate",
         ):
             return 0.575
         return super().rate(key, build_year)
 
 
+def _off_rate_frame():
+    """The fixture with the purchase probability 0.075 above the flag's share."""
+
+    frame = _frame()
+    frame.table("household")[MAIN_RESIDENCE_PROBABILITY_COLUMN] = 0.575
+    return frame
+
+
 def test_take_up_gate_holds_under_two_usage_to_its_own_bound() -> None:
     usage = "person.max_free_entitlement_hours_used"
 
-    shared = uk_take_up_signal_gate(_frame(), contract=_OffRateContract())
+    shared = uk_take_up_signal_gate(_off_rate_frame(), contract=_OffRateContract())
     assert any(usage in failure for failure in shared.failures)
     assert shared.details[usage]["maximum_share_deviation"] == 0.05
 
     own = uk_take_up_signal_gate(
-        _frame(),
+        _off_rate_frame(),
         contract=_OffRateContract(),
         under_two_usage_maximum_share_deviation=0.1,
     )
@@ -249,7 +266,7 @@ def test_take_up_gate_holds_under_two_usage_to_its_own_bound() -> None:
 _SIGNAL_STAGE_GATES = {
     "frs_take_up": "uk_stage_frs_take_up_signal",
     "frs_person_draws": "uk_stage_frs_person_draws_take_up_signal",
-    "frs_household_draws": "uk_stage_frs_household_draws_take_up_signal",
+    "property_purchases": "uk_stage_property_purchases_take_up_signal",
     "childcare_copy_take_up": "uk_stage_childcare_copy_take_up_signal",
 }
 
@@ -268,9 +285,9 @@ def _stage_signal_outputs() -> dict[str, tuple[tuple[str, str, str], ...]]:
             UKFRSTakeUpStageTransform.output_columns()
         ),
         "frs_person_draws": take_up_signal_outputs(FRS_PERSON_DRAW_OUTPUT_COLUMNS),
-        "frs_household_draws": take_up_signal_outputs(
-            FRS_HOUSEHOLD_DRAW_OUTPUT_COLUMNS
-        ),
+        # The two purchase flags, drawn from each household's own rate
+        # since microcosm#1521.
+        "property_purchases": take_up_signal_outputs(PROPERTY_PURCHASES_OUTPUT_COLUMNS),
     }
 
 
@@ -280,10 +297,12 @@ def _stage_gate_parameters(stage: str) -> dict[str, object]:
     entries = {entry.id: entry for entry in load_country_spec("uk").gates.gates}
     entry = entries[_SIGNAL_STAGE_GATES[stage]]
     assert entry.gate == "stage_health"
-    # The copy stage runs after the assembled boundary (area_brma, in frs_brma's
-    # place since microcosm#931).
+    # The copy stage and the property purchases run after the assembled
+    # boundary (area_brma, in frs_brma's place since microcosm#931).
     assert entry.phase == (
-        "transferred" if stage == "childcare_copy_take_up" else "assembled"
+        "transferred"
+        if stage in ("childcare_copy_take_up", "property_purchases")
+        else "assembled"
     )
     assert entry.criticality == "release_blocking"
     assert entry.evidence_absent_blocks is True
@@ -484,12 +503,12 @@ def test_stage_receipt_measures_drawn_flags_and_withholds_thin_populations() -> 
 
 def test_stage_take_up_signal_gate_passes_and_names_each_defect() -> None:
     frame = _frame()
-    passed = _stage_gate("frs_household_draws", _receipt(frame, "frs_household_draws"))
+    passed = _stage_gate("property_purchases", _receipt(frame, "property_purchases"))
     assert passed.passed is True
     assert passed.details["household.property_purchased"]["absolute_deviation"] == 0
 
     frame.table("household")["property_purchased"] = [True] * 9 + [False]
-    off = _stage_gate("frs_household_draws", _receipt(frame, "frs_household_draws"))
+    off = _stage_gate("property_purchases", _receipt(frame, "property_purchases"))
     assert off.passed is False
     assert any(
         "household.property_purchased's weighted share 0.9000" in f
@@ -502,27 +521,41 @@ def test_stage_take_up_signal_gate_passes_and_names_each_defect() -> None:
     assert constant.passed is False
     assert any("would_claim_scp is constant" in f for f in constant.failures)
 
-    receipt = _receipt(_frame(), "frs_household_draws")
+    receipt = _receipt(_frame(), "property_purchases")
     receipt["flags"] = receipt["flags"][1:]
-    omitted = _stage_gate("frs_household_draws", receipt)
+    omitted = _stage_gate("property_purchases", receipt)
     assert omitted.passed is False
     assert any("omits the declared flags" in f for f in omitted.failures)
 
 
-def test_household_draw_stage_records_its_take_up_receipt() -> None:
-    from microcosm.build.uk_runtime.frs_household_draws import (
-        UKFRSHouseholdDrawsStageTransform,
-    )
+def test_the_household_draw_stage_draws_no_flag_the_signal_gate_reads() -> None:
+    """The stage keeps one stored uniform; the two purchase flags it drew are
+    the property purchases stage's (microcosm#1521), whose own test runs the
+    stage and reads its receipt."""
 
-    stage = UKFRSHouseholdDrawsStageTransform(contract=_Contract(), stage=None)
-    with pytest.raises(RuntimeError, match="completed stage run"):
-        stage.checkpoint_metadata()
-    stage(_frame())
-    evidence = stage.checkpoint_metadata()["evidence"]
-    assert evidence["stage"] == "frs_household_draws"
-    assert [row["output"] for row in evidence["take_up_signal"]["flags"]] == list(
-        _stage_gate_parameters("frs_household_draws")["outputs"]
+    from microcosm.build.uk_runtime.frs_take_up import take_up_signal_outputs
+
+    assert take_up_signal_outputs(FRS_HOUSEHOLD_DRAW_OUTPUT_COLUMNS) == ()
+
+
+def test_a_flag_drawn_from_a_stored_rate_is_held_to_the_rate_s_weighted_mean() -> None:
+    """The purchase flags' target is the weighted mean of the rate column they
+    are drawn from, so the receipt needs no contract for them."""
+
+    from microcosm.build.uk_runtime.frs_take_up import uk_take_up_signal_receipt
+
+    frame = _frame()
+    household = frame.table("household")
+    household[MAIN_RESIDENCE_PROBABILITY_COLUMN] = np.linspace(0.1, 0.5, len(household))
+    receipt = uk_take_up_signal_receipt(
+        frame, outputs=_stage_signal_outputs()["property_purchases"], contract=None
     )
+    targets = {row["output"]: row["target"] for row in receipt["flags"]}
+    assert targets["household.property_purchased"] == pytest.approx(0.3)
+    with pytest.raises(ValueError, match="needs the contract"):
+        uk_take_up_signal_receipt(
+            frame, outputs=_stage_signal_outputs()["frs_person_draws"], contract=None
+        )
 
 
 def test_the_copy_stage_checks_the_childcare_flags_it_redraws() -> None:
@@ -551,7 +584,7 @@ def test_the_spine_battery_runs_each_take_up_stage_gate() -> None:
     from microcosm.build.uk_runtime.calibration_run import UK_SPINE_GATE_SCOPE
 
     frame = _frame()
-    drawing = ("frs_take_up", "frs_person_draws", "frs_household_draws")
+    drawing = ("frs_take_up", "frs_person_draws", "property_purchases")
     evidence = {
         stage: {"stage": stage, "take_up_signal": _receipt(frame, stage)}
         for stage in drawing

@@ -2779,7 +2779,6 @@ def prepare_uk_spine_execution(
             stage=stages_by_name["frs_person_draws"],
         ),
         "frs_household_draws": UKFRSHouseholdDrawsStageTransform(
-            contract=stochastic_contract,
             stage=stages_by_name["frs_household_draws"],
         ),
     }

@@ -2832,28 +2832,16 @@ stages:
   notes: 'Identity-keyed seed 0 streams replace the incumbent sequential take-up seed 100; higher_earner_tie_break is intentionally not produced. is_apprentice has no FRS source (no apprenticeship variable in the 2022-23 to 2024-25 adult tables; TRAIN2, NI3TRAIN and TRAINEE code government employment schemes) and is drawn to DfE''s point-in-time rate for employees aged 21 to 24 only.'
 - stage: frs_household_draws
   survey: Family Resources Survey 2024-25
-  source: Sourced UK stochastic contract rates and identity-keyed deterministic draws.
+  source: Identity-keyed deterministic draws.
   grain: household
   artifacts: []
   operations:
-  - kind: assign_binary_from_rate
-    output: main_residential_property_purchased_is_first_home
-    draw: main_residential_property_purchased_is_first_home
-    rate_key: first_time_buyer_rate
-    seed: 0
-  - kind: assign_binary_from_rate
-    output: property_purchased
-    draw: property_purchased
-    rate_key: property_purchase_rate
-    seed: 0
   - kind: assign_uniform_draw
     output: warm_home_discount_random_draw
     seed: 0
   outputs:
-  - main_residential_property_purchased_is_first_home
-  - property_purchased
   - warm_home_discount_random_draw
-  notes: Identity-keyed seed 0 streams replace the incumbent sequential take-up seed 100. The TV licence inputs (household_owns_tv, would_evade_tv_licence_fee) are tv_licence_holding's since microcosm#2040, drawn from the diary's licence payments and levelled to the BBC after Pension Credit take-up, no longer independent draws here. warm_home_discount_random_draw is policyengine-uk's Warm Home Discount receipt draw, stored as an input (microcosm#1815), a uniform keyed on each household's own household_id, so each geographic clone has its own draw and no engine call hashes the 32-bit id or the rank it holds in the id's place; a copy a later stage makes keeps its parent's draw.
+  notes: Identity-keyed seed 0 streams replace the incumbent sequential take-up seed 100. The two purchase flags (property_purchased, main_residential_property_purchased_is_first_home) are property_purchases' since microcosm#1521, each drawn from the household's own purchase probability and first purchase share, no longer flat draws at a contract rate here. The TV licence inputs (household_owns_tv, would_evade_tv_licence_fee) are tv_licence_holding's since microcosm#2040, drawn from the diary's licence payments and levelled to the BBC after Pension Credit take-up, no longer independent draws here. warm_home_discount_random_draw is policyengine-uk's Warm Home Discount receipt draw, stored as an input (microcosm#1815), a uniform keyed on each household's own household_id, so each geographic clone has its own draw and no engine call hashes the 32-bit id or the rank it holds in the id's place; a copy a later stage makes keeps its parent's draw.
 - stage: area_brma
   survey: Family Resources Survey 2024-25
   source: 'Great Britain: the committed area-to-BRMA layer (brma_area_layer.json). Northern Ireland: census private-rented households by region, BRMA and bedrooms (ONS and NISRA 2021, NRS 2022) and the policyengine-uk LHA_category predictor.'
@@ -5428,13 +5416,18 @@ stages:
   - property_rental_income
   notes: 'Fills the two landlord inputs policyengine-uk 2.123.0 adds beside property_income (microcosm#1106; PolicyEngine/policyengine-uk#2172). FRS landlords report ROYYR1 after show card K6, which nets mortgage payments and loan interest, so their profit sits below the SPI concept; the stage draws their restricted finance costs from the SPI 2023-24 tape at build-period prices (incidence by band of profit after finance costs, amount from the regime-gated QRF on the analog landlords with costs, both keyed on person_id) and adds them back to property_income, so the engine relieves the interest once as a tax reduction (decision 6, to be confirmed with Max before merge). The SPI channel keeps the costs the income stage drew. Receipts for every landlord come from PRIS 2024-25: ranked by profit, walked into Table 13''s bands at their shares of the individuals-basis landlords times the spine''s landlord weight, linear within a band, never below profit, the open top band proportional to profit with the multiplier solved to the individuals'' receipts per landlord, or held at 1 with the overshoot recorded where the floor at profit already exceeds them; receipts less profit are the deductible expenses (PRIS allowable expenses other than residential finance costs). Sub-letting rent keeps equal receipts and no expenses until Rent a Room is released. Household weights are unchanged; the receipt records the tape incidence and its realisation, the band fit, the totals against PRIS, the channel split, the residuals and the share of landlords whose household holds rental property.'
 - stage: property_purchases
-  survey: HMRC Annual Stamp Tax Statistics 2024 to 2025 (corrected 11 March 2026), Tables 6b, 8a and 8b
+  survey: HMRC Annual Stamp Tax Statistics 2024 to 2025 (corrected 11 March 2026), Tables 5a, 6b, 7, 8a, 8b, 9a and 9d
   source: https://www.gov.uk/government/statistics/uk-stamp-tax-statistics
   grain: household
   artifacts:
   - role: stamp_tax_facts
     kind: public_aggregate_reference
     resource: hmrc_stamp_tax_facts.json
+    format: json
+    runtime_sha256_required: true
+  - role: stamp_tax_purchaser_facts
+    kind: public_aggregate_reference
+    resource: hmrc_stamp_tax_purchaser_facts.json
     format: json
     runtime_sha256_required: true
   operations:
@@ -5447,6 +5440,21 @@ stages:
     - hmrc.stamp_taxes_2024_25.table_8a.individuals.fy2024
     - hmrc.stamp_taxes_2024_25.table_8a.other_buyers.fy2024
     - hmrc.stamp_taxes_2024_25.table_8b.individuals.fy2024
+    source_vintage: 2024-25
+    mapped_build_period: 2024
+    period_mapping: published_tax_year_equals_build_period
+    require_before_source_read: true
+    runtime_sha256_required: true
+    fail_on_mismatch: true
+  - kind: verify_vendored_fact_resource
+    artifact_role: stamp_tax_purchaser_facts
+    resource: hmrc_stamp_tax_purchaser_facts.json
+    feed_pin: chronicle_feed.json
+    record_sets:
+    - hmrc.stamp_taxes_2024_25.table_7.individuals.fy2024
+    - hmrc.stamp_taxes_2024_25.table_5a.
+    - hmrc.stamp_taxes_2024_25.table_9a.ftbr.fy2024
+    - hmrc.stamp_taxes_2024_25.table_9d.ftbr.fy2024.
     source_vintage: 2024-25
     mapped_build_period: 2024
     period_mapping: published_tax_year_equals_build_period
@@ -5491,6 +5499,35 @@ stages:
         seed: 0
     additional_residential_targets: 'Table 6b HRAD transactions and value, 2024-25: at or below GBP 250,000, the band less other buyers'' HRAD, their Table 8a receipts over Table 6b''s gross HRAD receipts per transaction and per pound; above it, times individuals'' shares of Table 8a residential transactions and value; Table 6b bands with the five above GBP 2m combined, at the households'' counts and values'
     non_residential_targets: Table 8b individuals' transactions, value and bands, 2024-25
+    main_residence:
+      method: uk-main-residence-purchase-probability-v1
+      outputs:
+      - main_residence_first_purchase_share
+      - main_residence_purchase_probability
+      - main_residential_property_purchased_is_first_home
+      - property_purchased
+      eligibility: an owner household with a reference person whose main home is worth at least minimum_price
+      purchaser_age: household_reference_person
+      probability: within each price band, an age band factor times a region factor, raked so that the weighted expected purchases of the owners in the fit regions meet the published purchases by age band and by region; an age band or region carried by fewer than minimum_source_households distinct source households in a price band is pooled; cut at probability_cap
+      first_purchase_share: an age band factor times a region factor, raked on the expected purchases of the homes in first_purchase_claim_window so that the expected first purchases meet the published relief claims by age band and by region; pooled as the probability; cut at 1
+      outside_fit_regions: england_and_northern_ireland_mean_of_price_band_and_age_band
+      additional_dwellings: excluded
+      minimum_source_households: 30
+      probability_cap: 1.0
+      first_purchase_claim_window:
+      - 250000.0
+      - 625000.0
+      weights: within each geographic clone, at the clone count times the spine design weights
+      draws:
+        main_residential_property_purchased_is_first_home:
+          below: main_residence_first_purchase_share
+          salt: main_residential_property_purchased_is_first_home
+          seed: 0
+        property_purchased:
+          below: main_residence_purchase_probability
+          salt: property_purchased
+          seed: 0
+      targets: Table 7 individuals' residential purchases by price band and age band, and Table 5a's regional shares of each price band, less the additional dwellings this stage allocates to households; Tables 9a and 9d First Time Buyers' Relief claims by region and by age band; 2024-25
   - kind: record_mass_conservation_receipt
     entity: household
     reason: 'Annual property purchases imputed on the source spine: household weights pass through unchanged and total household mass is conserved.'
@@ -5498,11 +5535,17 @@ stages:
     gate_coupling: The terminal family gate requires a valid mass-conserving MassChangeRecord carrying exactly this stage-specific reason.
   outputs:
   - additional_residential_property_purchased
+  - main_residence_first_purchase_share
+  - main_residence_purchase_probability
+  - main_residential_property_purchased_is_first_home
   - non_residential_property_purchased
+  - property_purchased
   nonnegative_outputs:
   - additional_residential_property_purchased
+  - main_residence_first_purchase_share
+  - main_residence_purchase_probability
   - non_residential_property_purchased
-  notes: 'Ports uk-data#573 (a draft, at 07f6b460f; uk-data#556) at the spine''s design weights, after the regional uprating and the high-value support copies, so every copy draws on its own (microcosm#1095). policyengine-uk 2.134.1 (pe-uk#2241) makes both purchases inputs that default to nil, so without them a purchasing household pays SDLT on its main home only. A household whose stock of a kind is at least HMRC''s GBP 40,000 coverage floor, at positive weight, can buy once a year. The purchase hazard is proportional to the stock over the weighted mean eligible stock in England and Northern Ireland, where SDLT applies; each household''s exponential event score reads its own identity-keyed uniform, and the threshold whose weighted count of England-and-Northern-Ireland purchasers is closest to HMRC''s transactions applies everywhere, Scotland and Wales included, which have no target here. Prices are band means drawn at HMRC''s band shares on a second identity-keyed stream, times one scale bisected so the weighted England-and-Northern-Ireland value equals HMRC''s, never below GBP 40,000 and never above the stock. Where the purchasers'' stock cannot carry HMRC''s value, as for non-residential property on the national spine, every purchaser buys at its stock and the receipt records the shortfall, and the stage refuses below 80% of the value; uk-data#573 refuses any shortfall (María''s ruling of 2026-10-16). Targets, vendored from the pinned Chronicle feed: additional dwellings are Table 6b''s 2024-25 HRAD transactions and value (every buyer) times individuals'' shares of Table 8a''s residential transactions and value, with Table 6b''s bands and the five above GBP 2m combined; non-residential purchases are Table 8b''s 2024-25 individuals. The stage fits transactions and value only; households'' SDLT is fitted through obr.sdlt. The HRAD allocation is an assumption, as uk-data#573 says (its household lower bounds are 87,200 transactions and GBP 33.28bn), and probably overstates households'' purchases. The draws differ from uk-data''s, which read positional seeded streams; the method is the same.'
+  notes: 'Ports uk-data#573 (a draft, at 07f6b460f; uk-data#556) at the spine''s design weights, after the regional uprating and the high-value support copies, so every copy draws on its own (microcosm#1095). policyengine-uk 2.134.1 (pe-uk#2241) makes both purchases inputs that default to nil, so without them a purchasing household pays SDLT on its main home only. A household whose stock of a kind is at least HMRC''s GBP 40,000 coverage floor, at positive weight, can buy once a year. The purchase hazard is proportional to the stock over the weighted mean eligible stock in England and Northern Ireland, where SDLT applies; each household''s exponential event score reads its own identity-keyed uniform, and the threshold whose weighted count of England-and-Northern-Ireland purchasers is closest to HMRC''s transactions applies everywhere, Scotland and Wales included, which have no target here. Prices are band means drawn at HMRC''s band shares on a second identity-keyed stream, times one scale bisected so the weighted England-and-Northern-Ireland value equals HMRC''s, never below GBP 40,000 and never above the stock. Where the purchasers'' stock cannot carry HMRC''s value, as for non-residential property on the national spine, every purchaser buys at its stock and the receipt records the shortfall, and the stage refuses below 80% of the value; uk-data#573 refuses any shortfall (María''s ruling of 2026-10-16). Targets, vendored from the pinned Chronicle feed: additional dwellings are Table 6b''s 2024-25 HRAD transactions and value (every buyer) times individuals'' shares of Table 8a''s residential transactions and value, with Table 6b''s bands and the five above GBP 2m combined; non-residential purchases are Table 8b''s 2024-25 individuals. The stage fits transactions and value only; households'' SDLT is fitted through obr.sdlt. The HRAD allocation is an assumption, as uk-data#573 says (its household lower bounds are 87,200 transactions and GBP 33.28bn), and probably overstates households'' purchases. The draws differ from uk-data''s, which read positional seeded streams; the method is the same. The main home (microcosm#1521, María''s ruling of 2026-12-18): each owner household whose home is worth at least GBP 40,000 takes a yearly purchase probability, an age band factor times a region factor within its price band, raked within each geographic clone at one-clone weights so that the clone''s expected purchases in England and Northern Ireland meet Table 7''s individuals'' purchases by the first-listed purchaser''s age band and Table 5a''s regional shares, less the additional dwellings this stage allocates to households; and a first purchase share fitted the same way to Tables 9a and 9d''s First Time Buyers'' Relief claims. An age band or region carried by fewer than 30 distinct source households in a price band is pooled, and a probability is cut at 1. An owner in Scotland or Wales, which HMRC''s tables do not cover and whose LBTT and LTT the engine charges on the same flag, takes the weighted mean of the England-and-Northern-Ireland owners of its price band and age band. property_purchased holds where the household''s identity-keyed uniform is below its probability, and main_residential_property_purchased_is_first_home where a second one is below its share: the streams of the flat 3.85% and 38.4% draws that frs_household_draws made until this change, so the release holds one purchase flag. The two rates are stored beside the flags, for expected SDLT (probability times the charge). The stage''s fit check reads the two priced kinds only; the main home''s report is recorded and judged by no gate.'
 - stage: nts_bus_travel
   survey: National Travel Survey 2002-2024
   source: Department for Transport National Travel Survey, UK Data Service SN 5340 (End User Licence, 19th edition, November 2025), DOI 10.5255/UKDA-SN-5340-19; local licensed tab files (household, individual, trip); England residents only from 2013.

@@ -98,7 +98,7 @@ UK_SPINE_GATE_SCOPE = (
     # ruling of 2026-10-29, microcosm#1095).
     "uk_stage_frs_take_up_signal",
     "uk_stage_frs_person_draws_take_up_signal",
-    "uk_stage_frs_household_draws_take_up_signal",
+    "uk_stage_property_purchases_take_up_signal",
     "uk_stage_childcare_copy_take_up_signal",
     "uk_stage_isa_subscriptions_invariants",
     "uk_stage_isa_subscriptions",

@@ -183,12 +183,19 @@ UK_TAKE_UP_SIGNAL_OUTPUTS = (
     ("person", UK_UNDER_TWO_USAGE_OUTPUT, UK_UNDER_TWO_USAGE_SIGNAL_KEY),
     ("person", "would_claim_marriage_allowance", "marriage_allowance"),
     ("person", "would_claim_scp", "scp"),
+    # The two purchase flags are drawn from each household's own rate, a
+    # stored column, which is the row's key here (microcosm#1521).
     (
         "household",
         "main_residential_property_purchased_is_first_home",
-        "first_time_buyer_rate",
+        "main_residence_first_purchase_share",
     ),
-    ("household", "property_purchased", "property_purchase_rate"),
+    ("household", "property_purchased", "main_residence_purchase_probability"),
+)
+#: The signal keys that name a stored rate column: the flag's target is the
+#: column's weighted mean, not a contract rate.
+UK_TAKE_UP_SIGNAL_RATE_COLUMNS = frozenset(
+    {"main_residence_first_purchase_share", "main_residence_purchase_probability"}
 )
 
 
@@ -199,7 +206,7 @@ def take_up_signal_outputs(columns: Iterable[str]) -> tuple[tuple[str, str, str]
     calibration (María's ruling of 2026-10-29, microcosm#1095): ``frs_take_up``
     draws the childcare flags and the under-2 usage, ``frs_person_draws`` the
     Marriage Allowance and Scottish Child Payment flags, and
-    ``frs_household_draws`` the property flags.
+    ``property_purchases`` the two purchase flags.
     """
 
     names = set(columns)
@@ -934,9 +941,12 @@ def uk_take_up_signal_receipt(
     frame: Frame,
     *,
     outputs: Iterable[tuple[str, str, str]],
-    contract: UKTakeUpContract,
+    contract: UKTakeUpContract | None,
 ) -> dict[str, object]:
     """The drawn flags' shares at the stage's weights, for its stage gate.
+
+    ``contract`` may be None where every output's target is a stored rate
+    column (:data:`UK_TAKE_UP_SIGNAL_RATE_COLUMNS`).
 
     The terminal ``uk_take_up_signal`` gate measures the same flags at the
     calibrated weights; a stage gate reads this receipt so that a draw defect
@@ -1010,9 +1020,15 @@ def uk_take_up_signal_receipt(
 def _target_share(
     table: pd.DataFrame,
     key: str,
-    contract: UKTakeUpContract,
+    contract: UKTakeUpContract | None,
     weights: np.ndarray,
 ) -> float:
+    if key in UK_TAKE_UP_SIGNAL_RATE_COLUMNS:
+        # The flag is drawn from the row's own rate (microcosm#1521).
+        rates = pd.to_numeric(table[key], errors="raise").to_numpy(dtype=float)
+        return float(np.average(rates, weights=weights))
+    if contract is None:
+        raise ValueError(f"The take-up signal target {key!r} needs the contract.")
     if key == "uc_childcare":
         return float(np.average(uc_childcare_rates(table, contract), weights=weights))
     if key == "universal_childcare":

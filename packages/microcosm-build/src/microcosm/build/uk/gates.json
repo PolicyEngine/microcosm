@@ -1211,14 +1211,14 @@
       "notes": "Stage-time take-up signal gate (María's ruling of 2026-10-29, microcosm#1095): the Marriage Allowance and Scottish Child Payment flags frs_person_draws draws are measured where they are drawn, at the stage's household weights before calibration, against their contract targets within the terminal gate's bounds (0.05; the Scottish Child Payment target is the weighted mean of its under-6 and 6-plus rates). Calibration's drift cannot move them here, so a failure is a draw defect. The bounds are the terminal gate's until a spine build's receipt measures the stage-time deviations. The receipt withholds a share or target whose population rests on fewer than three source households (UKDS disclosure control), which the gate flags unchecked rather than failing (María's ruling of 2026-10-26), as the terminal gate still measures it at the calibrated weights; a synthetic smoke build records a failure without blocking on it (population_fact_check)."
     },
     {
-      "id": "uk_stage_frs_household_draws_take_up_signal",
+      "id": "uk_stage_property_purchases_take_up_signal",
       "gate": "stage_health",
-      "phase": "assembled",
+      "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
-        "stage": "frs_household_draws",
+        "stage": "property_purchases",
         "check": "take_up_signal",
         "maximum_share_deviation": 0.05,
         "outputs": [
@@ -1226,7 +1226,7 @@
           "household.property_purchased"
         ]
       },
-      "notes": "Stage-time take-up signal gate (María's ruling of 2026-10-29, microcosm#1095): the two flags frs_household_draws draws (the first-home flag and the main-residence purchase flag) are measured where they are drawn, at the stage's household weights before calibration, against their contract targets within the terminal gate's bounds (0.05). Calibration's drift cannot move them here, so a failure is a draw defect. The bounds are the terminal gate's until a spine build's receipt measures the stage-time deviations. The receipt withholds a share or target whose population rests on fewer than three source households (UKDS disclosure control), which the gate flags unchecked rather than failing (María's ruling of 2026-10-26), as the terminal gate still measures it at the calibrated weights; a synthetic smoke build records a failure without blocking on it (population_fact_check). The TV licence inputs are lcfs_consumption's since microcosm#2040, levelled to the BBC; that stage's receipt records their shares as a diagnostic."
+      "notes": "Stage-time take-up signal gate (María's ruling of 2026-10-29, microcosm#1095), moved with its two flags from frs_household_draws to property_purchases (microcosm#1521): the first-home flag and the main-residence purchase flag are measured where they are drawn, at the stage's household weights before calibration, within the terminal gate's bounds (0.05). Since microcosm#1521 each flag is drawn from the household's own rate (main_residence_first_purchase_share and main_residence_purchase_probability), so its target is the weighted mean of that stored rate, no longer a flat contract rate. Calibration's drift cannot move them here, so a failure is a draw defect. The receipt withholds a share or target whose population rests on fewer than three source households (UKDS disclosure control), which the gate flags unchecked rather than failing (María's ruling of 2026-10-26), as the terminal gate still measures it at the calibrated weights; a synthetic smoke build records a failure without blocking on it (population_fact_check). The fit of the rates to HMRC's tables is the stage's main_residence report, which no gate judges."
     },
     {
       "id": "uk_stage_childcare_copy_take_up_signal",
