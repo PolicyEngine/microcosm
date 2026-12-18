@@ -158,11 +158,11 @@ def test_gate_consistency_guard_rejects_a_dropped_class(make_person_frame) -> No
         def __init__(self, *args, **kwargs) -> None:
             self.classes_ = np.array([0])
 
-        def fit(self, x, y, sample_weight=None):  # noqa: A002 - mirror sklearn
+        def fit(self, x, y, sample_weight=None, **validation):  # noqa: A002 - mirror sklearn
             return self
 
     original = qrf_module._make_gate
-    qrf_module._make_gate = lambda seed: _SingleClassGate()
+    qrf_module._make_gate = lambda seed, rows, **settings: _SingleClassGate()
     try:
         with pytest.raises(ValueError, match="Sign gate dropped class"):
             fit(frame, ["x"], ["target"], n_estimators=10, seed=0)

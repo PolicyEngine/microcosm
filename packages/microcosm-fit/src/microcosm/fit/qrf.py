@@ -70,6 +70,7 @@ import pandas as pd
 from quantile_forest import RandomForestQuantileRegressor
 from sklearn.ensemble import HistGradientBoostingClassifier
 
+from microcosm.fit.categorical import BoostedClassifierSettings
 from microcosm.fit.model import (
     DESIGN_WEIGHTS,
     WeightSpec,
@@ -116,9 +117,9 @@ class GateCalibration:
     """
 
     #: The gate as fitted: one boosted classifier, calibrated only on its own
-    #: training rows. Unregularised boosting memorises a rare class's training
-    #: rows, so on rows it was not fitted to (every recipient) its mean
-    #: probability of the rare class falls short of the class's weighted rate.
+    #: training rows. Boosting fits a rare class's training rows closely, so on
+    #: rows it was not fitted to (every recipient) its mean probability of the
+    #: rare class can fall short of the class's weighted rate.
     IN_SAMPLE = "in_sample"
     #: Calibrated out of fold: the training rows are cut into folds stratified
     #: by class, and a gate fitted the same way on all but one fold scores the
@@ -414,15 +415,143 @@ def _weighted_bootstrap(
     return x[selected], y[selected]
 
 
-def _make_gate(seed: int) -> HistGradientBoostingClassifier:
-    """Build the sign-gate classifier.
+#: The sign gate's boosting settings: the shared regularised classifier's,
+#: the defaults of :class:`~microcosm.fit.categorical.BoostedClassifierSettings`,
+#: which are held only there. Every QRF stage hashes that module with this one
+#: (the UK graph's QRF modules, the US seed protocol's QRF kernel modules), so
+#: an edit to the defaults re-keys every QRF stage (microcosm#2180).
+#: scikit-learn's own defaults (31 leaves, no penalty, 100 rounds, early
+#: stopping only above 10,000 rows) let a gate memorise a small donor's rows:
+#: out of fold such a gate ranks rows worse than a smaller one, and a
+#: cross-fitted calibration then pulls every row's log-odds toward the class
+#: rate, so groups that the predictors separate draw too close together
+#: (microcosm#2040).
+_GATE_SETTINGS = BoostedClassifierSettings()
+
+#: Folds a gate's rows are dealt to when it holds rows out to stop its
+#: boosting early. The last fold is held out: at the settings' validation
+#: fraction, a fifth of the rows.
+_GATE_VALIDATION_FOLDS = round(1.0 / _GATE_SETTINGS.validation_fraction)
+
+#: Boosting rounds of a gate with no usable held-out rows (too few rows, or
+#: held-out rows that carry no weight): scikit-learn's default count.
+_GATE_ROUNDS_WITHOUT_VALIDATION = 100
+
+#: The fewest rows a gate's leaf holds, however small the donor.
+_GATE_MIN_LEAF_FLOOR = 5
+
+
+def _gate_leaf_minimum(fitted_rows: int) -> int:
+    """The fewest rows a leaf of a gate fitted on ``fitted_rows`` rows holds.
+
+    The settings' minimum where the donor is large enough for a tree to grow
+    the settings' leaf count at that minimum; below that, the fitted rows
+    divided by the leaf count, so a tree can still grow every leaf; never
+    fewer than :data:`_GATE_MIN_LEAF_FLOOR`. With 40 rows to a leaf, a donor
+    of a few hundred rows grows trees of two or three leaves. A small group of
+    rows that the predictors pick out and that all share one class then cannot
+    be split off, and the gate draws the class rate for every row
+    (microcosm#2040).
+    """
+    settings = _GATE_SETTINGS
+    return int(
+        min(
+            settings.min_samples_leaf,
+            max(_GATE_MIN_LEAF_FLOOR, fitted_rows // settings.max_leaf_nodes),
+        )
+    )
+
+
+def _make_gate(
+    seed: int, fitted_rows: int, *, stop_early: bool = True
+) -> HistGradientBoostingClassifier:
+    """Build the sign-gate classifier for a fit on ``fitted_rows`` rows, unfitted.
 
     A histogram gradient-boosted classifier; on the zero-inflated PolicyEngine
     targets this calibrates the zero/nonzero probability better than a small
     random forest, which matters because the gate's probability *is* the share
-    of draws that come out zero.
+    of draws that come out zero. It is regularised (:data:`_GATE_SETTINGS`),
+    with the leaf minimum :func:`_gate_leaf_minimum` gives for its rows.
+    With ``stop_early`` it stops its boosting on the held-out rows that
+    :func:`_fit_gate_classifier` gives its fit; without, it boosts
+    :data:`_GATE_ROUNDS_WITHOUT_VALIDATION` rounds. Fit gates through
+    :func:`_fit_gate_classifier`.
     """
-    return HistGradientBoostingClassifier(random_state=seed)
+    settings = _GATE_SETTINGS
+    return HistGradientBoostingClassifier(
+        learning_rate=settings.learning_rate,
+        max_leaf_nodes=settings.max_leaf_nodes,
+        min_samples_leaf=_gate_leaf_minimum(fitted_rows),
+        l2_regularization=settings.l2_regularization,
+        early_stopping=stop_early,
+        validation_fraction=settings.validation_fraction,
+        n_iter_no_change=settings.n_iter_no_change,
+        max_iter=settings.max_iter if stop_early else _GATE_ROUNDS_WITHOUT_VALIDATION,
+        random_state=seed,
+    )
+
+
+def _gate_validation(
+    labels: np.ndarray,
+    weights: np.ndarray | None,
+    seed: int,
+    groups: np.ndarray | None = None,
+) -> np.ndarray | None:
+    """The rows a gate holds out to stop its boosting early, or ``None``.
+
+    The rows are dealt round :data:`_GATE_VALIDATION_FOLDS` folds by class
+    (:func:`_stratified_folds`, whole groups with ``groups``) and the last
+    fold is held out. Dealing fills the first folds first, so a class with
+    fewer rows (groups) than folds stays wholly in the rows the gate is fitted
+    on, and with groups no household sits on both sides. ``None`` where the
+    held-out or the fitted rows would be empty, the fitted rows would carry no
+    weight for some class, or the held-out rows would carry no weight.
+    """
+    folds = _stratified_folds(
+        labels, _GATE_VALIDATION_FOLDS, np.random.default_rng(seed), groups
+    )
+    held = folds == _GATE_VALIDATION_FOLDS - 1
+    fitted = ~held
+    if not held.any() or not fitted.any():
+        return None
+    for value in np.unique(labels):
+        members = fitted & (labels == value)
+        carried = members.sum() if weights is None else weights[members].sum()
+        if not carried > 0:
+            return None
+    if weights is not None and not weights[held].sum() > 0:
+        return None
+    return held
+
+
+def _fit_gate_classifier(
+    seed: int,
+    features: np.ndarray,
+    labels: np.ndarray,
+    weights: np.ndarray | None,
+    groups: np.ndarray | None = None,
+) -> HistGradientBoostingClassifier:
+    """Fit a sign gate, stopping its boosting early on held-out rows.
+
+    The held-out rows (:func:`_gate_validation`) only stop the boosting: the
+    gate's trees are fitted on the other rows. Where no held-out rows can be
+    used, the gate is fitted on every row for a fixed number of rounds
+    (:func:`_make_gate`).
+    """
+    held = _gate_validation(labels, weights, seed, groups)
+    if held is None:
+        return _make_gate(seed, len(labels), stop_early=False).fit(
+            features, labels, sample_weight=weights
+        )
+    fitted = ~held
+    return _make_gate(seed, int(fitted.sum())).fit(
+        features[fitted],
+        labels[fitted],
+        sample_weight=None if weights is None else weights[fitted],
+        X_val=features[held],
+        y_val=labels[held],
+        sample_weight_val=None if weights is None else weights[held],
+    )
 
 
 def _log_proba(proba: np.ndarray) -> np.ndarray:
@@ -1001,11 +1130,16 @@ def _cross_fit_gate(
     gates = []
     for fold in range(_GATE_CROSS_FIT_FOLDS):
         held = folds == fold
-        gate = _make_gate(int(gate_seeds[fold]))
         fold_weights = None if weights is None else weights[~held]
         if balanced:
             fold_weights = _class_balanced_weights(labels[~held], fold_weights)
-        gate.fit(features[~held], labels[~held], sample_weight=fold_weights)
+        gate = _fit_gate_classifier(
+            int(gate_seeds[fold]),
+            features[~held],
+            labels[~held],
+            fold_weights,
+            None if groups is None else groups[~held],
+        )
         if not np.array_equal(np.asarray(gate.classes_), classes):
             raise ValueError(
                 "A cross-fitted fold gate lost a sign class although every "
@@ -2952,8 +3086,7 @@ class RegimeGatedQRF:
             else:
                 outcome = GateOutcome.THIN_CLASS
         if gate is None:
-            gate = _make_gate(seed)
-            gate.fit(features, labels, sample_weight=weights)
+            gate = _fit_gate_classifier(seed, features, labels, weights, groups)
         training_classes = set(np.unique(labels).tolist())
         fitted_classes = set(np.asarray(gate.classes_).tolist())
         missing = sorted(training_classes - fitted_classes)
