@@ -174,8 +174,12 @@ def _git_state(plan: plan_lib.Plan) -> dict[str, object]:
     head = _git("rev-parse", "HEAD")
     clean = _git("status", "--porcelain") == ""
     # Files of the pinned tree the tool reads by path (the base's district
-    # crosswalk), hashed against the registration.
-    tree_files = plan_lib.tree_file_rows(plan.tool, plan_lib.IMAGE_REPO_ROOT)
+    # crosswalk), hashed against the registration, and the inputs whose digest
+    # the tree pins (the base's facts file), compared with the plan.
+    tree_files = [
+        *plan_lib.tree_file_rows(plan.tool, plan_lib.IMAGE_REPO_ROOT),
+        *plan_lib.tree_pin_rows(plan, plan_lib.IMAGE_REPO_ROOT),
+    ]
     return {
         "head": head,
         "head_matches_plan": head == plan.commit,
