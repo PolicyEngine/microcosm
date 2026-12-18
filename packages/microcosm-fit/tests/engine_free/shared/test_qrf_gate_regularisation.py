@@ -12,6 +12,8 @@ and a donor with a one-row class fits at any size.
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pandas as pd
 from hypothesis import HealthCheck, given, settings
@@ -40,7 +42,9 @@ PROPERTY = settings(
 
 def test_the_gate_takes_the_shared_classifier_settings() -> None:
     """One regularised classifier for the family: the gate's settings are its defaults."""
-    assert _GATE_SETTINGS == BoostedClassifierSettings()
+    assert dataclasses.asdict(_GATE_SETTINGS) == dataclasses.asdict(
+        BoostedClassifierSettings()
+    )
     assert _GATE_VALIDATION_FOLDS == 5
     params = _make_gate(3, 10_000).get_params()
     for name in (
