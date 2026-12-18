@@ -14,7 +14,7 @@
         "release_candidate": true,
         "reduced_build": null,
         "synthetic_smoke": false,
-        "enforcing": true,
+        "mode": "enforce",
         "conditions": {},
         "waivers": {},
         "policy_sha256": "08bca7c778b003830fb487ff74fb397086bb017b1200bfac34dc049612cb0b75"
@@ -127,7 +127,7 @@
         "release_candidate": true,
         "reduced_build": null,
         "synthetic_smoke": false,
-        "enforcing": true,
+        "mode": "enforce",
         "conditions": {},
         "waivers": {},
         "policy_sha256": "aeb0a61ce2dcd2987f538126e4547c4caf91d548c3a266063984927057b90df7"
@@ -201,7 +201,7 @@
         "release_candidate": true,
         "reduced_build": null,
         "synthetic_smoke": false,
-        "enforcing": true,
+        "mode": "enforce",
         "conditions": {},
         "waivers": {},
         "policy_sha256": "2608c500465d6e5c13b9c8a35dedb682817d598ba9ca71822d9cd2cb907903e1"

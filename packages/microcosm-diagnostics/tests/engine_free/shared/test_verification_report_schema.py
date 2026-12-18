@@ -128,8 +128,9 @@ def test_release_fixture_passes_the_models_and_the_committed_schema(
 def test_release_fixture_reports_on_its_check_results_fixture(release: str) -> None:
     # What the models can't check, because they don't read check_results.json:
     # the report binds the file by its bytes, is a release candidate exactly
-    # when every part is, lists every reduced part's reduction, and counts every
-    # entry and names each one that blocks.
+    # when every part is, lists every reduced part's reduction, gives the build
+    # group the least strict mode of its parts, and counts every entry and names
+    # each one that blocks.
     report = _fixture(release)
     check_results_text = _fixture_text("check_results", release)
     parts = load_strict_json(check_results_text)["parts"]
@@ -153,6 +154,10 @@ def test_release_fixture_reports_on_its_check_results_fixture(release: str) -> N
         for outcome in stage["outcomes"]
     ]
     groups = report["groups"]
+    assert groups["build"]["mode"] == max(
+        (part["run"]["mode"] for part in parts),
+        key=diagnostics.CHECK_GROUP_MODES.index,
+    )
     assert groups["build"]["entries"] + groups["promotion"]["entries"] == len(outcomes)
     assert groups["build"]["blocking"] + groups["promotion"]["blocking"] == [
         outcome["entry"] for outcome in outcomes if outcome["blocking"]
@@ -169,6 +174,53 @@ def test_fixtures_cover_a_passed_a_reduced_and_a_failed_build() -> None:
     assert reduced["reduced_parts"]
     assert failed["verdict"] == "failed"
     assert failed["groups"]["build"]["blocking"]
+
+
+def test_generated_schema_enumerates_the_group_modes() -> None:
+    group = _generated_schema()["$defs"]["ReportGroupV1"]["properties"]
+
+    assert group["mode"]["enum"] == list(diagnostics.CHECK_GROUP_MODES)
+    assert "least strict" in group["mode"]["description"]
+
+
+def _skip_build_group(document: dict) -> None:
+    """A build whose checks, in some part or in all, were skipped."""
+
+    document["groups"]["build"].update(mode="skip", verdict="failed")
+    document["verdict"] = "failed"
+
+
+@pytest.mark.parametrize(
+    ("release", "mutation"),
+    [
+        pytest.param(
+            PASSED,
+            all_of(_skip_build_group, set_value(("groups", "build", "entries"), 0)),
+            id="skipped-group",
+        ),
+        pytest.param(
+            PASSED, _skip_build_group, id="skipped-group-with-entries-of-other-parts"
+        ),
+        pytest.param(
+            FAILED,
+            _skip_build_group,
+            id="skipped-group-with-blocking-entries-of-other-parts",
+        ),
+        pytest.param(
+            PASSED,
+            set_value(("groups", "build", "mode"), "report"),
+            id="passed-group-that-only-recorded",
+        ),
+    ],
+)
+def test_models_and_schema_accept_each_valid_form(
+    release: str, mutation: DocumentMutation
+) -> None:
+    document = _document(release, mutation)
+
+    diagnostics.VerificationReportV1.model_validate(document)
+
+    assert json_schema_errors(document, _generated_schema()) == []
 
 
 @pytest.mark.parametrize(
@@ -217,6 +269,18 @@ def test_verdict_other_than_passed_or_failed_is_refused_by_models_and_committed_
             set_value(("groups", "build", "verdict"), "skipped"),
             "$.groups.build.verdict",
             id="unknown-group-verdict",
+        ),
+        pytest.param(
+            PASSED,
+            set_value(("groups", "build", "mode"), "skipped"),
+            "$.groups.build.mode",
+            id="unknown-group-mode",
+        ),
+        pytest.param(
+            PASSED,
+            delete_value(("groups", "promotion", "mode")),
+            "$.groups.promotion",
+            id="group-without-mode",
         ),
         pytest.param(
             PASSED,
@@ -384,6 +448,13 @@ GAP_CASES = [
         ),
         "a group fails exactly when at least one of its entries blocks",
         id="passed-group-with-blocking-entry",
+    ),
+    pytest.param(
+        "group-verdict",
+        PASSED,
+        set_value(("groups", "promotion", "mode"), "skip"),
+        "at least one of its entries blocks or its mode is skip",
+        id="passed-group-that-was-skipped",
     ),
     pytest.param(
         "group-verdict",

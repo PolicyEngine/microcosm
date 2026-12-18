@@ -12,11 +12,13 @@
   "reduced_parts": {},
   "groups": {
     "build": {
+      "mode": "enforce",
       "verdict": "passed",
       "entries": 13,
       "blocking": []
     },
     "promotion": {
+      "mode": "enforce",
       "verdict": "passed",
       "entries": 0,
       "blocking": []
@@ -24,7 +26,7 @@
   },
   "check_results": {
     "path": "check_results.json",
-    "sha256": "92dee5b9a5f82b2a450fa1c1fe904a74f973d786c5683903b24cf8f911677b93"
+    "sha256": "a0c75ea1bfb08fe6ed5596b7dcb54a0bb891b7e2c653bcdb54999586742fa8b3"
   },
   "data_files": [
     {

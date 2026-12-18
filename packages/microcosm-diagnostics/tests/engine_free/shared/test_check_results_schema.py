@@ -220,6 +220,14 @@ _unfinished_part_without_stages = all_of(
 )
 
 
+def _skipped_base(document: dict) -> None:
+    """A base made with its checks skipped, under a national part that ran
+    its own."""
+
+    set_value((*BASE, "run", "mode"), "skip")(document)
+    set_value((*BASE, "stages"), [])(document)
+
+
 def _unreached_last_stage(document: dict) -> None:
     """The last stage is unreached, though no stage stopped the run."""
 
@@ -271,6 +279,7 @@ VALID_VARIANTS = [
     pytest.param(
         US_LOCAL, _unfinished_part_without_stages, id="unfinished-part-without-stages"
     ),
+    pytest.param(US_NATIONAL, _skipped_base, id="skipped-base-under-a-part-that-ran"),
     pytest.param(US_NATIONAL, _waived_and_let_through, id="waived-and-let-through"),
     pytest.param(
         US_NATIONAL,
@@ -345,6 +354,9 @@ def test_generated_schema_enumerates_the_shared_check_values() -> None:
     assert definitions["ReducedBuildRecordV1"]["properties"]["classification"][
         "enum"
     ] == list(diagnostics.SIZE_DEPENDENCE_CLASSIFICATIONS)
+    assert definitions["PartRunV1"]["properties"]["mode"]["enum"] == list(
+        diagnostics.CHECK_GROUP_MODES
+    )
 
 
 def test_shared_check_values_are_the_designed_values_with_matching_sets() -> None:
@@ -372,6 +384,7 @@ def test_shared_check_values_are_the_designed_values_with_matching_sets() -> Non
         "returned_type",
         "returned_gate",
     )
+    assert diagnostics.CHECK_GROUP_MODES == ("enforce", "report", "skip")
     for values, value_set in (
         (diagnostics.CHECK_OUTCOME_STATUSES, diagnostics.CHECK_OUTCOME_STATUS_SET),
         (diagnostics.CHECK_STAGE_STATUSES, diagnostics.CHECK_STAGE_STATUS_SET),
@@ -384,6 +397,7 @@ def test_shared_check_values_are_the_designed_values_with_matching_sets() -> Non
             diagnostics.CHECK_FAIL_CLOSED_DETAIL_KEYS,
             diagnostics.CHECK_FAIL_CLOSED_DETAIL_KEY_SET,
         ),
+        (diagnostics.CHECK_GROUP_MODES, diagnostics.CHECK_GROUP_MODE_SET),
     ):
         assert len(set(values)) == len(values)
         assert value_set == frozenset(values)
@@ -507,6 +521,18 @@ def test_models_and_schema_accept_each_valid_form(
             set_value((*LOCAL_FIRST_STAGE, "outcomes", 0, "blocking"), "false"),
             "$.parts[0].stages[0].outcomes[0].blocking",
             id="string-for-boolean",
+        ),
+        pytest.param(
+            US_LOCAL,
+            set_value((*LOCAL, "run", "mode"), "dry_run"),
+            "$.parts[0].run.mode",
+            id="unknown-mode",
+        ),
+        pytest.param(
+            US_LOCAL,
+            delete_value((*LOCAL, "run", "mode")),
+            "$.parts[0].run",
+            id="run-without-mode",
         ),
         pytest.param(
             US_NATIONAL,
@@ -810,6 +836,27 @@ GAP_CASES = [
         id="finished-part-without-stages",
     ),
     pytest.param(
+        "skipped-part",
+        US_LOCAL,
+        set_value((*LOCAL, "run", "mode"), "skip"),
+        "a skipped part ran no check",
+        id="skipped-part-with-stages",
+    ),
+    pytest.param(
+        "skipped-part",
+        US_NATIONAL,
+        all_of(_skipped_base, set_value((*BASE, "finished"), False)),
+        "a skipped part ran no check",
+        id="skipped-part-not-finished",
+    ),
+    pytest.param(
+        "skipped-part",
+        US_NATIONAL,
+        all_of(_skipped_base, set_value((*BASE, "stopped_at"), "base.end")),
+        "a skipped part ran no check",
+        id="skipped-part-that-stopped",
+    ),
+    pytest.param(
         "unreached-after-stop",
         US_LOCAL,
         _unreached_last_stage,
@@ -858,7 +905,7 @@ GAP_CASES = [
         "stopped-at",
         UK_LOCAL,
         set_value((*DENSE_LOCAL, "stopped_at"), "local.end"),
-        "only an enforcing run stops",
+        "only a run in enforce mode stops",
         id="stop-on-a-run-that-does-not-enforce",
     ),
     pytest.param(

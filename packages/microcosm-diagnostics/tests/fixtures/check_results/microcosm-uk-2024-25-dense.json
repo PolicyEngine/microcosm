@@ -14,7 +14,7 @@
         "release_candidate": true,
         "reduced_build": null,
         "synthetic_smoke": false,
-        "enforcing": false,
+        "mode": "report",
         "conditions": {},
         "waivers": {},
         "policy_sha256": "99891bb909abf9765835b5bdd0bba59626e23b9d6ddb7c7b8aca62019e906f5a"
@@ -91,7 +91,7 @@
         "release_candidate": true,
         "reduced_build": null,
         "synthetic_smoke": false,
-        "enforcing": false,
+        "mode": "report",
         "conditions": {},
         "waivers": {},
         "policy_sha256": "6a7064413cefe0f1d17b19348d589b88b360431d11287bd6bebd78cd99791bd7"

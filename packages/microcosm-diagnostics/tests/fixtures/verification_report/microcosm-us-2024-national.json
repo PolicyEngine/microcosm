@@ -17,11 +17,13 @@
   },
   "groups": {
     "build": {
+      "mode": "enforce",
       "verdict": "passed",
       "entries": 15,
       "blocking": []
     },
     "promotion": {
+      "mode": "enforce",
       "verdict": "passed",
       "entries": 0,
       "blocking": []
@@ -29,7 +31,7 @@
   },
   "check_results": {
     "path": "check_results.json",
-    "sha256": "6f5dfdef286db510a71c935786fe9c086b13fc64cddbfcda631335f397819bb6"
+    "sha256": "4eca0a1b73fbec33eb54b17fea41f202d1efcd9c5778cdad3b6b5223b4a40286"
   },
   "data_files": [
     {

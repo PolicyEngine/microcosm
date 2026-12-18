@@ -28,6 +28,7 @@ from microcosm.build.gates import GateResult
 from microcosm.diagnostics import (
     CHECK_CRITICALITY_SET,
     CHECK_FAIL_CLOSED_DETAIL_KEY_SET,
+    CHECK_GROUP_MODE_SET,
     CHECK_OUTCOME_STATUS_SET,
     CHECK_OUTCOME_STATUSES,
     CHECK_STAGE_STATUS_SET,
@@ -51,6 +52,7 @@ _SHARED_VALUE_SETS = {
     "criticalities": CHECK_CRITICALITY_SET,
     "size-dependence classes": SIZE_DEPENDENCE_CLASSIFICATION_SET,
     "fail-closed detail keys": CHECK_FAIL_CLOSED_DETAIL_KEY_SET,
+    "group modes": CHECK_GROUP_MODE_SET,
 }
 
 

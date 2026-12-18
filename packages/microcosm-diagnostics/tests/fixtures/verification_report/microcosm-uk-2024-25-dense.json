@@ -12,6 +12,7 @@
   "reduced_parts": {},
   "groups": {
     "build": {
+      "mode": "report",
       "verdict": "failed",
       "entries": 5,
       "blocking": [
@@ -19,6 +20,7 @@
       ]
     },
     "promotion": {
+      "mode": "enforce",
       "verdict": "passed",
       "entries": 0,
       "blocking": []
@@ -26,7 +28,7 @@
   },
   "check_results": {
     "path": "check_results.json",
-    "sha256": "ee8defab122f7fc83b2d83ae8f0db3b94285808f0eb78eb37c332f0882ae9f75"
+    "sha256": "5fcee4afb295125cb862a74241907674c962d2621a2b561bf55962f642f45298"
   },
   "data_files": [
     {

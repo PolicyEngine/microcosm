@@ -14,7 +14,7 @@
         "release_candidate": true,
         "reduced_build": null,
         "synthetic_smoke": false,
-        "enforcing": true,
+        "mode": "enforce",
         "conditions": {},
         "waivers": {},
         "policy_sha256": "d3342e9ff663cfeb56cca5dd97018cec747ecbf5dca732f32071c64e54b5b2b9"
