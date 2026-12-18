@@ -336,30 +336,6 @@ class PartResultV1(DiagnosticsModel):
         return self
 
     @model_validator(mode="after")
-    def release_candidate_outcomes_block(self) -> PartResultV1:
-        """The rule ``microcosm.build.gate_battery.blocking_outcomes`` applies
-        to a release candidate, which is neither reduced nor synthetic."""
-
-        if not self.run.release_candidate:
-            return self
-        ignored = [
-            outcome.entry
-            for stage in self.stages
-            if stage.status != "unreached"
-            for outcome in stage.outcomes
-            if outcome.criticality == "release_blocking"
-            and outcome.status in _BLOCKABLE_STATUSES
-            and not (outcome.blocking or outcome.waived)
-        ]
-        if ignored:
-            raise ValueError(
-                f"part {self.part!r}: release_blocking entries {ignored} neither "
-                "block a release candidate nor carry a waiver, though they failed "
-                "or lack evidence"
-            )
-        return self
-
-    @model_validator(mode="after")
     def waived_outcomes_name_run_waivers(self) -> PartResultV1:
         unwaived = [
             outcome.entry
@@ -386,6 +362,30 @@ class PartResultV1(DiagnosticsModel):
             raise ValueError(
                 f"part {self.part!r}: entries {recorded} carry a "
                 "reduced_build_record, but run.reduced_build is null"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def release_candidate_outcomes_block(self) -> PartResultV1:
+        """The rule ``microcosm.build.gate_battery.blocking_outcomes`` applies
+        to a release candidate, which is neither reduced nor synthetic."""
+
+        if not self.run.release_candidate:
+            return self
+        ignored = [
+            outcome.entry
+            for stage in self.stages
+            if stage.status != "unreached"
+            for outcome in stage.outcomes
+            if outcome.criticality == "release_blocking"
+            and outcome.status in _BLOCKABLE_STATUSES
+            and not (outcome.blocking or outcome.waived)
+        ]
+        if ignored:
+            raise ValueError(
+                f"part {self.part!r}: release_blocking entries {ignored} neither "
+                "block a release candidate nor carry a waiver, though they failed "
+                "or lack evidence"
             )
         return self
 
