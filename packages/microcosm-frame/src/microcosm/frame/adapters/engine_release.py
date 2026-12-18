@@ -4,9 +4,11 @@ US and UK builds run policyengine simulations one after another: batches of
 households, measure blocks, reforms and post-export scoring. Each finished
 simulation is released here before the next one is built, so one engine's
 arrays are held at a time (microcosm#456). The frame's batch runner
-(:mod:`.engine_population`), the UK measure resolver and its measure step, UK
-reform validation, the UK comparison with the published build, and the US
-household batches, reform validation and release tools all use it.
+(:mod:`.engine_population`), the UK measure resolver and its measure step, the
+UK comparison with the published build, and the US household batches, reform
+validation and release tools all use it. UK reform validation only collects
+here: its reformed copy shares the current-law simulation's ``baseline``,
+which the next reform still reads.
 
 policyengine-core keeps a finished simulation's multi-GB object graph
 reachable long after the builder drops its last name for it:

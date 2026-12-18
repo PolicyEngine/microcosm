@@ -704,8 +704,8 @@ def _run_engine_blocks(
         )
         # A policyengine simulation is a large cyclic object graph; the
         # collector does not reclaim it on `del`. Release the block's
-        # simulations, which frees their arrays at once, and collect before
-        # the next block loads, so one engine is alive at a time.
+        # simulations, which empties their holders, and collect before the
+        # next block loads, so one engine is alive at a time.
         release = getattr(resolver, "release", None)
         if callable(release):
             release()

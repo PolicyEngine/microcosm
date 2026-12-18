@@ -3,10 +3,9 @@
 policyengine-uk simulations refer to themselves in cycles, so deleting one
 frees nothing until a garbage collection runs. ``UKMeasureResolver.release``
 empties the holders of its simulation, of each counterfactual and of the
-annual-income simulation, so their arrays are freed at once, and drops the
-resolver's references to them, so the pass's collection frees the rest. The
-comparison with the published build and the measure step release a resolver
-this way before the next one is built.
+annual-income simulation, and drops the resolver's references to them, so the
+pass's collection frees the rest. The comparison with the published build and
+the measure step release a resolver this way before the next one is built.
 """
 
 from __future__ import annotations

@@ -2,11 +2,12 @@
 
 The route is the calibration stage's resolve-inject-materialize path without
 the solve: the caller resolves the measures (``resolve_target_measures``) and
-``prepare_uk_target_frame`` injects and materializes them. Since the region fan-out, cross-grain measures inject one input
-name at two entities, which the prepared frame's global-column-uniqueness
-rule refuses unless the injected inputs are dropped after materialization;
-every score of a candidate export was refused that way and nothing in the
-suite caught it (review finding on PR #967). This fixture is that case.
+``prepare_uk_target_frame`` injects and materializes them. Since the region
+fan-out, cross-grain measures inject one input name at two entities, which the
+prepared frame's global-column-uniqueness rule refuses unless the injected
+inputs are dropped after materialization; every score of a candidate export
+was refused that way and nothing in the suite caught it (review finding on
+PR #967). This fixture is that case.
 """
 
 from __future__ import annotations

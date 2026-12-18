@@ -463,7 +463,8 @@ def uk_reform_validation_simulator(
     Under current law a call reads the weighted totals of every configured
     measure for the scored year; under a reform it reads the reform's own
     measure from a copy of that simulation under the reform
-    (:func:`uk_reformed_copy`), and releases the copy before returning.
+    (:func:`uk_reformed_copy`), then deletes the copy and collects before
+    returning.
 
     Memory and time: the file is loaded once. policyengine-uk 2.180.0 keeps
     a full copy of the file's arrays in a current-law simulation, so while a

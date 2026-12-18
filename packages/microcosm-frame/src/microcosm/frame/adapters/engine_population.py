@@ -2659,9 +2659,9 @@ def _run_batch(
         block.close()
         return values, dict(block.growth_factors.get(str(period), {}))
     finally:
-        # One engine alive at a time: the release frees the batch's arrays
-        # at once, nothing here holds the engine once the batch is done, and
-        # the collection frees its cycles before the next is built.
+        # One engine alive at a time: the release empties the engine's
+        # holders, nothing here holds the engine once the batch is done, and
+        # the collection frees what is left before the next is built.
         release_engine_simulation(simulation)
         del simulation, block
         collect_pass_garbage()
