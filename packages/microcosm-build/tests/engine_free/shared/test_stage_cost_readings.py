@@ -14,7 +14,13 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from microcosm.build.stage_cost_model import LARGE_BATCHES, SMALL_BATCHES, StageKey
+from microcosm.build import stage_cost_readings
+from microcosm.build.stage_cost_model import (
+    LARGE_BATCHES,
+    SMALL_BATCHES,
+    Peak,
+    StageKey,
+)
 from microcosm.build.stage_cost_readings import readings_from_run
 
 GIB = 2**30
@@ -184,8 +190,12 @@ def _figures(
     cpu_user: float,
     cpu_system: float,
     wall: float,
+    one_worker: int | None = None,
 ) -> dict[str, object]:
-    return {
+    """The build's stage-end figures; a build from before tracker task
+    3.1 · 2 sent no ``main_and_largest_child_peak_footprint_bytes``, which
+    ``one_worker`` of ``None`` leaves out."""
+    figures: dict[str, object] = {
         "tree_peak_footprint_bytes": tree,
         "main_process_peak_footprint_bytes": main,
         "largest_child_peak_footprint_bytes": child,
@@ -194,6 +204,9 @@ def _figures(
         "footprint_readings": 200,
         "wall_seconds": wall,
     }
+    if one_worker is not None:
+        figures["main_and_largest_child_peak_footprint_bytes"] = one_worker
+    return figures
 
 
 def _only(readings, stage: str):
@@ -261,6 +274,91 @@ def test_a_stage_end_with_the_builds_figures_is_read_from_them() -> None:
         "logical_cpus": 18,
         "memory_total_bytes": 128 * GIB,
     }
+
+
+def _one_worker_peak(gib: float) -> Peak:
+    return Peak(int(gib * GIB), "footprint", "stage_end_figures")
+
+
+def test_a_stage_s_memory_with_one_worker_comes_from_the_build_s_figures() -> None:
+    """Tracker task 3.1 · 2: the largest total, at one reading, of the build
+    process and its largest child. A stage entered twice takes the larger;
+    a stage whose figures predate it, or that only heartbeats measured, has
+    none."""
+    events = (
+        _Events()
+        .stage("materialize", "started", 0)
+        .stage(
+            "materialize",
+            "completed",
+            100,
+            **_figures(
+                tree=70 * GIB,
+                main=40 * GIB,
+                child=16 * GIB,
+                cpu_user=10.0,
+                cpu_system=1.0,
+                wall=100.0,
+                one_worker=44 * GIB,
+            ),
+        )
+        .stage("calibrate", "started", 100)
+        .stage(
+            "calibrate",
+            "completed",
+            150,
+            **_figures(
+                tree=30 * GIB,
+                main=28 * GIB,
+                child=GIB,
+                cpu_user=10.0,
+                cpu_system=1.0,
+                wall=50.0,
+                one_worker=28 * GIB,
+            ),
+        )
+        .stage("materialize", "started", 150)
+        .stage(
+            "materialize",
+            "completed",
+            200,
+            **_figures(
+                tree=50 * GIB,
+                main=30 * GIB,
+                child=20 * GIB,
+                cpu_user=10.0,
+                cpu_system=1.0,
+                wall=50.0,
+                one_worker=47 * GIB,
+            ),
+        )
+        .stage("qa", "started", 200)
+        .stage(
+            "qa",
+            "completed",
+            250,
+            **_figures(
+                tree=30 * GIB,
+                main=28 * GIB,
+                child=GIB,
+                cpu_user=10.0,
+                cpu_system=1.0,
+                wall=50.0,
+            ),
+        )
+        .stage("finalize", "started", 250)
+        .heartbeat(280, ["finalize"], 33 * GIB)
+        .stage("finalize", "completed", 290)
+    )
+    readings = readings_from_run(
+        _run(events, pipeline="us_acs_local_release", run_kind="build")
+    ).readings
+    assert _only(readings, "materialize").reading.one_worker_peak == (
+        _one_worker_peak(47)
+    )
+    assert _only(readings, "calibrate").reading.one_worker_peak == _one_worker_peak(28)
+    assert _only(readings, "qa").reading.one_worker_peak is None
+    assert _only(readings, "finalize").reading.one_worker_peak is None
 
 
 def test_without_the_builds_figures_the_heartbeats_give_the_trees_peak() -> None:
@@ -679,6 +777,29 @@ def test_pooled_scoring_gives_the_pools_parent_and_worker_peaks(
     assert reading.stage_ended_at == _at(300)
     # Each scoring stage is read on its own too.
     assert not _only(result.readings, "reform_validation").pooled
+    # Its scoring stages predate tracker task 3.1 · 2's figure.
+    assert reading.one_worker_peak is None
+
+
+def test_pooled_scoring_s_memory_with_one_worker_is_its_stages_largest() -> None:
+    events = _scoring_events()
+    ends = [
+        event
+        for event in events.events
+        if event["event_type"] == "stage" and event["status"] == "completed"
+    ]
+    ends[0]["details"]["main_and_largest_child_peak_footprint_bytes"] = 7 * GIB
+    ends[1]["details"]["main_and_largest_child_peak_footprint_bytes"] = 9 * GIB
+    result = readings_from_run(
+        _run(
+            events,
+            run_id="populace-us-2024-3b3de63-c-20261206T090000Z-certify",
+            run_kind="certification",
+            resource_plan=_certification_plan("pooled", 2_000),
+        )
+    )
+    pool = _only(result.readings, "post_export_scoring").reading
+    assert pool.one_worker_peak == _one_worker_peak(9)
 
 
 def test_serial_scoring_and_scoring_without_stage_figures_give_no_pool_reading() -> (
@@ -772,13 +893,13 @@ def _stage_start_pool_events(*, batch_size: int | None = 2_000) -> _Events:
             "ssi_take_up",
             "progress",
             10,
-            input_run_workers={"december_ssi_amounts": {"plan": ssi}},
+            pool_records={"december_ssi_amounts": {"plan": ssi}},
         )
         .stage(
             "ssi_take_up",
             "progress",
             90,
-            input_run_workers={
+            pool_records={
                 "december_ssi_amounts": {"plan": ssi, "pool": _pool_report(4 * GIB)}
             },
         )
@@ -800,16 +921,18 @@ def _stage_start_pool_events(*, batch_size: int | None = 2_000) -> _Events:
             "target_compilation",
             "progress",
             110,
-            target_compilation_workers={"plan": compilation},
+            pool_records={"pooled_target_compilation": {"plan": compilation}},
         )
         .stage(
             "target_compilation",
             "progress",
             290,
-            target_compilation_workers={
-                "plan": compilation,
-                "units": {"base": 177, "reform": 46, "reform_unit_batches": 8},
-                "pool": _pool_report(6 * GIB),
+            pool_records={
+                "pooled_target_compilation": {
+                    "plan": compilation,
+                    "units": {"base": 177, "reform": 46, "reform_unit_batches": 8},
+                    "pool": _pool_report(6 * GIB),
+                }
             },
         )
         .stage(
@@ -830,7 +953,7 @@ def _stage_start_pool_events(*, batch_size: int | None = 2_000) -> _Events:
             "take_up_final_diagnostics",
             "progress",
             390,
-            input_run_workers={
+            pool_records={
                 "december_ssi_amounts_after_calibration": {
                     "plan": ssi,
                     "pool": _pool_report(int(4.5 * GIB)),
@@ -909,6 +1032,266 @@ def test_a_pooled_compilation_and_input_run_give_their_pools_readings(
     assert "december_ssi_amounts_after_calibration" not in {
         keyed.key.stage for keyed in result.readings
     }
+    # Their stages' figures predate tracker task 3.1 · 2.
+    assert compilation.reading.one_worker_peak is None
+
+
+def test_a_stage_start_pool_s_memory_with_one_worker_is_its_stages_largest() -> None:
+    events = _stage_start_pool_events()
+    sizes = {"ssi_take_up": 31, "take_up_final_diagnostics": 33}
+    for event in events.events:
+        if event["status"] == "completed" and event["stage_id"] in sizes:
+            event["details"]["main_and_largest_child_peak_footprint_bytes"] = (
+                sizes[event["stage_id"]] * GIB
+            )
+    result = readings_from_run(_run(events, resource_plan=FULL_RELEASE_PLAN))
+    ssi = _only(result.readings, "december_ssi_amounts").reading
+    assert ssi.one_worker_peak == _one_worker_peak(33)
+    # Target compilation's stage sent no such figure.
+    assert (
+        _only(result.readings, "pooled_target_compilation").reading.one_worker_peak
+        is None
+    )
+
+
+# ---------------------------------------------------------------------------
+# The local-area release build's pools (tracker task 3.1 · 2)
+# ---------------------------------------------------------------------------
+
+
+def _local_plan(
+    stage: str, mode: str = "pooled", maximum_batch_size: int | None = 40_000
+) -> dict[str, object]:
+    """A local-area pool's plan (``PooledStagePlan.record``)."""
+    return {
+        "stage": stage,
+        "mode": mode,
+        "chosen_by": "planner",
+        "workers": None if mode == "serial" else 4,
+        "maximum_batch_size": maximum_batch_size,
+        "worker_peak_bytes": 16 * GIB,
+    }
+
+
+def _local_pool_events(*, materialize_ends: str = "completed") -> _Events:
+    """A local-area release build's ``materialize``: the SSI and Medicaid
+    take-up step's four engine runs (the donor households', then the ACS
+    households'), the SNAP take-up step's two, then the matrix chunks, each
+    reporting its plan and, once its pool has closed, its plan and report as
+    progress of the stage."""
+    events = _Events().stage("materialize", "started", 0)
+    seconds = 10
+    for name, peak_gib in (
+        ("december_ssi_amounts", 5),
+        ("medicaid_eligibility", 4),
+        ("december_ssi_amounts", 6),
+        ("medicaid_eligibility", 3),
+        ("snap_eligibility", 2),
+        ("snap_eligibility", 7),
+        ("materialize_chunks", 9),
+    ):
+        plan = _local_plan(
+            name, maximum_batch_size=2_000 if name == "materialize_chunks" else 40_000
+        )
+        events.stage(
+            "materialize",
+            "progress",
+            seconds,
+            pool_records={name: {"plan": plan}},
+        )
+        events.stage(
+            "materialize",
+            "progress",
+            seconds + 5,
+            pool_records={name: {"plan": plan, "pool": _pool_report(peak_gib * GIB)}},
+        )
+        seconds += 10
+    events.stage(
+        "materialize",
+        materialize_ends,
+        100,
+        **_figures(
+            tree=70 * GIB,
+            main=30 * GIB,
+            child=16 * GIB,
+            cpu_user=1_000.0,
+            cpu_system=10.0,
+            wall=100.0,
+            one_worker=44 * GIB,
+        ),
+    )
+    return events
+
+
+def _local_run(events: _Events, **run) -> dict[str, object]:
+    return _run(
+        events,
+        pipeline="us_acs_local_release",
+        run_kind="build",
+        run_id="us-acs-local-release-20261206T090000Z-0a1b2c3d",
+        **run,
+    )
+
+
+def test_every_pool_s_records_are_read_from_one_detail() -> None:
+    """Tracker task 3.1 · 2: every US pool planned when it starts, national
+    and local-area, reports its plan and its pool's report under
+    ``pool_records``, by its stage's name in the pooled-stage planner, in
+    place of the release build's two details of its own."""
+    assert stage_cost_readings.POOL_RECORDS_DETAIL == "pool_records"
+    for old in ("TARGET_COMPILATION_DETAIL", "INPUT_RUN_DETAIL"):
+        assert not hasattr(stage_cost_readings, old), old
+
+
+def test_each_local_area_pool_gives_its_own_reading() -> None:
+    """Each pool's entry under the local-area release build, looked up in
+    the planner's local-area stages: the build process's, the tree's and
+    one worker with the build process's peaks from the figures
+    ``materialize`` sent when it ended, and the largest peak the pool's
+    reports read from any worker over its runs, in the batch band of its
+    plan's largest batch. ``materialize`` holds other work besides each
+    pool, so no CPU or wall seconds are read for a pool."""
+    from microcosm.build.pool_planner import LOCAL_AREA_STAGES
+
+    result = readings_from_run(_local_run(_local_pool_events()))
+    pools = {keyed.key.stage: keyed for keyed in result.readings if keyed.pooled}
+    assert set(pools) == set(LOCAL_AREA_STAGES)
+    for name, band, worker_gib, batch_size in (
+        ("december_ssi_amounts", LARGE_BATCHES, 6, 40_000),
+        ("medicaid_eligibility", LARGE_BATCHES, 4, 40_000),
+        ("snap_eligibility", LARGE_BATCHES, 7, 40_000),
+        ("materialize_chunks", SMALL_BATCHES, 9, 2_000),
+    ):
+        keyed = pools[name]
+        assert keyed.key == StageKey(
+            pipeline="us_acs_local_release",
+            run_kind="build",
+            stage=name,
+            sample_fraction=1.0,
+            batch_band=band,
+        )
+        reading = keyed.reading
+        assert (reading.worker_peak.bytes, reading.worker_peak.source) == (
+            worker_gib * GIB,
+            "pool_report",
+        )
+        assert reading.main_process_peak == Peak(
+            30 * GIB, "footprint", "stage_end_figures"
+        )
+        assert reading.tree_peak.bytes == 70 * GIB
+        assert reading.one_worker_peak == _one_worker_peak(44)
+        assert reading.cpu_seconds is None
+        assert reading.wall_seconds is None
+        assert reading.batch_size == batch_size
+        assert reading.stage_ended_at == _at(100)
+    assert not _only(result.readings, "materialize").pooled
+
+
+def test_a_pool_is_looked_up_among_its_own_run_s_stages() -> None:
+    """A stage is looked up by the run's pipeline and run kind: among the
+    national stages that plan when they start in a national release build,
+    and among the local-area stages in a local-area build. So the chunks
+    give no reading in a national build, and the national stages' names in a
+    local-area build are the local-area stages."""
+    national = readings_from_run(
+        _run(_local_pool_events(), resource_plan=FULL_RELEASE_PLAN)
+    )
+    pools = {keyed.key.stage: keyed for keyed in national.readings if keyed.pooled}
+    assert set(pools) == {
+        "december_ssi_amounts",
+        "medicaid_eligibility",
+        "snap_eligibility",
+    }
+    assert {keyed.key.pipeline for keyed in pools.values()} == {"us_fiscal_refresh"}
+    local = readings_from_run(_local_run(_stage_start_pool_events()))
+    local_pools = {keyed.key for keyed in local.readings if keyed.pooled}
+    assert {key.stage for key in local_pools} == {"december_ssi_amounts"}
+    assert {key.pipeline for key in local_pools} == {"us_acs_local_release"}
+    certification = readings_from_run(
+        _run(
+            _local_pool_events(),
+            run_kind="certification",
+            resource_plan=FULL_RELEASE_PLAN,
+        )
+    )
+    assert not any(keyed.pooled for keyed in certification.readings)
+
+
+def test_a_local_area_pool_gives_no_reading_unless_its_report_and_stage_ended() -> None:
+    """No reading for a plan that ran in the build process, a name that is
+    not a local-area stage's, or a ``materialize`` that failed."""
+    events = (
+        _Events()
+        .stage("materialize", "started", 0)
+        .stage(
+            "materialize",
+            "progress",
+            10,
+            pool_records={
+                "december_ssi_amounts": {
+                    "plan": _local_plan("december_ssi_amounts", "serial"),
+                    "pool": None,
+                }
+            },
+        )
+        .stage(
+            "materialize",
+            "progress",
+            20,
+            pool_records={
+                "aca_source_inputs": {
+                    "plan": _local_plan("aca_source_inputs"),
+                    "pool": _pool_report(4 * GIB),
+                }
+            },
+        )
+        .stage("materialize", "completed", 40)
+    )
+    local = readings_from_run(_local_run(events))
+    assert not any(keyed.pooled for keyed in local.readings)
+    failed = readings_from_run(
+        _local_run(_local_pool_events(materialize_ends="failed"))
+    )
+    assert failed.readings == ()
+
+
+def test_the_keys_pools_reported_under_before_are_not_read() -> None:
+    """The release build's ``input_run_workers`` and
+    ``target_compilation_workers`` give no pool reading. The packaged model's
+    national pooled entries have no readings, and on 16 December 2026 the
+    collector held no US release run newer than the five December local-area
+    runs, so no reading is lost."""
+    ssi = _stage_start_plan("december_ssi_amounts")
+    compilation = _stage_start_plan("pooled_target_compilation")
+    national = (
+        _Events()
+        .stage("ssi_take_up", "started", 0)
+        .stage(
+            "ssi_take_up",
+            "progress",
+            90,
+            input_run_workers={
+                "december_ssi_amounts": {"plan": ssi, "pool": _pool_report(4 * GIB)}
+            },
+        )
+        .stage("ssi_take_up", "completed", 100)
+        .stage("target_compilation", "started", 100)
+        .stage(
+            "target_compilation",
+            "progress",
+            290,
+            target_compilation_workers={
+                "plan": compilation,
+                "pool": _pool_report(6 * GIB),
+            },
+        )
+        .stage("target_compilation", "completed", 300)
+    )
+    result = readings_from_run(_run(national, resource_plan=FULL_RELEASE_PLAN))
+    assert {keyed.key.stage for keyed in result.readings} == {
+        "ssi_take_up",
+        "target_compilation",
+    }
 
 
 def _add_compilation_pool(
@@ -930,16 +1313,18 @@ def _add_compilation_pool(
             stage,
             "progress",
             start + 10,
-            target_compilation_workers={"plan": plan},
+            pool_records={"pooled_target_compilation": {"plan": plan}},
         )
         .stage(
             stage,
             "progress",
             start + 90,
-            target_compilation_workers={
-                "plan": plan,
-                "units": {"base": 177, "reform": 46, "reform_unit_batches": 8},
-                "pool": _pool_report(worker_gib * GIB),
+            pool_records={
+                "pooled_target_compilation": {
+                    "plan": plan,
+                    "units": {"base": 177, "reform": 46, "reform_unit_batches": 8},
+                    "pool": _pool_report(worker_gib * GIB),
+                }
             },
         )
         .stage(
@@ -992,7 +1377,7 @@ def test_a_pool_that_reported_no_worker_peak_or_did_not_end_gives_no_reading() -
             "snap_state_take_up",
             "progress",
             10,
-            input_run_workers={"snap_eligibility": {"plan": serial, "pool": None}},
+            pool_records={"snap_eligibility": {"plan": serial, "pool": None}},
         )
         .stage("snap_state_take_up", "completed", 100)
         .stage("medicaid_take_up", "started", 100)
@@ -1000,7 +1385,7 @@ def test_a_pool_that_reported_no_worker_peak_or_did_not_end_gives_no_reading() -
             "medicaid_take_up",
             "progress",
             150,
-            input_run_workers={
+            pool_records={
                 "medicaid_eligibility": {"plan": pooled, "pool": _pool_report(None)}
             },
         )
@@ -1010,7 +1395,7 @@ def test_a_pool_that_reported_no_worker_peak_or_did_not_end_gives_no_reading() -
             "source_inputs",
             "progress",
             250,
-            input_run_workers={
+            pool_records={
                 "aca_source_inputs": {
                     "plan": _stage_start_plan("aca_source_inputs"),
                     "pool": _pool_report(4 * GIB),
@@ -1023,7 +1408,7 @@ def test_a_pool_that_reported_no_worker_peak_or_did_not_end_gives_no_reading() -
             "other_health_insurance_inputs",
             "progress",
             310,
-            input_run_workers={
+            pool_records={
                 "not_an_input_run": {
                     "plan": _stage_start_plan("not_an_input_run"),
                     "pool": _pool_report(4 * GIB),

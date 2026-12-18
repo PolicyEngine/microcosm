@@ -55,7 +55,6 @@ from microcosm.build.pool_planner import (
 )
 from microcosm.build.stage_cost_model import StageCostModel
 from microcosm.build.us_runtime.post_export_pool import release_tool
-from microcosm.build.worker_pool import WorkerPoolReport
 
 __all__ = [
     "REFORM_UNIT_BATCHES",
@@ -66,7 +65,6 @@ __all__ = [
     "WorkerFailure",
     "WorkerTracebackError",
     "plan_target_compilation_workers",
-    "pool_report_record",
     "run_release_tool_unit",
     "start_release_tool_worker",
     "target_compilation_parent",
@@ -363,30 +361,6 @@ def start_release_tool_worker(
 def run_release_tool_unit(worker, unit):
     """The pool's unit function: ``worker.run(unit)``."""
     return worker.run(unit)
-
-
-def pool_report_record(report: WorkerPoolReport) -> dict[str, object]:
-    """What a pool did, as run metadata."""
-    return {
-        "worker_starts": report.worker_starts,
-        "units_completed": report.units_completed,
-        "failed_attempts": [
-            {
-                "unit_index": attempt.unit_index,
-                "label": attempt.label,
-                "attempt": attempt.attempt,
-                "cause": attempt.cause,
-            }
-            for attempt in report.failed_attempts
-        ],
-        "max_live_workers": report.max_live_workers,
-        "peak_worker_memory_bytes": report.peak_worker_memory_bytes,
-        "workers_stopped_over_cap": report.workers_stopped_over_cap,
-        "holds": report.holds,
-        "held_seconds": report.held_seconds,
-        "lowest_free_memory_bytes": report.lowest_free_memory_bytes,
-        "units_sent_while_held": report.units_sent_while_held,
-    }
 
 
 # ---------------------------------------------------------------------------
