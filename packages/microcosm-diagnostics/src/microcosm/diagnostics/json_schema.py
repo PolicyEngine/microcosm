@@ -882,9 +882,10 @@ _VERIFICATION_REPORT_V1: Final = _CheckSchema(
         "The verification_report.json document, schema 1, that verifying a "
         "Microcosm build for a release writes: the build's verdict, the entries "
         "that block in each group, and the SHA-256 of its check_results.json "
-        "and of each data file the verdict covers. Each group's mode is the "
-        "least strict of its parts' modes in check_results.json, which neither "
-        "the models nor this schema check, because they read only the report."
+        "and of each data file the verdict covers. The build group's mode is the "
+        "least strict of the modes its parts ran in, as check_results.json "
+        "records them. Neither the models nor this schema check that, because "
+        "they read only the report."
     ),
 )
 

@@ -56,10 +56,10 @@ Verdict = Literal["passed", "failed"]
 #: The rule the report's model can't check, because it doesn't read
 #: check_results.json.
 _GROUP_MODE_DESCRIPTION: Final = (
-    "How the group's checks ran: the least strict of its parts' modes, as their "
-    "run settings in check_results.json record them. It is skip when any part was "
-    "skipped, otherwise report when any part only recorded its outcomes, and "
-    "otherwise enforce."
+    "How the group's checks ran. The build group's mode is the least strict of "
+    "the modes its parts ran in, as check_results.json records them: skip when "
+    "any of them was skipped, otherwise report when any only recorded its "
+    "outcomes, and otherwise enforce."
 )
 
 

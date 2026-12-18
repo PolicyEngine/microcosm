@@ -96,9 +96,10 @@ it ran (path from the repository root, SHA-256 of its bytes, and its
 whether it is `finished`, the stage it `stopped_at`, and each stage's status
 and entry outcomes. The `mode` is `enforce` (a blocking failure stops the
 build), `report` (the checks run and are recorded, and nothing stops) or `skip`
-(no check ran, so the part has no stages). Each outcome records its status, whether it blocks the
-build, whether a waiver or a reduced build (`reduced_build_record`) excused a
-failure the check measured, and the check's failures and details.
+(no check ran, so the part has no stages). Each outcome records its status,
+whether it blocks the build, whether a waiver or a reduced build
+(`reduced_build_record`) excused a failure the check measured, and the check's
+failures and details.
 
 `VerificationReportV1` models `verification_report.json`, schema 1: the one
 overall result of verifying a build for a release. It names the release, the
@@ -107,19 +108,21 @@ verified it, and records the `verdict` (`passed` or `failed`), whether every
 part is a release candidate, each reduced part's reduction, the `build` and
 `promotion` groups' modes and verdicts with the entries that block, and the
 SHA-256 of the build's `check_results.json` and of each data file the verdict
-covers. A group's mode is the least strict of its parts' modes: `skip` when any
-part was skipped, otherwise `report` when any only recorded, otherwise
-`enforce`. The report's model doesn't read `check_results.json`, so it can't
-check that. A skipped group's verdict is `failed`, so a reader that looks only
-at the verdict never takes it as passed.
-Their paths are relative to the build folder; neither the model nor the schema
-checks that, so a reader that opens them must.
+covers. Their paths are relative to the build folder; neither the model nor the
+schema checks that, so a reader that opens them must.
+
+The `build` group's mode is the least strict of the modes its parts ran in:
+`skip` when any of them was skipped, otherwise `report` when any only recorded,
+otherwise `enforce`. The report's model doesn't read `check_results.json`, so it
+can't check that. A skipped group's verdict is `failed`, so a reader that looks
+only at the verdict never takes it as passed.
 
 `microcosm.diagnostics.check_constants` holds the one definition of the five
 outcome statuses, the four stage statuses, the two criticalities, the two
 size-dependence classes, the three modes a group of checks can run in, and the
-four detail keys the runner writes when a check could not measure. The check runner, the check file parser, the release
-contract and the UK Orrery gate summary import them from there.
+four detail keys the runner writes when a check could not measure. The two
+models, the check runner, the check file parser, the release contract and the UK
+Orrery gate summary import the ones they use from there.
 
 `check_results_v1_json_schema()` and `verification_report_v1_json_schema()`
 generate Draft 2020-12 JSON Schemas from the two models, for the emitter, the

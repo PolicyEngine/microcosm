@@ -156,7 +156,7 @@
         "release_candidate": true,
         "reduced_build": null,
         "synthetic_smoke": false,
-        "mode": "enforce",
+        "mode": "report",
         "conditions": {},
         "waivers": {},
         "policy_sha256": "4ddec6286b839485e13f27d95cacd060a1dadf9d9ed8b16a9a6ba036810aa50e"

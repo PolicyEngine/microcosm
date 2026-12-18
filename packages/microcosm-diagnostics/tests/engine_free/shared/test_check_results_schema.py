@@ -836,6 +836,13 @@ GAP_CASES = [
         id="finished-part-without-stages",
     ),
     pytest.param(
+        "finished-part",
+        UK_LOCAL,
+        set_value((*DENSE_LOCAL, "stages"), []),
+        "a finished part has at least one stage",
+        id="finished-part-in-report-mode-without-stages",
+    ),
+    pytest.param(
         "skipped-part",
         US_LOCAL,
         set_value((*LOCAL, "run", "mode"), "skip"),
@@ -883,6 +890,16 @@ GAP_CASES = [
         _fail((*LOCAL_LAST_STAGE, "outcomes", 0), blocking=False),
         r"\['us_local_puma_ladder'\] neither block a release candidate nor",
         id="failure-a-release-candidate-ignores",
+    ),
+    pytest.param(
+        "release-candidate-outcomes",
+        UK_LOCAL,
+        all_of(
+            set_value((*DENSE_FAILED_STAGE, "status"), "passed"),
+            set_value((*DENSE_BLOCKING, "blocking"), False),
+        ),
+        r"\['uk_local_weight_ess'\] neither block a release candidate nor",
+        id="failure-a-release-candidate-in-report-mode-ignores",
     ),
     pytest.param(
         "release-candidate-outcomes",

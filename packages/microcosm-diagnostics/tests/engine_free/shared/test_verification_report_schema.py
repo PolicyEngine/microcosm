@@ -164,6 +164,13 @@ def test_release_fixture_reports_on_its_check_results_fixture(release: str) -> N
     ]
 
 
+def test_a_fixture_covers_parts_that_ran_in_different_modes() -> None:
+    parts = load_strict_json(_fixture_text("check_results", REDUCED))["parts"]
+
+    assert [part["run"]["mode"] for part in parts] == ["enforce", "report", "enforce"]
+    assert _fixture(REDUCED)["groups"]["build"]["mode"] == "report"
+
+
 def test_fixtures_cover_a_passed_a_reduced_and_a_failed_build() -> None:
     passed, reduced, failed = (
         _fixture(release) for release in (PASSED, REDUCED, FAILED)
