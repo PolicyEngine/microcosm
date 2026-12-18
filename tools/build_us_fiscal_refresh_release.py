@@ -14667,22 +14667,19 @@ def _pre_solve_gate_failures(
     return failures
 
 
-def _release_gate_target_fit_failures(
+#: The release checks' three target fits (the positive targets no household
+#: supports, the critical targets and the SOI Table 1.4 national dollar rows)
+#: are entries of their own beside :func:`_release_gate_failures`, since each
+#: depends on the number of households: a sample build (``--sample-receipt``)
+#: lets their failures through, and the rest of the release checks still fail
+#: it. Each is computed alone, so one that crashes leaves the others theirs.
+def _release_zero_support_target_failures(
     result,
     compilation: Mapping[str, object],
     *,
-    incumbent_diagnostics: Mapping[str, Mapping[str, object]] | None = None,
     target_registry: TargetRegistry | None = None,
-) -> dict[str, list[str]]:
-    """The failure lines of the release checks' three target-fit parts, by part.
-
-    The positive targets no household supports, the critical targets'
-    calibration fit and the SOI Table 1.4 national dollar rows' fit. Each is
-    an entry of its own beside :func:`_release_gate_failures`, since each
-    depends on the number of households: a sample build
-    (``--sample-receipt``) lets its failure through, and the rest of the
-    release checks still fail it.
-    """
+) -> list[str]:
+    """The positive targets no household supports, as one failure line."""
 
     gate_congressional_district_targets = _congressional_district_release_gates_enabled(
         compilation
@@ -14704,14 +14701,27 @@ def _release_gate_target_fit_failures(
             )
         )
     ]
-    zero_support_failures: list[str] = []
-    if zero_support:
-        examples = ", ".join(zero_support[:5])
-        suffix = "" if len(zero_support) <= 5 else ", ..."
-        zero_support_failures.append(
-            f"{len(zero_support)} positive fiscal targets have zero "
-            f"materialized support (examples: {examples}{suffix})."
-        )
+    if not zero_support:
+        return []
+    examples = ", ".join(zero_support[:5])
+    suffix = "" if len(zero_support) <= 5 else ", ..."
+    return [
+        f"{len(zero_support)} positive fiscal targets have zero "
+        f"materialized support (examples: {examples}{suffix})."
+    ]
+
+
+def _release_soi_table_1_4_national_dollar_fit_failures(
+    result,
+    *,
+    target_registry: TargetRegistry | None = None,
+) -> list[str]:
+    """The SOI Table 1.4 national dollar rows calibration fits too loosely."""
+
+    diagnostic_targets = {
+        **_diagnostic_targets_by_name(result),
+        **_critical_target_specs_by_row_name(target_registry),
+    }
     # microcosm#462: every national SOI Pub 1304 Table 1.4 dollar row is
     # within-tolerance-blocking, by name pattern rather than enumeration, so
     # rows the exact-name register never listed (the +634.8%
@@ -14740,73 +14750,12 @@ def _release_gate_target_fit_failures(
         ),
         name="soi_table_1_4_national_dollar_fit",
     )
-    return {
-        "zero_support_targets": zero_support_failures,
-        "critical_target_fit": _critical_target_fit_failures(
-            result,
-            incumbent_diagnostics=incumbent_diagnostics,
-            target_registry=target_registry,
-        ),
-        "soi_table_1_4_national_dollar_fit": (
-            []
-            if soi_table_1_4_gate.passed
-            else [
-                f"SOI Table 1.4 national dollar fit failed: {failure}"
-                for failure in soi_table_1_4_gate.failures
-            ]
-        ),
-    }
-
-
-def _release_zero_support_target_failures(
-    result,
-    compilation: Mapping[str, object],
-    *,
-    incumbent_diagnostics: Mapping[str, Mapping[str, object]] | None = None,
-    target_registry: TargetRegistry | None = None,
-) -> list[str]:
-    """The release checks' positive targets no household supports."""
-
-    return _release_gate_target_fit_failures(
-        result,
-        compilation,
-        incumbent_diagnostics=incumbent_diagnostics,
-        target_registry=target_registry,
-    )["zero_support_targets"]
-
-
-def _release_critical_target_fit_failures(
-    result,
-    compilation: Mapping[str, object],
-    *,
-    incumbent_diagnostics: Mapping[str, Mapping[str, object]] | None = None,
-    target_registry: TargetRegistry | None = None,
-) -> list[str]:
-    """The release checks' critical targets that calibration fits too loosely."""
-
-    return _release_gate_target_fit_failures(
-        result,
-        compilation,
-        incumbent_diagnostics=incumbent_diagnostics,
-        target_registry=target_registry,
-    )["critical_target_fit"]
-
-
-def _release_soi_table_1_4_national_dollar_fit_failures(
-    result,
-    compilation: Mapping[str, object],
-    *,
-    incumbent_diagnostics: Mapping[str, Mapping[str, object]] | None = None,
-    target_registry: TargetRegistry | None = None,
-) -> list[str]:
-    """The release checks' SOI Table 1.4 national dollar rows past tolerance."""
-
-    return _release_gate_target_fit_failures(
-        result,
-        compilation,
-        incumbent_diagnostics=incumbent_diagnostics,
-        target_registry=target_registry,
-    )["soi_table_1_4_national_dollar_fit"]
+    if soi_table_1_4_gate.passed:
+        return []
+    return [
+        f"SOI Table 1.4 national dollar fit failed: {failure}"
+        for failure in soi_table_1_4_gate.failures
+    ]
 
 
 def _release_gate_failures(
@@ -14826,7 +14775,9 @@ def _release_gate_failures(
     snap_discretionary_exemption_gate: GateResult | None = None,
 ) -> list[str]:
     """The release checks' failure lines, but for the three target fits,
-    which are entries of their own (:func:`_release_gate_target_fit_failures`).
+    which are entries of their own (:func:`_release_zero_support_target_failures`,
+    :func:`_release_critical_target_fit_failures` and
+    :func:`_release_soi_table_1_4_national_dollar_fit_failures`).
     """
 
     failures: list[str] = _pre_solve_gate_failures(
@@ -14879,12 +14830,14 @@ def _release_gate_failures(
     return failures
 
 
-def _critical_target_fit_failures(
+def _release_critical_target_fit_failures(
     result,
     *,
     incumbent_diagnostics: Mapping[str, Mapping[str, object]] | None = None,
     target_registry: TargetRegistry | None = None,
 ) -> list[str]:
+    """The critical targets calibration fits too loosely, or lacks."""
+
     incumbent_diagnostics = incumbent_diagnostics or {}
     diagnostics_by_name = {
         getattr(diagnostic, "name", None): diagnostic
@@ -16337,19 +16290,16 @@ def _build_manifests(
                 reported_coverage_vintage_gate=reported_coverage_vintage_gate,
                 snap_discretionary_exemption_gate=snap_discretionary_exemption_gate,
             ),
-            *(
-                line
-                for target_fit_failures in (
-                    _release_zero_support_target_failures,
-                    _release_critical_target_fit_failures,
-                    _release_soi_table_1_4_national_dollar_fit_failures,
-                )
-                for line in target_fit_failures(
-                    result,
-                    dropped,
-                    incumbent_diagnostics=incumbent_diagnostics,
-                    target_registry=registry,
-                )
+            *_release_zero_support_target_failures(
+                result, dropped, target_registry=registry
+            ),
+            *_release_critical_target_fit_failures(
+                result,
+                incumbent_diagnostics=incumbent_diagnostics,
+                target_registry=registry,
+            ),
+            *_release_soi_table_1_4_national_dollar_fit_failures(
+                result, target_registry=registry
             ),
         ]
     )

@@ -1083,15 +1083,12 @@ def test_the_release_checks_are_decided_as_four_entries(
         context, degraded=False
     )
 
-    parts = release._release_gate_target_fit_failures(
-        context.artifacts["calibration_result"],
-        context.artifacts["target_compilation"],
-        incumbent_diagnostics={},
-    )
-    assert parts["zero_support_targets"] == [_ZERO_SUPPORT]
-    assert all(parts.values())
-    part_lines = [line for lines in parts.values() for line in lines]
-    expected = [_RISING_LOSS, *(() if sample else part_lines)]
+    result = context.artifacts["calibration_result"]
+    critical = release._release_critical_target_fit_failures(result)
+    table_1_4 = release._release_soi_table_1_4_national_dollar_fit_failures(result)
+    assert critical and table_1_4
+    target_fits = [_ZERO_SUPPORT, *critical, *table_1_4]
+    expected = [_RISING_LOSS, *(() if sample else target_fits)]
     assert summary == failures == expected
     assert crashes == []
     blocked = release._finish_national_gate_battery()

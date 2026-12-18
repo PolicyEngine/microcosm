@@ -2326,7 +2326,6 @@ def _critical_contract_failures(
     )
     builder_failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
         target_registry=registry,
         incumbent_diagnostics=incumbent,
     )
@@ -5796,7 +5795,7 @@ def test_release_gate_failures_reject_certified_o1_mortgage_overshoot() -> None:
     )
 
     failures = builder._release_critical_target_fit_failures(
-        result, {"dropped_target_names": []}
+        result,
     )
 
     # Pin the overshoot arithmetic, not just the row identity: the missing-row
@@ -5818,7 +5817,7 @@ def test_release_gate_failures_reject_certified_o1_mortgage_overshoot() -> None:
     )
     assert (
         builder._release_critical_target_fit_failures(
-            passing, {"dropped_target_names": []}
+            passing,
         )
         == []
     )
@@ -6065,7 +6064,6 @@ def test_builder_contains_publisher_cd_exclusions_from_real_registry() -> None:
     assert (
         builder._release_critical_target_fit_failures(
             result,
-            {"dropped_target_names": []},
             target_registry=registry,
         )
         == []
@@ -6125,7 +6123,6 @@ def test_release_gate_failures_reject_bad_critical_target_fit() -> None:
 
     failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
     )
 
     assert len(failures) == 2
@@ -6148,7 +6145,6 @@ def test_release_gate_failures_reject_missing_critical_targets() -> None:
 
     failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
     )
 
     # The requirement names the Historic Table 2 US row of tax year 2022 and
@@ -6433,7 +6429,6 @@ def test_builder_critical_gate_matches_publish_role_aliases() -> None:
 
     failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
         target_registry=registry,
     )
 
@@ -6472,7 +6467,6 @@ def test_builder_critical_gate_rejects_medical_incumbent_escape() -> None:
 
     failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
         incumbent_diagnostics={
             medical_name: {
                 "target": 80_000_000_000.0,
@@ -10907,15 +10901,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     )
     # The harness's solve has none of the rows the three target-fit checks
     # read; their own tests drive them.
-    monkeypatch.setattr(
-        builder,
-        "_release_gate_target_fit_failures",
-        lambda *args, **kwargs: {
-            "zero_support_targets": [],
-            "critical_target_fit": [],
-            "soi_table_1_4_national_dollar_fit": [],
-        },
-    )
+    for target_fit in (
+        "_release_zero_support_target_failures",
+        "_release_critical_target_fit_failures",
+        "_release_soi_table_1_4_national_dollar_fit_failures",
+    ):
+        monkeypatch.setattr(builder, target_fit, lambda *args, **kwargs: [])
     monkeypatch.setattr(
         builder,
         "_write_release_calibration_diagnostics",
@@ -11856,7 +11847,6 @@ def test_release_gate_failures_reject_bad_national_credit_and_ss_fits() -> None:
 
         failures = builder._release_critical_target_fit_failures(
             result,
-            {"dropped_target_names": []},
         )
 
         assert len(failures) == 1
@@ -11891,7 +11881,7 @@ def test_critical_gate_allows_eitc_amount_within_credit_tolerance() -> None:
 
     assert (
         builder._release_critical_target_fit_failures(
-            result, {"dropped_target_names": []}
+            result,
         )
         == []
     )
@@ -11928,7 +11918,6 @@ def test_critical_gate_allows_bounded_improvement_over_incumbent() -> None:
     assert (
         builder._release_critical_target_fit_failures(
             result,
-            {"dropped_target_names": []},
             incumbent_diagnostics=incumbent,
         )
         == []
@@ -12595,7 +12584,6 @@ def test_critical_gate_rejects_improved_miss_past_hard_stop() -> None:
 
     failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
         incumbent_diagnostics=incumbent,
     )
 
@@ -12636,7 +12624,6 @@ def test_critical_gate_rejects_miss_when_incumbent_is_better() -> None:
 
     failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
         incumbent_diagnostics=incumbent,
     )
 
@@ -18190,11 +18177,6 @@ def test_table_1_4_partnership_loss_row_has_its_interim_bound() -> None:
     (interim,) = builder.US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS
     (loss_row,) = interim.accepted_names
     other_row = "irs_soi.ty2023.table_1_4.all.s_corporation_net_loss_amount@2024"
-    compilation = {
-        "dropped_target_names": [],
-        "gate_congressional_district_targets": False,
-        "diagnostic_only_dropped_target_names": [],
-    }
 
     def table_failures(loss_error: float, other_error: float) -> list[str]:
         result = SimpleNamespace(
@@ -18213,9 +18195,7 @@ def test_table_1_4_partnership_loss_row_has_its_interim_bound() -> None:
             problem=None,
             skipped=(),
         )
-        return builder._release_gate_target_fit_failures(result, compilation)[
-            "soi_table_1_4_national_dollar_fit"
-        ]
+        return builder._release_soi_table_1_4_national_dollar_fit_failures(result)
 
     assert table_failures(-0.449, -0.193) == []
     (failure,) = table_failures(-0.658, -0.193)
@@ -20114,7 +20094,7 @@ def test_release_gate_failures_block_table_1_4_dollar_breaches() -> None:
     )
 
     failures = builder._release_soi_table_1_4_national_dollar_fit_failures(
-        result, {"dropped_target_names": []}
+        result,
     )
 
     assert len(failures) == 2
@@ -20144,7 +20124,7 @@ def test_release_gate_failures_block_table_1_4_row_outside_irs_prefix() -> None:
     )
 
     failures = builder._release_soi_table_1_4_national_dollar_fit_failures(
-        result, {"dropped_target_names": []}
+        result,
     )
 
     assert failures == [
@@ -20173,7 +20153,7 @@ def test_release_gate_failures_require_recorded_table_1_4_relative_error() -> No
     )
 
     failures = builder._release_soi_table_1_4_national_dollar_fit_failures(
-        result, {"dropped_target_names": []}
+        result,
     )
 
     assert failures == [
@@ -20204,7 +20184,7 @@ def test_release_gate_failures_ignore_table_1_4_returns_rows() -> None:
 
     assert (
         builder._release_soi_table_1_4_national_dollar_fit_failures(
-            result, {"dropped_target_names": []}
+            result,
         )
         == []
     )
@@ -20225,7 +20205,7 @@ def test_release_gate_failures_require_a_table_1_4_dollar_surface() -> None:
     )
 
     failures = builder._release_soi_table_1_4_national_dollar_fit_failures(
-        result, {"dropped_target_names": []}
+        result,
     )
 
     assert any("soi_table_1_4_national_dollar_rows" in failure for failure in failures)
@@ -26323,24 +26303,19 @@ def test_each_target_fit_entry_reports_its_part_of_the_release_checks() -> None:
         "diagnostic_only_dropped_target_names": [],
     }
 
-    parts = builder._release_gate_target_fit_failures(result, compilation)
-
-    assert list(parts) == [
-        "zero_support_targets",
-        "critical_target_fit",
-        "soi_table_1_4_national_dollar_fit",
-    ]
-    assert parts["zero_support_targets"] == [
+    assert builder._release_zero_support_target_failures(result, compilation) == [
         "1 positive fiscal targets have zero materialized support "
         "(examples: snap_ak@2024)."
     ]
-    assert all(parts.values())
-    by_entry = (
-        builder._release_zero_support_target_failures,
-        builder._release_critical_target_fit_failures,
-        builder._release_soi_table_1_4_national_dollar_fit_failures,
+    critical = builder._release_critical_target_fit_failures(result)
+    assert critical
+    assert all(line.startswith("Critical fiscal target ") for line in critical)
+    table_1_4 = builder._release_soi_table_1_4_national_dollar_fit_failures(result)
+    assert table_1_4
+    assert all(
+        line.startswith("SOI Table 1.4 national dollar fit failed: ")
+        for line in table_1_4
     )
-    assert [gate(result, compilation) for gate in by_entry] == list(parts.values())
     # The rest of the release checks name none of them.
     assert builder._release_gate_failures(result, compilation) == []
 

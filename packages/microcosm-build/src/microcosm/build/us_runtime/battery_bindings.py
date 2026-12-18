@@ -1063,14 +1063,6 @@ _NATIONAL_FRAME_SIGNALS: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] 
 )
 
 
-#: What the release checks' three target-fit parts read beside the solve and
-#: its compiled targets: the same evidence each.
-_RELEASE_TARGET_FIT_ARGUMENTS: Mapping[str, str] = {
-    "incumbent_diagnostics": "release_gates_incumbent_diagnostics",
-    "target_registry": "release_gates_target_registry",
-}
-
-
 def _us_national_specs() -> tuple[USGateSpec, ...]:
     return (
         # Preflight: the registers and the target surface, before any stage.
@@ -1289,15 +1281,18 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             legacy_name="release_zero_support_targets",
             gate="tool:_release_zero_support_target_failures",
             positional=("calibration_result", "target_compilation"),
-            arguments=_RELEASE_TARGET_FIT_ARGUMENTS,
+            arguments={"target_registry": "release_gates_target_registry"},
             returns="failures",
         ),
         USGateSpec(
             check="release_critical_target_fit",
             legacy_name="release_critical_target_fit",
             gate="tool:_release_critical_target_fit_failures",
-            positional=("calibration_result", "target_compilation"),
-            arguments=_RELEASE_TARGET_FIT_ARGUMENTS,
+            positional=("calibration_result",),
+            arguments={
+                "incumbent_diagnostics": "release_gates_incumbent_diagnostics",
+                "target_registry": "release_gates_target_registry",
+            },
             # The cap on a critical target that improves on the incumbent. Each
             # target's own tolerance sits in the critical-target register.
             pinned=_tool_pins("US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR"),
@@ -1307,8 +1302,8 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             check="release_soi_table_1_4_national_dollar_fit",
             legacy_name="release_soi_table_1_4_national_dollar_fit",
             gate="tool:_release_soi_table_1_4_national_dollar_fit_failures",
-            positional=("calibration_result", "target_compilation"),
-            arguments=_RELEASE_TARGET_FIT_ARGUMENTS,
+            positional=("calibration_result",),
+            arguments={"target_registry": "release_gates_target_registry"},
             returns="failures",
         ),
         USGateSpec(
