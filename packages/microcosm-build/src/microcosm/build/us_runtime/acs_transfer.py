@@ -2348,10 +2348,16 @@ def _apply_post_transfer_structure(
     if person is None:
         return
 
+    post_transfer_contract = execution_contract["post_transfer_structure"]
+    assert isinstance(post_transfer_contract, Mapping)
+    immigration_contract = post_transfer_contract["humanitarian_immigration"]
+    assert isinstance(immigration_contract, Mapping)
     immigration_masks = [
         imputed_masks.get(("person", target)) for target in _IMMIGRATION_STATUS_TARGETS
     ]
-    if all(mask is not None for mask in immigration_masks):
+    if immigration_contract["enabled"] is True and all(
+        mask is not None for mask in immigration_masks
+    ):
         assert immigration_masks[0] is not None
         assert immigration_masks[1] is not None
         if not np.array_equal(immigration_masks[0], immigration_masks[1]):
@@ -2360,16 +2366,7 @@ def _apply_post_transfer_structure(
                 "on exactly the same recipient rows."
             )
         mutable_immigration = immigration_masks[0]
-        immigration_provenance = [
-            (index, item)
-            for index, item in enumerate(provenance)
-            if item.entity == "person" and item.column in _IMMIGRATION_STATUS_TARGETS
-        ]
-        source_operator_family = any(
-            item.family.split("__batch_", 1)[0] == "source_operator_immigration"
-            for _, item in immigration_provenance
-        )
-        if mutable_immigration.any() and source_operator_family:
+        if mutable_immigration.any():
             reconciled, receipt = reconcile_us_immigration_humanitarian_transfer(
                 person,
                 weights=np.asarray(
@@ -2382,11 +2379,13 @@ def _apply_post_transfer_structure(
             )
             for target in _IMMIGRATION_STATUS_TARGETS:
                 person[target] = reconciled[target]
-            for index, item in immigration_provenance:
-                provenance[index] = replace(item, reconciliation=receipt)
+            for index, item in enumerate(provenance):
+                if (
+                    item.entity == "person"
+                    and item.column in _IMMIGRATION_STATUS_TARGETS
+                ):
+                    provenance[index] = replace(item, reconciliation=receipt)
 
-    post_transfer_contract = execution_contract["post_transfer_structure"]
-    assert isinstance(post_transfer_contract, Mapping)
     entry_clock_contract = post_transfer_contract["immigration_clock_age_bound"]
     assert isinstance(entry_clock_contract, Mapping)
     entry_clock_mask = imputed_masks.get(("person", _ENTRY_CLOCK_TARGET))

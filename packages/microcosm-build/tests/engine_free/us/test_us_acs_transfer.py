@@ -968,6 +968,9 @@ def test_declared_plan_carries_the_23_stage_base_surface() -> None:
 def test_explicit_transfer_adds_requested_model_inputs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(
+        immigration_module, "us_immigration_controls", _no_humanitarian_controls
+    )
     donor = _with_columns(
         _donor_frame(),
         "person",
@@ -975,9 +978,9 @@ def test_explicit_transfer_adds_requested_model_inputs(
             "has_esi": [True, False, True, False, True, False, True, False],
             "is_blind": [False, False, False, False, True, False, False, False],
             "other_medical_expenses": [10.0, 0.0, 5.0, 0.0, 8.0, 1.0, 0.0, 2.0],
-            "ssn_card_type": ["CITIZEN"] * 6 + ["NONE", "NONE"],
+            "ssn_card_type": ["CITIZEN"] * 6 + ["OTHER_NON_CITIZEN", "NONE"],
             "immigration_status_str": ["CITIZEN"] * 6
-            + ["UNDOCUMENTED", "UNDOCUMENTED"],
+            + ["LEGAL_PERMANENT_RESIDENT", "UNDOCUMENTED"],
         },
     )
     required = {
@@ -1021,7 +1024,9 @@ def test_explicit_transfer_adds_requested_model_inputs(
         "model_required_categorical",
         "model_required_numeric",
     }
-    assert set(person["ssn_card_type"]) <= {"CITIZEN", "NONE"}
+    assert (
+        person["ssn_card_type"].eq("CITIZEN").tolist() == person["CIT"].ne(5).tolist()
+    )
     observed_pairs = set(
         zip(
             donor.person["ssn_card_type"],
@@ -1173,8 +1178,12 @@ def test_transfer_rederives_entrant_and_daca_only_on_compatible_acs_cohorts(
     assert receipt["special_status_assignments"] == 2
 
 
+@pytest.mark.parametrize(
+    "family", ["source_operator_immigration", "model_required_categorical"]
+)
 def test_humanitarian_reconciliation_uses_residual_targets_and_records_receipt(
     monkeypatch: pytest.MonkeyPatch,
+    family: str,
 ) -> None:
     donor = _with_columns(
         _donor_frame(),
@@ -1191,17 +1200,15 @@ def test_humanitarian_reconciliation_uses_residual_targets_and_records_receipt(
         _small_immigration_controls,
     )
 
+    targets = ("ssn_card_type", "immigration_status_str")
+    contract = acs_transfer_module.acs_transfer_execution_contract_identity(
+        targets=targets
+    )
     result = transfer_acs_inputs(
         _mixed_immigration_recipient(),
         donor,
-        target_families={
-            "person": {
-                "source_operator_immigration": (
-                    "ssn_card_type",
-                    "immigration_status_str",
-                )
-            }
-        },
+        target_families={"person": {family: targets}},
+        execution_contract=contract,
         donor_channel=None,
         seed=19,
         n_estimators=1,
@@ -1225,6 +1232,8 @@ def test_humanitarian_reconciliation_uses_residual_targets_and_records_receipt(
     assert len(reconciled) == 2
     assert reconciled[0].reconciliation == reconciled[1].reconciliation
     receipt = reconciled[0].reconciliation
+    structure = contract["post_transfer_structure"]["humanitarian_immigration"]
+    assert structure["enabled"] is (receipt is not None)
     assert receipt is not None
     assert receipt["mutable_rows"] == 5
     assert receipt["immutable_rows"] == 1
