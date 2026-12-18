@@ -126,14 +126,17 @@ PART_PINS: dict[str, dict[str, str]] = {
         # national line's current build on the shared rule (microcosm#2088),
         # then by its values, structural columns and summed term (María's
         # ruling of 16 December 2026).
+        # Moved by 1.1 · 4's second part: the entries a sample build may fail
+        # are declared size-dependent, and the release checks' three target
+        # fits are entries of their own.
         "gates_manifest_sha256": (
-            "497ac8b2e46a9bc86f9fa8a0725d048e4ce098c7d694aaeb0e8680887a7633b9"
+            "be53150d45c7a4fc2c7e96f6d168d5e57876f911c1d7420330f56b08d728bb80"
         ),
         "policy_sha256": (
-            "94cce5a6dbfb378ca4d162a83fd08908df7592fdb3d58fdc7f58feb1840aba7b"
+            "e4f9015cd6d716c87e25b9224e7a5b6fba432e8202a954e721c553fcf9dd2a8a"
         ),
         "spec_fingerprint": (
-            "1bdc8fb8bedacea638e1bfee82bf6cbfb45a6b331472c248d936d87a1c824344"
+            "af5901667d3ad482efcb3fef62ced56010d2b41e96f70c876cc2209f703b928d"
         ),
     },
     "local": {
