@@ -35,6 +35,7 @@ def _finalize(
     *,
     policy: str = PUF_ABSENT_CELLS_LEGACY_ZERO_FILL,
     frame: Frame | None = None,
+    level_pin: bool = False,
 ) -> pd.DataFrame:
     if frame is None:
         frame = clone_us_frame_for_puf_support(base)
@@ -50,7 +51,8 @@ def _finalize(
         person_outputs=(PRIVATE, PUBLIC),
         tax_unit_outputs=(),
         recipient_share_bound_outputs=(),
-        donor_level_pin_outputs=(),
+        # Tests of the split narrow the donor-level pin away; level_pin keeps it.
+        donor_level_pin_outputs=None if level_pin else (),
         absent_cells=policy,
     )
     person = result.table("person")
@@ -78,6 +80,27 @@ def test_fraction_follows_each_person_after_public_allocation() -> None:
     np.testing.assert_array_equal(result[PRIVATE], [0.0, 1200.0, 400.0])
     np.testing.assert_array_equal(result[PUBLIC], [300.0, 900.0, 400.0])
     np.testing.assert_array_equal(result[FEDERAL], [75.0, 675.0, 250.0])
+
+
+def test_federal_share_follows_the_public_amount_after_the_level_pin() -> None:
+    base = _minimal_us_frame()
+    person = base.table("person")
+    person[PUBLIC] = [100.0, 300.0, 0.0]
+    person[PRIVATE] = [0.0, 400.0, 0.0]
+    person[FEDERAL] = [25.0, 225.0, 0.0]
+    result = _finalize(
+        base,
+        [2400.0, 800.0],
+        policy=PUF_ABSENT_CELLS_PRESERVE_NULLS,
+        level_pin=True,
+    )
+
+    public = result[PUBLIC].to_numpy(dtype=np.float64)
+    # The pin moves the pension leaves away from the unpinned allocation.
+    assert not np.allclose(public, [300.0, 900.0, 400.0])
+    # Each share is unchanged: 25%, 75%, and the weighted 250/400 fallback.
+    np.testing.assert_allclose(result[FEDERAL], public * [0.25, 0.75, 0.625])
+    assert (result[FEDERAL].to_numpy(dtype=np.float64) <= public).all()
 
 
 def test_mixed_clone_indices_preserve_distinct_federal_shares() -> None:

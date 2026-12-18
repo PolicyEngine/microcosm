@@ -2597,25 +2597,6 @@ def finalize_us_puf_tax_detail_predictions(
                     column in _PERSON_OUTPUT_SIGNED_SUBSET_DISTRIBUTION_OUTPUTS
                 ),
             )
-    if federal_shares is not None:
-        # Only the allocated person amount can be split by that person's
-        # federal share. A third QRF target would count these dollars twice.
-        person = tables["person"]
-        public = person.loc[person_puf_mask, "taxable_public_pension_income"].to_numpy(
-            dtype=np.float64
-        )
-        federal = public * federal_shares
-        validate_federal_pension(public, federal)
-        if "taxable_federal_pension_income" not in person:
-            # Synthetic sources without codes have no measured federal basis.
-            person["taxable_federal_pension_income"] = np.where(
-                person["taxable_public_pension_income"].notna(), 0.0, np.nan
-            )
-        else:
-            _ensure_float_output_column(
-                person, "taxable_federal_pension_income", preserve_nulls=preserve_nulls
-            )
-        person.loc[person_puf_mask, "taxable_federal_pension_income"] = federal
     for column in person_outputs:
         if column in _PUF_TAX_DETAIL_SPARSE_PERSON_OUTPUTS:
             _sparsify_tax_unit_person_output_to_donor_positive_rate(
@@ -2640,6 +2621,28 @@ def finalize_us_puf_tax_detail_predictions(
             tax_unit_clone_index=tax_unit_clone_index,
             diagnostics=tail_bound_diagnostics,
         )
+    if federal_shares is not None:
+        # Only the allocated person amount can be split by that person's
+        # federal share. A third QRF target would count these dollars twice.
+        # The split runs after the donor-level pin, which scales the private
+        # and public pension leaves by one factor, so the federal subset
+        # follows the public amount the frame finally holds.
+        person = tables["person"]
+        public = person.loc[person_puf_mask, "taxable_public_pension_income"].to_numpy(
+            dtype=np.float64
+        )
+        federal = public * federal_shares
+        validate_federal_pension(public, federal)
+        if "taxable_federal_pension_income" not in person:
+            # Synthetic sources without codes have no measured federal basis.
+            person["taxable_federal_pension_income"] = np.where(
+                person["taxable_public_pension_income"].notna(), 0.0, np.nan
+            )
+        else:
+            _ensure_float_output_column(
+                person, "taxable_federal_pension_income", preserve_nulls=preserve_nulls
+            )
+        person.loc[person_puf_mask, "taxable_federal_pension_income"] = federal
     _preserve_cps_reported_social_security(
         tables["person"],
         source_person=frame.table("person"),
