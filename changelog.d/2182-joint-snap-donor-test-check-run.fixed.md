@@ -1,0 +1,1 @@
+Fix `test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls`, which failed on `main` once #2041 and #2125 had both merged (#2182). It now calls the ACS local release's SNAP take-up step inside a `us_local` check run, which #2041 requires, and its stand-in check accepts the threshold that run passes. Only the test changes.
