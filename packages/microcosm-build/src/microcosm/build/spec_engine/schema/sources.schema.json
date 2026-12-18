@@ -10538,6 +10538,32 @@
       "secured_debt_within": {
        "type": "string"
       },
+      "buy_to_let_split": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "fraction",
+        "of",
+        "output",
+        "undrawn_fraction"
+       ],
+       "properties": {
+        "fraction": {
+         "type": "string"
+        },
+        "of": {
+         "type": "string"
+        },
+        "output": {
+         "type": "string"
+        },
+        "undrawn_fraction": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 1
+        }
+       }
+      },
       "derived_totals": {
        "type": "object",
        "minProperties": 1,
@@ -11526,6 +11552,11 @@
        "type": "object",
        "additionalProperties": false,
        "required": [
+        "cells",
+        "cells_level",
+        "msoa_column",
+        "band_column",
+        "band_observed_column",
         "constituency_column",
         "knots",
         "knots_level",
@@ -11537,6 +11568,21 @@
         "kept"
        ],
        "properties": {
+        "cells": {
+         "type": "string"
+        },
+        "cells_level": {
+         "type": "string"
+        },
+        "msoa_column": {
+         "type": "string"
+        },
+        "band_column": {
+         "type": "string"
+        },
+        "band_observed_column": {
+         "type": "string"
+        },
         "constituency_column": {
          "type": "string"
         },
@@ -11676,9 +11722,16 @@
       "rows",
       "rank",
       "stream",
+      "cells",
+      "cells_level",
+      "msoa_column",
+      "band_column",
+      "band_observed_column",
+      "decile_column",
       "knots",
       "knots_level",
       "constituency_column",
+      "fallback",
       "regional_reference",
       "value",
       "factor",
@@ -11716,6 +11769,24 @@
         ]
        }
       },
+      "cells": {
+       "type": "string"
+      },
+      "cells_level": {
+       "type": "string"
+      },
+      "msoa_column": {
+       "type": "string"
+      },
+      "band_column": {
+       "type": "string"
+      },
+      "band_observed_column": {
+       "type": "string"
+      },
+      "decile_column": {
+       "type": "string"
+      },
       "knots": {
        "type": "string"
       },
@@ -11723,6 +11794,9 @@
        "type": "string"
       },
       "constituency_column": {
+       "type": "string"
+      },
+      "fallback": {
        "type": "string"
       },
       "regional_reference": {

@@ -1,0 +1,114 @@
+{
+ "band_columns": [
+  "total_income_lower_bound",
+  "total_income_upper_bound",
+  "count_share_2023_24",
+  "amount_share_2023_24",
+  "count_share_calibration_year",
+  "amount_share_calibration_year"
+ ],
+ "bands": [
+  [null,20000,0.13514972429847816,0.08004849711330507,0.1206758244503961,0.07012524797653534],
+  [20000,30000,0.18636928858466562,0.1470094763466562,0.16732110469218425,0.1296129237149286],
+  [30000,40000,0.16309074070842206,0.13684565125527273,0.16398364207237193,0.13460921832508713],
+  [40000,50000,0.16219603674407668,0.15293291348235763,0.16308403971596197,0.1504335706045693],
+  [50000,70000,0.1732471408804406,0.1811859641956342,0.18885478951395998,0.19346353183630874],
+  [70000,100000,0.08710102622553127,0.11476578157201663,0.09494786402059315,0.1225425685452278],
+  [100000,150000,0.0490385906480826,0.06891464067779354,0.054648486785622306,0.07485951522693525],
+  [150000,null,0.043807451910303025,0.118297075356964,0.04648424874891039,0.12435342377040794]
+ ],
+ "bands_sha256": "90a93b750d596c3ceb41fd4bdfe88f14884522bafb1d2542f188cddd8c004e90",
+ "built_on": "2026-12-15",
+ "description": "Microcosm-derived split of Scottish taxpayers with property income, and of their net property income, over merged SPI Table 3.7 ranges of total income, from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638). Each band's Scottish cells are set to the published UK Table 3.7 cell for the band, thin bands are merged until each has an effective sample size of at least 100, and the split is moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each band. Shares of merged bands only; no record counts (microcosm#1999).",
+ "generator": {
+  "method": "uk-scottish-property-bands-v1",
+  "tool": "tools/build_uk_scottish_property_band_shares.py"
+ },
+ "inputs": {
+  "hmrc_spi_table_3_7": {
+   "component": "property_income",
+   "filename": "Collated_Tables_3_1_to_3_11_2324.ods",
+   "sha256": "ad063b06b2bdeef8600dbbb09d48153337a4966f8c7eea50df7a2e0304ebd73e",
+   "table": "Table_3_7",
+   "url": "https://assets.publishing.service.gov.uk/media/69f1f12d2fae53a03709682f/Collated_Tables_3_1_to_3_11_2324.ods"
+  },
+  "spi_tape": {
+   "doi": "10.5255/UKDA-SN-9638-1",
+   "filename": "put2324uk.tab",
+   "release": "spi_2023_24",
+   "sha256": "89593e8b0907b7c8341cee389eae60ce54d9048e12f65991b6410bd25c06c954",
+   "ukds_study": "SN 9638"
+  },
+  "uprating": {
+   "indices": {
+    "amount": "hmrc.itl_2026.total_income_growth_by_total_income_band",
+    "count": "hmrc.itl_2026.taxpayer_count_growth_by_total_income_band"
+   },
+   "resource": "hmrc_itl_taxpayer_counts.json",
+   "rows": {
+    "amount": "hmrc.spi.property_income.amount_by_total_income_band",
+    "count": "hmrc.spi.property_income.count_by_total_income_band"
+   },
+   "sha256": "c2319e9a9176b852eb5f40ce46b2d5c4f11047513bab579c1a81868b945c52ae"
+  }
+ },
+ "kind": "uk_derived_band_shares",
+ "parameters": {
+  "calibration_year": 2025,
+  "growth_by_table_3_7_band": {
+   "amount": [
+    1.05,
+    0.9771784232365145,
+    1.0029644268774704,
+    1.1189903846153846,
+    1.1189903846153846,
+    1.2146666666666666,
+    1.2146666666666666,
+    1.2357142857142858,
+    1.1589108910891088,
+    1.2122060470324747,
+    1.2122060470324747,
+    1.2251381215469612,
+    1.195994277539342
+   ],
+   "count": [
+    1.042982456140351,
+    0.97875226039783,
+    1.0024509803921569,
+    1.1226851851851851,
+    1.1226851851851851,
+    1.2171628721541157,
+    1.2171628721541157,
+    1.2443052391799545,
+    1.1658163265306123,
+    1.197749196141479,
+    1.197749196141479,
+    1.212962962962963,
+    1.1666666666666667
+   ]
+  },
+  "minimum_effective_size": 100.0,
+  "table_3_7_lower_edges": [
+   12570,
+   15000,
+   20000,
+   30000,
+   40000,
+   50000,
+   70000,
+   100000,
+   150000,
+   200000,
+   300000,
+   500000,
+   1000000
+  ],
+  "total_rows": {
+   "amount": "hmrc.spi_scotland_property.amount",
+   "count": "hmrc.spi_scotland_property.taxpayers"
+  },
+  "universe": "Taxpayers (TAXPAYER 1) with INCPROP above zero, weighted by FACT; Scottish where SCOT_TXP is 1. Bands on TI."
+ },
+ "resource": "hmrc_spi_scotland_property_band_shares.json",
+ "schema_version": 1
+}

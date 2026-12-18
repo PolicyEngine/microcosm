@@ -132,6 +132,8 @@ def _measured_model(run: str, worker_bytes: int, sample_fraction: float = 1.0):
                     "run_kind": "release",
                     "stage": run,
                     "sample_fraction": sample_fraction,
+                    "survey_years": None,
+                    "household_copies": None,
                     "batch_band": stage_cost_model.SMALL_BATCHES,
                     "pooled": True,
                     "unmeasured": None,

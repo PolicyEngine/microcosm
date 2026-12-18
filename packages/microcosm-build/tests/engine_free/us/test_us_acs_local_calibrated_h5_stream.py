@@ -32,6 +32,9 @@ from test_support.microcosm_build.frame_contents import (
     with_platform_independent_floats,
     with_receipts,
 )
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    armed_local_gate_battery,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -273,6 +276,7 @@ def _install_stand_ins(
     inputs=None,
     formula_owned=None,
 ):
+    from microcosm.build.gates import GateResult
     from microcosm.data import stored_inputs
 
     inputs = _INPUTS if inputs is None else inputs
@@ -312,9 +316,26 @@ def _install_stand_ins(
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
         "_require_local_hours",
-        "_require_acs_self_employment_identity",
     ):
         monkeypatch.setattr(module, name, lambda *a, **k: None)
+    # Its gate battery binding reads the passing gate the check returns.
+    monkeypatch.setattr(
+        module,
+        "_require_acs_self_employment_identity",
+        lambda *a, **k: GateResult(name="acs_self_employment_identity", passed=True),
+    )
+    # The calibrate stage arms the gate battery its write's checks go through
+    # (microcosm#1585 item 11); each write here arms its own, as each
+    # calibrate run does.
+    write = module._write_calibrated_artifact
+
+    def write_under_a_gate_battery(args, *positional, **keywords):
+        with armed_local_gate_battery(module, args.checkpoint_dir):
+            return write(args, *positional, **keywords)
+
+    monkeypatch.setattr(
+        module, "_write_calibrated_artifact", write_under_a_gate_battery
+    )
     monkeypatch.setattr(
         module, "_recorded_take_up", lambda identity: {"seed": 7, "assigned_sha256": ""}
     )
@@ -334,6 +355,13 @@ def _install_stand_ins(
         lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
     )
     monkeypatch.setattr(module, "_with_recorded_aca_take_up", lambda frame, *a: frame)
+    # microcosm#1712 part B: and the recorded ACS SNAP take-up.
+    monkeypatch.setattr(
+        module,
+        "_recorded_snap_take_up",
+        lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
+    )
+    monkeypatch.setattr(module, "_with_recorded_snap_take_up", lambda frame, *a: frame)
     monkeypatch.setattr(
         module,
         "_resample_like_materialize",
@@ -417,6 +445,7 @@ def _whole_frame_reference(module, args, weights, out_path: Path, manifest: Path
     frame = module._resample_like_materialize(frame, identity)
     frame = module._with_recorded_ssi_medicaid_take_up(frame, None, None)
     frame = module._with_recorded_aca_take_up(frame, None, None)
+    frame = module._with_recorded_snap_take_up(frame, None, None)
     frame = module.county_surface.apply_recorded_support(
         frame, identity, args.checkpoint_dir
     )
@@ -1132,14 +1161,20 @@ def test_the_real_take_up_step_gives_the_same_result_on_the_narrow_load(
     whole-frame load."""
 
     from microcosm.build.us_runtime.acs_local_take_up import (
-        with_acs_local_take_up_inputs,
+        with_acs_local_take_up_inputs as take_up_step,
     )
     from microcosm.build.us_runtime.h5_io import (
         LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
         load_legacy_calibrated_us_h5,
         write_nullable_us_h5,
     )
+    from test_support.microcosm_build.us_local_gate_thresholds import (
+        with_declared_thresholds,
+    )
 
+    with_acs_local_take_up_inputs = with_declared_thresholds(
+        take_up_step, "us_local_take_up"
+    )
     module = _load_tool_module()
     spec = importlib.util.spec_from_file_location(
         "acs_local_take_up_fixtures",

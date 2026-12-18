@@ -1,10 +1,10 @@
 """The tool that refreshes the per-stage cost model from builds' telemetry
-(tracker task 2.6 · 1).
+(tracker tasks 2.6 · 1 and 3.2 · 1).
 
-``tools/refresh_us_stage_cost_model.py`` reads runs from the collector's read
-API, or from saved run documents, and rewrites the model file for a person to
-commit. The collector here is a loopback stand-in; no test reaches a real
-collector.
+``tools/refresh_stage_cost_model.py`` reads US and UK runs from the
+collector's read API, or from saved run documents, and rewrites the model file
+for a person to commit. The collector here is a loopback stand-in; no test
+reaches a real collector.
 """
 
 from __future__ import annotations
@@ -29,14 +29,15 @@ GIB = 2**30
 TOKEN = "read-token-for-the-stand-in"
 TOKEN_VARIABLE = "MICROCOSM_TELEMETRY_READ_TOKEN"
 URL_VARIABLE = "MICROCOSM_TELEMETRY_URL"
-TOOL = (
-    paths_for("microcosm-build").repository / "tools" / "refresh_us_stage_cost_model.py"
-)
+TOOL = paths_for("microcosm-build").repository / "tools" / "refresh_stage_cost_model.py"
+#: What a UK build's plan records of the households it built (tracker task
+#: 3.2 · 1).
+RECIPE = {"survey_years": 3, "household_copies": 5}
 
 
 def _load_tool():
     specification = importlib.util.spec_from_file_location(
-        "refresh_us_stage_cost_model", TOOL
+        "refresh_stage_cost_model", TOOL
     )
     module = importlib.util.module_from_spec(specification)
     assert specification.loader is not None
@@ -44,51 +45,83 @@ def _load_tool():
     return module
 
 
-def _model_file(tmp_path: Path, *, newest_run_started_at: str) -> Path:
-    """A model with one measured stage, read by a run started at
-    ``newest_run_started_at``."""
-    document = {
-        "kind": "microcosm_stage_cost_model",
-        "schema_version": 1,
-        "runs_kept": RUNS_KEPT,
-        "entries": [
+def _entry(
+    run_id: str, started_at: str, *, pipeline: str, run_kind: str, recipe=None
+) -> dict[str, object]:
+    """An entry of the calibration stage measured by one run, a US build's
+    when ``recipe`` is ``None`` and otherwise a UK build's of that recipe."""
+    recipe = recipe or {"survey_years": None, "household_copies": None}
+    return {
+        "pipeline": pipeline,
+        "run_kind": run_kind,
+        "stage": "calibrating",
+        "sample_fraction": 1.0,
+        **recipe,
+        "batch_band": None,
+        "pooled": False,
+        "unmeasured": None,
+        "readings": [
             {
-                "pipeline": "us_fiscal_refresh",
-                "run_kind": "release",
-                "stage": "calibrating",
-                "sample_fraction": 1.0,
-                "batch_band": None,
-                "pooled": False,
-                "unmeasured": None,
-                "readings": [
-                    {
-                        "run_id": "older-run",
-                        "run_started_at": newest_run_started_at,
-                        "stage_ended_at": newest_run_started_at,
-                        "commit": None,
-                        "machine": {
-                            "kind": "local",
-                            "os": "Darwin",
-                            "architecture": "arm64",
-                            "cpu_model": None,
-                            "logical_cpus": 18,
-                            "memory_total_bytes": 128 * GIB,
-                        },
-                        "threads": None,
-                        "batch_size": None,
-                        "tree_peak": {
-                            "bytes": 30 * GIB,
-                            "measure": "footprint",
-                            "source": "heartbeat_readings",
-                        },
-                        "main_process_peak": None,
-                        "worker_peak": None,
-                        "cpu_seconds": None,
-                        "wall_seconds": 1_000.0,
-                    }
-                ],
+                "run_id": run_id,
+                "run_started_at": started_at,
+                "stage_ended_at": started_at,
+                "commit": None,
+                "machine": {
+                    "kind": "local",
+                    "os": "Darwin",
+                    "architecture": "arm64",
+                    "cpu_model": None,
+                    "logical_cpus": 18,
+                    "memory_total_bytes": 128 * GIB,
+                },
+                "threads": None,
+                "batch_size": None,
+                "tree_peak": {
+                    "bytes": 30 * GIB,
+                    "measure": "footprint",
+                    "source": "heartbeat_readings",
+                },
+                "main_process_peak": None,
+                "worker_peak": None,
+                "cpu_seconds": None,
+                "wall_seconds": 1_000.0,
             }
         ],
+    }
+
+
+def _model_file(
+    tmp_path: Path,
+    *,
+    newest_run_started_at: str,
+    newest_uk_run_started_at: str | None = None,
+) -> Path:
+    """A model with one measured stage of a US build, read by a run started
+    at ``newest_run_started_at``, and, given ``newest_uk_run_started_at``,
+    one of a UK build, read by a run started then."""
+    entries = [
+        _entry(
+            "older-run",
+            newest_run_started_at,
+            pipeline="us_fiscal_refresh",
+            run_kind="release",
+        )
+    ]
+    if newest_uk_run_started_at is not None:
+        entries.append(
+            _entry(
+                "older-uk-run",
+                newest_uk_run_started_at,
+                pipeline="uk-frs-calibration",
+                run_kind="calibration",
+                recipe=RECIPE,
+            )
+        )
+    document = {
+        "kind": "microcosm_stage_cost_model",
+        "schema_version": 2,
+        "runs_kept": RUNS_KEPT,
+        "entries": entries,
     }
     path = tmp_path / "stage_cost_model.json"
     path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
@@ -106,7 +139,13 @@ def _calibrating(model_path: Path):
     return entry, tree_peak.value
 
 
-def _run_document(run_id: str, started_at: str, *, peak: int) -> dict[str, object]:
+def _run_document(
+    run_id: str, started_at: str, *, peak: int, country_code: str = "US"
+) -> dict[str, object]:
+    """A run whose calibration stage peaked at ``peak``: a US release build,
+    or, for ``GB``, a UK calibration that records its recipe and reports that
+    it computed every step of its graph."""
+    uk = country_code == "GB"
     environment = {
         "kind": "local",
         "os": "Darwin",
@@ -142,31 +181,52 @@ def _run_document(run_id: str, started_at: str, *, peak: int) -> dict[str, objec
         "stages": ["calibrating"],
         "process_tree": {"interval_memory_peak_bytes": peak, "memory_bytes": peak},
     }
+    identity: dict[str, object] = {"git_commit": "d" * 40}
+    if uk:
+        identity["resource_plan"] = {"household_recipe": dict(RECIPE)}
+    events = [
+        {
+            **event(0, "run", "started", started_at),
+            "stage_id": "created",
+            "details": {"identity": identity},
+        },
+        event(1, "stage", "started", f"{day}T10:00:00Z"),
+        event(2, "heartbeat", "progress", f"{day}T10:00:30Z", reading=reading),
+        event(3, "stage", "completed", f"{day}T10:01:00Z"),
+    ]
+    if uk:
+        events.append(
+            {
+                **event(
+                    4,
+                    "stage",
+                    "completed",
+                    f"{day}T10:01:01Z",
+                    nodes_total=2,
+                    nodes_reused=0,
+                    nodes_computed=2,
+                ),
+                "stage_id": "graph_steps",
+            }
+        )
     return {
         "run": {
             "run_id": run_id,
-            "pipeline": "us_fiscal_refresh",
-            "run_kind": "release",
+            "country_code": country_code,
+            "pipeline": "uk-frs-calibration" if uk else "us_fiscal_refresh",
+            "run_kind": "calibration" if uk else "release",
             "status": "completed",
             "started_at": started_at,
             "environment": environment,
         },
-        "events": [
-            {
-                **event(0, "run", "started", started_at),
-                "stage_id": "created",
-                "details": {"identity": {"git_commit": "d" * 40}},
-            },
-            event(1, "stage", "started", f"{day}T10:00:00Z"),
-            event(2, "heartbeat", "progress", f"{day}T10:00:30Z", reading=reading),
-            event(3, "stage", "completed", f"{day}T10:01:00Z"),
-        ],
+        "events": events,
     }
 
 
 class _Collector:
-    """The collector's read API on a loopback port: two pages of runs, newest
-    first, and each run's document; every request needs the token."""
+    """The collector's read API on a loopback port: one country's runs a page
+    at a time, newest first, and each run's document; every request needs
+    the token."""
 
     def __init__(self, documents: list[dict[str, object]]) -> None:
         self.documents = {doc["run"]["run_id"]: doc for doc in documents}
@@ -174,6 +234,7 @@ class _Collector:
             (
                 {
                     "run_id": doc["run"]["run_id"],
+                    "country_code": doc["run"]["country_code"],
                     "started_at": doc["run"]["started_at"],
                     "registered_at": doc["run"]["started_at"],
                     "status": doc["run"]["status"],
@@ -186,6 +247,8 @@ class _Collector:
             reverse=True,
         )
         self.requests: list[str] = []
+        #: The country each request for a page of runs named.
+        self.listed: list[str] = []
         self.tokens: list[str | None] = []
         #: Paths answered with a redirect to ``/elsewhere``, or by closing
         #: the connection with no answer.
@@ -215,8 +278,15 @@ class _Collector:
                     return
                 if parts.path == "/v2/runs":
                     query = parse_qs(parts.query)
-                    assert query.get("country") == ["US"]
-                    self._answer(200, collector.page(query.get("before", [None])[0]))
+                    country = query.get("country", [None])
+                    if country not in (["US"], ["GB"]):
+                        self._answer(400, {"detail": f"country {country!r}"})
+                        return
+                    collector.listed.append(country[0])
+                    self._answer(
+                        200,
+                        collector.page(country[0], query.get("before", [None])[0]),
+                    )
                 elif parts.path.startswith("/v2/runs/"):
                     run_id = parts.path.removeprefix("/v2/runs/")
                     if run_id in collector.documents:
@@ -237,11 +307,15 @@ class _Collector:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
-    def page(self, before: str | None) -> dict[str, object]:
-        """One run per page, so the tool must follow ``next_before``."""
+    def page(self, country: str, before: str | None) -> dict[str, object]:
+        """One of ``country``'s runs per page, so the tool must follow
+        ``next_before``."""
+        summaries = [
+            summary for summary in self.summaries if summary["country_code"] == country
+        ]
         start = 0 if before is None else int(before)
-        runs = self.summaries[start : start + 1]
-        following = start + 1 if start + 1 < len(self.summaries) else None
+        runs = summaries[start : start + 1]
+        following = start + 1 if start + 1 < len(summaries) else None
         return {
             "runs": runs,
             "next_before": None if following is None else str(following),
@@ -326,6 +400,149 @@ def test_the_collector_is_read_for_runs_since_the_models_newest(
     assert set(collector.tokens) == {TOKEN}
     captured = capsys.readouterr()
     assert TOKEN not in captured.out + captured.err
+
+
+def test_each_country_is_read_from_its_newest_run_in_the_model(
+    tmp_path, monkeypatch, capsys, collector_with
+) -> None:
+    """Tracker task 3.2 · 1: the tool lists the collector's US runs and its UK
+    (``GB``) runs apart, each from the newest run of that country the model
+    has read, an entry with survey years being a UK build's, and reads them
+    in order of their start, newest first."""
+    tool = _load_tool()
+    model = _model_file(
+        tmp_path,
+        newest_run_started_at="2026-12-03T00:00:00Z",
+        newest_uk_run_started_at="2026-12-05T00:00:00Z",
+    )
+    collector = collector_with(
+        [
+            _run_document("old-run", "2026-12-01T00:00:00Z", peak=99 * GIB),
+            _run_document("older-run", "2026-12-03T00:00:00Z", peak=31 * GIB),
+            _run_document("new-run", "2026-12-06T09:00:00Z", peak=34 * GIB),
+            _run_document(
+                "old-uk-run", "2026-12-04T00:00:00Z", peak=99 * GIB, country_code="GB"
+            ),
+            _run_document(
+                "older-uk-run", "2026-12-05T00:00:00Z", peak=7 * GIB, country_code="GB"
+            ),
+            _run_document(
+                "new-uk-run", "2026-12-07T00:00:00Z", peak=8 * GIB, country_code="GB"
+            ),
+        ]
+    )
+    monkeypatch.setenv(TOKEN_VARIABLE, TOKEN)
+    monkeypatch.delenv(URL_VARIABLE, raising=False)
+    assert tool.main(["--model", str(model), "--collector-url", collector.url]) == 0
+    assert set(collector.listed) == {"US", "GB"}
+    read = [path for path in collector.requests if path.startswith("/v2/runs/")]
+    assert read == [
+        "/v2/runs/new-uk-run",
+        "/v2/runs/new-run",
+        "/v2/runs/older-uk-run",
+        "/v2/runs/older-run",
+    ]
+    refreshed = load_stage_cost_model(model)
+    us_entry, tree_peak = _calibrating(model)
+    assert [reading.run_id for reading in us_entry.readings] == ["new-run", "older-run"]
+    assert tree_peak == 34 * GIB
+    uk_entry = refreshed.find(
+        "uk-frs-calibration", "calibrating", run_kind="calibration", **RECIPE
+    )
+    assert uk_entry is not None
+    assert [reading.run_id for reading in uk_entry.readings] == [
+        "new-uk-run",
+        "older-uk-run",
+    ]
+    assert uk_entry.figure("tree_peak").value == 8 * GIB
+    assert "skipped" not in capsys.readouterr().out
+
+
+def test_since_names_the_first_start_read_for_both_countries(
+    tmp_path, monkeypatch, collector_with
+) -> None:
+    """Review round 2: ``--since`` replaces each country's newest run in the
+    model as the earliest start read."""
+    tool = _load_tool()
+    model = _model_file(
+        tmp_path,
+        newest_run_started_at="2026-12-03T00:00:00Z",
+        newest_uk_run_started_at="2026-12-05T00:00:00Z",
+    )
+    collector = collector_with(
+        [
+            _run_document("older-run", "2026-12-03T00:00:00Z", peak=31 * GIB),
+            _run_document("new-run", "2026-12-06T09:00:00Z", peak=34 * GIB),
+            _run_document(
+                "old-uk-run", "2026-12-04T00:00:00Z", peak=9 * GIB, country_code="GB"
+            ),
+            _run_document(
+                "older-uk-run", "2026-12-05T00:00:00Z", peak=7 * GIB, country_code="GB"
+            ),
+            _run_document(
+                "new-uk-run", "2026-12-07T00:00:00Z", peak=8 * GIB, country_code="GB"
+            ),
+        ]
+    )
+    monkeypatch.setenv(TOKEN_VARIABLE, TOKEN)
+    monkeypatch.delenv(URL_VARIABLE, raising=False)
+    arguments = ["--model", str(model), "--collector-url", collector.url]
+    assert tool.main([*arguments, "--since", "2026-12-04T12:00:00Z", "--dry-run"]) == 0
+    read = [path for path in collector.requests if path.startswith("/v2/runs/")]
+    assert read == [
+        "/v2/runs/new-uk-run",
+        "/v2/runs/new-run",
+        "/v2/runs/older-uk-run",
+    ]
+
+
+def test_a_country_the_model_has_no_reading_of_is_read_from_its_first_run(
+    tmp_path, monkeypatch, collector_with
+) -> None:
+    """Review round 1: with a model that holds only a UK build's entry, every
+    US run is listed, and the UK runs from the model's newest UK run on."""
+    tool = _load_tool()
+    model = tmp_path / "stage_cost_model.json"
+    model.write_text(
+        json.dumps(
+            {
+                "kind": "microcosm_stage_cost_model",
+                "schema_version": 2,
+                "runs_kept": RUNS_KEPT,
+                "entries": [
+                    _entry(
+                        "older-uk-run",
+                        "2026-12-05T00:00:00Z",
+                        pipeline="uk-frs-calibration",
+                        run_kind="calibration",
+                        recipe=RECIPE,
+                    )
+                ],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    collector = collector_with(
+        [
+            _run_document("old-run", "2026-12-01T00:00:00Z", peak=30 * GIB),
+            _run_document(
+                "old-uk-run", "2026-12-04T00:00:00Z", peak=9 * GIB, country_code="GB"
+            ),
+            _run_document(
+                "older-uk-run", "2026-12-05T00:00:00Z", peak=7 * GIB, country_code="GB"
+            ),
+        ]
+    )
+    monkeypatch.setenv(TOKEN_VARIABLE, TOKEN)
+    monkeypatch.delenv(URL_VARIABLE, raising=False)
+    assert tool.main(["--model", str(model), "--collector-url", collector.url]) == 0
+    read = [path for path in collector.requests if path.startswith("/v2/runs/")]
+    assert read == ["/v2/runs/older-uk-run", "/v2/runs/old-run"]
+    entry, tree_peak = _calibrating(model)
+    assert [reading.run_id for reading in entry.readings] == ["old-run"]
+    assert tree_peak == 30 * GIB
 
 
 def test_the_collectors_address_may_come_from_its_variable(

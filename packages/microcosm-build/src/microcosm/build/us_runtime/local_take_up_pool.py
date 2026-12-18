@@ -1,5 +1,5 @@
-"""How many workers the pooled SSI and Medicaid engine runs of the US ACS
-local-area build start, and their limits (tracker task 2.5 · 2).
+"""How many workers the pooled take-up engine runs of the US ACS local-area
+build start, and their limits (tracker task 2.5 · 2).
 
 Before materialize's chunks, the local-area release tool
 (``tools/build_us_acs_local_release.py``) assigns SSI and Medicaid take-up to
@@ -8,7 +8,11 @@ That step runs policyengine-us four times, one run after another: December
 ``uncapped_ssi`` and ``is_medicaid_eligible`` over the donor households, then
 the same two variables over the ACS households, the second with the SSI
 take-up the step has just assigned. Each run computes its households in
-batches of up to ``--hh-chunk`` households.
+batches of up to ``--hh-chunk`` households. The SNAP take-up step
+(:mod:`microcosm.build.us_runtime.acs_local_snap_take_up`, microcosm#1712
+part B) runs the same way twice, over the donor and then the ACS households:
+each SPM unit's share of the year's months with a positive
+``snap_if_takes_up``, a value per SPM unit rather than per person.
 
 With pooled runs the tool prepares each view as a serial run does (the input
 projection and the reviewed-null fill), writes each household batch of the
@@ -17,16 +21,18 @@ view to a household batch file of its own
 once per view, and runs the batches in the national release tool's pooled
 runner (``_run_input_batches_in_pool`` in
 ``tools/build_us_fiscal_refresh_release.py``), as the national input run of
-the variable, December SSI amounts or Medicaid eligibility, in that run's
-workers (tracker task 3.1 · 4a):
+the variable (December SSI amounts, Medicaid eligibility or SNAP
+eligibility), in that run's workers (tracker task 3.1 · 4a):
 
 - each worker reads only the files of the batches it is given, sets the
   batch's SSI take-up cells the unit carries (``InputRunUnit.columns``), runs
-  the national release tool's per-batch function (``_december_ssi_batch`` or
-  ``_medicaid_eligibility_batch``) and returns the batch's person IDs and
-  values as that function returns them;
-- the tool places each batch's values by person, as the serial batch loop
-  does, so the assignment is the serial run's, byte for byte;
+  the national release tool's per-batch function (``_december_ssi_batch``,
+  ``_medicaid_eligibility_batch`` or ``_snap_eligibility_batch``) and returns
+  the batch's person IDs (SPM unit IDs for SNAP) and values as that function
+  returns them;
+- the tool places each batch's values by person, or by SPM unit, as the
+  serial batch loop does, so the assignment is the serial run's, byte for
+  byte;
 - an exception a batch raises in a worker is raised in the tool with its own
   class and message, so a refusal (``ValueError``) ends the step with the
   serial step's message;
