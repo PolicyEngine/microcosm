@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 33447
-EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18939
-EXPECTED_CONFIGURATION_FIELD_COUNT = 52386
+EXPECTED_AUTHORED_FIELD_COUNT = 33490
+EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18958
+EXPECTED_CONFIGURATION_FIELD_COUNT = 52448
 
 
 class FieldUsageError(AssertionError):
@@ -340,10 +340,7 @@ def _path_inventory(rows: Sequence[tuple[str, object]]) -> tuple[int, str]:
 # Filled with reviewed values below.  Keeping them separate makes an accidental
 # wildcard broadening a source diff rather than an automatically accepted field.
 _PINS: dict[str, tuple[int, str]] = {
-    "battery": (
-        837,
-        "c0e70cb6f5e57af4fb4d4c7ae5730aafd53e7793475e731a7720c3df16269832",
-    ),
+    "battery": (842, '61eb788869d017d374f57101518b199c6ad8317fe8712276fd5c9561dc8314b6'),
     "bundle_country": (
         1,
         "d40841674279a8854f8eadd926c5da31938781c11fd5c7a1c156954abcae8324",
@@ -364,10 +361,7 @@ _PINS: dict[str, tuple[int, str]] = {
         320,
         "506aa3def1c3e1defecaf82552a3c257fcdacebfcbf51c3eed21856127c490d6",
     ),
-    "catalog_columns": (
-        1638,
-        "757b8220e32b4477daa819dc61dff54ab901969aee11dc8dd3ae981259f4cd0d",
-    ),
+    "catalog_columns": (1647, '4321c975d5d1a4fdf17f9db45a40d23cf346b3ab16bd2689a63228b7cd2125f5'),
     "country_manifest": (131, 'd72e5d3024e02447d85ff9c64a1c817331cc396728430a413efc4218c04c79ac'),
     "generated_authorities": (
         17784,
@@ -393,10 +387,7 @@ _PINS: dict[str, tuple[int, str]] = {
         52,
         "bdf40812604e7cd35d68093fe14b7cd1371cb8ab8658fd6002b254610b062781",
     ),
-    "imputation_family_execution": (
-        1793,
-        "7c2ec9f0181be8bafa3c124062166a18b9187745386c5f5fdd487e6182afd4ec",
-    ),
+    "imputation_family_execution": (1799, '9fca57a60a5a200896ff857047174ce675252cd90647aec1b73eec8e33c50610'),
     "imputation_gap_fill_schedule": (
         5,
         "deb4acc6f962df9eb458e4206e1a75a3fe596a9a9cdb9c9163e75fd8d4f7b77a",
@@ -413,11 +404,8 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "e1dd7dc5123ab0f39d08ea4939d98dd09a6fdb8e7449a7ca3125fb1ddbd5b4e9",
     ),
-    "imputation_producer_graph": (24787, '0cc574ecd9c56fc13c6b0123afd547c0aadc7922c67859803b88785fcdca6de0'),
-    "imputation_transfer_execution": (
-        112,
-        "862d3904944653363176ea1f06141b5987d57c0673c385064d2a47eebd220c8b",
-    ),
+    "imputation_producer_graph": (24800, '95b848a89a2f2bbdbc0336cade39f3c6efe72cd0e866d3139ee2d51020686d0e'),
+    "imputation_transfer_execution": (118, '62f68f5cc8fb9ce7bb71216b3e5eb005e0022b35bd6d50af0b44e750736dd9da'),
     "imputation_waiver_records": (
         70,
         "8075fc95d112a7442fa1d9e0f5a6a6d27ad081039147569d635993219eeac92a",
@@ -442,14 +430,8 @@ _PINS: dict[str, tuple[int, str]] = {
         3,
         "6a781915fd491d2c4b16d2b7d482f69cf362c904130093c59f9629f7a319269b",
     ),
-    "resolved_seed_protocol": (
-        814,
-        "3edea89ca44c62e2b59e5bd7fee8d42798f65b7e2e96f146047a2cc257222270",
-    ),
-    "resolved_seed_site_bindings": (
-        274,
-        "e528f7bb3b4f5768e52c990659e6039043c2dd8e916482f52618b2eaafdac422",
-    ),
+    "resolved_seed_protocol": (830, 'bea99ad6425b3f4c1371e4a5083546b0b644746d0fee62221f30c31090ed193e'),
+    "resolved_seed_site_bindings": (277, '368fc19a8f07c4abf38ebcf2fbc4414d33c403c0f1f9881c2d2e3f5d6160feb6'),
     "resolved_vintage_authorities": (
         67,
         "3f49902e745368ce8df0ad338a1697b76fd3299d35959977d36a8c09690ffb10",
@@ -474,7 +456,7 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "d6782c5de5bbed1bdc6bf653c4a6d4aadcad4ccc72d35e1092e130fcb04680a3",
     ),
-    "source_stages": (1993, 'ddca5d0d929a46f3105517a9d54bd78bb2fe570306fde670a3b608af42c47eb1'),
+    "source_stages": (1994, '1d998d709ff1c5da106bf80fe442d189f8502b9cfb3172b6fb1578719e76361c'),
     "spine_assembly_household_mass_shares": (
         2,
         "2ef5d8ca4955d8fa99c723192e4cd948adfc5cb6d05b0c1edef1e28d110cdb2f",
@@ -496,10 +478,7 @@ _PINS: dict[str, tuple[int, str]] = {
         17,
         "29c6c1b3243e178783e7ab139993ba3a9b42d62edd4e9e4e1f3b28688daf2c6d",
     ),
-    "spine_seed_site_bindings": (
-        274,
-        "c6dd19d9771980689b32fad15b4d71aff7f2cfedac0cad178ede83c9e70b3ef2",
-    ),
+    "spine_seed_site_bindings": (277, 'dfa7ae701f62f7b1f06954798d29cfba3fc53a0be21e1751646d1f5bafd6071f'),
     "spine_support_roles": (
         29,
         "287f107f82a17a06c57cf50fbd81532ab616f7a1f8c0fdd2038a35065291addf",

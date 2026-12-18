@@ -100,6 +100,9 @@ from microcosm.build.us_runtime.acs_transfer import (
     TargetFamilies,
     transfer_acs_inputs,
 )
+from microcosm.build.us_runtime.immigration import (
+    US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
+)
 from microcosm.build.us_runtime.late_producer_dag import (
     ProducerContract,
     ProducerInput,
@@ -206,6 +209,7 @@ from microcosm.build.us_runtime.us_late_producer_registry import (
     CANONICAL_US_LATE_TRANSFER_GROUPS,
     LEGACY_US_LATE_PRODUCER_REGISTRY,
     LEGACY_US_LATE_PRODUCER_SCHEDULE,
+    LEGACY_US_LATE_TRANSFER_GROUPS,
     US_LATE_ACS_EARNINGS_UNIVERSE_CONFIG_INPUT,
     US_LATE_ACS_EARNINGS_UNIVERSE_RECEIPT_INPUT,
     US_LATE_ACS_EARNINGS_UNIVERSE_STAGE,
@@ -2593,6 +2597,11 @@ _EXPLICIT_ORIGIN_BATTERY_METRIC_DECLARATIONS: Mapping[
             ("person", "model_required_numeric", "other_medical_expenses"),
             (
                 "person",
+                "source_operator_immigration",
+                "years_since_us_entry",
+            ),
+            (
+                "person",
                 "model_required_numeric",
                 "over_the_counter_health_expenses",
             ),
@@ -3616,6 +3625,9 @@ def _legacy_late_transfer_execution_contract_identity(
         for feature, columns in contract["donor_combined_components"].items()
     }
     contract["donor_combined_components"] = combined
+    # Schema 9 predates the clock target and its post-transfer cap.
+    contract["discrete_numeric_targets"].remove(US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN)
+    del contract["post_transfer_structure"]["immigration_clock_age_bound"]
     contract["sha256"] = _canonical_sha256(contract)
     return contract
 
@@ -3625,7 +3637,10 @@ def _legacy_stacked_authority_receipt() -> dict[str, object]:
 
     excluded_targets = frozenset(
         ("person", column)
-        for column in _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS
+        for column in (
+            *_LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS,
+            US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
+        )
     )
     legacy_gap_fill_surface = _without_target_columns(
         _CANONICAL_STACKED_GAP_FILL_SURFACE_ANCHOR,
@@ -3647,12 +3662,14 @@ def _legacy_stacked_authority_receipt() -> dict[str, object]:
         authority_id=_STACKED_AUTHORITY_ID,
         version=11,
         gap_fill_plan=legacy_gap_fill_plan,
-        post_puf_transfer_surface=(_CANONICAL_STACKED_POST_PUF_TRANSFER_SURFACE_ANCHOR),
+        post_puf_transfer_surface=_without_target_columns(
+            _CANONICAL_STACKED_POST_PUF_TRANSFER_SURFACE_ANCHOR, excluded_targets
+        ),
         post_puf_puf_producer_surface=(
             _CANONICAL_STACKED_POST_PUF_PUF_PRODUCER_SURFACE_ANCHOR
         ),
-        post_puf_source_producer_surface=(
-            _CANONICAL_STACKED_POST_PUF_SOURCE_PRODUCER_SURFACE_ANCHOR
+        post_puf_source_producer_surface=_without_target_columns(
+            _CANONICAL_STACKED_POST_PUF_SOURCE_PRODUCER_SURFACE_ANCHOR, excluded_targets
         ),
         declared_surface=legacy_declared_surface,
         metric_registry=legacy_metric_registry,
@@ -4895,10 +4912,17 @@ def validate_stacked_post_puf_transfer_receipt(
     if legacy_worker_authentication is None:
         _validate_production_authority_receipt(authority, boundary=boundary)
         expected_schedule = _json_ready(us_late_producer_schedule_receipt())
+        transfer_groups = CANONICAL_US_LATE_TRANSFER_GROUPS
+        transfer_surface = CANONICAL_STACKED_POST_PUF_TRANSFER_SURFACE
     else:
         if dict(authority) != _legacy_stacked_authority_receipt():
             raise ValueError(f"{boundary}: attested legacy stacked authority changed.")
         expected_schedule = _json_ready(legacy_us_late_producer_schedule_receipt())
+        transfer_groups = LEGACY_US_LATE_TRANSFER_GROUPS
+        transfer_surface = _without_target_columns(
+            CANONICAL_STACKED_POST_PUF_TRANSFER_SURFACE,
+            frozenset({("person", US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN)}),
+        )
     expected_policy_sha256 = str(
         _CANONICAL_STACKED_AUTHORITY.post_transfer_calibration["sha256"]
     )
@@ -4934,7 +4958,7 @@ def validate_stacked_post_puf_transfer_receipt(
             "match the derived late-producer schedule; production manifest "
             "emission is forbidden."
         )
-    expected_groups = {group.name: group for group in CANONICAL_US_LATE_TRANSFER_GROUPS}
+    expected_groups = {group.name: group for group in transfer_groups}
     groups = receipt.get("groups")
     if not isinstance(groups, Mapping) or set(groups) != set(expected_groups):
         raise ValueError(
@@ -4945,7 +4969,7 @@ def validate_stacked_post_puf_transfer_receipt(
     validated_calibration_keys: set[str] = set()
     canonical_family = {
         (entity, target): family
-        for entity, families in CANONICAL_STACKED_POST_PUF_TRANSFER_SURFACE.items()
+        for entity, families in transfer_surface.items()
         for family, family_targets in families.items()
         for target in family_targets
     }
@@ -5160,7 +5184,7 @@ def validate_stacked_post_puf_transfer_receipt(
         )
     expected_target_labels = {
         f"{entity}/{family}/{target}"
-        for entity, families in CANONICAL_STACKED_POST_PUF_TRANSFER_SURFACE.items()
+        for entity, families in transfer_surface.items()
         for family, targets in families.items()
         for target in targets
     }
@@ -5168,8 +5192,8 @@ def validate_stacked_post_puf_transfer_receipt(
     if not isinstance(targets, Mapping) or set(targets) != expected_target_labels:
         raise ValueError(
             f"{boundary}: stacked post-PUF transfer target surface is not the "
-            "canonical 71-target surface; production manifest emission is "
-            "forbidden."
+            f"canonical {len(expected_target_labels)}-target surface; "
+            "production manifest emission is forbidden."
         )
     for name, group in expected_groups.items():
         group_receipt = groups[name]
@@ -5199,7 +5223,7 @@ def validate_stacked_post_puf_transfer_receipt(
         )
     # The counts come from the canonical partition and surface checked above.
     # Their sizes are pinned once, at import: 19 groups in
-    # us_late_producer_registry and 71 targets in this module's surface check.
+    # us_late_producer_registry and 72 targets in this module's surface check.
     completion = receipt.get("completion")
     if completion != {
         "status": "complete",
@@ -5876,18 +5900,11 @@ def _validate_late_resource_binding(
             or binding.get("operator") != expected_operator
         ):
             raise ValueError(f"{boundary}: late source execution owner changed.")
-        expected = _late_source_execution_config_binding(
-            producer,
-            live_runtime=False,
+        expected = (
+            _legacy_late_source_execution_config_binding(producer)
+            if legacy_worker_authentication is not None
+            else _late_source_execution_config_binding(producer, live_runtime=False)
         )
-        if legacy_worker_authentication is not None and isinstance(
-            expected.get("source_stage_spec"), Mapping
-        ):
-            legacy_stage_spec = dict(expected["source_stage_spec"])
-            legacy_stage_spec["asset_sha256"] = (
-                _LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256
-            )
-            expected["source_stage_spec"] = legacy_stage_spec
         require_keys(set(expected))
         if _json_ready(binding) != _json_ready(expected):
             raise ValueError(f"{boundary}: late source execution config changed.")
@@ -5910,14 +5927,12 @@ def _validate_late_resource_binding(
                 "transfer_execution_contract",
             }
         )
-        group = next(
-            (
-                item
-                for item in CANONICAL_US_LATE_TRANSFER_GROUPS
-                if item.name == producer
-            ),
-            None,
+        transfer_groups = (
+            LEGACY_US_LATE_TRANSFER_GROUPS
+            if legacy_worker_authentication is not None
+            else CANONICAL_US_LATE_TRANSFER_GROUPS
         )
+        group = next((item for item in transfer_groups if item.name == producer), None)
         if group is None or any(
             binding.get(key) != value
             for key, value in {
@@ -6884,6 +6899,24 @@ def _late_source_execution_config_binding(
         ),
         "source_stage_spec": _late_source_stage_spec_binding(operator),
     }
+
+
+def _legacy_late_source_execution_config_binding(producer_name: str) -> dict[str, object]:
+    """Reconstruct the source declaration sealed by schema 9."""
+
+    binding = _late_source_execution_config_binding(producer_name, live_runtime=False)
+    stage = binding["source_stage_spec"]
+    if isinstance(stage, dict):
+        stage["asset_sha256"] = _LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256
+        if stage["stage_name"] == "immigration_status":
+            # The clock was appended to both the outputs and the stage note.
+            clock = US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN
+            binding["declared_output_family"]["person"].remove(clock)
+            spec = stage["resolved_stage_spec"]
+            spec["outputs"].remove(clock)
+            spec["notes"] = spec["notes"].partition(f" {clock} (microcosm#776)")[0]
+            stage["resolved_stage_spec_sha256"] = _canonical_sha256(spec)
+    return binding
 
 
 def _late_source_resource_receipts(
@@ -8652,7 +8685,12 @@ def validate_stacked_late_producer_receipt(
         for target in targets
     }
     reconstructed_targets: dict[str, object] = {}
-    for group in CANONICAL_US_LATE_TRANSFER_GROUPS:
+    transfer_groups = (
+        LEGACY_US_LATE_TRANSFER_GROUPS
+        if legacy_worker_authentication is not None
+        else CANONICAL_US_LATE_TRANSFER_GROUPS
+    )
+    for group in transfer_groups:
         row_receipt = execution_by_name[group.name]["producer_receipt"]
         if _json_ready(row_receipt) != _json_ready(groups[group.name]):
             raise ValueError(
@@ -9145,12 +9183,12 @@ _canonical_full_transfer_keys = set(
     _surface_target_keys(_freeze_target_families(pool_transfer_target_families()))
 )
 if (
-    len(_canonical_surface_keys) != 142
-    or len(set(_canonical_surface_keys)) != 142
+    len(_canonical_surface_keys) != 143
+    or len(set(_canonical_surface_keys)) != 143
     or len(_canonical_early_transfer_keys) != 50
-    or len(_canonical_late_transfer_keys) != 71
+    or len(_canonical_late_transfer_keys) != 72
     or len(_canonical_late_puf_producer_keys) != 44
-    or len(_canonical_late_source_producer_keys) != 29
+    or len(_canonical_late_source_producer_keys) != 30
     or len(_canonical_late_puf_producer_keys & _canonical_late_source_producer_keys)
     != 2
     or _canonical_late_puf_producer_keys | _canonical_late_source_producer_keys
@@ -9158,7 +9196,7 @@ if (
     or _canonical_early_transfer_keys & _canonical_late_transfer_keys
     or _canonical_early_transfer_keys | _canonical_late_transfer_keys
     != _canonical_full_transfer_keys
-    or len(_canonical_full_transfer_keys) != 121
+    or len(_canonical_full_transfer_keys) != 122
     or set(_plan_target_keys(_CANONICAL_STACKED_GAP_FILL_PLAN_ANCHOR))
     != _canonical_early_transfer_keys
     or not _canonical_full_transfer_keys.issubset(_canonical_surface_keys)
@@ -9178,10 +9216,10 @@ if (
     )
 ):
     raise RuntimeError(
-        "Canonical stacked authority must partition the exact 121-target "
-        "transfer surface into 50 early gap-fill and 71 post-PUF targets "
-        "inside an exact 141-target terminal surface and metric registry; "
-        "the late surface must be exactly covered by 44 PUF-clone and 29 "
+        "Canonical stacked authority must partition the exact 122-target "
+        "transfer surface into 50 early gap-fill and 72 post-PUF targets "
+        "inside an exact 143-target terminal surface and metric registry; "
+        "the late surface must be exactly covered by 44 PUF-clone and 30 "
         "ASEC-source producer targets with their declared two-target overlap."
     )
 
@@ -11292,7 +11330,7 @@ def _aggregate_late_transfer_result(
     ],
     execution_order: Sequence[str],
 ) -> StackedPostPufTransferResult:
-    """Bind all bounded group outcomes into the canonical 71-target receipt."""
+    """Bind all bounded group outcomes into the canonical 72-target receipt."""
 
     expected_groups = tuple(group.name for group in CANONICAL_US_LATE_TRANSFER_GROUPS)
     if set(group_results) != set(expected_groups):
@@ -13384,7 +13422,7 @@ class OriginBatterySpec:
     """Test-seam grouping for per-column battery metrics.
 
     Production never accepts these specs from a caller: it consumes the
-    immutable 135-column canonical registry. The explicit test-authority seam
+    immutable 143-column canonical registry. The explicit test-authority seam
     groups its digested registry into specs so the comparison engine can reuse
     the same loop. ``clone_index`` scopes a fixture comparison to one clone
     role: 0 compares native rows and 1 compares a PUF arm.
@@ -13438,7 +13476,7 @@ def by_origin_battery(
     *,
     tail_manifest: Mapping[str, object] | None = None,
 ) -> GateResult:
-    """Run the canonical 135-target plus joint by-origin battery."""
+    """Run the canonical 143-target plus joint by-origin battery."""
 
     return _by_origin_battery_evaluate(
         frame,
