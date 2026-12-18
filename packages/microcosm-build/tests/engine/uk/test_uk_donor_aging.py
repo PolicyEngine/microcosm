@@ -10,6 +10,10 @@ from microcosm.build.uk_runtime import donor_aging as uk
 from microcosm.build.uk_runtime import spi_income
 from microcosm.build.uk_runtime.etb_services import rail_fare_index_denominator_key
 from microcosm.build.uk_runtime.ledger_fact_vendoring import vendored_rows
+from microcosm.build.uk_runtime.was_wealth import (
+    UK_WAS_CAPITAL_INCOME_PARTS,
+    UK_WAS_CAPITAL_THRESHOLDS,
+)
 from test_support.paths import paths_for
 
 UK_PACKAGE = (
@@ -18,6 +22,8 @@ UK_PACKAGE = (
 )
 CPI = "gov.economic_assumptions.indices.obr.consumer_price_index"
 AVERAGE_EARNINGS = "gov.economic_assumptions.indices.obr.average_earnings"
+GDP_PER_HEAD = "gov.economic_assumptions.indices.obr.per_capita.gdp"
+INTEREST = "gov.economic_assumptions.indices.ons.household_interest_income"
 
 
 @pytest.fixture(scope="module")
@@ -77,17 +83,49 @@ def test_round_8_ages_by_each_groups_engine_index_from_its_centre(engine) -> Non
     wealth = uk.resolve_uk_donor_aging_plan("was_wealth", indices=engine)
     paths = {group.name: group.legs[0].lineage["index"] for group in wealth.groups}
     # María's rulings of 17 Dec 2026: property on house prices, financial
-    # wealth and debts on GDP per head, capital income on interest income.
+    # wealth and debts on GDP per head. Capital income is held on the donor
+    # and deflated on the recipient (ruling of 18 Dec 2026).
     assert paths["house_prices"] == (
         "gov.economic_assumptions.indices.obr.house_prices"
     )
-    assert (
-        paths["gdp_per_head"] == "gov.economic_assumptions.indices.obr.per_capita.gdp"
-    )
-    assert paths["investment_income"] == (
-        "gov.economic_assumptions.indices.ons.household_interest_income"
-    )
+    assert paths["gdp_per_head"] == GDP_PER_HEAD
     assert paths["earnings"] == AVERAGE_EARNINGS
+    assert "capital_income" not in uk.plan_column_factors(wealth)
+
+
+def test_the_recipients_capital_income_parts_are_the_engines_own(engine) -> None:
+    from policyengine_uk import CountryTaxBenefitSystem
+
+    system = CountryTaxBenefitSystem()
+    deflation = uk.resolve_recipient_deflation("was_wealth", indices=engine)
+    # The parts are exactly the engine's capital income, so deflating them
+    # neither drops nor doubles one, and the stage reads them all.
+    assert sorted(deflation.variables) == sorted(
+        system.variables["capital_income"].adds
+    )
+    assert sorted(deflation.variables) == sorted(UK_WAS_CAPITAL_INCOME_PARTS)
+    parts = {part.name: part for part in deflation.parts}
+    # Interest takes the index the engine uprates savings interest by, and
+    # ISA interest's default with it; the rest takes GDP per head, as the
+    # donor's financial wealth does.
+    interest = parts["interest"]
+    assert system.variables["savings_interest_income"].uprating == INTEREST
+    assert interest.lineage["parameter_path"] == INTEREST
+    expected = _level(engine, INTEREST, 2024) / _round_8_centre(engine, INTEREST)
+    assert interest.factor == pytest.approx(expected, rel=1e-12)
+    other = parts["dividends_and_other"]
+    assert other.lineage["index"] == GDP_PER_HEAD
+    wealth = uk.plan_column_factors(
+        uk.resolve_uk_donor_aging_plan("was_wealth", indices=engine)
+    )
+    assert other.factor == pytest.approx(wealth["savings"], rel=1e-12)
+
+
+def test_the_capital_thresholds_read_from_the_engine(engine) -> None:
+    year = int(uk.uk_donor_aging_declaration()["to_period"])
+    for name, path in UK_WAS_CAPITAL_THRESHOLDS.items():
+        value = engine.read(path, year)
+        assert value > 0.0, name
 
 
 def test_the_lcfs_and_etb_factors_are_todays_to_the_bit(engine) -> None:

@@ -1170,7 +1170,7 @@ class TestE3ManifestLockstep:
             UC_REPORTER_SCREEN_VARIABLES,
         )
         from microcosm.build.uk_runtime.was_wealth import (
-            UK_WAS_ENGINE_PREDICTORS,
+            UK_WAS_WEALTH_ENGINE_PREDICTORS,
             UK_WAS_WEALTH_PREDICTORS,
         )
 
@@ -1214,7 +1214,7 @@ class TestE3ManifestLockstep:
         )
         assert (
             tuple(stages["was_wealth"].operations[2].parameters["predictors"])
-            == UK_WAS_ENGINE_PREDICTORS
+            == UK_WAS_WEALTH_ENGINE_PREDICTORS
         )
         assert (
             tuple(stages["was_wealth"].operations[3].parameters["predictors"])

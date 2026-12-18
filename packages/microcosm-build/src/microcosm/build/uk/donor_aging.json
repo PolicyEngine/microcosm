@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Each UK imputation donor's aging to the build's calendar-2024 price basis, read by microcosm.build.uk_runtime.donor_aging onto the shared kernel (microcosm.build.donor_aging). A stage's age_donor_columns operation names its plan. Every column the plan's stage passes must be declared: in a group with the index that moves it, as a follower of group members, or unaged with a kind and a reason.",
+  "description": "Each UK imputation donor's aging to the build's calendar-2024 price basis, read by microcosm.build.uk_runtime.donor_aging onto the shared kernel (microcosm.build.donor_aging). A stage's age_donor_columns operation names its plan. Every column the plan's stage passes must be declared: in a group with the index that moves it, as a follower of group members, or unaged with a kind and a reason. A plan may also declare a recipient_deflation: a predictor that the donor holds at its own levels, which the recipient reads as engine parts, each taken back to the donor's placement by its own index.",
   "to_period": 2024,
   "plans": {
     "lcfs_consumption": {
@@ -294,7 +294,7 @@
       }
     },
     "was_wealth": {
-      "description": "The WAS round 8 household donor: interviews from April 2020 to March 2022, about half in each financial year, placed at the round's centre (ruling of 17 Dec 2026). It ages right after cleaning, so the chain, its sign gates, the support clip, the derived-total caps and the regional property factor all read calendar-2024 levels.",
+      "description": "The WAS round 8 household donor: interviews from April 2020 to March 2022, about half in each financial year, placed at the round's centre (ruling of 17 Dec 2026). It ages right after cleaning, so the chain, its sign gates, the support clip, the derived-total caps and the regional property factor all read calendar-2024 levels. Its capital-income predictor is the exception: WAS records interest and dividends as one amount, so the donor keeps its round-8 amount and the recipient's parts are taken back to the round's centre (recipient_deflation; ruling of 18 Dec 2026).",
       "from": {
         "fiscal_years": [
           2020,
@@ -434,22 +434,6 @@
             }
           ],
           "note": "A predictor, read against the recipient's property income, whose engine index it takes."
-        },
-        {
-          "name": "investment_income",
-          "members": [
-            "capital_income"
-          ],
-          "legs": [
-            {
-              "leg": "signed",
-              "basis": "engine_variable",
-              "variables": [
-                "savings_interest_income"
-              ]
-            }
-          ],
-          "note": "A predictor: WAS investment income, interest and dividends together, takes the engine's interest-income index (ruling of 17 Dec 2026)."
         }
       ],
       "helpers": [
@@ -544,7 +528,38 @@
         "council_tax": {
           "kind": "held",
           "reason": "the engine uprates council tax by no index; the predictor is held (ruling of 17 Dec 2026)"
+        },
+        "capital_income": {
+          "kind": "held",
+          "reason": "WAS records investment income as one amount whose parts the engine ages on different indices; the donor keeps its round-8 amount and the recipient's parts are taken back to the round's centre instead (recipient_deflation; ruling of 18 Dec 2026)"
         }
+      },
+      "recipient_deflation": {
+        "column": "capital_income",
+        "total": "capital_income",
+        "parts": [
+          {
+            "name": "interest",
+            "variables": [
+              "savings_interest_income",
+              "tax_free_savings_income"
+            ],
+            "basis": "engine_parameter",
+            "parameter_path": "gov.economic_assumptions.indices.ons.household_interest_income",
+            "note": "Savings interest, which the engine uprates on this index, and ISA interest, whose default the engine uprates on the same index."
+          },
+          {
+            "name": "dividends_and_other",
+            "variables": [
+              "dividend_income",
+              "individual_savings_account_dividend_income",
+              "other_investment_income"
+            ],
+            "basis": "engine_variable",
+            "note": "Dividends inside and outside ISAs and other investment income, which the engine uprates on GDP per head."
+          }
+        ],
+        "note": "WAS records investment income as one amount, interest and dividends together, and the engine ages those parts on indices about four times apart, so no one factor ages the donor's amount. The donor keeps it at round-8 levels. The recipient's capital income is read part by part instead, each part taken back to the round's centre by its own index and summed, so the predictor pair meets on round-8 terms with each household's own mix of parts. The parts must sum to the engine's capital_income on every recipient (ruling of 18 Dec 2026)."
       }
     },
     "was_lisa": {

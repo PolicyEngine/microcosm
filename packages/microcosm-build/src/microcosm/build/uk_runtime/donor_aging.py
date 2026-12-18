@@ -40,6 +40,14 @@ does not match one plus that growth, this year's entry is a placeholder that
 the engine fills back before its series starts (house prices and GDP per head
 hold 1.0 before 2021), and the level is the next year's over one plus that
 growth. A series without a growth series stops the build.
+
+A plan may also declare a ``recipient_deflation`` (:func:`resolve_recipient_deflation`)
+for a predictor whose donor amount no one factor can age: one amount of
+several parts that the engine ages on different indices, as WAS records
+interest and dividends together. The donor holds the column, and the
+recipient reads it as the engine's parts instead, each part taken back to
+the donor's placement by its own index, so the pair meets on the donor's
+terms with each recipient's own mix of parts.
 """
 
 from __future__ import annotations
@@ -55,6 +63,7 @@ import pandas as pd
 
 from microcosm.build.country_spec import country_resource
 from microcosm.build.donor_aging import (
+    LEG_SIGNED,
     AnchorLeg,
     ComponentFollowRule,
     DonorAgingError,
@@ -80,11 +89,14 @@ __all__ = [
     "BASIS_VENDORED_LITRE_PROXY",
     "BASIS_VENDORED_RATIO",
     "INDEX_GROWTH_TOLERANCE",
+    "RECIPIENT_DEFLATION_KEY",
     "UK_DONOR_AGING_RESOURCE",
     "UK_DONOR_AGING_UNAGED_KINDS",
     "UK_FISCAL_YEAR_CALENDAR_WEIGHTS",
     "EngineIndices",
     "ParameterReader",
+    "RecipientDeflation",
+    "RecipientDeflationPart",
     "age_uk_donor",
     "declared_plan_name",
     "donor_aging_columns_view",
@@ -95,6 +107,7 @@ __all__ = [
     "plan_column_factor_ranges",
     "plan_column_factors",
     "plan_declaration",
+    "resolve_recipient_deflation",
     "resolve_uk_donor_aging_plan",
     "uk_donor_aging_declaration",
 ]
@@ -107,6 +120,9 @@ BASIS_VENDORED_LITRE_PROXY = "vendored_litre_proxy"
 BASIS_VENDORED_RATIO = "vendored_ratio"
 BASIS_PLAN_GROUP = "plan_group"
 _INDEX_BASES = (BASIS_ENGINE_PARAMETER, BASIS_ENGINE_VARIABLE)
+#: The plan key of a held predictor that the recipient reads in engine parts,
+#: each taken back to the donor's placement by its own index.
+RECIPIENT_DEFLATION_KEY = "recipient_deflation"
 #: ``structural``: not an amount of money (a count, flag, code, category or
 #: fraction). ``replaced``: a later step sets the column's level for the
 #: build year. ``held``: an amount left at its donor level, for the reason
@@ -431,6 +447,165 @@ def donor_aging_columns_view(stage: SourceStageSpec) -> dict[str, Any] | None:
         for member in group["members"]:
             columns[member] = dict(group["legs"][0])
     return {"to_period": int(declaration["to_period"]), "columns": columns}
+
+
+@dataclass(frozen=True)
+class RecipientDeflationPart:
+    """Engine variables that one index takes back to the donor's placement."""
+
+    name: str
+    variables: tuple[str, ...]
+    factor: float
+    lineage: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class RecipientDeflation:
+    """A held donor predictor's recipient side, read in parts and deflated.
+
+    The donor keeps ``column`` at its own levels, declared ``held``. The
+    recipient reads the engine's ``total`` as its parts' variables, and each
+    part is divided by the factor that its index moves from the donor's
+    placement to the plan's destination, so that donor and recipient meet on
+    the donor's terms, each recipient with its own mix of parts.
+    """
+
+    plan: str
+    column: str
+    total: str
+    parts: tuple[RecipientDeflationPart, ...]
+
+    @property
+    def variables(self) -> tuple[str, ...]:
+        """Every part's engine variables, in declared order."""
+
+        return tuple(variable for part in self.parts for variable in part.variables)
+
+    def deflate(self, values: Mapping[str, Any]) -> np.ndarray:
+        """The parts' sum on the donor's terms, each part over its factor."""
+
+        total: np.ndarray | None = None
+        for part in self.parts:
+            for variable in part.variables:
+                deflated = np.asarray(values[variable], dtype=np.float64) / part.factor
+                total = deflated if total is None else total + deflated
+        assert total is not None
+        return total
+
+    def evidence(self) -> dict[str, Any]:
+        """The parts, their factors and how each factor was read."""
+
+        return {
+            "plan": self.plan,
+            "column": self.column,
+            "total": self.total,
+            "parts": {
+                part.name: {
+                    "variables": list(part.variables),
+                    "factor": part.factor,
+                    "lineage": dict(part.lineage),
+                }
+                for part in self.parts
+            },
+        }
+
+
+def resolve_recipient_deflation(
+    name: str,
+    *,
+    indices: EngineIndices | None = None,
+    declaration: Mapping[str, Any] | None = None,
+) -> RecipientDeflation:
+    """Resolve the named plan's ``recipient_deflation``; refused if absent.
+
+    Each part takes the factor that a donor leg on its basis would take, from
+    the plan's placement to its destination. The deflated column must be one
+    the plan holds, each part must name an engine index basis and its own
+    variables, and no variable may sit in two parts.
+    """
+
+    declaration = uk_donor_aging_declaration() if declaration is None else declaration
+    plan = plan_declaration(name, declaration)
+    spec = plan.get(RECIPIENT_DEFLATION_KEY)
+    if not isinstance(spec, Mapping):
+        raise DonorAgingError(f"Plan {name!r} declares no {RECIPIENT_DEFLATION_KEY}.")
+    column, total, parts = spec.get("column"), spec.get("total"), spec.get("parts")
+    if not isinstance(column, str) or not column:
+        raise DonorAgingError(f"Plan {name!r}: the deflation needs a column.")
+    if not isinstance(total, str) or not total:
+        raise DonorAgingError(
+            f"Plan {name!r}: the deflation of {column!r} needs the engine total "
+            "that its parts make up."
+        )
+    held = plan.get("unaged", {}).get(column)
+    if not isinstance(held, Mapping) or held.get("kind") != "held":
+        raise DonorAgingError(
+            f"Plan {name!r} deflates {column!r} on the recipient, so the donor "
+            "must hold it (unaged, kind 'held')."
+        )
+    if not isinstance(parts, Sequence) or isinstance(parts, str) or not parts:
+        raise DonorAgingError(f"Plan {name!r}: the deflation needs a list of parts.")
+    to_period = int(declaration["to_period"])
+    state = {"indices": indices}
+
+    def lazy_indices() -> EngineIndices:
+        if state["indices"] is None:
+            state["indices"] = engine_indices()
+        return state["indices"]
+
+    resolved: list[RecipientDeflationPart] = []
+    seen_names: set[str] = set()
+    seen_variables: set[str] = set()
+    for part in parts:
+        part_name = part.get("name") if isinstance(part, Mapping) else None
+        variables = part.get("variables") if isinstance(part, Mapping) else None
+        if not isinstance(part_name, str) or not part_name or part_name in seen_names:
+            raise DonorAgingError(
+                f"Plan {name!r}: each deflation part needs its own name."
+            )
+        if (
+            not isinstance(variables, Sequence)
+            or isinstance(variables, str)
+            or not variables
+            or not all(isinstance(variable, str) and variable for variable in variables)
+        ):
+            raise DonorAgingError(
+                f"Plan {name!r} part {part_name!r} needs a list of engine variables."
+            )
+        repeated = sorted(seen_variables & set(variables))
+        if repeated or len(set(variables)) != len(variables):
+            raise DonorAgingError(
+                f"Plan {name!r} part {part_name!r} repeats variables "
+                f"{repeated or list(variables)}."
+            )
+        if part.get("basis") not in _INDEX_BASES:
+            raise DonorAgingError(
+                f"Plan {name!r} part {part_name!r} must take an engine index "
+                f"({list(_INDEX_BASES)}), not {part.get('basis')!r}."
+            )
+        leg = {key: value for key, value in part.items() if key not in ("name", "note")}
+        index_leg = _resolve_leg(
+            name,
+            f"{RECIPIENT_DEFLATION_KEY}:{part_name}",
+            {**leg, "leg": LEG_SIGNED},
+            default_from=plan.get("from"),
+            to_period=to_period,
+            indices=lazy_indices,
+            declaration=declaration,
+        )
+        seen_names.add(part_name)
+        seen_variables.update(variables)
+        resolved.append(
+            RecipientDeflationPart(
+                name=part_name,
+                variables=tuple(variables),
+                factor=float(index_leg.factor),
+                lineage=dict(index_leg.lineage),
+            )
+        )
+    return RecipientDeflation(
+        plan=name, column=column, total=total, parts=tuple(resolved)
+    )
 
 
 def _resolve_leg(

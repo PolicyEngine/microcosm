@@ -115,11 +115,12 @@ def test_round_8_ages_from_its_centre_by_each_columns_engine_index() -> None:
         "net_financial_wealth",
         "mortgage_debt",
         "employment_income",
-        "capital_income",
     ):
         assert factors[column] == pytest.approx(expected), column
     # The follow column takes the larger of its parts' factors.
     assert factors["property_wealth"] == pytest.approx(expected)
+    # Capital income is held: the recipient's parts are deflated instead.
+    assert "capital_income" not in factors
     lineage = next(g for g in plan.groups if g.name == "house_prices").legs[0].lineage
     assert lineage["basis"] == uk.BASIS_ENGINE_VARIABLE
     assert lineage["index"] == INVENTED_INDEX
@@ -436,9 +437,11 @@ def test_the_was_donor_ages_and_its_property_total_follows_its_parts(
     monkeypatch.setattr(uk, "engine_indices", lambda: indices)
     donor = _was_like_donor()
     aged, receipt = age_was_wealth_donor(donor, _stages()["was_wealth"])
-    # Every money column moves by exactly 1.25; counts and labels stay.
-    for column in ("main_residence_value", "savings", "capital_income"):
+    # Every money column moves by exactly 1.25; counts and labels stay, and
+    # so does capital income, whose recipient parts are deflated instead.
+    for column in ("main_residence_value", "savings", "employment_income"):
         np.testing.assert_allclose(aged[column], donor[column] * 1.25)
+    pd.testing.assert_series_equal(aged["capital_income"], donor["capital_income"])
     np.testing.assert_allclose(aged["property_wealth"], donor["property_wealth"] * 1.25)
     parts = aged[
         [
@@ -521,3 +524,114 @@ def test_rail_denominator_is_the_2024_fare_index_anchor() -> None:
         anchors["rail_fare_index_2024"]["value"]
         > anchors["rail_fare_index_2023"]["value"]
     )
+
+
+INTEREST = "gov.economic_assumptions.indices.ons.household_interest_income"
+GDP_PER_HEAD = "gov.invented.indices.gdp_per_head"
+
+
+def _two_index_engine() -> uk.EngineIndices:
+    """Interest at 1.0 to 2022 and 4.0 from 2023, so round 8 ages by exactly
+    4; every engine variable on an invented GDP per head growing 2% a year."""
+
+    levels = {
+        INTEREST: lambda year: 1.0 if year <= 2022 else 4.0,
+        GDP_PER_HEAD: _growing,
+    }
+
+    def read(path: str, year: int) -> float:
+        if ".yoy_growth." in path:
+            level = levels[path.replace(".yoy_growth.", ".indices.", 1)]
+            return level(year) / level(year - 1) - 1.0
+        return levels[path](year)
+
+    return uk.EngineIndices(read=read, variable_index=lambda _name: GDP_PER_HEAD)
+
+
+def test_the_was_capital_income_is_held_and_deflated_part_by_part() -> None:
+    from microcosm.build.uk_runtime.was_wealth import UK_WAS_CAPITAL_INCOME_PARTS
+
+    plan = uk.uk_donor_aging_declaration()["plans"]["was_wealth"]
+    assert plan["unaged"]["capital_income"]["kind"] == "held"
+    deflation = uk.resolve_recipient_deflation(
+        "was_wealth", indices=_two_index_engine()
+    )
+    assert (deflation.column, deflation.total) == ("capital_income", "capital_income")
+    assert sorted(deflation.variables) == sorted(UK_WAS_CAPITAL_INCOME_PARTS)
+    parts = {part.name: part for part in deflation.parts}
+    assert parts["interest"].factor == pytest.approx(4.0)
+    assert parts["interest"].lineage["from"]["fiscal_years"] == [2020, 2021]
+    # Dividends and other investment income take the factor the donor's
+    # financial wealth ages by.
+    gdp = _growing(2024) / _round_8_centre(_growing)
+    assert parts["dividends_and_other"].factor == pytest.approx(gdp)
+    wealth = uk.plan_column_factors(
+        uk.resolve_uk_donor_aging_plan("was_wealth", indices=_two_index_engine())
+    )
+    assert parts["dividends_and_other"].factor == pytest.approx(wealth["savings"])
+    # Each part comes back on its own factor: a household living on interest
+    # and one living on dividends each keep their own mix.
+    deflated = deflation.deflate(
+        {
+            "savings_interest_income": np.array([400.0, 0.0]),
+            "tax_free_savings_income": np.array([40.0, 0.0]),
+            "dividend_income": np.array([0.0, 100.0 * gdp]),
+            "individual_savings_account_dividend_income": np.array([0.0, 0.0]),
+            "other_investment_income": np.array([0.0, 10.0 * gdp]),
+        }
+    )
+    assert deflated == pytest.approx([110.0, 110.0])
+    assert set(deflation.evidence()["parts"]) == {"interest", "dividends_and_other"}
+
+
+def _with_was_deflation(mutate) -> dict:
+    declaration = copy.deepcopy(uk.uk_donor_aging_declaration())
+    mutate(declaration["plans"]["was_wealth"])
+    return declaration
+
+
+@pytest.mark.parametrize(
+    ("mutate", "match"),
+    [
+        (
+            lambda plan: plan["unaged"].pop("capital_income"),
+            "the donor must hold it",
+        ),
+        (
+            lambda plan: plan["recipient_deflation"]["parts"][0].update(
+                basis=uk.BASIS_VENDORED_RATIO
+            ),
+            "must take an engine index",
+        ),
+        (
+            lambda plan: plan["recipient_deflation"]["parts"][1]["variables"].append(
+                "savings_interest_income"
+            ),
+            "repeats variables",
+        ),
+        (
+            lambda plan: plan["recipient_deflation"]["parts"][1].update(
+                name="interest"
+            ),
+            "its own name",
+        ),
+        (
+            lambda plan: plan["recipient_deflation"].pop("total"),
+            "needs the engine total",
+        ),
+    ],
+)
+def test_a_broken_recipient_deflation_is_refused(mutate, match) -> None:
+    with pytest.raises(DonorAgingError, match=match):
+        uk.resolve_recipient_deflation(
+            "was_wealth",
+            indices=_two_index_engine(),
+            declaration=_with_was_deflation(mutate),
+        )
+
+
+def test_a_plan_without_a_recipient_deflation_is_refused_by_name() -> None:
+    with pytest.raises(DonorAgingError, match="declares no recipient_deflation"):
+        uk.resolve_recipient_deflation(
+            "lcfs_consumption", indices=invented_engine_indices()
+        )
