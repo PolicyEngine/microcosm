@@ -247,13 +247,13 @@ UK_ALLOWED_EXTRA_EXPORT_COLUMNS: tuple[str, ...] = (
     "household.main_residence_land_value",
     "household.main_residence_land_value_supplied",
     # microcosm#1521, workstream 6: the yearly chance that an owner household
-    # in England or Northern Ireland buys its main home, and the share of
-    # such purchases that are first purchases, which the dense line's
-    # purchase probability leaf writes after the solve from HMRC's Stamp Tax
-    # tables (purchase_probability_leaf; 0 in Wales and Scotland, for a
-    # renter and below HMRC's GBP 40,000 floor). Neither is an engine input:
-    # expected SDLT on the home is the probability times the charge, outside
-    # the engine, until a keyed draw of the year's buyers reads them.
+    # buys its main home, and the share of such purchases that are first
+    # purchases, which the property purchases spine stage fits to HMRC's
+    # Stamp Tax tables and draws the engine's two purchase flags from
+    # (purchase_probability; 0 for a renter and below HMRC's GBP 40,000
+    # floor). Neither is an engine input: expected SDLT on the home is the
+    # probability times the charge, outside the engine, beside the SDLT of
+    # the year's drawn buyers that the engine computes.
     "household.main_residence_purchase_probability",
     "household.main_residence_first_purchase_share",
     # microcosm#1095 (PolicyEngine/microcosm#1687): the UK totals of the

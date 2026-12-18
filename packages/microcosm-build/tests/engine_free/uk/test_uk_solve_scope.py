@@ -993,16 +993,16 @@ _POST_SOLVE_LEAVES = frozenset(
     {
         "microcosm.build.uk_runtime.household_land_leaf",
         "microcosm.build.uk_runtime.household_land_overlay",
-        # The main-home purchase probability and its leaf (microcosm#1521,
-        # workstream 6).
-        "microcosm.build.uk_runtime.purchase_probability_leaf",
-        "microcosm.build.uk_runtime.purchase_probability",
+        # The main-home purchase report (microcosm#1521, workstream 6). The
+        # rule it reads, purchase_probability, is the property purchases
+        # spine stage's too, so the solve reaches that module.
+        "microcosm.build.uk_runtime.purchase_report_leaf",
     }
 )
 #: The leaves the dense line composes, which reach every module above.
 _POST_SOLVE_LEAF_ROOTS = (
     "microcosm.build.uk_runtime.household_land_leaf",
-    "microcosm.build.uk_runtime.purchase_probability_leaf",
+    "microcosm.build.uk_runtime.purchase_report_leaf",
 )
 
 

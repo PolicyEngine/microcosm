@@ -1,18 +1,26 @@
 """A yearly purchase probability for each owner household's main home
 (microcosm#1521, workstream 6).
 
-The spine marks 3.85% of households as this year's buyers at random
-(``frs_household_draws``), so a household's stamp duty land tax (SDLT) is all
-or nothing. This module gives each owner household in England and Northern
-Ireland the chance that it buys its home in a year, and the share of such
-purchases that are first purchases. Expected SDLT on the home is then
+Until this module the spine marked 3.85% of households as this year's buyers
+at random, whatever their home, age or region. This module gives each owner
+household the chance that it buys its home in a year, and the share of such
+purchases that are first purchases. Expected stamp duty land tax (SDLT) on
+the home is then
 
     probability × (share × the charge as a first-time buyer
                    + (1 - share) × the charge as any other buyer).
 
-Both columns are functions of the solved weights, so the leaf
-(:mod:`~microcosm.build.uk_runtime.purchase_probability_leaf`) writes them
-after the solve. The flat draw and the ``obr.sdlt`` target are unchanged.
+The property purchases spine stage fits both rates within each geographic
+clone, at the spine's weights, and draws the engine's two purchase flags from
+them (:func:`draw_main_residence_purchases`; María's ruling of 18 December
+2026): ``property_purchased`` where a household's identity-keyed uniform is
+below its probability, and the first-home flag where a second one is below
+its share. The release holds one purchase flag, beside the two rates. The
+``obr.sdlt`` target binds on the drawn flag, so the weight solve reads this
+module. After the solve the weights have moved; the dense line's report leaf
+(:mod:`~microcosm.build.uk_runtime.purchase_report_leaf`) measures the drift
+of the expected purchases from HMRC's at the solved weights
+(:func:`main_residence_purchase_report`).
 
 **The probability.** HMRC's Annual Stamp Tax Statistics give individuals'
 residential purchases by price band and the first-listed purchaser's age band
@@ -553,7 +561,7 @@ def _resource_sha256(name: str) -> str:
 
 def load_purchaser_facts() -> PurchaserFacts:
     """The facts from the committed vendored resources, each checked against
-    the feed pin, with the bytes' digests the leaf binds."""
+    the feed pin, with the bytes' digests the report leaf binds."""
 
     from microcosm.build.uk_runtime.ledger_fact_vendoring import vendored_rows
 

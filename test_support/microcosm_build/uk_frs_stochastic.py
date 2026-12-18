@@ -22,7 +22,6 @@ from microcosm.build.uk_runtime.frs_brma import (
 )
 from microcosm.build.uk_runtime.frs_household_draws import (
     FRS_HOUSEHOLD_DRAW_OUTPUT_COLUMNS,
-    FRS_HOUSEHOLD_FLAG_OUTPUT_COLUMNS,
     WARM_HOME_DISCOUNT_DRAW_COLUMN,
     UKFRSHouseholdDrawsStageTransform,
     derive_frs_household_draws,
@@ -80,8 +79,6 @@ class _Contract:
         "marriage_allowance": 0.5,
         "scp_under_6": 0.97,
         "scp_6_plus": 0.85,
-        "first_time_buyer_rate": 0.5,
-        "property_purchase_rate": 0.5,
         "tax_free_childcare_spend_routed_share": 0.593,
         "apprentice_stock_19_to_24": 0.06,
     }

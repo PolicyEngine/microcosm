@@ -1079,20 +1079,12 @@ def _synthetic_spec(
                     grain="household",
                     operations=[
                         {
-                            "kind": "assign_binary_from_rate",
-                            "output": "main_residential_property_purchased_is_first_home",
-                            "seed": 0,
-                        },
-                        {
-                            "kind": "assign_binary_from_rate",
-                            "output": "property_purchased",
+                            "kind": "assign_uniform_draw",
+                            "output": "warm_home_discount_random_draw",
                             "seed": 0,
                         },
                     ],
-                    outputs=(
-                        "main_residential_property_purchased_is_first_home",
-                        "property_purchased",
-                    ),
+                    outputs=("warm_home_discount_random_draw",),
                     # A non-tab resource artifact, as the real manifest's
                     # area stages declare one, so the driver's pin split is
                     # exercised without licensed data; the synthetic roster
@@ -3396,10 +3388,7 @@ def test_driver_writes_spine_h5_sidecars_and_logbook(
         "attends_private_school_random_draw",
         "max_free_entitlement_hours_used",
     } <= set(frame.table("person"))
-    assert {
-        "main_residential_property_purchased_is_first_home",
-        "property_purchased",
-    } <= set(frame.table("household"))
+    assert "warm_home_discount_random_draw" in set(frame.table("household"))
     # The spine build clones every household once (microcosm#931): it asks
     # for its engine at that one clone, so the adapter refuses a frame of any
     # other clone count; every clone index is zero, each household is its own

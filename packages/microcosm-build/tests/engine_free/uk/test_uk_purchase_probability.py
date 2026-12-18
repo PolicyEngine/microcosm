@@ -5,15 +5,18 @@ The properties: both columns are rates in [0, 1], zero for every household
 that is no eligible owner (renters, a home below HMRC's floor, no reference
 person), and one value per price band, age band and region; an owner in Wales
 or Scotland, whom HMRC's tables do not cover, takes a mean of the fitted
-owners of its price band; the frame's expected purchases never exceed HMRC's and meet them
-where nothing is capped; a household's copies add no support and move no
-rate; every count in the report is of distinct source households and banded,
-and its weighted figures cover one set of rows, in which no price band,
-region or regional receipts cell is carried by one or two of them, so no two
-figures differ by such a cell; the checks judge nothing, so no threshold and no charge schedule changes a column; the leaf
-changes no weight and no column already on the frame, and what its inputs
-alone can refuse is refused when the graph is composed; and the release
-keeps the two columns only as allowed extra columns.
+owners of its price band; the frame's expected purchases never exceed HMRC's
+and meet them where nothing is capped; a household's copies add no support
+and move no rate; every count in the report is of distinct source households
+and banded, and its weighted figures cover one set of rows, in which no price
+band, region or regional receipts cell is carried by one or two of them, so
+no two figures differ by such a cell; the checks judge nothing, so no
+threshold and no charge schedule changes a column; each clone's rates are
+fitted on its own rows at one-clone weights, and each flag is its household's
+identity-keyed uniform below its rate; the report leaf after the solve
+changes no weight and writes no column, and what its inputs alone can refuse
+is refused when the graph is composed; and the release keeps the two rates
+only as allowed extra columns.
 
 Every household, value, weight and count here is invented. The published
 tables are HMRC's.
@@ -30,8 +33,10 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from microcosm.build.replicate_strata import replicate_strata
+from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.uk_runtime import purchase_probability as pp
-from microcosm.build.uk_runtime import purchase_probability_leaf as leaf
+from microcosm.build.uk_runtime import purchase_report_leaf as leaf
 from microcosm.build.uk_runtime.ledger_fact_vendoring import vendored_rows
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.build.uk_runtime.property_purchases import (
@@ -492,10 +497,9 @@ def test_a_frame_with_enough_households_reports_every_one() -> None:
     more, no row is set aside, and the tables show their cells."""
 
     households, people, weights = _fixed_tables()
-    out = leaf.household_purchases(
+    report = leaf.household_purchase_report(
         households, people, weights, _facts(), charge_schedule=_SCHEDULE
     )
-    report = out.report
     assert report["households"]["not_reported"] == 0
     assert report["households"]["eligible"] == 10
     shown = [
@@ -797,13 +801,146 @@ def test_a_malformed_schedule_is_refused(change) -> None:
 
 
 # ----------------------------------------------------------------------------
-# The leaf in a graph
+# The draw in the property purchases stage
+
+
+def _uniforms(ids: np.ndarray, salt: str) -> np.ndarray:
+    return stable_identity_uniforms(ids, seed=pp.DRAW_SEED, salt=salt)
+
+
+@settings(max_examples=100, deadline=None)
+@given(frame=_frames(), clones=st.integers(1, 3), data=st.data())
+def test_each_clone_is_fitted_on_its_own_and_each_flag_is_drawn_below_its_rate(
+    frame, clones, data
+) -> None:
+    households, ages, weights, sources = frame
+    rows = len(households)
+    ids = np.arange(1, rows + 1, dtype=np.int64) * 7
+    labels = np.array(
+        data.draw(st.lists(st.integers(0, clones - 1), min_size=rows, max_size=rows)),
+        dtype=np.int64,
+    )
+    strata = replicate_strata(labels, rows=rows, replicates=clones)
+    facts = _facts()
+    drawn = pp.draw_main_residence_purchases(
+        households, ages, weights, sources, ids, strata, facts
+    )
+
+    # Each clone's rates are those of a frame of that clone alone, at the
+    # clone count times its weights: no other clone's row moves them.
+    for stratum in strata:
+        alone = pp.main_residence_rates(
+            households.iloc[stratum.rows],
+            ages[stratum.rows],
+            weights[stratum.rows] * clones,
+            sources[stratum.rows],
+            facts,
+        )
+        assert np.array_equal(drawn.probability[stratum.rows], alone.probability)
+        assert np.array_equal(
+            drawn.first_purchase_share[stratum.rows], alone.first_purchase_share
+        )
+
+    # Each flag is the household's own uniform, on the stream of the flat
+    # draw it replaces, below the household's own rate.
+    assert drawn.purchased.dtype == drawn.first_home.dtype == bool
+    assert np.array_equal(
+        drawn.purchased, _uniforms(ids, "property_purchased") < drawn.probability
+    )
+    assert np.array_equal(
+        drawn.first_home,
+        _uniforms(ids, "main_residential_property_purchased_is_first_home")
+        < drawn.first_purchase_share,
+    )
+    # So a household of no probability never buys and one of probability 1
+    # always does.
+    assert not drawn.purchased[drawn.probability == 0].any()
+    assert drawn.purchased[drawn.probability == 1].all()
+    assert list(drawn.columns()) == [
+        pp.PROBABILITY_COLUMN,
+        pp.FIRST_PURCHASE_SHARE_COLUMN,
+        pp.PURCHASED_COLUMN,
+        pp.FIRST_HOME_COLUMN,
+    ]
+
+    # The receipt is clone 0's report at one-clone weights, with the fit and
+    # the flags it drew; more than one clone adds the clones' block.
+    receipt = drawn.receipt
+    assert receipt["report_only"] is True and receipt["weights"] == "the_fit's"
+    assert {check["status"] for check in receipt["checks"].values()} <= _STATUSES
+    assert set(receipt["draws"]) == {pp.PURCHASED_COLUMN, pp.FIRST_HOME_COLUMN}
+    assert ("clones" in receipt) == (clones > 1)
+    first = strata[0]
+    assert first.replicate == 0
+    alone = pp.draw_main_residence_purchases(
+        households.iloc[first.rows],
+        ages[first.rows],
+        weights[first.rows] * clones,
+        sources[first.rows],
+        ids[first.rows],
+        replicate_strata(None, rows=len(first.rows)),
+        facts,
+    )
+    assert {k: v for k, v in receipt.items() if k != "clones"} == alone.receipt
+    json.dumps(receipt)
+
+
+def test_the_draw_refuses_a_repeated_id_and_arrays_out_of_line() -> None:
+    households, people, weights = _fixed_tables()
+    ages = np.full(len(households), 40.0)
+    sources = households["source_household_id"].to_numpy()
+    ids = households["household_id"].to_numpy()
+    strata = replicate_strata(None, rows=len(households))
+    with pytest.raises(ValueError, match="id repeats"):
+        pp.draw_main_residence_purchases(
+            households, ages, weights, sources, np.ones_like(ids), strata, _facts()
+        )
+    with pytest.raises(ValueError, match="do not align"):
+        pp.draw_main_residence_purchases(
+            households, ages[:-1], weights, sources, ids, strata, _facts()
+        )
+
+
+def test_the_manifest_s_main_residence_block_is_the_module_s_constants() -> None:
+    """The stage's manifest carries the block verbatim (the stage refuses a
+    drift), so the block must state the constants the rule runs on."""
+
+    block = pp.main_residence_operation_parameters()
+    assert block["method"] == pp.METHOD_VERSION
+    assert block["minimum_source_households"] == pp.MINIMUM_SOURCE_HOUSEHOLDS
+    assert block["probability_cap"] == pp.PROBABILITY_CAP
+    assert block["first_purchase_claim_window"] == list(pp.FIRST_PURCHASE_CLAIM_WINDOW)
+    assert block["outside_fit_regions"] == pp.OUTSIDE_SDLT_REGIONS
+    assert block["additional_dwellings"] == pp.ADDITIONAL_DWELLINGS
+    assert block["draws"] == {
+        pp.PURCHASED_COLUMN: {
+            "below": pp.PROBABILITY_COLUMN,
+            "salt": pp.PURCHASED_COLUMN,
+            "seed": pp.DRAW_SEED,
+        },
+        pp.FIRST_HOME_COLUMN: {
+            "below": pp.FIRST_PURCHASE_SHARE_COLUMN,
+            "salt": pp.FIRST_HOME_COLUMN,
+            "seed": pp.DRAW_SEED,
+        },
+    }
+    assert set(block["outputs"]) == set(block["draws"]) | {
+        pp.PROBABILITY_COLUMN,
+        pp.FIRST_PURCHASE_SHARE_COLUMN,
+    }
+
+
+# ----------------------------------------------------------------------------
+# The report leaf in a graph
 
 
 def _fixed_tables() -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray]:
     """Owners in two regions and three price bands, each cell held by three
     source households or more, with a renter, a Welsh owner, a copy of one
-    household and a household whose two flagged people differ in age."""
+    household and a household whose two flagged people differ in age. The
+    households carry the two rates and the two flags, as the property
+    purchases stage writes them at the spine's weights; the weights returned
+    are other ones, the solved weights."""
 
     rows = []
     for source in range(1, 13):
@@ -827,10 +964,19 @@ def _fixed_tables() -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray]:
             "region": pd.array([row["region"] for row in rows], dtype="string"),
             "tenure_type": pd.array([row["tenure"] for row in rows], dtype="string"),
             "main_residence_value": np.array([row["value"] for row in rows]),
-            "property_purchased": ids % 4 == 0,
-            "main_residential_property_purchased_is_first_home": ids % 8 == 0,
         }
     )
+    drawn = pp.draw_main_residence_purchases(
+        households,
+        np.array([row["age"] for row in rows], dtype=float),
+        np.linspace(100.0, 200.0, len(rows)),
+        households["source_household_id"].to_numpy(),
+        ids,
+        replicate_strata(None, rows=len(rows)),
+        _facts(),
+    )
+    for column, values in drawn.columns().items():
+        households[column] = values
     # Two people in each household: the reference person and a younger one.
     people = pd.DataFrame(
         {
@@ -953,7 +1099,7 @@ def test_the_leaf_changes_no_weight_and_no_column_and_writes_its_report(
             {(o.entity, o.column): o.dtype for o in root.nodes[0].outputs}
         ),
     )
-    with_reader = leaf.add_uk_purchase_probability_leaf(
+    with_reader = leaf.add_uk_purchase_report_leaf(
         replace(root, nodes=(*root.nodes, reader)), population="root", facts=facts
     )
     assert leaf.NODE_ID in {node.id for node in with_reader.nodes}
@@ -961,23 +1107,20 @@ def test_the_leaf_changes_no_weight_and_no_column_and_writes_its_report(
         node.id for node in full_build_cli._through(with_reader, "reader").nodes
     }
 
-    graph = leaf.add_uk_purchase_probability_leaf(
+    graph = leaf.add_uk_purchase_report_leaf(
         root, population="root", facts=facts, engine_identity="an-engine"
     )
     node = graph.node(leaf.NODE_ID)
     assert node.structural is StructuralDelta.NONE
     assert node.weights is None
-    released = (pp.PROBABILITY_COLUMN, pp.FIRST_PURCHASE_SHARE_COLUMN)
-    assert [(o.entity, o.column, o.dtype) for o in node.outputs] == [
-        ("household", name, "float64") for name in released
-    ]
+    assert node.outputs == ()
     registry = KernelRegistry()
     registry.register(create)
-    leaf.register_uk_purchase_probability_kernel(
+    leaf.register_uk_purchase_report_kernel(
         registry, facts=lambda: facts, charge_schedule=lambda period: _SCHEDULE
     )
     source = tmp_path / "fixture.txt"
-    source.write_text("purchase probability leaf fixture")
+    source.write_text("main-home purchase report fixture")
     store = ContentStore(tmp_path / "store")
     manifest = run_graph(
         compile_graph(graph), sources={"fixture": source}, store=store, kernels=registry
@@ -985,36 +1128,33 @@ def test_the_leaf_changes_no_weight_and_no_column_and_writes_its_report(
     after = manifest.population("root")
     assert np.array_equal(after.weights_for("household").values, weights)
     for entity in frame.entities:
-        before_table, after_table = frame.table(entity), after.table(entity)
-        added = set(after_table.columns) - set(before_table.columns)
-        assert added == (set(released) if entity == "household" else set())
         pd.testing.assert_frame_equal(
-            after_table[list(before_table.columns)].reset_index(drop=True),
-            before_table.reset_index(drop=True),
+            after.table(entity).reset_index(drop=True),
+            frame.table(entity).reset_index(drop=True),
         )
-    expected = leaf.household_purchases(
+
+    expected = leaf.household_purchase_report(
         households, people, weights, facts, charge_schedule=_SCHEDULE
     )
-    table = after.table("household")
-    assert np.array_equal(table[pp.PROBABILITY_COLUMN].to_numpy(), expected.probability)
-    assert np.array_equal(
-        table[pp.FIRST_PURCHASE_SHARE_COLUMN].to_numpy(), expected.first_purchase_share
-    )
-    assert table[pp.PROBABILITY_COLUMN].dtype == np.float64
-    # The copy takes its source household's rates and the renter takes none.
-    # The Welsh owner, whom HMRC's tables do not cover, takes the mean of the
-    # fitted owners of its price band and age band.
-    assert expected.probability[12] == expected.probability[0] > 0
-    assert expected.probability[13] == expected.first_purchase_share[13] == 0
-    assert expected.probability[14] == pytest.approx(expected.probability[2])
-
     out = tmp_path / "out"
     full_build_cli._materialize_evidence(manifest, store, out)
     report = json.loads((out / f"{leaf.NODE_ID}.report.json").read_text())
-    assert report == json.loads(json.dumps(expected.report))
+    assert report == json.loads(json.dumps(expected))
     assert report["kind"] == "uk_main_residence_purchase_report"
+    assert report["weights"] == leaf.SOLVED_WEIGHTS
+    assert report["report_only"] is True
     assert report["parameters"]["charge_schedule"] == _SCHEDULE.payload()
-    assert report["checks"]["expected_receipts_by_price_band"]["status"] in _STATUSES
+    checks = report["checks"]
+    assert {check["status"] for check in checks.values()} <= _STATUSES
+    # At the solved weights the purchases no longer hold by construction:
+    # the price band totals are held to the drift threshold, and the age and
+    # region cells are measured.
+    assert checks["purchases_by_price_band"]["threshold"] == (
+        pp.CHECK_THRESHOLDS.drift_gap
+    )
+    assert checks["purchases_by_price_band_and_age"]["threshold"] is None
+    assert checks["purchases_by_price_band_and_region"]["threshold"] is None
+    assert checks["expected_against_realised_draw"]["status"] in _STATUSES
     assert not list(out.glob(f"{leaf.NODE_ID}.sidecar*"))
 
 
@@ -1035,14 +1175,14 @@ def test_the_node_binds_the_facts_and_the_engine_and_the_kernel_refuses_other_fa
     facts = _facts()
 
     def node(**options):
-        return leaf.add_uk_purchase_probability_leaf(
+        return leaf.add_uk_purchase_report_leaf(
             root, population="root", **{"facts": facts, **options}
         ).node(leaf.NODE_ID)
 
     plain = node()
     assert plain.params["engine_identity"] is None
     assert plain.params["charges_period"] is None
-    assert plain.params["minimum_source_households"] == pp.MINIMUM_SOURCE_HOUSEHOLDS
+    assert plain.params["drift_gap"] == pp.CHECK_THRESHOLDS.drift_gap
     moved = replace(facts, digests={"invented.json": "1" * 64})
     assert node(facts=moved).params != plain.params
     assert node(engine_identity="an-engine").params != plain.params
@@ -1054,7 +1194,7 @@ def test_the_node_binds_the_facts_and_the_engine_and_the_kernel_refuses_other_fa
         != plain.params
     )
     households, people, weights = _fixed_tables()
-    kernel = leaf.UKPurchaseProbabilityKernel(lambda: moved)
+    kernel = leaf.UKPurchaseReportKernel(lambda: moved)
     with pytest.raises(ValueError, match="differ from the ones"):
         kernel.run(_context(plain, households, people, weights))
     with pytest.raises(ValueError, match="no digest"):
@@ -1067,12 +1207,12 @@ def test_the_node_binds_the_facts_and_the_engine_and_the_kernel_refuses_other_fa
 )
 def test_a_missing_charge_schedule_never_fails_the_leaf(failure) -> None:
     """The schedule feeds report-only checks. An engine that gives none, or
-    one for another year, leaves the columns as they are and the receipts
-    checks not evaluated, and the report says why."""
+    one for another year, leaves the receipts checks not evaluated, and the
+    report says why."""
 
     root, _ = _fixed_root()
     facts = _facts()
-    node = leaf.add_uk_purchase_probability_leaf(
+    node = leaf.add_uk_purchase_report_leaf(
         root, population="root", facts=facts, engine_identity="an-engine"
     ).node(leaf.NODE_ID)
     households, people, weights = _fixed_tables()
@@ -1082,64 +1222,49 @@ def test_a_missing_charge_schedule_never_fails_the_leaf(failure) -> None:
             raise failure
         return replace(_SCHEDULE, period=period + 1)
 
-    result = leaf.UKPurchaseProbabilityKernel(lambda: facts, schedule).run(
+    result = leaf.UKPurchaseReportKernel(lambda: facts, schedule).run(
         _context(node, households, people, weights)
     )
-    expected = leaf.household_purchases(households, people, weights, facts)
-    column = result.columns[("household", pp.PROBABILITY_COLUMN)]
-    assert np.array_equal(column.to_numpy(), expected.probability)
-    assert column.index.tolist() == households["household_id"].tolist()
+    assert result.columns == {}
     report = json.loads(result.artifacts["report"])
     assert report["parameters"]["charge_schedule"] is None
     assert report["parameters"]["charge_schedule_unavailable"]
     assert report["checks"]["expected_receipts_by_region"]["status"] == "not_evaluated"
+    assert report["checks"]["purchases_by_price_band"]["status"] in _STATUSES
     assert result.receipt["report_only"] is True
     assert set(result.receipt["checks"].values()) <= _STATUSES
 
 
 _NEEDED = [
     (entity, name)
-    for entity, names in leaf.purchase_probability_input_columns().items()
+    for entity, names in leaf.purchase_report_input_columns().items()
     for name in names
 ]
 
 
-def test_the_leaf_reads_the_columns_the_probability_names() -> None:
+def test_the_leaf_reads_the_columns_the_report_names() -> None:
     columns = pp.DEFAULT_COLUMNS
-    needed = leaf.purchase_probability_input_columns(columns)
+    needed = leaf.purchase_report_input_columns(columns)
     assert set(needed["household"]) == {
         columns.region,
         columns.tenure,
         columns.value,
         "source_household_id",
-    }
-    assert set(needed["person"]) == {columns.age, columns.reference_person}
-    assert set(leaf.purchase_probability_optional_columns(columns)) == {
+        pp.PROBABILITY_COLUMN,
+        pp.FIRST_PURCHASE_SHARE_COLUMN,
         columns.purchased,
         columns.first_home,
     }
+    assert set(needed["person"]) == {columns.age, columns.reference_person}
     root, _ = _fixed_root()
     household, person = (
-        leaf.add_uk_purchase_probability_leaf(root, population="root", facts=_facts())
+        leaf.add_uk_purchase_report_leaf(root, population="root", facts=_facts())
         .node(leaf.NODE_ID)
         .inputs
     )
     assert (household.entity, person.entity) == ("household", "person")
-    assert set(household.columns) == set(needed["household"]) | {
-        columns.purchased,
-        columns.first_home,
-    }
-    assert set(person.columns) == set(needed["person"])
-    # Without one of the two draws the leaf reads neither.
-    undrawn, _ = _fixed_root(drop=("household", columns.first_home))
-    (household, _) = (
-        leaf.add_uk_purchase_probability_leaf(
-            undrawn, population="root", facts=_facts()
-        )
-        .node(leaf.NODE_ID)
-        .inputs
-    )
     assert set(household.columns) == set(needed["household"])
+    assert set(person.columns) == set(needed["person"])
 
 
 @pytest.mark.parametrize("missing", _NEEDED)
@@ -1152,18 +1277,18 @@ def test_a_population_without_a_column_the_leaf_reads_builds_only_with_a_leave(
 
     root, _ = _fixed_root(drop=missing)
     columns = {(o.entity, o.column): o.dtype for o in root.nodes[0].outputs}
-    assert not leaf.uk_purchase_probability_applies(columns)
+    assert not leaf.uk_purchase_report_applies(columns)
     with pytest.raises(ValueError, match=f"{missing[0]}.{missing[1]}") as refusal:
-        leaf.add_uk_purchase_probability_leaf(root, population="root", facts=_facts())
+        leaf.add_uk_purchase_report_leaf(root, population="root", facts=_facts())
     assert "--allow-no-household-land" in str(refusal.value)
-    skipped = leaf.add_uk_purchase_probability_leaf(
+    skipped = leaf.add_uk_purchase_report_leaf(
         root, population="root", facts=_facts(), required=False
     )
     assert skipped is root
     carried, _ = _fixed_root()
     assert leaf.NODE_ID in {
         node.id
-        for node in leaf.add_uk_purchase_probability_leaf(
+        for node in leaf.add_uk_purchase_report_leaf(
             carried, population="root", facts=_facts(), required=False
         ).nodes
     }
@@ -1172,9 +1297,7 @@ def test_a_population_without_a_column_the_leaf_reads_builds_only_with_a_leave(
 def test_composition_refuses_a_flag_that_is_not_boolean_and_unusable_facts() -> None:
     flagged, _ = _fixed_root(dtypes={("person", "is_household_head"): "int64"})
     with pytest.raises(ValueError, match="reads it as a boolean"):
-        leaf.add_uk_purchase_probability_leaf(
-            flagged, population="root", facts=_facts()
-        )
+        leaf.add_uk_purchase_report_leaf(flagged, population="root", facts=_facts())
     root, _ = _fixed_root()
     facts = _facts()
     emptied = replace(
@@ -1182,7 +1305,7 @@ def test_composition_refuses_a_flag_that_is_not_boolean_and_unusable_facts() -> 
         additional_dwelling_purchases=np.nansum(facts.purchases_by_age, axis=1) + 1e6,
     )
     with pytest.raises(ValueError, match="no main-home purchases"):
-        leaf.add_uk_purchase_probability_leaf(root, population="root", facts=emptied)
+        leaf.add_uk_purchase_report_leaf(root, population="root", facts=emptied)
 
 
 # ----------------------------------------------------------------------------
@@ -1192,7 +1315,7 @@ def test_composition_refuses_a_flag_that_is_not_boolean_and_unusable_facts() -> 
 @pytest.mark.parametrize(
     "column", [pp.PROBABILITY_COLUMN, pp.FIRST_PURCHASE_SHARE_COLUMN]
 )
-def test_the_release_accepts_each_leaf_column_only_as_an_allowed_extra(
+def test_the_release_accepts_each_rate_column_only_as_an_allowed_extra(
     column,
 ) -> None:
     reference = {"household.household_id", "household.main_residence_value"}

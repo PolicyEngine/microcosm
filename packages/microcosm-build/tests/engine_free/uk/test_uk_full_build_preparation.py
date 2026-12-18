@@ -429,13 +429,14 @@ def test_the_packaged_dense_line_composes_the_leaves_that_read_the_home(
     carries that point: a spine change that dropped it would skip the leaf,
     and the build would export no land column. This test fails first.
 
-    The same holds for the purchase probability leaf, which composes where
+    The same holds for the main-home purchase report, which composes where
     the population carries every column it reads: the home's value, region
-    and tenure, the source household, and each person's age and reference
-    person flag."""
+    and tenure, the source household, the two purchase rates and the two
+    flags of the property purchases stage, and each person's age and
+    reference person flag."""
     from microcosm.build.uk_runtime import (
         household_land_leaf,
-        purchase_probability_leaf,
+        purchase_report_leaf,
     )
     from microcosm.build.uk_runtime.household_land_overlay import DEFAULT_COLUMNS
 
@@ -444,13 +445,14 @@ def test_the_packaged_dense_line_composes_the_leaves_that_read_the_home(
     (inputs,) = prepared.full.graph.node(household_land_leaf.NODE_ID).inputs
     assert DEFAULT_COLUMNS.clone in inputs.columns
     assert "allow_no_household_land" not in prepared.bindings
-    node = prepared.full.graph.node(purchase_probability_leaf.NODE_ID)
-    needed = purchase_probability_leaf.purchase_probability_input_columns()
+    node = prepared.full.graph.node(purchase_report_leaf.NODE_ID)
+    needed = purchase_report_leaf.purchase_report_input_columns()
     assert {slice_.entity: set(slice_.columns) for slice_ in node.inputs} == {
-        "household": set(needed["household"])
-        | set(purchase_probability_leaf.purchase_probability_optional_columns()),
+        "household": set(needed["household"]),
         "person": set(needed["person"]),
     }
+    # The report writes no column.
+    assert node.outputs == ()
     # The node binds the engine whose schedule its report charges at, and the
     # leaf is no ancestor of the calibrated gates, so the solve does not see it.
     assert node.params["engine_identity"]
@@ -472,7 +474,7 @@ def test_a_stand_in_without_the_keyed_point_builds_only_with_its_leave(
     composes no land leaf, and its request records the leave."""
     from microcosm.build.uk_runtime import (
         household_land_leaf,
-        purchase_probability_leaf,
+        purchase_report_leaf,
     )
 
     pytest.importorskip("tables")
@@ -486,9 +488,9 @@ def test_a_stand_in_without_the_keyed_point_builds_only_with_its_leave(
     allowed = cli.prepare_full_build(_checkpoint_request(tmp_path / "allowed", ladder))
     nodes = {node.id for node in allowed.full.graph.nodes}
     assert household_land_leaf.NODE_ID not in nodes
-    # The purchase probability leaf reads the home too, and the same leave
+    # The main-home purchase report reads the home too, and the same leave
     # skips it.
-    assert purchase_probability_leaf.NODE_ID not in nodes
+    assert purchase_report_leaf.NODE_ID not in nodes
     assert allowed.bindings["allow_no_household_land"] is True
 
 
