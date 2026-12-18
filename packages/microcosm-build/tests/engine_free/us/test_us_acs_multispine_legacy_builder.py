@@ -3559,15 +3559,18 @@ def test_the_loaded_base_frame_and_its_rewrite_are_unchanged(tmp_path) -> None:
 #: ``frame_contents_sha256`` of the pooled staging fixture and of the frame
 #: its steps leave, and ``h5_datasets_sha256`` of the staging file written
 #: from that frame, measured before the join built its tables one column at
-#: a time and the steps stopped selecting whole rows.
+#: a time and the steps stopped selecting whole rows. microcosm#2180 changes
+#: the values the shared QRF imputes, which moves the last two through the
+#: voluntary filing step; main's code, which copies whole rows, gives the
+#: same values.
 _POOLED_STAGING_FRAME_SHA256 = (
     "5d06f62611043c1e0f45e02612112f944d40f8b1ccde14298d43ee07b80dcb75"
 )
 _STAGED_FRAME_SHA256 = (
-    "4aabf55a75c751791605034d34d2a71c381211ba33e2603b3c06334bac0fdfc4"
+    "4eac21eba8e81218b0f8629291c13dd2db398a5f10c4a308bd9b95ff880050f4"
 )
 _STAGING_FILE_SHA256 = (
-    "505eacbb625ad267f2c302a1de4480d338545ba71c73456c2a2e720dc14562d3"
+    "36aa49ca26cf74090e76e117c99ca4055e10cc6933638be938d1a86ac8f4d0d4"
 )
 
 #: A step may hold at most this share of the bytes of columns it never reads.
