@@ -49,6 +49,21 @@ itemizers report them, and after the 2017 tax law fewer and richer filers
 itemize. A published amount per itemizer does not describe the donor's TY2015
 itemizers, so an anchor would inflate them.
 
+The taxable refunds of state and local income taxes take their Table 1.4
+anchor: a refund is income only of its carriers in every year, so the
+published level per carrier describes the donor's carriers. No target sets
+how many records carry a refund, so the donor keeps its TY2015 share of
+carriers. Fewer returns itemize after 2017, so fewer report a taxable
+refund: the anchor corrects the level per carrier, not that count. Three
+deductions stay on the index. Table 1.4's
+student loan interest deduction is of TY2023, in the federal payment pause
+(interest started again on 1 September 2023), so an anchor would carry the
+pause's level into the build year (ruled 17 December 2026). The column moves
+to its anchor when the feed has a tax year outside the pause. The educator
+expense and health savings account deductions have no feed line: the IRS
+combines some of their Table 1.4 cells to prevent disclosure, so Chronicle
+does not read them (PolicyEngine/chronicle#497).
+
 A signed leg ages a record's profit and its loss by one factor. Schedule C and
 rent and royalty take it from Historic Table 2's net of income less loss.
 Where that net is small next to the gross amounts, a small difference in the

@@ -91,8 +91,8 @@ family as the compiled clause `age`, after `snap`, `medicaid` and `soi`
   compile's other `census_population` state rows, the 918 Vintage 2024
   five-year groups that the national build calibrates to, are not of that
   record set and stay out;
-- it leaves out the compile's 18 national age rows on purpose (level
-  `country`), and `materialize_rss.json` counts them under
+- it leaves out the compile's 19 national age rows on purpose (level
+  `country`; 18 before the age 0 row of microcosm#2147), and `materialize_rss.json` counts them under
   `target_levels_left_out`;
 - in `state`, `totals` and `state_county` it also leaves out the ACS
   district age bands on purpose (level `congressional_district`), which the
