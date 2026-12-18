@@ -374,6 +374,7 @@ def _run_materialize(
     workers: str | None = "serial",
     materialize_calls: list | None = None,
     take_up_calls: list | None = None,
+    snap_take_up_calls: list | None = None,
 ):
     """Run ``do_materialize`` on the staging fixture with invented targets.
 
@@ -388,8 +389,8 @@ def _run_materialize(
     ``gate_battery`` folder when it completes. ``workers`` is the stage's
     ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, if not
     ``None``; ``materialize_calls`` collects the options the stage hands
-    the engine pass, and ``take_up_calls`` those it hands the SSI and
-    Medicaid step.
+    the engine pass, and ``take_up_calls`` and ``snap_take_up_calls`` those
+    it hands the SSI and Medicaid step and the SNAP step.
     """
 
     directory = staging.parent
@@ -489,14 +490,13 @@ def _run_materialize(
     # microcosm#1712 part B: likewise the SNAP take-up stage, which follows
     # the ACA stage and hands its frame on unchanged here.
     monkeypatch.setattr(module, "acs_local_snap_take_up_targets", lambda *_a, **_k: {})
-    monkeypatch.setattr(
-        module,
-        "_with_local_snap_take_up",
-        lambda frame, *, seed, **_k: (
-            frame,
-            {"seed": seed, "assigned_sha256": _frame_digest(frame)},
-        ),
-    )
+
+    def snap_step(frame, *, seed, **options):
+        if snap_take_up_calls is not None:
+            snap_take_up_calls.append(options)
+        return frame, {"seed": seed, "assigned_sha256": _frame_digest(frame)}
+
+    monkeypatch.setattr(module, "_with_local_snap_take_up", snap_step)
     monkeypatch.setattr(module, "_write_snap_take_up", write_ssi_medicaid_assignment)
 
     def materialize_chunked(frame, specs, **_kwargs):
@@ -1073,19 +1073,21 @@ def test_materialize_plans_its_chunk_workers_and_records_the_plan(
 def test_materialize_removes_the_batch_directories_a_killed_run_left(
     module, monkeypatch, tmp_path, small_staging, capsys
 ) -> None:
-    """The SSI and Medicaid step and the engine pass each write their batch
-    files in a new directory in the checkpoint folder and remove it when they
-    return or raise; a run killed before that leaves it. Before its first
-    step writes any, ``do_materialize`` removes every directory in the
-    checkpoint folder whose name starts as theirs do, and prints each,
-    including the fixed directories that runs before tracker task 3.1 · 4a
-    wrote. Files of those names and other directories stay."""
+    """The SSI and Medicaid step, the SNAP step and the engine pass each write
+    their batch files in new directories in the checkpoint folder and remove
+    them when they return or raise; a run killed before that leaves them.
+    Before its first step writes any, ``do_materialize`` removes every
+    directory in the checkpoint folder whose name starts as theirs do, and
+    prints each, including the fixed directories that runs before tracker
+    task 3.1 · 4a wrote. Files of those names and other directories stay."""
 
     checkpoint = tmp_path / "checkpoint"
     checkpoint.mkdir()
     left = [
         checkpoint / "ssi_medicaid_take_up_batches",
         checkpoint / "ssi_medicaid_take_up_batches4kq2z_0d",
+        checkpoint / "snap_take_up_batches",
+        checkpoint / "snap_take_up_batches7hd0w_qe",
         checkpoint / "materialize_chunks",
         checkpoint / "materialize_chunksx81mfa3u",
     ]
@@ -1097,6 +1099,7 @@ def test_materialize_removes_the_batch_directories_a_killed_run_left(
     kept_file = checkpoint / "materialize_chunks.json"
     kept_file.write_text("{}")
     take_up_calls: list = []
+    snap_take_up_calls: list = []
     materialize_calls: list = []
     _run_materialize(
         module,
@@ -1106,6 +1109,7 @@ def test_materialize_removes_the_batch_directories_a_killed_run_left(
         0.10,
         workers="3",
         take_up_calls=take_up_calls,
+        snap_take_up_calls=snap_take_up_calls,
         materialize_calls=materialize_calls,
     )
     for directory in left:
@@ -1117,9 +1121,11 @@ def test_materialize_removes_the_batch_directories_a_killed_run_left(
         assert f"removed the batch directory {directory} an earlier run left" in (
             printed
         ), directory
-    # Both steps are handed the checkpoint folder for their batch directories.
+    # Every step is handed the checkpoint folder for its batch directories.
     [take_up_options] = take_up_calls
     assert take_up_options["batch_parent"] == checkpoint
+    [snap_take_up_options] = snap_take_up_calls
+    assert snap_take_up_options["batch_parent"] == checkpoint
     [materialize_options] = materialize_calls
     assert materialize_options["batch_parent"] == checkpoint
 
