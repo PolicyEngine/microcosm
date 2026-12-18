@@ -1143,6 +1143,53 @@ def test_the_snap_runs_record_their_spm_units(monkeypatch, tmp_path) -> None:
     assert len(events) == 7
 
 
+def test_a_refusal_in_a_snap_worker_stops_the_step_as_it_does_in_this_process(
+    monkeypatch, tmp_path
+) -> None:
+    """A batch the engine refuses with ``ValueError`` ends a pooled SNAP step
+    with the serial step's ``SystemExit`` and message, as it ends the SSI and
+    Medicaid step, and the batch files are removed."""
+
+    runs = _SnapTakeUpRuns(monkeypatch, tmp_path)
+    refused = int(runs.frame().table("household")["household_id"].iloc[-1])
+    monkeypatch.setenv(REFUSE_ON_HOUSEHOLD, str(refused))
+    with pytest.raises(SystemExit) as serial:
+        runs.run(label="serial-refused")
+    assert f"the stand-in engine refuses household {refused}" in str(serial.value)
+    batch_parent = tmp_path / "snap-batches-refused"
+    with pytest.raises(BaseException) as pooled:
+        runs.run(
+            label="pooled-refused",
+            workers=_pooled_plan("2"),
+            batch_parent=batch_parent,
+        )
+    assert isinstance(pooled.value, SystemExit), repr(pooled.value)
+    assert str(pooled.value) == str(serial.value)
+    assert not batch_parent.exists()
+
+
+def test_a_step_s_batch_directory_prefix_must_be_one_materialize_removes(
+    tmp_path,
+) -> None:
+    """``do_materialize`` removes the directories a killed run left by their
+    names' start, so a step may only use a start on that list."""
+
+    module = load_tool_module()
+    for prefix in (_BATCH_DIRECTORY_PREFIX, _SNAP_BATCH_DIRECTORY_PREFIX):
+        assert prefix in module.MATERIALIZE_BATCH_DIRECTORY_PREFIXES
+        module._TakeUpEngineRuns(
+            summary_path=tmp_path / "staging.summary.json",
+            hh_chunk=_HH_CHUNK,
+            batch_directory_prefix=prefix,
+        )
+    with pytest.raises(ValueError, match="MATERIALIZE_BATCH_DIRECTORY_PREFIXES"):
+        module._TakeUpEngineRuns(
+            summary_path=tmp_path / "staging.summary.json",
+            hh_chunk=_HH_CHUNK,
+            batch_directory_prefix="aca_take_up_batches",
+        )
+
+
 def test_the_snap_batch_loop_places_each_batch_by_spm_unit(monkeypatch) -> None:
     """The national SNAP loop hands each household batch, with the month
     share option, to the per-batch function a pool worker runs, and places
