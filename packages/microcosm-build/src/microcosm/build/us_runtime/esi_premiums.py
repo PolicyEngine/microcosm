@@ -165,6 +165,7 @@ __all__ = [
     "load_meps_ic_esi_premium_cells",
     "meps_ic_private_active_employer_totals",
     "refuse_unassigned_us_esi_premiums",
+    "refuse_us_esi_premium_nulls",
     "us_esi_premiums_anchor_feed_mismatches",
     "us_esi_premiums_anchor_gate",
     "us_esi_premiums_signal_gate",
@@ -961,11 +962,24 @@ def refuse_unassigned_us_esi_premiums(frame: Frame, *, consumer: str) -> None:
     """
 
     person = frame.table("person")
-    gaps = {
-        column: int(person[column].isna().sum())
-        for column in US_ESI_PREMIUMS_OUTPUT_COLUMNS
-        if column in person.columns and person[column].isna().any()
-    }
+    refuse_us_esi_premium_nulls(
+        {
+            column: int(person[column].isna().sum())
+            for column in US_ESI_PREMIUMS_OUTPUT_COLUMNS
+            if column in person.columns
+        },
+        consumer=consumer,
+    )
+
+
+def refuse_us_esi_premium_nulls(null_rows: Mapping[str, int], *, consumer: str) -> None:
+    """:func:`refuse_unassigned_us_esi_premiums`, given the null counts.
+
+    ``null_rows`` maps each ESI premium column to its null rows, for a caller
+    that counts them over the parts of a frame.
+    """
+
+    gaps = {column: rows for column, rows in null_rows.items() if rows}
     if gaps:
         raise SourceRuntimeError(
             f"{consumer}: ESI premium input(s) are null on some rows {gaps}. The "
