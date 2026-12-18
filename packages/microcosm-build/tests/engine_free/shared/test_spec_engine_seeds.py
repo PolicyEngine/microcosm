@@ -544,7 +544,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # floor in ssi_take_up move it again.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '5695d484520ef1898e7a0015047e7ccf4857a31c9f91b78ac0d3dcc8862e5380'
+        == 'a3d8f456fb62a697e3961b64fb41e1111fac1a9618068b1f1414222835119bed'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

@@ -1123,7 +1123,7 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # microcosm#453 moves the identity again: it binds the take-up
         # contract, which gains the under-18 research-rate exception. pool_h5
         # and agreement remain unchanged.
-        "manifest": "0f92ec1b4d83e9e4a8fb86066d5aa936a8d70eb69b3f986d81b2cd2e17d3b764",
+        "manifest": "efaef156839a9eef85e6125def79565042b151b94d222ebbcd36655921e97f70",
     }
 
 

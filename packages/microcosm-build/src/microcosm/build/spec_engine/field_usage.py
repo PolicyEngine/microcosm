@@ -430,7 +430,7 @@ _PINS: dict[str, tuple[int, str]] = {
         3,
         "6a781915fd491d2c4b16d2b7d482f69cf362c904130093c59f9629f7a319269b",
     ),
-    "resolved_seed_protocol": (862, '5f7817e4877faa39044b637e989c0f6c8d27d08ab7f5036fc9d04b99370790be'),
+    "resolved_seed_protocol": (862, 'e62bc912018ea660ae7d867228a33100f37dea8c589001ff1d36005935ffde18'),
     "resolved_seed_site_bindings": (283, 'd491b548a2b230fc55cde448c29af37f062cf5f2a185f0bdfc6053d7979ebe05'),
     "resolved_vintage_authorities": (
         67,
@@ -456,7 +456,7 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "d6782c5de5bbed1bdc6bf653c4a6d4aadcad4ccc72d35e1092e130fcb04680a3",
     ),
-    "source_stages": (2024, '1d998d709ff1c5da106bf80fe442d189f8502b9cfb3172b6fb1578719e76361c'),
+    "source_stages": (2024, 'b9d6e311fb6188ac56df0a2d4167c86d3f83b6c4230130ac7605e6eaaea2959f'),
     "spine_assembly_household_mass_shares": (
         2,
         "2ef5d8ca4955d8fa99c723192e4cd948adfc5cb6d05b0c1edef1e28d110cdb2f",

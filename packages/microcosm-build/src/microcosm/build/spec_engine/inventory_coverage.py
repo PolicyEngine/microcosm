@@ -384,12 +384,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": '785fcb453d095c72b59fbc00427f79359bacaf1b0bf678665b42646d12151248',
     "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
-    "full_checkpoint": '79fdc4f3fa61f4253aa9abe0a14723a46a6d9b8a4834f322f82ed24adce269c0',
+    "full_checkpoint": 'be2a399bdda839515b46f59e0dd902d625109bdaca5251066c7d6a30b63688ba',
     "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
     "graph_nodes": '58fcdf4504418e12c4a13a7cfa6090cfcfaa6a2ee9f551ebb77da4cc07684ae9',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": '3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462',
-    "late_resource_semantics": '709091ce573a57dce4c40a76864e80d961776eea467648a959c3c151899d70fa',
+    "late_resource_semantics": 'af406e3e4cb2d2b0a4ed6e3f9024ae60bd482c9e718fca78fe0c59ae16a79b43',
     "late_schedule": 'c99fcae40f1afa474d06cff7ce8fc239d9a57fc39642df8103c56b7cc5507430',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -512,9 +512,9 @@ EXPECTED_HASHES = {
     # change.
     # microcosm#453's child-disability stage moves both again: its donor and
     # tie draws join the protocol, which attests the module that makes them.
-    "seed_map": '87a78f9d3fb3645e12e8d7cae17ab262a49aec524c462c3994b4ebaeee016dff',
-    "seed_protocol": '5424fbb68b93906a3c59d7ad467cb029aefdc8067c41f9fca8f95e0a703c758e',
-    "source_manifest": '4532b6c680ff0eb3e729274e63d06892c6dffc5c1079c7d053c54d8dacc4edd3',
+    "seed_map": '675de3ea0f034bb1eede8e4081266b5062b2345e2281f439e6f7b32a88143045',
+    "seed_protocol": '9e6e4dde669cfdef74c7e50e949c561adbb55dbaaed736154d99e9a2f655928c',
+    "source_manifest": '4bd10d12b9533a68889170c749bac05f31409424a97ecfaceee5e3c288e0bcb9',
     "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
