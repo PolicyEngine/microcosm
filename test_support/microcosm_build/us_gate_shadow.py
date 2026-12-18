@@ -3,7 +3,8 @@
 Each US scope is evaluated by one build tool whose gate functions the
 bindings call through the tool's own globals, so the tests load the tools
 the way their own tests do: by path, without engines. The base builder's
-gates are the battery's; the other tools still run it in shadow.
+and the ACS local tool's gates are the battery's; the other tools still run
+it in shadow.
 """
 
 from __future__ import annotations
@@ -90,6 +91,8 @@ _HELPERS = frozenset(
         "_battery_gate",
         "_battery_gates",
         "_battery_frame_gate",
+        # The ACS local tool's batched sites, where the battery decides.
+        "_battery_evaluate",
         # The shadow sites.
         "shadow_gate",
         "shadow_failures",
@@ -99,8 +102,6 @@ _HELPERS = frozenset(
         "_shadow_frame_gate",
         "_observe_frame_gate",
         "_shadow_tail_survival",
-        "_shadow_local_frame_gate",
-        "_shadow_local_refusal",
     }
 )
 
@@ -147,12 +148,13 @@ def shadow_wiring(scope: str) -> list[tuple[str, str | None, str]]:
     """Every gate site of a scope: (entry id, gate reference, where).
 
     Reads the scope's tool and the runtime modules it observes gates in: a
-    call to one of the shadow helpers, or to one of the base builder's
-    battery helpers, whose first argument is an entry id literal or a tuple
-    of them. The gate reference names the function today's lambda calls at
-    a shadow site, as a binding names it (``tool:<name>`` in the tool,
-    ``<module>:<name>`` in a runtime module), when the site has one; a
-    battery site has none, since the battery's binding calls the gate.
+    call to one of the shadow helpers, or to one of the battery helpers of a
+    tool whose gates the battery decides, whose first argument is an entry
+    id literal or a tuple of them. The gate reference names the function
+    today's lambda calls at a shadow site, as a binding names it
+    (``tool:<name>`` in the tool, ``<module>:<name>`` in a runtime module),
+    when the site has one; a battery site has none, since the battery's
+    binding calls the gate.
     """
 
     sites = _sites(us_gate_tool_path(scope), "tool")
@@ -164,24 +166,6 @@ def shadow_wiring(scope: str) -> list[tuple[str, str | None, str]]:
 # ---------------------------------------------------------------------------
 # Stand-in gates: every gate a scope's bindings call, answering a verdict
 # ---------------------------------------------------------------------------
-
-
-def _verdicts():
-    from microcosm.build.us_runtime.gate_shadow import LegacyVerdict
-
-    return {
-        "result": LegacyVerdict.from_result,
-        "receipt": lambda value: LegacyVerdict.from_failures(()),
-        "failures": LegacyVerdict.from_failures,
-        "failures_and_details": lambda value: LegacyVerdict.from_failures(value[0]),
-        "result_and_details": lambda value: LegacyVerdict.from_result(value[0]),
-        "failure_or_none": lambda value: LegacyVerdict.from_failures(
-            [] if value is None else [value]
-        ),
-        "mapping": lambda value: LegacyVerdict.from_failures(
-            () if value["passed"] else value["failures"]
-        ),
-    }
 
 
 def gate_namespace(tool: ModuleType, reference: str) -> tuple[dict, str]:
@@ -236,46 +220,3 @@ def stand_in_gates(monkeypatch, scope: str, tool: ModuleType, *, failing=()) -> 
                 return _value
 
         monkeypatch.setitem(target, name, gate)
-
-
-def observe_entries(scope: str, tool: ModuleType, entry_ids, *, legacy=None) -> None:
-    """Observe ``entry_ids`` as their sites do, calling the stand-in gates.
-
-    ``legacy`` maps an entry id to today's own call, to make today's verdict
-    differ from the battery's.
-    """
-
-    from microcosm.build.gate_battery import EvidenceContext
-    from microcosm.build.us_runtime.battery_bindings import FRAME, us_gate_specs
-    from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
-    from microcosm.build.us_runtime.gate_shadow import shadow_value
-
-    specs = {spec.check: spec for spec in us_gate_specs(scope)}
-    entries = {entry.id: entry for entry in us_scoped_gate_manifest(scope).gates}
-    verdicts = _verdicts()
-    for entry_id in entry_ids:
-        spec = specs[entries[entry_id].parameters["check"]]
-        target, name = gate_namespace(tool, spec.gate)
-        evidence = EvidenceContext(
-            frame=object() if spec.needs_frame else None,
-            artifacts={key: object() for key in spec.artifact_keys},
-        )
-
-        def today(target=target, name=name, spec=spec, evidence=evidence):
-            return target[name](
-                *(
-                    evidence.frame if source == FRAME else evidence.artifacts[source]
-                    for source in spec.positional
-                )
-            )
-
-        try:
-            shadow_value(
-                entry_id,
-                (legacy or {}).get(entry_id) or today,
-                evidence,
-                verdict=verdicts[spec.returns],
-                refusals=spec.refusals,
-            )
-        except spec.refusals:
-            pass

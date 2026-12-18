@@ -402,6 +402,9 @@ _FULL_BUILD_GROUPS = {
         "uk.full.holdout",
     ),
     "export": (
+        # The household land leaf, which writes a release column after the
+        # solve and before the export (microcosm#1521).
+        "uk.full.household_land",
         "uk.full.export.prepare",
         "uk.full.export.readback",
         "uk.full.package",

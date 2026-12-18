@@ -62,6 +62,7 @@ __all__ = [
     "declared_value",
     "resolve_reference",
     "us_check_binding",
+    "us_entry_thresholds",
 ]
 
 #: The argument source that means "the phase's frame", not an artifact.
@@ -528,6 +529,28 @@ def us_flag_overrides(
                     "runtime": declared_value(runtime),
                 }
     return overrides
+
+
+def us_entry_thresholds(gates: Any, entry_id: str) -> dict[str, object]:
+    """The thresholds one entry of ``gates`` declares, as its gate takes them.
+
+    A stage that records a threshold its entry's gate grades against (a
+    receipt's share band, say) reads it here when the check file is the
+    threshold's only source, so the receipt holds the value the battery
+    hands the gate.
+    """
+
+    entries = [entry for entry in gates.gates if entry.id == entry_id]
+    if len(entries) != 1:
+        raise ValueError(
+            f"the check file declares {len(entries)} entries {entry_id!r}; "
+            "expected one."
+        )
+    return {
+        key: _routed(value)
+        for key, value in entries[0].parameters.items()
+        if key != "check"
+    }
 
 
 def us_check_binding(
@@ -1309,19 +1332,58 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             ),
         ),
         USGateSpec(
+            # The export frame at the release weights, the calibrated target
+            # surface (for the PEP age-0 target) and the base frame, whose
+            # weights give the starting ESS (microcosm#1888).
+            check="infant_support_signal",
+            legacy_name="infant_support_signal",
+            gate="tool:us_infant_support_signal_gate",
+            positional=(FRAME,),
+            arguments={
+                "target_registry": "target_registry",
+                "starting_frame": "base_frame",
+                "period": "period",
+            },
+            pinned=_pins(
+                "infant_support",
+                "_AGE_0_TARGET_RELATIVE_TOLERANCE",
+            ),
+        ),
+        USGateSpec(
+            # The current build of the national line, on the shared rule
+            # (microcosm#2088): every value is pinned, so the declared values
+            # and the values the gate reads move together.
             check="export_input_mass_parity",
             legacy_name="input_mass_parity",
             gate="tool:_export_input_mass_gate",
-            positional=(FRAME, "base_frame"),
+            positional=(FRAME, "export_input_mass_reference"),
             arguments={
-                "reference_frame": "export_input_mass_reference_frame",
-                "reference_name": "export_input_mass_reference_name",
                 "reviewed_exclusions": "export_input_mass_reviewed_exclusions",
             },
-            parameters=frozenset({"relative_tolerance", "minimum_reference_total"}),
-            flags={
-                "relative_tolerance": "input_mass_relative_tolerance",
-                "minimum_reference_total": "input_mass_minimum_reference_total",
+            pinned={
+                parameter: f"{_US}.input_mass_reference:{constant}"
+                for parameter, constant in (
+                    ("reference", "US_INPUT_MASS_REFERENCE_NAME"),
+                    (
+                        "reference_registry",
+                        "US_INPUT_MASS_REFERENCE_REGISTRY_DECLARATION",
+                    ),
+                    ("relative_tolerance", "US_EXPORT_INPUT_MASS_RELATIVE_TOLERANCE"),
+                    (
+                        "minimum_reference_total",
+                        "US_EXPORT_INPUT_MASS_MINIMUM_REFERENCE_TOTAL",
+                    ),
+                    (
+                        "maximum_relative_drop",
+                        "US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP",
+                    ),
+                    (
+                        "reviewed_exclusions_resource",
+                        "US_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE",
+                    ),
+                    ("structural_columns", "US_INPUT_MASS_STRUCTURAL_COLUMNS"),
+                    ("comparison_terms", "US_INPUT_MASS_TERMS_DECLARATION"),
+                )
             },
         ),
         USGateSpec(
@@ -1348,6 +1410,15 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
     )
 
 
+#: The receipt-accounting tolerances the ACS local lane's SSI and Medicaid
+#: and ACA take-up gates both take as keywords: how far a receipt residual
+#: may sit from its count minus the donor contribution, and a saturated
+#: delivery from its capacity.
+_LOCAL_TAKE_UP_TOLERANCES = frozenset(
+    {"residual_relative_tolerance", "saturated_relative_tolerance"}
+)
+
+
 def _us_local_specs() -> tuple[USGateSpec, ...]:
     refuses = (SystemExit,)
     return (
@@ -1369,7 +1440,9 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             # The tool calls the gate at its default tolerance.
             pinned=_pins("acs_inputs", "ACS_SELF_EMPLOYMENT_IDENTITY_TOLERANCE"),
             refusals=refuses,
-            returns="receipt",
+            # The refusal returns the passing gate, whose details package
+            # records for the bytes it ships.
+            returns="result",
         ),
         USGateSpec(
             check="ssi_medicaid_take_up_signal",
@@ -1377,16 +1450,11 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             gate="tool:acs_local_ssi_medicaid_take_up_signal_gate",
             positional=(FRAME,),
             arguments={"receipt": "ssi_medicaid_receipt"},
-            pinned={
-                **_pins(
-                    "acs_local_ssi_medicaid_take_up",
-                    "_RESIDUAL_RELATIVE_TOLERANCE",
-                    "_SATURATED_RELATIVE_TOLERANCE",
-                    "ACS_LOCAL_SSI_BAND_RELATIVE_TOLERANCE",
-                ),
-                # The receipt's Medicaid re-grade runs at the gate's default.
-                **_pins("medicaid_take_up", "US_MEDICAID_ENROLLMENT_TOLERANCE"),
-            },
+            # The lane's own tolerances: the check file is their only source.
+            parameters=_LOCAL_TAKE_UP_TOLERANCES
+            | {"acs_local_ssi_band_relative_tolerance"},
+            # The receipt's Medicaid re-grade runs at the gate's default.
+            pinned=_pins("medicaid_take_up", "US_MEDICAID_ENROLLMENT_TOLERANCE"),
         ),
         # microcosm#1720: report-only, so the entry is diagnostic and the
         # tool never stops on its verdict.
@@ -1396,12 +1464,20 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             gate="tool:acs_local_aca_take_up_signal_gate",
             positional=(FRAME,),
             arguments={"receipt": "aca_receipt"},
-            pinned=_pins(
-                "acs_local_aca_take_up",
-                "_RESIDUAL_RELATIVE_TOLERANCE",
-                "_SATURATED_RELATIVE_TOLERANCE",
-                "ACS_LOCAL_ACA_RETURNS_RELATIVE_TOLERANCE",
-            ),
+            parameters=_LOCAL_TAKE_UP_TOLERANCES
+            | {"acs_local_aca_returns_relative_tolerance"},
+        ),
+        # microcosm#1712 part B: the national SNAP stage on the ACS rows.
+        USGateSpec(
+            check="snap_take_up_signal",
+            legacy_name="acs_local_snap_take_up_signal",
+            gate="tool:acs_local_snap_take_up_signal_gate",
+            positional=(FRAME,),
+            arguments={"receipt": "snap_receipt"},
+            # The lane's own threshold: the check file is its only source.
+            parameters=frozenset({"residual_relative_tolerance"}),
+            # The receipt's state re-grade runs at the national tolerance.
+            pinned=_pins("snap_state_take_up", "US_SNAP_CASELOAD_TOLERANCE"),
         ),
         # The calibrated artifact's gates at finalize, and package's re-checks.
         USGateSpec(
@@ -1440,16 +1516,20 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             legacy_name="acs_local_take_up_signal",
             gate="tool:acs_local_take_up_signal_gate",
             positional=(FRAME,),
+            # The lane's own thresholds: the check file is their only source.
+            parameters=frozenset(
+                {
+                    "medicare_aged_share_floor",
+                    "discretionary_share_factors",
+                    "head_start_share_factors",
+                }
+            ),
             pinned={
-                **_pins(
-                    "acs_local_take_up",
-                    "_MEDICARE_AGED_SHARE_FLOOR",
-                    "_SHARE_BANDS",
-                    "_DISCRETIONARY_SHARE_FACTORS",
-                ),
-                # Head Start: the ACS share's factors around the donor's, and
-                # the donor share's own band, as the national entry pins it.
-                **_pins("acs_local_vehicles_head_start", "_HEAD_START_SHARE_FACTORS"),
+                # The share bands (TANF's): the shared take-up bands, which
+                # other entries pin too.
+                **_pins("acs_local_take_up", "_SHARE_BANDS"),
+                # The donor Head Start share's own band, as the national entry
+                # pins it.
                 **_pins("sipp_head_start", "_ELIGIBLE_TAKE_UP_SHARE_BAND"),
             },
         ),
@@ -1569,13 +1649,15 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             # A blocking collapse records its counts but no failure line.
             failure_lines="tool:district_ess_collapse_failures",
         ),
+        # Package's two publisher checks return the gate entry the release's
+        # gate summary records, so the binding keeps it as the verdict.
         USGateSpec(
             check="stored_inputs",
             legacy_name="stored_inputs",
             gate="tool:_require_stored_inputs",
             positional=("calibrated_h5",),
             refusals=refuses,
-            returns="receipt",
+            returns="mapping",
         ),
         USGateSpec(
             check="work_experience_inputs",
@@ -1592,7 +1674,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             gate="tool:_require_spm_measurement",
             positional=(FRAME,),
             refusals=refuses,
-            returns="receipt",
+            returns="mapping",
         ),
     )
 

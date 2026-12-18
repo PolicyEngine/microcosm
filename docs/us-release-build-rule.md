@@ -137,7 +137,13 @@ A US national build and its certification are two steps (microcosm#1585 item
     (`reference`), and the scorecard (`report`), which is
     `us_certification_comparison.json` in the release directory, with its
     SHA-256. Its US part's `comparison_summary` keeps each build's weighted
-    loss and how many targets each fits more closely. The release manifest
+    loss and how many targets each fits more closely, and, under
+    `input_mass`, the build's export input-mass drift table from its own
+    `input_mass_parity.json`: each engine input column's class and drift, as
+    ratios, against the national line's current build when the build started
+    (microcosm#2088), with `reference_is_comparison_build` saying whether
+    that is the build certification compares with. No threshold applies to
+    it, and a build that kept no table is recorded as not evaluated. The release manifest
     declares the scorecard, and the release contract then requires the
     record to name it. The scorecard is kept in
     `<out>/certification_comparison/`, and a rerun reuses it when it scored
@@ -209,7 +215,7 @@ A US national build and its certification are two steps (microcosm#1585 item
   itself, so a build directory moved to another machine certifies in place. It
   holds the build's provenance (its commit, the time it finished and the
   packages that built it), which the manifests carry as the build's, the
-  options the checks read, the 13 gate verdicts the manifests carry, the
+  options the checks read, the 14 gate verdicts the manifests carry, the
   release gate summary, the calibration losses and in-sample fit, the
   post-export scoring plan, the source-coverage and take-up receipts, and
   where the build staged. It carries a digest of itself (`record_sha256`), so
@@ -289,16 +295,16 @@ A US national build and its certification are two steps (microcosm#1585 item
   directory holds the #568 weight evidence, which only a failed build writes;
   the evidence tier certifies it once each failure has an owner. Until then
   no gate judges against it: a later build refuses any file under its
-  `--out` as an input-mass reference or as its `--incumbent-diagnostics`, the
-  release-gate preflight refuses it as its `--export-input-mass-reference-h5`,
+  `--out` as an input-mass reference or as its `--incumbent-diagnostics`,
   and the post-export probe refuses its directories as the reference. A
   record that does not read counts as a failed build's, both there and for
   the `--out` refusal. Its files may still start a later build, as its base,
   selection source or warm start, since that build's own gates judge the
-  result, and the probe may score its H5. As the base, its H5 needs an
-  `--export-input-mass-reference-h5` beside it: without one, the export
-  input-mass gate judges the export against the base. Input gates still
-  stop the build where they fail.
+  result, and the probe may score its H5. The export input-mass check
+  compares the export with the national line's current build, which
+  `releases.json` names (microcosm#2088), never with the base, so a failed
+  build is never its reference. Input gates still stop the build where they
+  fail.
 - **A failed certification.** The gate failures a certification finds (the
   smoke, source coverage, a stale count-calibrated take-up column) are
   added, at either tier, to `certification_failures.json` beside the build
@@ -347,8 +353,18 @@ A US national build and its certification are two steps (microcosm#1585 item
   after what they write, so their figures are in telemetry only. The
   local-area tool (`tools/build_us_acs_local_release.py`) records its stages
   the same way, keeps them in its checkpoint's `stage_resource_use.json`, and
-  `package` writes them to both manifests. They are run metadata, like
-  `timing`: no data output and no digest of one changes with them.
+  `package` writes them to both manifests. The ACS staging tool
+  (`tools/build_us_acs_multispine_base.py`) records its six steps the same
+  way, and its summary's `stage_resource_use` block lists the five that end
+  before the summary is written. Its last step, `export`, is open while the
+  summary is written, so its figures are in telemetry only. The local-area
+  tool's `finalize` copies the staging summary into its finalized summary
+  (`--out-summary`), so that file holds the staging run's block too; the
+  local-area run's own stages are in its manifests. They are run metadata,
+  like `timing`: no data output and no digest of one changes with them. The
+  staging summary's own bytes and sha256 therefore differ between two runs
+  with the same inputs, so compare two staging summaries with
+  `stage_resource_use` left out.
   `microcosm.build.stage_resource_use` says how each figure is read on macOS
   and Linux.
 - **Drivers.** Route A (`tools/route_a/route_a.sh`) stops after the build with
@@ -359,6 +375,60 @@ A US national build and its certification are two steps (microcosm#1585 item
   stage accepts a build that failed its release gates (exit 3), which only the
   evidence tier certifies. The exact-k ladder launcher's receipt carries the
   command that certifies its build into the national release.
+
+## Infant support (microcosm#1888)
+
+The national release's youngest population target is the PEP 0-4 band, so
+calibration can move weight between ages 0 and 4 without missing a target. On
+`populace-us-2024-spm-20260909` age 0 weighed 2.751M against PEP V2024's
+3,615,598 (0.76), on 1,689 person records with a Kish effective sample size
+(ESS) of 232, and a newborn-credit poverty analysis on that file rested on an
+effective 35 poor-infant records. The infant-support signal
+(`us_runtime/infant_support.py`, entry `us_national_infant_support`) grades
+the weighted count before certification and records the support beside it.
+
+The build grades it in the terminal batch, on the export frame at the final
+household weights mapped to persons, and records it in the build record
+(`infant_support_gate`, schema 7). During certification, `_build_manifests`
+writes `gates.infant_support_signal` in `build_manifest.json` (including
+failures) and `build.infant_support_signal` in `release_manifest.json`.
+The final build-folder layout moves the release manifest's signal to the
+top-level key `infant_support_signal`. Both manifests include the following
+details.
+
+- the age-0 person records, those with a positive weight and those with a
+  weight of at least 1;
+- the weighted age-0 persons and, when the calibrated target surface carries
+  the national PEP age-0 population target, its name, value and the ratio
+  (`age_0_target.status` is `present`), or `absent` when it does not;
+- the age-0 persons' ESS, the same ESS on the base frame at its
+  pre-calibration weights and their ratio, and the number of records holding
+  half the age-0 weight.
+
+The pass rule grades the count alone, with one threshold in the module,
+which the entry declares and the battery pins: only when the target is on the
+surface, the weighted age-0 persons are within 2% of it
+(`_AGE_0_TARGET_RELATIVE_TOLERANCE`). Without the target the count is
+recorded, not graded. The target is the compiled national `census_pep`
+resident-population target at ages [0, 1), found by its metadata or by its
+name (`census_pep.cy2024.national_resident_population_age.age_0.population`).
+The build passes the release year as `period`, so the gate requires a match
+on the `cyYYYY` in the name or, for a metadata-only target, on `spec.period`.
+The gate fails if a target's metadata or period contradicts its matching
+name or if more than one target matches the release year.
+
+The ESS figures are recorded as information and do not fail the signal: the
+count check is the one that addresses the weighted count, which is what
+microcosm#1888 is about, and that issue's acceptance check (ask 3) is national
+age 0 within 2% of PEP, with the age-0 ESS printed beside the count. For
+reference, the default release's age-0 ESS is 232 and the 2026-11-27 national
+build's (`populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z`, 7,540
+age-0 records) is 1,476.
+
+A failure joins the release-gate failures, so only the evidence tier, with an
+owner for the line, certifies such a build. A sample build records the signal
+as information, since it fits the count with about a twentieth of the full
+file's age-0 records. The dry run lists it among the gates it cannot preview.
 
 ## What stands between main and that build
 
@@ -783,7 +853,10 @@ The reform-coverage smoke, reform validation and demographics score the written
 release H5 through one household-batched scorer
 (`_HouseholdBatchedPostExportScorer` in
 `tools/build_us_fiscal_refresh_release.py`, microcosm#956). Each used to build
-one Microsimulation over the whole file.
+one Microsimulation over the whole file. All three record and do not gate: a
+smoke probe below its floor is listed in `reform_coverage_smoke.json`, and
+certification goes on (microcosm#2088). An error while any of them scores still
+stops certification.
 
 - The scorer loads the written H5 once, binds its SHA-256, and refuses to let
   the release manifest pin different bytes.
@@ -863,7 +936,7 @@ one Microsimulation over the whole file.
   (`microcosm.build.pool_planner`, tracker task 2.6 · 2) sizes the pool
   when certification starts, from the memory budget and two figures for
   `post_export_scoring` in the per-stage cost model
-  ([`docs/us-stage-cost-model.md`](us-stage-cost-model.md)): P, the
+  ([`docs/stage-cost-model.md`](stage-cost-model.md)): P, the
   certifying process's peak, and W, one worker's peak. Both are read for
   the batch band of the largest household batch the build recorded
   (`--maximum-microsim-batch-size`, read from its scoring plan): batches of
@@ -1348,8 +1421,8 @@ It differs from a full build in these ways:
   full build's default and a third of the sampled households, so every
   batched step runs in at least three batches. An explicit value above that
   third, or `0`, is refused.
-- Checks. 35 checks are recorded as information instead of failing the
-  build: the 25 whose verdict can change with about twenty times fewer
+- Checks. 36 checks are recorded as information instead of failing the
+  build: the 26 whose verdict can change with about twenty times fewer
   households, and the 10 whose dependence on the household count the code
   does not settle (the full-file value that decides them is not recorded).
   `US_SAMPLE_INFORMATIONAL_CHECKS` in the release tool lists them, each with
@@ -1402,15 +1475,13 @@ No tier certifies a sample build: `tools/certify_build.py`
 refuses it with or without `--evidence-release`. Its files start no later
 build and are no check's reference, since a later build would otherwise
 calibrate a sample under an ID that claims none. The release refuses any
-file under its `--out` as `--base-h5` (even beside
-`--export-input-mass-reference-h5`), `--selection-source-h5`,
+file under its `--out` as `--base-h5`, `--selection-source-h5`,
 `--selection-source-manifest`, `--warm-start-calibration-npz`,
-`--ssi-take-up-prior-weight-basis`, `--input-mass-reference-h5`,
-`--export-input-mass-reference-h5` or `--incumbent-diagnostics`. The
-preflight (`tools/preflight_us_release_gates.py`) refuses its H5 as
-`--export-input-mass-reference-h5`, and the probe
-(`tools/probe_us_post_export.py`) refuses its directories and files as the
-reference. A sample build that stopped before writing its record is known by
+`--ssi-take-up-prior-weight-basis`, `--input-mass-reference-h5` or
+`--incumbent-diagnostics`. The export input-mass check's reference is the
+national line's current build, which no sample build is, and the probe
+(`tools/probe_us_post_export.py`) refuses a sample build's directories and
+files as the reference. A sample build that stopped before writing its record is known by
 the ID in its `build_incomplete.json`, which is read before any earlier
 build's record in the same `--out`. Its `--out` awaits no certification, so a
 later build may write into it.

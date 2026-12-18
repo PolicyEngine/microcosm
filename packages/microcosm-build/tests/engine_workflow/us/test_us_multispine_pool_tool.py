@@ -106,7 +106,7 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
         assert published_transfer["completion"] == {
             "status": "complete",
             "group_count": 19,
-            "target_count": 71,
+            "target_count": 72,
             "residual_null_rows": 0,
         }
         calibrated = [
@@ -418,7 +418,16 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#1973's local ssa clause moves it again.
             # microcosm#2040's positive_probability in microcosm.fit.qrf moves
             # it again through the module's attested bytes; no draw changes.
-            "spec_sha256": 'b16c74bc7f2d55b89266c30ff025d4099c42dcfb92319ad1861b51906a80bf89',
+            # microcosm#1712 part B's SNAP state stage moves it again through
+            # the seed protocol; without its three new arguments no draw
+            # changes.
+            # microcosm#2133's export input-mass receipt register joins the
+            # package's declared resources, which moves it again.
+            # microcosm#776's entry clock and arrival-year seed site move it
+            # again.
+            # microcosm#2125's joint SNAP fill note in the stage assets moves
+            # it again.
+            "spec_sha256": '10069aa325f8abdac33f7d1ecf367d3f368331eb9e9e89f7042db8bcfed51902',
         },
     }
 
