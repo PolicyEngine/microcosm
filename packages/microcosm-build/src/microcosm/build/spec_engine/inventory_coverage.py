@@ -497,8 +497,8 @@ EXPECTED_HASHES = {
     # attested bytes; without them no draw changes.
     # microcosm#776 moves both again: the immigration stage's arrival-year
     # draw joins the protocol as the immigration_arrival_year_draw site.
-    "seed_map": '24885b28fe38204882f48d05d62893a6198065d3373c65c2cff7ddbfb5e11895',
-    "seed_protocol": 'b83fed849f98cea9a35c350c268422329e27886f05ed77070f2e73d087d184a8',
+    "seed_map": '3ed474e6c87fe5f06243c17ead17b446b056e57ed0a947119799259f28143542',
+    "seed_protocol": '2953b02e0343c7633e2a110abd274fb247d428a187e64a4c3665d0e28e1aa788',
     "source_manifest": '621fa2d9fe864022d4f25a5042350dcbf649dcadd92e71b1de06880d247c8ebb',
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
