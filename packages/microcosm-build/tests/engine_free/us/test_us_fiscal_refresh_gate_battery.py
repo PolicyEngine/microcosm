@@ -440,7 +440,7 @@ def test_a_blocked_stage_writes_what_its_site_writes_then_stops(
         {
             "status": "failed",
             "message": "Pregnancy signal gate failed.",
-            "failures": ["pregnancy_signal: stand-in."],
+            "failures": ["us_pregnancy_signal: stand-in."],
         }
     ]
 
@@ -471,22 +471,22 @@ def test_a_terminal_failure_joins_the_batch_and_blocks_when_the_battery_finishes
     assert checked.verdict == GateResult(
         name=_SPECS["us_release_input_coverage"].legacy_name,
         passed=False,
-        failures=("release_input_coverage: stand-in.",),
+        failures=("us_release_input_coverage: stand-in.",),
     )
     blocked = release._finish_national_gate_battery()
     assert blocked is not None and blocked.blocking_gate_ids == (coverage,)
     # The refusal leads with the battery's block, then names every failure
     # the record carries.
-    failures = ["Input coverage failed: release_input_coverage: stand-in."]
+    failures = ["Input coverage failed: us_release_input_coverage: stand-in."]
     refusal = release._BuildFailedReleaseGatesError(failures, blocked=blocked)
     assert refusal.blocked is blocked
     assert refusal.failures == tuple(failures)
     assert str(refusal) == (
         f"{blocked}\nRelease gates failed: Input coverage failed: "
-        "release_input_coverage: stand-in."
+        "us_release_input_coverage: stand-in."
     )
     assert str(release._BuildFailedReleaseGatesError(failures)) == (
-        "Release gates failed: Input coverage failed: release_input_coverage: stand-in."
+        "Release gates failed: Input coverage failed: us_release_input_coverage: stand-in."
     )
 
 
@@ -859,7 +859,7 @@ def test_an_allow_flag_waives_a_failure_its_gate_measured(
     assert verdict == GateResult(
         name=_SPECS["us_ecps_parity"].legacy_name,
         passed=False,
-        failures=("ecps_parity: stand-in.",),
+        failures=("us_ecps_parity: stand-in.",),
     )
     assert release._national_blocks(parity) is False
     assert release._national_enforced(parity, verdict) is None
@@ -910,7 +910,7 @@ def test_a_sample_build_records_its_informational_checks_and_goes_on(
     record = sample_checks.record()
     assert record["checks"][farm]["passed"] is False
     assert record["checks"][farm]["failures"] == [
-        "farm_business_income_signal: stand-in."
+        "us_farm_business_income_signal: stand-in."
     ]
     assert release._national_blocks(farm) is False
 

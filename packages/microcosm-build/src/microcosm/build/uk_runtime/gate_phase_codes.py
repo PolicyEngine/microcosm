@@ -233,10 +233,10 @@ def uk_terminal_only_code_hash() -> str:
     ``cut_reference`` and ``reference_surface``. ``uk_runtime.diagnostics``
     re-solves only the national line, whose problem kernel hashes it.
     ``calibration_run`` and ``release_certification`` re-solve only on a
-    bound spine, whose kernel hashes both, and ten that upstream of the solve only the spine's stage
-    and gate nodes hash re-solve only in the in-graph build
-    (``donor_uprating``, ``etb_services``, ``etb_vat``, ``frs_take_up``,
-    ``geography_ladder``, ``hmrc_capital_gains``, ``household_lineage``,
+    bound spine, whose kernel hashes both, and nine that upstream of the
+    solve only the spine's stage and gate nodes hash re-solve only in the
+    in-graph build (``donor_uprating``, ``etb_services``, ``etb_vat``,
+    ``frs_take_up``, ``hmrc_capital_gains``, ``household_lineage``,
     ``source_lineage``, ``take_up_contract``, ``uc_capital_coherence``). That
     is the terminal branch of the full gate kernel's run, and what the
     terminal gates compute through beyond the preflight's:
