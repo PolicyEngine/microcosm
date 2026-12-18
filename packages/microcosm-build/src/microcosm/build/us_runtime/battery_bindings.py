@@ -61,7 +61,6 @@ __all__ = [
     "USCheckBinding",
     "USGateSpec",
     "RETURNS",
-    "us_flag_overrides",
     "declared_value",
     "resolve_reference",
     "us_check_binding",
@@ -189,9 +188,8 @@ class USGateSpec:
             binding reads one as a failure whose line is its message, as
             the shadow reads today's.
         flags: Routed parameter to the tool's argparse destination that
-            sets it per run. The entry declares the parser's default; a
-            build that passes another value is a runtime override, which
-            the shadow records and explains.
+            also sets it per run. The entry declares the parser's default,
+            and the battery grades the entry at the declared value.
         failure_lines: For a ``mapping`` gate, the reference of the function
             that gives the mapping's failure lines, passing or failing, as
             today's verdict reads them, for a gate whose own ``failures`` do
@@ -523,36 +521,6 @@ def _verdict_of(
     return GateResult(
         name=name, passed=not failures, failures=failures, details=details
     )
-
-
-def us_flag_overrides(
-    gates: Any, specs: Sequence[USGateSpec], args: Any
-) -> dict[str, dict[str, dict[str, object]]]:
-    """The declared thresholds this build's flags overrode, by entry id.
-
-    For each ``stage_health`` entry whose gate routes a flag-set threshold,
-    a parsed value that differs from the declared one is an override.
-    """
-
-    by_check = {spec.check: spec for spec in specs}
-    overrides: dict[str, dict[str, dict[str, object]]] = {}
-    for entry in gates.gates:
-        if entry.gate != "stage_health":
-            continue
-        spec = by_check.get(entry.parameters.get("check"))
-        if spec is None:
-            continue
-        for key, destination in spec.flags.items():
-            if not hasattr(args, destination):
-                continue
-            runtime = getattr(args, destination)
-            declared = entry.parameters.get(key)
-            if not _same(declared, runtime):
-                overrides.setdefault(entry.id, {})[key] = {
-                    "declared": declared_value(declared),
-                    "runtime": declared_value(runtime),
-                }
-    return overrides
 
 
 def us_entry_thresholds(gates: Any, entry_id: str) -> dict[str, object]:
