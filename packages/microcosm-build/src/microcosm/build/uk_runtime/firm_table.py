@@ -88,6 +88,13 @@ The groups today:
   changes, so VAT is still scored on all-standard-rated supplies. It
   extends ``attributes``.
 
+One layout is not a set of groups: ``UK_FIRM_SPLIT_TABLE_LAYOUT`` (tier 2
+step H1, ``firm_split_large_records.py``, opt-in) is the layout of the T10p-3
+``step`` table (``UK_FIRM_SPLIT_BASE_GROUPS``) with the Microcosm-only
+``split_parent_firm_id`` (``UK_FIRM_SPLIT_PARENT_COLUMN``) last. The split
+adds it to the exported table, never to the generator's rows, so no group
+emits it; ``UK_FIRM_TABLE_LAYOUTS`` is unchanged.
+
 ``UK_FIRM_POLICYENGINE_UK_INPUT_STATUS`` records, for every formula-less
 policyengine-uk firm input, whether the fullest table (every group) sets it.
 The base table leaves ``firm_region`` and ``firm_legal_form`` unset, so
@@ -1136,6 +1143,34 @@ def _layouts() -> Mapping[tuple[str, ...], tuple[str, ...]]:
 #: Every valid set of export groups (names in registry order) -> its layout.
 UK_FIRM_TABLE_LAYOUTS: Mapping[tuple[str, ...], tuple[str, ...]] = _layouts()
 
+#: Tier 2 step H1 (``firm_split_large_records.py``, opt-in): the column the
+#: split adds, last. On a clone (the parent's own record included) the
+#: parent's ``firm_id``; on every other record the record's own.
+UK_FIRM_SPLIT_PARENT_COLUMN = "split_parent_firm_id"
+
+#: The export groups of the T10p-3 ``step`` table, the only table H1 splits.
+UK_FIRM_SPLIT_BASE_GROUPS: tuple[str, ...] = (
+    "attributes",
+    "paybill",
+    "employment_allowance",
+    "pay_distribution",
+    "profit",
+    "rateable_value",
+    "sic_division",
+    "labour_link",
+    "employment_allowance_takeup",
+    "rd_tax_credits",
+    "consumption",
+)
+
+#: The one layout H1 adds to the contract: the T10p-3 ``step`` layout with
+#: ``UK_FIRM_SPLIT_PARENT_COLUMN`` last. Every layout of
+#: ``UK_FIRM_TABLE_LAYOUTS`` is unchanged.
+UK_FIRM_SPLIT_TABLE_LAYOUT: tuple[str, ...] = (
+    *UK_FIRM_TABLE_LAYOUTS[UK_FIRM_SPLIT_BASE_GROUPS],
+    UK_FIRM_SPLIT_PARENT_COLUMN,
+)
+
 
 def uk_firm_export_groups(firms: pd.DataFrame) -> tuple[str, ...]:
     """Names of the export groups whose source columns ``firms`` carries.
@@ -1355,13 +1390,25 @@ def validate_uk_firm_table(df: pd.DataFrame) -> None:
     ``firm_is_public_body`` and ``firm_is_charity`` as those codes give them;
     the paybill group a
     finite non-negative ``firm_paybill`` that is zero for a firm without
-    employees.
+    employees. ``UK_FIRM_SPLIT_TABLE_LAYOUT`` (tier 2 step H1) is accepted
+    too: its groups are checked as the T10p-3 ``step`` table's, and
+    ``split_parent_firm_id`` must hold integers that each name a record that
+    is its own parent and comes no later than the record.
     """
 
     columns = tuple(df.columns)
-    groups = next(
-        (names for names, layout in UK_FIRM_TABLE_LAYOUTS.items() if layout == columns),
-        None,
+    split = columns == UK_FIRM_SPLIT_TABLE_LAYOUT
+    groups = (
+        UK_FIRM_SPLIT_BASE_GROUPS
+        if split
+        else next(
+            (
+                names
+                for names, layout in UK_FIRM_TABLE_LAYOUTS.items()
+                if layout == columns
+            ),
+            None,
+        )
     )
     if groups is None:
         raise ValueError(
@@ -1399,6 +1446,30 @@ def validate_uk_firm_table(df: pd.DataFrame) -> None:
         raise ValueError("UK firm voluntary registration needs vat_registered.")
     for group in _ordered_groups(groups):
         group.validate(df)
+    if split:
+        _validate_split_parent_column(df)
+
+
+def _validate_split_parent_column(df: pd.DataFrame) -> None:
+    """``split_parent_firm_id``: integers; each names a record of the table
+    that is its own parent and comes no later than the record."""
+
+    column = df[UK_FIRM_SPLIT_PARENT_COLUMN]
+    if not pd.api.types.is_integer_dtype(column):
+        raise ValueError(f"UK firm {UK_FIRM_SPLIT_PARENT_COLUMN} must be integers.")
+    firm_id = df["firm_id"].to_numpy(np.int64)
+    parent = column.to_numpy(np.int64)
+    if np.any(parent > firm_id):
+        raise ValueError(
+            f"UK firm {UK_FIRM_SPLIT_PARENT_COLUMN} must not follow its record."
+        )
+    own = pd.Series(parent, index=firm_id)
+    pointed = own.reindex(parent).to_numpy()
+    if np.any(pd.isna(pointed)) or np.any(pointed != parent):
+        raise ValueError(
+            f"UK firm {UK_FIRM_SPLIT_PARENT_COLUMN} must name a record that is "
+            "its own parent."
+        )
 
 
 __all__ = [
@@ -1428,6 +1499,9 @@ __all__ = [
     "UK_FIRM_REGION_CODE_TO_REGION",
     "UK_FIRM_SIC_SECTIONS",
     "UK_FIRM_SIC_SECTION_UNKNOWN",
+    "UK_FIRM_SPLIT_BASE_GROUPS",
+    "UK_FIRM_SPLIT_PARENT_COLUMN",
+    "UK_FIRM_SPLIT_TABLE_LAYOUT",
     "UK_FIRM_TABLE_COLUMNS",
     "UK_FIRM_TABLE_LAYOUTS",
     "UKFirmExportGroup",
