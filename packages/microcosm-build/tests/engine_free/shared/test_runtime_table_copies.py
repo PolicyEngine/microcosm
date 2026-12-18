@@ -120,11 +120,21 @@ _US_COPYING_A_TABLE = {
     ),
 }
 
+#: Parameters that hold a frame's whole table under a name that says nothing about
+#: an entity. The scan can't tell them from a raw survey table, so they are named here.
+_UK_TABLE_PARAMETERS = {
+    "frs_aging._lend_household_keys": "table",
+    "rowwise_geography.clone_entity_frame": "frame",
+    "spi_support._clone_support_frame": "frame",
+    "spi_support.fill_support_channel_from_source": "frame",
+}
+
 #: UK functions that still copy, under the conversion that removes the copies.
 _UK_WAITING: dict[str, frozenset[str]] = {
     "frames that share the tables they are given": frozenset(
         {
             "frs_pool.mint_frs_frame_ids",
+            "frs_pool.mint_frs_pool_ids",
             "national_frame.uk_national_frame",
             "national_frame.uk_release_identifier_tables",
             "national_sampling.UKSampledSpineRootTransform._sample",
@@ -135,6 +145,7 @@ _UK_WAITING: dict[str, frozenset[str]] = {
             "carers_allowance_take_up.redraw_carers_allowance_take_up",
             "child_benefit_take_up.redraw_child_benefit_take_up",
             "childcare_copy_take_up.redraw_childcare_copy_take_up",
+            "frs_aging._lend_household_keys",
             "frs_annual_income.add_frs_annual_income_spells",
             "frs_council_tax.UKScottishCouncilTaxLevelStageTransform.__call__",
             "frs_council_tax.add_frs_council_tax",
@@ -198,8 +209,11 @@ _UK_WAITING: dict[str, frozenset[str]] = {
             "spi_income.derive_hmrc_income_auxiliaries",
             "spi_income.impute_uk_spi_income_support",
             "spi_spine.UKFRSHMRCSpineLeavesStageTransform.__call__",
+            "spi_support._allocate_spi_prior_mass",
+            "spi_support._clone_support_frame",
             "spi_support._prepare_household_lineage",
             "spi_support.create_uk_spi_support_tables",
+            "spi_support.fill_support_channel_from_source",
             "spi_support.replace_uk_spi_support_tables",
             "was_lisa.UKWASLISAStageTransform.__call__",
             "was_wealth.UKWASWealthStageTransform.__call__",
@@ -217,6 +231,7 @@ _UK_WAITING: dict[str, frozenset[str]] = {
             "high_value_home_support._with_tables",
             "high_value_home_support.split_high_value_support_households",
             "rowwise_geography._prepare_households",
+            "rowwise_geography.clone_entity_frame",
             "spi_band_donors.stack_spi_income_band_donors",
             "spine_council_tax.localise_uk_spine_council_tax",
             "spine_geography._with_household",
@@ -298,7 +313,9 @@ def test_us_runtime_copies_a_whole_table_only_where_listed() -> None:
 
 
 def test_uk_runtime_copies_whole_tables_only_where_listed() -> None:
-    found = scan_package(_RUNTIME_PARENT / "uk_runtime")
+    found = scan_package(
+        _RUNTIME_PARENT / "uk_runtime", table_parameters=_UK_TABLE_PARAMETERS
+    )
     copying = (found.calling_frame - set(_UK_KEPT)) | found.copying_a_table
     waiting = set().union(*_UK_WAITING.values())
 
@@ -448,14 +465,60 @@ _TABLE_COPIES = {
         def step(frame):
             return {entity: _ready(frame, entity).copy() for entity in frame.entities}
     """,
+    "every_entity_but_one": """
+        def step(frame, person, ready):
+            return {
+                entity: person if entity == "person" else ready[entity].copy()
+                for entity in frame.entities
+            }
+    """,
+    "every_entity_inside_another_call": """
+        def step(frame, ready):
+            return {
+                entity: _filled(ready[entity].copy(), entity)
+                for entity in frame.entities
+            }
+    """,
+    "household_attribute": """
+        def step(result):
+            return result.household.copy()
+    """,
+    "tables_parameter_of_any_value_type": """
+        def step(tables: Mapping[str, object]):
+            return {entity: table.copy() for entity, table in tables.items()}
+    """,
+    "dictionary_filled_in_a_loop": """
+        def step(frame):
+            tables = {}
+            for entity in frame.entities:
+                tables[entity] = frame.table(entity)
+            return tables["person"].copy()
+    """,
+    "loop_over_a_tuple_of_tables": """
+        def step(frame):
+            return [table.copy() for table in (frame.person, frame.table("household"))]
+    """,
+    "loop_over_sorted_items": """
+        def step(adapter):
+            return [table.copy() for name, table in sorted(adapter.tables.items())]
+    """,
+    "name_declared_nonlocal": """
+        def step(frame):
+            table = frame.person
+            def copied():
+                nonlocal table
+                table = table.copy()
+            return copied
+    """,
 }
 
 
 @pytest.mark.parametrize("form", sorted(_TABLE_COPIES))
 def test_the_scan_finds_each_form_of_table_copy(form: str) -> None:
-    assert _scan(_TABLE_COPIES[form]) == CopyingFunctions(
-        copying_a_table={"module.step"}
-    )
+    found = _scan(_TABLE_COPIES[form])
+
+    assert found.calling_frame == set()
+    assert found.copying_a_table in ({"module.step"}, {"module.step.copied"})
 
 
 @pytest.mark.parametrize("constructor", ["Frame", "frame_module.Frame"])
@@ -523,6 +586,12 @@ _SHARING_SOURCES = {
                 return table.copy()
             return inner
     """,
+    "method_reading_a_global_named_like_a_class_attribute": """
+        class Step:
+            table = SCHEMA.person
+            def run(self):
+                return table.copy()
+    """,
     "one_column_of_every_table": """
         def step(frame):
             return {
@@ -540,6 +609,27 @@ _SHARING_SOURCES = {
 @pytest.mark.parametrize("form", sorted(_SHARING_SOURCES))
 def test_the_scan_leaves_out_code_that_copies_no_whole_table(form: str) -> None:
     assert _scan(_SHARING_SOURCES[form]) == CopyingFunctions()
+
+
+def test_the_scan_reads_a_parameter_named_as_a_table_by_its_caller() -> None:
+    source = """
+        def step(frame: pd.DataFrame, donor: pd.DataFrame):
+            return frame.copy(), donor
+    """
+    tree = ast.parse(textwrap.dedent(source))
+
+    assert scan_module(tree, "module") == CopyingFunctions()
+    assert scan_module(
+        tree, "module", table_parameters={"module.step": "frame"}
+    ) == CopyingFunctions(copying_a_table={"module.step"})
+
+
+@pytest.mark.parametrize("function", ["steps.step", "steps.gone"])
+def test_the_scan_refuses_a_table_parameter_no_function_has(tmp_path, function) -> None:
+    (tmp_path / "steps.py").write_text("def step(frame):\n    return frame\n")
+
+    with pytest.raises(ValueError, match=f"{function}: table"):
+        scan_package(tmp_path, table_parameters={function: "table"})
 
 
 def test_the_scan_names_methods_nested_functions_and_module_code() -> None:

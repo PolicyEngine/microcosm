@@ -220,17 +220,29 @@ def _measured_frame() -> Frame:
     )
 
 
-def test_created_frame_needs_memory_for_one_copy_of_its_tables() -> None:
+@pytest.mark.parametrize(
+    ("cast_prefix", "cast_dtype", "limit"),
+    [
+        pytest.param("person_amount_0", "float32", 1.2, id="one_column_cast"),
+        pytest.param("", "int64", 1.4, id="every_amount_cast"),
+    ],
+)
+def test_created_frame_needs_memory_for_one_copy_of_its_tables(
+    cast_prefix: str, cast_dtype: str, limit: float
+) -> None:
     """The peak above the input, as a share of the input tables' size.
 
-    Every amount is a declared output, as a root node declares its columns,
-    and one of them is cast. The code this replaced needed 2.70 times the
-    tables on the same frame and outputs.
+    Every amount is a declared output, as a root node declares its columns.
+    The code this replaced needed 2.70 times the tables with one of them cast.
+    With all of them cast, the peak also holds one table's cast columns, and not
+    every table's.
     """
 
     frame = _measured_frame()
     outputs = tuple(
-        Owned(entity, column, "float32" if column == "person_amount_0" else "float64")
+        Owned(
+            entity, column, cast_dtype if column.startswith(cast_prefix) else "float64"
+        )
         for entity in frame.entities
         for column in frame.table(entity).columns
         if "_amount_" in column
@@ -250,8 +262,8 @@ def test_created_frame_needs_memory_for_one_copy_of_its_tables() -> None:
     finally:
         tracemalloc.stop()
 
-    assert created.table("person")["person_amount_0"].dtype == np.float32
-    assert (peak - baseline) / table_bytes <= 1.2
+    assert created.table("person")["person_amount_0"].dtype == np.dtype(cast_dtype)
+    assert (peak - baseline) / table_bytes <= limit
 
 
 @pytest.mark.parametrize("entity", ["person", "household"])
