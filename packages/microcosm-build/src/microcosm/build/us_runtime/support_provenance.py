@@ -742,7 +742,7 @@ def _json_ready_mapping(value: Mapping[str, Any]) -> dict[str, object]:
 def us_reported_coverage_vintage_signal_gate(
     frame: _ProvenanceFrame,
     *,
-    min_vintage_rows: int | None = None,
+    us_reported_coverage_vintage_gate_min_rows: int,
 ) -> GateResult:
     """Require every pooled source vintage to carry reported-coverage signal.
 
@@ -759,14 +759,18 @@ def us_reported_coverage_vintage_signal_gate(
     Groups are ``person_support_channel`` x ``source_year`` when the channel
     column is present (ACS-spine rows also carry ``source_year``, so a
     year-only key would let ACS signal mask a missing ASEC recode), else
-    ``source_year`` alone. Every group with at least ``min_vintage_rows``
-    person rows must have, for every reported-coverage input, a boolean-like
+    ``source_year`` alone. Every group with at least
+    ``us_reported_coverage_vintage_gate_min_rows`` person rows (its entry's,
+    in ``us/gates.json``) must have, for every reported-coverage input, a boolean-like
     column with no nulls and at least one reporter. Provenance must be
     present: a missing ``source_year`` column, null source years, or an
     empty person table fail the gate rather than collapsing into one group.
 
-    Groups below ``min_vintage_rows`` (smoke pools) are recorded in the
-    details but not enforced. This is a zero-signal sentinel, not a survey
+    Below that row count a vintage is a smoke pool and zero reporters for a
+    rare flag is sampling noise; at or above it, a zero is a missing-source
+    symptom (the rarest flag, CHAMPVA at ~0.3% of persons, is expected ~15
+    times in 5,000 rows). Smaller groups are recorded in the details (as
+    ``min_vintage_rows``) but not enforced. This is a zero-signal sentinel, not a survey
     mass check: it observes that a vintage has no reporters; the #720
     cause (a source input lacking the recode) is the documented reading.
     """
@@ -776,11 +780,9 @@ def us_reported_coverage_vintage_signal_gate(
     # charter (provenance owners only may read the support channel).
     from microcosm.build.us_runtime.cps_carried import (
         US_REPORTED_COVERAGE_PERSON_INPUTS,
-        US_REPORTED_COVERAGE_VINTAGE_GATE_MIN_ROWS,
     )
 
-    if min_vintage_rows is None:
-        min_vintage_rows = US_REPORTED_COVERAGE_VINTAGE_GATE_MIN_ROWS
+    min_vintage_rows = us_reported_coverage_vintage_gate_min_rows
     person = frame.table("person")
     missing = [
         column

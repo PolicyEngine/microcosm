@@ -531,10 +531,12 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # Any byte edit to a module the protocol attests moves this digest: last,
     # the child SSI stage's fixed-cutoff callback in source_runtime and the
     # under-18 band's exact capacity and reporter floor in ssi_take_up
-    # (microcosm#453).
+    # (microcosm#453); before it, the national gates taking their thresholds
+    # from us/gates.json alone (microcosm#1585 item 11), which changed eight
+    # attested modules' bytes.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == 'e666860f12f908bf3d0b5ada616c2bb1620b8549c7ea48ea3acd0871a1686f92'
+        == 'ab45cff792e230709aa9130d6f5af864ec253863514d0fde10274baeb5b6e9d1'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

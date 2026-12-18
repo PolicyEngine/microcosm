@@ -16,6 +16,9 @@ from test_support.microcosm_build.us_fiscal_refresh_builder import (
     load_builder_module,
     ssi_prior_final_artifact_payload,
 )
+from test_support.microcosm_build.us_national_gate_battery import (
+    armed_national_gate_battery,
+)
 
 
 def test_ssi_candidate_amount_uses_december_person_values() -> None:
@@ -322,12 +325,13 @@ def test_enforce_ssi_delivery_returns_batch_failures_and_writes_the_basis(
     release_dir = tmp_path / "release"
     release_dir.mkdir()
 
-    failures, gate_result = builder._enforce_ssi_take_up_delivery(
-        diagnostics,
-        targets=_SSI_BAND_TARGETS,
-        release_dir=release_dir,
-        telemetry=None,
-    )
+    with armed_national_gate_battery(builder, tmp_path / "out"):
+        failures, gate_result = builder._enforce_ssi_take_up_delivery(
+            diagnostics,
+            targets=_SSI_BAND_TARGETS,
+            release_dir=release_dir,
+            telemetry=None,
+        )
 
     assert failures
     # The returned gate result is the manifest receipt for this run.
@@ -358,12 +362,13 @@ def test_enforce_ssi_delivery_passes_in_tolerance_and_writes_nothing(
     release_dir = tmp_path / "release"
     release_dir.mkdir()
 
-    failures, gate_result = builder._enforce_ssi_take_up_delivery(
-        diagnostics,
-        targets=_SSI_BAND_TARGETS,
-        release_dir=release_dir,
-        telemetry=None,
-    )
+    with armed_national_gate_battery(builder, tmp_path / "out"):
+        failures, gate_result = builder._enforce_ssi_take_up_delivery(
+            diagnostics,
+            targets=_SSI_BAND_TARGETS,
+            release_dir=release_dir,
+            telemetry=None,
+        )
 
     assert failures == []
     assert gate_result.passed
@@ -390,12 +395,13 @@ def test_enforce_ssi_delivery_survives_unwritable_retry_artifact(
     release_dir = tmp_path / "release"
     release_dir.mkdir()
 
-    failures, gate_result = builder._enforce_ssi_take_up_delivery(
-        diagnostics,
-        targets=_SSI_BAND_TARGETS,
-        release_dir=release_dir,
-        telemetry=None,
-    )
+    with armed_national_gate_battery(builder, tmp_path / "out"):
+        failures, gate_result = builder._enforce_ssi_take_up_delivery(
+            diagnostics,
+            targets=_SSI_BAND_TARGETS,
+            release_dir=release_dir,
+            telemetry=None,
+        )
 
     assert failures
     assert not gate_result.passed

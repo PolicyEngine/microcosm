@@ -499,11 +499,14 @@ EXPECTED_HASHES = {
     # attested bytes; without them no draw changes.
     # microcosm#776 moves both again: the immigration stage's arrival-year
     # draw joins the protocol as the immigration_arrival_year_draw site.
+    # Taking the national gates' thresholds from us/gates.json alone, once the
+    # battery decided (microcosm#1585 item 11), moves both again: eight
+    # attested modules' bytes change; no draw does.
     # microcosm#453's child-disability stage moves both again: its donor and
     # tie draws join the protocol, which attests the module that makes them.
-    "seed_map": '3eeedf1f364a3f69450db43f37e65757cbac5a992ca6ad671651ff84cd7ef6dc',
-    "seed_protocol": 'dd08f0ae0e33f715c0fb4da7d6cc85b51a1d026a4dab4e5edd5ef76a4cfbe6fc',
-    "source_manifest": '9bc0d2f2c0dcf6cee7ae9bb78b01992593885f92c9500770deac0615ef3c92e1',
+    "seed_map": '1ff5e770b51b32b5aec1c5e9206e6f9d0c865adc0bba15d5aa969e19827c1d3b',
+    "seed_protocol": 'dbe02314ff6124b6057c1ab7970c244ffb9e7d4e10c4e4135eed9dfb38d9a473',
+    "source_manifest": '621fa2d9fe864022d4f25a5042350dcbf649dcadd92e71b1de06880d247c8ebb',
     "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
