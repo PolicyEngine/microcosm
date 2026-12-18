@@ -178,6 +178,7 @@ def _fixture_model(stage, stage_cost_model):
                             "tree_peak": _peak(9 * GIB),
                             "main_process_peak": _peak(2 * GIB),
                             "worker_peak": _peak(3 * GIB),
+                            "one_worker_peak": _peak(5 * GIB),
                             "cpu_seconds": {
                                 "seconds": 100.0,
                                 "source": "stage_end_figures",
