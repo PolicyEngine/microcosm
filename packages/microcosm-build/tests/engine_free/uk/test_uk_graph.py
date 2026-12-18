@@ -2466,13 +2466,7 @@ def _whole_registry_walk(kernel_class: type) -> _KernelWalk:
             )
         )
     walk, met, core_names = _walk(roots, seeds, _HELPER_SCOPE, halts=_KERNEL_STOPS)
-    return _KernelWalk(
-        walk.reach,
-        walk.stops,
-        walk.core,
-        {item: namers for item, namers in met.items() if item != _GATE_REGISTRY},
-        core_names,
-    )
+    return _KernelWalk(walk.reach, walk.stops, walk.core, met, core_names)
 
 
 #: The engine each gate battery's kernel is built with, and the evidence
@@ -3584,11 +3578,12 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
         for sub in ast.walk(plan)
     )
 
-    # The gate registry: the bound spine derives its gate digests through it,
-    # in _manifest_digests, which returns the battery run's digests alone.
-    # The gate batteries' runs evaluate through it, and each phase is followed
-    # past it into the gates it declares; the national gates' run evaluates
-    # through it too, and they are walked past it to its whole reach.
+    # The check registry: the bound spine derives its gate digests through
+    # it, in _manifest_digests, which returns the battery run's digests
+    # alone. The gate batteries' runs evaluate through it, and each phase is
+    # followed past it into the checks it declares; the national gates' run
+    # evaluates through it too, and is followed past it into the UK
+    # bindings' whole reach (_whole_registry_walk).
     registry = _GATE_REGISTRY
     assert namers[registry] == {
         "uk.full.bound_spine@1": frozenset(
@@ -3603,12 +3598,15 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
         "uk.full-gates@1": frozenset(
             {(graph_terminal.__name__, "UKFullGateKernel.run")}
         ),
+        "uk.full.national-gates@1": frozenset(
+            {(graph_national.__name__, "UKNationalGateKernel.run")}
+        ),
     }
     assert set(namers[registry]) - {"uk.full.bound_spine@1"} == set(
         _GATE_BATTERY_KERNELS
-    )
+    ) | set(_WHOLE_REGISTRY_KERNELS)
     for ref in _WHOLE_REGISTRY_KERNELS:
-        assert registry not in _kernel_rule_walks()[ref][ref].walk.met, ref
+        assert registry in _kernel_rule_walks()[ref][ref].walk.met, ref
     assert _kernel_walk(type(kernels["uk.full.national-gates@1"])).met[
         registry
     ] == frozenset({(graph_national.__name__, "UKNationalGateKernel.run")})

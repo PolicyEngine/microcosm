@@ -32,7 +32,10 @@ from microcosm.build.gate_battery import (
     GateStatus,
 )
 from microcosm.build.gates import GateResult
-from microcosm.build.uk_runtime.battery_bindings import UK_STAGE_RECEIPT_CHECKS
+from microcosm.build.uk_runtime.battery_bindings import (
+    UK_STAGE_RECEIPT_CHECKS,
+    UKStageReceiptBinding,
+)
 from microcosm.build.uk_runtime.weighted_integrity import (
     UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE,
     UK_INPUT_MASS_REFERENCE_REGISTRY,
@@ -293,13 +296,14 @@ class TestMirrorConstants:
         # entry whose binding has an evidence hook, except uk_target_surface,
         # whose hook attests nothing for its empty parameters. Every
         # stage receipt entry is among them: each receipt check's binding
-        # attests its stage's receipt.
+        # (UKStageReceiptBinding) attests its stage's receipt.
         spec = load_country_spec("uk")
         entries = {entry.id: entry for entry in spec.gates.gates}
         hooked = {
             entry_id
             for entry_id, entry in entries.items()
-            if UK_BINDINGS[entry.gate].evidence is not None
+            if isinstance(UK_BINDINGS[entry.gate], UKStageReceiptBinding)
+            or UK_BINDINGS[entry.gate].evidence is not None
         }
         silent = entries["uk_target_surface"]
         assert silent.id in hooked
