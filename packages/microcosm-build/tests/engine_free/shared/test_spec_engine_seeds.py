@@ -151,6 +151,10 @@ AUDITED_SOURCE_BY_SITE = {
         ),
         "packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py",
     ),
+    **dict.fromkeys(
+        ("child_disability_donor_draw", "child_disability_tie_draw"),
+        "packages/microcosm-build/src/microcosm/build/us_runtime/child_disability_donor.py",
+    ),
     "ssi_take_up_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/ssi_take_up.py",
     "medicaid_take_up_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/medicaid_take_up.py",
     "snap_state_take_up_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/snap_state_take_up.py",
@@ -262,7 +266,9 @@ def test_f0_legacy_protocol_contains_no_block_first_draw_site() -> None:
 
 def test_audited_source_manifest_is_independent_and_total() -> None:
     assert set(AUDITED_SOURCE_BY_SITE) == EXPECTED_LEGACY_V1_SITES | {
-        "immigration_arrival_year_draw"
+        "child_disability_donor_draw",
+        "child_disability_tie_draw",
+        "immigration_arrival_year_draw",
     }
     assert set(AUDITED_SOURCE_BY_SITE) == {
         site.id
@@ -508,10 +514,17 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
 
     assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1"}
     assert len(LEGACY_V1_PROTOCOL.sites) == 53
-    assert len(LEGACY_V1_1_PROTOCOL.sites) == 53
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 55
+    child_draws = {"child_disability_donor_draw", "child_disability_tie_draw"}
     assert {site.id for site in LEGACY_V1_1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_PROTOCOL.sites
-    } == {"immigration_arrival_year_draw"}
+    } == child_draws | {"immigration_arrival_year_draw"}
+    assert {
+        LEGACY_V1_1_PROTOCOL.site(site).seed_material[1:] for site in child_draws
+    } == {
+        ("literal_salt=child_disability:donor", "person_source_id"),
+        ("literal_salt=child_disability:tie", "person_source_id"),
+    }
     assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     } == {"source_joint_count_calibration"}
@@ -526,11 +539,14 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # microcosm#2040's regularised sign gate in microcosm.fit.qrf, with the
     # shared classifier's settings in microcosm.fit.categorical, moves it
     # again.
+    # microcosm#453's fixed-cutoff callback for the child SSI stage in
+    # source_runtime and the under-18 band's exact capacity and reporter
+    # floor in ssi_take_up move it again.
     # microcosm#1928's adult-band fence for the L0+refit arm, in ssi_take_up's
     # docstring, moves it again.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '93a3c194444439c52d26a4a1053703f044dfd7de85e91835a61bdf711d5cd960'
+        == '783a037655759f70b10fea28befcd790b6d7f05d548704d1f37a453592d17212'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

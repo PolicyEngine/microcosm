@@ -69,6 +69,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # again through the module's attested bytes; no draw changes.
     # microcosm#1712 part B's SNAP state stage moves it again through the
     # seed protocol; without its three new arguments no draw changes.
+    # microcosm#453's child-disability stage moves it again through the seed
+    # protocol: it edits source_runtime and ssi_take_up, which legacy-v1
+    # attests. Its two draws join only legacy-v1.1, which this fixture doesn't
+    # select.
     # The immigration stage's entry clock and its new seed site,
     # immigration_arrival_year_draw (microcosm#776), move the immigration
     # stage's attested bytes and the seed protocol, and the clock's years
@@ -80,7 +84,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # microcosm#1928's adult-band fence for the L0+refit arm, in ssi_take_up's
     # docstring, moves it again through the seed protocol.
     assert first.spec_sha256 == (
-        '5496c9679cf76a3fdb8f640e3d01e3e0d70505a210d0c84ed67b39448ab4e610'
+        '732f1afd1a499529b2bd50fa235a320fcadbb5b45fc8a01bcf4827830d904d50'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

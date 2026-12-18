@@ -20,6 +20,7 @@ from microcosm.build.us_runtime.adult_care import (
 from microcosm.build.us_runtime.capital_gain_distributions import (
     split_us_component_by_share_from_manifest,
 )
+from microcosm.build.us_runtime.child_disability import with_us_child_disability
 from microcosm.build.us_runtime.child_support import (
     derive_us_child_support_from_manifest,
     impute_us_child_support_to_puf_support_from_manifest,
@@ -110,6 +111,7 @@ __all__ = [
     "calibrate_us_binary_assignment_joint_targets_from_manifest",
     "compute_us_ratio_from_manifest",
     "derive_us_childcare_from_manifest",
+    "derive_us_child_disability_from_manifest",
     "derive_us_child_support_from_manifest",
     "derive_us_disability_benefits_from_manifest",
     "derive_us_energy_subsidy_from_manifest",
@@ -310,6 +312,7 @@ def us_source_operation_handlers() -> Mapping[str, SourceOperationHandler]:
         ),
         "compute_ratio": compute_us_ratio_from_manifest,
         "derive_adult_care_inputs": derive_us_adult_care_from_manifest,
+        "derive_child_disability": derive_us_child_disability_from_manifest,
         "derive_childcare_inputs": derive_us_childcare_from_manifest,
         "derive_child_support_inputs": derive_us_child_support_from_manifest,
         "derive_disability_benefits": derive_us_disability_benefits_from_manifest,
@@ -379,6 +382,41 @@ def us_source_operation_handlers() -> Mapping[str, SourceOperationHandler]:
         "split_component_by_share": split_us_component_by_share_from_manifest,
         "support_clip": support_clip_us_source_output_from_manifest,
     }
+
+
+def derive_us_child_disability_from_manifest(
+    frame: pd.DataFrame | None,
+    operation: SourceOperationSpec,
+    context: SourceRuntimeContext,
+) -> pd.DataFrame:
+    """Use the builder's December probe and fixed-criteria recalculation."""
+
+    if operation.kind != "derive_child_disability" or operation.parameters:
+        raise SourceRuntimeError("Unexpected child disability operation or parameters.")
+    if frame is None:
+        raise SourceRuntimeError("Child disability needs a December SIPP table.")
+    extra = context.config.extra
+    required = {
+        "frame",
+        "probe_uncapped_ssi",
+        "fixed_uncapped_ssi",
+        "target",
+        "reporter_source_ids",
+    }
+    missing = sorted(required.difference(extra))
+    if missing:
+        raise SourceRuntimeError(f"Child disability missing builder inputs: {missing}")
+    result, _ = with_us_child_disability(
+        extra["frame"],
+        sipp_donor=frame,
+        seed=context.config.seed,
+        probe_uncapped_ssi=extra["probe_uncapped_ssi"],
+        fixed_uncapped_ssi=extra["fixed_uncapped_ssi"],
+        target=extra["target"],
+        reporter_source_ids=extra["reporter_source_ids"],
+        prior_basis=extra.get("prior_basis"),
+    )
+    return result.table("person")
 
 
 def aggregate_us_person_to_tax_unit_from_manifest(

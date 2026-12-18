@@ -1472,7 +1472,9 @@ It differs from a full build in these ways:
   not read, still fails it, as either fails the build. The report's
   `inputs.sample` names the sample and the checks the build recorded before
   the dry run stopped, with their results; those include recorded checks no
-  group grades.
+  group grades. Like a full build's dry run, it adds `-dry-run` to the
+  telemetry run ID its options give (the release ID, when there is one), so
+  that the release that follows has a telemetry run ID of its own.
 - Options refused. `--sample-receipt` requires `--base-h5` and `--no-staging`
   (the staging contract records full runs only), and refuses
   `--pool-manifest`, `--exact-k`, `--evidence-release` (no tier certifies a
