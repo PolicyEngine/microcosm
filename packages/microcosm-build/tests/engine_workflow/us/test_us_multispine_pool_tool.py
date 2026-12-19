@@ -432,7 +432,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#2040's regularised sign gate moves it again.
             # microcosm#453's child-disability stage moves it again.
             # microcosm#2173's federal pension leaf moves it again.
-            "spec_sha256": '9df9cb06fb77a5d7d1c0fab859baa96a88a00663b58524e5b4cf4ba4ccab8fad',
+            # microcosm#1928's adult-band fence for the L0+refit arm, in
+            # ssi_take_up's docstring, moves it again through the seed protocol.
+            "spec_sha256": '295b093523bd11dc02291204f88f54884f6073fb3a414bfb00fc582d527426c7',
         },
     }
 

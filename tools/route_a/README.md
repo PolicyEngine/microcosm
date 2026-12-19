@@ -804,6 +804,110 @@ ladder. The existing comparison covers only the first two of 24 outer stages;
 it does not prove Mac/Linux equality for the remaining stages. The receipt
 identifies produced bytes; release gates and certification still run locally.
 
+## Building on another run's base
+
+`BASE_FROM_RUN` names the run directory (`run-<12-character commit>`) of an
+earlier run whose accepted base this run's release builds on. It must be an
+absolute path holding `base-sup/ACCEPTED` and `base.sha256`. The run then:
+
+- builds no base and reads none of the base's raw inputs, so the input check
+  and `--resolve` list only the release's inputs;
+- checks that the base H5 still hashes to the digest the earlier run recorded
+  in `base.sha256`, and stops otherwise;
+- links the earlier run's compiled target frame
+  (`release-checkpoints/target_frame_checkpoint.h5`) into its own checkpoint
+  root before the release starts, or copies it across filesystems. The release
+  reuses the frame only when its identity matches: the base H5, the staged
+  frame, the engine version, the feed's target registry and the SSI inputs,
+  never the commit or the calibration arm. Otherwise it compiles its targets
+  again and writes its own frame, which replaces only this run's link;
+- writes and prunes nothing in the earlier run's directory;
+- names the earlier run in `base_from_run` in `ROUTE_A_BUILT.json` and
+  `ROUTE_A_DONE.json`.
+
+Give such a run a `RUN_ROOT` of its own, so its log, lock and hand-offs stay
+apart from the earlier run's.
+
+## The sparse cut of build 12693b9db
+
+`sparse_cut.sh` cuts the dense national build
+`populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z` to about 57,240
+households in one command: Route A on that run's accepted base, the L0+refit
+arm with `--l0-target-records 57240 --fence-ssi-adult-bands`, then
+certification at the certified tier and both preflights, with no stop in
+between. Nothing is published. Run it from a checkout of its commit, on the
+machine that holds the dense run:
+
+```bash
+git fetch origin && git checkout --detach <commit>
+bash tools/route_a/sparse_cut.sh
+```
+
+It reads the dense run's settings (`ROUTE_A_ENV`, or `route_a.env` beside the
+script) and that run's recorded release arguments (`release-config.json`), and
+sets:
+
+- `COMMIT` to the checkout's `HEAD`, with `REQUIRE_ON_MAIN=0` and an empty
+  `PREFLIGHT_COMMIT` (the build commit);
+- `RUN_ROOT` to `<the dense run's root>-sparse-cut`, followed by
+  `-<households>`, `-x<cap>` and `-tw<digest>` when the count, the cap or
+  per-target loss weights are set, so a cut with other settings never resumes
+  or certifies an earlier cut's build (the digest is the first 8 hex digits
+  of the sha256 of the sorted weight entries, so their order does not matter);
+- `BASE_FROM_RUN` to `<RUN_ROOT of the settings>/run-12693b9db03d`;
+- `RELEASE_EXTRA_ARGS` to the dense release's extra arguments without
+  `--dense-default-dataset` and without the retired
+  `--export-input-mass-reference-h5`, with the household count, the fence and
+  any weight cap and per-target loss weights set. `EXPORT_MASS_REF_H5` is
+  cleared, since the driver resolves the export input-mass reference itself
+  (microcosm#2088);
+- `ROUTE_A_CERTIFY=1` at the `certified` tier, with the release-gate dry run on.
+
+The settings it runs with are written to `<RUN_ROOT>/route_a.sparse_cut.env`.
+`SPARSE_CUT_FROM_RUN`, `SPARSE_CUT_RUN_ROOT` and `SPARSE_CUT_HOUSEHOLDS` override
+the dense run's directory, the new root and the household count.
+`SPARSE_CUT_MAX_WEIGHT_RATIO` passes `--max-weight-ratio` to the release, in
+place of any the dense release set; unset, the release tool's default of 5
+holds. The L0+refit arm applies it to both stages, and the refit measures it
+from the selection's weights, so a final weight can reach the cap squared
+times its base weight.
+`SPARSE_CUT_TARGET_LOSS_MULTIPLIERS` takes space-separated
+`NAME@PERIOD=MULTIPLIER` entries, `NAME@PERIOD` a row name of the calibration
+diagnostics, and passes each to the release as `--target-loss-multiplier`, in
+place of any the dense release set. The release multiplies that target's loss
+weight after the standard weighting and any family multipliers, renormalizes
+the weights to mean 1, and records the multipliers in the calibration
+diagnostics; both stages of the L0+refit arm calibrate with those weights.
+Before anything runs, the script checks each name against the dense build's
+`calibration_diagnostics.json` when the dense run kept one. For example,
+`SPARSE_CUT_TARGET_LOSS_MULTIPLIERS=irs_soi.ty2022.historic_table_2.us.all.income_tax_liability_amount@2024=4`
+weights the critical federal income tax liability target four times as much
+as the standard formula does.
+`bash tools/route_a/sparse_cut.sh --resolve` checks the inputs and pins without
+running a stage. A rerun resumes from the accepted stages. At the end the
+script packs the run's logs and JSON (no H5, npz, checkpoint or artifact) into
+`$HOME/route-a-sparse-cut-evidence-<time>.tar.gz` and prints the path; its exit
+code is the driver's.
+
+The household count is a search. The L0 penalty starts at the fixed
+`--l0-refit-lambda-share` penalty and moves until the selection keeps 57,240
+households within 5%, in at most 10 selection solves; the refit then
+calibrates the households kept. `default_dataset.l0_budget_search` in the
+build's `build_record.json` lists each penalty tried and the households it
+kept. Under mass conservation and a weight cap of c, the kept households must
+carry at least 1/c of the base's weight (a fifth at the default 5x), so the
+search can settle above the count when fewer households cannot carry it.
+
+`--fence-ssi-adult-bands` fences the adult SSI recipient bands (18-64 and 65+)
+on the L0+refit arm, as `--dense-default-dataset` does on the dense arm: their
+misses ship in the SSI scorecard as known boundaries and do not fail the
+build. Until the child disability stage lands (microcosm#453), the build cannot
+deliver most under-18 SSI recipients, and a solve that hits the 51 state SSI
+recipient totals, which count children, fills that gap with adult recipients.
+The current default, `populace-us-2024-spm-20260915`, carries the same child
+gap. Without the flag the L0+refit arm keeps hard enforcement, and the
+`--exact-k` arm always does.
+
 ## Staging and the Build progress tab
 
 For a new release with staging enabled, the config contains the wrapper path

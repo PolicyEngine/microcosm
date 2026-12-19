@@ -542,9 +542,11 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # microcosm#453's fixed-cutoff callback for the child SSI stage in
     # source_runtime and the under-18 band's exact capacity and reporter
     # floor in ssi_take_up move it again.
+    # microcosm#1928's adult-band fence for the L0+refit arm, in ssi_take_up's
+    # docstring, moves it again.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '7355d791a1caac182978e31fd3c6e918b181fb824100f02e0aad2a34d75e4516'
+        == '813586fdda784200f22f99d2009439ceb58cb4bf58d0ce087ec38c24bb18008a'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
