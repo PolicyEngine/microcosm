@@ -414,8 +414,8 @@ def _run_materialize(
     real code. ``seen`` collects the frame materialize hands to the SSI and
     Medicaid step; ``replacement`` replaces that frame for every later step;
     ``stop_after_draw`` is called with that frame and then stops the run.
-    The stage saves its gate battery outcomes in the checkpoint's
-    ``gate_battery`` folder when it completes. ``workers`` is the stage's
+    The step saves its check results in the checkpoint's
+    ``check_results`` folder when it completes. ``workers`` is the step's
     ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, if not
     ``None``; ``materialize_calls`` collects the options the stage hands
     the engine pass, and ``take_up_calls`` those it hands the SSI and
@@ -758,7 +758,7 @@ def test_sampled_materialize_never_loads_the_whole_staging_frame(
     assert whole_loads == []
 
 
-#: The gate battery entries of materialize's two checks on the staging frame.
+#: The entries of materialize's two checks on the staging frame.
 _STAGING_CHECKS = (
     "us_local_hours_materialize",
     "us_local_self_employment_identity_materialize",
@@ -768,20 +768,23 @@ _STAGING_CHECKS = (
 def test_sampled_materialize_grades_its_staging_checks_as_full_size_does(
     module, monkeypatch, tmp_path, small_staging
 ) -> None:
-    """The hours and self-employment checks are gate battery entries
-    (microcosm#1585 item 11), graded on the frame before the draw. On the
-    column subset a reduced-size run loads, the battery records the outcomes
-    it records on the whole frame, and neither fails closed."""
+    """The hours and self-employment checks are stages of the step's check
+    run (microcosm#2172), graded on the frame before the draw. On the column
+    subset a reduced-size run loads, the run records the outcomes it records
+    on the whole frame, and neither fails closed."""
 
     saved = {}
     for fraction in (0.10, 1.0):
         checkpoint_dir = tmp_path / f"checkpoint_{fraction}"
         _run_materialize(module, monkeypatch, small_staging, checkpoint_dir, fraction)
-        outcomes = json.loads(
-            (checkpoint_dir / "gate_battery" / "materialize.outcomes.json").read_text()
-        )["outcomes"]
+        (part,) = json.loads(
+            (checkpoint_dir / "check_results" / "materialize.json").read_text()
+        )["parts"]
         saved[fraction] = {
-            row["id"]: row for row in outcomes if row["id"] in _STAGING_CHECKS
+            outcome["entry"]: outcome
+            for stage in part["stages"]
+            for outcome in stage["outcomes"]
+            if outcome["entry"] in _STAGING_CHECKS
         }
     assert set(saved[0.10]) == set(_STAGING_CHECKS)
     assert {row["status"] for row in saved[0.10].values()} == {"passed"}
