@@ -25,6 +25,7 @@ ALLOWED_REFERENCE_PROFILE_RESOLVER_VERSIONS = frozenset(
 )
 SCALE_MONEY_AND_INTERVALS = "scale_money_and_intervals"
 SCALE_MONEY = "scale_money"
+BIND_MEASUREMENT_COUNTS = "bind_measurement_counts"
 REQUIRES_REFERENCE_PROFILE_RESOLUTION = "requires_reference_profile_resolution"
 REQUIRES_PREREQUISITES = "requires_prerequisites"
 REFERENCE_DOCUMENT_KEYS = frozenset(
@@ -436,6 +437,47 @@ def _validate_money_roster(transform: Mapping, by_name: Mapping) -> list[str]:
     return money
 
 
+def _validate_count_roster(transform: Mapping, by_name: Mapping) -> list[str]:
+    """Validate a count-only measurement-bound roster without money scaling."""
+    counts = _explicit_names(transform, "reference_names")
+    if set(counts) - set(by_name):
+        raise ValueError("A profile names missing count references.")
+    if any(
+        by_name[name].get("metadata", {}).get("reference_value_kind") != "count"
+        for name in counts
+    ):
+        raise ValueError("Measurement count roster requires count value kinds.")
+    summed = set()
+    for name in counts:
+        row = by_name[name]
+        members = _summed_members(row)
+        if members is not None:
+            summed.add(name)
+            if row.get("value_operation") != "sum" or row.get("value_operands", []):
+                raise ValueError(
+                    f"Summed count reference {name!r} must sum its members "
+                    "with value_operation 'sum'."
+                )
+        elif row.get("value_operation", "identity") != "identity" or row.get(
+            "value_operands", []
+        ):
+            raise ValueError(
+                f"Count reference {name!r} must have untransformed value semantics."
+            )
+    if summed:
+        seen: dict[tuple, str] = {}
+        for name in counts:
+            row = by_name[name]
+            scope = _companion_key(row, scope=True)
+            for cell in _row_cells(row):
+                other = seen.setdefault((scope, cell), name)
+                if other != name and summed & {name, other}:
+                    raise ValueError(
+                        f"References {other!r} and {name!r} share a summed member."
+                    )
+    return counts
+
+
 def _factor_companions(chosen: Mapping, by_name: Mapping) -> dict:
     """Capture roster roles and source value semantics before transforming rows."""
     companions = {}
@@ -451,6 +493,9 @@ def _factor_companions(chosen: Mapping, by_name: Mapping) -> dict:
             elif operation == SCALE_MONEY:
                 money = _validate_money_roster(transform, by_name)
                 rosters = (("money", money),)
+            elif operation == BIND_MEASUREMENT_COUNTS:
+                counts = _validate_count_roster(transform, by_name)
+                rosters = (("count", counts),)
             else:
                 continue
             for role, names in rosters:
@@ -798,7 +843,11 @@ def resolve_reference_profiles(
         for raw_transform in choice["declaration"].get("transformations", []):
             transform = _mapping(raw_transform, "reference transformation")
             operation = transform.get("operation")
-            if operation in {SCALE_MONEY_AND_INTERVALS, SCALE_MONEY}:
+            if operation in {
+                SCALE_MONEY_AND_INTERVALS,
+                SCALE_MONEY,
+                BIND_MEASUREMENT_COUNTS,
+            }:
                 if operation == SCALE_MONEY_AND_INTERVALS:
                     _interval_table_ids(transform)
                 factor_id = transform.get("factor_id")
@@ -811,7 +860,8 @@ def resolve_reference_profiles(
         for choice in chosen.values()
         for transform in choice["declaration"].get("transformations", [])
         if isinstance(transform, Mapping)
-        and transform.get("operation") in {SCALE_MONEY_AND_INTERVALS, SCALE_MONEY}
+        and transform.get("operation")
+        in {SCALE_MONEY_AND_INTERVALS, SCALE_MONEY, BIND_MEASUREMENT_COUNTS}
     }
     used_proofs = {
         binding: proofs[binding] for binding in sorted(bindings & set(proofs))
@@ -898,7 +948,7 @@ def resolve_reference_profiles(
                     "required_measurement_binding",
                     "metadata",
                 }
-            elif operation == SCALE_MONEY:
+            elif operation in {SCALE_MONEY, BIND_MEASUREMENT_COUNTS}:
                 allowed = {
                     "reference_names",
                     "operation",
@@ -912,12 +962,17 @@ def resolve_reference_profiles(
                 ALLOCATED_RESIDUAL_BY_RATIO,
                 SCALE_MONEY_AND_INTERVALS,
                 SCALE_MONEY,
+                BIND_MEASUREMENT_COUNTS,
             }:
                 raise ValueError("Unsupported reference profile transformation.")
             metadata = _profile_metadata(transform)
             if _carried_value_keys(transform):
                 raise ValueError("Reference transformations carry observed values.")
-            if operation in {SCALE_MONEY_AND_INTERVALS, SCALE_MONEY}:
+            if operation in {
+                SCALE_MONEY_AND_INTERVALS,
+                SCALE_MONEY,
+                BIND_MEASUREMENT_COUNTS,
+            }:
                 binding = transform.get("required_measurement_binding")
                 if not isinstance(binding, str) or not binding:
                     raise ValueError(
@@ -925,9 +980,12 @@ def resolve_reference_profiles(
                     )
                 if operation == SCALE_MONEY_AND_INTERVALS:
                     money, counts = _validate_companions(transform, by_name)
-                else:
+                elif operation == SCALE_MONEY:
                     money = _validate_money_roster(transform, by_name)
                     counts = []
+                else:
+                    money = []
+                    counts = _validate_count_roster(transform, by_name)
                 factor_id = transform["factor_id"]
                 factor = selected_factors[factor_id]
                 declaration = factor["declaration"]
@@ -1237,6 +1295,8 @@ def validate_reference_resolution(
                     row.get("value_operation", "identity")
                     != source.get("value_operation", "identity")
                     or row.get("value_operands", []) != source.get("value_operands", [])
+                    or row.get("expected_member_count")
+                    != source.get("expected_member_count")
                     or action.get("operand_selectors")
                     != source.get("value_operands", [])
                 ):

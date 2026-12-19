@@ -1197,7 +1197,10 @@ def _as_ratio_numerator(
         {"role": "denominator", "source_name": "unrelated_source"},
     )
     return dataclasses.replace(
-        reference, value_operation="scaled_by_ratio", value_operands=operands
+        reference,
+        value_operation="scaled_by_ratio",
+        value_operands=operands,
+        expected_member_count=None,
     )
 
 
@@ -1324,7 +1327,7 @@ class TestReferenceSets:
         assert (
             sum(row.metadata["activation_status"] == "active" for row in references)
             # G8-r2c E activates the 235 P1 wage rows and G8-x0 adds 133 rent rows.
-            == {"calibration": 81, "precal": 448, "holdout": 2}[reference_set]
+            == {"calibration": 153, "precal": 448, "holdout": 2}[reference_set]
         )
 
     def test_pre_calibration_rows_are_not_weight_calibration_targets(self) -> None:
@@ -1346,18 +1349,24 @@ class TestReferenceSets:
         } == {
             "stats_nz_population_by_age_region",
             "stats_nz_census_households_by_size_region",
+            "stats_nz_census_households_by_size_national",
             "stats_nz_census_families_by_type_region",
             "stats_nz_census_households_by_tenure_region",
             "ird_taxable_income_standin_people_by_band",
             "ird_taxable_income_standin_total_by_band",
             "ird_tax_on_taxable_income_standin_by_band",
+            "ird_taxable_income_people_by_age_band",
+            "ird_wage_salary_standin_people_by_band",
+            "ird_wage_salary_standin_total_by_band",
             "msd_main_benefit_recipients_by_program_age",
             "msd_nz_super_recipients",
+            "msd_nz_super_recipients_by_ta",
+            "msd_nz_super_recipients_by_age",
+            "msd_nz_super_recipients_by_sex",
             "msd_veterans_pension_recipients",
             "treasury_benefit_expenditure",
         }
-        # R2C-4: 36 coarse stand-in rows (income + tax) + 4 Treasury expenditure rows.
-        assert len(references) == 339
+        assert len(references) == 497
         assert {reference.metadata["target_role"] for reference in references} == {
             "calibration"
         }
@@ -4083,9 +4092,11 @@ class TestDeclaredResources:
             "household_structure",
             "housing_tenure",
             "income",
+            "income_by_age",
             "income_tax",
             "main_benefits",
             "superannuation",
+            "wages_and_salaries",
         )
         for gate_id, within, selected in (
             ("calibration_per_family_fit", 0.05, families),

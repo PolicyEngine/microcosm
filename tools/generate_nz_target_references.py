@@ -20,7 +20,7 @@ from pathlib import Path
 
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.tail_estimators import grouped_pareto_mle
-from microcosm.frame.concepts import TENURE_DOMAIN
+from microcosm.frame.concepts import SEX_DOMAIN, TENURE_DOMAIN
 
 SPEC = (
     Path(__file__).resolve().parents[1]
@@ -97,6 +97,161 @@ IRD_STANDIN_COUNT = "ird_taxable_income_standin_people_by_band"
 IRD_STANDIN_AMOUNT = "ird_taxable_income_standin_total_by_band"
 IRD_STANDIN_TAX = "ird_tax_on_taxable_income_standin_by_band"
 IRD_STANDIN_TAX_MEASURE = "individual_income_tax_before_credits"
+IRD_AGE_INCOME_CONTRACT = "ird_taxable_income_people_by_age_band"
+IRD_AGE_INCOME_BANDS = (
+    ("15_19", "15-19", "individuals_age_d", 15, 20),
+    ("20_24", "20-24", "individuals_age_e", 20, 25),
+    ("25_29", "25-29", "individuals_age_f", 25, 30),
+    ("30_34", "30-34", "individuals_age_g", 30, 35),
+    ("35_39", "35-39", "individuals_age_h", 35, 40),
+    ("40_44", "40-44", "individuals_age_i", 40, 45),
+    ("45_49", "45-49", "individuals_age_j", 45, 50),
+    ("50_54", "50-54", "individuals_age_k", 50, 55),
+    ("55_59", "55-59", "individuals_age_l", 55, 60),
+    ("60_64", "60-64", "individuals_age_m", 60, 65),
+    ("65_69", "65-69", "individuals_age_n", 65, 70),
+    ("70_74", "70-74", "individuals_age_o", 70, 75),
+    ("75_plus", "75+", "individuals_age_p", 75, None),
+)
+IRD_AGE_INCOME_TIERS_15_19 = (
+    (
+        "40k_60k",
+        "$40,000 - $60,000",
+        tuple(f"row_{r}" for r in range(48, 68)),
+        ("b01", "b02"),
+    ),
+    (
+        "60k_plus",
+        "Over $60,000",
+        tuple(f"row_{r}" for r in range(68, 189)),
+        tuple(f"b{i:02d}" for i in range(3, 13)),
+    ),
+)
+IRD_AGE_INCOME_TIERS_ADULT = (
+    (
+        "40k_60k",
+        "$40,000 - $60,000",
+        tuple(f"row_{r}" for r in range(48, 68)),
+        ("b01", "b02"),
+    ),
+    (
+        "60k_100k",
+        "$60,000 - $100,000",
+        tuple(f"row_{r}" for r in range(68, 108)),
+        ("b03", "b04", "b05"),
+    ),
+    (
+        "100k_plus",
+        "Over $100,000",
+        tuple(f"row_{r}" for r in range(108, 189)),
+        tuple(f"b{i:02d}" for i in range(6, 13)),
+    ),
+)
+WAGE_MEASUREMENT_BINDING = "ird_wage_salary_ty2027_v1"
+WAGE_STANDIN_TABLE = "ird_wage_salary_standin_ty2026"
+WAGE_STANDIN_COUNT = "ird_wage_salary_standin_people_by_band"
+WAGE_STANDIN_AMOUNT = "ird_wage_salary_standin_total_by_band"
+WAGE_STANDIN_MEASURE = "employment_income"
+WAGE_STANDIN_CUTS_DOLLARS = (
+    10_000,
+    20_000,
+    30_000,
+    40_000,
+    50_000,
+    60_000,
+    70_000,
+    80_000,
+    100_000,
+    125_000,
+    150_000,
+    200_000,
+    300_000,
+    None,
+)
+WAGE_STANDIN_REASON = (
+    "These 28 coarse wage-and-salary rows need composition's proof (R2C-1, R2C-15) "
+    "that exactly one node upstream of each calibration node, declaring measurement_id "
+    "ird_wage_salary_ty2027_v1, writes employment_income_cents and "
+    "employment_income_universe_status on person."
+)
+TA_CODES = (
+    "001",
+    "002",
+    "003",
+    "011",
+    "012",
+    "013",
+    "015",
+    "016",
+    "017",
+    "018",
+    "019",
+    "020",
+    "021",
+    "022",
+    "023",
+    "024",
+    "025",
+    "026",
+    "027",
+    "028",
+    "029",
+    "030",
+    "031",
+    "032",
+    "033",
+    "034",
+    "035",
+    "036",
+    "037",
+    "038",
+    "039",
+    "040",
+    "041",
+    "042",
+    "043",
+    "044",
+    "045",
+    "046",
+    "047",
+    "048",
+    "049",
+    "050",
+    "051",
+    "052",
+    "053",
+    "054",
+    "055",
+    "056",
+    "057",
+    "058",
+    "059",
+    "060",
+    "062",
+    "063",
+    "064",
+    "065",
+    "066",
+    "067",
+    "068",
+    "069",
+    "070",
+    "071",
+    "072",
+    "073",
+    "074",
+    "075",
+    "076",
+)
+NAMED_NZ_SUPER_TA_CODES = tuple(code for code in TA_CODES if code != "067")
+NZS_AGE_GROUPS = (
+    ("65_69", ("65_69",), 65, 70, "65-69 years"),
+    ("70_74", ("70_74",), 70, 75, "70-74 years"),
+    ("75_79", ("75_79",), 75, 80, "75-79 years"),
+    ("80_plus", ("80_84", "85_89", "90_plus"), 80, None, "80+ years"),
+)
+NZS_AGE_DENOMINATOR_MEMBERS = ("65_69", "70_74", "75_79", "80_84", "85_89", "90_plus")
+NZS_SEX_GROUPS = ("female", "male")
 TREASURY_BENEFIT_EXPENSES = (
     (
         "treasury_jobseeker_support_expenditure",
@@ -424,7 +579,7 @@ def _nz_super_scope_disclosure(inventory, members):
 
 
 def _bridge(reference, region, erp, *, members=None):
-    growth_region = "NZ" if region == "99" else region
+    growth_region = "NZ" if region in {"99", "NZ"} else region
     base = {"role": "base"}
     if members is not None:
         base["expected_member_count"] = len(members)
@@ -452,9 +607,13 @@ def _bridge(reference, region, erp, *, members=None):
             "model_rules_period": "TY2026-27",
             "bridge": "national_growth_proxy"
             if region == "99"
+            else "national_erp_density_preserving"
+            if region == "NZ"
             else "regional_erp_density_preserving",
             "bridge_status": "national-growth proxy"
             if region == "99"
+            else "national ERP growth"
+            if region == "NZ"
             else "regional ERP growth",
             "held_households_per_erp_person": "true",
             "held_census_families_per_erp_person": "true",
@@ -519,6 +678,21 @@ def calibration_bindings():
                     ],
                 }
             )
+        if region in REGIONS:
+            columns.append(
+                {
+                    "entity": "household",
+                    "name": f"household_region_{region}_size_5_plus_indicator",
+                    "predicates": [
+                        {
+                            "column": "household_region_code",
+                            "operator": "eq",
+                            "value": region,
+                        },
+                        {"column": "household_size", "operator": "ge", "value": 5},
+                    ],
+                }
+            )
         for tenure, values in TENURE.items():
             columns.append(
                 {
@@ -534,6 +708,20 @@ def calibration_bindings():
                     ],
                 }
             )
+    for size in (5, 6, 7, 8):
+        columns.append(
+            {
+                "entity": "household",
+                "name": f"household_size_{size}_indicator",
+                "predicates": [
+                    {
+                        "column": "household_size",
+                        "operator": "ge" if size == 8 else "eq",
+                        "value": size,
+                    }
+                ],
+            }
+        )
     # G8-r2c G: the coarse stand-in table's band indicators, prepared from
     # nz.income.standin's income and universe columns.
     for band_id, *_ in coarse_band_members():
@@ -544,6 +732,35 @@ def calibration_bindings():
                 "interval": {"table": IRD_STANDIN_TABLE, "band": band_id},
             }
         )
+    for band_id, *_ in coarse_wage_band_members():
+        columns.append(
+            {
+                "entity": "person",
+                "name": f"ird_wage_salary_standin_band_{band_id}_indicator",
+                "interval": {"table": WAGE_STANDIN_TABLE, "band": band_id},
+            }
+        )
+    for age_code, _, _, low, high in IRD_AGE_INCOME_BANDS:
+        tiers = (
+            IRD_AGE_INCOME_TIERS_15_19
+            if age_code == "15_19"
+            else IRD_AGE_INCOME_TIERS_ADULT
+        )
+        age_predicates = [{"column": "age", "operator": "ge", "value": low}]
+        if high is not None:
+            age_predicates.append({"column": "age", "operator": "lt", "value": high})
+        for tier_code, _, _, standin_bands in tiers:
+            columns.append(
+                {
+                    "entity": "person",
+                    "name": f"ird_age_{age_code}_income_{tier_code}_indicator",
+                    "interval_bands": {
+                        "table": IRD_STANDIN_TABLE,
+                        "bands": list(standin_bands),
+                    },
+                    "predicates": list(age_predicates),
+                }
+            )
     for code, _, low, high in RECEIPT_AGES:
         columns.append(
             {
@@ -555,13 +772,44 @@ def calibration_bindings():
                 ],
             }
         )
+    for ta_code in NAMED_NZ_SUPER_TA_CODES:
+        columns.append(
+            {
+                "entity": "person",
+                "name": f"ta_{ta_code}_indicator",
+                "predicates": [
+                    {"column": "ta_code", "operator": "eq", "value": ta_code}
+                ],
+            }
+        )
+    for age_code, _, low, high, _ in NZS_AGE_GROUPS:
+        predicates = [{"column": "age", "operator": "ge", "value": low}]
+        if high is not None:
+            predicates.append({"column": "age", "operator": "lt", "value": high})
+        columns.append(
+            {
+                "entity": "person",
+                "name": f"nzs_age_{age_code}_indicator",
+                "predicates": predicates,
+            }
+        )
+    for sex in NZS_SEX_GROUPS:
+        columns.append(
+            {
+                "entity": "person",
+                "name": f"sex_{sex}_indicator",
+                "predicates": [{"column": "sex", "operator": "eq", "value": sex}],
+            }
+        )
     return {
         "schema_version": 1,
         "country": "nz",
         "required_inputs": {
             "person": [
                 "age",
+                "sex",
                 "region_code",
+                "ta_code",
                 "person_id",
                 "person_household_id",
                 "partner_person_id",
@@ -624,7 +872,9 @@ def calibration_bindings():
                 "parent_1_person_id": {"kind": "nullable_identity"},
                 "parent_2_person_id": {"kind": "nullable_identity"},
                 "age": {"kind": "nonnegative_integer"},
+                "sex": {"values": list(SEX_DOMAIN)},
                 "region_code": {"values": regions},
+                "ta_code": {"values": list(TA_CODES)},
             },
             "household": {
                 "household_id": {"kind": "identity"},
@@ -882,13 +1132,20 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
                     dimensions={dimension: code},
                 )
                 is_family = table == "family_type"
+                is_active_size = not is_family and region in REGIONS and code <= 4
                 row_status = (
                     "requires_region_99_release_evidence"
                     if is_family and region == "99"
+                    else "requires_reference_profile_resolution"
+                    if is_active_size
                     else status
                 )
                 row_reason = (
-                    REGION_99_REASON if is_family and region == "99" else reason
+                    REGION_99_REASON
+                    if is_family and region == "99"
+                    else RESIDUAL_REASON
+                    if is_active_size
+                    else reason
                 )
                 row = _reference(
                     fact,
@@ -935,6 +1192,57 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
                         )
                         row["hierarchy"]["target_label"] += " (national-growth proxy)"
                 targets.append(row)
+    # Regional 5+ person household targets (16 mainland regions) and national
+    # large-household targets (sizes 5, 6, 7, 8+) under d1886 residual allocation.
+    size_dimension = "nz_census_2023.household_size_source_label"
+    for region in REGIONS:
+        fact = inventory.one(
+            f"stats_nz.census_2023.rc_{region}.household_size",
+            dimensions={size_dimension: 5},
+        )
+        for code in (5, 6, 7, 8):
+            inventory.one(
+                f"stats_nz.census_2023.rc_{region}.household_size",
+                dimensions={size_dimension: code},
+            )
+        row = _reference(
+            fact,
+            name=f"stats_nz_census_households_by_size_region__r{region}__n5_plus",
+            contract="stats_nz_census_households_by_size_region",
+            entity="household",
+            measure="households",
+            family="household_structure",
+            status="requires_reference_profile_resolution",
+            reason=RESIDUAL_REASON,
+            filter_column=f"household_region_{region}_size_5_plus_indicator",
+            label=f"{fact['geography']['name']} Census household size 5+, ERP-density bridge to June 2025",
+        )
+        _bridge(row, region, erp, members=[5, 6, 7, 8])
+        row["metadata"]["required_reference_profile"] = "census_residual_allocation"
+        row["hierarchy"]["target_label"] += "; d1886 profile-resolved allocation"
+        targets.append(row)
+    for code in (5, 6, 7, 8):
+        fact = inventory.one(
+            "stats_nz.census_2023.nz.household_size",
+            dimensions={size_dimension: code},
+        )
+        size_label = "8+" if code == 8 else str(code)
+        row = _reference(
+            fact,
+            name=f"stats_nz_census_households_by_size_national__n{code}",
+            contract="stats_nz_census_households_by_size_national",
+            entity="household",
+            measure="households",
+            family="household_structure",
+            status="requires_reference_profile_resolution",
+            reason=RESIDUAL_REASON,
+            filter_column=f"household_size_{code}_indicator",
+            label=f"New Zealand Census household size {size_label}, ERP-density bridge to June 2025",
+        )
+        _bridge(row, "NZ", erp)
+        row["metadata"]["required_reference_profile"] = "census_residual_allocation"
+        row["hierarchy"]["target_label"] += "; d1886 profile-resolved allocation"
+        targets.append(row)
     for region in (*REGIONS, "99"):
         for tenure, codes in (("owned", [1, 3]), ("not_owned", [2])):
             dimension = "nz_census_2023.household_tenure_source_label"
@@ -1033,6 +1341,7 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
         )
     tax_facts = {f["layout"]["source_row_id"]: f for f in tax_details}
     targets.extend(coarse_income_rows(count_facts, amount_facts, tax_facts))
+    targets.extend(coarse_age_income_rows(inventory))
     wage_facts = inventory.cells(
         "ird_wage_salary_distribution.ty2026.income_bands", measure="individuals"
     )
@@ -1042,6 +1351,19 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
     )
     if len(wage_details) != 235:
         raise ValueError("Expected 235 wage/salary detail bands")
+    wage_amount_raw = inventory.cells(
+        "ird_wage_salary_distribution.ty2026.income_bands",
+        measure="wage_salary_income_nzd",
+    )
+    wage_amount_details = sorted(
+        (f for f in wage_amount_raw if f["layout"]["table_record_kind"] == "detail"),
+        key=lambda f: int(f["layout"]["source_row_id"].removeprefix("row_")),
+    )
+    if tuple(f["layout"]["source_row_id"] for f in wage_amount_details) != WAGE_ROWS:
+        raise ValueError("Expected 235 wage/salary income detail bands rows 7-241")
+    wage_count_facts = {f["layout"]["source_row_id"]: f for f in wage_details}
+    wage_amount_facts = {f["layout"]["source_row_id"]: f for f in wage_amount_details}
+    targets.extend(coarse_wage_rows(wage_count_facts, wage_amount_facts))
     for fact in wage_details:
         precal.append(
             _reference(
@@ -1102,8 +1424,11 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
         ),
         key=lambda f: f["geography"]["id"],
     )
-    if len(ta_facts) != 67 or any(
-        f["geography"]["id"] == "nz-ta-999" for f in ta_facts
+    if (
+        len(ta_facts) != 67
+        or any(f["geography"]["id"] == "nz-ta-999" for f in ta_facts)
+        or tuple(f["geography"]["id"].removeprefix("nz-ta-") for f in ta_facts)
+        != TA_CODES
     ):
         raise ValueError("Expected 67 published TA ERP support facts, excluding TA 999")
     for fact in ta_facts:
@@ -1201,6 +1526,7 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             "June 2026 recipient snapshot stock; NZS and VP remain distinct"
         )
         destination.append(vp)
+    targets.extend(_nz_super_breakdown_rows(inventory, nz_super_members))
     targets.extend(_treasury_benefit_expenditure_rows(inventory, nz_super_members))
     documents = {}
     for reference_set, rows, filename in (
@@ -1642,6 +1968,357 @@ def coarse_band_members():
     return bands
 
 
+def coarse_wage_band_members():
+    """Native wage rows of each coarse band: (band id, lower $, upper $, row ids)."""
+    native = [
+        (row_id, _wage_upper_dollars(int(row_id.removeprefix("row_"))))
+        for row_id in WAGE_ROWS
+    ]
+    bands, lower = [], 0
+    for index, upper in enumerate(WAGE_STANDIN_CUTS_DOLLARS, start=1):
+        members = [
+            row_id
+            for row_id, cut in native
+            if (cut is None and upper is None)
+            or (cut is not None and cut > lower and (upper is None or cut <= upper))
+        ]
+        if (
+            upper is not None
+            and _wage_upper_dollars(int(members[-1].removeprefix("row_"))) != upper
+        ):
+            raise ValueError(f"Coarse wage band {index} does not end on a native cut")
+        bands.append((f"w{index:02d}", lower, upper, tuple(members)))
+        lower = upper
+    covered = [row for *_, members in bands for row in members]
+    if tuple(covered) != WAGE_ROWS:
+        raise ValueError("Coarse wage bands do not tile native rows 7-241")
+    return bands
+
+
+def coarse_wage_rows(count_facts, amount_facts):
+    """The 14 summed count rows and 14 summed wage-amount rows for TY2026."""
+    dimension = "wage_salary_band_source_label"
+    rows = []
+    specs = (
+        ("count", count_facts, WAGE_STANDIN_COUNT, "people", "people"),
+        (
+            "money",
+            amount_facts,
+            WAGE_STANDIN_AMOUNT,
+            WAGE_STANDIN_MEASURE,
+            "total",
+        ),
+    )
+    for band_id, lower, upper, members in coarse_wage_band_members():
+        for kind, facts, contract, measure, label_kind in specs:
+            row = _reference(
+                facts[members[0]],
+                name=f"{contract}__{band_id}",
+                contract=contract,
+                entity="person",
+                measure=measure,
+                family="wages_and_salaries",
+                period=2027,
+                status="requires_prerequisites",
+                reason=WAGE_STANDIN_REASON,
+                filter_column=f"ird_wage_salary_standin_band_{band_id}_indicator",
+                label=f"TY2026-27 IRD wage and salary {label_kind} {_coarse_label(lower, upper)} (rows {members[0].removeprefix('row_')}-{members[-1].removeprefix('row_')})",
+            )
+            selector = row["ledger_selector"]
+            selector.pop("aggregate_fact_key")
+            labels = [facts[member]["dimensions"][dimension] for member in members]
+            if len(set(labels)) != len(labels):
+                raise ValueError(f"Coarse wage band {band_id} repeats a native label")
+            selector["dimension_values"] = {dimension: labels}
+            row["expected_member_count"] = len(members)
+            if kind == "count":
+                row["value_operation"] = "sum"
+            row["metadata"].update(
+                {
+                    "reference_prerequisites": json.dumps(
+                        [
+                            "reference_profile:aging_index",
+                            f"measurement:{WAGE_MEASUREMENT_BINDING}",
+                        ],
+                        separators=(",", ":"),
+                    ),
+                    "required_reference_profile": "aging_index",
+                    "required_measurement_binding": WAGE_MEASUREMENT_BINDING,
+                    "reference_value_kind": kind,
+                    "interval_table_id": WAGE_STANDIN_TABLE,
+                    "native_rows": ",".join(members),
+                }
+            )
+            rows.append(row)
+    return rows
+
+
+def _coarse_wage_table():
+    bands = []
+    for band_id, lower, upper, members in coarse_wage_band_members():
+        bands.append(
+            {
+                "id": band_id,
+                "kind": "positive",
+                "upper_cent": None if upper is None else upper * 100,
+                "indicator": f"ird_wage_salary_standin_band_{band_id}_indicator",
+                "source_label": f"{_coarse_label(lower, upper)}: native rows {members[0].removeprefix('row_')}-{members[-1].removeprefix('row_')}",
+                "count_reference": f"{WAGE_STANDIN_COUNT}__{band_id}",
+                "amount_reference": f"{WAGE_STANDIN_AMOUNT}__{band_id}",
+            }
+        )
+    return {
+        "id": WAGE_STANDIN_TABLE,
+        "entity": "person",
+        "currency": "NZD",
+        "input_unit": "integer_cent",
+        "income_column": WAGE_INCOME_COLUMN,
+        "universe_column": WAGE_UNIVERSE_COLUMN,
+        "source_period": 2026,
+        "target_period": 2027,
+        "positive_band_closure": "right",
+        "nil_band": "absent",
+        "negative_income_policy": "refuse",
+        "first_lower_cut_cents": 0,
+        "source_locator": "ird_wage_salary_distribution.ty2026.income_bands rows 7-241 (14 coarse bands)",
+        "diagnostics": {
+            "boundary_window_cents": 100,
+            "alternative_positive_band_closure": "left",
+            "support_household_entity": "household",
+        },
+        "description": (
+            "Coarse TY2026 wage-and-salary bands tiling native rows 7-241 into "
+            "14 calibration bands, scaled to TY2027 by the P1 ageing factor."
+        ),
+        "bands": bands,
+    }
+
+
+def coarse_age_income_rows(inventory):
+    """38 joint TY2024 age-by-taxable-income count targets above $40,000."""
+    by_age = {}
+    for fact in inventory.cells(
+        "ird_taxable_income_distribution.ty2024.age_by_income_band"
+    ):
+        if fact["layout"]["table_record_kind"] != "detail":
+            continue
+        age_label = fact["dimensions"]["age_band_source_label"]
+        row_id = fact["layout"]["source_row_id"]
+        by_age.setdefault(age_label, {})[row_id] = fact
+    rows = []
+    for age_code, age_label, measure_id, _, _ in IRD_AGE_INCOME_BANDS:
+        age_facts = by_age[age_label]
+        tiers = (
+            IRD_AGE_INCOME_TIERS_15_19
+            if age_code == "15_19"
+            else IRD_AGE_INCOME_TIERS_ADULT
+        )
+        for tier_code, tier_label, row_ids, _ in tiers:
+            first_fact = age_facts[row_ids[0]]
+            if first_fact["observed_measure"]["source_measure_id"] != measure_id:
+                raise ValueError(
+                    f"Unexpected age-by-income measure for {age_label}: "
+                    f"{first_fact['observed_measure']['source_measure_id']!r}"
+                )
+            labels = [
+                age_facts[row_id]["dimensions"]["taxable_income_band_source_label"]
+                for row_id in row_ids
+            ]
+            if len(set(labels)) != len(labels):
+                raise ValueError(
+                    f"Age-by-income cell {age_code}/{tier_code} repeats a label"
+                )
+            row = _reference(
+                first_fact,
+                name=f"{IRD_AGE_INCOME_CONTRACT}__a{age_code}__i{tier_code}",
+                contract=IRD_AGE_INCOME_CONTRACT,
+                entity="person",
+                measure="people",
+                family="income_by_age",
+                period=2027,
+                status="requires_prerequisites",
+                reason=IRD_STANDIN_REASON,
+                filter_column=f"ird_age_{age_code}_income_{tier_code}_indicator",
+                label=f"TY2026-27 IRD taxpayers age {age_label}, taxable income {tier_label}",
+            )
+            selector = row["ledger_selector"]
+            selector.pop("aggregate_fact_key")
+            selector["dimension_values"] = {
+                "age_band_source_label": age_label,
+                "taxable_income_band_source_label": labels,
+            }
+            row["expected_member_count"] = len(row_ids)
+            row["value_operation"] = "sum"
+            row["metadata"].update(
+                {
+                    "reference_prerequisites": json.dumps(
+                        [
+                            "reference_profile:aging_index",
+                            f"measurement:{IRD_MEASUREMENT_BINDING}",
+                        ],
+                        separators=(",", ":"),
+                    ),
+                    "required_reference_profile": "aging_index",
+                    "required_measurement_binding": IRD_MEASUREMENT_BINDING,
+                    "reference_value_kind": "count",
+                    "interval_table_id": IRD_STANDIN_TABLE,
+                    "native_rows": ",".join(row_ids),
+                }
+            )
+            rows.append(row)
+    return rows
+
+
+def _nz_super_breakdown_rows(inventory, nz_super_members):
+    """66 TA2025 NZ Super counts + 4 domestic-scoped age groups + 2 sex totals."""
+    rows = []
+    for fact in nz_super_members:
+        ta_code = fact["geography"]["id"].removeprefix("nz-ta-")
+        row = _reference(
+            fact,
+            name=f"msd_nz_super_recipients__ta{ta_code}",
+            contract="msd_nz_super_recipients_by_ta",
+            entity="person",
+            measure="receives_nz_super",
+            family="superannuation",
+            filter_column=f"ta_{ta_code}_indicator",
+            label=f"June 2026 NZ Super recipients, {fact['geography']['name']} (TA {ta_code})",
+        )
+        row["metadata"]["measurement_basis"] = (
+            "June 2026 MSD Territorial Authority recipient snapshot stock."
+        )
+        rows.append(row)
+    nzs_numerator = _selector(nz_super_members[0])
+    nzs_numerator.update(
+        geography_id=[fact["geography"]["id"] for fact in nz_super_members],
+        aggregate_fact_key=[fact["aggregate_fact_key"] for fact in nz_super_members],
+    )
+    age_dim = "msd_nzs_vp.age_group"
+    age_denom_fact = inventory.one(
+        "msd_nzs_vp.june2026.age_group",
+        measure="nzs_recipients",
+        geography="NZ",
+        dimensions={"msd_nzs_vp.benefit_type": "nzs", age_dim: "65_69"},
+    )
+    age_denom = _selector(age_denom_fact, pin_key=False)
+    age_denom["dimension_values"] = {
+        "msd_nzs_vp.benefit_type": "nzs",
+        age_dim: list(NZS_AGE_DENOMINATOR_MEMBERS),
+    }
+    for age_code, members, _, _, age_label in NZS_AGE_GROUPS:
+        first_fact = inventory.one(
+            "msd_nzs_vp.june2026.age_group",
+            measure="nzs_recipients",
+            geography="NZ",
+            dimensions={"msd_nzs_vp.benefit_type": "nzs", age_dim: members[0]},
+        )
+        for member in members:
+            inventory.one(
+                "msd_nzs_vp.june2026.age_group",
+                measure="nzs_recipients",
+                geography="NZ",
+                dimensions={"msd_nzs_vp.benefit_type": "nzs", age_dim: member},
+            )
+        row = _reference(
+            first_fact,
+            name=f"msd_nz_super_recipients__age_{age_code}",
+            contract="msd_nz_super_recipients_by_age",
+            entity="person",
+            measure="receives_nz_super",
+            family="superannuation",
+            filter_column=f"nzs_age_{age_code}_indicator",
+            label=f"June 2026 NZ Super recipients aged {age_label} (named-TA domestic scope)",
+        )
+        base_operand = {"role": "base"}
+        if len(members) > 1:
+            row["ledger_selector"].pop("aggregate_fact_key")
+            row["ledger_selector"]["dimension_values"] = {
+                "msd_nzs_vp.benefit_type": "nzs",
+                age_dim: list(members),
+            }
+            base_operand["expected_member_count"] = len(members)
+        row.update(
+            value_operation="scaled_by_ratio",
+            value_operands=[
+                base_operand,
+                {
+                    "role": "numerator",
+                    "expected_member_count": NZ_SUPER_TA_MEMBER_COUNT,
+                    **nzs_numerator,
+                },
+                {
+                    "role": "denominator",
+                    "expected_member_count": len(NZS_AGE_DENOMINATOR_MEMBERS),
+                    **age_denom,
+                },
+            ],
+            notes=(
+                "June 2026 MSD NZ Super recipients by age group scaled by the "
+                "named-TA2025 domestic share (66 named TAs over age 65+ total) so "
+                "the four domestic age groups sum to msd_nz_super_recipients."
+            ),
+        )
+        row["metadata"]["measurement_basis"] = (
+            "June 2026 MSD NZ Super recipient stock scaled to domestic named-TA scope."
+        )
+        rows.append(row)
+    sex_dim = "msd_nzs_vp.gender"
+    sex_denom_fact = inventory.one(
+        "msd_nzs_vp.june2026.gender",
+        measure="nzs_recipients",
+        geography="NZ",
+        dimensions={"msd_nzs_vp.benefit_type": "nzs", sex_dim: "female"},
+    )
+    sex_denom = _selector(sex_denom_fact, pin_key=False)
+    sex_denom["dimension_values"] = {
+        "msd_nzs_vp.benefit_type": "nzs",
+        sex_dim: list(NZS_SEX_GROUPS),
+    }
+    for sex in NZS_SEX_GROUPS:
+        fact = inventory.one(
+            "msd_nzs_vp.june2026.gender",
+            measure="nzs_recipients",
+            geography="NZ",
+            dimensions={"msd_nzs_vp.benefit_type": "nzs", sex_dim: sex},
+        )
+        row = _reference(
+            fact,
+            name=f"msd_nz_super_recipients__sex_{sex}",
+            contract="msd_nz_super_recipients_by_sex",
+            entity="person",
+            measure="receives_nz_super",
+            family="superannuation",
+            filter_column=f"sex_{sex}_indicator",
+            label=f"June 2026 NZ Super recipients, {sex} (named-TA domestic scope)",
+        )
+        row.update(
+            value_operation="scaled_by_ratio",
+            value_operands=[
+                {"role": "base"},
+                {
+                    "role": "numerator",
+                    "expected_member_count": NZ_SUPER_TA_MEMBER_COUNT,
+                    **nzs_numerator,
+                },
+                {
+                    "role": "denominator",
+                    "expected_member_count": len(NZS_SEX_GROUPS),
+                    **sex_denom,
+                },
+            ],
+            notes=(
+                "June 2026 MSD NZ Super recipients by sex scaled by the named-TA2025 "
+                "domestic share (66 named TAs over female+male total) so the two "
+                "domestic sex rows sum to msd_nz_super_recipients."
+            ),
+        )
+        row["metadata"]["measurement_basis"] = (
+            "June 2026 MSD NZ Super recipient stock scaled to domestic named-TA scope."
+        )
+        rows.append(row)
+    return rows
+
+
 def _coarse_label(lower, upper):
     return f"${lower:,} - ${upper:,}" if upper is not None else f"Over ${lower:,}"
 
@@ -1899,6 +2576,7 @@ def _reference_intervals(inventory):
     )
     tables.append(wage_interval_table(_wage_labels(inventory)))
     tables.append(_coarse_table())
+    tables.append(_coarse_wage_table())
     return {
         "schema_version": 1,
         "country": "nz",
@@ -1911,13 +2589,14 @@ def _reference_intervals(inventory):
 def _allocation_operands(inventory, row, recipients, *, family_declaration=None):
     selector = row["ledger_selector"]
     region = selector["geography_id"]
+    scope = "nz" if region == "NZ" else f"rc_{region}"
     family = "families_by_type" in row["name"]
     size = "households_by_size" in row["name"]
     table = "family_type" if family else "household_size" if size else "tenure"
     dimension = f"nz_census_2023.{'household_tenure' if table == 'tenure' else table}_source_label"
     leaves = [
         inventory.one(
-            f"stats_nz.census_2023.rc_{region}.{table}",
+            f"stats_nz.census_2023.{scope}.{table}",
             dimensions={dimension: code},
         )
         for code in range(1, 9 if size else 4)
@@ -1932,7 +2611,7 @@ def _allocation_operands(inventory, row, recipients, *, family_declaration=None)
             "role": "total",
             **_selector(
                 inventory.one(
-                    f"stats_nz.census_2023.rc_{region}.{'families' if family else 'households'}",
+                    f"stats_nz.census_2023.{scope}.{'families' if family else 'households'}",
                     dimensions={},
                 )
             ),
@@ -2059,6 +2738,31 @@ def _reference_profiles(inventory, rows, family_declaration):
                                     for band_id, *_ in coarse_band_members()
                                 ],
                                 "required_measurement_binding": IRD_MEASUREMENT_BINDING,
+                            },
+                            {
+                                "operation": "bind_measurement_counts",
+                                "factor_id": f"ird_ty2024_to_ty2027_{profile}",
+                                "reference_names": [
+                                    row["name"]
+                                    for row in rows
+                                    if row["metadata"].get("contract_target_id")
+                                    == IRD_AGE_INCOME_CONTRACT
+                                ],
+                                "required_measurement_binding": IRD_MEASUREMENT_BINDING,
+                            },
+                            {
+                                "operation": "scale_money_and_intervals",
+                                "factor_id": f"p1_ty2026_to_ty2027_{profile}",
+                                "reference_names": [
+                                    f"{WAGE_STANDIN_AMOUNT}__{band_id}"
+                                    for band_id, *_ in coarse_wage_band_members()
+                                ],
+                                "count_reference_names": [
+                                    f"{WAGE_STANDIN_COUNT}__{band_id}"
+                                    for band_id, *_ in coarse_wage_band_members()
+                                ],
+                                "interval_table_ids": [WAGE_STANDIN_TABLE],
+                                "required_measurement_binding": WAGE_MEASUREMENT_BINDING,
                             },
                         ]
                     }

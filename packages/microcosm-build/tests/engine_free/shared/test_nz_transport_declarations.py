@@ -118,6 +118,7 @@ def test_receipt_targets_and_filters_resolve_to_active_bound_rows():
         entry["name"]
         for entry in spec["resources"]["calibration_bindings"]["columns"]
         if "predicates" in entry
+        and not ({"constant", "interval", "interval_bands"} & set(entry))
     }
     for program in receipts["programs"]:
         targets = program.get("strata", [{"target": program.get("target")}])
@@ -138,6 +139,7 @@ def test_receipt_strata_are_disjoint_for_every_age():
         entry["name"]: entry
         for entry in spec["resources"]["calibration_bindings"]["columns"]
         if "predicates" in entry
+        and not ({"constant", "interval", "interval_bands"} & set(entry))
     }
     table = pd.DataFrame({"age": np.arange(0, 121)})
     for program in spec["resources"]["receipt_contract"]["receipts"]["programs"]:
@@ -1046,26 +1048,23 @@ def test_every_composed_battery_keeps_the_d1982_release_candidate_off():
 
 
 def test_only_the_composed_standins_declare_the_measurement():
-    """R2C-1 across every branch: each calibration's one declarer is a stand-in.
-
-    The income evidence readers name the measurement under ``measurement``,
-    so the composed graph's ``measurement_id`` declarers are its
-    ``measure.combine@1`` stand-ins alone, one per calibration branch.
-    """
+    """R2C-1 across every branch: each calibration's declarers are its stand-in and wage cents node."""
     _, _, graph, _ = _nz_composed()
     declarers = sorted(
         node.id for node in graph.nodes if "measurement_id" in node.params
     )
     assert declarers == sorted(
-        node.id for node in graph.nodes if node.kernel == "measure.combine@1"
+        node.id
+        for node in graph.nodes
+        if node.kernel == "measure.combine@1" or node.id.endswith(".earnings.cents")
     )
     calibrations = [
         node for node in graph.nodes if node.kernel.startswith("calibrate.")
     ]
-    assert len(declarers) == len(calibrations)
+    assert len(declarers) == 2 * len(calibrations)
     assert {
         node.params["measurement_id"] for node in graph.nodes if node.id in declarers
-    } == {_MEASUREMENT}
+    } == {_MEASUREMENT, "ird_wage_salary_ty2027_v1"}
 
 
 def test_every_calibration_node_has_its_own_standin_as_the_only_writer():
@@ -1499,6 +1498,7 @@ def test_the_wage_map_and_cents_precede_the_person_encoder_on_every_branch():
                 "quantum": "0.01",
                 "rounding": "half_even",
                 "source_column": "employment_income",
+                "universe_output_column": "employment_income_universe_status",
             }
         ]
         # The encoder reads the mapped wages from the same population.
@@ -1850,11 +1850,17 @@ def test_the_income_evidence_readers_name_the_measurement_but_dont_declare_it():
     rows = spec["resources"]["transport_graph"]["nodes"]
     declarers = [row["id"] for row in rows if "measurement_id" in row.get("params", {})]
     assert declarers == [
-        row["id"] for row in rows if row["kernel"] == "measure.combine@1"
+        row["id"]
+        for row in rows
+        if row["kernel"] == "measure.combine@1" or row["id"].endswith(".earnings.cents")
     ]
-    assert declarers == ["nz.income.standin"]
+    assert declarers == ["nz.earnings.cents", "nz.income.standin"]
     by_id = {row["id"]: row for row in rows}
     assert by_id["nz.income.standin"]["params"]["measurement_id"] == _MEASUREMENT
+    assert (
+        by_id["nz.earnings.cents"]["params"]["measurement_id"]
+        == "ird_wage_salary_ty2027_v1"
+    )
     selection = {
         "resource": "income_measurements",
         "path": ["measurement_id"],
@@ -2009,9 +2015,11 @@ def test_cell_support_gates_require_the_three_new_variants_and_income_lists_hold
         "household_structure",
         "housing_tenure",
         "income",
+        "income_by_age",
         "income_tax",
         "main_benefits",
         "superannuation",
+        "wages_and_salaries",
     ]
     assert gates["calibration_per_family_fit"]["parameters"]["families"] == families
     assert (
@@ -2066,9 +2074,10 @@ def test_every_prepared_table_on_the_standins_columns_has_no_nil_band():
     spec = _spec()
     resources = spec["resources"]
     prepared = {
-        entry["interval"]["table"]
+        entry[key]["table"]
         for entry in resources["calibration_bindings"]["columns"]
-        if "interval" in entry
+        for key in ("interval", "interval_bands")
+        if key in entry
     }
     fed = [
         table

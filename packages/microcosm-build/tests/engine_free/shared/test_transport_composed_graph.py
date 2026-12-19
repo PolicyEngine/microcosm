@@ -2014,7 +2014,10 @@ def test_declared_ageing_scenarios_bind_selected_evidence_and_preserve_locality(
         receipt = compose_module.reference_profile_view(spec, scenario["knobs"])[2]
         receipts[scenario["id"]] = receipt
         profile = {"V1": "low", "V2": "high"}.get(scenario["id"], "central")
-        factor_id = f"ird_ty2024_to_ty2027_{profile}"
+        factor_ids = {
+            f"ird_ty2024_to_ty2027_{profile}",
+            f"p1_ty2026_to_ty2027_{profile}",
+        }
         assert receipt["selection"] == {
             "aging_index": profile,
             "census_residual_allocation": (
@@ -2022,13 +2025,14 @@ def test_declared_ageing_scenarios_bind_selected_evidence_and_preserve_locality(
             ),
             "family_discrepancy": "central",
         }
-        assert set(receipt["selected_factors"]) == {factor_id}
-        entry = next(
-            entry
-            for entry in spec["resources"]["reference_aging"]["factors"]
-            if entry["declaration"]["id"] == factor_id
-        )
-        assert receipt["selected_factors"][factor_id] == entry
+        assert set(receipt["selected_factors"]) == factor_ids
+        for factor_id in factor_ids:
+            entry = next(
+                entry
+                for entry in spec["resources"]["reference_aging"]["factors"]
+                if entry["declaration"]["id"] == factor_id
+            )
+            assert receipt["selected_factors"][factor_id] == entry
         chosen = {
             dimension: {
                 "name": name,

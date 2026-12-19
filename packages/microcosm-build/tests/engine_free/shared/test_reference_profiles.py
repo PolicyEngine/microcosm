@@ -1095,14 +1095,17 @@ def test_nz_factor_receipts_depend_only_on_their_selected_factors(profile):
     selection = _nz_selection(profile)
     factors = inputs["reference_aging"]["factors"]
     full = _nz_receipt(inputs, selection, factors)
-    selected = f"ird_ty2024_to_ty2027_{profile}"
+    selected = {
+        f"ird_ty2024_to_ty2027_{profile}",
+        f"p1_ty2026_to_ty2027_{profile}",
+    }
     assert full["resolver_version"] == "reference-profiles-v2"
-    assert set(full["selected_factors"]) == {selected}
+    assert set(full["selected_factors"]) == selected
     assert _NZ_DONOR_FACTORS <= {entry["declaration"]["id"] for entry in factors}
     only_selected = [
-        entry for entry in factors if entry["declaration"]["id"] == selected
+        entry for entry in factors if entry["declaration"]["id"] in selected
     ]
-    assert len(only_selected) == 1
+    assert len(only_selected) == 2
     assert canonical_json(_nz_receipt(inputs, selection, only_selected)) == (
         canonical_json(full)
     )
@@ -1124,14 +1127,18 @@ def test_nz_factor_receipts_ignore_purposes_their_factors_do_not_use(
     # today's bytes, so a new purpose cannot move an existing receipt.
     inputs = _shared_nz_resolution_inputs()
     today = _nz_full_receipt_bytes(profile)
-    selected = f"ird_ty2024_to_ty2027_{profile}"
+    selected = {
+        f"ird_ty2024_to_ty2027_{profile}",
+        f"p1_ty2026_to_ty2027_{profile}",
+    }
     only_selected = [
         entry
         for entry in inputs["reference_aging"]["factors"]
-        if entry["declaration"]["id"] == selected
+        if entry["declaration"]["id"] in selected
     ]
     assert [entry["declaration"]["purpose"] for entry in only_selected] == [
-        "profile_input"
+        "profile_input",
+        "profile_input",
     ]
     current = reference_factors.FACTOR_PURPOSES
     assert MONEY_FACTOR_PURPOSE in current
@@ -1156,12 +1163,15 @@ def test_nz_factor_receipts_ignore_the_order_and_presence_of_unread_factors(
     profile, data
 ):
     inputs = _shared_nz_resolution_inputs()
-    selected = f"ird_ty2024_to_ty2027_{profile}"
+    selected = {
+        f"ird_ty2024_to_ty2027_{profile}",
+        f"p1_ty2026_to_ty2027_{profile}",
+    }
     order = data.draw(st.permutations(inputs["reference_aging"]["factors"]))
     kept = [
         entry
         for entry in order
-        if entry["declaration"]["id"] == selected or data.draw(st.booleans())
+        if entry["declaration"]["id"] in selected or data.draw(st.booleans())
     ]
     receipt = _nz_receipt(inputs, _nz_selection(profile), kept)
     assert canonical_json(receipt) == _nz_full_receipt_bytes(profile)
@@ -1283,30 +1293,54 @@ def test_nz_default_factor_receipt_is_compact_and_covers_the_exact_roster():
     _, _, receipt = resolve_reference_profiles(
         base, declarations, {}, intervals, factor_context=context
     )
-    assert set(receipt["interval_tables"]) == {"ird_taxable_income_standin_ty2024"}
+    assert set(receipt["interval_tables"]) == {
+        "ird_taxable_income_standin_ty2024",
+        "ird_wage_salary_standin_ty2026",
+    }
     assert (
         receipt["interval_tables"]["ird_taxable_income_standin_ty2024"]["bands"] == 12
     )
+    assert receipt["interval_tables"]["ird_wage_salary_standin_ty2026"]["bands"] == 14
     assert "selected_declarations" not in receipt
     assert "base_reference_document" not in receipt
     companions = receipt["factor_companions"]
-    expected_names = {
-        f"ird_taxable_income_standin_{kind}_by_band__b{index:02d}"
-        for kind in ("people", "total")
-        for index in range(1, 13)
-    } | {
-        f"ird_tax_on_taxable_income_standin_by_band__b{index:02d}"
-        for index in range(1, 13)
+    age_income_names = {
+        row["name"]
+        for row in base["target_references"]
+        if row["family"] == "income_by_age"
     }
-    assert len(companions) == 36
+    wage_names = {
+        f"ird_wage_salary_standin_{kind}_by_band__w{index:02d}"
+        for kind in ("people", "total")
+        for index in range(1, 15)
+    }
+    expected_names = (
+        {
+            f"ird_taxable_income_standin_{kind}_by_band__b{index:02d}"
+            for kind in ("people", "total")
+            for index in range(1, 13)
+        }
+        | {
+            f"ird_tax_on_taxable_income_standin_by_band__b{index:02d}"
+            for index in range(1, 13)
+        }
+        | age_income_names
+        | wage_names
+    )
+    assert len(companions) == 102
     assert set(companions) == expected_names
     source_rows = {row["name"]: row for row in base["target_references"]}
     for name, companion in companions.items():
         source = source_rows[name]
         role = source["metadata"]["reference_value_kind"]
+        expected_factor_id = (
+            "p1_ty2026_to_ty2027_central"
+            if name in wage_names
+            else "ird_ty2024_to_ty2027_central"
+        )
         assert companion == {
             "role": role,
-            "factor_id": "ird_ty2024_to_ty2027_central",
+            "factor_id": expected_factor_id,
             "dimension": "aging_index",
             "profile": "central",
             "source": {
@@ -1319,7 +1353,7 @@ def test_nz_default_factor_receipt_is_compact_and_covers_the_exact_roster():
             },
         }
     assert receipt["factor_companions_sha256"] == reference_document_sha256(companions)
-    assert len(canonical_json(receipt)) < 2_600_000
+    assert len(canonical_json(receipt)) < 4_000_000
 
 
 def test_scale_money_refuses_non_money_and_duplicate_summed_members():
@@ -1772,3 +1806,54 @@ def test_family_profile_policy_cannot_hide_unknown_fields():
     declaration["value_operands"][2]["discrepancy_policy"]["unknown"] = "refuse"
     with pytest.raises(ValueError, match="exactly its declared keys"):
         resolve_reference_profiles(references, declarations, {})
+
+
+def test_bind_measurement_counts_activates_only_on_proof_and_refuses_money():
+    spec = paths_for("microcosm-build").package / "src/microcosm/build/nz"
+    base = json.loads((spec / "target_references.json").read_text())
+    declarations = json.loads((spec / "reference_profiles.json").read_text())
+    context = json.loads((spec / "reference_aging.json").read_text())
+    intervals = json.loads((spec / "reference_intervals.json").read_text())
+    proofs = {
+        "ird_taxable_income_ty2027_v1": {
+            "measurement_id": "ird_taxable_income_ty2027_v1",
+            "producers": {"nz.calibrate": "nz.income.standin"},
+        },
+        "ird_wage_salary_ty2027_v1": {
+            "measurement_id": "ird_wage_salary_ty2027_v1",
+            "producers": {"nz.calibrate": "nz.earnings.cents"},
+        },
+    }
+    effective, eff_intervals, receipt = resolve_reference_profiles(
+        base,
+        declarations,
+        {},
+        intervals,
+        factor_context=context,
+        measurement_proofs=proofs,
+    )
+    assert (
+        validate_reference_resolution(
+            effective, receipt, interval_document=eff_intervals
+        )
+        == receipt
+    )
+    age_rows = [
+        row
+        for row in effective["target_references"]
+        if row["family"] == "income_by_age"
+    ]
+    assert len(age_rows) == 38
+    assert all(row["metadata"]["activation_status"] == "active" for row in age_rows)
+    assert all(row["value_operation"] == "sum" for row in age_rows)
+    # Refuses a money reference in bind_measurement_counts.
+    bad_decl = copy.deepcopy(declarations)
+    for t in bad_decl["dimensions"]["aging_index"]["profiles"]["central"][
+        "transformations"
+    ]:
+        if t["operation"] == "bind_measurement_counts":
+            t["reference_names"] = ["ird_tax_on_taxable_income_standin_by_band__b01"]
+    with pytest.raises(ValueError, match="count value kinds"):
+        resolve_reference_profiles(
+            base, bad_decl, {}, intervals, factor_context=context
+        )

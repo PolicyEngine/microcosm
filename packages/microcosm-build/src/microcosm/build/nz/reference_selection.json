@@ -4,26 +4,6 @@
     "target_references": {
       "exempt": [
         {
-          "name": "stats_nz_census_households_by_size_region__r01__n1",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r01__n2",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r01__n3",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r01__n4",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
           "name": "stats_nz_census_households_by_size_region__r01__n5",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
@@ -40,26 +20,6 @@
         },
         {
           "name": "stats_nz_census_households_by_size_region__r01__n8",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r02__n1",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r02__n2",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r02__n3",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r02__n4",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
@@ -84,26 +44,6 @@
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
         {
-          "name": "stats_nz_census_households_by_size_region__r03__n1",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r03__n2",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r03__n3",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r03__n4",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
           "name": "stats_nz_census_households_by_size_region__r03__n5",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
@@ -120,26 +60,6 @@
         },
         {
           "name": "stats_nz_census_households_by_size_region__r03__n8",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r04__n1",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r04__n2",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r04__n3",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r04__n4",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
@@ -164,26 +84,6 @@
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
         {
-          "name": "stats_nz_census_households_by_size_region__r05__n1",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r05__n2",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r05__n3",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r05__n4",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
           "name": "stats_nz_census_households_by_size_region__r05__n5",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
@@ -200,26 +100,6 @@
         },
         {
           "name": "stats_nz_census_households_by_size_region__r05__n8",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r06__n1",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r06__n2",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r06__n3",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r06__n4",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
@@ -244,26 +124,6 @@
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
         {
-          "name": "stats_nz_census_households_by_size_region__r07__n1",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r07__n2",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r07__n3",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r07__n4",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
           "name": "stats_nz_census_households_by_size_region__r07__n5",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
@@ -280,26 +140,6 @@
         },
         {
           "name": "stats_nz_census_households_by_size_region__r07__n8",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r08__n1",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r08__n2",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r08__n3",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r08__n4",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
@@ -324,26 +164,6 @@
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
         {
-          "name": "stats_nz_census_households_by_size_region__r09__n1",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r09__n2",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r09__n3",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r09__n4",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
           "name": "stats_nz_census_households_by_size_region__r09__n5",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
@@ -360,26 +180,6 @@
         },
         {
           "name": "stats_nz_census_households_by_size_region__r09__n8",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r12__n1",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r12__n2",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r12__n3",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r12__n4",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
@@ -404,26 +204,6 @@
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
         {
-          "name": "stats_nz_census_households_by_size_region__r13__n1",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r13__n2",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r13__n3",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r13__n4",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
           "name": "stats_nz_census_households_by_size_region__r13__n5",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
@@ -440,26 +220,6 @@
         },
         {
           "name": "stats_nz_census_households_by_size_region__r13__n8",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r14__n1",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r14__n2",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r14__n3",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r14__n4",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
@@ -484,26 +244,6 @@
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
         {
-          "name": "stats_nz_census_households_by_size_region__r15__n1",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r15__n2",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r15__n3",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r15__n4",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
           "name": "stats_nz_census_households_by_size_region__r15__n5",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
@@ -520,26 +260,6 @@
         },
         {
           "name": "stats_nz_census_households_by_size_region__r15__n8",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r16__n1",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r16__n2",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r16__n3",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r16__n4",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
@@ -564,26 +284,6 @@
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
         {
-          "name": "stats_nz_census_households_by_size_region__r17__n1",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r17__n2",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r17__n3",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r17__n4",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
           "name": "stats_nz_census_households_by_size_region__r17__n5",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
@@ -600,26 +300,6 @@
         },
         {
           "name": "stats_nz_census_households_by_size_region__r17__n8",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r18__n1",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r18__n2",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r18__n3",
-          "activation_status": "requires_household_structure_release_evidence",
-          "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
-        },
-        {
-          "name": "stats_nz_census_households_by_size_region__r18__n4",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },

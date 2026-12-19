@@ -24,9 +24,11 @@
           "household_structure",
           "housing_tenure",
           "income",
+          "income_by_age",
           "income_tax",
           "main_benefits",
-          "superannuation"
+          "superannuation",
+          "wages_and_salaries"
         ]
       },
       "evidence_absent_blocks": true
@@ -63,9 +65,11 @@
           "household_structure",
           "housing_tenure",
           "income",
+          "income_by_age",
           "income_tax",
           "main_benefits",
-          "superannuation"
+          "superannuation",
+          "wages_and_salaries"
         ],
         "geography_levels": [
           "country",
@@ -95,9 +99,11 @@
           "household_structure",
           "housing_tenure",
           "income",
+          "income_by_age",
           "income_tax",
           "main_benefits",
-          "superannuation"
+          "superannuation",
+          "wages_and_salaries"
         ]
       },
       "evidence_absent_blocks": true,
@@ -232,6 +238,11 @@
             "entity": "person",
             "column": "region_code",
             "reason": "geography.person_location@1 projects the household region to each person; it carries assignment, not donor support."
+          },
+          {
+            "entity": "person",
+            "column": "ta_code",
+            "reason": "geography.person_location@1 projects the household territorial authority to each person; it carries assignment, not donor support."
           }
         ]
       },

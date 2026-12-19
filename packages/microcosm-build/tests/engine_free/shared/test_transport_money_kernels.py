@@ -920,3 +920,106 @@ def test_annual_transfers_unit_output_column_emits_float64_dollars():
         25000.75,
         0.0,
     ]
+
+
+def test_money_minor_units_emits_universe_status_and_accepts_measurement_id():
+    from microcosm.build.transport.money_kernels import MONEY_MINOR_UNITS
+
+    declaration = {
+        "entity": "person",
+        "columns": [
+            {
+                "source_column": "employment_income",
+                "output_column": "employment_income_cents",
+                "universe_output_column": "employment_income_universe_status",
+                "quantum": "0.01",
+                "rounding": "half_even",
+            }
+        ],
+    }
+    node = Node(
+        id="nz.earnings.cents",
+        kernel=MONEY_MINOR_UNITS.ref,
+        population="nz.central",
+        inputs=(Slice("person", ("employment_income",)),),
+        outputs=(
+            Owned("person", "employment_income_cents", "int64"),
+            Owned("person", "employment_income_universe_status", "string"),
+        ),
+        params={
+            "declaration": json.dumps(
+                declaration, sort_keys=True, separators=(",", ":")
+            ),
+            "measurement_id": "ird_wage_salary_ty2027_v1",
+        },
+    )
+    table = pd.DataFrame(
+        {"person_id": [1, 2, 3], "employment_income": [0.0, 50_000.25, 0.004]}
+    )
+    ctx = KernelContext(
+        node=node,
+        tables={"person": table},
+        weights={},
+        strata=pd.Series(dtype=object),
+        rng=np.random.default_rng(0),
+        artifacts={},
+        sources={},
+        params=node.params,
+    )
+    result = MONEY_MINOR_UNITS.run(ctx)
+    assert result.columns["person", "employment_income_cents"].tolist() == [
+        0,
+        5_000_025,
+        0,
+    ]
+    assert result.columns["person", "employment_income_universe_status"].tolist() == [
+        "excluded",
+        "included",
+        "excluded",
+    ]
+    assert (
+        str(result.columns["person", "employment_income_universe_status"].dtype)
+        == "string"
+    )
+    assert result.receipt["measurement_id"] == "ird_wage_salary_ty2027_v1"
+
+    # Negative minor units stay "included" so negative_income_policy ("refuse" vs
+    # "floor_zero") on the downstream interval table governs them.
+    neg_table = pd.DataFrame({"person_id": [1, 2], "employment_income": [-500.0, 0.0]})
+    neg_result = MONEY_MINOR_UNITS.run(replace(ctx, tables={"person": neg_table}))
+    assert neg_result.columns["person", "employment_income_cents"].tolist() == [
+        -50_000,
+        0,
+    ]
+    assert neg_result.columns[
+        "person", "employment_income_universe_status"
+    ].tolist() == ["included", "excluded"]
+
+    # Column name collision between output_column and universe_output_column refuses.
+    colliding_decl = copy.deepcopy(declaration)
+    colliding_decl["columns"][0]["universe_output_column"] = "employment_income_cents"
+    colliding_node = replace(
+        node,
+        params={
+            "declaration": json.dumps(
+                colliding_decl, sort_keys=True, separators=(",", ":")
+            )
+        },
+    )
+    with pytest.raises(ValueError, match="unique sources and outputs"):
+        MONEY_MINOR_UNITS.run(
+            replace(ctx, node=colliding_node, params=colliding_node.params)
+        )
+
+    # Empty measurement_id refuses.
+    empty_id_node = replace(
+        node,
+        params={
+            "declaration": node.params["declaration"],
+            "measurement_id": "   ",
+        },
+    )
+    with pytest.raises(ValueError, match="nonempty text"):
+        MONEY_MINOR_UNITS.run(
+            replace(ctx, node=empty_id_node, params=empty_id_node.params)
+        )
