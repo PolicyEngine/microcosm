@@ -1,0 +1,1 @@
+The County Files now have an acceptance command before annual release assembly. `tools/us_annual_projection_acceptance.py` checks the base and every projected year against the files, population targets, receipts and US engine. It records measurements for review and writes a passing report only when all checks meet the operator's explicit limits.

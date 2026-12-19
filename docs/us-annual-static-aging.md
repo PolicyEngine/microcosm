@@ -346,10 +346,16 @@ changes what `microcosm.data.load("us")` loads.
 2. Build the candidate from the base build's H5 with the command above, giving
    the base build's ID as `--parent-release` and its dataset key as
    `--base-dataset`.
-3. Run independent acceptance checks on the candidate's files. For every
+3. Check the candidate's files against the builder's intent and receipts. The
+   [County Files acceptance runner](us-local-annual-projection.md#running-it-on-the-2024-county-build)
+   supports the local fixed-format layout only. It reuses the builder's
+   helpers, so a pass cannot validate the choice of target method.
+   It runs policyengine-us's `Microsimulation` directly and records
+   policyengine.py's version if installed. National candidates use
+   table-format H5s and require separate acceptance. For every
    declared year, the base year included, record schema, source identity,
-   year, demographics, input aggregates, and runtime acceptance. The runtime
-   checks must use the intended policyengine.py and model, and must give the
+   year, demographics, input aggregates, and runtime acceptance. National
+   runtime checks must use the intended policyengine.py and model. Give the
    policy formulas the earlier years' annual inputs they read. Write the
    result as a schema-1 `us_annual_projection_acceptance` report with status
    `passed`, bound to the SHA-256 of the candidate's `annual_manifest.json`,
