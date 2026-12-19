@@ -14,8 +14,7 @@ import inspect
 from collections.abc import Callable
 from typing import Any
 
-from microcosm.build.us_runtime.battery_bindings import us_entry_thresholds
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+from microcosm.build.us_runtime.battery_bindings import us_declared_thresholds
 
 __all__ = ["declared_thresholds", "with_declared_thresholds"]
 
@@ -23,7 +22,7 @@ __all__ = ["declared_thresholds", "with_declared_thresholds"]
 def declared_thresholds(entry_id: str) -> dict[str, object]:
     """The thresholds one ``us_local`` entry declares, as its gate takes them."""
 
-    return us_entry_thresholds(us_scoped_gate_manifest("us_local"), entry_id)
+    return us_declared_thresholds(entry_id)
 
 
 def with_declared_thresholds(

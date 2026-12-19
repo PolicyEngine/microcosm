@@ -556,6 +556,7 @@ def _signal_gate(receipt):
     return _evaluate_stage_health(
         EvidenceContext(artifacts={"stage_evidence": {_LEAVES: receipt}}),
         _SIGNAL_CHECK,
+        "source_signal",
     )
 
 
@@ -652,10 +653,11 @@ def test_no_check_that_reads_the_frame_is_declared_on_a_pooled_stage() -> None:
     # The root and the raw-tab stages, and the two stages the spine build
     # runs once per year at that year's rules (spine_build._frs_year_rules).
     pooled = UK_FRS_RAW_TAB_STAGES | {"frs_disability", "frs_education_grant_split"}
+    # Each stage receipt check is declared as ``uk_stage_<check>``.
     declared = {
-        (str(entry.parameters["stage"]), str(entry.parameters["check"]))
+        (str(entry.parameters["stage"]), entry.gate.removeprefix("uk_stage_"))
         for entry in load_country_spec("uk").gates.gates
-        if entry.gate == "stage_health" and entry.parameters["stage"] in pooled
+        if entry.gate.startswith("uk_stage_") and entry.parameters["stage"] in pooled
     }
 
     assert not {check for _, check in declared} & _STAGE_HEALTH_FRAME_CHECKS

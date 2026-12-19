@@ -24,7 +24,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from microcosm.build.gate_battery import DEFAULT_REGISTRY, FunctionBinding
+from microcosm.build.check_registry import shared_check_bindings
+from microcosm.build.gate_battery import FunctionBinding
 from microcosm.build.gates import GateResult
 from microcosm.build.transport.artifact_types import KERNEL_OUTPUTS
 from microcosm.build.transport.gate_kernels import register_gate_kernel
@@ -401,8 +402,14 @@ def support_gate(*, frame, min_persons: int) -> GateResult:
     )
 
 
+#: The toy's bindings: three of the shared checks, and toy versions of the
+#: others it declares.
 TOY_BINDINGS = {
-    **DEFAULT_REGISTRY,
+    **{
+        name: binding
+        for name, binding in shared_check_bindings().items()
+        if name in {"column_implication", "input_mass_parity", "tail_concentration"}
+    },
     "support": FunctionBinding(
         name="support",
         gate=support_gate,

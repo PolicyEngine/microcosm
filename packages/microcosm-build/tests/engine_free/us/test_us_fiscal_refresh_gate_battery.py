@@ -29,8 +29,8 @@ from microcosm.build.gate_battery import (
 )
 from microcosm.build.us_runtime.battery_bindings import (
     GATE_RETURN_VALUE,
+    US_CHECK_SPECS,
     GateReturnValue,
-    us_gate_specs,
 )
 from microcosm.build.us_runtime.gate_enforcement import current_gate_enforcement
 from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
@@ -45,7 +45,7 @@ from test_support.microcosm_build.us_gate_shadow import (
 _SCOPE = "us_national"
 _MANIFEST = us_scoped_gate_manifest(_SCOPE)
 _ENTRIES = {entry.id: entry for entry in _MANIFEST.gates}
-_SPECS = {spec.check: spec for spec in us_gate_specs(_SCOPE)}
+_SPECS = {entry.gate: US_CHECK_SPECS[entry.gate] for entry in _MANIFEST.gates}
 _RELEASE_ID = "microcosm-us-test"
 _NOT_ARMED = "no 'us_national' gate battery is armed"
 #: The arguments under which every entry applies.
@@ -135,7 +135,7 @@ def _applies(release, args, entry) -> bool:
 def _evidence(entry) -> EvidenceContext:
     """Evidence of the right shape; the stand-in gates ignore its values."""
 
-    spec = _SPECS[entry.parameters["check"]]
+    spec = _SPECS[entry.gate]
     return EvidenceContext(
         frame=object() if spec.needs_frame else None,
         artifacts={key: object() for key in spec.artifact_keys},
@@ -254,7 +254,7 @@ def test_the_tool_reads_no_shadow_switch(tmp_path, monkeypatch, release) -> None
     # The tests run with the US shadow switch off (tests/conftest.py); the
     # national release reads no switch, so its battery decides regardless.
     monkeypatch.setenv(US_GATE_SHADOW_SWITCH, "off")
-    stand_in_gates(monkeypatch, _SCOPE, release, failing={"pregnancy_signal"})
+    stand_in_gates(monkeypatch, _SCOPE, release, failing={"us_pregnancy_signal"})
     args = _args(tmp_path)
     _arm(release, args)
     _pass_entries(release, args, before=_ENTRIES[_PREGNANCY])
@@ -361,7 +361,7 @@ def test_an_injected_fault_blocks_the_build_at_its_entry(
     stand_in_gates(monkeypatch, _SCOPE, release)
     args = _args(tmp_path, **_EVERY_CONDITION)
     entry = _ENTRIES[entry_id]
-    spec = _SPECS[entry.parameters["check"]]
+    spec = _SPECS[entry.gate]
     target, name = gate_namespace(release, spec.gate)
     line = f"{entry_id}: injected failure."
     _arm(release, args)
@@ -416,7 +416,7 @@ def test_an_injected_fault_blocks_the_build_at_its_entry(
 def test_a_blocked_stage_writes_what_its_site_writes_then_stops(
     tmp_path, monkeypatch, release
 ) -> None:
-    stand_in_gates(monkeypatch, _SCOPE, release, failing={"pregnancy_signal"})
+    stand_in_gates(monkeypatch, _SCOPE, release, failing={"us_pregnancy_signal"})
     args = _args(tmp_path)
     stages = []
     telemetry = SimpleNamespace(stage=lambda name, **details: stages.append(details))
@@ -440,7 +440,7 @@ def test_a_blocked_stage_writes_what_its_site_writes_then_stops(
         {
             "status": "failed",
             "message": "Pregnancy signal gate failed.",
-            "failures": ["pregnancy_signal: stand-in."],
+            "failures": ["us_pregnancy_signal: stand-in."],
         }
     ]
 
@@ -458,7 +458,7 @@ def test_a_terminal_failure_joins_the_batch_and_blocks_when_the_battery_finishes
     tmp_path, monkeypatch, release
 ) -> None:
     coverage = "us_national_release_input_coverage"
-    stand_in_gates(monkeypatch, _SCOPE, release, failing={"release_input_coverage"})
+    stand_in_gates(monkeypatch, _SCOPE, release, failing={"us_release_input_coverage"})
     args = _args(tmp_path)
     _arm(release, args)
     _pass_entries(release, args, skip=(coverage,))
@@ -469,24 +469,24 @@ def test_a_terminal_failure_joins_the_batch_and_blocks_when_the_battery_finishes
     assert checked.error is None and checked.error_text == ""
     # The site's own record of the verdict carries the gate's name.
     assert checked.verdict == GateResult(
-        name=_SPECS["release_input_coverage"].legacy_name,
+        name=_SPECS["us_release_input_coverage"].legacy_name,
         passed=False,
-        failures=("release_input_coverage: stand-in.",),
+        failures=("us_release_input_coverage: stand-in.",),
     )
     blocked = release._finish_national_gate_battery()
     assert blocked is not None and blocked.blocking_gate_ids == (coverage,)
     # The refusal leads with the battery's block, then names every failure
     # the record carries.
-    failures = ["Input coverage failed: release_input_coverage: stand-in."]
+    failures = ["Input coverage failed: us_release_input_coverage: stand-in."]
     refusal = release._BuildFailedReleaseGatesError(failures, blocked=blocked)
     assert refusal.blocked is blocked
     assert refusal.failures == tuple(failures)
     assert str(refusal) == (
         f"{blocked}\nRelease gates failed: Input coverage failed: "
-        "release_input_coverage: stand-in."
+        "us_release_input_coverage: stand-in."
     )
     assert str(release._BuildFailedReleaseGatesError(failures)) == (
-        "Release gates failed: Input coverage failed: release_input_coverage: stand-in."
+        "Release gates failed: Input coverage failed: us_release_input_coverage: stand-in."
     )
 
 
@@ -768,7 +768,7 @@ def test_the_attainment_stage_gates_through_its_battery_entry(
         release,
         "us_cps_educational_attainment_signal_gate",
         lambda base_frame, **_thresholds: GateResult(
-            name=_SPECS["cps_educational_attainment_signal"].legacy_name,
+            name=_SPECS["us_cps_educational_attainment_signal"].legacy_name,
             passed=passed,
             failures=() if passed else ("stand-in failure.",),
         ),
@@ -846,7 +846,7 @@ def test_an_allow_flag_waives_a_failure_its_gate_measured(
     tmp_path, monkeypatch, release, allowed
 ) -> None:
     parity = "us_national_ecps_parity"
-    stand_in_gates(monkeypatch, _SCOPE, release, failing={"ecps_parity"})
+    stand_in_gates(monkeypatch, _SCOPE, release, failing={"us_ecps_parity"})
     args = _args(tmp_path, allow_ecps_parity_gaps=allowed)
     _arm(release, args)
     reached = _pass_entries(release, args, before=_ENTRIES[parity])
@@ -857,9 +857,9 @@ def test_an_allow_flag_waives_a_failure_its_gate_measured(
     verdict = release._national_frame_gate(parity, object(), sample_checks=None)
     # The gate's own verdict, as the build records it.
     assert verdict == GateResult(
-        name=_SPECS["ecps_parity"].legacy_name,
+        name=_SPECS["us_ecps_parity"].legacy_name,
         passed=False,
-        failures=("ecps_parity: stand-in.",),
+        failures=("us_ecps_parity: stand-in.",),
     )
     assert release._national_blocks(parity) is False
     assert release._national_enforced(parity, verdict) is None
@@ -900,7 +900,7 @@ def test_a_sample_build_records_its_informational_checks_and_goes_on(
 ) -> None:
     farm = "us_national_farm_business_income"
     stand_in_gates(
-        monkeypatch, _SCOPE, release, failing={"farm_business_income_signal"}
+        monkeypatch, _SCOPE, release, failing={"us_farm_business_income_signal"}
     )
     args = _args(tmp_path, **_sample(tmp_path))
     sample_checks = release._SampleInformationalChecks(enabled=True)
@@ -910,7 +910,7 @@ def test_a_sample_build_records_its_informational_checks_and_goes_on(
     record = sample_checks.record()
     assert record["checks"][farm]["passed"] is False
     assert record["checks"][farm]["failures"] == [
-        "farm_business_income_signal: stand-in."
+        "us_farm_business_income_signal: stand-in."
     ]
     assert release._national_blocks(farm) is False
 
@@ -921,7 +921,7 @@ def test_a_sample_build_still_stops_on_a_check_it_does_not_record(
     assert _PREGNANCY not in {
         check.entry for check in release.US_SAMPLE_INFORMATIONAL_CHECKS.values()
     }
-    stand_in_gates(monkeypatch, _SCOPE, release, failing={"pregnancy_signal"})
+    stand_in_gates(monkeypatch, _SCOPE, release, failing={"us_pregnancy_signal"})
     args = _args(tmp_path, **_sample(tmp_path))
     _arm(release, args)
     with pytest.raises(GateBatteryBlockedError, match=re.escape(f"[{_PREGNANCY}]")):
@@ -946,7 +946,7 @@ def _dry_args(tmp_path, **overrides):
 def test_a_dry_run_stops_where_a_build_would_with_the_builds_block(
     tmp_path, monkeypatch, release
 ) -> None:
-    stand_in_gates(monkeypatch, _SCOPE, release, failing={"pregnancy_signal"})
+    stand_in_gates(monkeypatch, _SCOPE, release, failing={"us_pregnancy_signal"})
     args = _dry_args(tmp_path)
     battery = _arm(release, args)
     assert battery.enforcing is False
@@ -999,7 +999,7 @@ def test_a_dry_run_records_every_phase_at_its_stop_point(
 def test_a_dry_run_the_release_refuses_still_writes_its_report(
     tmp_path, monkeypatch, release
 ) -> None:
-    stand_in_gates(monkeypatch, _SCOPE, release, failing={"pregnancy_signal"})
+    stand_in_gates(monkeypatch, _SCOPE, release, failing={"us_pregnancy_signal"})
     args = _dry_args(tmp_path)
     refused = []
 
@@ -1080,7 +1080,7 @@ def test_a_finished_build_completes_its_staging_run_once(
 def test_a_build_the_battery_stops_fails_its_staging_run_once(
     tmp_path, monkeypatch, release
 ) -> None:
-    stand_in_gates(monkeypatch, _SCOPE, release, failing={"pregnancy_signal"})
+    stand_in_gates(monkeypatch, _SCOPE, release, failing={"us_pregnancy_signal"})
     args = _args(tmp_path)
     emitter = _Recorder()
     progress = _Recorder(emitter)
@@ -1122,7 +1122,7 @@ def test_a_stage_stop_closes_the_staging_run_as_a_stop_in_code_did(
     # which closed its staging run failed, with the generic failure class.
     # The battery's stop, with or without the site's hint, closes it the same
     # way; the terminal batch's refusal still closes it blocked.
-    stand_in_gates(monkeypatch, _SCOPE, release, failing={"pregnancy_signal"})
+    stand_in_gates(monkeypatch, _SCOPE, release, failing={"us_pregnancy_signal"})
     args = _args(tmp_path)
     _arm(release, args)
     _pass_entries(release, args, before=_ENTRIES[_PREGNANCY])
@@ -1172,7 +1172,7 @@ def _recording_input_mass_gate(monkeypatch, release) -> list[tuple]:
     def gate(export_frame, reference, **kwargs):
         seen.append((export_frame, reference, kwargs))
         return GateResult(
-            name=_SPECS["export_input_mass_parity"].legacy_name, passed=True
+            name=_SPECS["us_export_input_mass_parity"].legacy_name, passed=True
         )
 
     monkeypatch.setitem(vars(release), "_export_input_mass_gate", gate)
@@ -1186,7 +1186,7 @@ def test_a_gate_outside_a_build_runs_through_its_binding(
     # the gate this tool's namespace holds, nothing is recorded or blocked.
     calls = []
     failing = GateResult(
-        name=_SPECS["target_profile_coverage"].legacy_name,
+        name=_SPECS["us_target_profile_coverage"].legacy_name,
         passed=False,
         failures=("short.",),
         details={"missing": 1},

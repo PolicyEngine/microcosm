@@ -99,24 +99,25 @@ def passing_self_employment_identity(*_args, **_kwargs):
 
 
 def _passing_registry():
-    """A ``stage_health`` binding under which every ``us_local`` entry passes,
-    on no evidence."""
+    """A binding under each check name the ``us_local`` entries name, with
+    which every entry passes on no evidence."""
 
     from microcosm.build.gate_battery import FunctionBinding
     from microcosm.build.gates import GateResult
     from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
 
-    keys = frozenset(
-        key
-        for entry in us_scoped_gate_manifest("us_local").gates
-        for key in entry.parameters
-    )
-    return {
-        "stage_health": FunctionBinding(
-            "stage_health",
-            lambda **_: GateResult(name="stage_health", passed=True),
+    entries = us_scoped_gate_manifest("us_local").gates
+    keys = frozenset(key for entry in entries for key in entry.parameters)
+
+    def passing_binding(check: str) -> FunctionBinding:
+        return FunctionBinding(
+            check,
+            lambda **_: GateResult(name=check, passed=True),
             parameter_keys=keys,
         )
+
+    return {
+        check: passing_binding(check) for check in {entry.gate for entry in entries}
     }
 
 
@@ -183,7 +184,7 @@ def armed_local_gate_battery(
     new one.
     """
 
-    from microcosm.build.us_runtime.battery_bindings import us_gate_registry
+    from microcosm.build.check_registry import check_bindings
     from microcosm.build.us_runtime.gate_enforcement import (
         USGateEnforcement,
         active_gate_enforcement,
@@ -191,12 +192,15 @@ def armed_local_gate_battery(
     )
     from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
 
+    gates = us_scoped_gate_manifest("us_local")
     battery = USGateEnforcement(
-        us_scoped_gate_manifest("us_local"),
+        gates,
         scope="us_local",
         release_id=tool.US_LOCAL_RELEASE_ID,
         report_path=gate_battery_report_path(directory, "us_local"),
-        registry=us_gate_registry("us_local", tool=vars(tool)),
+        registry=check_bindings(
+            "us", checks={entry.gate for entry in gates.gates}, tool=vars(tool)
+        ),
         release_candidate=release_candidate,
         conditions={"staging_location_rule_block_v1": block_v1},
         waivers=waivers,

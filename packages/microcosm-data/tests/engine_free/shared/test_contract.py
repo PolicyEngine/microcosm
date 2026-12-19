@@ -176,13 +176,13 @@ UK_GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
 #: The schema-4 report's attestation schema: no HMAC-SHA256 signature fields.
 UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 UK_GATE_BATTERY_POLICY_SHA256 = (
-    "5ca513ec17291cca981527b42d4c61204b6b51d1e0c21c953ee2e1b6e146cd00"
+    "6b0e62ed05eb9b99366ddb7f215f6ba2e3568709234832599a1a0f59f5f125b3"
 )
 UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "581d2c00ea595a4e19f910cfad814db4fec29a8f335277cff9be3207aa21b60c"
+    "1da47b4aa7e4e76aebbd181c098ddf8e121a65a59f575a767064ce0cb6543f95"
 )
 UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "4285f3d9a1c1919dc4bb304f07e10840e7734a525530bf76bcf775e58b779e32"
+    "2140442a40ddb141e121b746f827d28e08d664199605d4956b1c02fb244ca926"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
     "d0bd6ef71b9c74582d9c022d4bcb81ffbe51e7d6ed6ad9868cda0e771167ca31"
@@ -190,7 +190,7 @@ UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
 # The input-mass evidence digest covers the reference build's own totals, so
 # it is not pinned (microcosm#1095); a fixture value stands in.
 UK_GATE_BATTERY_INPUT_MASS_EVIDENCE_SHA256 = "7" * 64
-#: Spec entry id -> (neutral gate name, phase, legacy detail-schema name).
+#: Spec entry id -> (check name, phase, legacy detail-schema name).
 #: microcosm#1240: the two report-only high-value homes gates.
 UK_DIAGNOSTIC_ENTRY_IDS = frozenset(
     {
@@ -202,276 +202,360 @@ UK_DIAGNOSTIC_ENTRY_IDS = frozenset(
 )
 UK_GATE_BATTERY_ENTRIES = {
     "uk_release_input_coverage_manifest_current": (
-        "release_input_coverage",
+        "uk_release_input_coverage_manifest_current",
         "preflight",
         None,
     ),
-    "uk_release_family_build_stages": ("source_coverage", "preflight", None),
+    "uk_release_family_build_stages": ("uk_source_coverage", "preflight", None),
     "uk_ledger_compile_parity_incumbent_2025": (
-        "ledger_compile_parity",
+        "uk_ledger_compile_parity",
         "preflight",
         None,
     ),
-    "uk_stage_was_wealth_support": ("stage_health", "transferred", None),
-    "uk_stage_was_lisa_support": ("stage_health", "transferred", None),
-    "uk_stage_was_lisa_anchor": ("stage_health", "transferred", None),
-    "uk_stage_property_components": ("stage_health", "transferred", None),
-    "uk_stage_was_wealth_coherence": ("stage_health", "transferred", None),
+    "uk_stage_was_wealth_support": ("uk_stage_support_clip", "transferred", None),
+    "uk_stage_was_lisa_support": ("uk_stage_support_clip", "transferred", None),
+    "uk_stage_was_lisa_anchor": ("uk_stage_was_lisa_anchor", "transferred", None),
+    "uk_stage_property_components": (
+        "uk_stage_property_components",
+        "transferred",
+        None,
+    ),
+    "uk_stage_was_wealth_coherence": ("uk_stage_wealth_coherence", "transferred", None),
     "uk_stage_uc_deduction_attributes": (
-        "stage_health",
+        "uk_stage_latent_attribute_realization",
         "transferred",
         None,
     ),
-    "uk_stage_lcfs_consumption_support": ("stage_health", "transferred", None),
-    "uk_stage_lcfs_consumption_energy_rake": ("stage_health", "transferred", None),
-    "uk_stage_lcfs_consumption_bus_pricing": ("stage_health", "transferred", None),
+    "uk_stage_lcfs_consumption_support": ("uk_stage_support_clip", "transferred", None),
+    "uk_stage_lcfs_consumption_energy_rake": (
+        "uk_stage_energy_rake",
+        "transferred",
+        None,
+    ),
+    "uk_stage_lcfs_consumption_bus_pricing": (
+        "uk_stage_bus_pricing",
+        "transferred",
+        None,
+    ),
     "uk_stage_lcfs_consumption_road_fuel_incidence": (
-        "stage_health",
+        "uk_stage_road_fuel_incidence",
         "transferred",
         None,
     ),
-    "uk_stage_lcfs_consumption_road_fuel_level": ("stage_health", "transferred", None),
+    "uk_stage_lcfs_consumption_road_fuel_level": (
+        "uk_stage_road_fuel_level",
+        "transferred",
+        None,
+    ),
     "uk_stage_lcfs_consumption_recomposed_totals": (
-        "stage_health",
+        "uk_stage_recomposed_totals",
         "transferred",
         None,
     ),
     "uk_stage_lcfs_consumption_excise_quantities": (
-        "stage_health",
+        "uk_stage_excise_quantities",
         "transferred",
         None,
     ),
     "uk_stage_lcfs_consumption_gambling_participation": (
-        "stage_health",
+        "uk_stage_gambling_participation",
         "transferred",
         None,
     ),
-    "uk_stage_lcfs_consumption_basis": ("stage_health", "transferred", None),
-    "uk_stage_lcfs_consumption_decile_fit": ("stage_health", "transferred", None),
-    "uk_stage_nts_bus_travel_support": ("stage_health", "transferred", None),
-    "uk_stage_nts_bus_travel_facts": ("stage_health", "transferred", None),
-    "uk_stage_etb_vat_support": ("stage_health", "transferred", None),
-    "uk_stage_etb_services_support": ("stage_health", "transferred", None),
-    "uk_stage_etb_services_support_pricing": ("stage_health", "transferred", None),
+    "uk_stage_lcfs_consumption_basis": (
+        "uk_stage_consumption_basis",
+        "transferred",
+        None,
+    ),
+    "uk_stage_lcfs_consumption_decile_fit": (
+        "uk_stage_decile_fit",
+        "transferred",
+        None,
+    ),
+    "uk_stage_nts_bus_travel_support": ("uk_stage_support_clip", "transferred", None),
+    "uk_stage_nts_bus_travel_facts": ("uk_stage_bus_travel_facts", "transferred", None),
+    "uk_stage_etb_vat_support": ("uk_stage_support_clip", "transferred", None),
+    "uk_stage_etb_services_support": ("uk_stage_support_clip", "transferred", None),
+    "uk_stage_etb_services_support_pricing": (
+        "uk_stage_bus_support_pricing",
+        "transferred",
+        None,
+    ),
     "uk_stage_frs_hmrc_spine_leaves_signal": (
-        "stage_health",
+        "uk_stage_source_signal",
         "transferred",
         None,
     ),
-    "uk_stage_frs_annual_income_spells": ("stage_health", "transferred", None),
+    "uk_stage_frs_annual_income_spells": (
+        "uk_stage_frs_annual_income_spells",
+        "transferred",
+        None,
+    ),
     "uk_stage_spi_support_channel_mass": (
-        "stage_health",
+        "uk_stage_spi_support_channel",
         "transferred",
         None,
     ),
     "uk_stage_hmrc_spi_income_spine_identity": (
-        "stage_health",
+        "uk_stage_spi_income_spine",
         "transferred",
         None,
     ),
-    "uk_stage_hmrc_spi_income_spine_hourly_pay": ("stage_health", "transferred", None),
-    "uk_stage_spi_benefit_coherence": ("stage_health", "transferred", None),
-    "uk_stage_uc_take_up": ("stage_health", "transferred", None),
-    "uk_stage_pension_credit_take_up": ("stage_health", "transferred", None),
-    "uk_stage_child_benefit_take_up": ("stage_health", "transferred", None),
-    "uk_stage_high_value_home_support_mass": ("stage_health", "transferred", None),
+    "uk_stage_hmrc_spi_income_spine_hourly_pay": (
+        "uk_stage_spi_hourly_pay",
+        "transferred",
+        None,
+    ),
+    "uk_stage_spi_benefit_coherence": (
+        "uk_stage_spi_benefit_coherence",
+        "transferred",
+        None,
+    ),
+    "uk_stage_uc_take_up": ("uk_stage_uc_take_up", "transferred", None),
+    "uk_stage_pension_credit_take_up": (
+        "uk_stage_pension_credit_take_up",
+        "transferred",
+        None,
+    ),
+    "uk_stage_child_benefit_take_up": (
+        "uk_stage_child_benefit_take_up",
+        "transferred",
+        None,
+    ),
+    "uk_stage_high_value_home_support_mass": (
+        "uk_stage_high_value_home_support",
+        "transferred",
+        None,
+    ),
     "uk_stage_cgt_support_split_mass": (
-        "stage_health",
+        "uk_stage_cgt_support_split",
         "transferred",
         None,
     ),
     "uk_stage_cgt_residential_split_mass": (
-        "stage_health",
+        "uk_stage_cgt_residential_split",
         "transferred",
         None,
     ),
     "uk_stage_cgt_incidence_clone_mass": (
-        "stage_health",
+        "uk_stage_cgt_incidence_mass",
         "transferred",
         None,
     ),
     "uk_stage_spi_income_band_donors_support": (
-        "stage_health",
+        "uk_stage_spi_income_band_donor_support",
         "transferred",
         None,
     ),
     "uk_stage_hmrc_cgt_gains_spine_summary": (
-        "stage_health",
+        "uk_stage_cgt_imputation_summary",
         "transferred",
         None,
     ),
     "uk_stage_salary_sacrifice_realization": (
-        "stage_health",
+        "uk_stage_realization_target",
         "transferred",
         None,
     ),
     "uk_stage_student_loans_realization": (
-        "stage_health",
+        "uk_stage_student_loan_plans",
         "transferred",
         None,
     ),
     "uk_stage_area_home_values_ranking": (
-        "stage_health",
+        "uk_stage_area_home_values",
         "transferred",
         None,
     ),
     "uk_stage_property_purchases_fit": (
-        "stage_health",
+        "uk_stage_property_purchases",
         "transferred",
         None,
     ),
     "uk_stage_uc_legacy_closure_take_up_contract": (
-        "stage_health",
+        "uk_stage_legacy_closure_take_up",
         "transferred",
         None,
     ),
     "uk_stage_frs_person_draws_apprentices": (
-        "stage_health",
+        "uk_stage_apprentice_draw",
         "transferred",
         None,
     ),
-    "uk_stage_isa_subscriptions_invariants": ("stage_health", "transferred", None),
-    "uk_stage_isa_subscriptions": ("stage_health", "transferred", None),
-    "uk_stage_company_cars_invariants": ("stage_health", "transferred", None),
-    "uk_stage_spi_employment_shell_fit": ("stage_health", "transferred", None),
-    "uk_stage_aps_occupation_fit": ("stage_health", "transferred", None),
+    "uk_stage_isa_subscriptions_invariants": (
+        "uk_stage_isa_subscriptions_invariants",
+        "transferred",
+        None,
+    ),
+    "uk_stage_isa_subscriptions": ("uk_stage_isa_subscriptions", "transferred", None),
+    "uk_stage_company_cars_invariants": ("uk_stage_company_cars", "transferred", None),
+    "uk_stage_spi_employment_shell_fit": (
+        "uk_stage_occupation_redraw",
+        "transferred",
+        None,
+    ),
+    "uk_stage_aps_occupation_fit": ("uk_stage_sub_major_draw", "transferred", None),
     # The spine geography gates (microcosm#931).
-    "uk_atomic_area_mapping_integrity": ("stage_health", "assembled", None),
-    "uk_spi_copy_area_mapping_integrity": ("stage_health", "transferred", None),
-    "uk_high_value_copy_area_mapping_integrity": (
-        "stage_health",
+    "uk_atomic_area_mapping_integrity": (
+        "uk_stage_atomic_mapping_integrity",
+        "assembled",
+        None,
+    ),
+    "uk_spi_copy_area_mapping_integrity": (
+        "uk_stage_atomic_mapping_integrity",
         "transferred",
         None,
     ),
-    "uk_copy_area_agreement": ("stage_health", "transferred", None),
-    "uk_council_tax_reduction_within_bill": ("stage_health", "transferred", None),
+    "uk_high_value_copy_area_mapping_integrity": (
+        "uk_stage_atomic_mapping_integrity",
+        "transferred",
+        None,
+    ),
+    "uk_copy_area_agreement": ("uk_stage_copy_area_agreement", "transferred", None),
+    "uk_council_tax_reduction_within_bill": (
+        "uk_stage_council_tax_reduction_within_bill",
+        "transferred",
+        None,
+    ),
     "uk_stage_frs_take_up_signal": (
-        "stage_health",
+        "uk_stage_take_up_signal",
         "assembled",
         None,
     ),
     "uk_stage_frs_person_draws_take_up_signal": (
-        "stage_health",
+        "uk_stage_take_up_signal",
         "assembled",
         None,
     ),
     "uk_stage_frs_household_draws_take_up_signal": (
-        "stage_health",
+        "uk_stage_take_up_signal",
         "assembled",
         None,
     ),
     "uk_stage_childcare_copy_take_up_signal": (
-        "stage_health",
+        "uk_stage_take_up_signal",
         "transferred",
         None,
     ),
     "uk_stage_hmrc_cgt_asset_type_spine_summary": (
-        "stage_health",
+        "uk_stage_cgt_asset_type_summary",
         "transferred",
         None,
     ),
     "uk_stage_cgt_incidence_anchor_composition": (
-        "stage_health",
+        "uk_stage_cgt_incidence_anchor",
         "transferred",
         None,
     ),
-    "uk_stage_age_tail_targets": ("stage_health", "assembled", None),
-    "uk_stage_frs_relationships_composition": ("stage_health", "assembled", None),
+    "uk_stage_age_tail_targets": ("uk_stage_age_tail_targets", "assembled", None),
+    "uk_stage_frs_relationships_composition": (
+        "uk_stage_household_composition",
+        "assembled",
+        None,
+    ),
     "uk_ledger_compile_parity_local_incumbent_2025": (
-        "ledger_compile_parity",
+        "uk_ledger_compile_parity",
         "preflight",
         None,
     ),
     "uk_target_surface_local_default_2025": (
-        "target_surface",
+        "uk_target_surface",
         "preflight",
         None,
     ),
     "uk_release_input_coverage": (
-        "release_input_coverage",
+        "uk_release_input_coverage",
         "terminal",
         "uk_release_input_coverage",
     ),
     "uk_degenerate_release_surface": (
-        "degenerate_release_surface",
+        "uk_degenerate_release_surface",
         "terminal",
         "degenerate_release_surface",
     ),
-    "uk_zero_weight_strata": ("zero_weight_strata", "terminal", "zero_weight_strata"),
-    "uk_weight_ess": ("weight_ess", "terminal", "weight_ess"),
-    "uk_weight_ratio": ("weight_ratio", "terminal", "weight_ratio"),
-    "uk_weights_audit": ("weights_audit", "terminal", "weights_audit"),
+    "uk_zero_weight_strata": (
+        "uk_zero_weight_strata",
+        "terminal",
+        "zero_weight_strata",
+    ),
+    "uk_weight_ess": ("uk_weight_ess", "terminal", "weight_ess"),
+    "uk_weight_ratio": ("uk_weight_ratio", "terminal", "weight_ratio"),
+    "uk_weights_audit": ("uk_weights_audit", "terminal", "weights_audit"),
     "uk_nonnegative_columns": (
-        "nonnegative_columns",
+        "uk_nonnegative_columns",
         "terminal",
         "nonnegative_columns",
     ),
     "uk_uc_capital_coherence": (
-        "column_implication",
+        "uk_column_implication",
         "terminal",
         "column_implication",
     ),
-    "uk_support": ("support", "terminal", "support"),
-    "uk_aggregate_admin": ("aggregate_admin", "terminal", "aggregate_vs_admin"),
-    "uk_export_surface": ("export_surface", "terminal", "export_surface"),
-    "uk_take_up_signal": ("take_up_signal", "terminal", "take_up_signal"),
-    "uk_brma_enum_domain": ("enum_domain", "transferred", "enum_domain"),
-    "uk_local_authority_enum_domain": ("enum_domain", "transferred", "enum_domain"),
-    "uk_geography_ladder": ("spine_agreement", "transferred", None),
-    "uk_ons_household_type_enum_domain": ("enum_domain", "assembled", "enum_domain"),
+    "uk_support": ("uk_support", "terminal", "support"),
+    "uk_aggregate_admin": ("uk_aggregate_admin", "terminal", "aggregate_vs_admin"),
+    "uk_export_surface": ("uk_export_surface", "terminal", "export_surface"),
+    "uk_take_up_signal": ("uk_take_up_signal", "terminal", "take_up_signal"),
+    "uk_brma_enum_domain": ("uk_enum_domain", "transferred", "enum_domain"),
+    "uk_local_authority_enum_domain": ("uk_enum_domain", "transferred", "enum_domain"),
+    "uk_geography_ladder": ("uk_spine_agreement", "transferred", None),
+    "uk_ons_household_type_enum_domain": ("uk_enum_domain", "assembled", "enum_domain"),
     "uk_capital_gains_asset_type_enum_domain": (
-        "enum_domain",
+        "uk_enum_domain",
         "transferred",
         "enum_domain",
     ),
-    "uk_council_tax_band_domain": ("enum_domain", "transferred", "enum_domain"),
+    "uk_council_tax_band_domain": ("uk_enum_domain", "transferred", "enum_domain"),
     "uk_uc_deduction_combination_enum_domain": (
-        "enum_domain",
+        "uk_enum_domain",
         "terminal",
         "enum_domain",
     ),
     "uk_student_loan_plan_enum_domain": (
-        "enum_domain",
+        "uk_enum_domain",
         "terminal",
         "enum_domain",
     ),
     "uk_soc2020_major_group_enum_domain": (
-        "enum_domain",
+        "uk_enum_domain",
         "terminal",
         "enum_domain",
     ),
     "uk_soc2020_sub_major_group_enum_domain": (
-        "enum_domain",
+        "uk_enum_domain",
         "terminal",
         "enum_domain",
     ),
     "uk_council_tax_band_domain_terminal": (
-        "enum_domain",
+        "uk_enum_domain",
         "terminal",
         "enum_domain",
     ),
     "uk_calibration_reference_coverage": (
-        "calibration_reference_coverage",
+        "uk_calibration_reference_coverage",
         "terminal",
         None,
     ),
-    "uk_target_surface": ("target_surface", "terminal", "target_surface"),
-    "uk_target_fit": ("target_fit", "terminal", "target_fit"),
-    "uk_universal_credit_coverage": ("named_target_fit", "terminal", None),
-    "uk_cgt_projection_entrants": ("cgt_projection_entrants", "terminal", None),
-    "uk_input_mass_parity": ("input_mass_parity", "terminal", "input_mass_parity"),
+    "uk_target_surface": ("uk_target_surface", "terminal", "target_surface"),
+    "uk_target_fit": ("uk_target_fit", "terminal", "target_fit"),
+    "uk_universal_credit_coverage": ("uk_named_target_fit", "terminal", None),
+    "uk_cgt_projection_entrants": ("uk_cgt_projection_entrants", "terminal", None),
+    "uk_input_mass_parity": ("uk_input_mass_parity", "terminal", "input_mass_parity"),
     "uk_local_geography_ladder_post_calibration": (
-        "spine_agreement",
+        "uk_spine_agreement",
         "terminal",
         None,
     ),
-    "uk_local_area_support": ("area_support", "terminal", None),
-    "uk_local_target_fit": ("target_fit", "terminal", None),
-    "uk_local_per_family_fit": ("per_family_fit", "terminal", None),
-    "uk_local_weight_ratio": ("weight_ratio", "terminal", None),
-    "uk_local_weight_ess": ("weight_ess", "terminal", None),
-    "uk_high_value_homes_benchmarks": ("high_value_home_benchmarks", "terminal", None),
-    "uk_high_value_homes_support": ("high_value_home_support", "terminal", None),
+    "uk_local_area_support": ("uk_area_support", "terminal", None),
+    "uk_local_target_fit": ("uk_target_fit", "terminal", None),
+    "uk_local_per_family_fit": ("uk_per_family_fit", "terminal", None),
+    "uk_local_weight_ratio": ("uk_weight_ratio", "terminal", None),
+    "uk_local_weight_ess": ("uk_weight_ess", "terminal", None),
+    "uk_high_value_homes_benchmarks": (
+        "uk_high_value_home_benchmarks",
+        "terminal",
+        None,
+    ),
+    "uk_high_value_homes_support": ("uk_high_value_home_support", "terminal", None),
 }
 
 
@@ -1446,11 +1530,11 @@ def _gate_battery_payload(
             # (uk_local_authority_enum_domain is a spine gate, not one of
             # them, whatever its prefix, microcosm#931.)
             details = {}
-        elif gate == "spine_agreement":
+        elif gate == "uk_spine_agreement":
             # The spine's ladder gate (microcosm#931): the contract checks no
             # detail of it, so the fixture needs only its envelope.
             details = {}
-        elif gate == "stage_health":
+        elif gate.startswith("uk_stage_"):
             details = {
                 "stage": stage_health_stages[entry_id],
                 "check": "fixture",
@@ -5841,7 +5925,7 @@ def test_exact_k_uk_gate_battery_pins_each_entrys_gate_and_phase(
     _rewrite_battery_report(directory, payload)
 
     failures = _battery_failures(directory)
-    assert "gate must be 'weight_ratio'" in failures
+    assert "gate must be 'uk_weight_ratio'" in failures
     assert "phase must be 'terminal'" in failures
 
 
