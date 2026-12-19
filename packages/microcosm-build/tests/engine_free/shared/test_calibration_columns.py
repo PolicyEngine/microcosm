@@ -1438,3 +1438,45 @@ def test_interval_bands_combines_multiple_bands_with_predicates():
     bad["columns"][-1]["interval_bands"]["bands"] = [band_ids[1], band_ids[1]]
     with pytest.raises(ValueError, match="duplicate/undeclared bands"):
         prepare_calibration_columns(tables, bad, intervals=intervals)
+    # Unsupported keys refuse.
+    bad_key = copy.deepcopy(bindings)
+    bad_key["columns"][-1]["extra"] = 1
+    with pytest.raises(ValueError, match="unsupported keys"):
+        prepare_calibration_columns(tables, bad_key, intervals=intervals)
+    # Unscaled source-period table refuses under interval_bands.
+    unscaled = copy.deepcopy(intervals)
+    unscaled["tables"][0]["source_period"] = 2024
+    unscaled["tables"][0]["target_period"] = 2027
+    unscaled["tables"][0].pop("scaling", None)
+    unscaled["tables"][0].pop("source_first_lower_cut_cents", None)
+    with pytest.raises(ValueError, match="scale it to its target period"):
+        prepare_calibration_columns(tables, bindings, intervals=unscaled)
+    # calibration_predicate_mask refuses interval_bands (receipt strata cannot read intervals).
+    with pytest.raises(ValueError, match="must use predicates"):
+        calibration_predicate_mask(
+            tables, bindings, entity="person", name="adult_upper_bands"
+        )
+    # CalibrationPrepareKernel._interval_tables tracks tables referenced only by interval_bands.
+    from microcosm.build.transport.target_kernels import (
+        _interval_tables as kernel_interval_tables,
+    )
+
+    only_ib = copy.deepcopy(bindings)
+    only_ib["columns"] = [only_ib["columns"][-1]]
+    tracked = kernel_interval_tables(only_ib, intervals)
+    assert [t.id for t in tracked] == [table["id"]]
+    # validate_transport_activation refuses an interval_bands + predicates column as a receipt stratum filter.
+    from microcosm.build.transport.compose import (
+        load_transport_spec,
+        validate_transport_activation,
+    )
+
+    nz_spec = copy.deepcopy(load_transport_spec("nz"))
+    stratified = next(
+        p
+        for p in nz_spec["resources"]["receipt_contract"]["receipts"]["programs"]
+        if p.get("strata")
+    )
+    stratified["strata"][0]["filter"] = "ird_age_20_24_income_40k_60k_indicator"
+    with pytest.raises(ValueError, match="must name calibration_bindings predicates"):
+        validate_transport_activation(nz_spec)

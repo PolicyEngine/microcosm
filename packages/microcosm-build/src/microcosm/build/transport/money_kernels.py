@@ -513,7 +513,10 @@ class MoneyMinorUnitsKernel(KernelBase):
                 units.append(_money_int64(_half_even(exact), f"{entity}.{output}"))
             result[entity, output] = _money_result_column(table, entity, output, units)
             if universe_output is not None:
-                statuses = ["included" if unit > 0 else "excluded" for unit in units]
+                # Zero minor units are excluded; nonzero (including negative)
+                # minor units stay included so the interval table's declared
+                # negative_income_policy ("refuse" vs "floor_zero") governs them.
+                statuses = ["excluded" if unit == 0 else "included" for unit in units]
                 result[entity, universe_output] = pd.Series(
                     statuses,
                     index=index,
@@ -521,9 +524,10 @@ class MoneyMinorUnitsKernel(KernelBase):
                     dtype="string",
                 )
             receipts.append({**row, "n": len(units), "sum_minor_units": sum(units)})
-        return KernelResult(
-            columns=result, receipt={"entity": entity, "columns": receipts}
-        )
+        receipt = {"entity": entity, "columns": receipts}
+        if "measurement_id" in context.params:
+            receipt["measurement_id"] = context.params["measurement_id"]
+        return KernelResult(columns=result, receipt=receipt)
 
 
 def weekly_gross_cents_for_reporting(annual_gross_cents, weeks_per_year):

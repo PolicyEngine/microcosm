@@ -1295,6 +1295,8 @@ def validate_reference_resolution(
                     row.get("value_operation", "identity")
                     != source.get("value_operation", "identity")
                     or row.get("value_operands", []) != source.get("value_operands", [])
+                    or row.get("expected_member_count")
+                    != source.get("expected_member_count")
                     or action.get("operand_selectors")
                     != source.get("value_operands", [])
                 ):

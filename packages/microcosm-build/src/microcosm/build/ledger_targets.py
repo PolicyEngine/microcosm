@@ -349,6 +349,12 @@ class LedgerTargetReference:
         if self.value_operation == "linear_combination":
             _validate_linear_combination_operands(self.name, self.value_operands)
         if self.value_operation == "scaled_by_ratio":
+            if self.expected_member_count is not None:
+                raise ValueError(
+                    f"LedgerTargetReference {self.name!r}: scaled_by_ratio "
+                    "declares expected_member_count on its operands, not on the "
+                    "top-level reference."
+                )
             _validate_scaled_by_ratio_operands(self.name, self.value_operands)
         if self.value_operation == ROLLED_FORWARD_BY_RATIO:
             _validate_rolled_forward_operands(self.name, self.value_operands)
@@ -959,21 +965,34 @@ def target_spec_from_ledger_reference(
         if reference.value_operation == "scaled_by_ratio"
         else ()
     )
+    scaled_ratio_pinned = (
+        _scaled_by_ratio_operands_pin_period(reference)
+        if reference.value_operation == "scaled_by_ratio"
+        else False
+    )
     for index, member in enumerate(facts):
         if reference.value_operation == ALLOCATED_RESIDUAL_BY_RATIO:
             _validate_window_ratio_operand_fact(member, reference)
-        elif (
-            reference.value_operation == "scaled_by_ratio"
-            and index >= base_n
-            and _scaled_by_ratio_operands_pin_period(reference)
-        ):
-            selector = scaled_ratio_selectors[0 if index < base_n + num_n else 1]
-            if not _fact_matches_selector(member, selector):
-                raise ValueError(
-                    f"Ledger target reference {reference.name!r}: scaled_by_ratio "
-                    "resolved operand disagrees with its declared selector."
-                )
-            _validate_window_ratio_operand_fact(member, reference)
+        elif reference.value_operation == "scaled_by_ratio":
+            if index < base_n:
+                if reference.ledger_selector and not _fact_matches_selector(
+                    member, reference.ledger_selector
+                ):
+                    raise ValueError(
+                        f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                        "resolved base fact disagrees with its declared selector."
+                    )
+                _validate_resolved_reference_fact(member, reference)
+            else:
+                selector = scaled_ratio_selectors[0 if index < base_n + num_n else 1]
+                if not _fact_matches_selector(member, selector):
+                    raise ValueError(
+                        f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                        "resolved operand disagrees with its declared selector."
+                    )
+                if not scaled_ratio_pinned:
+                    _validate_reference_period(member, reference)
+                _validate_window_ratio_operand_fact(member, reference)
         elif (
             reference.value_operation == ROLLED_FORWARD_BY_RATIO
             and index >= len(facts) - 2
@@ -1004,6 +1023,59 @@ def target_spec_from_ledger_reference(
         else:
             numeric_values.append(_numeric_fact_value(member, reference))
         _validate_fact_aggregation(member, reference)
+    if reference.value_operation == "scaled_by_ratio":
+        if base_n > 1:
+            _assert_scaled_by_ratio_operand_members(
+                reference,
+                "base",
+                reference.ledger_selector,
+                reference.ledger_selector,
+                list(facts[:base_n]),
+            )
+        if num_n > 1:
+            _assert_scaled_by_ratio_operand_members(
+                reference,
+                "numerator",
+                reference.value_operands[1],
+                scaled_ratio_selectors[0],
+                list(facts[base_n : base_n + num_n]),
+            )
+        if den_n > 1:
+            _assert_scaled_by_ratio_operand_members(
+                reference,
+                "denominator",
+                reference.value_operands[2],
+                scaled_ratio_selectors[1],
+                list(facts[base_n + num_n :]),
+            )
+        base_periods = {
+            (_str_at(fact, "period", "type"), _period_key(fact))
+            for fact in facts[:base_n]
+        }
+        if len(base_periods) != 1:
+            raise ValueError(
+                f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                "base facts must resolve at the same period."
+            )
+        if scaled_ratio_pinned:
+            ratio_periods = {
+                (_str_at(fact, "period", "type"), _period_key(fact))
+                for fact in facts[base_n:]
+            }
+            if len(ratio_periods) != 1:
+                raise ValueError(
+                    f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                    "numerator and denominator operands must resolve at the same period."
+                )
+        else:
+            all_periods = {
+                (_str_at(fact, "period", "type"), _period_key(fact)) for fact in facts
+            }
+            if len(all_periods) != 1:
+                raise ValueError(
+                    f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                    "operands must resolve at the same period as the base cell."
+                )
 
     value_metadata: dict[str, str] = {}
     if reference.value_operation in MONTHLY_WINDOW_OPERATIONS:
@@ -3984,6 +4056,7 @@ def _assert_scaled_by_ratio_operand_members(
     selected: list[object],
 ) -> None:
     """Verify 1-to-1 per-member resolution on every list-valued operand pin."""
+    checked_list_pins = 0
     for pin_key, values in operand.items():
         if pin_key in {
             "role",
@@ -3993,6 +4066,7 @@ def _assert_scaled_by_ratio_operand_members(
         }:
             continue
         if isinstance(values, (list, tuple)):
+            checked_list_pins += 1
             if len(set(values)) != len(values):
                 raise ValueError(
                     f"Ledger target reference {reference.name!r}: scaled_by_ratio "
@@ -4013,6 +4087,7 @@ def _assert_scaled_by_ratio_operand_members(
     if isinstance(dim_values, Mapping):
         for dim, values in dim_values.items():
             if isinstance(values, (list, tuple)):
+                checked_list_pins += 1
                 if len(set(values)) != len(values):
                     raise ValueError(
                         f"Ledger target reference {reference.name!r}: scaled_by_ratio "
@@ -4031,6 +4106,12 @@ def _assert_scaled_by_ratio_operand_members(
                             f"{role} dimension {dim}={member!r} matched {hits} facts "
                             "(expected 1)."
                         )
+    if len(selected) > 1 and checked_list_pins == 0:
+        raise ValueError(
+            f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+            f"{role} with {len(selected)} members requires at least one "
+            "list-valued member pin."
+        )
 
 
 def _validate_linear_combination_operands(

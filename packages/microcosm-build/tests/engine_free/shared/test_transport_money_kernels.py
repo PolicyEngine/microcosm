@@ -981,3 +981,45 @@ def test_money_minor_units_emits_universe_status_and_accepts_measurement_id():
         str(result.columns["person", "employment_income_universe_status"].dtype)
         == "string"
     )
+    assert result.receipt["measurement_id"] == "ird_wage_salary_ty2027_v1"
+
+    # Negative minor units stay "included" so negative_income_policy ("refuse" vs
+    # "floor_zero") on the downstream interval table governs them.
+    neg_table = pd.DataFrame({"person_id": [1, 2], "employment_income": [-500.0, 0.0]})
+    neg_result = MONEY_MINOR_UNITS.run(replace(ctx, tables={"person": neg_table}))
+    assert neg_result.columns["person", "employment_income_cents"].tolist() == [
+        -50_000,
+        0,
+    ]
+    assert neg_result.columns[
+        "person", "employment_income_universe_status"
+    ].tolist() == ["included", "excluded"]
+
+    # Column name collision between output_column and universe_output_column refuses.
+    colliding_decl = copy.deepcopy(declaration)
+    colliding_decl["columns"][0]["universe_output_column"] = "employment_income_cents"
+    colliding_node = replace(
+        node,
+        params={
+            "declaration": json.dumps(
+                colliding_decl, sort_keys=True, separators=(",", ":")
+            )
+        },
+    )
+    with pytest.raises(ValueError, match="unique sources and outputs"):
+        MONEY_MINOR_UNITS.run(
+            replace(ctx, node=colliding_node, params=colliding_node.params)
+        )
+
+    # Empty measurement_id refuses.
+    empty_id_node = replace(
+        node,
+        params={
+            "declaration": node.params["declaration"],
+            "measurement_id": "   ",
+        },
+    )
+    with pytest.raises(ValueError, match="nonempty text"):
+        MONEY_MINOR_UNITS.run(
+            replace(ctx, node=empty_id_node, params=empty_id_node.params)
+        )

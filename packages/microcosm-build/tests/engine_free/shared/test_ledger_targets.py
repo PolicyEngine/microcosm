@@ -7403,3 +7403,133 @@ def test_scaled_by_ratio_supports_summed_base_and_denominator_members() -> None:
     reg = compile_ledger_target_references(facts, [ref], country="nz")
     # base = 100 + 50 = 150; numerator = 200 + 250 = 450; denominator = 500 -> 135.0
     assert reg.specs[0].value == pytest.approx(135.0)
+
+    # Inherited period works across distinct geography vintages and entities.
+    cross_facts = [
+        {
+            **_fact("k_a1", "rs_age", "NZ", "80_84", 100.0),
+            "geography": {"level": "country", "id": "NZ", "vintage": "nz_v1"},
+        },
+        {
+            **_fact("k_a2", "rs_age", "NZ", "85_89", 50.0),
+            "geography": {"level": "country", "id": "NZ", "vintage": "nz_v1"},
+        },
+        {
+            **_fact("k_a3", "rs_age", "NZ", "65_79", 350.0),
+            "geography": {"level": "country", "id": "NZ", "vintage": "nz_v1"},
+        },
+        {
+            **_fact("k_t1", "rs_ta", "ta-1", None, 200.0),
+            "geography": {
+                "level": "local_authority",
+                "id": "ta-1",
+                "vintage": "ta_2025",
+            },
+            "entity": {"name": "household"},
+        },
+        {
+            **_fact("k_t2", "rs_ta", "ta-2", None, 250.0),
+            "geography": {
+                "level": "local_authority",
+                "id": "ta-2",
+                "vintage": "ta_2025",
+            },
+            "entity": {"name": "household"},
+        },
+    ]
+    inherited_ref = replace(
+        ref,
+        ledger_selector={**ref.ledger_selector, "geography_vintage": "nz_v1"},
+        value_operands=(
+            {"role": "base", "expected_member_count": 2},
+            {
+                "role": "numerator",
+                "expected_member_count": 2,
+                "record_set_id": "rs_ta",
+                "geography_id": ["ta-1", "ta-2"],
+                "geography_vintage": "ta_2025",
+                "entity_name": "household",
+                "aggregate_fact_key": ["k_t1", "k_t2"],
+                "dimensions": [],
+            },
+            {
+                "role": "denominator",
+                "expected_member_count": 3,
+                "record_set_id": "rs_age",
+                "geography_id": "NZ",
+                "geography_vintage": "nz_v1",
+                "dimensions": ["group"],
+                "dimension_values": {"group": ["65_79", "80_84", "85_89"]},
+            },
+        ),
+    )
+    assert compile_ledger_target_references(
+        cross_facts, [inherited_ref], country="nz"
+    ).specs[0].value == pytest.approx(135.0)
+
+    # Direct target_spec_from_ledger_reference refuses duplicate members and period mismatch.
+    with pytest.raises(ValueError, match="matched 2 facts"):
+        target_spec_from_ledger_reference(
+            (facts[0], facts[0], facts[3], facts[4], facts[0], facts[1], facts[2]),
+            ref,
+            country="nz",
+        )
+    wrong_period = {**facts[3], "period": {"type": "month", "value": "2026-07"}}
+    with pytest.raises(ValueError, match="disagrees with its declared selector"):
+        target_spec_from_ledger_reference(
+            (facts[0], facts[1], wrong_period, facts[4], facts[0], facts[1], facts[2]),
+            ref,
+            country="nz",
+        )
+    unpinned_ref = replace(
+        ref,
+        ledger_selector={
+            k: v
+            for k, v in ref.ledger_selector.items()
+            if k not in {"period_type", "period_value"}
+        },
+        period="2026-07",
+    )
+    with pytest.raises(ValueError, match="same period"):
+        target_spec_from_ledger_reference(
+            (facts[0], facts[1], wrong_period, facts[4], facts[0], facts[1], facts[2]),
+            unpinned_ref,
+            country="nz",
+        )
+
+    # Refuses top-level expected_member_count and non-positive/boolean operand counts.
+    with pytest.raises(ValueError, match="not on the top-level reference"):
+        replace(ref, expected_member_count=2)
+    with pytest.raises(ValueError, match="positive integer"):
+        replace(
+            ref,
+            value_operands=(
+                {"role": "base", "expected_member_count": True},
+                *ref.value_operands[1:],
+            ),
+        )
+    with pytest.raises(ValueError, match="positive integer"):
+        replace(
+            ref,
+            value_operands=(
+                *ref.value_operands[:2],
+                {**ref.value_operands[2], "expected_member_count": 0},
+            ),
+        )
+
+    # Under-pinned multi-member operand without a list-valued pin refuses.
+    wildcard_ref = replace(
+        ref,
+        value_operands=(
+            {"role": "base", "expected_member_count": 2},
+            ref.value_operands[1],
+            {
+                "role": "denominator",
+                "expected_member_count": 3,
+                "record_set_id": "rs_age",
+                "geography_id": "NZ",
+            },
+        ),
+    )
+    with pytest.raises(ValueError, match="at least one list-valued member pin"):
+        compile_ledger_target_references(facts, [wildcard_ref], country="nz")

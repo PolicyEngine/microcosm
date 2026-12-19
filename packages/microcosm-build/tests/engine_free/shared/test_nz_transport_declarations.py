@@ -118,6 +118,7 @@ def test_receipt_targets_and_filters_resolve_to_active_bound_rows():
         entry["name"]
         for entry in spec["resources"]["calibration_bindings"]["columns"]
         if "predicates" in entry
+        and not ({"constant", "interval", "interval_bands"} & set(entry))
     }
     for program in receipts["programs"]:
         targets = program.get("strata", [{"target": program.get("target")}])
@@ -138,6 +139,7 @@ def test_receipt_strata_are_disjoint_for_every_age():
         entry["name"]: entry
         for entry in spec["resources"]["calibration_bindings"]["columns"]
         if "predicates" in entry
+        and not ({"constant", "interval", "interval_bands"} & set(entry))
     }
     table = pd.DataFrame({"age": np.arange(0, 121)})
     for program in spec["resources"]["receipt_contract"]["receipts"]["programs"]:
@@ -2072,9 +2074,10 @@ def test_every_prepared_table_on_the_standins_columns_has_no_nil_band():
     spec = _spec()
     resources = spec["resources"]
     prepared = {
-        entry["interval"]["table"]
+        entry[key]["table"]
         for entry in resources["calibration_bindings"]["columns"]
-        if "interval" in entry
+        for key in ("interval", "interval_bands")
+        if key in entry
     }
     fed = [
         table

@@ -514,10 +514,13 @@ def _measurement_tables(spec: Mapping[str, object]) -> dict[str, list[Mapping]]:
                 if isinstance(profile, Mapping)
                 else ()
             ):
-                if (
-                    not isinstance(transform, Mapping)
-                    or transform.get("operation") != "scale_money_and_intervals"
-                ):
+                if not isinstance(transform, Mapping) or transform.get(
+                    "operation"
+                ) not in {
+                    "scale_money_and_intervals",
+                    "scale_money",
+                    "bind_measurement_counts",
+                }:
                     continue
                 binding = transform.get("required_measurement_binding")
                 if not isinstance(binding, str) or not binding:
@@ -1815,7 +1818,9 @@ def validate_transport_activation(spec: Mapping[str, object]) -> None:
                 filters = {
                     (entry.get("entity"), entry.get("name"))
                     for entry in bindings.get("columns", ())
-                    if isinstance(entry, Mapping) and "predicates" in entry
+                    if isinstance(entry, Mapping)
+                    and "predicates" in entry
+                    and not ({"constant", "interval", "interval_bands"} & set(entry))
                 }
                 for program in contracts["programs"]:
                     for stratum in program.get("strata", ()):
