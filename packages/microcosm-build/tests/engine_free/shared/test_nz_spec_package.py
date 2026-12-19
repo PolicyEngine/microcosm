@@ -1197,7 +1197,10 @@ def _as_ratio_numerator(
         {"role": "denominator", "source_name": "unrelated_source"},
     )
     return dataclasses.replace(
-        reference, value_operation="scaled_by_ratio", value_operands=operands
+        reference,
+        value_operation="scaled_by_ratio",
+        value_operands=operands,
+        expected_member_count=None,
     )
 
 
