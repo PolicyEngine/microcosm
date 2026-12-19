@@ -898,3 +898,25 @@ def test_annual_transfers_unit_output_column_emits_float64_dollars():
     assert result.columns["person", "annual_transfer_cents"].tolist() == [2500075, 0]
     assert result.columns["person", "annual_transfer_nzd"].tolist() == [25000.75, 0.0]
     assert result.columns["person", "annual_transfer_nzd"].dtype == np.float64
+
+    # Under VEX sub-annual exposure (0.75), unit_exposure='full_year_stock_equivalent'
+    # keeps full-year fiscal dollars while cents reflects 0.75 spell exposure.
+    vex_decl = copy.deepcopy(declaration)
+    vex_decl["exposure"]["central"] = "0.75"
+    vex_decl["transfers"][0]["unit_exposure"] = "full_year_stock_equivalent"
+    vex_node = replace(
+        node,
+        params={
+            "declaration": json.dumps(vex_decl, sort_keys=True, separators=(",", ":"))
+        },
+    )
+    vex_ctx = replace(ctx, node=vex_node, params=vex_node.params)
+    vex_result = MONEY_ANNUAL_TRANSFERS.run(vex_ctx)
+    assert vex_result.columns["person", "annual_transfer_cents"].tolist() == [
+        1875056,
+        0,
+    ]
+    assert vex_result.columns["person", "annual_transfer_nzd"].tolist() == [
+        25000.75,
+        0.0,
+    ]

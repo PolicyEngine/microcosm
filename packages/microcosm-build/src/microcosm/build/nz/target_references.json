@@ -25722,7 +25722,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -25743,7 +25743,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in people $40,000 - $50,000 (rows 50-59)"
       },
       "filter": "ird_taxable_income_standin_band_b01_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 10,
       "value_operation": "sum"
     },
@@ -25792,7 +25792,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -25813,7 +25813,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in total $40,000 - $50,000 (rows 50-59)"
       },
       "filter": "ird_taxable_income_standin_band_b01_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 10
     },
     {
@@ -25861,7 +25861,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -25882,7 +25882,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $40,000 - $50,000 (rows 50-59)"
       },
       "filter": "ird_taxable_income_standin_band_b01_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 10
     },
     {
@@ -25930,7 +25930,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -25951,7 +25951,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in people $50,000 - $60,000 (rows 60-69)"
       },
       "filter": "ird_taxable_income_standin_band_b02_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 10,
       "value_operation": "sum"
     },
@@ -26000,7 +26000,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -26021,7 +26021,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in total $50,000 - $60,000 (rows 60-69)"
       },
       "filter": "ird_taxable_income_standin_band_b02_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 10
     },
     {
@@ -26069,7 +26069,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -26090,7 +26090,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $50,000 - $60,000 (rows 60-69)"
       },
       "filter": "ird_taxable_income_standin_band_b02_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 10
     },
     {
@@ -26138,7 +26138,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -26159,7 +26159,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in people $60,000 - $70,000 (rows 70-79)"
       },
       "filter": "ird_taxable_income_standin_band_b03_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 10,
       "value_operation": "sum"
     },
@@ -26208,7 +26208,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -26229,7 +26229,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in total $60,000 - $70,000 (rows 70-79)"
       },
       "filter": "ird_taxable_income_standin_band_b03_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 10
     },
     {
@@ -26277,7 +26277,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -26298,7 +26298,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $60,000 - $70,000 (rows 70-79)"
       },
       "filter": "ird_taxable_income_standin_band_b03_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 10
     },
     {
@@ -26346,7 +26346,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -26367,7 +26367,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in people $70,000 - $80,000 (rows 80-89)"
       },
       "filter": "ird_taxable_income_standin_band_b04_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 10,
       "value_operation": "sum"
     },
@@ -26416,7 +26416,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -26437,7 +26437,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in total $70,000 - $80,000 (rows 80-89)"
       },
       "filter": "ird_taxable_income_standin_band_b04_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 10
     },
     {
@@ -26485,7 +26485,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -26506,7 +26506,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $70,000 - $80,000 (rows 80-89)"
       },
       "filter": "ird_taxable_income_standin_band_b04_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 10
     },
     {
@@ -26564,7 +26564,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -26585,7 +26585,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in people $80,000 - $100,000 (rows 90-109)"
       },
       "filter": "ird_taxable_income_standin_band_b05_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 20,
       "value_operation": "sum"
     },
@@ -26644,7 +26644,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -26665,7 +26665,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in total $80,000 - $100,000 (rows 90-109)"
       },
       "filter": "ird_taxable_income_standin_band_b05_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 20
     },
     {
@@ -26723,7 +26723,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -26744,7 +26744,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $80,000 - $100,000 (rows 90-109)"
       },
       "filter": "ird_taxable_income_standin_band_b05_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 20
     },
     {
@@ -26807,7 +26807,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -26828,7 +26828,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in people $100,000 - $125,000 (rows 110-134)"
       },
       "filter": "ird_taxable_income_standin_band_b06_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 25,
       "value_operation": "sum"
     },
@@ -26892,7 +26892,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -26913,7 +26913,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in total $100,000 - $125,000 (rows 110-134)"
       },
       "filter": "ird_taxable_income_standin_band_b06_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 25
     },
     {
@@ -26976,7 +26976,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -26997,7 +26997,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $100,000 - $125,000 (rows 110-134)"
       },
       "filter": "ird_taxable_income_standin_band_b06_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 25
     },
     {
@@ -27060,7 +27060,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -27081,7 +27081,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in people $125,000 - $150,000 (rows 135-159)"
       },
       "filter": "ird_taxable_income_standin_band_b07_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 25,
       "value_operation": "sum"
     },
@@ -27145,7 +27145,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -27166,7 +27166,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in total $125,000 - $150,000 (rows 135-159)"
       },
       "filter": "ird_taxable_income_standin_band_b07_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 25
     },
     {
@@ -27229,7 +27229,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -27250,7 +27250,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $125,000 - $150,000 (rows 135-159)"
       },
       "filter": "ird_taxable_income_standin_band_b07_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 25
     },
     {
@@ -27338,7 +27338,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -27359,7 +27359,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in people $150,000 - $200,000 (rows 160-209)"
       },
       "filter": "ird_taxable_income_standin_band_b08_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 50,
       "value_operation": "sum"
     },
@@ -27448,7 +27448,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -27469,7 +27469,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in total $150,000 - $200,000 (rows 160-209)"
       },
       "filter": "ird_taxable_income_standin_band_b08_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 50
     },
     {
@@ -27557,7 +27557,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -27578,7 +27578,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $150,000 - $200,000 (rows 160-209)"
       },
       "filter": "ird_taxable_income_standin_band_b08_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 50
     },
     {
@@ -27636,7 +27636,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -27657,7 +27657,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in people $200,000 - $300,000 (rows 210-229)"
       },
       "filter": "ird_taxable_income_standin_band_b09_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 20,
       "value_operation": "sum"
     },
@@ -27716,7 +27716,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -27737,7 +27737,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in total $200,000 - $300,000 (rows 210-229)"
       },
       "filter": "ird_taxable_income_standin_band_b09_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 20
     },
     {
@@ -27795,7 +27795,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -27816,7 +27816,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $200,000 - $300,000 (rows 210-229)"
       },
       "filter": "ird_taxable_income_standin_band_b09_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 20
     },
     {
@@ -27858,7 +27858,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -27879,7 +27879,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in people $300,000 - $500,000 (rows 230-233)"
       },
       "filter": "ird_taxable_income_standin_band_b10_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 4,
       "value_operation": "sum"
     },
@@ -27922,7 +27922,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -27943,7 +27943,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in total $300,000 - $500,000 (rows 230-233)"
       },
       "filter": "ird_taxable_income_standin_band_b10_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 4
     },
     {
@@ -27985,7 +27985,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -28006,7 +28006,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $300,000 - $500,000 (rows 230-233)"
       },
       "filter": "ird_taxable_income_standin_band_b10_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 4
     },
     {
@@ -28054,7 +28054,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -28075,7 +28075,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in people $500,000 - $1,000,000 (rows 234-243)"
       },
       "filter": "ird_taxable_income_standin_band_b11_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 10,
       "value_operation": "sum"
     },
@@ -28124,7 +28124,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -28145,7 +28145,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in total $500,000 - $1,000,000 (rows 234-243)"
       },
       "filter": "ird_taxable_income_standin_band_b11_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 10
     },
     {
@@ -28193,7 +28193,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -28214,7 +28214,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $500,000 - $1,000,000 (rows 234-243)"
       },
       "filter": "ird_taxable_income_standin_band_b11_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 10
     },
     {
@@ -28253,7 +28253,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -28274,7 +28274,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in people Over $1,000,000 (rows 244-244)"
       },
       "filter": "ird_taxable_income_standin_band_b12_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 1,
       "value_operation": "sum"
     },
@@ -28314,7 +28314,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -28335,7 +28335,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in total Over $1,000,000 (rows 244-244)"
       },
       "filter": "ird_taxable_income_standin_band_b12_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 1
     },
     {
@@ -28374,7 +28374,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -28395,7 +28395,7 @@
         "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income Over $1,000,000 (rows 244-244)"
       },
       "filter": "ird_taxable_income_standin_band_b12_indicator",
-      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
       "expected_member_count": 1
     },
     {

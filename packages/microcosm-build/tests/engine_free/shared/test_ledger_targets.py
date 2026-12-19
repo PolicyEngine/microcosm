@@ -5710,6 +5710,39 @@ def test__given_pinned_period_summed_numerator_scaled_by_ratio__then_cross_publi
     bad_ref = replace(ref, value_operands=bad_ops)
     with pytest.raises(ValueError, match="expected 3 facts, got 2"):
         compile_ledger_target_references([base, ta1, ta2, nat], [bad_ref], country="nz")
+    # Duplicate TA (two facts for nz-ta-002, zero for nz-ta-001) must refuse.
+    ta2_dup = {**ta2, "aggregate_fact_key": "ledger.aggregate_fact.v2:msd-nzs-ta2-dup"}
+    dup_ops = (
+        ref.value_operands[0],
+        {
+            **ref.value_operands[1],
+            "aggregate_fact_key": [
+                ta2["aggregate_fact_key"],
+                ta2_dup["aggregate_fact_key"],
+            ],
+        },
+        ref.value_operands[2],
+    )
+    dup_ref = replace(ref, value_operands=dup_ops)
+    with pytest.raises(ValueError, match="matched 0 facts"):
+        compile_ledger_target_references(
+            [base, ta2, ta2_dup, nat], [dup_ref], country="nz"
+        )
+    # Half-pinned ratio period (only numerator pins period) must refuse.
+    half_ops = (
+        ref.value_operands[0],
+        ref.value_operands[1],
+        {
+            k: v
+            for k, v in ref.value_operands[2].items()
+            if k not in {"period_type", "period_value"}
+        },
+    )
+    with pytest.raises(ValueError, match="both pin a shared period"):
+        replace(ref, value_operands=half_ops)
+    # Direct target_spec_from_ledger_reference call with wrong fact count must refuse.
+    with pytest.raises(ValueError, match="requires 4 facts"):
+        target_spec_from_ledger_reference((base, ta1, nat), ref, country="nz")
 
 
 def _cy_window_fact(

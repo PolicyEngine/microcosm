@@ -243,6 +243,7 @@ def documents(nz=NZ):
                 "output_column": output,
                 "unit_output_column": unit_output,
                 "unit_scale": 100,
+                "unit_exposure": "full_year_stock_equivalent",
             }
             for flag, source, output, unit_output in zip(
                 flags[:3],
@@ -261,6 +262,7 @@ def documents(nz=NZ):
                 "output_column": transfer_columns[-1],
                 "unit_output_column": transfer_nzd_columns[-1],
                 "unit_scale": 100,
+                "unit_exposure": "full_year_stock_equivalent",
             }
         ],
     }

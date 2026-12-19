@@ -421,18 +421,18 @@ def _validate_money_roster(transform: Mapping, by_name: Mapping) -> list[str]:
         for name in money
     ):
         raise ValueError("Money scaling roster requires money value kinds.")
-    seen: dict[tuple, str] = {}
-    for name in money:
-        row = by_name[name]
-        if _summed_members(row) is None:
-            continue
-        scope = _companion_key(row, scope=True)
-        for cell in _row_cells(row):
-            other = seen.setdefault((scope, cell), name)
-            if other != name:
-                raise ValueError(
-                    f"References {other!r} and {name!r} share a summed member."
-                )
+    summed = {name for name in money if _summed_members(by_name[name]) is not None}
+    if summed:
+        seen: dict[tuple, str] = {}
+        for name in money:
+            row = by_name[name]
+            scope = _companion_key(row, scope=True)
+            for cell in _row_cells(row):
+                other = seen.setdefault((scope, cell), name)
+                if other != name and summed & {name, other}:
+                    raise ValueError(
+                        f"References {other!r} and {name!r} share a summed member."
+                    )
     return money
 
 

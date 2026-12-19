@@ -1341,6 +1341,28 @@ def test_scale_money_refuses_non_money_and_duplicate_summed_members():
     with pytest.raises(ValueError, match="money value kinds"):
         resolve_reference_profiles(base, bad, {}, intervals, factor_context=context)
 
+    # Duplicate summed member across two scale_money rows must refuse.
+    dup_base = copy.deepcopy(base)
+    b01 = next(
+        row
+        for row in dup_base["target_references"]
+        if row["name"] == "ird_tax_on_taxable_income_standin_by_band__b01"
+    )
+    b02 = next(
+        row
+        for row in dup_base["target_references"]
+        if row["name"] == "ird_tax_on_taxable_income_standin_by_band__b02"
+    )
+    b02["ledger_selector"]["dimension_values"]["taxable_income_band_source_label"][
+        0
+    ] = b01["ledger_selector"]["dimension_values"]["taxable_income_band_source_label"][
+        0
+    ]
+    with pytest.raises(ValueError, match="share a summed member"):
+        resolve_reference_profiles(
+            dup_base, declarations, {}, intervals, factor_context=context
+        )
+
 
 def test_nz_default_factor_resolution_validates_after_declaration_expiry(monkeypatch):
     from microcosm.build import reference_factors
