@@ -266,7 +266,8 @@
         {
           "entity": "household",
           "columns": [
-            "household_region_code"
+            "household_region_code",
+            "ta_code"
           ]
         },
         {
@@ -281,10 +282,15 @@
           "entity": "person",
           "column": "region_code",
           "dtype": "string"
+        },
+        {
+          "entity": "person",
+          "column": "ta_code",
+          "dtype": "string"
         }
       ],
       "params": {
-        "columns": "{\"household_region_code\":\"region_code\"}"
+        "columns": "{\"household_region_code\":\"region_code\",\"ta_code\":\"ta_code\"}"
       }
     },
     {
@@ -661,10 +667,16 @@
           "entity": "person",
           "column": "employment_income_cents",
           "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "employment_income_universe_status",
+          "dtype": "string"
         }
       ],
       "params": {
-        "declaration": "{\"columns\":[{\"output_column\":\"employment_income_cents\",\"quantum\":\"0.01\",\"rounding\":\"half_even\",\"source_column\":\"employment_income\"}],\"entity\":\"person\"}"
+        "declaration": "{\"columns\":[{\"output_column\":\"employment_income_cents\",\"quantum\":\"0.01\",\"rounding\":\"half_even\",\"source_column\":\"employment_income\",\"universe_output_column\":\"employment_income_universe_status\"}],\"entity\":\"person\"}",
+        "measurement_id": "ird_wage_salary_ty2027_v1"
       }
     },
     {
@@ -1788,7 +1800,9 @@
           "entity": "person",
           "columns": [
             "age",
+            "sex",
             "region_code",
+            "ta_code",
             "partner_person_id",
             "parent_1_person_id",
             "parent_2_person_id",
@@ -2030,7 +2044,9 @@
           "entity": "person",
           "columns": [
             "age",
+            "sex",
             "region_code",
+            "ta_code",
             "partner_person_id",
             "parent_1_person_id",
             "parent_2_person_id",
@@ -2039,7 +2055,9 @@
             "receives_sole_parent_support",
             "receives_jobseeker_support",
             "ird_taxable_income_proxy_cents",
-            "ird_taxable_income_proxy_universe_status"
+            "ird_taxable_income_proxy_universe_status",
+            "employment_income_cents",
+            "employment_income_universe_status"
           ]
         },
         {
@@ -2429,6 +2447,11 @@
         },
         {
           "entity": "household",
+          "column": "household_region_01_size_5_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
           "column": "household_region_01_owned_indicator",
           "dtype": "bool"
         },
@@ -2480,6 +2503,11 @@
         {
           "entity": "household",
           "column": "household_region_02_size_8_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_region_02_size_5_plus_indicator",
           "dtype": "bool"
         },
         {
@@ -2539,6 +2567,11 @@
         },
         {
           "entity": "household",
+          "column": "household_region_03_size_5_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
           "column": "household_region_03_owned_indicator",
           "dtype": "bool"
         },
@@ -2590,6 +2623,11 @@
         {
           "entity": "household",
           "column": "household_region_04_size_8_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_region_04_size_5_plus_indicator",
           "dtype": "bool"
         },
         {
@@ -2649,6 +2687,11 @@
         },
         {
           "entity": "household",
+          "column": "household_region_05_size_5_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
           "column": "household_region_05_owned_indicator",
           "dtype": "bool"
         },
@@ -2700,6 +2743,11 @@
         {
           "entity": "household",
           "column": "household_region_06_size_8_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_region_06_size_5_plus_indicator",
           "dtype": "bool"
         },
         {
@@ -2759,6 +2807,11 @@
         },
         {
           "entity": "household",
+          "column": "household_region_07_size_5_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
           "column": "household_region_07_owned_indicator",
           "dtype": "bool"
         },
@@ -2810,6 +2863,11 @@
         {
           "entity": "household",
           "column": "household_region_08_size_8_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_region_08_size_5_plus_indicator",
           "dtype": "bool"
         },
         {
@@ -2869,6 +2927,11 @@
         },
         {
           "entity": "household",
+          "column": "household_region_09_size_5_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
           "column": "household_region_09_owned_indicator",
           "dtype": "bool"
         },
@@ -2920,6 +2983,11 @@
         {
           "entity": "household",
           "column": "household_region_12_size_8_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_region_12_size_5_plus_indicator",
           "dtype": "bool"
         },
         {
@@ -2979,6 +3047,11 @@
         },
         {
           "entity": "household",
+          "column": "household_region_13_size_5_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
           "column": "household_region_13_owned_indicator",
           "dtype": "bool"
         },
@@ -3030,6 +3103,11 @@
         {
           "entity": "household",
           "column": "household_region_14_size_8_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_region_14_size_5_plus_indicator",
           "dtype": "bool"
         },
         {
@@ -3089,6 +3167,11 @@
         },
         {
           "entity": "household",
+          "column": "household_region_15_size_5_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
           "column": "household_region_15_owned_indicator",
           "dtype": "bool"
         },
@@ -3140,6 +3223,11 @@
         {
           "entity": "household",
           "column": "household_region_16_size_8_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_region_16_size_5_plus_indicator",
           "dtype": "bool"
         },
         {
@@ -3199,6 +3287,11 @@
         },
         {
           "entity": "household",
+          "column": "household_region_17_size_5_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
           "column": "household_region_17_owned_indicator",
           "dtype": "bool"
         },
@@ -3250,6 +3343,11 @@
         {
           "entity": "household",
           "column": "household_region_18_size_8_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_region_18_size_5_plus_indicator",
           "dtype": "bool"
         },
         {
@@ -3318,6 +3416,26 @@
           "dtype": "bool"
         },
         {
+          "entity": "household",
+          "column": "household_size_5_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_size_6_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_size_7_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_size_8_indicator",
+          "dtype": "bool"
+        },
+        {
           "entity": "person",
           "column": "ird_taxable_income_standin_band_b01_indicator",
           "dtype": "bool"
@@ -3379,6 +3497,266 @@
         },
         {
           "entity": "person",
+          "column": "ird_wage_salary_standin_band_w01_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w02_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w03_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w04_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w05_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w06_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w07_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w08_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w09_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w10_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w11_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w12_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w13_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w14_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_15_19_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_15_19_income_60k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_20_24_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_20_24_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_20_24_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_25_29_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_25_29_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_25_29_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_30_34_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_30_34_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_30_34_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_35_39_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_35_39_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_35_39_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_40_44_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_40_44_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_40_44_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_45_49_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_45_49_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_45_49_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_50_54_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_50_54_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_50_54_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_55_59_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_55_59_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_55_59_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_60_64_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_60_64_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_60_64_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_65_69_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_65_69_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_65_69_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_70_74_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_70_74_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_70_74_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_75_plus_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_75_plus_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_75_plus_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
           "column": "age_18_24_indicator",
           "dtype": "bool"
         },
@@ -3395,6 +3773,366 @@
         {
           "entity": "person",
           "column": "age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_001_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_002_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_003_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_011_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_012_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_013_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_015_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_016_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_017_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_018_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_019_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_020_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_021_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_022_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_023_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_024_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_025_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_026_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_027_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_028_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_029_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_030_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_031_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_032_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_033_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_034_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_035_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_036_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_037_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_038_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_039_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_040_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_041_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_042_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_043_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_044_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_045_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_046_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_047_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_048_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_049_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_050_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_051_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_052_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_053_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_054_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_055_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_056_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_057_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_058_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_059_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_060_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_062_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_063_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_064_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_065_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_066_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_068_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_069_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_070_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_071_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_072_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_073_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_074_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_075_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_076_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "nzs_age_65_69_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "nzs_age_70_74_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "nzs_age_75_79_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "nzs_age_80_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "sex_male_indicator",
           "dtype": "bool"
         },
         {
@@ -3542,18 +4280,145 @@
             "ird_taxable_income_standin_band_b10_indicator",
             "ird_taxable_income_standin_band_b11_indicator",
             "ird_taxable_income_standin_band_b12_indicator",
+            "ird_wage_salary_standin_band_w01_indicator",
+            "ird_wage_salary_standin_band_w02_indicator",
+            "ird_wage_salary_standin_band_w03_indicator",
+            "ird_wage_salary_standin_band_w04_indicator",
+            "ird_wage_salary_standin_band_w05_indicator",
+            "ird_wage_salary_standin_band_w06_indicator",
+            "ird_wage_salary_standin_band_w07_indicator",
+            "ird_wage_salary_standin_band_w08_indicator",
+            "ird_wage_salary_standin_band_w09_indicator",
+            "ird_wage_salary_standin_band_w10_indicator",
+            "ird_wage_salary_standin_band_w11_indicator",
+            "ird_wage_salary_standin_band_w12_indicator",
+            "ird_wage_salary_standin_band_w13_indicator",
+            "ird_wage_salary_standin_band_w14_indicator",
+            "ird_age_15_19_income_40k_60k_indicator",
+            "ird_age_15_19_income_60k_plus_indicator",
+            "ird_age_20_24_income_40k_60k_indicator",
+            "ird_age_20_24_income_60k_100k_indicator",
+            "ird_age_20_24_income_100k_plus_indicator",
+            "ird_age_25_29_income_40k_60k_indicator",
+            "ird_age_25_29_income_60k_100k_indicator",
+            "ird_age_25_29_income_100k_plus_indicator",
+            "ird_age_30_34_income_40k_60k_indicator",
+            "ird_age_30_34_income_60k_100k_indicator",
+            "ird_age_30_34_income_100k_plus_indicator",
+            "ird_age_35_39_income_40k_60k_indicator",
+            "ird_age_35_39_income_60k_100k_indicator",
+            "ird_age_35_39_income_100k_plus_indicator",
+            "ird_age_40_44_income_40k_60k_indicator",
+            "ird_age_40_44_income_60k_100k_indicator",
+            "ird_age_40_44_income_100k_plus_indicator",
+            "ird_age_45_49_income_40k_60k_indicator",
+            "ird_age_45_49_income_60k_100k_indicator",
+            "ird_age_45_49_income_100k_plus_indicator",
+            "ird_age_50_54_income_40k_60k_indicator",
+            "ird_age_50_54_income_60k_100k_indicator",
+            "ird_age_50_54_income_100k_plus_indicator",
+            "ird_age_55_59_income_40k_60k_indicator",
+            "ird_age_55_59_income_60k_100k_indicator",
+            "ird_age_55_59_income_100k_plus_indicator",
+            "ird_age_60_64_income_40k_60k_indicator",
+            "ird_age_60_64_income_60k_100k_indicator",
+            "ird_age_60_64_income_100k_plus_indicator",
+            "ird_age_65_69_income_40k_60k_indicator",
+            "ird_age_65_69_income_60k_100k_indicator",
+            "ird_age_65_69_income_100k_plus_indicator",
+            "ird_age_70_74_income_40k_60k_indicator",
+            "ird_age_70_74_income_60k_100k_indicator",
+            "ird_age_70_74_income_100k_plus_indicator",
+            "ird_age_75_plus_income_40k_60k_indicator",
+            "ird_age_75_plus_income_60k_100k_indicator",
+            "ird_age_75_plus_income_100k_plus_indicator",
             "age_18_24_indicator",
             "age_25_39_indicator",
             "age_40_54_indicator",
             "age_55_64_indicator",
+            "ta_001_indicator",
+            "ta_002_indicator",
+            "ta_003_indicator",
+            "ta_011_indicator",
+            "ta_012_indicator",
+            "ta_013_indicator",
+            "ta_015_indicator",
+            "ta_016_indicator",
+            "ta_017_indicator",
+            "ta_018_indicator",
+            "ta_019_indicator",
+            "ta_020_indicator",
+            "ta_021_indicator",
+            "ta_022_indicator",
+            "ta_023_indicator",
+            "ta_024_indicator",
+            "ta_025_indicator",
+            "ta_026_indicator",
+            "ta_027_indicator",
+            "ta_028_indicator",
+            "ta_029_indicator",
+            "ta_030_indicator",
+            "ta_031_indicator",
+            "ta_032_indicator",
+            "ta_033_indicator",
+            "ta_034_indicator",
+            "ta_035_indicator",
+            "ta_036_indicator",
+            "ta_037_indicator",
+            "ta_038_indicator",
+            "ta_039_indicator",
+            "ta_040_indicator",
+            "ta_041_indicator",
+            "ta_042_indicator",
+            "ta_043_indicator",
+            "ta_044_indicator",
+            "ta_045_indicator",
+            "ta_046_indicator",
+            "ta_047_indicator",
+            "ta_048_indicator",
+            "ta_049_indicator",
+            "ta_050_indicator",
+            "ta_051_indicator",
+            "ta_052_indicator",
+            "ta_053_indicator",
+            "ta_054_indicator",
+            "ta_055_indicator",
+            "ta_056_indicator",
+            "ta_057_indicator",
+            "ta_058_indicator",
+            "ta_059_indicator",
+            "ta_060_indicator",
+            "ta_062_indicator",
+            "ta_063_indicator",
+            "ta_064_indicator",
+            "ta_065_indicator",
+            "ta_066_indicator",
+            "ta_068_indicator",
+            "ta_069_indicator",
+            "ta_070_indicator",
+            "ta_071_indicator",
+            "ta_072_indicator",
+            "ta_073_indicator",
+            "ta_074_indicator",
+            "ta_075_indicator",
+            "ta_076_indicator",
+            "nzs_age_65_69_indicator",
+            "nzs_age_70_74_indicator",
+            "nzs_age_75_79_indicator",
+            "nzs_age_80_plus_indicator",
+            "sex_female_indicator",
+            "sex_male_indicator",
             "receives_nz_super",
             "receives_supported_living_payment",
             "receives_sole_parent_support",
             "receives_jobseeker_support",
             "ird_taxable_income_proxy_cents",
             "ird_taxable_income_proxy_universe_status",
+            "employment_income_cents",
+            "employment_income_universe_status",
             "ird_taxable_income_proxy_nzd",
             "individual_income_tax_before_credits",
+            "employment_income",
             "jobseeker_support_annual_gross_transfer_nzd",
             "sole_parent_support_annual_gross_transfer_nzd",
             "supported_living_payment_annual_gross_transfer_nzd",
@@ -3573,6 +4438,7 @@
             "household_region_01_size_6_indicator",
             "household_region_01_size_7_indicator",
             "household_region_01_size_8_indicator",
+            "household_region_01_size_5_plus_indicator",
             "household_region_01_owned_indicator",
             "household_region_01_not_owned_indicator",
             "region_02_indicator",
@@ -3584,6 +4450,7 @@
             "household_region_02_size_6_indicator",
             "household_region_02_size_7_indicator",
             "household_region_02_size_8_indicator",
+            "household_region_02_size_5_plus_indicator",
             "household_region_02_owned_indicator",
             "household_region_02_not_owned_indicator",
             "region_03_indicator",
@@ -3595,6 +4462,7 @@
             "household_region_03_size_6_indicator",
             "household_region_03_size_7_indicator",
             "household_region_03_size_8_indicator",
+            "household_region_03_size_5_plus_indicator",
             "household_region_03_owned_indicator",
             "household_region_03_not_owned_indicator",
             "region_04_indicator",
@@ -3606,6 +4474,7 @@
             "household_region_04_size_6_indicator",
             "household_region_04_size_7_indicator",
             "household_region_04_size_8_indicator",
+            "household_region_04_size_5_plus_indicator",
             "household_region_04_owned_indicator",
             "household_region_04_not_owned_indicator",
             "region_05_indicator",
@@ -3617,6 +4486,7 @@
             "household_region_05_size_6_indicator",
             "household_region_05_size_7_indicator",
             "household_region_05_size_8_indicator",
+            "household_region_05_size_5_plus_indicator",
             "household_region_05_owned_indicator",
             "household_region_05_not_owned_indicator",
             "region_06_indicator",
@@ -3628,6 +4498,7 @@
             "household_region_06_size_6_indicator",
             "household_region_06_size_7_indicator",
             "household_region_06_size_8_indicator",
+            "household_region_06_size_5_plus_indicator",
             "household_region_06_owned_indicator",
             "household_region_06_not_owned_indicator",
             "region_07_indicator",
@@ -3639,6 +4510,7 @@
             "household_region_07_size_6_indicator",
             "household_region_07_size_7_indicator",
             "household_region_07_size_8_indicator",
+            "household_region_07_size_5_plus_indicator",
             "household_region_07_owned_indicator",
             "household_region_07_not_owned_indicator",
             "region_08_indicator",
@@ -3650,6 +4522,7 @@
             "household_region_08_size_6_indicator",
             "household_region_08_size_7_indicator",
             "household_region_08_size_8_indicator",
+            "household_region_08_size_5_plus_indicator",
             "household_region_08_owned_indicator",
             "household_region_08_not_owned_indicator",
             "region_09_indicator",
@@ -3661,6 +4534,7 @@
             "household_region_09_size_6_indicator",
             "household_region_09_size_7_indicator",
             "household_region_09_size_8_indicator",
+            "household_region_09_size_5_plus_indicator",
             "household_region_09_owned_indicator",
             "household_region_09_not_owned_indicator",
             "region_12_indicator",
@@ -3672,6 +4546,7 @@
             "household_region_12_size_6_indicator",
             "household_region_12_size_7_indicator",
             "household_region_12_size_8_indicator",
+            "household_region_12_size_5_plus_indicator",
             "household_region_12_owned_indicator",
             "household_region_12_not_owned_indicator",
             "region_13_indicator",
@@ -3683,6 +4558,7 @@
             "household_region_13_size_6_indicator",
             "household_region_13_size_7_indicator",
             "household_region_13_size_8_indicator",
+            "household_region_13_size_5_plus_indicator",
             "household_region_13_owned_indicator",
             "household_region_13_not_owned_indicator",
             "region_14_indicator",
@@ -3694,6 +4570,7 @@
             "household_region_14_size_6_indicator",
             "household_region_14_size_7_indicator",
             "household_region_14_size_8_indicator",
+            "household_region_14_size_5_plus_indicator",
             "household_region_14_owned_indicator",
             "household_region_14_not_owned_indicator",
             "region_15_indicator",
@@ -3705,6 +4582,7 @@
             "household_region_15_size_6_indicator",
             "household_region_15_size_7_indicator",
             "household_region_15_size_8_indicator",
+            "household_region_15_size_5_plus_indicator",
             "household_region_15_owned_indicator",
             "household_region_15_not_owned_indicator",
             "region_16_indicator",
@@ -3716,6 +4594,7 @@
             "household_region_16_size_6_indicator",
             "household_region_16_size_7_indicator",
             "household_region_16_size_8_indicator",
+            "household_region_16_size_5_plus_indicator",
             "household_region_16_owned_indicator",
             "household_region_16_not_owned_indicator",
             "region_17_indicator",
@@ -3727,6 +4606,7 @@
             "household_region_17_size_6_indicator",
             "household_region_17_size_7_indicator",
             "household_region_17_size_8_indicator",
+            "household_region_17_size_5_plus_indicator",
             "household_region_17_owned_indicator",
             "household_region_17_not_owned_indicator",
             "region_18_indicator",
@@ -3738,6 +4618,7 @@
             "household_region_18_size_6_indicator",
             "household_region_18_size_7_indicator",
             "household_region_18_size_8_indicator",
+            "household_region_18_size_5_plus_indicator",
             "household_region_18_owned_indicator",
             "household_region_18_not_owned_indicator",
             "region_99_indicator",
@@ -3751,6 +4632,10 @@
             "household_region_99_size_8_indicator",
             "household_region_99_owned_indicator",
             "household_region_99_not_owned_indicator",
+            "household_size_5_indicator",
+            "household_size_6_indicator",
+            "household_size_7_indicator",
+            "household_size_8_indicator",
             "household_size",
             "census_families_type_1",
             "census_families_type_2",

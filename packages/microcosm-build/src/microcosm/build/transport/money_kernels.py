@@ -360,7 +360,16 @@ def _money_context(context, ref, *, optional=frozenset()):
     return canonical_document_param(context, ref, "declaration")
 
 
-def _money_columns(context, ref, entity, inputs, outputs, *, float_outputs=frozenset()):
+def _money_columns(
+    context,
+    ref,
+    entity,
+    inputs,
+    outputs,
+    *,
+    float_outputs=frozenset(),
+    string_outputs=frozenset(),
+):
     declared_inputs = {
         (item.entity, column) for item in context.node.inputs for column in item.columns
     }
@@ -370,9 +379,11 @@ def _money_columns(context, ref, entity, inputs, outputs, *, float_outputs=froze
     }
     if declared_inputs != {(entity, column) for column in inputs}:
         raise ValueError(f"{ref} slices exactly its declared source and flag columns.")
-    expected_outputs = {(entity, column, "int64", False) for column in outputs} | {
-        (entity, column, "float64", False) for column in float_outputs
-    }
+    expected_outputs = (
+        {(entity, column, "int64", False) for column in outputs}
+        | {(entity, column, "float64", False) for column in float_outputs}
+        | {(entity, column, "string", False) for column in string_outputs}
+    )
     if declared_outputs != expected_outputs:
         raise ValueError(f"{ref} owns exactly its declared output columns.")
     if entity not in context.tables:
@@ -381,7 +392,7 @@ def _money_columns(context, ref, entity, inputs, outputs, *, float_outputs=froze
     missing = inputs - set(table)
     if missing:
         raise ValueError(f"{ref} source columns are absent: {sorted(missing)}.")
-    if (set(outputs) | set(float_outputs)) & set(table):
+    if (set(outputs) | set(float_outputs) | set(string_outputs)) & set(table):
         raise ValueError(f"{ref} refuses existing output columns; money has one owner.")
     return table
 
@@ -434,7 +445,9 @@ class MoneyMinorUnitsKernel(KernelBase):
     def run(self, context: KernelContext) -> KernelResult:
         declaration = _closed_money_document(
             _money_context(
-                context, self.ref, optional=frozenset({"engine_ref", "period"})
+                context,
+                self.ref,
+                optional=frozenset({"engine_ref", "period", "measurement_id"}),
             ),
             frozenset({"entity", "columns"}),
             label=self.ref,
@@ -443,31 +456,53 @@ class MoneyMinorUnitsKernel(KernelBase):
         rows = declaration["columns"]
         if not isinstance(rows, list) or not rows:
             raise ValueError(f"{self.ref} columns must be a nonempty list.")
-        entries, inputs, outputs = [], set(), set()
+        entries, inputs, outputs, string_outputs = [], set(), set(), set()
         for value in rows:
             row = _closed_money_document(
                 value,
                 frozenset({"source_column", "output_column", "quantum", "rounding"}),
-                optional=frozenset({"source_tax_basis"}),
+                optional=frozenset({"source_tax_basis", "universe_output_column"}),
                 label="minor-unit column",
             )
             source = _money_text(row["source_column"], "source_column")
             output = _money_text(row["output_column"], "output_column")
+            universe_output = (
+                _money_text(row["universe_output_column"], "universe_output_column")
+                if "universe_output_column" in row
+                else None
+            )
             quantum = _decimal_text(row["quantum"], "quantum")
             if row["rounding"] not in {"exact", "half_even"}:
                 raise ValueError("Minor-unit rounding must be exact or half_even.")
             if "source_tax_basis" in row and row["source_tax_basis"] != "before_tax":
                 raise ValueError("source_tax_basis must be before_tax when declared.")
-            if source in inputs or output in outputs:
+            if (
+                source in inputs
+                or output in outputs
+                or output in string_outputs
+                or (
+                    universe_output is not None
+                    and (
+                        universe_output == output
+                        or universe_output in outputs
+                        or universe_output in string_outputs
+                    )
+                )
+            ):
                 raise ValueError(
                     "Minor-unit columns must have unique sources and outputs."
                 )
-            entries.append((row, source, output, quantum))
+            entries.append((row, source, output, universe_output, quantum))
             inputs.add(source)
             outputs.add(output)
-        table = _money_columns(context, self.ref, entity, inputs, outputs)
+            if universe_output is not None:
+                string_outputs.add(universe_output)
+        table = _money_columns(
+            context, self.ref, entity, inputs, outputs, string_outputs=string_outputs
+        )
+        index = pd.Index(table[f"{entity}_id"].to_numpy(copy=True), name=f"{entity}_id")
         result, receipts = {}, []
-        for row, source, output, quantum in entries:
+        for row, source, output, universe_output, quantum in entries:
             units = []
             for value in table[source].tolist():
                 exact = _exact_value(value) / quantum
@@ -477,6 +512,14 @@ class MoneyMinorUnitsKernel(KernelBase):
                     )
                 units.append(_money_int64(_half_even(exact), f"{entity}.{output}"))
             result[entity, output] = _money_result_column(table, entity, output, units)
+            if universe_output is not None:
+                statuses = ["included" if unit > 0 else "excluded" for unit in units]
+                result[entity, universe_output] = pd.Series(
+                    statuses,
+                    index=index,
+                    name=universe_output,
+                    dtype="string",
+                )
             receipts.append({**row, "n": len(units), "sum_minor_units": sum(units)})
         return KernelResult(
             columns=result, receipt={"entity": entity, "columns": receipts}

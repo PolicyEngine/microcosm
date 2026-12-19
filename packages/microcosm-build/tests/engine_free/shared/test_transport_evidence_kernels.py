@@ -2912,6 +2912,7 @@ H34_STRUCTURAL = (
     ("household", "as_area"),
     ("household", "as_area_alt"),
     ("person", "region_code"),
+    ("person", "ta_code"),
 )
 H44_REFUSED = (
     "person.employment_income",
@@ -2974,7 +2975,7 @@ class TestSupportRoster:
             counts[row["class"]] = counts.get(row["class"], 0) + 1
         assert counts == {
             "closure_default": 92,
-            "derived": 331,
+            "derived": 477,
             # Rule 1 (d3058): mortgage principal is pending, so no node reads
             # it and the roster leaves it out.
             "normalized": 10,

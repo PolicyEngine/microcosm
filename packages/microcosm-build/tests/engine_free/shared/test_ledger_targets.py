@@ -7324,3 +7324,82 @@ def test__given_a_year_its_type_cannot_read__then_a_shift_refuses() -> None:
     assert _shift_period_years(2026, 1, declared_type="fiscal_year") == 2027
     with pytest.raises(ValueError, match="cannot move the period 2026"):
         _shift_period_years(2026, 1, declared_type="month")
+
+
+def test_scaled_by_ratio_supports_summed_base_and_denominator_members() -> None:
+    def _fact(key: str, rs: str, geo: str, dim_val: str | None, value: float) -> dict:
+        dims = {"group": dim_val} if dim_val is not None else {}
+        return {
+            "aggregate_fact_key": key,
+            "aggregation": {"method": "sum"},
+            "assertion": "observation",
+            "dimensions": dims,
+            "dimension_labels": {"group": "Group"} if dim_val is not None else {},
+            "dimension_value_labels": (
+                {"group": {dim_val: dim_val}} if dim_val is not None else {}
+            ),
+            "entity": {"name": "person"},
+            "geography": {"level": "country", "id": geo, "vintage": "v1"},
+            "label": f"Fact {key}",
+            "layout": {"record_set_id": rs},
+            "observed_measure": {
+                "source_name": "msd",
+                "source_concept": "recipients",
+                "source_measure_id": "recipients",
+                "unit": "count",
+            },
+            "period": {"type": "month", "value": "2026-06"},
+            "value": value,
+        }
+
+    facts = [
+        _fact("k_a1", "rs_age", "NZ", "80_84", 100.0),
+        _fact("k_a2", "rs_age", "NZ", "85_89", 50.0),
+        _fact("k_a3", "rs_age", "NZ", "65_79", 350.0),
+        _fact("k_t1", "rs_ta", "ta-1", None, 200.0),
+        _fact("k_t2", "rs_ta", "ta-2", None, 250.0),
+    ]
+    ref = LedgerTargetReference(
+        name="nzs_80_plus_domestic",
+        entity="person",
+        measure="receives_nz_super",
+        period="2026-06",
+        family="superannuation",
+        ledger_selector={
+            "source_name": "msd",
+            "source_measure_id": "recipients",
+            "source_concept": "recipients",
+            "entity_name": "person",
+            "period_type": "month",
+            "period_value": "2026-06",
+            "geography_level": "country",
+            "geography_id": "NZ",
+            "geography_vintage": "v1",
+            "record_set_id": "rs_age",
+            "dimensions": ["group"],
+            "dimension_values": {"group": ["80_84", "85_89"]},
+        },
+        value_operation="scaled_by_ratio",
+        value_operands=(
+            {"role": "base", "expected_member_count": 2},
+            {
+                "role": "numerator",
+                "expected_member_count": 2,
+                "record_set_id": "rs_ta",
+                "geography_id": ["ta-1", "ta-2"],
+                "aggregate_fact_key": ["k_t1", "k_t2"],
+                "dimensions": [],
+            },
+            {
+                "role": "denominator",
+                "expected_member_count": 3,
+                "record_set_id": "rs_age",
+                "geography_id": "NZ",
+                "dimensions": ["group"],
+                "dimension_values": {"group": ["65_79", "80_84", "85_89"]},
+            },
+        ),
+    )
+    reg = compile_ledger_target_references(facts, [ref], country="nz")
+    # base = 100 + 50 = 150; numerator = 200 + 250 = 450; denominator = 500 -> 135.0
+    assert reg.specs[0].value == pytest.approx(135.0)

@@ -80,6 +80,18 @@ def prepare_calibration_columns(
         if "interval" in entry:
             prepared.setdefault(entity, {})[name] = interval_columns[key]
             continue
+        if "interval_bands" in entry:
+            mask = interval_columns[key]
+            if "predicates" in entry:
+                mask = mask & predicate_mask(
+                    out[entity],
+                    entry["predicates"],
+                    entity=entity,
+                    name=name,
+                    validated_inputs={*required[entity], *derived.get(entity, ())},
+                )
+            prepared.setdefault(entity, {})[name] = mask
+            continue
         if "constant" in entry:
             value = entry["constant"]
             if "predicates" in entry or not _finite_number(value):
@@ -112,40 +124,73 @@ def _interval_columns(
 ) -> dict[tuple[str, str], np.ndarray]:
     """Classify every named table once; refuse before any output is produced."""
     entries = [
-        entry for entry in columns if isinstance(entry, Mapping) and "interval" in entry
+        entry
+        for entry in columns
+        if isinstance(entry, Mapping)
+        and ("interval" in entry or "interval_bands" in entry)
     ]
     if not entries:
         return {}
     if intervals is None:
         raise ValueError("Interval outputs need the effective interval document.")
     document = validate_interval_document(intervals)
-    requested: dict[str, list[tuple[str, str, str]]] = {}
+    requested: dict[str, list[tuple[str, str, tuple[str, ...]]]] = {}
     for entry in entries:
-        entity, name, binding = (
-            entry.get("entity"),
-            entry.get("name"),
-            entry["interval"],
-        )
-        if set(entry) != {"entity", "name", "interval"}:
-            raise ValueError(
-                f"Interval output {entity}.{name} declares only its entity, name "
-                "and interval."
-            )
-        if not isinstance(binding, Mapping) or set(binding) != {"table", "band"}:
-            raise ValueError("An interval output names exactly its table and band.")
-        table = document.get(binding["table"])
-        if table is None or binding["band"] not in table.band_ids:
-            raise ValueError(
-                f"Interval output {entity}.{name} names an undeclared table or band."
-            )
-        if entity not in required or entity != table.entity:
-            raise ValueError(
-                f"Interval output {entity}.{name} must name its table's entity."
-            )
-        if name != table.indicators[table.band_ids.index(binding["band"])]:
-            raise ValueError(
-                f"Interval output {entity}.{name} must be its band's declared indicator."
-            )
+        entity, name = entry.get("entity"), entry.get("name")
+        if "interval" in entry:
+            if set(entry) != {"entity", "name", "interval"}:
+                raise ValueError(
+                    f"Interval output {entity}.{name} declares only its entity, name "
+                    "and interval."
+                )
+            binding = entry["interval"]
+            if not isinstance(binding, Mapping) or set(binding) != {"table", "band"}:
+                raise ValueError("An interval output names exactly its table and band.")
+            table = document.get(binding["table"])
+            if table is None or binding["band"] not in table.band_ids:
+                raise ValueError(
+                    f"Interval output {entity}.{name} names an undeclared table or band."
+                )
+            if entity not in required or entity != table.entity:
+                raise ValueError(
+                    f"Interval output {entity}.{name} must name its table's entity."
+                )
+            if name != table.indicators[table.band_ids.index(binding["band"])]:
+                raise ValueError(
+                    f"Interval output {entity}.{name} must be its band's declared indicator."
+                )
+            bands = (binding["band"],)
+        else:
+            if set(entry) - {"entity", "name", "interval_bands", "predicates"}:
+                raise ValueError(
+                    f"Interval-bands output {entity}.{name} has unsupported keys."
+                )
+            binding = entry["interval_bands"]
+            if not isinstance(binding, Mapping) or set(binding) != {"table", "bands"}:
+                raise ValueError(
+                    "An interval_bands output names exactly its table and bands."
+                )
+            table = document.get(binding["table"])
+            raw_bands = binding["bands"]
+            if (
+                table is None
+                or not isinstance(raw_bands, (list, tuple))
+                or not raw_bands
+                or any(
+                    not isinstance(band, str) or band not in table.band_ids
+                    for band in raw_bands
+                )
+                or len(set(raw_bands)) != len(raw_bands)
+            ):
+                raise ValueError(
+                    f"Interval-bands output {entity}.{name} names an undeclared "
+                    "table or duplicate/undeclared bands."
+                )
+            if entity not in required or entity != table.entity:
+                raise ValueError(
+                    f"Interval-bands output {entity}.{name} must name its table's entity."
+                )
+            bands = tuple(raw_bands)
         if (
             table.declaration["source_period"] != table.declaration["target_period"]
             and not table.scaled
@@ -154,7 +199,7 @@ def _interval_columns(
                 f"Interval table {table.id!r} has source-period cuts; scale it to its "
                 "target period before preparing indicators."
             )
-        requested.setdefault(table.id, []).append((entity, name, binding["band"]))
+        requested.setdefault(table.id, []).append((entity, name, bands))
     result: dict[tuple[str, str], np.ndarray] = {}
     computed = {}
     for table_id in requested:
@@ -174,6 +219,18 @@ def _interval_columns(
             data[table.universe_column].tolist(),
         )
     for table_id, outputs in requested.items():
-        for entity, name, _ in outputs:
-            result[entity, name] = computed[table_id][name]
+        table = document[table_id]
+        indicators = computed[table_id]
+        for entity, name, bands in outputs:
+            if (
+                len(bands) == 1
+                and name == table.indicators[table.band_ids.index(bands[0])]
+            ):
+                result[entity, name] = indicators[name]
+            else:
+                mask = np.zeros(len(tables[entity]), dtype=bool)
+                for band_id in bands:
+                    indicator = table.indicators[table.band_ids.index(band_id)]
+                    mask |= indicators[indicator]
+                result[entity, name] = mask
     return result

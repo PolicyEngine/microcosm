@@ -293,13 +293,17 @@ AGING_PROFILES = ("low", "central", "high")
 TAIL_ANCHORS = {"central": 500_000, "vpt": 300_000}
 TAIL_BRACKET = ["1.00000095367431640625", "64"]
 TAIL_ITERATIONS = 64
+WAGE_MEASUREMENT_ID = "ird_wage_salary_ty2027_v1"
+WAGE_CENTS_OUTPUT = "employment_income_cents"
+WAGE_UNIVERSE_OUTPUT = "employment_income_universe_status"
 EARNINGS_CENTS = {
     "columns": [
         {
-            "output_column": "employment_income_cents",
+            "output_column": WAGE_CENTS_OUTPUT,
             "quantum": "0.01",
             "rounding": "half_even",
             "source_column": "employment_income",
+            "universe_output_column": WAGE_UNIVERSE_OUTPUT,
         }
     ],
     "entity": "person",
@@ -452,11 +456,15 @@ def earnings_nodes(population, prefix, profile="central", tail="central"):
             "money.minor_units@1",
             population=population,
             inputs=[slice_("person", ["employment_income"])],
-            outputs=[owned("person", "employment_income_cents", "int64")],
+            outputs=[
+                owned("person", WAGE_CENTS_OUTPUT, "int64"),
+                owned("person", WAGE_UNIVERSE_OUTPUT, "string"),
+            ],
             params={
                 "declaration": json.dumps(
                     EARNINGS_CENTS, sort_keys=True, separators=(",", ":")
-                )
+                ),
+                "measurement_id": WAGE_MEASUREMENT_ID,
             },
         ),
     ]
@@ -945,12 +953,16 @@ def calibration_nodes(
     for entry in prep.get("census_family_counts", ()):
         for column_name in entry["outputs"].values():
             outputs.append(owned(entry["entity"], column_name, "int64"))
-    # Interval outputs read their table's income and universe columns.
+    # Interval outputs read their tables' income and universe columns.
     interval_inputs = [
         MEASURE_OUTPUTS["measure"],
         MEASURE_OUTPUTS["universe_status"],
+        WAGE_CENTS_OUTPUT,
+        WAGE_UNIVERSE_OUTPUT,
     ]
-    if any("interval" in entry for entry in prep["columns"]):
+    if any(
+        "interval" in entry or "interval_bands" in entry for entry in prep["columns"]
+    ):
         required["person"].extend(interval_inputs)
     rows.append(
         node(
@@ -980,17 +992,21 @@ def calibration_nodes(
     problem_inputs["person"].extend(
         program["output"] for program in receipt["programs"]
     )
-    if any("interval" in entry for entry in prep["columns"]):
+    if any(
+        "interval" in entry or "interval_bands" in entry for entry in prep["columns"]
+    ):
         # The interval diagnostics read the table's columns on the problem
         # frame, and per-band support groups by source household (hunk D).
         problem_inputs["person"].extend(interval_inputs)
         problem_inputs["household"].append(SOURCE_HOUSEHOLD_ID_COLUMN)
         # The 12 amount rows measure the unit column, the 12 tax rows measure
-        # Schedule 1 tax, and the 4 Treasury expenditure rows measure annual
-        # gross benefit transfers in NZD; targets.problem@1 refuses any target
-        # whose measure the node doesn't slice.
+        # Schedule 1 tax, the 14 wage amount rows measure employment_income,
+        # and the 4 Treasury expenditure rows measure annual gross benefit
+        # transfers in NZD; targets.problem@1 refuses any target whose measure
+        # the node doesn't slice.
         problem_inputs["person"].append(MEASURE_OUTPUTS["unit"])
         problem_inputs["person"].append(TAX_SCHEDULE_1_OUTPUT)
+        problem_inputs["person"].append("employment_income")
         problem_inputs["person"].extend(TRANSFER_NZD_COLUMNS)
     rows.append(
         node(
@@ -1217,13 +1233,16 @@ def documents():
                 "geography.person_location@1",
                 population="nz.open",
                 inputs=[
-                    slice_("household", ["household_region_code"]),
+                    slice_("household", ["household_region_code", "ta_code"]),
                     slice_("person", ["person_id", "person_household_id"]),
                 ],
-                outputs=[owned("person", "region_code", "string")],
+                outputs=[
+                    owned("person", "region_code", "string"),
+                    owned("person", "ta_code", "string"),
+                ],
                 params={
                     "columns": json.dumps(
-                        {"household_region_code": "region_code"},
+                        {"household_region_code": "region_code", "ta_code": "ta_code"},
                         sort_keys=True,
                         separators=(",", ":"),
                     )

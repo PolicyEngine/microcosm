@@ -920,3 +920,64 @@ def test_annual_transfers_unit_output_column_emits_float64_dollars():
         25000.75,
         0.0,
     ]
+
+
+def test_money_minor_units_emits_universe_status_and_accepts_measurement_id():
+    from microcosm.build.transport.money_kernels import MONEY_MINOR_UNITS
+
+    declaration = {
+        "entity": "person",
+        "columns": [
+            {
+                "source_column": "employment_income",
+                "output_column": "employment_income_cents",
+                "universe_output_column": "employment_income_universe_status",
+                "quantum": "0.01",
+                "rounding": "half_even",
+            }
+        ],
+    }
+    node = Node(
+        id="nz.earnings.cents",
+        kernel=MONEY_MINOR_UNITS.ref,
+        population="nz.central",
+        inputs=(Slice("person", ("employment_income",)),),
+        outputs=(
+            Owned("person", "employment_income_cents", "int64"),
+            Owned("person", "employment_income_universe_status", "string"),
+        ),
+        params={
+            "declaration": json.dumps(
+                declaration, sort_keys=True, separators=(",", ":")
+            ),
+            "measurement_id": "ird_wage_salary_ty2027_v1",
+        },
+    )
+    table = pd.DataFrame(
+        {"person_id": [1, 2, 3], "employment_income": [0.0, 50_000.25, 0.004]}
+    )
+    ctx = KernelContext(
+        node=node,
+        tables={"person": table},
+        weights={},
+        strata=pd.Series(dtype=object),
+        rng=np.random.default_rng(0),
+        artifacts={},
+        sources={},
+        params=node.params,
+    )
+    result = MONEY_MINOR_UNITS.run(ctx)
+    assert result.columns["person", "employment_income_cents"].tolist() == [
+        0,
+        5_000_025,
+        0,
+    ]
+    assert result.columns["person", "employment_income_universe_status"].tolist() == [
+        "excluded",
+        "included",
+        "excluded",
+    ]
+    assert (
+        str(result.columns["person", "employment_income_universe_status"].dtype)
+        == "string"
+    )

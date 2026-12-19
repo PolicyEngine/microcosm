@@ -53,7 +53,9 @@ def _bindings():
     """
     bindings = _packaged_bindings()
     bindings["columns"] = [
-        entry for entry in bindings["columns"] if "interval" not in entry
+        entry
+        for entry in bindings["columns"]
+        if "interval" not in entry and "interval_bands" not in entry
     ]
     return bindings
 
@@ -82,7 +84,9 @@ def _tables():
                 "parent_1_person_id": [pd.NA] * 8,
                 "parent_2_person_id": [pd.NA] * 8,
                 "age": [0, 14, 15, 39, 40, 64, 65, 120],
+                "sex": ["female", "male"] * 4,
                 "region_code": ["01"] * 6 + ["99"] * 2,
+                "ta_code": ["001"] * 6 + ["067"] * 2,
             }
         ),
         "household": pd.DataFrame(
@@ -114,7 +118,9 @@ def _replace_people(tables, ages):
             "parent_1_person_id": [pd.NA] * len(ages),
             "parent_2_person_id": [pd.NA] * len(ages),
             "age": ages,
+            "sex": ["female"] * len(ages),
             "region_code": ["01"] * len(ages),
+            "ta_code": ["001"] * len(ages),
         }
     )
 
@@ -245,7 +251,9 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
         "parent_1_person_id": pd.NA,
         "parent_2_person_id": pd.NA,
         "age": 20,
+        "sex": "male",
         "region_code": "01",
+        "ta_code": "001",
     }
     tables["person"] = pd.concat(
         [tables["person"], pd.DataFrame([youngest])], ignore_index=True
@@ -290,7 +298,7 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
     )
     problem = build_constraint_matrix(frame, targets, "household")
     assert not problem.skipped
-    assert len(problem.names) == len(references) == 161
+    assert len(problem.names) == len(references) == 317
 
 
 def test_household_size_indicators_partition_all_regions_and_include_nine_people():
@@ -319,12 +327,20 @@ def test_household_size_indicators_partition_all_regions_and_include_nine_people
                 "parent_1_person_id": [pd.NA] * len(memberships),
                 "parent_2_person_id": [pd.NA] * len(memberships),
                 "age": [30] * len(memberships),
+                "sex": ["female"] * len(memberships),
                 "region_code": [household_regions[index] for index in memberships],
+                "ta_code": ["001"] * len(memberships),
             }
         ),
     }
     prepared = prepare_calibration_columns(tables, bindings)["household"]
-    columns = [row["name"] for row in bindings["columns"] if "_size_" in row["name"]]
+    columns = [
+        row["name"]
+        for row in bindings["columns"]
+        if row["name"].startswith("household_region_")
+        and "_size_" in row["name"]
+        and not row["name"].endswith("_5_plus_indicator")
+    ]
     assert len(columns) == 136
     assert prepared["household_size"].tolist() == sizes
     np.testing.assert_array_equal(prepared[columns].sum(axis=1), np.ones(len(sizes)))
@@ -504,7 +520,9 @@ def test_census_family_multiplicity_prepares_all_three_types_and_youngest_genera
                 40,
                 10,
             ],
+            "sex": ["female"] * 18,
             "region_code": ["01"] * 18,
+            "ta_code": ["001"] * 18,
         }
     )
     # Add household 5 (two unrelated flatmates)
@@ -516,7 +534,9 @@ def test_census_family_multiplicity_prepares_all_three_types_and_youngest_genera
             "parent_1_person_id": [pd.NA, pd.NA],
             "parent_2_person_id": [pd.NA, pd.NA],
             "age": [25, 26],
+            "sex": ["female", "male"],
             "region_code": ["01", "01"],
+            "ta_code": ["001", "001"],
         }
     )
     tables = {
@@ -1246,9 +1266,23 @@ def _nz_raw_tables(draw, defect):
                         max_size=people,
                     )
                 ),
+                "sex": draw(
+                    st.lists(
+                        st.sampled_from(domains["person"]["sex"]["values"]),
+                        min_size=people,
+                        max_size=people,
+                    )
+                ),
                 "region_code": draw(
                     st.lists(
                         st.sampled_from(domains["person"]["region_code"]["values"]),
+                        min_size=people,
+                        max_size=people,
+                    )
+                ),
+                "ta_code": draw(
+                    st.lists(
+                        st.sampled_from(domains["person"]["ta_code"]["values"]),
                         min_size=people,
                         max_size=people,
                     )
@@ -1368,3 +1402,39 @@ def test_interval_outputs_agree_with_the_frozen_legacy(entity, rows):
     tables = _interval_tables(pd.array(amounts, dtype=object), list(statuses), entity)
     live = _outcome(prepare_calibration_columns, tables, bindings, intervals=intervals)
     assert live == _outcome(_legacy_prepare(), tables, bindings, intervals=intervals)
+
+
+def test_interval_bands_combines_multiple_bands_with_predicates():
+    intervals, bindings = _interval_contract(entity="person")
+    table = intervals["tables"][0]
+    band_ids = [band["id"] for band in table["bands"]]
+    bindings["required_inputs"]["person"].append("age")
+    bindings["input_domains"]["person"]["age"] = {"kind": "nonnegative_integer"}
+    bindings["columns"].append(
+        {
+            "entity": "person",
+            "name": "adult_upper_bands",
+            "interval_bands": {"table": table["id"], "bands": band_ids[1:]},
+            "predicates": [{"column": "age", "operator": "ge", "value": 30}],
+        }
+    )
+    tables = _interval_tables(
+        pd.array([0, 50_000, 150_000, 150_000], dtype=object),
+        ["included", "included", "included", "included"],
+        "person",
+    )
+    tables["person"]["age"] = [40, 40, 25, 40]
+    prepared = prepare_calibration_columns(tables, bindings, intervals=intervals)
+    # Row 0 is in nil band (excluded from band_ids[1:]); row 1 is age 40 in band 1;
+    # row 2 is in band 2 but age 25 (< 30); row 3 is age 40 in band 2.
+    assert prepared["person"]["adult_upper_bands"].tolist() == [
+        False,
+        True,
+        False,
+        True,
+    ]
+    # Duplicate or undeclared bands refuse.
+    bad = copy.deepcopy(bindings)
+    bad["columns"][-1]["interval_bands"]["bands"] = [band_ids[1], band_ids[1]]
+    with pytest.raises(ValueError, match="duplicate/undeclared bands"):
+        prepare_calibration_columns(tables, bad, intervals=intervals)
