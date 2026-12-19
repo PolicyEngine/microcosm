@@ -118,9 +118,12 @@ _ACS_CITIZEN: dict[str, object] = {
     "ACS_MIL": 4,
 }
 #: A US-born citizen on the donor spine, labelled by the donor release.
+#: ``PENATVTY`` 57 is the ASEC code for the United States; the humanitarian
+#: immigration statuses read each donor's country of birth (microcosm#767).
 _DONOR_CITIZEN: dict[str, object] = {
     "PRCITSHP": 1,
     "PEINUSYR": 0,
+    "PENATVTY": 57,
     "WSAL_VAL": 0.0,
     "SEMP_VAL": 0.0,
     "A_HSCOL": 0,
@@ -180,12 +183,13 @@ def _donor_population() -> list[dict[str, object]]:
     }
     return (
         [{} for _ in range(88)]
-        + [{"PRCITSHP": 4, "PEINUSYR": 20} for _ in range(5)]
-        + [{"PRCITSHP": 5, "PEINUSYR": 24, **lpr} for _ in range(3)]
+        + [{"PRCITSHP": 4, "PEINUSYR": 20, "PENATVTY": 303} for _ in range(5)]
+        + [{"PRCITSHP": 5, "PEINUSYR": 24, "PENATVTY": 303, **lpr} for _ in range(3)]
         + [
             {
                 "PRCITSHP": 5,
                 "PEINUSYR": 29,
+                "PENATVTY": 303,
                 "ssn_card_type": "NON_CITIZEN_VALID_EAD",
                 "immigration_status_str": "LEGAL_PERMANENT_RESIDENT",
             }
@@ -194,6 +198,7 @@ def _donor_population() -> list[dict[str, object]]:
             {
                 "PRCITSHP": 5,
                 "PEINUSYR": 24,
+                "PENATVTY": 303,
                 "WSAL_VAL": 20_000.0,
                 "ssn_card_type": "NONE",
                 "immigration_status_str": "UNDOCUMENTED",
@@ -478,7 +483,14 @@ def staging_steps() -> tuple[StagingStep, ...]:
                 frame, seed=0, time_period=PERIOD
             )[0],
         ),
-        StagingStep("immigration check", _check(acs_local_immigration_signal_gate)),
+        StagingStep(
+            "immigration check",
+            _check(
+                lambda frame: acs_local_immigration_signal_gate(
+                    frame, time_period=PERIOD
+                )
+            ),
+        ),
         StagingStep(
             "work and disability check",
             _check(

@@ -9602,6 +9602,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
     def fake_immigration_composition_gate(frame, *, time_period):
         assert time_period == builder.PERIOD
+        if "immigration_status_str" not in frame.table("person"):
+            # The SSI retry case exports a two-state SPM frame with no
+            # immigration labels, so there is no composition to drift.
+            return builder.GateResult(
+                name="immigration_composition",
+                passed=True,
+                details={"checked": True},
+            )
         statuses = frame.table("person")["immigration_status_str"].astype(str)
         household_weights = frame.weights_for("household")
         weights = np.asarray(household_weights.values, dtype=np.float64)
@@ -11012,7 +11020,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         if terminal_mode == "crash":
             raise RuntimeError("release-gate evaluation exploded [crash-sentinel]")
         if terminal_mode == "immigration_drift":
-            final_immigration_gate = args[6]
+            final_immigration_gate = kwargs["immigration_gate"]
             assert final_immigration_gate.name == "immigration_composition"
             assert not final_immigration_gate.passed
             return [
@@ -15627,36 +15635,71 @@ def test_main_rechecks_immigration_composition_on_export_for_terminal_gates() ->
         for node in ast.walk(tree)
         if isinstance(node, ast.FunctionDef) and node.name == "_main"
     )
-    final_assignments = [
-        node
-        for node in ast.walk(main_fn)
-        if isinstance(node, ast.Assign)
-        and any(
-            isinstance(target, ast.Name) and target.id == "final_immigration_gate"
-            for target in node.targets
-        )
-    ]
-    assert len(final_assignments) == 1
-    final_assignment = final_assignments[0]
-    assert isinstance(final_assignment.value, ast.Call)
-    assert getattr(final_assignment.value.func, "id", None) == (
-        "us_immigration_composition_gate"
-    )
-    assert ast.unparse(final_assignment.value.args[0]) == "export_frame"
-    assert [
-        (keyword.arg, ast.unparse(keyword.value))
-        for keyword in final_assignment.value.keywords
-    ] == [("time_period", "PERIOD")]
+    entry = "us_national_immigration_composition_export"
 
-    terminal_calls = [
+    def calls_naming_the_entry(helper: str) -> list[ast.Call]:
+        return [
+            node
+            for node in ast.walk(main_fn)
+            if isinstance(node, ast.Call)
+            and getattr(node.func, "id", None) == helper
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and node.args[0].value == entry
+        ]
+
+    # The battery evaluates the recheck at the delivered weights, in the
+    # terminal batch, like every other export-frame entry.
+    (site,) = calls_naming_the_entry("_national_batched_gate")
+    assert ast.unparse(site.args[1]) == (
+        "EvidenceContext(frame=export_frame, artifacts={'time_period': PERIOD})"
+    )
+    assert not [
         node
         for node in ast.walk(main_fn)
         if isinstance(node, ast.Call)
-        and getattr(node.func, "id", None) == "_release_gate_failures"
-        and node.lineno > final_assignment.lineno
+        and getattr(node.func, "id", None) == "us_immigration_composition_gate"
     ]
-    assert len(terminal_calls) == 1
-    assert ast.unparse(terminal_calls[0].args[6]) == "final_immigration_gate"
+    # The release checks read the verdict only when the battery blocks on the
+    # entry; the diagnostics and manifests record the measured verdict.
+    (enforced,) = calls_naming_the_entry("_national_enforced")
+    assert ast.unparse(enforced.args[1]) == "final_immigration_gate"
+    # The release checks' parts (beside the target registry) take the
+    # enforced verdict and the build record's gates (beside the SSI delivery
+    # result) the measured one; the dry run grades the pre-solve verdict.
+    by_mapping = {
+        (
+            "release checks"
+            if "target_registry" in keys
+            else "build record"
+            if "ssi_take_up_delivery_gate_result" in keys
+            else "dry run"
+        ): [
+            ast.unparse(value)
+            for key, value in zip(node.keys, node.values, strict=True)
+            if isinstance(key, ast.Constant) and key.value == "immigration_gate"
+        ]
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Dict)
+        and "immigration_gate"
+        in (keys := {key.value for key in node.keys if isinstance(key, ast.Constant)})
+    }
+    assert by_mapping == {
+        "dry run": ["immigration_gate"],
+        "release checks": ["enforced_final_immigration_gate"],
+        "build record": ["final_immigration_gate"],
+    }
+    (diagnostics,) = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", None) == "_write_release_calibration_diagnostics"
+    ]
+    assert [
+        ast.unparse(keyword.value)
+        for keyword in diagnostics.keywords
+        if keyword.arg == "immigration_gate"
+    ] == ["final_immigration_gate"]
 
 
 def test_unknown_ledger_filter_metadata_fails_closed() -> None:

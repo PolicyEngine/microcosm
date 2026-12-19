@@ -2187,6 +2187,28 @@
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): reported coverage vintage again, on the export frame. Joins the terminal batch, which raises before the H5 write."
     },
     {
+      "id": "us_national_immigration_composition_export",
+      "gate": "stage_health",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "check": "immigration_composition",
+        "non_citizen_share_band": [
+          0.03,
+          0.12
+        ],
+        "undocumented_anchor_relative_band": [
+          0.5,
+          1.6
+        ],
+        "humanitarian_target_relative_band": [
+          0.35,
+          1.5
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): immigration composition again, at the delivered weights on the export frame (microcosm#767). Joins the terminal batch, which raises before the H5 write."
+    },
+    {
       "id": "us_national_other_health_insurance_export",
       "gate": "stage_health",
       "phase": "terminal",

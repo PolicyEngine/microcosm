@@ -3639,6 +3639,9 @@ def _legacy_late_transfer_execution_contract_identity(
     del contract["post_transfer_structure"]["humanitarian_immigration"]
     contract["discrete_numeric_targets"].remove(US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN)
     del contract["post_transfer_structure"]["immigration_clock_age_bound"]
+    # It also predates the federal pension share policy (microcosm#2173),
+    # which every current contract carries, enabled or not.
+    del contract["structural_target_policies"]["taxable_federal_pension_income"]
     contract["sha256"] = _canonical_sha256(contract)
     return contract
 

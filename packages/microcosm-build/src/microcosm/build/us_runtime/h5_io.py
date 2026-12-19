@@ -261,11 +261,15 @@ _LEGACY_POOL_CHECKPOINT_SCHEMA_VERSION = 1
 # 5: ACS pre-subsidy rent QRF and PUF housing deductions condition strictly on
 # housing tenure. Earlier transferred and simulated checkpoints must rebuild on
 # resume.
-US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION = 5
+# 6: The immigration stage draws the humanitarian statuses under pooled
+# control scaling and reconciles them (microcosm#767). Earlier checkpoints
+# must rebuild on resume, so none carries the earlier statuses forward.
+US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION = 6
 # Finished schema-4 publications retain the same reading contract. Keep this
 # allowlist independent of the current resume version so future producer bumps
-# require an explicit publication-compatibility review.
-_LEGACY_READABLE_CHECKPOINT_MATERIALIZER_VERSIONS = frozenset({3, 4, 5})
+# require an explicit publication-compatibility review. Version 6 (#767)
+# changes stage values, not the publication's reading contract.
+_LEGACY_READABLE_CHECKPOINT_MATERIALIZER_VERSIONS = frozenset({3, 4, 5, 6})
 _LEGACY_REQUIRED_STAGE_RECEIPTS = frozenset({"impute", "derive", "seed", "simulate"})
 _STACKED_ONLY_MANIFEST_FIELDS = frozenset(
     {

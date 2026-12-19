@@ -261,12 +261,29 @@ _DONOR_WORKER_COLUMNS: tuple[tuple[str, str], ...] = (
 #: the kernel reads, else the harmonized full-time college flag (``A_HSCOL ==
 #: 2`` and full time, so narrower: the donor count can only be understated).
 _DONOR_STUDENT_COLUMNS: tuple[str, ...] = ("A_HSCOL", "is_full_time_college_student")
-#: Donor columns the delivered counts read: the worker and student columns
-#: above and the stored SSN card label.
+#: Donor columns the delivered counts read: the kernel's labor-force test
+#: (``A_LFSR`` and age), the worker and student columns above, and the stored
+#: labels Pew's broad unauthorized universe reads.
 _DONOR_DELIVERED_COLUMNS: tuple[str, ...] = (
+    _DONOR_LABOR_FORCE_COLUMN,
+    _AGE,
     *(column for pair in _DONOR_WORKER_COLUMNS for column in pair),
     *_DONOR_STUDENT_COLUMNS,
-    "ssn_card_type",
+    *US_IMMIGRATION_OUTPUT_COLUMNS,
+)
+#: Person columns the humanitarian delivered counts read: the kernel's
+#: source-aware evidence (both surveys' citizenship, birth country, arrival
+#: and age fields) and the emitted labels the cohort test reads.
+_HUMANITARIAN_DELIVERED_COLUMNS: tuple[str, ...] = (
+    "PRCITSHP",
+    "CIT",
+    "PENATVTY",
+    "POBP",
+    "PEINUSYR",
+    "YOEP",
+    "A_AGE",
+    _AGE,
+    *US_IMMIGRATION_OUTPUT_COLUMNS,
 )
 #: Person columns the receipt's composition and adjustment-lag sensitivity
 #: read on the ACS rows.
@@ -679,7 +696,7 @@ def _humanitarian_delivered(
 
     if not draws or not rows.any():
         return {draw.label: 0.0 for draw in draws}
-    subset = person.loc[rows]
+    subset = selected_rows(person, rows, _HUMANITARIAN_DELIVERED_COLUMNS)
     profile = _evidence_profile(subset, time_period=time_period, where=where)
     selected = weights[rows]
     return {
@@ -1229,7 +1246,7 @@ def with_acs_local_immigration_inputs(
         np.isin(codes, (0, 2))
         | np.isin(marks, _PEW_INCLUDED_HUMANITARIAN_STATUS_VALUES)
     )
-    acs_unauthorized = _pew_unauthorized_rows(final.loc[acs])
+    acs_unauthorized = _pew_unauthorized_rows(acs_final)
     statuses = {
         status: _status_reconciliation(
             getattr(undocumented, status.removeprefix("undocumented_")),

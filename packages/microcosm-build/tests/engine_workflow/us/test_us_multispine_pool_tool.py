@@ -1277,11 +1277,15 @@ def test_stacked_checkpoint_identity_binds_v14_semantic_contracts(
     assert "checkpoint base identity is stale" in capsys.readouterr().out
 
 
-def test_pool_envelope_v9_preserves_stacked_bank_identity_but_rejects_v8(
+# 8 predates the PUF donor aging (microcosm#1248) and 9 the ACS humanitarian
+# immigration statuses (microcosm#767); version 10 carries both.
+@pytest.mark.parametrize("older_version", (8, 9))
+def test_pool_envelope_version_preserves_stacked_bank_identity_but_rejects_older(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    older_version: int,
 ) -> None:
     __import__("policyengine_us")
     verified = _verified_inputs_fixture(pool_tool, tmp_path / "pins")
@@ -1310,7 +1314,7 @@ def test_pool_envelope_v9_preserves_stacked_bank_identity_but_rejects_v8(
         legacy.setattr(
             pool_tool,
             "POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION",
-            8,
+            older_version,
         )
         assert identity() == current_identity
         legacy_store = pool_tool._PoolStageCheckpointStore(

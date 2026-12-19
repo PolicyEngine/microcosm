@@ -24425,13 +24425,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         )
     else:
         export_frame = _with_l0_refit_weights(base_frame, result)
-    # Calibration can redistribute person stocks even though the persisted
-    # labels remain structurally valid. Re-evaluate the composition contract
-    # at delivered weights and use this final verdict in every terminal gate
-    # and release artifact below.
-    final_immigration_gate = us_immigration_composition_gate(
-        export_frame, time_period=PERIOD
-    )
     result = _without_calibrated_frames(
         result,
         export_frame=export_frame if ladder_outcome is not None else None,
@@ -24668,6 +24661,30 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     enforced_reported_coverage_vintage_gate = _national_enforced(
         "us_national_reported_coverage_vintage_export", reported_coverage_vintage_gate
     )
+    # Calibration can redistribute person stocks even though the persisted
+    # labels remain structurally valid, so the composition contract is
+    # checked again at the delivered weights (microcosm#767). The diagnostics
+    # and manifests record this verdict; the release checks read it only when
+    # the battery blocks on it, as for the coverage vintage above.
+    immigration_composition_export = _national_batched_gate(
+        "us_national_immigration_composition_export",
+        EvidenceContext(frame=export_frame, artifacts={"time_period": PERIOD}),
+        sample_checks=sample_checks,
+        degraded=bool(early_terminal_gate_failures),
+    )
+    final_immigration_gate: GateResult | None = (
+        immigration_composition_export.verdict
+    )
+    if immigration_composition_export.error is not None:
+        final_immigration_gate = None
+        early_terminal_gate_failures.append(
+            "Immigration composition evaluation at delivered weights crashed in "
+            "degraded mode; recorded instead of masking earlier failures: "
+            f"{immigration_composition_export.error_message}"
+        )
+    enforced_final_immigration_gate = _national_enforced(
+        "us_national_immigration_composition_export", final_immigration_gate
+    )
     other_health_insurance_export = _national_batched_gate(
         "us_national_other_health_insurance_export",
         EvidenceContext(frame=export_frame),
@@ -24889,7 +24906,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                         "health_input_gate": health_input_gate,
                         "base_population_gate": base_population_gate,
                         "incumbent_diagnostics": incumbent_diagnostics,
-                        "immigration_gate": final_immigration_gate,
+                        "immigration_gate": enforced_final_immigration_gate,
                         "degenerate_input_gate": enforced_degenerate_input_gate,
                         "ecps_parity_gate": enforced_ecps_parity_gate,
                         "hours_worked_gate": hours_worked_gate,

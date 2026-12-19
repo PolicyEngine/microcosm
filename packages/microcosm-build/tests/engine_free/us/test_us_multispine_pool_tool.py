@@ -590,7 +590,7 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
         verified,
         policyengine_us_version="fixture-engine",
     )
-    assert current["materializer_version"] == 5
+    assert current["materializer_version"] == 6
     assert "late_producer_schedule" not in current["pool_code"]
 
     changed_schedule = pool_tool._json_ready(
@@ -610,7 +610,9 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
     assert changed == current
 
 
-@pytest.mark.parametrize("pre_fix_version", (3, 4))
+# 3 and 4 predate the CPS Social Security fix; 5 predates the humanitarian
+# immigration statuses (microcosm#767).
+@pytest.mark.parametrize("pre_fix_version", (3, 4, 5))
 @pytest.mark.parametrize("finalized_stage", ("transferred", "simulated"))
 def test_legacy_cps_social_security_finalization_rebuilds_pre_fix_checkpoints(
     pool_tool: ModuleType,
@@ -1059,7 +1061,7 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert keywords["resume"] is None
     assert callable(keywords["checkpoint"])
     checkpoint_store = keywords["checkpoint"].__self__
-    assert checkpoint_store.base_identity["materializer_version"] == 5
+    assert checkpoint_store.base_identity["materializer_version"] == 6
     assert "late_producer_schedule" not in checkpoint_store.base_identity["pool_code"]
 
     outputs = pool_tool._output_paths(output, checkpoint_root=checkpoint_root)
@@ -1070,11 +1072,11 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert manifest["schema_version"] == 4
     assert diagnostics["schema_version"] == 4
     assert "materializer_version" not in manifest["pool_h5"]
-    assert manifest["stage_checkpoints"]["materializer_version"] == 5
+    assert manifest["stage_checkpoints"]["materializer_version"] == 6
     assert {
         receipt["materializer_version"]
         for receipt in manifest["stage_checkpoints"]["stages"].values()
-    } == {5}
+    } == {6}
     manifest_bytes = outputs.manifest.read_bytes().replace(
         str(tmp_path.resolve()).encode(),
         b"$TMP",
@@ -1132,6 +1134,9 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # microcosm#2173 moves it again: the federal pension share policy joins
         # the ACS transfer contract and the pool engine contracts; pool_h5 and
         # agreement are still unchanged.
+        # Legacy materializer version 6 (microcosm#767) moves it again, so
+        # checkpoints written before the humanitarian immigration statuses
+        # rebuild on resume; pool_h5 and agreement remain unchanged.
         "manifest": "1d923364f396f2265cc4fb107df6039518bd90a6b78333dce21598e5ff7be26e",
     }
 
@@ -3618,7 +3623,7 @@ def test_red_outputs_preserve_receipts_and_exclude_simulation_output(
     assert "materializer_version" not in metadata
 
 
-@pytest.mark.parametrize("materializer_version", (3, 4, 5))
+@pytest.mark.parametrize("materializer_version", (3, 4, 5, 6))
 @pytest.mark.parametrize("checkpointed", (False, True))
 def test_ready_reader_binds_manifest_h5_and_diagnostics_to_one_run(
     pool_tool: ModuleType,
