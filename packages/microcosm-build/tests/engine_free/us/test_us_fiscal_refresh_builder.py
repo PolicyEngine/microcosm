@@ -8423,6 +8423,8 @@ def _run_green_register_release(
         "telemetry",
         "puf_tail",
         "immigration_drift",
+        "health_input_then_immigration_crash",
+        "immigration_drift_then_other_health_crash",
         "spm_missing_pool",
         "qrf_tail_register",
         "qrf_tail_register_clean",
@@ -8474,6 +8476,16 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     calibrated weights make the same selected status mix fail on the final
     export-frame recheck; that final verdict reaches diagnostics and aborts
     publication.
+    ``health_input_then_immigration_crash``: the export health-input gate
+    returns a blocking verdict (with no earlier failures in
+    ``early_terminal_gate_failures``) and the delivered-weight immigration
+    recheck then crashes; degraded mode must preserve both the crash line and
+    the health-input failure while still writing diagnostics.
+    ``immigration_drift_then_other_health_crash``: the delivered-weight
+    immigration recheck returns a blocking drift verdict (with no earlier
+    failures in ``early_terminal_gate_failures``) and the export other-health
+    check then crashes; degraded mode must preserve both the crash line and the
+    immigration drift while still writing diagnostics.
     ``spm_missing_pool``: a prepared pool without the source role fails at
     the real SPM signal gate before calibration or terminal coverage checks.
     ``qrf_tail_register``: the per-run tail register carries a stale and an
@@ -8554,6 +8566,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "qrf_tail_register",
         "qrf_tail_register_clean",
         *green_modes,
+    }
+    immigration_export_modes = {
+        "immigration_drift",
+        "health_input_then_immigration_crash",
+        "immigration_drift_then_other_health_crash",
     }
     clean_run = terminal_mode == "qrf_tail_register_clean" or green_run
     dry_run_modes = {
@@ -8996,7 +9013,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "retirement",
         "telemetry",
         "puf_tail",
-        "immigration_drift",
+        *immigration_export_modes,
         "spm_missing_pool",
         *qrf_tail_register_modes,
     }:
@@ -9619,8 +9636,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ).to_numpy(dtype=bool)
         humanitarian_share = float(np.average(humanitarian, weights=weights))
         calls = captured.setdefault("immigration_gate_calls", [])
+        if (
+            terminal_mode == "health_input_then_immigration_crash"
+            and household_weights.kind == WeightKind.CALIBRATED
+        ):
+            raise RuntimeError("immigration exploded [imm-crash-sentinel]")
         is_final_drift = (
-            terminal_mode == "immigration_drift"
+            terminal_mode
+            in {"immigration_drift", "immigration_drift_then_other_health_crash"}
             and household_weights.kind == WeightKind.CALIBRATED
         )
         calls.append(
@@ -10581,6 +10604,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         # corridor call exercises the #547 degraded-mode guard.
         if terminal_mode == "crash" and calls > 1:
             raise RuntimeError("health-input exploded [crash-sentinel]")
+        if terminal_mode == "health_input_then_immigration_crash" and calls > 1:
+            return builder.GateResult(
+                name="health_input_signal",
+                passed=False,
+                failures=("health input flattened [health-block-sentinel]",),
+                details={"checked": True},
+            )
         return builder.GateResult(
             name="health_input_signal",
             passed=True,
@@ -10661,7 +10691,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 passed=True,
                 details={"checked": True},
             )
-        if terminal_mode == "immigration_drift":
+        if terminal_mode == "immigration_drift_then_other_health_crash":
+            raise RuntimeError("other-health exploded [other-health-crash-sentinel]")
+        if terminal_mode in {
+            "immigration_drift",
+            "health_input_then_immigration_crash",
+        }:
             return builder.GateResult(
                 name="other_health_insurance_premiums_signal",
                 passed=True,
@@ -10974,7 +11009,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "integrity",
             "retirement",
             "puf_tail",
-            "immigration_drift",
+            *immigration_export_modes,
             "qrf_tail_register_clean",
             *green_modes,
         }
@@ -11019,7 +11054,19 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             return []
         if terminal_mode == "crash":
             raise RuntimeError("release-gate evaluation exploded [crash-sentinel]")
-        if terminal_mode == "immigration_drift":
+        if terminal_mode == "health_input_then_immigration_crash":
+            health_input_gate = kwargs["health_input_gate"]
+            assert health_input_gate is not None
+            assert not health_input_gate.passed
+            assert kwargs["immigration_gate"] is None
+            return [
+                f"Health-input signal failed: {failure}"
+                for failure in health_input_gate.failures
+            ]
+        if terminal_mode in {
+            "immigration_drift",
+            "immigration_drift_then_other_health_crash",
+        }:
             final_immigration_gate = kwargs["immigration_gate"]
             assert final_immigration_gate.name == "immigration_composition"
             assert not final_immigration_gate.passed
@@ -11209,6 +11256,26 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "checked: Unknown entity 'spm_unit'; schema declares "
                 "['person', 'household']."
             )
+        elif terminal_mode == "health_input_then_immigration_crash":
+            assert message.startswith(
+                "Release gates failed: Immigration composition evaluation at "
+                "delivered weights crashed in degraded mode; recorded instead "
+                "of masking earlier failures: immigration exploded "
+                "[imm-crash-sentinel]; Health-input signal failed: health "
+                "input flattened [health-block-sentinel]"
+            )
+            assert "SSI take-up delivery failed:" not in message
+        elif terminal_mode == "immigration_drift_then_other_health_crash":
+            assert message.startswith(
+                "Release gates failed: Other-health signal evaluation crashed "
+                "in degraded mode; recorded instead of masking earlier "
+                "failures: other-health exploded "
+                "[other-health-crash-sentinel]; Immigration composition "
+                "failed: weighted humanitarian status share drifted from "
+                "0.500000 to 0.255319 after calibration "
+                "[final-immigration-sentinel]"
+            )
+            assert "SSI take-up delivery failed:" not in message
         elif clean_run:
             # The register mismatch is the run's only terminal failure, yet
             # it reaches the batched raise (the old register raise escaped
@@ -11226,14 +11293,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "Release gates failed: SSI take-up delivery failed: "
                 "18_64 delivered over envelope [cofailure-sentinel]"
             )
-        if terminal_mode != "immigration_drift" and not clean_run:
+        if terminal_mode not in immigration_export_modes and not clean_run:
             assert (
                 "Other health insurance signal failed on the export frame: "
                 "premiums signal flattened [cofailure-sentinel]" in message
             )
         if clean_run:
             pass
-        elif terminal_mode not in {"crash", "immigration_drift"}:
+        elif terminal_mode not in {"crash", *immigration_export_modes}:
             assert "ctc failed" in message
             if terminal_mode == "telemetry":
                 assert (
@@ -11261,7 +11328,10 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     else:  # pragma: no cover - defensive assertion
         raise AssertionError("Expected post-calibration gate failure.")
 
-    if terminal_mode == "immigration_drift":
+    if terminal_mode in {
+        "immigration_drift",
+        "immigration_drift_then_other_health_crash",
+    }:
         immigration_calls = captured["immigration_gate_calls"]
         assert len(immigration_calls) == 2
         source_call, final_call = immigration_calls
@@ -11280,6 +11350,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         assert final_call["statuses"] == ["REFUGEE", "LEGAL_PERMANENT_RESIDENT"]
         assert final_call["humanitarian_share"] == pytest.approx(12.0 / 47.0)
         assert final_call["passed"] is False
+    elif terminal_mode == "health_input_then_immigration_crash":
+        immigration_calls = captured["immigration_gate_calls"]
+        assert len(immigration_calls) == 1
+        assert immigration_calls[0]["weight_kind"] == "importance"
+        assert immigration_calls[0]["passed"] is True
 
     # A failed build's files are in its own directory (microcosm#1585 item 11).
     release_dir = out / builder.US_BUILD_FILES_DIRECTORY
@@ -11338,6 +11413,24 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "Immigration composition failed: weighted humanitarian status share "
             "drifted from 0.500000 to 0.255319 after calibration "
             "[final-immigration-sentinel]"
+        ]
+    elif terminal_mode == "health_input_then_immigration_crash":
+        assert written_diagnostics["build"]["release_gates"]["failures"] == [
+            "Immigration composition evaluation at delivered weights crashed "
+            "in degraded mode; recorded instead of masking earlier failures: "
+            "immigration exploded [imm-crash-sentinel]",
+            "Health-input signal failed: health input flattened "
+            "[health-block-sentinel]",
+        ]
+        assert written_diagnostics["build"]["immigration_composition"] is None
+    elif terminal_mode == "immigration_drift_then_other_health_crash":
+        assert written_diagnostics["build"]["release_gates"]["failures"] == [
+            "Other-health signal evaluation crashed in degraded mode; "
+            "recorded instead of masking earlier failures: other-health "
+            "exploded [other-health-crash-sentinel]",
+            "Immigration composition failed: weighted humanitarian status share "
+            "drifted from 0.500000 to 0.255319 after calibration "
+            "[final-immigration-sentinel]",
         ]
     # The SSI retry-basis artifact is written even though the run fails
     # terminally — it IS the remedy input for the next attempt.
@@ -11510,7 +11603,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "retirement",
         "telemetry",
         "puf_tail",
-        "immigration_drift",
+        *immigration_export_modes,
         "qrf_tail_register",
         "qrf_tail_register_clean",
     }:
@@ -11559,6 +11652,23 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "Immigration composition failed: weighted humanitarian status share "
                 "drifted from 0.500000 to 0.255319 after calibration "
                 "[final-immigration-sentinel]"
+            ]
+        elif terminal_mode == "health_input_then_immigration_crash":
+            expected_gate_failures = [
+                "Immigration composition evaluation at delivered weights crashed "
+                "in degraded mode; recorded instead of masking earlier "
+                "failures: immigration exploded [imm-crash-sentinel]",
+                "Health-input signal failed: health input flattened "
+                "[health-block-sentinel]",
+            ]
+        elif terminal_mode == "immigration_drift_then_other_health_crash":
+            expected_gate_failures = [
+                "Other-health signal evaluation crashed in degraded mode; "
+                "recorded instead of masking earlier failures: other-health "
+                "exploded [other-health-crash-sentinel]",
+                "Immigration composition failed: weighted humanitarian status "
+                "share drifted from 0.500000 to 0.255319 after calibration "
+                "[final-immigration-sentinel]",
             ]
         elif clean_run:
             # Nothing failed before the terminal tail gate.
@@ -11868,7 +11978,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     if terminal_mode not in {
         "integrity",
         "retirement",
-        "immigration_drift",
+        *immigration_export_modes,
         "qrf_tail_register_clean",
     }:
         # A delivery miss rewrites the final measurement as the retry basis.

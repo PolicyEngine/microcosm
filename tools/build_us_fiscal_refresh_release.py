@@ -24624,12 +24624,16 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # gate that crashed stops the green path as before; in degraded mode
     # (microcosm#547) it records a line instead of masking the earlier
     # failures, and its verdict is None, so the downstream gate-failure
-    # evaluation cannot re-destroy the evidence.
+    # evaluation cannot re-destroy the evidence. Blocking export verdicts that
+    # wait for ``us_national_release_gates`` aggregation leave
+    # ``early_terminal_gate_failures`` untouched (preserving single forwarding),
+    # so track them separately to keep later checks in degraded mode.
+    pending_terminal_blocks = False
     health_input_export = _national_batched_gate(
         "us_national_health_input_export",
         EvidenceContext(frame=export_frame),
         sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     health_input_gate: GateResult | None = health_input_export.verdict
     if health_input_export.error is not None:
@@ -24639,11 +24643,13 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "recorded instead of masking earlier failures: "
             f"{health_input_export.error_message}"
         )
+    elif health_input_export.blocks:
+        pending_terminal_blocks = True
     reported_coverage_vintage_export = _national_batched_gate(
         "us_national_reported_coverage_vintage_export",
         EvidenceContext(frame=export_frame),
         sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     reported_coverage_vintage_gate: GateResult | None = (
         reported_coverage_vintage_export.verdict
@@ -24655,6 +24661,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "mode; recorded instead of masking earlier failures: "
             f"{reported_coverage_vintage_export.error_message}"
         )
+    elif reported_coverage_vintage_export.blocks:
+        pending_terminal_blocks = True
     # The release checks below read the export frame's verdict only when the
     # battery blocks on it: a sample build records it as information; its
     # diagnostics still read it.
@@ -24670,7 +24678,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         "us_national_immigration_composition_export",
         EvidenceContext(frame=export_frame, artifacts={"time_period": PERIOD}),
         sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     final_immigration_gate: GateResult | None = (
         immigration_composition_export.verdict
@@ -24682,6 +24690,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "degraded mode; recorded instead of masking earlier failures: "
             f"{immigration_composition_export.error_message}"
         )
+    elif immigration_composition_export.blocks:
+        pending_terminal_blocks = True
     enforced_final_immigration_gate = _national_enforced(
         "us_national_immigration_composition_export", final_immigration_gate
     )
@@ -24689,7 +24699,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         "us_national_other_health_insurance_export",
         EvidenceContext(frame=export_frame),
         sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     if other_health_insurance_export.error is not None:
         early_terminal_gate_failures.append(
@@ -24708,7 +24718,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         "us_national_esi_premiums_export",
         EvidenceContext(frame=export_frame),
         sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     esi_premiums_export_gate: GateResult | None = esi_premiums_export.verdict
     if esi_premiums_export.error is not None:
@@ -24738,7 +24748,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             },
         ),
         sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     infant_support_gate: GateResult | None = infant_support.verdict
     if infant_support.error is not None:
@@ -24783,7 +24793,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # Degraded-mode guard (microcosm#547): telemetry writes locally and
         # sits in the corridor between SSI collection and the diagnostics
         # write. Green path raises as before.
-        if not early_terminal_gate_failures:
+        if not (early_terminal_gate_failures or pending_terminal_blocks):
             raise
         early_terminal_gate_failures.append(
             "Release-gates telemetry crashed in degraded mode; recorded "
@@ -24829,7 +24839,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # pending, an incumbent load/validation crash must record a line and
         # fall back to the no-incumbent gate shape, not mask the failures
         # and destroy the diagnostics artifact. Green path raises as before.
-        if not early_terminal_gate_failures:
+        if not (early_terminal_gate_failures or pending_terminal_blocks):
             raise
         incumbent_diagnostics = {}
         incumbent_diagnostics_path = None
@@ -24926,7 +24936,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             }
         ),
         sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     if release_gates.error is not None:
         # Degraded-mode guard (microcosm#547): the batch must still form and

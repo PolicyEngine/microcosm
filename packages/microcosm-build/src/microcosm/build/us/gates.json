@@ -2206,7 +2206,7 @@
           1.5
         ]
       },
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): immigration composition again, at the delivered weights on the export frame (microcosm#767). Joins the terminal batch, which raises before the H5 write."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): immigration composition again, at the delivered weights on the export frame (microcosm#767). Joins the terminal batch, which records the refusal, writes diagnostics, the H5 and the build record, and then raises."
     },
     {
       "id": "us_national_other_health_insurance_export",

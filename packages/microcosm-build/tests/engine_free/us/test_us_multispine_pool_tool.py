@@ -610,8 +610,9 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
     assert changed == current
 
 
-# 3 and 4 predate the CPS Social Security fix; 5 predates the humanitarian
-# immigration statuses (microcosm#767).
+# 3 predates the CPS Social Security fix (v4); 4 predates housing-tenure
+# conditioning (v5); 5 predates the humanitarian immigration statuses (v6,
+# microcosm#767).
 @pytest.mark.parametrize("pre_fix_version", (3, 4, 5))
 @pytest.mark.parametrize("finalized_stage", ("transferred", "simulated"))
 def test_legacy_cps_social_security_finalization_rebuilds_pre_fix_checkpoints(
