@@ -1,4 +1,4 @@
-"""A root frame (one entity, no groups) through a frame checkpoint (#2090, B1)."""
+"""A root frame (one entity, no groups) through a frame checkpoint (#2090)."""
 
 from __future__ import annotations
 

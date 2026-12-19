@@ -1,6 +1,6 @@
 """Root frames (one entity, no groups) through the content store and codecs.
 
-microcosm#2090, step B1. A root schema is stored as ``{"person_entity":
+microcosm#2090. A root schema is stored as ``{"person_entity":
 <entity>, "group_entities": [], "links": []}``; these tests pin that form and
 the round trip.
 """

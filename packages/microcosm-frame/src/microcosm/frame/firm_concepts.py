@@ -1,4 +1,4 @@
-"""Firm concepts: engine-neutral primitive facts about firms (#2090, step B1).
+"""Firm concepts: engine-neutral primitive facts about firms (#2090).
 
 The household concept schema (:mod:`microcosm.frame.concepts`) is fixed to
 persons and households: its id grammar, ``CONCEPT_ENTITIES``,

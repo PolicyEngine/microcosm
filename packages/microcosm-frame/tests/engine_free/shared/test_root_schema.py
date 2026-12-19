@@ -1,4 +1,4 @@
-"""A root schema: one entity, no groups (microcosm#2090, step B1).
+"""A root schema: one entity, no groups (microcosm#2090).
 
 A root frame holds a population that is not people in households, such as
 firms. These tests pin what a root schema allows and what still fails.

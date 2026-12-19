@@ -1,4 +1,4 @@
-"""The firm concept registry (#2090, step B1) and its separation from households."""
+"""The firm concept registry (#2090) and its separation from households."""
 
 import pytest
 
@@ -42,7 +42,7 @@ def test_the_firm_hash_is_not_a_household_hash() -> None:
     assert firm_concept_schema_sha256(()) != concept_schema_sha256(())
 
 
-def test_the_registry_holds_the_six_b1_concepts() -> None:
+def test_the_registry_holds_the_six_firm_concepts() -> None:
     assert [item.name for item in FIRM_CONCEPTS] == [
         "turnover",
         "input_costs",
