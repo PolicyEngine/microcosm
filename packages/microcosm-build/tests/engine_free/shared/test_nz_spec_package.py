@@ -1277,6 +1277,7 @@ class TestReferenceSets:
                 "rolled_forward_by_ratio",
                 "allocated_residual_by_ratio",
                 "linear_combination",
+                "scaled_by_ratio",
                 "sum",
             ],
             "precal": ["identity", "sum"],
@@ -1323,7 +1324,7 @@ class TestReferenceSets:
         assert (
             sum(row.metadata["activation_status"] == "active" for row in references)
             # G8-r2c E activates the 235 P1 wage rows and G8-x0 adds 133 rent rows.
-            == {"calibration": 77, "precal": 448, "holdout": 2}[reference_set]
+            == {"calibration": 81, "precal": 448, "holdout": 2}[reference_set]
         )
 
     def test_pre_calibration_rows_are_not_weight_calibration_targets(self) -> None:
@@ -1349,12 +1350,14 @@ class TestReferenceSets:
             "stats_nz_census_households_by_tenure_region",
             "ird_taxable_income_standin_people_by_band",
             "ird_taxable_income_standin_total_by_band",
+            "ird_tax_on_taxable_income_standin_by_band",
             "msd_main_benefit_recipients_by_program_age",
             "msd_nz_super_recipients",
             "msd_veterans_pension_recipients",
+            "treasury_benefit_expenditure",
         }
-        # R2C-4: 24 coarse stand-in rows replace the 474 native IRD rows.
-        assert len(references) == 323
+        # R2C-4: 36 coarse stand-in rows (income + tax) + 4 Treasury expenditure rows.
+        assert len(references) == 339
         assert {reference.metadata["target_role"] for reference in references} == {
             "calibration"
         }
@@ -4075,10 +4078,12 @@ class TestDeclaredResources:
         spec = load_country_spec("nz")
         gates = {gate.id: gate for gate in spec.gates.gates}
         families = (
+            "benefit_expenditure",
             "demography",
             "household_structure",
             "housing_tenure",
             "income",
+            "income_tax",
             "main_benefits",
             "superannuation",
         )

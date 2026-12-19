@@ -1294,8 +1294,11 @@ def test_nz_default_factor_receipt_is_compact_and_covers_the_exact_roster():
         f"ird_taxable_income_standin_{kind}_by_band__b{index:02d}"
         for kind in ("people", "total")
         for index in range(1, 13)
+    } | {
+        f"ird_tax_on_taxable_income_standin_by_band__b{index:02d}"
+        for index in range(1, 13)
     }
-    assert len(companions) == 24
+    assert len(companions) == 36
     assert set(companions) == expected_names
     source_rows = {row["name"]: row for row in base["target_references"]}
     for name, companion in companions.items():
@@ -1317,6 +1320,48 @@ def test_nz_default_factor_receipt_is_compact_and_covers_the_exact_roster():
         }
     assert receipt["factor_companions_sha256"] == reference_document_sha256(companions)
     assert len(canonical_json(receipt)) < 2_600_000
+
+
+def test_scale_money_refuses_non_money_and_duplicate_summed_members():
+    from pathlib import Path
+
+    spec = Path(__file__).resolve().parents[3] / "src/microcosm/build/nz"
+    base = json.loads((spec / "target_references.json").read_text())
+    declarations = json.loads((spec / "reference_profiles.json").read_text())
+    context = json.loads((spec / "reference_aging.json").read_text())
+    intervals = json.loads((spec / "reference_intervals.json").read_text())
+    bad = copy.deepcopy(declarations)
+    tax_transform = bad["dimensions"]["aging_index"]["profiles"]["central"][
+        "transformations"
+    ][1]
+    assert tax_transform["operation"] == "scale_money"
+    tax_transform["reference_names"][0] = (
+        "ird_taxable_income_standin_people_by_band__b01"
+    )
+    with pytest.raises(ValueError, match="money value kinds"):
+        resolve_reference_profiles(base, bad, {}, intervals, factor_context=context)
+
+    # Duplicate summed member across two scale_money rows must refuse.
+    dup_base = copy.deepcopy(base)
+    b01 = next(
+        row
+        for row in dup_base["target_references"]
+        if row["name"] == "ird_tax_on_taxable_income_standin_by_band__b01"
+    )
+    b02 = next(
+        row
+        for row in dup_base["target_references"]
+        if row["name"] == "ird_tax_on_taxable_income_standin_by_band__b02"
+    )
+    b02["ledger_selector"]["dimension_values"]["taxable_income_band_source_label"][
+        0
+    ] = b01["ledger_selector"]["dimension_values"]["taxable_income_band_source_label"][
+        0
+    ]
+    with pytest.raises(ValueError, match="share a summed member"):
+        resolve_reference_profiles(
+            dup_base, declarations, {}, intervals, factor_context=context
+        )
 
 
 def test_nz_default_factor_resolution_validates_after_declaration_expiry(monkeypatch):

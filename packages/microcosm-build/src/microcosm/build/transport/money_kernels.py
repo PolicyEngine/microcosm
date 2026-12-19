@@ -360,7 +360,7 @@ def _money_context(context, ref, *, optional=frozenset()):
     return canonical_document_param(context, ref, "declaration")
 
 
-def _money_columns(context, ref, entity, inputs, outputs):
+def _money_columns(context, ref, entity, inputs, outputs, *, float_outputs=frozenset()):
     declared_inputs = {
         (item.entity, column) for item in context.node.inputs for column in item.columns
     }
@@ -370,15 +370,18 @@ def _money_columns(context, ref, entity, inputs, outputs):
     }
     if declared_inputs != {(entity, column) for column in inputs}:
         raise ValueError(f"{ref} slices exactly its declared source and flag columns.")
-    if declared_outputs != {(entity, column, "int64", False) for column in outputs}:
-        raise ValueError(f"{ref} owns exactly its declared int64 minor-unit columns.")
+    expected_outputs = {(entity, column, "int64", False) for column in outputs} | {
+        (entity, column, "float64", False) for column in float_outputs
+    }
+    if declared_outputs != expected_outputs:
+        raise ValueError(f"{ref} owns exactly its declared output columns.")
     if entity not in context.tables:
         raise ValueError(f"{ref} entity {entity!r} is absent.")
     table = context.tables[entity]
     missing = inputs - set(table)
     if missing:
         raise ValueError(f"{ref} source columns are absent: {sorted(missing)}.")
-    if set(outputs) & set(table):
+    if (set(outputs) | set(float_outputs)) & set(table):
         raise ValueError(f"{ref} refuses existing output columns; money has one owner.")
     return table
 
@@ -553,18 +556,55 @@ class MoneyAnnualTransfersKernel(KernelBase):
         rows = declaration["transfers"]
         if not isinstance(rows, list) or not rows:
             raise ValueError("Annual transfers must be a nonempty list.")
-        entries, inputs, outputs = [], set(), set()
+        entries, inputs, outputs, unit_outputs = [], set(), set(), set()
         for value in rows:
             row = _closed_money_document(
                 value,
                 frozenset(
                     {"flag_column", "source_column", "source_basis", "output_column"}
                 ),
-                optional=frozenset({"source_tax_basis"}),
+                optional=frozenset(
+                    {
+                        "source_tax_basis",
+                        "unit_output_column",
+                        "unit_scale",
+                        "unit_exposure",
+                    }
+                ),
                 label="annual transfer",
             )
             for name in ("flag_column", "source_column", "output_column"):
                 _money_text(row[name], name)
+            has_unit = "unit_output_column" in row
+            unit_column = row.get("unit_output_column")
+            unit_scale = row.get("unit_scale", 100)
+            unit_exposure = row.get("unit_exposure", "apply")
+            if has_unit:
+                _money_text(unit_column, "unit_output_column")
+                if (
+                    isinstance(unit_scale, bool)
+                    or not isinstance(unit_scale, int)
+                    or unit_scale <= 0
+                ):
+                    raise ValueError(
+                        "Annual transfer unit_scale must be a positive integer."
+                    )
+                if unit_exposure not in {"apply", "full_year_stock_equivalent"}:
+                    raise ValueError(
+                        "Annual transfer unit_exposure must be 'apply' or "
+                        "'full_year_stock_equivalent'."
+                    )
+                if (
+                    unit_column == row["output_column"]
+                    or unit_column in outputs
+                    or unit_column in unit_outputs
+                ):
+                    raise ValueError("Annual transfers require unique output columns.")
+            elif "unit_scale" in row or "unit_exposure" in row:
+                raise ValueError(
+                    "Annual transfer unit_scale and unit_exposure require "
+                    "unit_output_column."
+                )
             basis = row["source_basis"]
             if basis not in {"annual_gross_cents", "weekly_before_tax_cents"}:
                 raise ValueError(
@@ -579,15 +619,20 @@ class MoneyAnnualTransfersKernel(KernelBase):
                 )
             if "source_tax_basis" in row and row["source_tax_basis"] != "before_tax":
                 raise ValueError("source_tax_basis must be before_tax when declared.")
-            if row["output_column"] in outputs:
+            if row["output_column"] in outputs or row["output_column"] in unit_outputs:
                 raise ValueError("Annual transfers require unique output columns.")
             inputs.update((row["flag_column"], row["source_column"]))
             outputs.add(row["output_column"])
+            if unit_column is not None:
+                unit_outputs.add(unit_column)
             entries.append(row)
-        table = _money_columns(context, self.ref, entity, inputs, outputs)
+        table = _money_columns(
+            context, self.ref, entity, inputs, outputs, float_outputs=unit_outputs
+        )
+        index = pd.Index(table[f"{entity}_id"].to_numpy(copy=True), name=f"{entity}_id")
         result, receipts = {}, []
         for row in entries:
-            output, values = row["output_column"], []
+            output, values, full_year_values = row["output_column"], [], []
             factor = weeks if row["source_basis"] == "weekly_before_tax_cents" else 1
             for flag, amount in zip(
                 table[row["flag_column"]].tolist(),
@@ -605,10 +650,28 @@ class MoneyAnnualTransfersKernel(KernelBase):
                     raise ValueError(
                         "Annual gross transfer amounts must be nonnegative."
                     )
-                exact = int(flag) * amount * factor * fraction
+                full_year = _money_int64(
+                    int(flag) * amount * factor, f"{entity}.{output}"
+                )
+                exact = full_year * fraction
                 value = exact.numerator if exact.denominator == 1 else _half_even(exact)
                 values.append(_money_int64(value, f"{entity}.{output}"))
+                full_year_values.append(full_year)
             result[entity, output] = _money_result_column(table, entity, output, values)
+            unit_column = row.get("unit_output_column")
+            if unit_column is not None:
+                unit_scale = row.get("unit_scale", 100)
+                unit_source = (
+                    full_year_values
+                    if row.get("unit_exposure", "apply") == "full_year_stock_equivalent"
+                    else values
+                )
+                unit_values = [v / unit_scale for v in unit_source]
+                result[entity, unit_column] = pd.Series(
+                    np.asarray(unit_values, dtype=np.float64),
+                    index=index,
+                    name=unit_column,
+                )
             receipts.append({**row, "n": len(values), "sum_minor_units": sum(values)})
         return KernelResult(
             columns=result,

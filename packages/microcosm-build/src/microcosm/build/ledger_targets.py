@@ -937,14 +937,41 @@ def target_spec_from_ledger_reference(
             "require an aggregating value_operation, got "
             f"{reference.value_operation!r}."
         )
+    if reference.value_operation == "scaled_by_ratio":
+        expected_total = (
+            int(reference.value_operands[1].get("expected_member_count") or 1) + 2
+        )
+        if len(facts) != expected_total:
+            raise ValueError(
+                f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                f"requires {expected_total} facts (1 base, "
+                f"{expected_total - 2} numerator, 1 denominator), got {len(facts)}."
+            )
     numeric_values = []
     operand_facts = (
         sum(_window_ratio_operand_counts(reference))
         if reference.value_operation == CALENDAR_YEAR_WINDOW_SCALED_BY_RATIO
         else 0
     )
+    scaled_ratio_selectors = (
+        _scaled_by_ratio_operand_selectors(reference)
+        if reference.value_operation == "scaled_by_ratio"
+        else ()
+    )
     for index, member in enumerate(facts):
         if reference.value_operation == ALLOCATED_RESIDUAL_BY_RATIO:
+            _validate_window_ratio_operand_fact(member, reference)
+        elif (
+            reference.value_operation == "scaled_by_ratio"
+            and index >= 1
+            and _scaled_by_ratio_operands_pin_period(reference)
+        ):
+            selector = scaled_ratio_selectors[0 if index < len(facts) - 1 else 1]
+            if not _fact_matches_selector(member, selector):
+                raise ValueError(
+                    f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                    "resolved operand disagrees with its declared selector."
+                )
             _validate_window_ratio_operand_fact(member, reference)
         elif (
             reference.value_operation == ROLLED_FORWARD_BY_RATIO
@@ -1168,7 +1195,12 @@ def _scaled_by_ratio_value(
     inflate it. Every input and the ratio are recorded on the spec.
     """
 
-    base, numerator, denominator = numeric_values
+    base, *numerator_values, denominator = numeric_values
+    numerator = (
+        numerator_values[0]
+        if len(numerator_values) == 1
+        else math.fsum(numerator_values)
+    )
     if not math.isfinite(denominator) or denominator <= 0:
         raise ValueError(
             f"Ledger target reference {reference.name!r}: scaled_by_ratio "
@@ -2451,6 +2483,16 @@ _SCALED_BY_RATIO_INHERITED_SELECTOR_KEYS = (
 )
 
 
+def _scaled_by_ratio_operands_pin_period(reference: LedgerTargetReference) -> bool:
+    """Whether both ratio operands explicitly pin their own non-empty period."""
+    return len(reference.value_operands) == 3 and all(
+        isinstance(operand, Mapping)
+        and bool(operand.get("period_type"))
+        and operand.get("period_value") not in {None, ""}
+        for operand in reference.value_operands[1:]
+    )
+
+
 def _validate_scaled_by_ratio_operands(
     name: str, operands: tuple[Mapping[str, object], ...]
 ) -> None:
@@ -2471,13 +2513,50 @@ def _validate_scaled_by_ratio_operands(
             "is the reference's own selector and takes no overrides, got "
             f"{sorted(base_overrides)!r}."
         )
+    pin_states = []
     for operand in operands[1:]:
-        selector = {key for key in operand if key != "role"}
+        role = operand.get("role")
+        has_type = "period_type" in operand
+        has_value = "period_value" in operand
+        if has_type != has_value:
+            raise ValueError(
+                f"LedgerTargetReference {name!r}: scaled_by_ratio operand "
+                f"{role!r} must pin both period_type and period_value or neither."
+            )
+        pin_states.append(
+            (has_type, operand.get("period_type"), operand.get("period_value"))
+        )
+        count = operand.get("expected_member_count")
+        if count is not None:
+            if role != "numerator":
+                raise ValueError(
+                    f"LedgerTargetReference {name!r}: scaled_by_ratio "
+                    "expected_member_count applies to the numerator operand only."
+                )
+            if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+                raise ValueError(
+                    f"LedgerTargetReference {name!r}: scaled_by_ratio numerator "
+                    "expected_member_count must be a positive integer."
+                )
+        selector = {
+            key for key in operand if key not in {"role", "expected_member_count"}
+        }
         if not selector:
             raise ValueError(
                 f"LedgerTargetReference {name!r}: scaled_by_ratio operand "
-                f"{operand.get('role')!r} needs at least one selector field."
+                f"{role!r} needs at least one selector field."
             )
+    if (
+        pin_states[0][0]
+        and pin_states[1][0]
+        and bool(pin_states[0][1])
+        and bool(pin_states[1][1])
+        and pin_states[0][1:] != pin_states[1][1:]
+    ):
+        raise ValueError(
+            f"LedgerTargetReference {name!r}: scaled_by_ratio numerator and "
+            "denominator must pin the same period."
+        )
 
 
 def _validate_rolled_forward_operands(
@@ -3463,7 +3542,11 @@ def _scaled_by_ratio_operand_selectors(
     return tuple(
         {
             **inherited,
-            **{str(key): value for key, value in operand.items() if key != "role"},
+            **{
+                str(key): value
+                for key, value in operand.items()
+                if key not in {"role", "expected_member_count"}
+            },
         }
         for operand in reference.value_operands[1:]
     )
@@ -3482,7 +3565,11 @@ def _rolled_forward_operand_selectors(
     return tuple(
         {
             **inherited,
-            **{str(key): value for key, value in operand.items() if key != "role"},
+            **{
+                str(key): value
+                for key, value in operand.items()
+                if key not in {"role", "expected_member_count"}
+            },
         }
         for operand in reference.value_operands[1:]
     )
@@ -3762,28 +3849,125 @@ def _resolve_scaled_by_ratio_reference_facts(
             "eligible matches)."
         )
     resolved: list[object] = [base]
+    pinned_ratio_period = _scaled_by_ratio_operands_pin_period(reference)
     for operand, selector in zip(
         reference.value_operands[1:],
         _scaled_by_ratio_operand_selectors(reference),
         strict=True,
     ):
         matches = [fact for fact in facts if _fact_matches_selector(fact, selector)]
-        eligible = _eligible_selector_matches(reference, matches)
-        match = _latest_period_selector_match(reference, eligible)
-        if match is None:
+        if pinned_ratio_period:
+            eligible = [fact for fact in matches if _assertion_allowed(reference, fact)]
+        else:
+            eligible = _eligible_selector_matches(reference, matches)
+        expected_members = operand.get("expected_member_count")
+        if expected_members is not None:
+            if not eligible:
+                raise ValueError(
+                    f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                    f"operand {operand.get('role')!r} matched no eligible facts "
+                    f"(expected {expected_members})."
+                )
+            latest_period = max(_period_key(fact) for fact in eligible)
+            selected = [fact for fact in eligible if _period_key(fact) == latest_period]
+            if len(selected) != expected_members:
+                raise ValueError(
+                    f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                    f"operand {operand.get('role')!r} expected {expected_members} "
+                    f"facts, got {len(selected)}."
+                )
+            _assert_scaled_by_ratio_numerator_members(
+                reference, operand, selector, selected
+            )
+            selected.sort(
+                key=lambda fact: str(_fact_key(fact) or _source_record_id(fact))
+            )
+            resolved.extend(selected)
+        else:
+            match = _latest_period_selector_match(reference, eligible)
+            if match is None:
+                raise ValueError(
+                    f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                    f"operand {operand.get('role')!r} did not resolve exactly once "
+                    f"({len(eligible)} eligible matches)."
+                )
+            resolved.append(match)
+    if pinned_ratio_period:
+        ratio_periods = {
+            (_str_at(fact, "period", "type"), _period_key(fact))
+            for fact in resolved[1:]
+        }
+        if len(ratio_periods) != 1:
             raise ValueError(
                 f"Ledger target reference {reference.name!r}: scaled_by_ratio "
-                f"operand {operand.get('role')!r} did not resolve exactly once "
-                f"({len(eligible)} eligible matches)."
+                "numerator and denominator operands must resolve at the same period."
             )
-        resolved.append(match)
-    periods = {_period_key(fact) for fact in resolved}
-    if len(periods) != 1:
-        raise ValueError(
-            f"Ledger target reference {reference.name!r}: scaled_by_ratio "
-            "operands must resolve at the same period as the base cell."
-        )
+    else:
+        periods = {
+            (_str_at(fact, "period", "type"), _period_key(fact)) for fact in resolved
+        }
+        if len(periods) != 1:
+            raise ValueError(
+                f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                "operands must resolve at the same period as the base cell."
+            )
     return tuple(resolved)
+
+
+def _assert_scaled_by_ratio_numerator_members(
+    reference: LedgerTargetReference,
+    operand: Mapping[str, object],
+    selector: Mapping[str, object],
+    selected: list[object],
+) -> None:
+    """Verify 1-to-1 per-member resolution on every list-valued numerator pin."""
+    for pin_key, values in operand.items():
+        if pin_key in {
+            "role",
+            "expected_member_count",
+            "dimensions",
+            "dimension_values",
+        }:
+            continue
+        if isinstance(values, (list, tuple)):
+            if len(set(values)) != len(values):
+                raise ValueError(
+                    f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                    f"numerator lists duplicate {pin_key!r} values."
+                )
+            for member in values:
+                member_selector = {**selector, pin_key: member}
+                hits = sum(
+                    _fact_matches_selector(fact, member_selector) for fact in selected
+                )
+                if hits != 1:
+                    raise ValueError(
+                        f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                        f"numerator member {pin_key}={member!r} matched {hits} facts "
+                        "(expected 1)."
+                    )
+    dim_values = operand.get("dimension_values")
+    if isinstance(dim_values, Mapping):
+        for dim, values in dim_values.items():
+            if isinstance(values, (list, tuple)):
+                if len(set(values)) != len(values):
+                    raise ValueError(
+                        f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                        f"numerator lists duplicate dimension {dim!r} values."
+                    )
+                for member in values:
+                    member_dims = {**dict(dim_values), dim: member}
+                    member_selector = {**selector, "dimension_values": member_dims}
+                    hits = sum(
+                        _fact_matches_selector(fact, member_selector)
+                        for fact in selected
+                    )
+                    if hits != 1:
+                        raise ValueError(
+                            f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                            f"numerator dimension {dim}={member!r} matched {hits} facts "
+                            "(expected 1)."
+                        )
 
 
 def _validate_linear_combination_operands(
