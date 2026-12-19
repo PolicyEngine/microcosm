@@ -8,12 +8,15 @@ from pathlib import Path
 
 import pytest
 
+from microcosm.build.ledger_targets import LedgerFactIndex, selected_fact_filter
 from microcosm.build.target_reference_authoring import (
     AreaSignedDeferral,
     AreaTargetReferenceAuthoringConfig,
     TargetReferenceAuthoringConfig,
+    area_authoring_fact_selectors,
     author_area_target_references,
     author_target_references,
+    authoring_fact_selectors,
     target_references_resource,
 )
 from microcosm.calibrate import TargetRegistry
@@ -436,7 +439,8 @@ def test_generate_uk_local_target_references_cli_refuses_incomplete_contract(
 def test_uk_reference_generators_refuse_rows_on_an_undeclared_row_contract(
     tmp_path: Path, tool: str
 ) -> None:
-    """The generators read a subset of the pinned feed and check its rows.
+    """The generators read every row of the feed, keep the rows their
+    selectors match, and check the row contract of every row read.
 
     Every row's ``schema_version`` must be a row contract that
     ``microcosm.build.chronicle_epoch`` declares and the committed UK pin
@@ -472,8 +476,13 @@ def test_uk_reference_generators_refuse_rows_on_an_undeclared_row_contract(
         str(membership_path),
     ]
     if "local" in tool:
+        # The roster carries the contract's level: the selectors of the rows
+        # to keep are built, from the contract and the roster, before the read.
         crosswalk_path = tmp_path / "crosswalk.json"
-        crosswalk_path.write_text(json.dumps({"levels": {}}), encoding="utf-8")
+        crosswalk_path.write_text(
+            json.dumps({"levels": {"constituency": {"area_ids": ["A1"]}}}),
+            encoding="utf-8",
+        )
         arguments += ["--crosswalk", str(crosswalk_path)]
 
     result = subprocess.run(
@@ -1294,15 +1303,22 @@ def test_a_list_source_name_prefilters_to_its_sources_in_feed_order() -> None:
         {"source": {"source_name": "microcosm"}, "id": 3},
         {"observed_measure": {"source_name": "desnz"}, "id": 4},
     )
-    buckets = authoring._facts_by_source(facts)
+    fact_index = LedgerFactIndex.build(facts)
     listed = {"ledger_selector": {"source_name": ["microcosm", "desnz"]}}
-    assert [
-        fact["id"] for fact in authoring._source_prefilter(facts, buckets, listed)
-    ] == [1, 3, 4]
+    assert [fact["id"] for fact in authoring._source_prefilter(fact_index, listed)] == [
+        1,
+        3,
+        4,
+    ]
     single = {"ledger_selector": {"source_name": "desnz"}}
+    assert [fact["id"] for fact in authoring._source_prefilter(fact_index, single)] == [
+        1,
+        4,
+    ]
+    unnamed = {"ledger_selector": {"source_measure_id": "population"}}
     assert [
-        fact["id"] for fact in authoring._source_prefilter(facts, buckets, single)
-    ] == [1, 4]
+        fact["id"] for fact in authoring._source_prefilter(fact_index, unnamed)
+    ] == [1, 2, 3, 4]
 
 
 def test_a_declared_value_must_be_finite_and_non_negative() -> None:
@@ -1398,3 +1414,568 @@ def test_authored_observation_period_reads_it_as_the_row_s_policy_does() -> None
     # Under the default policy a fiscal-year selector's January cutoff moves.
     january = {"observation_period": "2026-01"}
     assert _authored_observation_period(january, fiscal, config) == "2027-01"
+
+
+# --------------------------------------------------------------------------- #
+# The facts the authoring reads, and the selectors that name them              #
+# --------------------------------------------------------------------------- #
+
+#: A value no selector of these tests names.
+_UNSELECTED = "unselected"
+
+#: One field of a fact a selector can pin, and how to move a fact off it. The
+#: source and the measure are each read from two places, so both move.
+_ONE_FIELD_CHANGES = {
+    "source_name": (("source", "source_name"), ("observed_measure", "source_name")),
+    "source_measure_id": (
+        ("observed_measure", "source_measure_id"),
+        ("layout", "measure_id"),
+    ),
+    "record_set_spec_id": (("layout", "record_set_spec_id"),),
+    "geography_level": (("geography", "level"),),
+    "geography_id": (("geography", "id"),),
+    "entity_name": (("entity", "name"),),
+}
+
+
+def _rows_one_field_away(facts: list[dict]) -> list[dict]:
+    """For each fact, one copy per field of ``_ONE_FIELD_CHANGES``, differing
+    from it in that field alone and carrying its own fact keys."""
+
+    rows: list[dict] = []
+    for index, fact in enumerate(facts):
+        for field_name, places in _ONE_FIELD_CHANGES.items():
+            row = json.loads(json.dumps(fact))
+            for outer, inner in places:
+                row[outer][inner] = _UNSELECTED
+            suffix = f"{field_name}-{index}"
+            for key in ("aggregate_fact_key", "legacy_fact_key", "semantic_fact_key"):
+                row[key] = f"{row[key]}:{suffix}"
+            row["lineage"]["source_record_id"] = f"{_UNSELECTED}.{suffix}"
+            rows.append(row)
+    return rows
+
+
+def _authored_json(authored, contract: dict) -> str:
+    """Everything a generator writes from an authoring: references and report."""
+
+    resource = target_references_resource(
+        country="uk",
+        description="synthetic",
+        authored=authored,
+        hierarchy=contract["hierarchy"],
+    )
+    return json.dumps(
+        {"references": resource, "membership": authored.membership_report},
+        sort_keys=True,
+    )
+
+
+def _spec_fact(
+    record_set_spec_id: str,
+    level: str,
+    area_id: str,
+    value: float,
+    fact_key: str,
+    *,
+    source_name: str = "ons",
+    measure_id: str = "population",
+) -> dict:
+    fact = _tier_fact(level, area_id, value, fact_key)
+    fact["layout"]["record_set_spec_id"] = record_set_spec_id
+    fact["source"]["source_name"] = source_name
+    fact["observed_measure"]["source_name"] = source_name
+    fact["observed_measure"]["source_measure_id"] = measure_id
+    fact["layout"]["measure_id"] = measure_id
+    return fact
+
+
+def _national_target(target_id: str, ledger_selector: dict, **declared) -> dict:
+    target = json.loads(json.dumps(_single_age_contract()["targets"][0]))
+    target.update(
+        {
+            "target_id": target_id,
+            "geography_levels": ["country"],
+            "ledger_selector": {**ledger_selector, "entity_name": "person"},
+            **declared,
+        }
+    )
+    return target
+
+
+_UK = {"geography_level": "country", "geography_id": "K02000001"}
+
+
+def _ratio_operands(record_set_spec_id: str) -> list[dict]:
+    """Operands scaling a target by a ratio of two of another source's UK
+    facts, which no selector of the target itself matches."""
+
+    return [
+        {"role": "base"},
+        *(
+            {
+                "role": role,
+                "source_name": "dwp",
+                "source_measure_id": measure_id,
+                "record_set_spec_id": record_set_spec_id,
+                "entity_name": "person",
+                **_UK,
+            }
+            for role, measure_id in (
+                ("numerator", "population_individuals"),
+                ("denominator", "population_total"),
+            )
+        ),
+    ]
+
+
+def _ratio_facts(record_set_spec_id: str, numerator: float, denominator: float):
+    return [
+        _spec_fact(
+            record_set_spec_id,
+            "country",
+            "K02000001",
+            value,
+            f"{record_set_spec_id}-{measure_id}",
+            source_name="dwp",
+            measure_id=measure_id,
+        )
+        for measure_id, value in (
+            ("population_individuals", numerator),
+            ("population_total", denominator),
+        )
+    ]
+
+
+def _every_read_contract() -> tuple[dict, TargetReferenceAuthoringConfig, list[dict]]:
+    """A national contract whose targets read facts each way the authoring
+    does, its configuration, and the facts they read.
+
+    One source; a list of sources; no source; a reviewed exclusion; a fan-out
+    by a dimension's values with one row excluded; a geography roster scaled
+    by a ratio of another source's national facts; the same ratio scaling on
+    a pinned target and on a fan-out by a dimension's values; and a roster
+    cell composed from authorities, one of them under an alias code.
+    """
+
+    population = {"source_name": "ons", "source_measure_id": "population"}
+    contract = _single_age_contract()
+    contract["targets"] = [
+        _national_target("one_source", {**population, "record_set_spec_id": "one"}),
+        _national_target(
+            "two_sources",
+            {
+                "source_name": ["ons", "microcosm"],
+                "source_measure_id": "population",
+                "record_set_spec_id": "two",
+            },
+        ),
+        _national_target(
+            "no_source",
+            {"source_measure_id": "population", "record_set_spec_id": "none"},
+        ),
+        _national_target("excluded", {**population, "record_set_spec_id": "excluded"}),
+        _national_target(
+            "banded",
+            {
+                **population,
+                "record_set_spec_id": "banded",
+                "groupby_dimension": "synthetic_band",
+            },
+        ),
+        _national_target(
+            "by_region",
+            {**population, "record_set_spec_id": "by_region"},
+            geography_levels=["country", "region"],
+            value_operation="scaled_by_ratio",
+            value_operands=[
+                {"role": "base"},
+                *(
+                    {
+                        "role": role,
+                        "source_name": "dwp",
+                        "source_measure_id": measure_id,
+                        "record_set_spec_id": "ratio",
+                        "geography_level": "country",
+                        "geography_id": "K02000001",
+                        "entity_name": "person",
+                    }
+                    for role, measure_id in (
+                        ("numerator", "population_individuals"),
+                        ("denominator", "population_total"),
+                    )
+                ),
+            ],
+        ),
+        _national_target(
+            "scaled",
+            {**population, "record_set_spec_id": "scaled"},
+            value_operation="scaled_by_ratio",
+            value_operands=_ratio_operands("scaled_ratio"),
+        ),
+        _national_target(
+            "banded_scaled",
+            {
+                **population,
+                "record_set_spec_id": "banded_scaled",
+                "groupby_dimension": "synthetic_band",
+            },
+            value_operation="scaled_by_ratio",
+            value_operands=_ratio_operands("banded_ratio"),
+        ),
+        _national_target(
+            "composed",
+            {**population, "record_set_spec_id": "composed"},
+            geography_levels=["country", "region"],
+        ),
+    ]
+    config = TargetReferenceAuthoringConfig(
+        target_period=2025,
+        geography_pins={
+            target_id: _UK
+            for target_id in (
+                "one_source",
+                "two_sources",
+                "no_source",
+                "excluded",
+                "banded",
+                "scaled",
+                "banded_scaled",
+            )
+        },
+        geography_fanout_by_target_id={
+            "by_region": _REGION_TIER_CELLS,
+            "composed": (("region", "E12000007"),),
+        },
+        geography_fanout_metadata=_tier_metadata,
+        geography_composition_by_target_id={
+            "composed": {"E12000007": ("local_authority", ("L1", "L2", "L2X"))}
+        },
+        geography_composition_aliases={"local_authority": {"L2": ("L2X",)}},
+        value_operation_by_target_id={
+            "by_region": "scaled_by_ratio",
+            "scaled": "scaled_by_ratio",
+            "banded_scaled": "scaled_by_ratio",
+            "composed": "sum",
+        },
+        signed_exclusions_by_target_id={"excluded": "reviewed"},
+        signed_row_exclusions_by_target_id={
+            "banded": {("synthetic_band", '"band_c"'): "reviewed"}
+        },
+        source_fact_feed="synthetic",
+    )
+    stale_member = _spec_fact("composed", "local_authority", "L2", 6.0, "l2")
+    stale_member["period"]["value"] = 2024
+    facts = [
+        _spec_fact("one", "country", "K02000001", 1.0, "one"),
+        # From the second source of the list: the facts of each listed source
+        # are read, not only the first's.
+        _spec_fact(
+            "two", "country", "K02000001", 3.0, "two-microcosm", source_name="microcosm"
+        ),
+        _spec_fact("none", "country", "K02000001", 4.0, "none"),
+        _spec_fact("excluded", "country", "K02000001", 5.0, "excluded-a"),
+        _spec_fact("excluded", "country", "K02000001", 6.0, "excluded-b"),
+        _spec_fact("banded", "country", "K02000001", 7.0, "band_a"),
+        _spec_fact("banded", "country", "K02000001", 8.0, "band_b"),
+        _spec_fact("banded", "country", "K02000001", 9.0, "band_c"),
+        _spec_fact("by_region", "region", "E12000007", 10.0, "london"),
+        _spec_fact("by_region", "region", "E12000001", 20.0, "north-east"),
+        _spec_fact("by_region", "country", "W92000004", 30.0, "wales"),
+        _spec_fact(
+            "ratio",
+            "country",
+            "K02000001",
+            55.0,
+            "uk-individuals",
+            source_name="dwp",
+            measure_id="population_individuals",
+        ),
+        _spec_fact(
+            "ratio",
+            "country",
+            "K02000001",
+            110.0,
+            "uk-total",
+            source_name="dwp",
+            measure_id="population_total",
+        ),
+        _spec_fact("scaled", "country", "K02000001", 40.0, "scaled"),
+        *_ratio_facts("scaled_ratio", 1.0, 4.0),
+        _spec_fact("banded_scaled", "country", "K02000001", 60.0, "band_a"),
+        _spec_fact("banded_scaled", "country", "K02000001", 90.0, "band_b"),
+        *_ratio_facts("banded_ratio", 2.0, 3.0),
+        _spec_fact("composed", "local_authority", "L1", 4.0, "l1"),
+        stale_member,
+        _spec_fact("composed", "local_authority", "L2X", 7.0, "l2x"),
+        _spec_fact("composed", "local_authority", "L3", 9.0, "l3"),
+    ]
+    return contract, config, facts
+
+
+def test_the_authoring_writes_the_same_from_the_rows_its_selectors_keep() -> None:
+    """Each way the national authoring reads facts finds them among the rows
+    that :func:`authoring_fact_selectors` keeps, so a generator that reads only
+    those rows writes what it writes from every row. The file holds, beside
+    the facts the targets read, rows one field away from each of them."""
+
+    contract, config, facts = _every_read_contract()
+    every_row = [*facts, *_rows_one_field_away(facts)]
+    keep_fact = selected_fact_filter(authoring_fact_selectors(contract, config))
+    kept = [fact for fact in every_row if keep_fact(fact)]
+
+    from_every_row = author_target_references(contract, every_row, config)
+    from_kept_rows = author_target_references(contract, kept, config)
+
+    assert _authored_json(from_kept_rows, contract) == _authored_json(
+        from_every_row, contract
+    )
+    # The authoring reads each way: every target compiles or is reviewed out,
+    # the ratio from the other source's national facts, and the composed cell
+    # from its alias code's row.
+    report = from_every_row.membership_report
+    assert {
+        target_id: target["status"] for target_id, target in report["targets"].items()
+    } == {
+        "one_source": "active",
+        "two_sources": "active",
+        # The row one source away from this target's fact still matches its
+        # selector, which names no source: it is kept, and the target
+        # resolves two facts at one period, from both reads alike.
+        "no_source": "multi_fact",
+        "excluded": "signed_excluded",
+        "banded": "active",
+        "by_region": "active",
+        "scaled": "active",
+        "banded_scaled": "active",
+        "composed": "active",
+    }
+    assert [
+        entry["resolved_value"]
+        for entry in report["targets"]["by_region"]["candidates"]
+    ] == [5.0, 10.0, 15.0]
+    assert report["targets"]["composed"]["candidates"][0]["resolved_value"] == 11.0
+    # The operands of a target pinned to one area, and of each row of a
+    # fan-out by a dimension's values, are read from the other source's rows.
+    assert [
+        entry["resolved_value"] for entry in report["targets"]["scaled"]["candidates"]
+    ] == [10.0]
+    assert [
+        entry["resolved_value"]
+        for entry in report["targets"]["banded_scaled"]["candidates"]
+    ] == [40.0, 60.0]
+    assert (
+        report["targets"]["excluded"]["candidates"][0]["matched_fact_count_overall"]
+        == 2
+    )
+    # Of the facts, only the authority outside the composition is dropped; of
+    # the rows one field away, only the copy of the unsourced target's fact
+    # under another source is kept.
+    assert kept == [
+        *facts[:-1],
+        *(
+            row
+            for row in _rows_one_field_away(facts)
+            if row["layout"]["record_set_spec_id"] == "none"
+            and row["source"]["source_name"] == _UNSELECTED
+        ),
+    ]
+
+
+def _alias_fact(fact: dict) -> dict:
+    """A fact filed under the alias code ``A1X``, with the publisher's name
+    for the roster area ``A1``."""
+
+    fact["geography"]["name"] = "Area A1"
+    return fact
+
+
+def test_the_area_authoring_writes_the_same_from_the_rows_its_selectors_keep() -> None:
+    """The cells of the area authoring find their facts among the rows that
+    :func:`area_authoring_fact_selectors` keeps, alias codes and a target's
+    scope included, beside rows one field away from each fact."""
+
+    contract = _contract()
+    for target in contract["targets"]:
+        target["ledger_selector"]["entity_name"] = "person"
+    config = AreaTargetReferenceAuthoringConfig(
+        target_period=2025,
+        areas_by_geography_level={"constituency": ("A1", "A2", "A3")},
+        value_operation_by_target_id={
+            "ons.age.0_10": "sum",
+            "hmrc.employment_income.amount": "count_x_mean",
+        },
+        area_scope_by_target_id={
+            "hmrc.employment_income.amount": {"constituency": frozenset({"A1", "A2"})}
+        },
+        area_id_aliases={"constituency": {"A1": ("A1X",)}},
+        source_fact_feed="synthetic",
+    )
+    facts = [
+        _area_fact("ons", "population", 10.0, area_id="A1", fact_key="a1-age-0"),
+        _alias_fact(
+            _area_fact("ons", "population", 12.0, area_id="A1X", fact_key="a1x-age-1")
+        ),
+        _area_fact("ons", "population", 30.0, area_id="A2", fact_key="a2-age-0"),
+        _area_fact("ons", "population", 40.0, area_id="A3", fact_key="a3-age-0"),
+        _area_fact(
+            "hmrc", "employment_income_count", 2.0, area_id="A1X", fact_key="c1"
+        ),
+        _area_fact(
+            "hmrc",
+            "employment_income_mean",
+            100.0,
+            area_id="A1X",
+            fact_key="m1",
+            aggregation="mean",
+        ),
+        _area_fact("hmrc", "employment_income_count", 3.0, area_id="A2", fact_key="c2"),
+        _area_fact(
+            "hmrc",
+            "employment_income_mean",
+            200.0,
+            area_id="A2",
+            fact_key="m2",
+            aggregation="mean",
+        ),
+        # Outside the income target's scope: no cell reads it.
+        _area_fact("hmrc", "employment_income_count", 4.0, area_id="A3", fact_key="c3"),
+    ]
+    every_row = [*facts, *_rows_one_field_away(facts)]
+    keep_fact = selected_fact_filter(area_authoring_fact_selectors(contract, config))
+    kept = [fact for fact in every_row if keep_fact(fact)]
+
+    from_every_row = author_area_target_references(contract, every_row, config)
+    from_kept_rows = author_area_target_references(contract, kept, config)
+
+    assert _authored_json(from_kept_rows, contract) == _authored_json(
+        from_every_row, contract
+    )
+    assert [row["name"] for row in from_every_row.references] == [
+        "ons.age.0_10@A1",
+        "ons.age.0_10@A2",
+        "ons.age.0_10@A3",
+        "hmrc.employment_income.amount@A1",
+        "hmrc.employment_income.amount@A2",
+    ]
+    assert (
+        _candidate(from_every_row.membership_report, "ons.age.0_10", "A1")[
+            "resolved_value"
+        ]
+        == 22.0
+    )
+    assert kept == facts[:-1]
+
+
+def test_a_reviewed_exclusion_selects_its_target_s_facts_alone() -> None:
+    """A target the review takes out compiles nothing: its report counts the
+    facts its own selector matches, so its operands' facts are not read."""
+
+    contract, config, _ = _every_read_contract()
+    contract["targets"] = [
+        target for target in contract["targets"] if target["target_id"] == "by_region"
+    ]
+    config = replace(
+        config,
+        geography_fanout_by_target_id={},
+        geography_pins={"by_region": _UK},
+        signed_exclusions_by_target_id={"by_region": "reviewed"},
+    )
+
+    assert authoring_fact_selectors(contract, config) == (
+        {
+            "source_name": "ons",
+            "source_measure_id": "population",
+            "record_set_spec_id": "by_region",
+            "entity_name": "person",
+            **_UK,
+        },
+    )
+
+
+def test_a_roster_target_selects_each_cell_and_its_operands() -> None:
+    contract, config, _ = _every_read_contract()
+    contract["targets"] = [
+        target for target in contract["targets"] if target["target_id"] == "by_region"
+    ]
+
+    selectors = authoring_fact_selectors(contract, config)
+
+    operands = [
+        {
+            "source_name": "dwp",
+            "source_measure_id": measure_id,
+            "record_set_spec_id": "ratio",
+            "geography_level": "country",
+            "geography_id": "K02000001",
+            "entity_name": "person",
+        }
+        for measure_id in ("population_individuals", "population_total")
+    ]
+    assert list(selectors) == [
+        selector
+        for level, area_id in _REGION_TIER_CELLS
+        for selector in (
+            {
+                "source_name": "ons",
+                "source_measure_id": "population",
+                "record_set_spec_id": "by_region",
+                "entity_name": "person",
+                "geography_level": level,
+                "geography_id": area_id,
+            },
+            *operands,
+        )
+    ]
+
+
+def test_area_selectors_name_each_scoped_cell_with_its_alias_codes() -> None:
+    contract = _contract()
+    config = AreaTargetReferenceAuthoringConfig(
+        target_period=2025,
+        areas_by_geography_level={"constituency": ("A1", "A2")},
+        area_scope_by_target_id={
+            "hmrc.employment_income.amount": {"constituency": frozenset({"A2"})}
+        },
+        area_id_aliases={"constituency": {"A1": ("A1X",)}},
+        source_fact_feed="synthetic",
+    )
+
+    selectors = area_authoring_fact_selectors(contract, config)
+
+    population, income = (target["ledger_selector"] for target in contract["targets"])
+    assert list(selectors) == [
+        {
+            **population,
+            "geography_level": "constituency",
+            "geography_id": ["A1", "A1X"],
+        },
+        {**population, "geography_level": "constituency", "geography_id": "A2"},
+        {**income, "geography_level": "constituency", "geography_id": "A2"},
+    ]
+
+
+def test_the_selectors_refuse_what_the_authoring_refuses_before_any_fact() -> None:
+    """Built before the feed is read, the selectors refuse a contract the
+    authoring would refuse: a roster level the crosswalk lacks, a scope outside
+    the roster, and a target with both a pin and a roster."""
+
+    area_config = AreaTargetReferenceAuthoringConfig(
+        target_period=2025,
+        areas_by_geography_level={"local_authority": ("L1",)},
+        source_fact_feed="synthetic",
+    )
+    with pytest.raises(ValueError, match="which the area roster does not carry"):
+        area_authoring_fact_selectors(_contract(), area_config)
+    scoped = replace(
+        area_config,
+        areas_by_geography_level={"constituency": ("A1",)},
+        area_scope_by_target_id={"ons.age.0_10": {"constituency": frozenset({"Z9"})}},
+    )
+    with pytest.raises(ValueError, match="names areas the roster does not carry"):
+        area_authoring_fact_selectors(_contract(), scoped)
+
+    contract, config, _ = _every_read_contract()
+    pinned = replace(config, geography_pins={**config.geography_pins, "by_region": _UK})
+    with pytest.raises(ValueError, match="both a geography pin"):
+        authoring_fact_selectors(contract, pinned)

@@ -4,7 +4,8 @@
 This is an offline authoring tool. It consumes an already-exported Ledger
 consumer fact JSONL feed and the committed Microcosm-derived facts resources
 (uk/high_value_home_stock_facts.json and uk/centax_childcare_parent_facts.json);
-it does not fetch data or contact Chronicle.
+it does not fetch data or contact Chronicle. Of the feed it keeps only the rows
+that the contract's selectors match, so it never holds the whole feed.
 """
 
 from __future__ import annotations
@@ -14,14 +15,19 @@ import json
 import re
 from collections import Counter
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from microcosm.build.ledger_artifact import consumer_fact_schema_versions_of
-from microcosm.build.ledger_targets import MONTHLY_WINDOW_OPERATIONS
+from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
+from microcosm.build.ledger_targets import (
+    MONTHLY_WINDOW_OPERATIONS,
+    selected_fact_filter,
+)
 from microcosm.build.target_reference_authoring import (
     TargetReferenceAuthoringConfig,
     author_target_references,
+    authoring_fact_selectors,
     target_references_resource,
 )
 from microcosm.build.uk_runtime.centax_childcare_parents import (
@@ -119,20 +125,39 @@ NATIONAL_GEOGRAPHY_LEVELS = frozenset({"country", "region"})
 
 def main() -> None:
     args = _parser().parse_args()
-    # Stream the lines: the feed is several GB, and reading it whole held its
-    # text and every line beside the parsed rows.
-    with args.ledger_facts.open(encoding="utf-8") as handle:
-        facts = [json.loads(line) for line in handle if line.strip()]
-    # The rows of a subset of the pinned feed: each row contract must be one
-    # the committed pin lists and chronicle_epoch declares.
-    require_uk_chronicle_feed_subset_row_contracts(
-        consumer_fact_schema_versions_of(facts)
-    )
     contract = _filter_contract_by_geography_levels(
         json.loads(args.contract.read_text()),
         allowed_levels=NATIONAL_GEOGRAPHY_LEVELS,
     )
     _validate_amount_entity_pins(contract)
+    config = TargetReferenceAuthoringConfig(
+        target_period=args.period,
+        observation_period_base=UK_OBSERVATION_PERIOD_BASE,
+        geography_pins=_geography_pins(contract),
+        geography_fanout_by_target_id=_geography_fanout(contract),
+        geography_fanout_metadata=_geography_fanout_metadata,
+        geography_composition_by_target_id=_geography_composition(contract),
+        geography_composition_aliases=_geography_composition_aliases(),
+        sum_target_ids=_sum_target_ids(contract),
+        value_operation_by_target_id=_value_operation_by_target_id(contract),
+        selector_pins_by_target_id=_selector_pins(contract),
+        signed_exclusions_by_target_id=_signed_exclusions(contract),
+        signed_row_exclusions_by_target_id=_signed_row_exclusions(contract),
+        reference_metadata_by_target_id=_reference_metadata(contract),
+        binding_vocabulary=POLICYENGINE_BINDING_KEYS,
+        source_fact_feed=args.source_fact_feed or str(args.ledger_facts),
+        uprating_appliers=UK_UPRATING_APPLIERS,
+    )
+    # The feed is several GB: keep only the rows the authoring can match, read
+    # one at a time.
+    artifact = load_ledger_consumer_artifact(
+        args.ledger_facts,
+        keep_fact=selected_fact_filter(authoring_fact_selectors(contract, config)),
+    )
+    # The rows of the pinned feed: each row contract, over every row read, must
+    # be one the committed pin lists and chronicle_epoch declares.
+    require_uk_chronicle_feed_subset_row_contracts(artifact.fact_schema_versions)
+    facts = list(artifact.facts)
     # microcosm#1301: the high-value homes region rows select the
     # Microcosm-derived facts the local cells bind (microcosm#1240), carried in
     # the committed resource rather than the Chronicle feed. Their fan-out
@@ -165,25 +190,10 @@ def main() -> None:
             skipped_fanout[str(target["family"])] += 1
         return name
 
-    config = TargetReferenceAuthoringConfig(
-        target_period=args.period,
-        observation_period_base=UK_OBSERVATION_PERIOD_BASE,
-        geography_pins=_geography_pins(contract),
-        geography_fanout_by_target_id=_geography_fanout(contract),
-        geography_fanout_metadata=_geography_fanout_metadata,
-        geography_composition_by_target_id=_geography_composition(contract),
-        geography_composition_aliases=_geography_composition_aliases(),
-        fanout_name=fanout_name,
-        sum_target_ids=_sum_target_ids(contract),
-        value_operation_by_target_id=_value_operation_by_target_id(contract),
-        selector_pins_by_target_id=_selector_pins(contract),
-        signed_exclusions_by_target_id=_signed_exclusions(contract),
-        signed_row_exclusions_by_target_id=_signed_row_exclusions(contract),
-        reference_metadata_by_target_id=_reference_metadata(contract),
-        binding_vocabulary=POLICYENGINE_BINDING_KEYS,
-        source_fact_feed=args.source_fact_feed or str(args.ledger_facts),
-        uprating_appliers=UK_UPRATING_APPLIERS,
-    )
+    # The fan-out naming reads the contract's registry parity
+    # (`_registry_inverse`), so it is set after the feed's row contracts are
+    # checked; the selectors above do not use it.
+    config = replace(config, fanout_name=fanout_name)
     authored = author_target_references(contract, facts, config)
     _add_uk_membership_accounting(
         authored.membership_report,
@@ -200,6 +210,9 @@ def main() -> None:
     args.output.write_text(json.dumps(resource, indent=2) + "\n")
     args.membership_report.write_text(
         json.dumps(authored.membership_report, indent=2) + "\n"
+    )
+    print(
+        f"fact_rows_read={artifact.fact_row_count} fact_rows_kept={len(artifact.facts)}"
     )
     print(json.dumps(authored.membership_report["status_counts"], sort_keys=True))
     print(
