@@ -6,7 +6,8 @@ from microcosm.build.us_runtime import acs_transfer, stacked_spine
 
 #: The structural target policies every transfer contract carried from
 #: microcosm 01a80f49fe (27 Aug) until the federal pension share policy joined
-#: them in microcosm#2173 (18 Dec), schema 9's whole lifetime included. A
+#: them in microcosm#2173 (18 Dec). That span holds the contract the rebuild
+#: reproduces: main's before #1068, which 3a653e5c13 matched bit for bit. A
 #: literal, so the rebuilt history cannot follow the present.
 _SCHEMA_9_STRUCTURAL_POLICIES = frozenset({"is_pregnant"})
 

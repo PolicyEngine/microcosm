@@ -1,1 +1,1 @@
-Scoring an attested schema-9 pool rebuilds the transfer contract that pool sealed again: the rebuild now drops the federal pension share policy that #2173 added to every current contract, so schema-9 pools sealed before #2173 no longer fail with "late transfer execution contract changed".
+The schema-9 transfer contract rebuild, which scores attested schema-9 pools, again matches the contract it reproduces: it now drops the federal pension share policy that #2173 added to every current contract.
