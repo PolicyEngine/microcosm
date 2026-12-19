@@ -207,8 +207,12 @@ def test_shipped_baseline_plans_match_whole_file_policyengine_us(
     # microcosm#1251's passive partnership/S-corp probe adds one smoke baseline
     # key. The SALT refund probe now scores income_tax (policyengine-us
     # 2.145.3), so no probe needs the state_income_tax baseline.
+    # The four H.R.1 probes add aca_ptc for 2026 and 2027 and
+    # medicaid_enrolled for 2027. They share snap 2026 with the Texas probe.
+    # Medicaid dollars use a file-wide state denominator, so the batched
+    # scorer measures enrollees (#956).
     assert counts["baseline_keys"] == {
-        "reform_coverage_smoke": 19,
+        "reform_coverage_smoke": 19 + 3,
         "reform_validation": 75,
         "demographics": 1,
     }

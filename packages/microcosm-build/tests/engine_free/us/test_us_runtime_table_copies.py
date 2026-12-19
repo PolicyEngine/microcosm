@@ -607,6 +607,7 @@ def _asec_sidecar() -> pd.DataFrame:
             "A_LINENO": np.ones(3, dtype=np.int64),
             "PERIDNUM": [f"{value:022d}" for value in (1, 2, 3)],
             "ED_VAL": np.array([0.0, 2_500.0, 0.0]),
+            "A_LFSR": np.array([1, 0, 1], dtype=np.int64),
             "PAW_VAL": np.array([0, 0, 1_200], dtype=np.int64),
             "PAW_TYP": np.array([0, 0, 1], dtype=np.int64),
             "LKWEEKS": np.array([7, 9, 4], dtype=np.int64),

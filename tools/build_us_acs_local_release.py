@@ -4464,11 +4464,11 @@ def _finalize_columns() -> dict[str, tuple[str, ...]]:
     """The calibrated H5 columns finalize's checks read, per entity table.
 
     Every check finalize runs reads only these columns, ids and memberships
-    (always loaded) and the household weights; the second evaluation of the
-    same checks through the check registry calls the same functions. Some
-    columns are read only when the file stores them (``weeks_worked``,
-    ``AGEP``, ``ssi_reported``, ``tract_geoid``, ``VEH``, ``state_fips``):
-    loaded when stored, absent otherwise, as in the whole load. The
+    (always loaded) and the household weights. The loader includes
+    ``weeks_worked``, ``AGEP``, ``ssi_reported``, ``tract_geoid``, ``VEH``,
+    ``state_fips`` and the survey evidence (``PRCITSHP``, ``PENATVTY``,
+    ``PEINUSYR``, ``A_AGE``, ``CIT``, ``POBP``, ``YOEP``) when stored,
+    leaving them absent otherwise, as in the whole load. The
     block-location columns are listed whether or not the staging run used the
     block rule, so the list does not depend on the ladder.
     """
@@ -4502,9 +4502,15 @@ def _finalize_columns() -> dict[str, tuple[str, ...]]:
             if entity == "person"
         ),
         "HINS3",
-        # Immigration labels, entry clock and measured citizenship.
+        # Immigration labels, entry clock and ASEC and ACS cohort evidence.
         *ACS_LOCAL_IMMIGRATION_COLUMNS,
+        "PRCITSHP",
+        "PENATVTY",
+        "PEINUSYR",
+        "A_AGE",
         "CIT",
+        "POBP",
+        "YOEP",
         # Work disability: flags, ACS difficulty items and SSI amounts.
         *ACS_LOCAL_DISABILITY_COLUMNS,
         *ACS_DISABILITY_ITEMS,
@@ -11920,9 +11926,9 @@ def _require_local_immigration(staging_summary: dict) -> dict:
     the H5. A summary without both is a pre-#1020 staging run, whose ACS
     persons would all be default-filled citizens with a valid SSN and whose
     entry clocks would all be the engine default of 5 years. A receipt whose
-    worker and student targets are not the donor residual
+    targets are not the donor residuals
     (:func:`acs_local_immigration_receipt_failures`) predates the #1052
-    review and is refused too.
+    review or the microcosm#767 humanitarian residuals and is refused too.
     """
 
     receipt = staging_summary.get("acs_local_immigration")
@@ -11945,7 +11951,7 @@ def _require_local_immigration(staging_summary: dict) -> dict:
     if failures:
         raise SystemExit(
             "The staging summary's ACS local immigration receipt does not "
-            "target the donor residual (microcosm#1052 review): "
+            "target the donor residuals (microcosm#1052 review, microcosm#767): "
             + "; ".join(failures)
             + ". Re-run staging (tools/build_us_acs_multispine_base.py) with "
             "the current builder."
@@ -12563,9 +12569,12 @@ def do_finalize(args) -> None:
     # microcosm#1020: refuse immigration labels or entry clocks that are
     # missing, all-CITIZEN or all at the engine default on either spine,
     # labels that contradict measured ACS CIT citizenship, and a file outside
-    # the non-citizen and undocumented-anchor bands.
+    # the non-citizen, undocumented-anchor and humanitarian-stock bands
+    # (microcosm#767).
     immigration_gate = _battery_evaluate(
-        "us_local_immigration", EvidenceContext(frame=frame), stage_outcomes
+        "us_local_immigration",
+        EvidenceContext(frame=frame, artifacts={"time_period": PERIOD}),
+        stage_outcomes,
     )
     # microcosm#1021: refuse ACS disability flags that are missing, constant,
     # or not the native ACS difficulty items on the packaged bytes, or a

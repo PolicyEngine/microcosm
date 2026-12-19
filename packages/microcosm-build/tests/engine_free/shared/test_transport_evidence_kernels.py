@@ -147,7 +147,8 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         "microcosm.fit.donors",
         "microcosm.fit.held_out",
         # The pool imports the bedroom draw, which reads the donor vintage
-        # from the ACS PUMS loader.
+        # from the ACS PUMS loader. The immigration transfer also reads
+        # ACS_2024_1YR_VINTAGE from that loader (microcosm#767).
         "microcosm.build.us_runtime.acs_bedrooms",
         "microcosm.build.us_runtime.acs_pums",
         # microcosm#880: us_runtime.asec_pool carries the Census household

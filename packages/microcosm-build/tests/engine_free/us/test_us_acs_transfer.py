@@ -12,6 +12,7 @@ import pytest
 
 import microcosm.build.us_runtime.acs_transfer as acs_transfer_module
 import microcosm.build.us_runtime.acs_transfer_bank as acs_transfer_bank_module
+import microcosm.build.us_runtime.immigration as immigration_module
 from microcosm.build.frame_checkpoint import write_frame_checkpoint
 from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
 from microcosm.build.us_runtime.acs_transfer import (
@@ -23,12 +24,18 @@ from microcosm.build.us_runtime.acs_transfer import (
     ACS_PERSON_TRANSFER_PREDICTORS,
     AcsTransferResult,
     acs_adult_care_qualifying_rows,
+    acs_transfer_donor_requirements,
     declared_acs_transfer_target_families,
     default_acs_transfer_target_families,
     transfer_acs_inputs,
 )
 from microcosm.build.us_runtime.acs_transfer_bank import (
     AcsTransferTargetBankStore,
+)
+from microcosm.build.us_runtime.immigration import (
+    HumanitarianDraw,
+    ImmigrationControls,
+    UndocumentedControls,
 )
 from microcosm.build.us_runtime.puf_support import clone_us_frame_for_puf_support
 from microcosm.build.us_runtime.spine_assembly import assemble_spines
@@ -86,6 +93,9 @@ def _donor_frame() -> Frame:
             ),
             "age": [45.0, 43.0, 30.0, 8.0, 68.0, 66.0, 39.0, 17.0],
             "is_female": [False, True, True, False, False, True, True, False],
+            "PRCITSHP": [1, 1, 1, 1, 1, 1, 5, 5],
+            "PENATVTY": [57, 57, 57, 57, 57, 57, 164, 373],
+            "PEINUSYR": [0, 0, 0, 0, 0, 0, 28, 24],
             "is_household_head": [True, False, True, False, True, False, True, False],
             "employment_income_before_lsr": [
                 80_000.0,
@@ -210,6 +220,9 @@ def _recipient_frame() -> Frame:
             ),
             "age": [41.0, 40.0, 27.0, 72.0, 69.0, 15.0],
             "is_female": [False, True, True, False, True, False],
+            "CIT": [1, 1, 5, 1, 1, 5],
+            "POBP": [6, 6, 164, 36, 36, 373],
+            "YOEP": [np.nan, np.nan, 2023, np.nan, np.nan, 2015],
             "is_household_head": [True, False, True, True, False, False],
             "employment_income_before_lsr": [
                 65_000.0,
@@ -262,6 +275,90 @@ def _recipient_frame() -> Frame:
         SCHEMA,
         {"household": Weights(np.asarray([50.0, 60.0, 70.0]), WeightKind.DESIGN)},
         pd.Series("acs_2024_1yr", index=person.index, dtype=object),
+    )
+
+
+def _mixed_immigration_recipient() -> Frame:
+    """One immutable ASEC row followed by ACS rows with paired null targets."""
+
+    base = _recipient_frame()
+    tables = {entity: base.table(entity).copy() for entity in base.entities}
+    person = tables["person"]
+    for column in ("PRCITSHP", "PENATVTY", "PEINUSYR"):
+        person[column] = np.nan
+    immutable_index = person.index[0]
+    person.loc[immutable_index, ["CIT", "POBP", "YOEP"]] = np.nan
+    person.loc[immutable_index, ["PRCITSHP", "PENATVTY", "PEINUSYR"]] = [
+        5,
+        200,
+        27,
+    ]
+    person["ssn_card_type"] = pd.Series(
+        ["OTHER_NON_CITIZEN", *([np.nan] * (len(person) - 1))],
+        index=person.index,
+        dtype=object,
+    )
+    person["immigration_status_str"] = pd.Series(
+        ["PAROLED_ONE_YEAR", *([np.nan] * (len(person) - 1))],
+        index=person.index,
+        dtype=object,
+    )
+    return Frame(
+        tables,
+        base.schema,
+        {entity: base.weights_for(entity) for entity in base.weighted_entities},
+        base.strata,
+        mass_log=base.mass_log,
+    )
+
+
+def _small_immigration_controls(
+    *,
+    ukraine_target: float = 60.0,
+) -> ImmigrationControls:
+    source = "https://example.com/immigration-control"
+    return ImmigrationControls(
+        undocumented=UndocumentedControls(
+            workers=1.0,
+            students=1.0,
+            population_anchor=1.0,
+            sources={
+                "undocumented_workers": source,
+                "undocumented_students": source,
+                "undocumented_population_anchor": source,
+            },
+        ),
+        humanitarian=(
+            HumanitarianDraw(
+                category="paroled_one_year",
+                origin="afghanistan",
+                status="PAROLED_ONE_YEAR",
+                target=50.0,
+                source=source,
+            ),
+            HumanitarianDraw(
+                category="paroled_one_year",
+                origin="ukraine",
+                status="PAROLED_ONE_YEAR",
+                target=ukraine_target,
+                source=source,
+            ),
+            HumanitarianDraw(
+                category="tps",
+                origin="venezuela",
+                status="TPS",
+                target=70.0,
+                source=source,
+            ),
+        ),
+    )
+
+
+def _no_humanitarian_controls() -> ImmigrationControls:
+    controls = _small_immigration_controls()
+    return ImmigrationControls(
+        undocumented=controls.undocumented,
+        humanitarian=(),
     )
 
 
@@ -701,7 +798,6 @@ def test_explicit_declared_plan_preserves_deferred_geography(
         lambda: plan,
     )
     monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
-
     result = transfer_acs_inputs(
         _recipient_frame(),
         _donor_frame(),
@@ -769,6 +865,59 @@ def test_declared_families_are_independent_of_release_coverage_surface() -> None
     assert "receives_wic" in production_declared["person"]["model_required_boolean"]
 
 
+def test_donor_requirements_include_immigration_source_evidence_triplet() -> None:
+    donor = _with_columns(
+        _donor_frame(),
+        "person",
+        {
+            "ssn_card_type": ["CITIZEN"] * 6 + ["NONE", "NONE"],
+            "immigration_status_str": ["CITIZEN"] * 6
+            + ["UNDOCUMENTED", "UNDOCUMENTED"],
+        },
+    )
+    plan = {
+        "person": {
+            "source_operator_immigration": (
+                "ssn_card_type",
+                "immigration_status_str",
+            )
+        }
+    }
+
+    requirements = acs_transfer_donor_requirements(donor, plan)
+
+    assert {"PRCITSHP", "PENATVTY", "PEINUSYR"}.issubset(requirements["person"])
+
+    acs_tables = {entity: donor.table(entity).copy() for entity in donor.entities}
+    acs_person = acs_tables["person"].rename(
+        columns={"PRCITSHP": "CIT", "PENATVTY": "POBP"}
+    )
+    acs_person = acs_person.drop(columns=["PEINUSYR"])
+    acs_person["YOEP"] = [np.nan] * 6 + [2023, 2015]
+    acs_tables["person"] = acs_person
+    acs_donor = Frame(
+        acs_tables,
+        donor.schema,
+        {entity: donor.weights_for(entity) for entity in donor.weighted_entities},
+        donor.strata,
+        mass_log=donor.mass_log,
+    )
+    acs_requirements = acs_transfer_donor_requirements(acs_donor, plan)
+    assert {"CIT", "POBP", "YOEP"}.issubset(acs_requirements["person"])
+
+    tables = {entity: donor.table(entity).copy() for entity in donor.entities}
+    tables["person"] = tables["person"].drop(columns=["PEINUSYR"])
+    incomplete = Frame(
+        tables,
+        donor.schema,
+        {entity: donor.weights_for(entity) for entity in donor.weighted_entities},
+        donor.strata,
+        mass_log=donor.mass_log,
+    )
+    with pytest.raises(ValueError, match="incomplete donor evidence triplet"):
+        acs_transfer_donor_requirements(incomplete, plan)
+
+
 def test_declared_plan_carries_the_23_stage_base_surface() -> None:
     """The M/N/O donor repairs must reach the ACS spine through the plan."""
 
@@ -820,6 +969,9 @@ def test_declared_plan_carries_the_23_stage_base_surface() -> None:
 def test_explicit_transfer_adds_requested_model_inputs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(
+        immigration_module, "us_immigration_controls", _no_humanitarian_controls
+    )
     donor = _with_columns(
         _donor_frame(),
         "person",
@@ -827,9 +979,9 @@ def test_explicit_transfer_adds_requested_model_inputs(
             "has_esi": [True, False, True, False, True, False, True, False],
             "is_blind": [False, False, False, False, True, False, False, False],
             "other_medical_expenses": [10.0, 0.0, 5.0, 0.0, 8.0, 1.0, 0.0, 2.0],
-            "ssn_card_type": ["CITIZEN"] * 6 + ["NONE", "NONE"],
+            "ssn_card_type": ["CITIZEN"] * 6 + ["OTHER_NON_CITIZEN", "NONE"],
             "immigration_status_str": ["CITIZEN"] * 6
-            + ["UNDOCUMENTED", "UNDOCUMENTED"],
+            + ["LEGAL_PERMANENT_RESIDENT", "UNDOCUMENTED"],
         },
     )
     required = {
@@ -873,7 +1025,9 @@ def test_explicit_transfer_adds_requested_model_inputs(
         "model_required_categorical",
         "model_required_numeric",
     }
-    assert set(person["ssn_card_type"]) <= {"CITIZEN", "NONE"}
+    assert (
+        person["ssn_card_type"].eq("CITIZEN").tolist() == person["CIT"].ne(5).tolist()
+    )
     observed_pairs = set(
         zip(
             donor.person["ssn_card_type"],
@@ -900,9 +1054,310 @@ def test_explicit_transfer_adds_requested_model_inputs(
         and "immigration_status_str" not in call["targets"]
         for call in joint_calls
     )
+    assert {
+        "__acs_transfer_is_us_citizen",
+        "__acs_transfer_birth_country_code",
+        "__acs_transfer_arrival_year",
+    }.issubset(joint_calls[0]["predictors"])
 
 
-def test_transferred_entry_clock_never_exceeds_the_recipients_life() -> None:
+def test_joint_immigration_codec_never_emits_constrained_baseline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    constrained = [
+        "PAROLED_ONE_YEAR",
+        "REFUGEE",
+        "ASYLEE",
+        "DEPORTATION_WITHHELD",
+        "TPS",
+        "CUBAN_HAITIAN_ENTRANT",
+        "DACA",
+        "REFUGEE",
+    ]
+    donor = _with_columns(
+        _donor_frame(),
+        "person",
+        {
+            "ssn_card_type": ["OTHER_NON_CITIZEN"] * 8,
+            "immigration_status_str": constrained,
+        },
+    )
+    monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
+    monkeypatch.setattr(
+        immigration_module,
+        "us_immigration_controls",
+        _no_humanitarian_controls,
+    )
+
+    result = transfer_acs_inputs(
+        _recipient_frame(),
+        donor,
+        target_families={
+            "person": {
+                "source_operator_immigration": (
+                    "ssn_card_type",
+                    "immigration_status_str",
+                )
+            }
+        },
+        donor_channel=None,
+        n_estimators=1,
+    )
+
+    assert set(result.frame.person["immigration_status_str"]) <= {
+        "CITIZEN",
+        "LEGAL_PERMANENT_RESIDENT",
+    }
+    encoding = acs_transfer_module._target_encodings(
+        donor.person,
+        targets=("ssn_card_type", "immigration_status_str"),
+    )["immigration_status_str"]
+    assert not {pair[1] for pair in encoding.categories}.intersection(constrained)
+
+
+def test_transfer_rederives_entrant_and_daca_only_on_compatible_acs_cohorts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    donor = _with_columns(
+        _donor_frame(),
+        "person",
+        {
+            "ssn_card_type": ["NON_CITIZEN_VALID_EAD"] * 8,
+            "immigration_status_str": [
+                "CUBAN_HAITIAN_ENTRANT",
+                "DACA",
+            ]
+            * 4,
+        },
+    )
+    recipient = _with_columns(
+        _recipient_frame(),
+        "person",
+        {
+            "age": [50.0, 50.0, 29.0, 50.0, 40.0, 70.0],
+            "CIT": [5, 5, 5, 5, 1, 5],
+            "POBP": [327, 164, 312, 312, 6, 332],
+            "YOEP": [2000, 2020, 2005, 2020, np.nan, 1970],
+        },
+    )
+    monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
+    monkeypatch.setattr(
+        immigration_module,
+        "us_immigration_controls",
+        _no_humanitarian_controls,
+    )
+
+    result = transfer_acs_inputs(
+        recipient,
+        donor,
+        target_families={
+            "person": {
+                "source_operator_immigration": (
+                    "ssn_card_type",
+                    "immigration_status_str",
+                )
+            }
+        },
+        donor_channel=None,
+        n_estimators=1,
+    )
+
+    assert result.frame.person["immigration_status_str"].tolist() == [
+        "CUBAN_HAITIAN_ENTRANT",
+        "LEGAL_PERMANENT_RESIDENT",
+        "DACA",
+        "LEGAL_PERMANENT_RESIDENT",
+        "CITIZEN",
+        "LEGAL_PERMANENT_RESIDENT",
+    ]
+    receipt = next(
+        item.reconciliation
+        for item in result.imputed_inputs
+        if item.column == "immigration_status_str"
+    )
+    assert receipt is not None
+    assert receipt["special_status_assignments"] == 2
+
+
+@pytest.mark.parametrize(
+    "family", ["source_operator_immigration", "model_required_categorical"]
+)
+def test_humanitarian_reconciliation_uses_residual_targets_and_records_receipt(
+    monkeypatch: pytest.MonkeyPatch,
+    family: str,
+) -> None:
+    donor = _with_columns(
+        _donor_frame(),
+        "person",
+        {
+            "ssn_card_type": ["OTHER_NON_CITIZEN"] * 8,
+            "immigration_status_str": ["LEGAL_PERMANENT_RESIDENT"] * 8,
+        },
+    )
+    monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
+    monkeypatch.setattr(
+        immigration_module,
+        "us_immigration_controls",
+        _small_immigration_controls,
+    )
+
+    targets = ("ssn_card_type", "immigration_status_str")
+    contract = acs_transfer_module.acs_transfer_execution_contract_identity(
+        targets=targets
+    )
+    result = transfer_acs_inputs(
+        _mixed_immigration_recipient(),
+        donor,
+        target_families={"person": {family: targets}},
+        execution_contract=contract,
+        donor_channel=None,
+        seed=19,
+        n_estimators=1,
+    )
+
+    person = result.frame.person
+    assert person["immigration_status_str"].tolist() == [
+        "PAROLED_ONE_YEAR",  # immutable Afghanistan contribution
+        "CITIZEN",  # source CIT repairs the imputed baseline pair
+        "PAROLED_ONE_YEAR",  # compatible Ukrainian residual
+        "CITIZEN",
+        "CITIZEN",
+        "TPS",  # compatible Venezuelan residual
+    ]
+    assert person.loc[person.index[0], "ssn_card_type"] == "OTHER_NON_CITIZEN"
+    reconciled = [
+        item
+        for item in result.imputed_inputs
+        if item.column in {"ssn_card_type", "immigration_status_str"}
+    ]
+    assert len(reconciled) == 2
+    assert reconciled[0].reconciliation == reconciled[1].reconciliation
+    receipt = reconciled[0].reconciliation
+    structure = contract["post_transfer_structure"]["humanitarian_immigration"]
+    assert structure["enabled"] is (receipt is not None)
+    assert receipt is not None
+    assert receipt["mutable_rows"] == 5
+    assert receipt["immutable_rows"] == 1
+    draws = receipt["draws"]
+    assert draws["paroled_one_year:afghanistan"] == {
+        "target": 50.0,
+        "immutable_population": 50.0,
+        "residual_target": 0.0,
+        "eligible_recipient_population": 0.0,
+        "selected_recipient_population": 0.0,
+        "achieved_population": 50.0,
+        "absolute_error": 0.0,
+        "selection_threshold_tie_population": 0.0,
+        "residual_selection_error": 0.0,
+        "within_residual_discrete_weight_bound": True,
+        "immutable_overshoot": 0.0,
+        "within_discrete_weight_bound": True,
+        "candidates_exhausted": False,
+        "candidate_shortfall_population": 0.0,
+    }
+    assert draws["paroled_one_year:ukraine"]["residual_target"] == 60.0
+    assert draws["paroled_one_year:ukraine"]["achieved_population"] == 60.0
+    assert draws["tps:venezuela"]["achieved_population"] == 70.0
+    assert all(draw["within_discrete_weight_bound"] for draw in draws.values())
+
+
+def _transfer_mixed_immigration(ukraine_target: float, monkeypatch) -> object:
+    donor = _with_columns(
+        _donor_frame(),
+        "person",
+        {
+            "ssn_card_type": ["OTHER_NON_CITIZEN"] * 8,
+            "immigration_status_str": ["LEGAL_PERMANENT_RESIDENT"] * 8,
+        },
+    )
+    monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
+    monkeypatch.setattr(
+        immigration_module,
+        "us_immigration_controls",
+        lambda: _small_immigration_controls(ukraine_target=ukraine_target),
+    )
+    return transfer_acs_inputs(
+        _mixed_immigration_recipient(),
+        donor,
+        target_families={
+            "person": {
+                "source_operator_immigration": (
+                    "ssn_card_type",
+                    "immigration_status_str",
+                )
+            }
+        },
+        donor_channel=None,
+        seed=19,
+        n_estimators=1,
+    )
+
+
+def test_humanitarian_reconciliation_takes_every_candidate_when_they_fall_short(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The Ukrainian candidates hold 60 weighted persons against a residual of
+    # 61, as a stacked pool's ACS arm can hold fewer recent arrivals than a
+    # draw's residual: the draw takes them all and records the gap.
+    result = _transfer_mixed_immigration(61.0, monkeypatch)
+
+    person = result.frame.person
+    assert person["immigration_status_str"].tolist() == [
+        "PAROLED_ONE_YEAR",
+        "CITIZEN",
+        "PAROLED_ONE_YEAR",
+        "CITIZEN",
+        "CITIZEN",
+        "TPS",
+    ]
+    receipt = next(
+        item.reconciliation
+        for item in result.imputed_inputs
+        if item.column == "immigration_status_str"
+    )
+    assert receipt is not None
+    ukraine = receipt["draws"]["paroled_one_year:ukraine"]
+    assert ukraine == {
+        "target": 61.0,
+        "immutable_population": 0.0,
+        "residual_target": 61.0,
+        "eligible_recipient_population": 60.0,
+        "selected_recipient_population": 60.0,
+        "achieved_population": 60.0,
+        "absolute_error": 1.0,
+        "selection_threshold_tie_population": 0.0,
+        "residual_selection_error": 1.0,
+        "within_residual_discrete_weight_bound": False,
+        "immutable_overshoot": 0.0,
+        "within_discrete_weight_bound": False,
+        "candidates_exhausted": True,
+        "candidate_shortfall_population": 1.0,
+    }
+    others = [
+        draw
+        for label, draw in receipt["draws"].items()
+        if label != "paroled_one_year:ukraine"
+    ]
+    assert all(not draw["candidates_exhausted"] for draw in others)
+    assert all(draw["within_discrete_weight_bound"] for draw in others)
+
+
+def test_humanitarian_reconciliation_refuses_a_shortfall_below_the_band_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 60 candidates reach 0.30 of a 200 target, under the composition gate's
+    # floor of 0.35.
+    with pytest.raises(
+        ValueError,
+        match=r"candidate shortfall for 'paroled_one_year:ukraine' leaves it "
+        r"below 0\.35 of its target",
+    ):
+        _transfer_mixed_immigration(200.0, monkeypatch)
+
+
+def test_transferred_entry_clock_never_exceeds_the_recipients_life(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The chained transfer caps the clock it draws at floor(age) + 1.
 
     Every donor's clock equals age, so the clock's donor support is
@@ -913,6 +1368,12 @@ def test_transferred_entry_clock_never_exceeds_the_recipients_life() -> None:
     fills only the other five, so the cap leaves the 66 alone.
     """
 
+    # This six-child fixture exercises the age cap without national stock targets.
+    monkeypatch.setattr(
+        immigration_module,
+        "us_immigration_controls",
+        _no_humanitarian_controls,
+    )
     donor_frame = _donor_frame()
     donor = _with_columns(
         donor_frame,
@@ -950,9 +1411,11 @@ def test_transferred_entry_clock_never_exceeds_the_recipients_life() -> None:
         if entry.column == "years_since_us_entry"
     ]
     assert receipts == [(5, {"cells_checked": 5, "cells_capped_at_age_plus_one": 5})]
-    contract = acs_transfer_module.acs_transfer_execution_contract_identity(
+    structure = acs_transfer_module.acs_transfer_execution_contract_identity(
         targets=family
-    )["post_transfer_structure"]["immigration_clock_age_bound"]
+    )["post_transfer_structure"]
+    assert structure["humanitarian_immigration"]["enabled"] is True
+    contract = structure["immigration_clock_age_bound"]
     assert contract == {
         "enabled": True,
         "target": "years_since_us_entry",
@@ -1253,6 +1716,11 @@ def test_target_bank_resumes_joint_immigration_codec_as_one_model_target(
     tmp_path: Path,
 ) -> None:
     _lock_bank_fixture_threads(monkeypatch)
+    monkeypatch.setattr(
+        immigration_module,
+        "us_immigration_controls",
+        _no_humanitarian_controls,
+    )
     donor = _with_columns(
         _donor_frame(),
         "person",
@@ -3151,18 +3619,18 @@ def test_adult_care_qualifying_rows_fails_closed_on_missing_structure(
 #: The execution contract's SHA-256 before person predictor extensions
 #: existed. Every caller that passes none (the shared plan, the pool lane,
 #: banked checkpoints and the spec projection) must keep these.
-#: microcosm#776 moves all three: the contract carries the discrete
+#: The schema-3 contract binds humanitarian reconciliation and the discrete
 #: numeric targets, which gain years_since_us_entry, and the
 #: post_transfer_structure entry immigration_clock_age_bound (enabled
 #: only when the clock is a target).
 _DEFAULT_CONTRACT_SHA256 = (
-    "cf91e75c2b9dc65588e7814d2265b3340ed4b67e4d0bd85cb12f97b5aeac6783"
+    "9efdcfed4f5a1d0c2caa47100208aa75794a210b58d4f7749e708c17870e166d"
 )
 _DECLARED_PLAN_CONTRACT_SHA256 = (
-    "8fb9fec894d922a1a8ee4bb912415713792c02cc9f73b61b24a3b5680dfe3238"
+    "fbb0abe0a94b216afac99045286b0225978180609e1ed62e8c8866a46ff2b8ca"
 )
 _PREGNANCY_CONTRACT_SHA256 = (
-    "5b33bc2c5147674dfa0d8cc02effb8be1c1dffc390f6d69316914f2bb292ca23"
+    "8bf39d740db714932cc53648afd570f0f620fbf0639cdb85ae352c9aac9b07ee"
 )
 _EXTENSION_FEATURE = "__acs_transfer_fixture_interest_total"
 _EXTENSION_FAMILIES = {

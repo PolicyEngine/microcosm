@@ -65,7 +65,10 @@ ASEC_RAW_STAGE_OPERATOR_STATUS = "operator_untouched"
 # Version 5 added PEN_VAL1, PEN_VAL2, PEN_SC1, and PEN_SC2 for the
 # public/private pension split (microcosm#1068) so mixed public+private
 # pension rows never fall back to guessing on stale checkpoints.
-ASEC_RAW_STAGE_SCHEMA_VERSION = 5
+# Version 6 added measured A_LFSR for the Pew civilian-labor-force control;
+# older artifacts lack the current labor-force status and must fail loudly
+# rather than substitute prior-year earnings (microcosm#767).
+ASEC_RAW_STAGE_SCHEMA_VERSION = 6
 ASEC_RAW_STAGE_STAGE = "raw_source_mapping"
 _RAW_STAGE_BINDING_KEYS = frozenset(
     {
@@ -81,10 +84,11 @@ _RAW_STAGE_BINDING_KEYS = frozenset(
     }
 )
 _RAW_SOURCE_MAPPING_COLUMNS = frozenset(
-    {"ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2"}
+    {"A_LFSR", "ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2"}
 )
 _RAW_STAGE_REQUIRED_PERSON_COLUMNS = frozenset(
     {
+        "A_LFSR",
         "ED_VAL",
         "LKWEEKS",
         "PAW_TYP",
@@ -522,6 +526,19 @@ def _validate_raw_stage_source_columns(frame: Frame, *, path: Path) -> None:
                 f"ASEC raw-stage checkpoint {path} PEN_VAL1 + PEN_VAL2 must "
                 "equal PNSN_VAL."
             )
+
+    labor_force_status = pd.to_numeric(person["A_LFSR"], errors="coerce").to_numpy(
+        dtype=np.float64
+    )
+    valid_labor_force_status = np.isfinite(labor_force_status) & np.isin(
+        labor_force_status,
+        (0.0, 1.0, 2.0, 3.0, 4.0, 7.0),
+    )
+    if not valid_labor_force_status.all():
+        raise ValueError(
+            f"ASEC raw-stage checkpoint {path} A_LFSR must be complete integers "
+            "in {0, 1, 2, 3, 4, 7}."
+        )
 
 
 def _validate_asec_frame(

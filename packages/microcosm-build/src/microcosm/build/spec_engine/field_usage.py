@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 33582
-EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18996
-EXPECTED_CONFIGURATION_FIELD_COUNT = 52578
+EXPECTED_AUTHORED_FIELD_COUNT = 33761
+EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 19534
+EXPECTED_CONFIGURATION_FIELD_COUNT = 53295
 
 
 class FieldUsageError(AssertionError):
@@ -362,7 +362,7 @@ _PINS: dict[str, tuple[int, str]] = {
         "506aa3def1c3e1defecaf82552a3c257fcdacebfcbf51c3eed21856127c490d6",
     ),
     "catalog_columns": (1656, '520b8254b68e91b106baf5a998ad6151cb462cc4dac8b179693be0cf9b3022f2'),
-    "country_manifest": (131, 'd72e5d3024e02447d85ff9c64a1c817331cc396728430a413efc4218c04c79ac'),
+    "country_manifest": (134, '996596e482c65e472df1dd6d1283b9025ffef267bc7b4720ed49e01f34a3e972'),
     "generated_authorities": (
         17784,
         "0bea839dfcdbdb66e8f4652fa8d7488bd5a9beeafd170c392f72825e99dbfffc",
@@ -401,8 +401,8 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "e1dd7dc5123ab0f39d08ea4939d98dd09a6fdb8e7449a7ca3125fb1ddbd5b4e9",
     ),
-    "imputation_producer_graph": (24813, 'e1e86e647adaf1cc2e2e70bdb515e5ff52331aa931f62058fa1d327567a69a98'),
-    "imputation_transfer_execution": (127, '716fa71608ede95cd97730a48f12d881d624b72d9fddefde6efa5bcfa9ad3a1b'),
+    "imputation_producer_graph": (24879, '734e77de669d10a38c0de79ceda2e2e376ea4ae4414bef3215899bbc5b6af932'),
+    "imputation_transfer_execution": (145, '88e613dc5d3faac028a73657357f4717e6b710e518adcde17d86d9b65f412d46'),
     "imputation_waiver_records": (
         70,
         "8075fc95d112a7442fa1d9e0f5a6a6d27ad081039147569d635993219eeac92a",
@@ -427,8 +427,8 @@ _PINS: dict[str, tuple[int, str]] = {
         3,
         "6a781915fd491d2c4b16d2b7d482f69cf362c904130093c59f9629f7a319269b",
     ),
-    "resolved_seed_protocol": (862, 'e62bc912018ea660ae7d867228a33100f37dea8c589001ff1d36005935ffde18'),
-    "resolved_seed_site_bindings": (283, 'd491b548a2b230fc55cde448c29af37f062cf5f2a185f0bdfc6053d7979ebe05'),
+    "resolved_seed_protocol": (1322, 'd44bde9ff4626cf9ab205e5cae70fa979a5282d9e21df6ae4569a1e067f05126'),
+    "resolved_seed_site_bindings": (361, '5e1952de4b207187b0434d0fc870306513b26438fe8701f48d4e102760353cd6'),
     "resolved_vintage_authorities": (
         67,
         "3f49902e745368ce8df0ad338a1697b76fd3299d35959977d36a8c09690ffb10",
@@ -453,7 +453,7 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "d6782c5de5bbed1bdc6bf653c4a6d4aadcad4ccc72d35e1092e130fcb04680a3",
     ),
-    "source_stages": (2024, 'b9d6e311fb6188ac56df0a2d4167c86d3f83b6c4230130ac7605e6eaaea2959f'),
+    "source_stages": (2037, '57c0cbced3788b49f63ae055d49cd2db340a0e6341a5c32bdcb7c869aedd3b64'),
     "spine_assembly_household_mass_shares": (
         2,
         "2ef5d8ca4955d8fa99c723192e4cd948adfc5cb6d05b0c1edef1e28d110cdb2f",
@@ -470,12 +470,12 @@ _PINS: dict[str, tuple[int, str]] = {
         7,
         "cf0000464013118955571dac2691d4cc1b900c97c6570349b489678cdf937649",
     ),
-    "spine_pipeline_contract": (148, '0096fbfaa213bed8205f3fed547ff5ff273d76795bd3fdb75dbe0b115620e0ae'),
+    "spine_pipeline_contract": (149, 'd5fff8090243b08536ff764cfcf41a6e4fc49183be0c63799cb3c1c86b7ad5c2'),
     "spine_sampling": (
         17,
         "29c6c1b3243e178783e7ab139993ba3a9b42d62edd4e9e4e1f3b28688daf2c6d",
     ),
-    "spine_seed_site_bindings": (283, 'd2974ad3222a7ca0027a6ca987869626814cb5bd26482050919b5e5505f5acd2'),
+    "spine_seed_site_bindings": (361, 'f1e95459261e87a47cda666322256987ba23370a5331225dc18647675b66a1e6'),
     "spine_support_roles": (
         29,
         "287f107f82a17a06c57cf50fbd81532ab616f7a1f8c0fdd2038a35065291addf",

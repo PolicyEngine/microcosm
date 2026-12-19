@@ -22,7 +22,7 @@ from microcosm.build.spec_engine.model import (
 from microcosm.build.spec_engine.resolver import F0_CONTRACT_ONLY_KERNEL_IDS
 from test_support.microcosm_build.packaged_bundles import packaged_bundle
 
-US_SCHEDULE_SHA256 = '154cd01420268146cb235816bb2585c13d9fdc2b1f0fdb52e01b18299ba83b52'
+US_SCHEDULE_SHA256 = '0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926'
 
 
 @pytest.fixture(scope="module")
@@ -107,9 +107,9 @@ def test_us_seed_stream_map_is_complete_and_owner_typed(
 ) -> None:
     seed_map = compiled_us.seed_stream_map
     assert seed_map.protocol_id == "legacy-v1.1"
-    assert len(seed_map.sites) == 55
+    assert len(seed_map.sites) == 81
     assert len(seed_map.owners) == 55
-    assert sum(len(site.owners) for site in seed_map.sites) == 114
+    assert sum(len(site.owners) for site in seed_map.sites) == 140
     assert {site.id for site in seed_map.sites} == {
         site.id for site in resolved_us.seed_protocol.sites
     }
@@ -245,5 +245,5 @@ def test_bundle_without_imputation_compiles_empty_graph(
     assert compiled.producer_graph.nodes == ()
     assert compiled.stage_dag.nodes == ()
     assert compiled.nodes == ()
-    assert len(compiled.seed_stream_map.sites) == 55
+    assert len(compiled.seed_stream_map.sites) == 81
     assert compiled.seed_stream_map.owners == ()

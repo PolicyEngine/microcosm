@@ -54,12 +54,14 @@ import pandas as pd
 import pytest
 
 import microcosm.build.us_runtime.acs_transfer as acs_transfer_module
+import microcosm.build.us_runtime.immigration as immigration_module
 from microcosm.build.us_runtime.acs_transfer import (
     AcsPersonPredictorExtension,
     AcsTransferResult,
     transfer_acs_inputs,
 )
 from microcosm.build.us_runtime.acs_transfer_bank import AcsTransferTargetBankStore
+from microcosm.build.us_runtime.immigration import ImmigrationControls
 from microcosm.build.us_runtime.org_wages import ORG_QRF_TARGETS, impute_us_org_wages
 from microcosm.fit import RegimeGatedQRF
 from microcosm.frame import Frame
@@ -419,6 +421,9 @@ def _with_joint_immigration_codec(donor: Frame) -> Frame:
     tables = {name: donor.table(name).copy() for name in donor.entities}
     person = tables["person"]
     non_citizen = np.random.default_rng(13).random(len(person)) < 0.3
+    person["PRCITSHP"] = np.where(non_citizen, 5, 1).astype(np.int64)
+    person["PENATVTY"] = np.where(non_citizen, 303, 57).astype(np.int64)
+    person["PEINUSYR"] = np.where(non_citizen, 24, 0).astype(np.int64)
     person["ssn_card_type"] = np.where(non_citizen, "NONE", "CITIZEN")
     person["immigration_status_str"] = np.where(non_citizen, "UNDOCUMENTED", "CITIZEN")
     return Frame(
@@ -426,6 +431,23 @@ def _with_joint_immigration_codec(donor: Frame) -> Frame:
         donor.schema,
         {name: donor.weights_for(name) for name in donor.weighted_entities},
         donor.strata,
+    )
+
+
+def _with_joint_immigration_evidence(recipient: Frame) -> Frame:
+    """The recipient with ACS citizenship/origin/arrival evidence for the joint codec."""
+
+    tables = {name: recipient.table(name).copy() for name in recipient.entities}
+    person = tables["person"]
+    non_citizen = np.random.default_rng(17).random(len(person)) < 0.3
+    person["CIT"] = np.where(non_citizen, 5, 1).astype(np.int64)
+    person["POBP"] = np.where(non_citizen, 303, 6).astype(np.int64)
+    person["YOEP"] = np.where(non_citizen, 2015.0, np.nan)
+    return Frame(
+        tables,
+        recipient.schema,
+        {name: recipient.weights_for(name) for name in recipient.weighted_entities},
+        recipient.strata,
     )
 
 
@@ -437,6 +459,16 @@ def test_joint_codec_transfer_matches_fitting_every_target_first(
 ) -> None:
     """Two exported columns drawn from one model target, as before."""
 
+    base_controls = immigration_module.us_immigration_controls()
+    monkeypatch.setattr(
+        immigration_module,
+        "us_immigration_controls",
+        lambda: ImmigrationControls(
+            undocumented=base_controls.undocumented,
+            humanitarian=(),
+        ),
+    )
+
     families = {
         "person": {
             "fixture_immigration": ("ssn_card_type", "immigration_status_str"),
@@ -447,7 +479,7 @@ def test_joint_codec_transfer_matches_fitting_every_target_first(
     def run(target_bank: AcsTransferTargetBankStore | None) -> AcsTransferResult:
         recipient, donor = acs_transfer_fixture()
         return transfer_acs_inputs(
-            recipient,
+            _with_joint_immigration_evidence(recipient),
             _with_joint_immigration_codec(donor),
             target_families=families,
             seed=ACS_FIXTURE_SEED,

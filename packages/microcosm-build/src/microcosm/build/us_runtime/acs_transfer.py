@@ -31,12 +31,15 @@ import pandas as pd
 
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtypes
+from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_VINTAGE
 from microcosm.build.us_runtime.capital_gain_distributions import (
     capital_gain_distribution_shares_asset_identity,
 )
 from microcosm.build.us_runtime.immigration import (
     US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
     bound_transferred_us_entry_clock,
+    reconcile_us_immigration_humanitarian_transfer,
+    us_immigration_evidence_features,
 )
 from microcosm.build.us_runtime.pension_source import (
     ASEC_PENSION_CODE_COLUMNS,
@@ -261,6 +264,32 @@ _IMMIGRATION_STATUS_TARGETS = (
     "immigration_status_str",
 )
 _IMMIGRATION_STATUS_MODEL_TARGET = "__acs_transfer_immigration_status_pair"
+_IMMIGRATION_CITIZENSHIP_FEATURE = "__acs_transfer_is_us_citizen"
+_IMMIGRATION_ORIGIN_FEATURE = "__acs_transfer_birth_country_code"
+_IMMIGRATION_ARRIVAL_FEATURE = "__acs_transfer_arrival_year"
+_IMMIGRATION_REQUIRED_FEATURES = (
+    _IMMIGRATION_CITIZENSHIP_FEATURE,
+    _IMMIGRATION_ORIGIN_FEATURE,
+    _IMMIGRATION_ARRIVAL_FEATURE,
+)
+_HUMANITARIAN_IMMIGRATION_STATUSES = frozenset(
+    {
+        "PAROLED_ONE_YEAR",
+        "REFUGEE",
+        "ASYLEE",
+        "DEPORTATION_WITHHELD",
+        "TPS",
+    }
+)
+_EVIDENCE_DERIVED_IMMIGRATION_STATUSES = frozenset(
+    {
+        "CUBAN_HAITIAN_ENTRANT",
+        "DACA",
+    }
+)
+_CONSTRAINED_IMMIGRATION_STATUSES = (
+    _HUMANITARIAN_IMMIGRATION_STATUSES | _EVIDENCE_DERIVED_IMMIGRATION_STATUSES
+)
 
 # RNTP/GRNTP are not pre-subsidy rent, so this leaf remains donor-transferable.
 _ADDITIONAL_PERSON_TRANSFER_TARGETS = ("pre_subsidy_rent",)
@@ -497,8 +526,9 @@ def acs_transfer_execution_contract_identity(
     entry_clock_enabled = _ENTRY_CLOCK_TARGET in requested_targets
     passive_enabled = _PASSIVE_PARTNERSHIP_S_CORP in requested_targets
     payload: dict[str, object] = {
-        "schema_version": 2,
+        "schema_version": 3,
         "person_required_predictors": list(ACS_PERSON_TRANSFER_PREDICTORS),
+        "immigration_required_predictors": list(_IMMIGRATION_REQUIRED_FEATURES),
         "person_optional_predictors": list(ACS_OPTIONAL_PERSON_TRANSFER_PREDICTORS),
         "group_required_predictors": list(ACS_GROUP_TRANSFER_PREDICTORS),
         "group_optional_names": dict(sorted(_GROUP_OPTIONAL_NAMES.items())),
@@ -523,6 +553,9 @@ def acs_transfer_execution_contract_identity(
         "tenure_codes": dict(sorted(_TENURE_CODES.items())),
         "immigration_status_targets": list(_IMMIGRATION_STATUS_TARGETS),
         "immigration_status_model_target": _IMMIGRATION_STATUS_MODEL_TARGET,
+        "immigration_baseline_excluded_statuses": sorted(
+            _CONSTRAINED_IMMIGRATION_STATUSES
+        ),
         "discrete_numeric_targets": sorted(_DISCRETE_NUMERIC_TARGETS),
         "structural_target_policies": {
             _PREGNANCY_TARGET: _pregnancy_structural_policy_identity(
@@ -554,6 +587,14 @@ def acs_transfer_execution_contract_identity(
                 "tax_unit_role": _ADULT_CARE_ROLE,
                 "tax_unit_link": _ADULT_CARE_UNIT,
                 "mutable_rows": "newly_imputed_expense_cells_only",
+            },
+            "humanitarian_immigration": {
+                "enabled": set(_IMMIGRATION_STATUS_TARGETS).issubset(requested_targets),
+                "targets": list(_IMMIGRATION_STATUS_TARGETS),
+                "mutable_rows": "newly_imputed_paired_cells_only",
+                "target_basis": "manifest_residual_after_immutable_asec_mass",
+                "selection": "stable_person_hash_in_manifest_draw_order",
+                "candidate_shortfall": "take_every_candidate_error_below_composition_band_floor",
             },
             "immigration_clock_age_bound": {
                 "enabled": entry_clock_enabled,
@@ -764,7 +805,7 @@ class AcsImputedInput:
     derivation: str | None = None
     #: Post-fit structural reconciliation counts, when the column's surface
     #: was adjusted to a statute contract after prediction.
-    reconciliation: Mapping[str, int] | None = None
+    reconciliation: Mapping[str, object] | None = None
     #: Hard-domain and source-person fanout proof for structurally constrained
     #: transfer targets. This is receipt-only and never enters the frame.
     structural_receipt: Mapping[str, object] | None = None
@@ -1418,6 +1459,37 @@ def acs_transfer_donor_requirements(
     for components in _DONOR_COMBINED_COMPONENTS.values():
         if all(component in person.columns for component in components):
             required[donor.schema.person_entity].update(components)
+
+    person_targets = {
+        target
+        for targets in target_families.get(donor.schema.person_entity, {}).values()
+        for target in targets
+    }
+    if set(_IMMIGRATION_STATUS_TARGETS).issubset(person_targets):
+        evidence_triplets = (
+            ("PRCITSHP", "PENATVTY", "PEINUSYR"),
+            ("CIT", "POBP", "YOEP"),
+        )
+        active_triplets: list[tuple[str, str, str]] = []
+        for triplet in evidence_triplets:
+            citizenship = triplet[0]
+            if citizenship not in person or not person[citizenship].notna().any():
+                continue
+            missing = sorted(set(triplet) - set(person.columns))
+            if missing:
+                raise ValueError(
+                    "paired immigration targets have an incomplete donor "
+                    f"evidence triplet {triplet!r}; missing={missing}."
+                )
+            active_triplets.append(triplet)
+        if not active_triplets:
+            raise ValueError(
+                "paired immigration targets require a live ASEC "
+                "PRCITSHP/PENATVTY/PEINUSYR or ACS CIT/POBP/YOEP donor "
+                "evidence triplet."
+            )
+        for triplet in active_triplets:
+            required[donor.schema.person_entity].update(triplet)
 
     housing = bool(_HOUSING_TRANSFER_TARGETS.intersection(target_names))
     head_source = next(
@@ -2307,10 +2379,12 @@ def transfer_acs_inputs(
     _apply_post_transfer_structure(
         output_tables,
         provenance,
+        recipient=recipient,
         imputed_masks=imputed_masks,
         donor_spine=donor_spine,
         resolved_channel=resolved_channel,
         execution_contract=resolved_execution_contract,
+        seed=seed,
         person_weights=(
             _acs_person_design_weights(recipient)
             if semp_covers_partnership_income
@@ -2343,10 +2417,12 @@ def _apply_post_transfer_structure(
     output_tables: dict[str, pd.DataFrame],
     provenance: list[AcsImputedInput],
     *,
+    recipient: Frame,
     imputed_masks: Mapping[tuple[str, str], np.ndarray],
     donor_spine: str,
     resolved_channel: str | None,
     execution_contract: Mapping[str, object],
+    seed: int,
     person_weights: np.ndarray | None = None,
 ) -> None:
     """Apply the deterministic post-fit steps the base's construction implies.
@@ -2358,6 +2434,8 @@ def _apply_post_transfer_structure(
       capital-gain parents at the packaged share with route exclusivity.
     - The adult-care expense surface is reconciled to the statute structure
       (qualifying carriers only, at most one per tax unit).
+    - The paired immigration baseline is reconciled to manifest humanitarian
+      residual targets after the immutable ASEC contribution.
     - A transferred ``years_since_us_entry`` is capped at the recipient's
       ``floor(age) + 1``, so no recipient has been in the US longer than it
       has been alive (microcosm#776).
@@ -2377,6 +2455,42 @@ def _apply_post_transfer_structure(
 
     post_transfer_contract = execution_contract["post_transfer_structure"]
     assert isinstance(post_transfer_contract, Mapping)
+    immigration_contract = post_transfer_contract["humanitarian_immigration"]
+    assert isinstance(immigration_contract, Mapping)
+    immigration_masks = [
+        imputed_masks.get(("person", target)) for target in _IMMIGRATION_STATUS_TARGETS
+    ]
+    if immigration_contract["enabled"] is True and all(
+        mask is not None for mask in immigration_masks
+    ):
+        assert immigration_masks[0] is not None
+        assert immigration_masks[1] is not None
+        if not np.array_equal(immigration_masks[0], immigration_masks[1]):
+            raise ValueError(
+                "ACS immigration transfer must impute its paired target cells "
+                "on exactly the same recipient rows."
+            )
+        mutable_immigration = immigration_masks[0]
+        if mutable_immigration.any():
+            reconciled, receipt = reconcile_us_immigration_humanitarian_transfer(
+                person,
+                weights=np.asarray(
+                    recipient.resolve_weights("person").values,
+                    dtype=np.float64,
+                ),
+                mutable_rows=mutable_immigration,
+                seed=seed,
+                time_period=ACS_2024_1YR_VINTAGE,
+            )
+            for target in _IMMIGRATION_STATUS_TARGETS:
+                person[target] = reconciled[target]
+            for index, item in enumerate(provenance):
+                if (
+                    item.entity == "person"
+                    and item.column in _IMMIGRATION_STATUS_TARGETS
+                ):
+                    provenance[index] = replace(item, reconciliation=receipt)
+
     entry_clock_contract = post_transfer_contract["immigration_clock_age_bound"]
     assert isinstance(entry_clock_contract, Mapping)
     entry_clock_mask = imputed_masks.get(("person", _ENTRY_CLOCK_TARGET))
@@ -3623,6 +3737,38 @@ def _transfer_feature_surface(
     else:
         surface = _group_feature_surface(donor, recipient, entity=entity)
 
+    if set(_IMMIGRATION_STATUS_TARGETS).issubset(targets):
+        if entity != donor.schema.person_entity:
+            raise ValueError(
+                "The paired immigration targets must be transferred on person."
+            )
+        donor_evidence = us_immigration_evidence_features(
+            donor,
+            time_period=ACS_2024_1YR_VINTAGE,
+        ).rename(
+            columns={
+                "is_us_citizen": _IMMIGRATION_CITIZENSHIP_FEATURE,
+                "birth_country_code": _IMMIGRATION_ORIGIN_FEATURE,
+                "arrival_year": _IMMIGRATION_ARRIVAL_FEATURE,
+            }
+        )
+        recipient_evidence = us_immigration_evidence_features(
+            recipient,
+            time_period=ACS_2024_1YR_VINTAGE,
+        ).rename(
+            columns={
+                "is_us_citizen": _IMMIGRATION_CITIZENSHIP_FEATURE,
+                "birth_country_code": _IMMIGRATION_ORIGIN_FEATURE,
+                "arrival_year": _IMMIGRATION_ARRIVAL_FEATURE,
+            }
+        )
+        surface = _FeatureSurface(
+            donor=pd.concat([surface.donor, donor_evidence], axis=1),
+            recipient=pd.concat([surface.recipient, recipient_evidence], axis=1),
+            required=(*surface.required, *_IMMIGRATION_REQUIRED_FEATURES),
+            optional=surface.optional,
+        )
+
     housing = bool(_HOUSING_TRANSFER_TARGETS.intersection(targets))
     if not housing:
         return surface
@@ -4706,7 +4852,8 @@ def _target_encodings(
     result: dict[str, _TargetEncoding] = {}
     if immigration:
         pairs = list(
-            zip(
+            _baseline_immigration_pair(ssn, status)
+            for ssn, status in zip(
                 table[_IMMIGRATION_STATUS_TARGETS[0]].to_numpy(dtype=object),
                 table[_IMMIGRATION_STATUS_TARGETS[1]].to_numpy(dtype=object),
                 strict=True,
@@ -4754,6 +4901,18 @@ def _target_encodings(
             values = values / table[_PUBLIC_PENSION]
         result[target] = _target_encoding(values, target=target)
     return result
+
+
+def _baseline_immigration_pair(ssn: object, status: object) -> tuple[object, object]:
+    """Remove evidence-constrained labels from the unconstrained codec."""
+
+    if status not in _CONSTRAINED_IMMIGRATION_STATUSES:
+        return ssn, status
+    if ssn == "CITIZEN":
+        return "CITIZEN", "CITIZEN"
+    if ssn == "NONE":
+        return "NONE", "UNDOCUMENTED"
+    return ssn, "LEGAL_PERMANENT_RESIDENT"
 
 
 def _complete_case_target_encodings(
