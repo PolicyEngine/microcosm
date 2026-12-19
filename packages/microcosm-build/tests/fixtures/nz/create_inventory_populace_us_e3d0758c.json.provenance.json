@@ -1,0 +1,50 @@
+{
+  "captured": {
+    "commit": "main 9e7f40f191 plus this change",
+    "date": "2026-12-19",
+    "how": "One in-memory probe: prepare_create_outputs(spec, sources, resume='forbid') with no inventory store, on the pinned f50bd5d donor and the NZ Chronicle feed artifact, with NZ's packaged spec selecting donor_profile.json. CREATE did not refuse."
+  },
+  "create_implementation_hash": "66b2bd90dc3dab1b3280c6279fec9503bdb504f359bcbaae2302c46960f8cc87",
+  "create_kernel": "transport.create@1",
+  "donor": {
+    "locator": "releases/microcosm-us-2024-national/populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z/microcosm_us_2024.h5",
+    "revision": "03f441158180d89646a2c0c20df16aa959bd8284",
+    "sha256": "e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864",
+    "size_bytes": 2594251268
+  },
+  "donor_profile": {
+    "choices": {
+      "assisted_renter_tenure": "rented_public_authority",
+      "blank_full_time_study": "read_false",
+      "housing_cost_contradicting_tenure": "tenure_wins"
+    },
+    "document_sha256": "2081eaf4d9fc7a86a83c038da8cae0c3178ade8d33d8c059b322e051d34a3ee7",
+    "profile": "populace-us-cps-asec",
+    "receipt_counts": {
+      "blank_a_enrlw_by_source_year": {
+        "2023": 0,
+        "2024": 0,
+        "2025": 0
+      },
+      "mortgage_interest_zeroed_households": 0,
+      "rent_zeroed_households": 0,
+      "spm_units": 359746,
+      "spm_units_without_members": 0,
+      "tenure_households": {
+        "owned_outright": 103217,
+        "owned_with_mortgage": 132394,
+        "rent_free": 4031,
+        "rented_nonprofit_social": 0,
+        "rented_private": 96101,
+        "rented_public_authority": 10199
+      }
+    },
+    "version": 1
+  },
+  "kind": "nz_create_inventory_fixture",
+  "note": "Measured at capture under the locked numpy 2.4.6, pandas 3.0.3 and tables 3.11.1 on certified national build populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z (d3926). The 29 non-structural CREATE output columns and dtypes match the prior 48b9d479 inventory byte for byte (same payload_sha256 b5f6ee55...); blank study answers, contradicting rent households, and contradicting mortgage-interest households are all 0 on f50bd5d, and 100.0% of renters (106,300/106,300) carry positive rent.",
+  "payload_format": "microcosm.transport.create-inventory/1 store payload: CREATE's non-structural output columns with dtypes (transport/cli.py prepare_create_outputs)",
+  "payload_sha256": "b5f6ee552ec53f655af43da45221e3224d49c1c95e7e9e93adfe00e931349047",
+  "refresh": "Rerun prepare_create_outputs(spec, sources, resume='forbid') on the pinned donor and replace both files whenever the donor pin, donor_profile.json or CREATE's staging changes.",
+  "schema_version": 1
+}
