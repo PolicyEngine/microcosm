@@ -10881,6 +10881,15 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                             if "calibration_runtime" in build
                             else {}
                         ),
+                        **(
+                            {
+                                "immigration_composition": build[
+                                    "immigration_composition"
+                                ]
+                            }
+                            if "immigration_composition" in build
+                            else {}
+                        ),
                     }
                 },
                 allow_nan=False,
@@ -11060,7 +11069,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             assert not health_input_gate.passed
             assert kwargs["immigration_gate"] is None
             return [
-                f"Health-input signal failed: {failure}"
+                f"Health input signal failed: {failure}"
                 for failure in health_input_gate.failures
             ]
         if terminal_mode in {
@@ -11261,7 +11270,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "Release gates failed: Immigration composition evaluation at "
                 "delivered weights crashed in degraded mode; recorded instead "
                 "of masking earlier failures: immigration exploded "
-                "[imm-crash-sentinel]; Health-input signal failed: health "
+                "[imm-crash-sentinel]; Health input signal failed: health "
                 "input flattened [health-block-sentinel]"
             )
             assert "SSI take-up delivery failed:" not in message
@@ -11419,7 +11428,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "Immigration composition evaluation at delivered weights crashed "
             "in degraded mode; recorded instead of masking earlier failures: "
             "immigration exploded [imm-crash-sentinel]",
-            "Health-input signal failed: health input flattened "
+            "Health input signal failed: health input flattened "
             "[health-block-sentinel]",
         ]
         assert written_diagnostics["build"]["immigration_composition"] is None
@@ -11658,7 +11667,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "Immigration composition evaluation at delivered weights crashed "
                 "in degraded mode; recorded instead of masking earlier "
                 "failures: immigration exploded [imm-crash-sentinel]",
-                "Health-input signal failed: health input flattened "
+                "Health input signal failed: health input flattened "
                 "[health-block-sentinel]",
             ]
         elif terminal_mode == "immigration_drift_then_other_health_crash":
