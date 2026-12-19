@@ -47,6 +47,7 @@ def _household(
     income: float,
     year: int,
     *,
+    state_name: str = "TX",
     person: dict | None = None,
     tax_unit: dict | None = None,
     spm_unit: dict | None = None,
@@ -71,7 +72,7 @@ def _household(
         "tax_units": {"t": {"members": ["parent", "child"], **(tax_unit or {})}},
         "spm_units": {"s": {"members": ["parent", "child"], **(spm_unit or {})}},
         "households": {
-            "h": {"members": ["parent", "child"], "state_name": {year: "TX"}}
+            "h": {"members": ["parent", "child"], "state_name": {year: state_name}}
         },
     }
 
@@ -86,8 +87,10 @@ def _effect(probe, situation: dict, year: int) -> tuple[float, float]:
 
 def test_medicaid_restoration_reenrolls_refugee_family(hr1_probes) -> None:
     # At 2027 law refugees are outside the §71109-narrowed qualified list;
-    # restoring the pre-H.R.1 list must enroll the anchored taker. The probe
-    # counts enrollees (medicaid_enrolled), so the totals here are people.
+    # restoring the pre-H.R.1 list must enroll the anchored takers. Use a
+    # state (IN) that does not elect the 42 U.S.C. 1396b(v)(4) lawfully
+    # residing children option, which §71109 leaves intact. The probe counts
+    # enrollees (medicaid_enrolled), so the totals here are people.
     probe = hr1_probes["hr1_medicaid_humanitarian_eligibility_restoration"]
     assert (probe.budget_measure, probe.measure_unit) == (
         "medicaid_enrolled",
@@ -97,6 +100,7 @@ def test_medicaid_restoration_reenrolls_refugee_family(hr1_probes) -> None:
         "REFUGEE",
         25_000.0,
         2027,
+        state_name="IN",
         person={"takes_up_medicaid_if_eligible": {2027: True}},
     )
     base, reform = _effect(probe, situation, 2027)

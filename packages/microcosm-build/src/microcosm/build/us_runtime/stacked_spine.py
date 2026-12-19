@@ -101,8 +101,8 @@ from microcosm.build.us_runtime.acs_transfer import (
     transfer_acs_inputs,
 )
 from microcosm.build.us_runtime.immigration import (
-    US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
     _HUMANITARIAN_TARGET_RELATIVE_BAND,
+    US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
     us_immigration_controls,
     us_immigration_humanitarian_draw_mask,
     us_immigration_humanitarian_transfer_selection_masks,
