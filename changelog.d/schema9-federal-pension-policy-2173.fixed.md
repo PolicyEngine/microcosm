@@ -1,1 +1,1 @@
-The schema-9 transfer contract rebuild, which scores attested schema-9 pools, again matches the contract it reproduces: it now drops the federal pension share policy that #2173 added to every current contract.
+The rebuild that scores legacy schema-9 stacked pools again produces its output from before #2173: it drops the federal pension share policy that #2173 added to every transfer contract.
