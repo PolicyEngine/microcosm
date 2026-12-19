@@ -2,7 +2,7 @@
 kind: proposal
 client: "Living Wage Institute"
 title: "County Files proof of concept: 2024 county file — a PolicyEngine report"
-status: "v0.5 (2026-11-24): sent to LWI"
+status: "v0.6 (2026-12-10): v0.5 as sent to LWI, with the dataset's public address"
 pe-doc:
   psl_foundation: false
   split_tables: false
@@ -29,7 +29,7 @@ A PolicyEngine report · for the Living Wage Institute · November 2026
 
 | Item | Status in this delivery |
 |--------------------------------|------------------------------------------------|
-| The 2024 county file | Delivered as `populace_us_2024_acs_local.h5`, in the private Hugging Face repository `policyengine/lwi-county-files`, shared with a read-only access token. |
+| The 2024 county file | Delivered as `populace_us_2024_acs_local.h5`, in the public Hugging Face dataset `policyengine/microcosm-us-county-poc`. |
 | This report: the fit and the limits | Delivered as this document, in the same repository. |
 | Methods documentation | Delivered as a document in the same repository. |
 | Schema documentation | Delivered as a document in the same repository. It lists every table and column of the file, with its type and its missing values, and the changes from the sample column list sent with the agreement. |
