@@ -269,6 +269,7 @@ def read_asec_year_frame(
         frame,
         public_assistance_type_source=public_assistance_type_source,
         pension_source=pension_source,
+      income_year=income_year,
     )
     return SurveyYear(
         frame=with_age_cells(frame),
