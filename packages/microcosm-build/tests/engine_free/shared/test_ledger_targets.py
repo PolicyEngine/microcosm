@@ -5728,7 +5728,16 @@ def test__given_pinned_period_summed_numerator_scaled_by_ratio__then_cross_publi
         compile_ledger_target_references(
             [base, ta2, ta2_dup, nat], [dup_ref], country="nz"
         )
-    # Half-pinned ratio period (only numerator pins period) must refuse.
+    # Mismatched pinned ratio periods must refuse at construction.
+    mismatch_ops = (
+        ref.value_operands[0],
+        ref.value_operands[1],
+        {**ref.value_operands[2], "period_value": "2026-05"},
+    )
+    with pytest.raises(ValueError, match="must pin the same period"):
+        replace(ref, value_operands=mismatch_ops)
+    # Half-pinned ratio period (only numerator pins 2026-06, denominator inherits FY2026)
+    # must refuse at compilation because operands do not resolve at the base cell's period.
     half_ops = (
         ref.value_operands[0],
         ref.value_operands[1],
@@ -5738,8 +5747,11 @@ def test__given_pinned_period_summed_numerator_scaled_by_ratio__then_cross_publi
             if k not in {"period_type", "period_value"}
         },
     )
-    with pytest.raises(ValueError, match="both pin a shared period"):
-        replace(ref, value_operands=half_ops)
+    half_ref = replace(ref, value_operands=half_ops)
+    with pytest.raises(ValueError, match="did not resolve exactly once|same period"):
+        compile_ledger_target_references(
+            [base, ta1, ta2, nat], [half_ref], country="nz"
+        )
     # Direct target_spec_from_ledger_reference call with wrong fact count must refuse.
     with pytest.raises(ValueError, match="requires 4 facts"):
         target_spec_from_ledger_reference((base, ta1, nat), ref, country="nz")

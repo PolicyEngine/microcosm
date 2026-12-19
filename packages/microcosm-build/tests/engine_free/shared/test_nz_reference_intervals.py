@@ -31,7 +31,7 @@ NATIONAL = "ird_taxable_income_national_ty2024"
 COARSE = "ird_taxable_income_standin_ty2024"
 AGE = "ird_taxable_income_age_ty2024"
 IRD_STANDIN_REASON = (
-    "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that "
+    "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that "
     "exactly one node upstream of each calibration node, declaring measurement_id "
     "ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns "
     "on person. Until that proof holds they stay parked and compilation refuses; "
@@ -197,8 +197,12 @@ def test_coarse_table_has_12_bands_each_with_companions_and_support():
     }
     profiles = _document("reference_profiles.json")
     for profile in ("low", "central", "high"):
-        (transformation,) = profiles["dimensions"]["aging_index"]["profiles"][profile][
-            "transformations"
+        (transformation,) = [
+            row
+            for row in profiles["dimensions"]["aging_index"]["profiles"][profile][
+                "transformations"
+            ]
+            if row["operation"] == "scale_money_and_intervals"
         ]
         assert transformation["interval_table_ids"] == [COARSE]
         assert transformation["count_reference_names"] == [

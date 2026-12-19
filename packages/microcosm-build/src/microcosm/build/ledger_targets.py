@@ -2484,11 +2484,11 @@ _SCALED_BY_RATIO_INHERITED_SELECTOR_KEYS = (
 
 
 def _scaled_by_ratio_operands_pin_period(reference: LedgerTargetReference) -> bool:
-    """Whether both ratio operands explicitly pin their own period."""
+    """Whether both ratio operands explicitly pin their own non-empty period."""
     return len(reference.value_operands) == 3 and all(
         isinstance(operand, Mapping)
-        and "period_type" in operand
-        and "period_value" in operand
+        and bool(operand.get("period_type"))
+        and operand.get("period_value") not in {None, ""}
         for operand in reference.value_operands[1:]
     )
 
@@ -2546,12 +2546,13 @@ def _validate_scaled_by_ratio_operands(
                 f"LedgerTargetReference {name!r}: scaled_by_ratio operand "
                 f"{role!r} needs at least one selector field."
             )
-    if pin_states[0][0] != pin_states[1][0]:
-        raise ValueError(
-            f"LedgerTargetReference {name!r}: scaled_by_ratio ratio operands "
-            "must either both pin a shared period or neither pin one."
-        )
-    if pin_states[0][0] and pin_states[0][1:] != pin_states[1][1:]:
+    if (
+        pin_states[0][0]
+        and pin_states[1][0]
+        and bool(pin_states[0][1])
+        and bool(pin_states[1][1])
+        and pin_states[0][1:] != pin_states[1][1:]
+    ):
         raise ValueError(
             f"LedgerTargetReference {name!r}: scaled_by_ratio numerator and "
             "denominator must pin the same period."
