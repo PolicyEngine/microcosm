@@ -2004,10 +2004,12 @@ def test_cell_support_gates_require_the_three_new_variants_and_income_lists_hold
             gates[name]["parameters"]["required_scenarios"]
         )
     families = [
+        "benefit_expenditure",
         "demography",
         "household_structure",
         "housing_tenure",
         "income",
+        "income_tax",
         "main_benefits",
         "superannuation",
     ]

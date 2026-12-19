@@ -5595,6 +5595,123 @@ def test__given_malformed_scaled_by_ratio_operands__then_reference_refuses(
         _ratio_reference(value_operands=operands)
 
 
+def test__given_pinned_period_summed_numerator_scaled_by_ratio__then_cross_publisher_ratio_resolves() -> (
+    None
+):
+    base = _ratio_fact(
+        key="treasury-nzs-fy2026",
+        measure_id="published_expenses_nzd",
+        value=26_481_340_000,
+        level="country",
+        geography_id="NZ",
+        period=2026,
+    )
+    base["period"] = {"type": "fiscal_year", "value": 2026}
+    base["source"] = {**base["source"], "source_name": "treasury"}
+    base["observed_measure"] = {
+        **base["observed_measure"],
+        "source_name": "treasury",
+        "source_measure_id": "published_expenses_nzd",
+    }
+    base["entity"] = {**base["entity"], "name": "government"}
+    base["dimensions"] = {}
+    ta1 = _ratio_fact(
+        key="msd-nzs-ta1",
+        measure_id="nzs_recipients",
+        value=500_000,
+        level="local_authority",
+        geography_id="nz-ta-001",
+        period=2026,
+    )
+    ta2 = _ratio_fact(
+        key="msd-nzs-ta2",
+        measure_id="nzs_recipients",
+        value=400_000,
+        level="local_authority",
+        geography_id="nz-ta-002",
+        period=2026,
+    )
+    nat = _ratio_fact(
+        key="msd-nzs-nat",
+        measure_id="nzs_recipients",
+        value=1_000_000,
+        level="country",
+        geography_id="NZ",
+        period=2026,
+    )
+    for row in (ta1, ta2, nat):
+        row["period"] = {"type": "month", "value": "2026-06"}
+        row["source"] = {**row["source"], "source_name": "msd"}
+        row["observed_measure"] = {
+            **row["observed_measure"],
+            "source_name": "msd",
+            "source_measure_id": "nzs_recipients",
+        }
+        row["entity"] = {**row["entity"], "name": "person"}
+        row["dimensions"] = {}
+    ref = LedgerTargetReference(
+        name="treasury_nz_super_expenditure",
+        ledger_selector={
+            "source_name": "treasury",
+            "source_measure_id": "published_expenses_nzd",
+            "entity_name": "government",
+            "period_type": "fiscal_year",
+            "period_value": 2026,
+            "geography_level": "country",
+            "geography_id": "NZ",
+            "aggregate_fact_key": base["aggregate_fact_key"],
+        },
+        value_operation="scaled_by_ratio",
+        value_operands=(
+            {"role": "base"},
+            {
+                "role": "numerator",
+                "expected_member_count": 2,
+                "source_name": "msd",
+                "source_measure_id": "nzs_recipients",
+                "entity_name": "person",
+                "period_type": "month",
+                "period_value": "2026-06",
+                "geography_level": "local_authority",
+                "geography_id": ["nz-ta-001", "nz-ta-002"],
+                "aggregate_fact_key": [
+                    ta1["aggregate_fact_key"],
+                    ta2["aggregate_fact_key"],
+                ],
+            },
+            {
+                "role": "denominator",
+                "source_name": "msd",
+                "source_measure_id": "nzs_recipients",
+                "entity_name": "person",
+                "period_type": "month",
+                "period_value": "2026-06",
+                "geography_level": "country",
+                "geography_id": "NZ",
+                "aggregate_fact_key": nat["aggregate_fact_key"],
+            },
+        ),
+        entity="person",
+        measure="nz_super_annual_gross_transfer_nzd",
+        period=2026,
+        family="benefit_expenditure",
+    )
+    registry = compile_ledger_target_references(
+        [base, ta1, ta2, nat], [ref], country="nz"
+    )
+    assert len(registry.specs) == 1
+    assert registry.specs[0].value == pytest.approx(26_481_340_000 * 0.9)
+    # Wrong expected_member_count must refuse.
+    bad_ops = (
+        ref.value_operands[0],
+        {**ref.value_operands[1], "expected_member_count": 3},
+        ref.value_operands[2],
+    )
+    bad_ref = replace(ref, value_operands=bad_ops)
+    with pytest.raises(ValueError, match="expected 3 facts, got 2"):
+        compile_ledger_target_references([base, ta1, ta2, nat], [bad_ref], country="nz")
+
+
 def _cy_window_fact(
     *,
     key: str,

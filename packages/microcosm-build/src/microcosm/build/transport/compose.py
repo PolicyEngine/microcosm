@@ -208,6 +208,7 @@ SKELETON_KERNELS = CREATE_REFS | frozenset(
         "concepts.encode_groups@1",
         RULES_ROUTER,
         "simulate.solve_zero@1",  # [BE] Non-structural pre-calibration solves.
+        "simulate.counterfactual@1",  # Non-structural pre-calibration counterfactuals.
         "money.minor_units@1",
         "money.annual_transfers@1",
         "measure.combine@1",

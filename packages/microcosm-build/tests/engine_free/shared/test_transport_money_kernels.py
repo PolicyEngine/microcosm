@@ -843,3 +843,58 @@ def test_a_published_projection_factor_normalizes_through_the_kernel(tmp_path):
     }
     with pytest.raises(ValueError, match="replay differs"):
         MONEY_NORMALIZE.run(_context(feed, factor_context=forged))
+
+
+def test_annual_transfers_unit_output_column_emits_float64_dollars():
+    from microcosm.build.transport.money_kernels import MONEY_ANNUAL_TRANSFERS
+
+    declaration = {
+        "entity": "person",
+        "weeks_per_year": 52,
+        "exposure": {"central": 1, "convention": "full_year_stock_equivalent"},
+        "transfers": [
+            {
+                "flag_column": "receives_benefit",
+                "source_column": "annual_gross_cents",
+                "source_basis": "annual_gross_cents",
+                "output_column": "annual_transfer_cents",
+                "unit_output_column": "annual_transfer_nzd",
+                "unit_scale": 100,
+            }
+        ],
+    }
+    node = Node(
+        id="annual_transfers",
+        kernel="money.annual_transfers@1",
+        inputs=(Slice("person", ("receives_benefit", "annual_gross_cents")),),
+        outputs=(
+            Owned("person", "annual_transfer_cents", "int64"),
+            Owned("person", "annual_transfer_nzd", "float64"),
+        ),
+        params={
+            "declaration": json.dumps(
+                declaration, sort_keys=True, separators=(",", ":")
+            )
+        },
+    )
+    table = pd.DataFrame(
+        {
+            "person_id": np.array([10, 20], dtype=np.int64),
+            "receives_benefit": [True, False],
+            "annual_gross_cents": np.array([2500075, 1999900], dtype=np.int64),
+        }
+    )
+    ctx = KernelContext(
+        node=node,
+        tables={"person": table},
+        weights={"person": np.ones(2)},
+        strata={},
+        rng=None,
+        artifacts={},
+        sources={},
+        params=node.params,
+    )
+    result = MONEY_ANNUAL_TRANSFERS.run(ctx)
+    assert result.columns["person", "annual_transfer_cents"].tolist() == [2500075, 0]
+    assert result.columns["person", "annual_transfer_nzd"].tolist() == [25000.75, 0.0]
+    assert result.columns["person", "annual_transfer_nzd"].dtype == np.float64

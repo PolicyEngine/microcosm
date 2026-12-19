@@ -19,10 +19,12 @@
         "min_hard_family_share": 1,
         "min_family_size": 1,
         "families": [
+          "benefit_expenditure",
           "demography",
           "household_structure",
           "housing_tenure",
           "income",
+          "income_tax",
           "main_benefits",
           "superannuation"
         ]
@@ -56,10 +58,12 @@
       "parameters": {
         "default_rtol": 0.05,
         "families": [
+          "benefit_expenditure",
           "demography",
           "household_structure",
           "housing_tenure",
           "income",
+          "income_tax",
           "main_benefits",
           "superannuation"
         ],
@@ -86,10 +90,12 @@
       "criticality": "release_blocking",
       "parameters": {
         "required_families": [
+          "benefit_expenditure",
           "demography",
           "household_structure",
           "housing_tenure",
           "income",
+          "income_tax",
           "main_benefits",
           "superannuation"
         ]

@@ -228,6 +228,9 @@ def documents(nz=NZ):
     transfer_columns = [
         f"{programme}_annual_gross_transfer_cents" for programme in programmes
     ]
+    transfer_nzd_columns = [
+        f"{programme}_annual_gross_transfer_nzd" for programme in programmes
+    ]
     transfers = {
         "entity": "person",
         "weeks_per_year": weeks,
@@ -238,9 +241,15 @@ def documents(nz=NZ):
                 "source_column": source,
                 "source_basis": "annual_gross_cents",
                 "output_column": output,
+                "unit_output_column": unit_output,
+                "unit_scale": 100,
             }
-            for flag, source, output in zip(
-                flags[:3], cents, transfer_columns[:3], strict=True
+            for flag, source, output, unit_output in zip(
+                flags[:3],
+                cents,
+                transfer_columns[:3],
+                transfer_nzd_columns[:3],
+                strict=True,
             )
         ]
         + [
@@ -250,6 +259,8 @@ def documents(nz=NZ):
                 "source_basis": "weekly_before_tax_cents",
                 "source_tax_basis": "before_tax",
                 "output_column": transfer_columns[-1],
+                "unit_output_column": transfer_nzd_columns[-1],
+                "unit_scale": 100,
             }
         ],
     }
@@ -260,7 +271,10 @@ def documents(nz=NZ):
             "population": "nz.central",
             "structural": "none",
             "inputs": [_slice([*flags, *cents, nzs_cents])],
-            "outputs": [_owned(column, "int64") for column in transfer_columns],
+            "outputs": [
+                *(_owned(column, "int64") for column in transfer_columns),
+                *(_owned(column, "float64") for column in transfer_nzd_columns),
+            ],
             "params": {"declaration": _json(transfers)},
         }
     )
@@ -317,7 +331,13 @@ def documents(nz=NZ):
                 "id": "nz.precal.benefit_gross_up",
                 "rules_binding": "income_tax_schedule_1",
                 "rulespec_path": tax["rulespec_path"],
-                "outputs": [],
+                "outputs": [
+                    {
+                        "entity": "person",
+                        "column": tax["variables"][0],
+                        "purpose": "calibration_measure",
+                    }
+                ],
                 "derived_outputs": [
                     {
                         "entity": "person",

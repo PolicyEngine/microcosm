@@ -95,6 +95,28 @@ IRD_STANDIN_TABLE = "ird_taxable_income_standin_ty2024"
 IRD_STANDIN_MEASURE = "ird_taxable_income_proxy_nzd"
 IRD_STANDIN_COUNT = "ird_taxable_income_standin_people_by_band"
 IRD_STANDIN_AMOUNT = "ird_taxable_income_standin_total_by_band"
+IRD_STANDIN_TAX = "ird_tax_on_taxable_income_standin_by_band"
+IRD_STANDIN_TAX_MEASURE = "individual_income_tax_before_credits"
+TREASURY_BENEFIT_EXPENSES = (
+    (
+        "treasury_jobseeker_support_expenditure",
+        "Jobseeker Support and Emergency Benefit",
+        "jobseeker_support_annual_gross_transfer_nzd",
+        "FY2025/26 Treasury Main Estimates Jobseeker Support and Emergency Benefit expenditure",
+    ),
+    (
+        "treasury_sole_parent_support_expenditure",
+        "Sole Parent Support",
+        "sole_parent_support_annual_gross_transfer_nzd",
+        "FY2025/26 Treasury Main Estimates Sole Parent Support expenditure",
+    ),
+    (
+        "treasury_supported_living_payment_expenditure",
+        "Supported Living Payment",
+        "supported_living_payment_annual_gross_transfer_nzd",
+        "FY2025/26 Treasury Main Estimates Supported Living Payment expenditure",
+    ),
+)
 # Design 80 section 3: cuts at $50k ... $1m above a first lower cut of $40k.
 IRD_STANDIN_FIRST_CUT_DOLLARS = 40_000
 IRD_STANDIN_CUTS_DOLLARS = (
@@ -281,6 +303,7 @@ def _reference(
         "stats_nz": "Stats NZ",
         "ird": "Inland Revenue",
         "msd": "Ministry of Social Development",
+        "treasury": "The Treasury",
     }[provider]
     result = {
         "name": name,
@@ -996,7 +1019,20 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             count_facts = {f["layout"]["source_row_id"]: f for f in details}
         else:
             amount_facts = {f["layout"]["source_row_id"]: f for f in details}
-    targets.extend(coarse_income_rows(count_facts, amount_facts))
+    tax_raw = inventory.cells(
+        "ird_taxable_income_distribution.ty2024.income_bands",
+        measure="tax_on_taxable_income_nzd",
+    )
+    tax_details = sorted(
+        (f for f in tax_raw if f["layout"]["table_record_kind"] == "detail"),
+        key=lambda f: int(f["layout"]["source_row_id"].removeprefix("row_")),
+    )
+    if tuple(f["layout"]["source_row_id"] for f in tax_details) != IRD_NATIONAL_ROWS:
+        raise ValueError(
+            "Expected the reviewed 237 tax-on-taxable-income detail rows 8–244"
+        )
+    tax_facts = {f["layout"]["source_row_id"]: f for f in tax_details}
+    targets.extend(coarse_income_rows(count_facts, amount_facts, tax_facts))
     wage_facts = inventory.cells(
         "ird_wage_salary_distribution.ty2026.income_bands", measure="individuals"
     )
@@ -1165,6 +1201,7 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             "June 2026 recipient snapshot stock; NZS and VP remain distinct"
         )
         destination.append(vp)
+    targets.extend(_treasury_benefit_expenditure_rows(inventory, nz_super_members))
     documents = {}
     for reference_set, rows, filename in (
         ("calibration", targets, "target_references.json"),
@@ -1179,6 +1216,7 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
                 "rolled_forward_by_ratio",
                 "allocated_residual_by_ratio",
                 "linear_combination",
+                "scaled_by_ratio",
                 "sum",
             ]
             if reference_set == "calibration"
@@ -1608,32 +1646,140 @@ def _coarse_label(lower, upper):
     return f"${lower:,} - ${upper:,}" if upper is not None else f"Over ${lower:,}"
 
 
-def coarse_income_rows(count_facts, amount_facts):
-    """The 12 summed count rows (sum) and 12 summed amount rows (identity).
+def _treasury_benefit_expenditure_rows(inventory, nz_super_members):
+    """Calculated FY2025/26 Treasury Main Estimates benefit expenditure targets."""
+    rows = []
+    for name, component, measure, label in TREASURY_BENEFIT_EXPENSES:
+        fact = inventory.one(
+            "treasury.estimates.fy2026",
+            measure="published_expenses_nzd",
+            geography="NZ",
+            dimensions={
+                "amount_type": "Main Estimates",
+                "benefit_expense_component": component,
+            },
+        )
+        row = _reference(
+            fact,
+            name=name,
+            contract="treasury_benefit_expenditure",
+            entity="person",
+            measure=measure,
+            family="benefit_expenditure",
+            period=2026,
+            label=label,
+        )
+        row["assertion_policy"] = "allow_source_projection"
+        row["metadata"]["measurement_basis"] = (
+            "FY2025/26 Treasury Main Estimates annual benefit appropriation (NZD) "
+            "matched against model annual gross benefit transfers."
+        )
+        rows.append(row)
+    nzs_fact = inventory.one(
+        "treasury.estimates.fy2026",
+        measure="published_expenses_nzd",
+        geography="NZ",
+        dimensions={
+            "amount_type": "Main Estimates",
+            "benefit_expense_component": "New Zealand Superannuation",
+        },
+    )
+    nzs_national = inventory.one(
+        MSD_PENSION_TOTAL,
+        measure="nzs_recipients",
+        geography="NZ",
+        dimensions={
+            "msd_nzs_vp.benefit_type": "nzs",
+            "msd_nzs_vp.recipient_total": "all",
+        },
+    )
+    nzs_numerator = _selector(nz_super_members[0])
+    nzs_numerator.update(
+        geography_id=[fact["geography"]["id"] for fact in nz_super_members],
+        aggregate_fact_key=[fact["aggregate_fact_key"] for fact in nz_super_members],
+    )
+    nzs_row = _reference(
+        nzs_fact,
+        name="treasury_nz_super_expenditure",
+        contract="treasury_benefit_expenditure",
+        entity="person",
+        measure="nz_super_annual_gross_transfer_nzd",
+        family="benefit_expenditure",
+        period=2026,
+        label="FY2025/26 Treasury Main Estimates NZ Superannuation expenditure (named-TA domestic scope)",
+    )
+    nzs_row["assertion_policy"] = "allow_source_projection"
+    nzs_row.update(
+        value_operation="scaled_by_ratio",
+        value_operands=[
+            {"role": "base"},
+            {
+                "role": "numerator",
+                "expected_member_count": NZ_SUPER_TA_MEMBER_COUNT,
+                **nzs_numerator,
+            },
+            {"role": "denominator", **_selector(nzs_national)},
+        ],
+        notes=(
+            "FY2025/26 Treasury Main Estimates New Zealand Superannuation expenditure "
+            "scaled by the June 2026 named-TA2025 recipient share (66 named TAs over "
+            "the national total) to align with the domestic named-TA NZ Super recipient "
+            "scope used in calibration."
+        ),
+    )
+    nzs_row["metadata"]["measurement_basis"] = (
+        "FY2025/26 Treasury Main Estimates NZ Superannuation appropriation scaled to "
+        "the June 2026 named-TA recipient scope (excluding overseas/Other-Unknown)."
+    )
+    rows.append(nzs_row)
+    return rows
+
+
+def coarse_income_rows(count_facts, amount_facts, tax_facts=None):
+    """The 12 summed count rows, 12 summed income rows, and 12 summed tax rows.
 
     R2C-17: a summed count row carries value_operation sum and no operands;
-    its amount companion is identity, which the aging_index resolver turns
-    into one weighted operand. Each pins its band's native labels.
+    its income and tax companions are identity, which the aging_index resolver
+    turns into weighted operands. Each pins its band's native labels.
     """
     dimension = "taxable_income_band_source_label"
     rows = []
+    specs = [
+        ("count", count_facts, IRD_STANDIN_COUNT, "people", "income", "people"),
+        (
+            "money",
+            amount_facts,
+            IRD_STANDIN_AMOUNT,
+            IRD_STANDIN_MEASURE,
+            "income",
+            "total",
+        ),
+    ]
+    if tax_facts is not None:
+        specs.append(
+            (
+                "money",
+                tax_facts,
+                IRD_STANDIN_TAX,
+                IRD_STANDIN_TAX_MEASURE,
+                "income_tax",
+                "tax on taxable income",
+            )
+        )
     for band_id, lower, upper, members in coarse_band_members():
-        for kind, facts, contract, measure in (
-            ("count", count_facts, IRD_STANDIN_COUNT, "people"),
-            ("money", amount_facts, IRD_STANDIN_AMOUNT, IRD_STANDIN_MEASURE),
-        ):
+        for kind, facts, contract, measure, family, label_kind in specs:
             row = _reference(
                 facts[members[0]],
                 name=f"{contract}__{band_id}",
                 contract=contract,
                 entity="person",
                 measure=measure,
-                family="income",
+                family=family,
                 period=2027,
                 status="requires_prerequisites",
                 reason=IRD_STANDIN_REASON,
                 filter_column=f"ird_taxable_income_standin_band_{band_id}_indicator",
-                label=f"TY2026-27 IRD taxable income stand-in {'people' if kind == 'count' else 'total'} {_coarse_label(lower, upper)} (rows {members[0].removeprefix('row_')}-{members[-1].removeprefix('row_')})",
+                label=f"TY2026-27 IRD taxable income stand-in {label_kind} {_coarse_label(lower, upper)} (rows {members[0].removeprefix('row_')}-{members[-1].removeprefix('row_')})",
             )
             selector = row["ledger_selector"]
             selector.pop("aggregate_fact_key")
@@ -1904,7 +2050,16 @@ def _reference_profiles(inventory, rows, family_declaration):
                                 ],
                                 "interval_table_ids": [IRD_STANDIN_TABLE],
                                 "required_measurement_binding": IRD_MEASUREMENT_BINDING,
-                            }
+                            },
+                            {
+                                "operation": "scale_money",
+                                "factor_id": f"ird_ty2024_to_ty2027_{profile}",
+                                "reference_names": [
+                                    f"{IRD_STANDIN_TAX}__{band_id}"
+                                    for band_id, *_ in coarse_band_members()
+                                ],
+                                "required_measurement_binding": IRD_MEASUREMENT_BINDING,
+                            },
                         ]
                     }
                     for profile in ("low", "central", "high")

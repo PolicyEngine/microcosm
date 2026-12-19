@@ -45,7 +45,13 @@
       "id": "nz.precal.benefit_gross_up",
       "rules_binding": "income_tax_schedule_1",
       "rulespec_path": "nz/statutes/income_tax/schedule_1/individual_income_tax.yaml",
-      "outputs": [],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "individual_income_tax_before_credits",
+          "purpose": "calibration_measure"
+        }
+      ],
       "derived_outputs": [
         {
           "entity": "person",

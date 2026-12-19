@@ -151,16 +151,18 @@ def test_inventory_has_exact_contract_counts_and_named_parking_reasons():
         "stats_nz_census_households_by_size_region": 136,
         "stats_nz_census_families_by_type_region": 51,
         "stats_nz_census_households_by_tenure_region": 34,
-        # R2C-4: 24 coarse stand-in rows replace the 474 native IRD rows.
+        # R2C-4: 24 coarse stand-in income rows + 12 coarse income tax rows.
         "ird_taxable_income_standin_people_by_band": 12,
         "ird_taxable_income_standin_total_by_band": 12,
+        "ird_tax_on_taxable_income_standin_by_band": 12,
         "msd_main_benefit_recipients_by_program_age": 12,
         "msd_nz_super_recipients": 1,
         "msd_veterans_pension_recipients": 1,
+        "treasury_benefit_expenditure": 4,
     }
     assert len(_rows("precal_references.json")) == 451
     for filename, active in (
-        ("target_references.json", 77),
+        ("target_references.json", 81),
         # G8-r2c E activates the 235 P1 wage rows and G8-x0 adds 133 rent rows.
         ("precal_references.json", 448),
     ):
@@ -225,7 +227,7 @@ def test_residual_profiles_have_exact_recipient_rosters_and_preserve_other_targe
         effective = _effective_rows(profile)
         assert (
             sum(row["metadata"]["activation_status"] == "active" for row in effective)
-            == 157
+            == 161
         )
         assert {
             row["ledger_selector"]["geography_id"]
@@ -233,7 +235,7 @@ def test_residual_profiles_have_exact_recipient_rosters_and_preserve_other_targe
             if "households_by_size" in row["name"]
         } == {*REGIONS, "99"}
         for before, after in zip(raw, effective, strict=True):
-            if before["family"] == "income":
+            if before["family"] in {"income", "income_tax"}:
                 assert (
                     after["metadata"]["activation_status"] == "requires_prerequisites"
                 )
@@ -331,16 +333,16 @@ def test_full_nz_resource_resolves_directly_to_the_strict_compiler_document(prof
     ]
     assert set(effective) == set(raw) & REFERENCE_DOCUMENT_KEYS
     references = parse_reference_document(effective, country="nz")
-    # 773 - 474 native rows + 24 coarse rows.
-    assert len(references) == 323
+    # 323 + 12 coarse income tax rows + 4 Treasury benefit expenditure rows.
+    assert len(references) == 339
     active = [
         row for row in references if row.metadata["activation_status"] == "active"
     ]
     parked = [
         row for row in references if row.metadata["activation_status"] != "active"
     ]
-    assert len(active) == 157
-    assert len(parked) == 166
+    assert len(active) == 161
+    assert len(parked) == 178
     assert receipt["base_references_sha256"] == reference_document_sha256(raw)
     assert receipt["effective_references_sha256"] == reference_document_sha256(
         effective
@@ -408,24 +410,32 @@ def test_v4_changes_only_the_residual_knob_and_prior_variants_keep_their_meaning
 _BANDS = tuple(f"b{index:02d}" for index in range(1, 13))
 _COARSE_COUNTS = [f"ird_taxable_income_standin_people_by_band__{b}" for b in _BANDS]
 _COARSE_MONEY = [f"ird_taxable_income_standin_total_by_band__{b}" for b in _BANDS]
+_COARSE_TAX = [f"ird_tax_on_taxable_income_standin_by_band__{b}" for b in _BANDS]
 
 
 @pytest.mark.parametrize("profile", ["low", "central", "high"])
 def test_ageing_profiles_scale_the_24_coarse_rows_and_keep_them_parked(profile):
-    """F: the aging_index transform names the 12 coarse pairs and the coarse table.
+    """F: the aging_index transforms name the 12 coarse income pairs, the coarse
+    table, and the 12 coarse income tax rows.
 
     R2C-17: each summed count row keeps sum with no operands; each identity
-    amount row becomes one weighted operand over its pinned member list.
+    amount/tax row becomes one weighted operand over its pinned member list.
     """
     profiles = _document("reference_profiles.json")
-    (transformation,) = profiles["dimensions"]["aging_index"]["profiles"][profile][
-        "transformations"
-    ]
+    transformation, tax_transformation = profiles["dimensions"]["aging_index"][
+        "profiles"
+    ][profile]["transformations"]
     assert transformation["count_reference_names"] == _COARSE_COUNTS
     assert transformation["reference_names"] == _COARSE_MONEY
     assert transformation["interval_table_ids"] == ["ird_taxable_income_standin_ty2024"]
     assert transformation["factor_id"] == f"ird_ty2024_to_ty2027_{profile}"
     assert transformation["required_measurement_binding"] == (
+        "ird_taxable_income_ty2027_v1"
+    )
+    assert tax_transformation["operation"] == "scale_money"
+    assert tax_transformation["reference_names"] == _COARSE_TAX
+    assert tax_transformation["factor_id"] == f"ird_ty2024_to_ty2027_{profile}"
+    assert tax_transformation["required_measurement_binding"] == (
         "ird_taxable_income_ty2027_v1"
     )
     base = _document("target_references.json")
@@ -442,22 +452,27 @@ def test_ageing_profiles_scale_the_24_coarse_rows_and_keep_them_parked(profile):
     before = {row["name"]: row for row in base["target_references"]}
     after = {row["name"]: row for row in effective["target_references"]}
     factor = {"low": 1.117460, "central": 1.118491, "high": 1.119519}[profile]
-    for count_name, money_name in zip(_COARSE_COUNTS, _COARSE_MONEY, strict=True):
+    for count_name, money_name, tax_name in zip(
+        _COARSE_COUNTS, _COARSE_MONEY, _COARSE_TAX, strict=True
+    ):
         for field in ("ledger_selector", "measure", "filter", "period"):
             assert after[count_name][field] == before[count_name][field]
         assert after[count_name]["value_operation"] == "sum"
         assert "value_operands" not in after[count_name]
-        assert after[money_name]["value_operation"] == "linear_combination"
-        assert after[money_name]["value_operands"] == [
-            {
-                "dimension_values": before[money_name]["ledger_selector"][
-                    "dimension_values"
-                ],
-                "expected_member_count": before[money_name]["expected_member_count"],
-                "weight": factor,
-            }
-        ]
-        for name in (count_name, money_name):
+        for scaled_name in (money_name, tax_name):
+            assert after[scaled_name]["value_operation"] == "linear_combination"
+            assert after[scaled_name]["value_operands"] == [
+                {
+                    "dimension_values": before[scaled_name]["ledger_selector"][
+                        "dimension_values"
+                    ],
+                    "expected_member_count": before[scaled_name][
+                        "expected_member_count"
+                    ],
+                    "weight": factor,
+                }
+            ]
+        for name in (count_name, money_name, tax_name):
             metadata = after[name]["metadata"]
             assert metadata["activation_status"] == "requires_prerequisites"
             assert json.loads(metadata["reference_prerequisites_remaining"]) == [
@@ -1492,7 +1507,12 @@ def test_no_native_ird_taxable_row_sits_in_an_executable_document():
         assert all(
             "ird_taxable_income_distribution.ty2024.income_bands"
             != row.get("ledger_selector", {}).get("record_set_id")
-            or row["name"].startswith("ird_taxable_income_standin_")
+            or row["name"].startswith(
+                (
+                    "ird_taxable_income_standin_",
+                    "ird_tax_on_taxable_income_standin_",
+                )
+            )
             for row in _rows(filename)
         ), filename
     diagnostic = _document("income_diagnostic_references.json")

@@ -514,6 +514,13 @@ TRANSFER_COMPONENTS = (
     "supported_living_payment_annual_gross_transfer_cents",
     "nz_super_annual_gross_transfer_cents",
 )
+TRANSFER_NZD_COLUMNS = (
+    "jobseeker_support_annual_gross_transfer_nzd",
+    "sole_parent_support_annual_gross_transfer_nzd",
+    "supported_living_payment_annual_gross_transfer_nzd",
+    "nz_super_annual_gross_transfer_nzd",
+)
+TAX_SCHEDULE_1_OUTPUT = "individual_income_tax_before_credits"
 
 
 def measure_declaration(components):
@@ -757,6 +764,43 @@ def standin_node(population, prefix, measure="central"):
     )
 
 
+def tax_schedule_1_node(population, prefix):
+    """Evaluate Schedule 1 personal income tax on the stand-in income measure."""
+    return node(
+        f"{prefix}.tax.schedule_1",
+        "simulate.counterfactual@1",
+        population=population,
+        sources=["rulespec_nz"],
+        inputs=[slice_("person", [MEASURE_OUTPUTS["unit"]])],
+        outputs=[owned("person", TAX_SCHEDULE_1_OUTPUT, "float64")],
+        params={
+            "engine_ref": {"binding": "income_tax_schedule_1", "field": "engine_ref"},
+            "period": {"binding": "income_tax_schedule_1", "field": "period"},
+            "variables": [TAX_SCHEDULE_1_OUTPUT],
+            "input_overrides": _canonical(
+                [
+                    {
+                        "entity": "person",
+                        "column": "taxable_income",
+                        "source_entity": "person",
+                        "source_column": MEASURE_OUTPUTS["unit"],
+                    }
+                ]
+            ),
+            "output_coefficients": _canonical(
+                [
+                    {
+                        "variable": TAX_SCHEDULE_1_OUTPUT,
+                        "coefficient": 1,
+                        "entity": "person",
+                        "column": TAX_SCHEDULE_1_OUTPUT,
+                    }
+                ]
+            ),
+        },
+    )
+
+
 def calibration_nodes(
     population="nz.central",
     prefix="nz",
@@ -881,6 +925,7 @@ def calibration_nodes(
         annual["params"]["declaration"] = _canonical(declaration)
     rows.append(annual)
     rows.append(standin_node(population, prefix, measure))
+    rows.append(tax_schedule_1_node(population, prefix))
     prep = read("calibration_bindings")
     required = {
         entity: list(names) for entity, names in prep["required_inputs"].items()
@@ -940,10 +985,13 @@ def calibration_nodes(
         # frame, and per-band support groups by source household (hunk D).
         problem_inputs["person"].extend(interval_inputs)
         problem_inputs["household"].append(SOURCE_HOUSEHOLD_ID_COLUMN)
-        # The 12 amount rows measure the unit column; targets.problem@1
-        # refuses a target whose measure the node doesn't slice
-        # (T/target_kernels.py _compiled_problem).
+        # The 12 amount rows measure the unit column, the 12 tax rows measure
+        # Schedule 1 tax, and the 4 Treasury expenditure rows measure annual
+        # gross benefit transfers in NZD; targets.problem@1 refuses any target
+        # whose measure the node doesn't slice.
         problem_inputs["person"].append(MEASURE_OUTPUTS["unit"])
+        problem_inputs["person"].append(TAX_SCHEDULE_1_OUTPUT)
+        problem_inputs["person"].extend(TRANSFER_NZD_COLUMNS)
     rows.append(
         node(
             f"{prefix}.targets.problem",

@@ -7,6 +7,7 @@
     "rolled_forward_by_ratio",
     "allocated_residual_by_ratio",
     "linear_combination",
+    "scaled_by_ratio",
     "sum"
   ],
   "target_references": [
@@ -25816,6 +25817,75 @@
       "expected_member_count": 10
     },
     {
+      "name": "ird_tax_on_taxable_income_standin_by_band__b01",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "tax_on_taxable_income_nzd",
+        "source_concept": "ird_taxable_income_distribution.tax_on_taxable_income",
+        "entity_name": "person",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_taxable_income_distribution.ty2024.income_bands",
+        "dimensions": [
+          "taxable_income_band_source_label"
+        ],
+        "dimension_values": {
+          "taxable_income_band_source_label": [
+            "$40,001  - $41,000",
+            "$41,001  - $42,000",
+            "$42,001  - $43,000",
+            "$43,001  - $44,000",
+            "$44,001  - $45,000",
+            "$45,001  - $46,000",
+            "$46,001  - $47,000",
+            "$47,001  - $48,000",
+            "$48,001  - $49,000",
+            "$49,001  - $50,000"
+          ]
+        }
+      },
+      "entity": "person",
+      "measure": "individual_income_tax_before_credits",
+      "period": 2027,
+      "family": "income_tax",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_tax_on_taxable_income_standin_by_band",
+        "activation_status": "requires_prerequisites",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
+        "required_reference_profile": "aging_index",
+        "required_measurement_binding": "ird_taxable_income_ty2027_v1",
+        "reference_value_kind": "money",
+        "interval_table_id": "ird_taxable_income_standin_ty2024",
+        "native_rows": "row_50,row_51,row_52,row_53,row_54,row_55,row_56,row_57,row_58,row_59"
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "income_tax",
+          "label": "Income Tax",
+          "provider_id": "ird"
+        },
+        "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $40,000 - $50,000 (rows 50-59)"
+      },
+      "filter": "ird_taxable_income_standin_band_b01_indicator",
+      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "expected_member_count": 10
+    },
+    {
       "name": "ird_taxable_income_standin_people_by_band__b02",
       "ledger_selector": {
         "source_name": "ird",
@@ -25949,6 +26019,75 @@
           "provider_id": "ird"
         },
         "target_label": "TY2026-27 IRD taxable income stand-in total $50,000 - $60,000 (rows 60-69)"
+      },
+      "filter": "ird_taxable_income_standin_band_b02_indicator",
+      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "expected_member_count": 10
+    },
+    {
+      "name": "ird_tax_on_taxable_income_standin_by_band__b02",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "tax_on_taxable_income_nzd",
+        "source_concept": "ird_taxable_income_distribution.tax_on_taxable_income",
+        "entity_name": "person",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_taxable_income_distribution.ty2024.income_bands",
+        "dimensions": [
+          "taxable_income_band_source_label"
+        ],
+        "dimension_values": {
+          "taxable_income_band_source_label": [
+            "$50,000  - $51,000",
+            "$51,001  - $52,000",
+            "$52,001  - $53,000",
+            "$53,001  - $54,000",
+            "$54,001  - $55,000",
+            "$55,001  - $56,000",
+            "$56,001  - $57,000",
+            "$57,001  - $58,000",
+            "$58,001  - $59,000",
+            "$59,001  - $60,000"
+          ]
+        }
+      },
+      "entity": "person",
+      "measure": "individual_income_tax_before_credits",
+      "period": 2027,
+      "family": "income_tax",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_tax_on_taxable_income_standin_by_band",
+        "activation_status": "requires_prerequisites",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
+        "required_reference_profile": "aging_index",
+        "required_measurement_binding": "ird_taxable_income_ty2027_v1",
+        "reference_value_kind": "money",
+        "interval_table_id": "ird_taxable_income_standin_ty2024",
+        "native_rows": "row_60,row_61,row_62,row_63,row_64,row_65,row_66,row_67,row_68,row_69"
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "income_tax",
+          "label": "Income Tax",
+          "provider_id": "ird"
+        },
+        "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $50,000 - $60,000 (rows 60-69)"
       },
       "filter": "ird_taxable_income_standin_band_b02_indicator",
       "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
@@ -26094,6 +26233,75 @@
       "expected_member_count": 10
     },
     {
+      "name": "ird_tax_on_taxable_income_standin_by_band__b03",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "tax_on_taxable_income_nzd",
+        "source_concept": "ird_taxable_income_distribution.tax_on_taxable_income",
+        "entity_name": "person",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_taxable_income_distribution.ty2024.income_bands",
+        "dimensions": [
+          "taxable_income_band_source_label"
+        ],
+        "dimension_values": {
+          "taxable_income_band_source_label": [
+            "$60,001  - $61,000",
+            "$61,001  - $62,000",
+            "$62,001  - $63,000",
+            "$63,001  - $64,000",
+            "$64,001  - $65,000",
+            "$65,001  - $66,000",
+            "$66,001  - $67,000",
+            "$67,001  - $68,000",
+            "$68,001  - $69,000",
+            "$69,001 -  $70,000"
+          ]
+        }
+      },
+      "entity": "person",
+      "measure": "individual_income_tax_before_credits",
+      "period": 2027,
+      "family": "income_tax",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_tax_on_taxable_income_standin_by_band",
+        "activation_status": "requires_prerequisites",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
+        "required_reference_profile": "aging_index",
+        "required_measurement_binding": "ird_taxable_income_ty2027_v1",
+        "reference_value_kind": "money",
+        "interval_table_id": "ird_taxable_income_standin_ty2024",
+        "native_rows": "row_70,row_71,row_72,row_73,row_74,row_75,row_76,row_77,row_78,row_79"
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "income_tax",
+          "label": "Income Tax",
+          "provider_id": "ird"
+        },
+        "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $60,000 - $70,000 (rows 70-79)"
+      },
+      "filter": "ird_taxable_income_standin_band_b03_indicator",
+      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "expected_member_count": 10
+    },
+    {
       "name": "ird_taxable_income_standin_people_by_band__b04",
       "ledger_selector": {
         "source_name": "ird",
@@ -26227,6 +26435,75 @@
           "provider_id": "ird"
         },
         "target_label": "TY2026-27 IRD taxable income stand-in total $70,000 - $80,000 (rows 80-89)"
+      },
+      "filter": "ird_taxable_income_standin_band_b04_indicator",
+      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "expected_member_count": 10
+    },
+    {
+      "name": "ird_tax_on_taxable_income_standin_by_band__b04",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "tax_on_taxable_income_nzd",
+        "source_concept": "ird_taxable_income_distribution.tax_on_taxable_income",
+        "entity_name": "person",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_taxable_income_distribution.ty2024.income_bands",
+        "dimensions": [
+          "taxable_income_band_source_label"
+        ],
+        "dimension_values": {
+          "taxable_income_band_source_label": [
+            "$70,001  - $71,000",
+            "$71,001  - $72,000",
+            "$72,001  - $73,000",
+            "$73,001  - $74,000",
+            "$74,001  - $75,000",
+            "$75,001  - $76,000",
+            "$76,001  - $77,000",
+            "$77,001  - $78,000",
+            "$78,001  - $79,000",
+            "$79,001  - $80,000"
+          ]
+        }
+      },
+      "entity": "person",
+      "measure": "individual_income_tax_before_credits",
+      "period": 2027,
+      "family": "income_tax",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_tax_on_taxable_income_standin_by_band",
+        "activation_status": "requires_prerequisites",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
+        "required_reference_profile": "aging_index",
+        "required_measurement_binding": "ird_taxable_income_ty2027_v1",
+        "reference_value_kind": "money",
+        "interval_table_id": "ird_taxable_income_standin_ty2024",
+        "native_rows": "row_80,row_81,row_82,row_83,row_84,row_85,row_86,row_87,row_88,row_89"
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "income_tax",
+          "label": "Income Tax",
+          "provider_id": "ird"
+        },
+        "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $70,000 - $80,000 (rows 80-89)"
       },
       "filter": "ird_taxable_income_standin_band_b04_indicator",
       "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
@@ -26386,6 +26663,85 @@
           "provider_id": "ird"
         },
         "target_label": "TY2026-27 IRD taxable income stand-in total $80,000 - $100,000 (rows 90-109)"
+      },
+      "filter": "ird_taxable_income_standin_band_b05_indicator",
+      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "expected_member_count": 20
+    },
+    {
+      "name": "ird_tax_on_taxable_income_standin_by_band__b05",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "tax_on_taxable_income_nzd",
+        "source_concept": "ird_taxable_income_distribution.tax_on_taxable_income",
+        "entity_name": "person",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_taxable_income_distribution.ty2024.income_bands",
+        "dimensions": [
+          "taxable_income_band_source_label"
+        ],
+        "dimension_values": {
+          "taxable_income_band_source_label": [
+            "$80,000  - $81,000",
+            "$81,001  - $82,000",
+            "$82,001  - $83,000",
+            "$83,001  - $84,000",
+            "$84,001  - $85,000",
+            "$85,001  - $86,000",
+            "$86,001  - $87,000",
+            "$87,001  - $88,000",
+            "$88,001  - $89,000",
+            "$89,001  - $90,000",
+            "$90,001  - $91,000",
+            "$91,001  - $92,000",
+            "$92,001  - $93,000",
+            "$93,001  - $94,000",
+            "$94,001  - $95,000",
+            "$95,001  - $96,000",
+            "$96,001  - $97,000",
+            "$97,001  - $98,000",
+            "$98,001  - $99,000",
+            "$99,001 - $100,000"
+          ]
+        }
+      },
+      "entity": "person",
+      "measure": "individual_income_tax_before_credits",
+      "period": 2027,
+      "family": "income_tax",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_tax_on_taxable_income_standin_by_band",
+        "activation_status": "requires_prerequisites",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
+        "required_reference_profile": "aging_index",
+        "required_measurement_binding": "ird_taxable_income_ty2027_v1",
+        "reference_value_kind": "money",
+        "interval_table_id": "ird_taxable_income_standin_ty2024",
+        "native_rows": "row_90,row_91,row_92,row_93,row_94,row_95,row_96,row_97,row_98,row_99,row_100,row_101,row_102,row_103,row_104,row_105,row_106,row_107,row_108,row_109"
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "income_tax",
+          "label": "Income Tax",
+          "provider_id": "ird"
+        },
+        "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $80,000 - $100,000 (rows 90-109)"
       },
       "filter": "ird_taxable_income_standin_band_b05_indicator",
       "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
@@ -26561,6 +26917,90 @@
       "expected_member_count": 25
     },
     {
+      "name": "ird_tax_on_taxable_income_standin_by_band__b06",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "tax_on_taxable_income_nzd",
+        "source_concept": "ird_taxable_income_distribution.tax_on_taxable_income",
+        "entity_name": "person",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_taxable_income_distribution.ty2024.income_bands",
+        "dimensions": [
+          "taxable_income_band_source_label"
+        ],
+        "dimension_values": {
+          "taxable_income_band_source_label": [
+            "$100,001 - $101,000",
+            "$101,001 - $102,000",
+            "$102,001 - $103,000",
+            "$103,001 - $104,000",
+            "$104,001 - $105,000",
+            "$105,001 - $106,000",
+            "$106,001 - $107,000",
+            "$107,001 - $108,000",
+            "$108,001 - $109,000",
+            "$109,001 - $110,000",
+            "$110,001 - $111,000",
+            "$111,001 - $112,000",
+            "$112,001 - $113,000",
+            "$113,001 - $114,000",
+            "$114,001 - $115,000",
+            "$115,001 - $116,000",
+            "$116,001 - $117,000",
+            "$117,001 - $118,000",
+            "$118,001 - $119,000",
+            "$119,001 - $120,000",
+            "$120,001 - $121,000",
+            "$121,001 - $122,000",
+            "$122,001 - $123,000",
+            "$123,001 - $124,000",
+            "$124,001 - $125,000"
+          ]
+        }
+      },
+      "entity": "person",
+      "measure": "individual_income_tax_before_credits",
+      "period": 2027,
+      "family": "income_tax",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_tax_on_taxable_income_standin_by_band",
+        "activation_status": "requires_prerequisites",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
+        "required_reference_profile": "aging_index",
+        "required_measurement_binding": "ird_taxable_income_ty2027_v1",
+        "reference_value_kind": "money",
+        "interval_table_id": "ird_taxable_income_standin_ty2024",
+        "native_rows": "row_110,row_111,row_112,row_113,row_114,row_115,row_116,row_117,row_118,row_119,row_120,row_121,row_122,row_123,row_124,row_125,row_126,row_127,row_128,row_129,row_130,row_131,row_132,row_133,row_134"
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "income_tax",
+          "label": "Income Tax",
+          "provider_id": "ird"
+        },
+        "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $100,000 - $125,000 (rows 110-134)"
+      },
+      "filter": "ird_taxable_income_standin_band_b06_indicator",
+      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "expected_member_count": 25
+    },
+    {
       "name": "ird_taxable_income_standin_people_by_band__b07",
       "ledger_selector": {
         "source_name": "ird",
@@ -26724,6 +27164,90 @@
           "provider_id": "ird"
         },
         "target_label": "TY2026-27 IRD taxable income stand-in total $125,000 - $150,000 (rows 135-159)"
+      },
+      "filter": "ird_taxable_income_standin_band_b07_indicator",
+      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "expected_member_count": 25
+    },
+    {
+      "name": "ird_tax_on_taxable_income_standin_by_band__b07",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "tax_on_taxable_income_nzd",
+        "source_concept": "ird_taxable_income_distribution.tax_on_taxable_income",
+        "entity_name": "person",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_taxable_income_distribution.ty2024.income_bands",
+        "dimensions": [
+          "taxable_income_band_source_label"
+        ],
+        "dimension_values": {
+          "taxable_income_band_source_label": [
+            "$125,001 - $126,000",
+            "$126,001 - $127,000",
+            "$127,001 - $128,000",
+            "$128,001 - $129,000",
+            "$129,001 - $130,000",
+            "$130,001 - $131,000",
+            "$131,001 - $132,000",
+            "$132,001 - $133,000",
+            "$133,001 - $134,000",
+            "$134,001 - $135,000",
+            "$135,001 - $136,000",
+            "$136,001 - $137,000",
+            "$137,001 - $138,000",
+            "$138,001 - $139,000",
+            "$139,001 - $140,000",
+            "$140,001 - $141,000",
+            "$141,001 - $142,000",
+            "$142,001 - $143,000",
+            "$143,001 - $144,000",
+            "$144,001 - $145,000",
+            "$145,001 - $146,000",
+            "$146,001 - $147,000",
+            "$147,001 - $148,000",
+            "$148,001 - $149,000",
+            "$149,001 - $150,000"
+          ]
+        }
+      },
+      "entity": "person",
+      "measure": "individual_income_tax_before_credits",
+      "period": 2027,
+      "family": "income_tax",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_tax_on_taxable_income_standin_by_band",
+        "activation_status": "requires_prerequisites",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
+        "required_reference_profile": "aging_index",
+        "required_measurement_binding": "ird_taxable_income_ty2027_v1",
+        "reference_value_kind": "money",
+        "interval_table_id": "ird_taxable_income_standin_ty2024",
+        "native_rows": "row_135,row_136,row_137,row_138,row_139,row_140,row_141,row_142,row_143,row_144,row_145,row_146,row_147,row_148,row_149,row_150,row_151,row_152,row_153,row_154,row_155,row_156,row_157,row_158,row_159"
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "income_tax",
+          "label": "Income Tax",
+          "provider_id": "ird"
+        },
+        "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $125,000 - $150,000 (rows 135-159)"
       },
       "filter": "ird_taxable_income_standin_band_b07_indicator",
       "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
@@ -26949,6 +27473,115 @@
       "expected_member_count": 50
     },
     {
+      "name": "ird_tax_on_taxable_income_standin_by_band__b08",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "tax_on_taxable_income_nzd",
+        "source_concept": "ird_taxable_income_distribution.tax_on_taxable_income",
+        "entity_name": "person",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_taxable_income_distribution.ty2024.income_bands",
+        "dimensions": [
+          "taxable_income_band_source_label"
+        ],
+        "dimension_values": {
+          "taxable_income_band_source_label": [
+            "$150,001 - $151,000",
+            "$151,001 - $152,000",
+            "$152,001 - $153,000",
+            "$153,001 - $154,000",
+            "$154,001 - $155,000",
+            "$155,001 - $156,000",
+            "$156,001 - $157,000",
+            "$157,001 - $158,000",
+            "$158,001 - $159,000",
+            "$159,001 - $160,000",
+            "$160,001 - $161,000",
+            "$161,001 - $162,000",
+            "$162,001 - $163,000",
+            "$163,001 - $164,000",
+            "$164,001 - $165,000",
+            "$165,001 - $166,000",
+            "$166,001 - $167,000",
+            "$167,001 - $168,000",
+            "$168,001 - $169,000",
+            "$169,001 - $170,000",
+            "$170,001 - $171,000",
+            "$171,001 - $172,000",
+            "$172,001 - $173,000",
+            "$173,001 - $174,000",
+            "$174,001 - $175,000",
+            "$175,001 - $176,000",
+            "$176,001 - $177,000",
+            "$177,001 - $178,000",
+            "$178,001 - $179,000",
+            "$179,001 - $180,000",
+            "$180,001 - $181,000",
+            "$181,001 - $182,000",
+            "$182,001 - $183,000",
+            "$183,001 - $184,000",
+            "$184,001 - $185,000",
+            "$185,001 - $186,000",
+            "$186,001 - $187,000",
+            "$187,001 - $188,000",
+            "$188,001 - $189,000",
+            "$189,001 - $190,000",
+            "$190,001 - $191,000",
+            "$191,001 - $192,000",
+            "$192,001 - $193,000",
+            "$193,001 - $194,000",
+            "$194,001 - $195,000",
+            "$195,001 - $196,000",
+            "$196,001 - $197,000",
+            "$197,001 - $198,000",
+            "$198,001 - $199,000",
+            "$199,001 - $200,000"
+          ]
+        }
+      },
+      "entity": "person",
+      "measure": "individual_income_tax_before_credits",
+      "period": 2027,
+      "family": "income_tax",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_tax_on_taxable_income_standin_by_band",
+        "activation_status": "requires_prerequisites",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
+        "required_reference_profile": "aging_index",
+        "required_measurement_binding": "ird_taxable_income_ty2027_v1",
+        "reference_value_kind": "money",
+        "interval_table_id": "ird_taxable_income_standin_ty2024",
+        "native_rows": "row_160,row_161,row_162,row_163,row_164,row_165,row_166,row_167,row_168,row_169,row_170,row_171,row_172,row_173,row_174,row_175,row_176,row_177,row_178,row_179,row_180,row_181,row_182,row_183,row_184,row_185,row_186,row_187,row_188,row_189,row_190,row_191,row_192,row_193,row_194,row_195,row_196,row_197,row_198,row_199,row_200,row_201,row_202,row_203,row_204,row_205,row_206,row_207,row_208,row_209"
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "income_tax",
+          "label": "Income Tax",
+          "provider_id": "ird"
+        },
+        "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $150,000 - $200,000 (rows 160-209)"
+      },
+      "filter": "ird_taxable_income_standin_band_b08_indicator",
+      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "expected_member_count": 50
+    },
+    {
       "name": "ird_taxable_income_standin_people_by_band__b09",
       "ledger_selector": {
         "source_name": "ird",
@@ -27108,6 +27741,85 @@
       "expected_member_count": 20
     },
     {
+      "name": "ird_tax_on_taxable_income_standin_by_band__b09",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "tax_on_taxable_income_nzd",
+        "source_concept": "ird_taxable_income_distribution.tax_on_taxable_income",
+        "entity_name": "person",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_taxable_income_distribution.ty2024.income_bands",
+        "dimensions": [
+          "taxable_income_band_source_label"
+        ],
+        "dimension_values": {
+          "taxable_income_band_source_label": [
+            "$200,001 - $205,000",
+            "$205,001 - $210,000",
+            "$210,001 - $215,000",
+            "$215,001 - $220,000",
+            "$220,001 - $225,000",
+            "$225,001 - $230,000",
+            "$230,001 - $235,000",
+            "$235,001 - $240,000",
+            "$240,001 - $245,000",
+            "$245,001 - $250,000",
+            "$250,001 - $255,000",
+            "$255,001 - $260,000",
+            "$260,001 - $265,000",
+            "$265,001 - $270,000",
+            "$270,001 - $275,000",
+            "$275,001 - $280,000",
+            "$280,001 - $285,000",
+            "$285,001 - $290,000",
+            "$290,001 - $295,000",
+            "$295,001 - $300,000"
+          ]
+        }
+      },
+      "entity": "person",
+      "measure": "individual_income_tax_before_credits",
+      "period": 2027,
+      "family": "income_tax",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_tax_on_taxable_income_standin_by_band",
+        "activation_status": "requires_prerequisites",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
+        "required_reference_profile": "aging_index",
+        "required_measurement_binding": "ird_taxable_income_ty2027_v1",
+        "reference_value_kind": "money",
+        "interval_table_id": "ird_taxable_income_standin_ty2024",
+        "native_rows": "row_210,row_211,row_212,row_213,row_214,row_215,row_216,row_217,row_218,row_219,row_220,row_221,row_222,row_223,row_224,row_225,row_226,row_227,row_228,row_229"
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "income_tax",
+          "label": "Income Tax",
+          "provider_id": "ird"
+        },
+        "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $200,000 - $300,000 (rows 210-229)"
+      },
+      "filter": "ird_taxable_income_standin_band_b09_indicator",
+      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "expected_member_count": 20
+    },
+    {
       "name": "ird_taxable_income_standin_people_by_band__b10",
       "ledger_selector": {
         "source_name": "ird",
@@ -27229,6 +27941,69 @@
           "provider_id": "ird"
         },
         "target_label": "TY2026-27 IRD taxable income stand-in total $300,000 - $500,000 (rows 230-233)"
+      },
+      "filter": "ird_taxable_income_standin_band_b10_indicator",
+      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "expected_member_count": 4
+    },
+    {
+      "name": "ird_tax_on_taxable_income_standin_by_band__b10",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "tax_on_taxable_income_nzd",
+        "source_concept": "ird_taxable_income_distribution.tax_on_taxable_income",
+        "entity_name": "person",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_taxable_income_distribution.ty2024.income_bands",
+        "dimensions": [
+          "taxable_income_band_source_label"
+        ],
+        "dimension_values": {
+          "taxable_income_band_source_label": [
+            "$300,000 - $350,000",
+            "$350,001 - $400,000",
+            "$400,001 - $450,000",
+            "$450,001 - $500,000"
+          ]
+        }
+      },
+      "entity": "person",
+      "measure": "individual_income_tax_before_credits",
+      "period": 2027,
+      "family": "income_tax",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_tax_on_taxable_income_standin_by_band",
+        "activation_status": "requires_prerequisites",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
+        "required_reference_profile": "aging_index",
+        "required_measurement_binding": "ird_taxable_income_ty2027_v1",
+        "reference_value_kind": "money",
+        "interval_table_id": "ird_taxable_income_standin_ty2024",
+        "native_rows": "row_230,row_231,row_232,row_233"
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "income_tax",
+          "label": "Income Tax",
+          "provider_id": "ird"
+        },
+        "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $300,000 - $500,000 (rows 230-233)"
       },
       "filter": "ird_taxable_income_standin_band_b10_indicator",
       "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
@@ -27374,6 +28149,75 @@
       "expected_member_count": 10
     },
     {
+      "name": "ird_tax_on_taxable_income_standin_by_band__b11",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "tax_on_taxable_income_nzd",
+        "source_concept": "ird_taxable_income_distribution.tax_on_taxable_income",
+        "entity_name": "person",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_taxable_income_distribution.ty2024.income_bands",
+        "dimensions": [
+          "taxable_income_band_source_label"
+        ],
+        "dimension_values": {
+          "taxable_income_band_source_label": [
+            "$500,001 - $550,000",
+            "$550,001 - $600,000",
+            "$600,001 - $650,000",
+            "$650,001 - $700,000",
+            "$700,001 - $750,000",
+            "$750,001 - $800,000",
+            "$800,001 - $850,000",
+            "$850,001 - $900,000",
+            "$900,001 - $950,000",
+            "$950,001 - $1,000,000"
+          ]
+        }
+      },
+      "entity": "person",
+      "measure": "individual_income_tax_before_credits",
+      "period": 2027,
+      "family": "income_tax",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_tax_on_taxable_income_standin_by_band",
+        "activation_status": "requires_prerequisites",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
+        "required_reference_profile": "aging_index",
+        "required_measurement_binding": "ird_taxable_income_ty2027_v1",
+        "reference_value_kind": "money",
+        "interval_table_id": "ird_taxable_income_standin_ty2024",
+        "native_rows": "row_234,row_235,row_236,row_237,row_238,row_239,row_240,row_241,row_242,row_243"
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "income_tax",
+          "label": "Income Tax",
+          "provider_id": "ird"
+        },
+        "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income $500,000 - $1,000,000 (rows 234-243)"
+      },
+      "filter": "ird_taxable_income_standin_band_b11_indicator",
+      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "expected_member_count": 10
+    },
+    {
       "name": "ird_taxable_income_standin_people_by_band__b12",
       "ledger_selector": {
         "source_name": "ird",
@@ -27489,6 +28333,66 @@
           "provider_id": "ird"
         },
         "target_label": "TY2026-27 IRD taxable income stand-in total Over $1,000,000 (rows 244-244)"
+      },
+      "filter": "ird_taxable_income_standin_band_b12_indicator",
+      "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "expected_member_count": 1
+    },
+    {
+      "name": "ird_tax_on_taxable_income_standin_by_band__b12",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "tax_on_taxable_income_nzd",
+        "source_concept": "ird_taxable_income_distribution.tax_on_taxable_income",
+        "entity_name": "person",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_taxable_income_distribution.ty2024.income_bands",
+        "dimensions": [
+          "taxable_income_band_source_label"
+        ],
+        "dimension_values": {
+          "taxable_income_band_source_label": [
+            "Over $1,000,000"
+          ]
+        }
+      },
+      "entity": "person",
+      "measure": "individual_income_tax_before_credits",
+      "period": 2027,
+      "family": "income_tax",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_tax_on_taxable_income_standin_by_band",
+        "activation_status": "requires_prerequisites",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
+        "required_reference_profile": "aging_index",
+        "required_measurement_binding": "ird_taxable_income_ty2027_v1",
+        "reference_value_kind": "money",
+        "interval_table_id": "ird_taxable_income_standin_ty2024",
+        "native_rows": "row_244"
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "income_tax",
+          "label": "Income Tax",
+          "provider_id": "ird"
+        },
+        "target_label": "TY2026-27 IRD taxable income stand-in tax on taxable income Over $1,000,000 (rows 244-244)"
       },
       "filter": "ird_taxable_income_standin_band_b12_indicator",
       "notes": "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
@@ -28399,6 +29303,398 @@
         "target_label": "New Zealand 2026-06 month count msd nzs vp recipient count for person (msd nzs vp benefit type=vp, msd nzs vp recipient total=all) [msd New Zealand Superannuation and Veteran's Pension - June 2026 quarterly-benefit-fact-sheets-nzs-and-vp-tables-june-2026.xlsx june_2026_quarter]"
       },
       "notes": "G8-w3b must refuse Veterans Pension as unsupported under H4. Activation needs veteran facts and a reviewed receipt producer; G8-y owns the closing step."
+    },
+    {
+      "name": "treasury_jobseeker_support_expenditure",
+      "ledger_selector": {
+        "source_name": "treasury",
+        "source_measure_id": "published_expenses_nzd",
+        "source_concept": "treasury.benefits_or_related_expenses",
+        "entity_name": "government",
+        "period_type": "fiscal_year",
+        "period_value": 2026,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "treasury.estimates.fy2026",
+        "dimensions": [
+          "amount_type",
+          "benefit_expense_component"
+        ],
+        "dimension_values": {
+          "amount_type": "Main Estimates",
+          "benefit_expense_component": "Jobseeker Support and Emergency Benefit"
+        },
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:9c2d371386aab321af24c78d"
+      },
+      "entity": "person",
+      "measure": "jobseeker_support_annual_gross_transfer_nzd",
+      "period": 2026,
+      "family": "benefit_expenditure",
+      "assertion_policy": "allow_source_projection",
+      "metadata": {
+        "contract_target_id": "treasury_benefit_expenditure",
+        "activation_status": "active",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "The Treasury",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "measurement_basis": "FY2025/26 Treasury Main Estimates annual benefit appropriation (NZD) matched against model annual gross benefit transfers."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "treasury",
+          "label": "The Treasury"
+        },
+        "category": {
+          "id": "benefit_expenditure",
+          "label": "Benefit Expenditure",
+          "provider_id": "treasury"
+        },
+        "target_label": "FY2025/26 Treasury Main Estimates Jobseeker Support and Emergency Benefit expenditure"
+      }
+    },
+    {
+      "name": "treasury_sole_parent_support_expenditure",
+      "ledger_selector": {
+        "source_name": "treasury",
+        "source_measure_id": "published_expenses_nzd",
+        "source_concept": "treasury.benefits_or_related_expenses",
+        "entity_name": "government",
+        "period_type": "fiscal_year",
+        "period_value": 2026,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "treasury.estimates.fy2026",
+        "dimensions": [
+          "amount_type",
+          "benefit_expense_component"
+        ],
+        "dimension_values": {
+          "amount_type": "Main Estimates",
+          "benefit_expense_component": "Sole Parent Support"
+        },
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:8ef89abe85838ec81d4844c1"
+      },
+      "entity": "person",
+      "measure": "sole_parent_support_annual_gross_transfer_nzd",
+      "period": 2026,
+      "family": "benefit_expenditure",
+      "assertion_policy": "allow_source_projection",
+      "metadata": {
+        "contract_target_id": "treasury_benefit_expenditure",
+        "activation_status": "active",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "The Treasury",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "measurement_basis": "FY2025/26 Treasury Main Estimates annual benefit appropriation (NZD) matched against model annual gross benefit transfers."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "treasury",
+          "label": "The Treasury"
+        },
+        "category": {
+          "id": "benefit_expenditure",
+          "label": "Benefit Expenditure",
+          "provider_id": "treasury"
+        },
+        "target_label": "FY2025/26 Treasury Main Estimates Sole Parent Support expenditure"
+      }
+    },
+    {
+      "name": "treasury_supported_living_payment_expenditure",
+      "ledger_selector": {
+        "source_name": "treasury",
+        "source_measure_id": "published_expenses_nzd",
+        "source_concept": "treasury.benefits_or_related_expenses",
+        "entity_name": "government",
+        "period_type": "fiscal_year",
+        "period_value": 2026,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "treasury.estimates.fy2026",
+        "dimensions": [
+          "amount_type",
+          "benefit_expense_component"
+        ],
+        "dimension_values": {
+          "amount_type": "Main Estimates",
+          "benefit_expense_component": "Supported Living Payment"
+        },
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:f77816920ce7ad343d2eb218"
+      },
+      "entity": "person",
+      "measure": "supported_living_payment_annual_gross_transfer_nzd",
+      "period": 2026,
+      "family": "benefit_expenditure",
+      "assertion_policy": "allow_source_projection",
+      "metadata": {
+        "contract_target_id": "treasury_benefit_expenditure",
+        "activation_status": "active",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "The Treasury",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "measurement_basis": "FY2025/26 Treasury Main Estimates annual benefit appropriation (NZD) matched against model annual gross benefit transfers."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "treasury",
+          "label": "The Treasury"
+        },
+        "category": {
+          "id": "benefit_expenditure",
+          "label": "Benefit Expenditure",
+          "provider_id": "treasury"
+        },
+        "target_label": "FY2025/26 Treasury Main Estimates Supported Living Payment expenditure"
+      }
+    },
+    {
+      "name": "treasury_nz_super_expenditure",
+      "ledger_selector": {
+        "source_name": "treasury",
+        "source_measure_id": "published_expenses_nzd",
+        "source_concept": "treasury.benefits_or_related_expenses",
+        "entity_name": "government",
+        "period_type": "fiscal_year",
+        "period_value": 2026,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "treasury.estimates.fy2026",
+        "dimensions": [
+          "amount_type",
+          "benefit_expense_component"
+        ],
+        "dimension_values": {
+          "amount_type": "Main Estimates",
+          "benefit_expense_component": "New Zealand Superannuation"
+        },
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:cda0183c1760c60693566939"
+      },
+      "entity": "person",
+      "measure": "nz_super_annual_gross_transfer_nzd",
+      "period": 2026,
+      "family": "benefit_expenditure",
+      "assertion_policy": "allow_source_projection",
+      "metadata": {
+        "contract_target_id": "treasury_benefit_expenditure",
+        "activation_status": "active",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "The Treasury",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "measurement_basis": "FY2025/26 Treasury Main Estimates NZ Superannuation appropriation scaled to the June 2026 named-TA recipient scope (excluding overseas/Other-Unknown)."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "treasury",
+          "label": "The Treasury"
+        },
+        "category": {
+          "id": "benefit_expenditure",
+          "label": "Benefit Expenditure",
+          "provider_id": "treasury"
+        },
+        "target_label": "FY2025/26 Treasury Main Estimates NZ Superannuation expenditure (named-TA domestic scope)"
+      },
+      "value_operation": "scaled_by_ratio",
+      "value_operands": [
+        {
+          "role": "base"
+        },
+        {
+          "role": "numerator",
+          "expected_member_count": 66,
+          "source_name": "msd",
+          "source_measure_id": "nzs_recipients",
+          "source_concept": "msd_nzs_vp.recipient_count",
+          "entity_name": "person",
+          "period_type": "month",
+          "period_value": "2026-06",
+          "geography_level": "local_authority",
+          "geography_id": [
+            "nz-ta-001",
+            "nz-ta-002",
+            "nz-ta-003",
+            "nz-ta-011",
+            "nz-ta-012",
+            "nz-ta-013",
+            "nz-ta-015",
+            "nz-ta-016",
+            "nz-ta-017",
+            "nz-ta-018",
+            "nz-ta-019",
+            "nz-ta-020",
+            "nz-ta-021",
+            "nz-ta-022",
+            "nz-ta-023",
+            "nz-ta-024",
+            "nz-ta-025",
+            "nz-ta-026",
+            "nz-ta-027",
+            "nz-ta-028",
+            "nz-ta-029",
+            "nz-ta-030",
+            "nz-ta-031",
+            "nz-ta-032",
+            "nz-ta-033",
+            "nz-ta-034",
+            "nz-ta-035",
+            "nz-ta-036",
+            "nz-ta-037",
+            "nz-ta-038",
+            "nz-ta-039",
+            "nz-ta-040",
+            "nz-ta-041",
+            "nz-ta-042",
+            "nz-ta-043",
+            "nz-ta-044",
+            "nz-ta-045",
+            "nz-ta-046",
+            "nz-ta-047",
+            "nz-ta-048",
+            "nz-ta-049",
+            "nz-ta-050",
+            "nz-ta-051",
+            "nz-ta-052",
+            "nz-ta-053",
+            "nz-ta-054",
+            "nz-ta-055",
+            "nz-ta-056",
+            "nz-ta-057",
+            "nz-ta-058",
+            "nz-ta-059",
+            "nz-ta-060",
+            "nz-ta-062",
+            "nz-ta-063",
+            "nz-ta-064",
+            "nz-ta-065",
+            "nz-ta-066",
+            "nz-ta-068",
+            "nz-ta-069",
+            "nz-ta-070",
+            "nz-ta-071",
+            "nz-ta-072",
+            "nz-ta-073",
+            "nz-ta-074",
+            "nz-ta-075",
+            "nz-ta-076"
+          ],
+          "geography_vintage": "ta_2025",
+          "record_set_id": "msd_nzs_vp.june2026.nzs_territorial_authority",
+          "dimensions": [
+            "msd_nzs_vp.benefit_type"
+          ],
+          "dimension_values": {
+            "msd_nzs_vp.benefit_type": "nzs"
+          },
+          "aggregate_fact_key": [
+            "ledger.aggregate_fact.v2:6dd045263430e1e04ae17785",
+            "ledger.aggregate_fact.v2:ec63d8d8d812364ce24f1e2c",
+            "ledger.aggregate_fact.v2:68d403cf16696f90d08a65d7",
+            "ledger.aggregate_fact.v2:620e337f35fe6cebc9e70243",
+            "ledger.aggregate_fact.v2:2ac3928f424b7fb289c63397",
+            "ledger.aggregate_fact.v2:a82cda3d4dfc5069ede549f1",
+            "ledger.aggregate_fact.v2:365f93329f46bfbbf3dc220a",
+            "ledger.aggregate_fact.v2:dfe2baef1c2d35b50ec92ba3",
+            "ledger.aggregate_fact.v2:f5f4bbb6d7752f9b583d472f",
+            "ledger.aggregate_fact.v2:5e858b0d37da4fb91b8bc7d3",
+            "ledger.aggregate_fact.v2:0cb178b9a873f1181e33956c",
+            "ledger.aggregate_fact.v2:0d42b097028a4e764c1d06dc",
+            "ledger.aggregate_fact.v2:c9b37f32d3173d780c7b76b4",
+            "ledger.aggregate_fact.v2:6580a1d959da658adaaa8e1c",
+            "ledger.aggregate_fact.v2:834f83bb36c523681c4c0530",
+            "ledger.aggregate_fact.v2:9601ddaa8ab5ea285a9a0878",
+            "ledger.aggregate_fact.v2:13e56befc16d5247d1017240",
+            "ledger.aggregate_fact.v2:5661b4860e71888286c8f592",
+            "ledger.aggregate_fact.v2:69f85c386e9af53eae24367b",
+            "ledger.aggregate_fact.v2:e3f7f7d52d2d223cbd018bd3",
+            "ledger.aggregate_fact.v2:f23c168381f2043e481cdd38",
+            "ledger.aggregate_fact.v2:d2a3d69976e2a9d186befdec",
+            "ledger.aggregate_fact.v2:c9fb57852080b2388531e9a5",
+            "ledger.aggregate_fact.v2:44e8775c19284e7521f23e68",
+            "ledger.aggregate_fact.v2:c02439c6d4f3283c297b3d27",
+            "ledger.aggregate_fact.v2:78e5fc13133c881baeec7bf7",
+            "ledger.aggregate_fact.v2:804c759ae0bec2bc03f8af97",
+            "ledger.aggregate_fact.v2:c9a5dd176ccbaaedaa6b0e17",
+            "ledger.aggregate_fact.v2:5e0a2e064290cf7b508fcb3e",
+            "ledger.aggregate_fact.v2:ff5f1ffd559b820898a9eb05",
+            "ledger.aggregate_fact.v2:52bd480150fdad5aa525d09b",
+            "ledger.aggregate_fact.v2:c539debd08d36a92193d795a",
+            "ledger.aggregate_fact.v2:cb8c9fa3fd25a22c1238d8bc",
+            "ledger.aggregate_fact.v2:34eb40ab8ce0e2bf397ff5db",
+            "ledger.aggregate_fact.v2:27b2952cb03d1c7f4322afce",
+            "ledger.aggregate_fact.v2:ed320aeea4bacae2a5c1c686",
+            "ledger.aggregate_fact.v2:7eec6029749fd1a927f39167",
+            "ledger.aggregate_fact.v2:d1bc5b37a628742fefcd6c37",
+            "ledger.aggregate_fact.v2:4a68540d584a820ba00446b3",
+            "ledger.aggregate_fact.v2:0ac5b1a9d78ae67876cbb344",
+            "ledger.aggregate_fact.v2:87d353be6140d913627b8b0d",
+            "ledger.aggregate_fact.v2:68d318843fb1d5c585db3b84",
+            "ledger.aggregate_fact.v2:df8eeb0f9fa682ac35b7800c",
+            "ledger.aggregate_fact.v2:59e850b593b97af62eb967cb",
+            "ledger.aggregate_fact.v2:166296e75ff7b5fbad77ded1",
+            "ledger.aggregate_fact.v2:a525ad0be97fb3da4fa46ad4",
+            "ledger.aggregate_fact.v2:bf5f31a7045a875f57042998",
+            "ledger.aggregate_fact.v2:300cb026515397768b369bb8",
+            "ledger.aggregate_fact.v2:cde071b3100154132a87f545",
+            "ledger.aggregate_fact.v2:b8fd646ccb8eb3796da63a9a",
+            "ledger.aggregate_fact.v2:7b028958f649ce9a609c2e88",
+            "ledger.aggregate_fact.v2:e4c7fd5a92e3c447b82bc276",
+            "ledger.aggregate_fact.v2:8f777b446db7c1070c76f9f7",
+            "ledger.aggregate_fact.v2:8db1b9578152573034efc2cf",
+            "ledger.aggregate_fact.v2:1310f642f3f5d121f7cebddd",
+            "ledger.aggregate_fact.v2:7efaef22baf5d6becae2fa1d",
+            "ledger.aggregate_fact.v2:3323c8fcec48a381f2d24bd7",
+            "ledger.aggregate_fact.v2:9a585d379ba59a5538e32be9",
+            "ledger.aggregate_fact.v2:21f877a4c7f8885241f8be08",
+            "ledger.aggregate_fact.v2:1dba286c1d2276e96eb741ca",
+            "ledger.aggregate_fact.v2:651fe0af52b04eb3f2fa398b",
+            "ledger.aggregate_fact.v2:94ad064bd4a7e8e3a26a463c",
+            "ledger.aggregate_fact.v2:6f0be44df8c51e9f0a07e12e",
+            "ledger.aggregate_fact.v2:b1f7f4c44e6fc8e39c40d248",
+            "ledger.aggregate_fact.v2:62c5526b19e4e977b2ae546b",
+            "ledger.aggregate_fact.v2:011e66cbc23bb5234a1ed598"
+          ]
+        },
+        {
+          "role": "denominator",
+          "source_name": "msd",
+          "source_measure_id": "nzs_recipients",
+          "source_concept": "msd_nzs_vp.recipient_count",
+          "entity_name": "person",
+          "period_type": "month",
+          "period_value": "2026-06",
+          "geography_level": "country",
+          "geography_id": "NZ",
+          "geography_vintage": "current",
+          "record_set_id": "msd_nzs_vp.june2026.recipient_total",
+          "dimensions": [
+            "msd_nzs_vp.benefit_type",
+            "msd_nzs_vp.recipient_total"
+          ],
+          "dimension_values": {
+            "msd_nzs_vp.benefit_type": "nzs",
+            "msd_nzs_vp.recipient_total": "all"
+          },
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:215d8e4916b479cd62438c56"
+        }
+      ],
+      "notes": "FY2025/26 Treasury Main Estimates New Zealand Superannuation expenditure scaled by the June 2026 named-TA2025 recipient share (66 named TAs over the national total) to align with the domestic named-TA NZ Super recipient scope used in calibration."
     }
   ],
   "target_profile": {

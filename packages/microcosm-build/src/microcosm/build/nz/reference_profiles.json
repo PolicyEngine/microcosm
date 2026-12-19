@@ -84882,6 +84882,25 @@
                 "ird_taxable_income_standin_ty2024"
               ],
               "required_measurement_binding": "ird_taxable_income_ty2027_v1"
+            },
+            {
+              "operation": "scale_money",
+              "factor_id": "ird_ty2024_to_ty2027_low",
+              "reference_names": [
+                "ird_tax_on_taxable_income_standin_by_band__b01",
+                "ird_tax_on_taxable_income_standin_by_band__b02",
+                "ird_tax_on_taxable_income_standin_by_band__b03",
+                "ird_tax_on_taxable_income_standin_by_band__b04",
+                "ird_tax_on_taxable_income_standin_by_band__b05",
+                "ird_tax_on_taxable_income_standin_by_band__b06",
+                "ird_tax_on_taxable_income_standin_by_band__b07",
+                "ird_tax_on_taxable_income_standin_by_band__b08",
+                "ird_tax_on_taxable_income_standin_by_band__b09",
+                "ird_tax_on_taxable_income_standin_by_band__b10",
+                "ird_tax_on_taxable_income_standin_by_band__b11",
+                "ird_tax_on_taxable_income_standin_by_band__b12"
+              ],
+              "required_measurement_binding": "ird_taxable_income_ty2027_v1"
             }
           ]
         },
@@ -84922,6 +84941,25 @@
                 "ird_taxable_income_standin_ty2024"
               ],
               "required_measurement_binding": "ird_taxable_income_ty2027_v1"
+            },
+            {
+              "operation": "scale_money",
+              "factor_id": "ird_ty2024_to_ty2027_central",
+              "reference_names": [
+                "ird_tax_on_taxable_income_standin_by_band__b01",
+                "ird_tax_on_taxable_income_standin_by_band__b02",
+                "ird_tax_on_taxable_income_standin_by_band__b03",
+                "ird_tax_on_taxable_income_standin_by_band__b04",
+                "ird_tax_on_taxable_income_standin_by_band__b05",
+                "ird_tax_on_taxable_income_standin_by_band__b06",
+                "ird_tax_on_taxable_income_standin_by_band__b07",
+                "ird_tax_on_taxable_income_standin_by_band__b08",
+                "ird_tax_on_taxable_income_standin_by_band__b09",
+                "ird_tax_on_taxable_income_standin_by_band__b10",
+                "ird_tax_on_taxable_income_standin_by_band__b11",
+                "ird_tax_on_taxable_income_standin_by_band__b12"
+              ],
+              "required_measurement_binding": "ird_taxable_income_ty2027_v1"
             }
           ]
         },
@@ -84960,6 +84998,25 @@
               ],
               "interval_table_ids": [
                 "ird_taxable_income_standin_ty2024"
+              ],
+              "required_measurement_binding": "ird_taxable_income_ty2027_v1"
+            },
+            {
+              "operation": "scale_money",
+              "factor_id": "ird_ty2024_to_ty2027_high",
+              "reference_names": [
+                "ird_tax_on_taxable_income_standin_by_band__b01",
+                "ird_tax_on_taxable_income_standin_by_band__b02",
+                "ird_tax_on_taxable_income_standin_by_band__b03",
+                "ird_tax_on_taxable_income_standin_by_band__b04",
+                "ird_tax_on_taxable_income_standin_by_band__b05",
+                "ird_tax_on_taxable_income_standin_by_band__b06",
+                "ird_tax_on_taxable_income_standin_by_band__b07",
+                "ird_tax_on_taxable_income_standin_by_band__b08",
+                "ird_tax_on_taxable_income_standin_by_band__b09",
+                "ird_tax_on_taxable_income_standin_by_band__b10",
+                "ird_tax_on_taxable_income_standin_by_band__b11",
+                "ird_tax_on_taxable_income_standin_by_band__b12"
               ],
               "required_measurement_binding": "ird_taxable_income_ty2027_v1"
             }

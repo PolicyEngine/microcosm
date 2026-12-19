@@ -24,6 +24,7 @@ ALLOWED_REFERENCE_PROFILE_RESOLVER_VERSIONS = frozenset(
     {REFERENCE_PROFILE_RESOLVER_VERSION, FACTOR_REFERENCE_PROFILE_RESOLVER_VERSION}
 )
 SCALE_MONEY_AND_INTERVALS = "scale_money_and_intervals"
+SCALE_MONEY = "scale_money"
 REQUIRES_REFERENCE_PROFILE_RESOLUTION = "requires_reference_profile_resolution"
 REQUIRES_PREREQUISITES = "requires_prerequisites"
 REFERENCE_DOCUMENT_KEYS = frozenset(
@@ -410,15 +411,49 @@ def _validate_companions(transform: Mapping, by_name: Mapping) -> tuple[list, li
     return money, counts
 
 
+def _validate_money_roster(transform: Mapping, by_name: Mapping) -> list[str]:
+    """Validate a money-only factor scaling roster without companion counts."""
+    money = _explicit_names(transform, "reference_names")
+    if set(money) - set(by_name):
+        raise ValueError("A profile names missing money references.")
+    if any(
+        by_name[name].get("metadata", {}).get("reference_value_kind") != "money"
+        for name in money
+    ):
+        raise ValueError("Money scaling roster requires money value kinds.")
+    seen: dict[tuple, str] = {}
+    for name in money:
+        row = by_name[name]
+        if _summed_members(row) is None:
+            continue
+        scope = _companion_key(row, scope=True)
+        for cell in _row_cells(row):
+            other = seen.setdefault((scope, cell), name)
+            if other != name:
+                raise ValueError(
+                    f"References {other!r} and {name!r} share a summed member."
+                )
+    return money
+
+
 def _factor_companions(chosen: Mapping, by_name: Mapping) -> dict:
     """Capture roster roles and source value semantics before transforming rows."""
     companions = {}
     for dimension, choice in chosen.items():
         for transform in choice["declaration"].get("transformations", []):
-            if transform.get("operation") != SCALE_MONEY_AND_INTERVALS:
+            operation = transform.get("operation")
+            if operation == SCALE_MONEY_AND_INTERVALS:
+                money, counts = _validate_companions(transform, by_name)
+                rosters: tuple[tuple[str, list[str]], ...] = (
+                    ("money", money),
+                    ("count", counts),
+                )
+            elif operation == SCALE_MONEY:
+                money = _validate_money_roster(transform, by_name)
+                rosters = (("money", money),)
+            else:
                 continue
-            money, counts = _validate_companions(transform, by_name)
-            for role, names in (("money", money), ("count", counts)):
+            for role, names in rosters:
                 for name in names:
                     if name in companions:
                         raise ValueError("Duplicate factor companion roster entry.")
@@ -762,8 +797,10 @@ def resolve_reference_profiles(
     for choice in chosen.values():
         for raw_transform in choice["declaration"].get("transformations", []):
             transform = _mapping(raw_transform, "reference transformation")
-            if transform.get("operation") == SCALE_MONEY_AND_INTERVALS:
-                _interval_table_ids(transform)
+            operation = transform.get("operation")
+            if operation in {SCALE_MONEY_AND_INTERVALS, SCALE_MONEY}:
+                if operation == SCALE_MONEY_AND_INTERVALS:
+                    _interval_table_ids(transform)
                 factor_id = transform.get("factor_id")
                 if not isinstance(factor_id, str) or not factor_id:
                     raise ValueError("Money scaling needs a declared factor id.")
@@ -774,7 +811,7 @@ def resolve_reference_profiles(
         for choice in chosen.values()
         for transform in choice["declaration"].get("transformations", [])
         if isinstance(transform, Mapping)
-        and transform.get("operation") == SCALE_MONEY_AND_INTERVALS
+        and transform.get("operation") in {SCALE_MONEY_AND_INTERVALS, SCALE_MONEY}
     }
     used_proofs = {
         binding: proofs[binding] for binding in sorted(bindings & set(proofs))
@@ -861,23 +898,36 @@ def resolve_reference_profiles(
                     "required_measurement_binding",
                     "metadata",
                 }
+            elif operation == SCALE_MONEY:
+                allowed = {
+                    "reference_names",
+                    "operation",
+                    "factor_id",
+                    "required_measurement_binding",
+                    "metadata",
+                }
             if set(transform) - allowed:
                 raise ValueError("Unknown reference transformation fields.")
             if operation not in {
                 ALLOCATED_RESIDUAL_BY_RATIO,
                 SCALE_MONEY_AND_INTERVALS,
+                SCALE_MONEY,
             }:
                 raise ValueError("Unsupported reference profile transformation.")
             metadata = _profile_metadata(transform)
             if _carried_value_keys(transform):
                 raise ValueError("Reference transformations carry observed values.")
-            if operation == SCALE_MONEY_AND_INTERVALS:
+            if operation in {SCALE_MONEY_AND_INTERVALS, SCALE_MONEY}:
                 binding = transform.get("required_measurement_binding")
                 if not isinstance(binding, str) or not binding:
                     raise ValueError(
                         "Money scaling needs a required measurement binding."
                     )
-                money, counts = _validate_companions(transform, by_name)
+                if operation == SCALE_MONEY_AND_INTERVALS:
+                    money, counts = _validate_companions(transform, by_name)
+                else:
+                    money = _validate_money_roster(transform, by_name)
+                    counts = []
                 factor_id = transform["factor_id"]
                 factor = selected_factors[factor_id]
                 declaration = factor["declaration"]
