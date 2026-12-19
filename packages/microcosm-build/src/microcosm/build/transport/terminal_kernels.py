@@ -96,7 +96,7 @@ from microcosm.graph import (
 )
 from microcosm.graph.canonical import canonical_json
 
-from . import artifact_types, gate_kernels, graph_inputs, target_kernels
+from . import artifact_types, donor_profile, gate_kernels, graph_inputs, target_kernels
 from .artifact_types import (
     EXPORT_DESCRIPTOR_TYPE,
     EXPORT_READBACK_TYPE,
@@ -569,6 +569,7 @@ class ExportPrepareKernel(KernelBase):
             type(self),
             graph_inputs,
             artifact_types,
+            donor_profile,
             gate_kernels,
             materialize_module,
             axiom_adapter_module,
@@ -602,6 +603,14 @@ class ExportPrepareKernel(KernelBase):
         )
         if blocked:
             raise ValueError(f"{ref} refused by blocking gate report(s): {blocked}.")
+        fills = context.frame_metadata.get(
+            donor_profile.MEASUREMENT_ONLY_DONOR_FILLS_METADATA, ()
+        )
+        if fills and any(report.release_candidate for report in gate_reports.values()):
+            raise ValueError(
+                f"{ref} refuses release_candidate posture with measurement-only "
+                f"donor fills {', '.join(fills)}."
+            )
         bindings = (
             dict(canonical_document_param(context, ref, "bindings"))
             if "bindings" in context.params

@@ -1,7 +1,7 @@
 """Assembling a spec country's transport build into a release build (5b · 13).
 
 ``microcosm.build.spec_release_assembly`` reads what a transport build wrote
-under ``--out`` (its H5, export descriptor, calibration diagnostics, run
+under ``--out`` (its H5, export descriptor, calibration diagnostics, graph, run
 manifest and ``build-status.json``), as the UK national assembler reads its
 candidate's outputs, and writes the release directory that
 ``microcosm-publish-release-build`` publishes: BE's six contract files, with
@@ -13,25 +13,40 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from microcosm.build import release_publication, spec_release_assembly
+from microcosm.build.artifact_files import file_artifact
 from microcosm.build.spec_release_assembly import (
+    BUILD_STATUS_FILE,
+    RUN_MANIFEST_FILE,
     SpecReleaseAssemblyError,
     assemble_spec_release,
     main,
 )
-from microcosm.build.transport.cli import EXPORT_FILENAME
+from microcosm.build.transport.cli import EXPORT_FILENAME, GRAPH_FILENAME
 from microcosm.build.transport.compose import load_transport_spec
+from microcosm.build.transport.population_kernels import TransportCreateKernel
 from microcosm.data.contract import (
     BE_REQUIRED_RELEASE_FILES,
     ReleaseContractError,
     validate_release_dir,
 )
 from microcosm.data.release import publication_refusal
+from microcosm.frame.transport import DonorProfile
+from microcosm.graph import (
+    Node,
+    NodeReceipt,
+    Owned,
+    SourceRef,
+    StructuralDelta,
+    graph_from_json,
+    graph_to_json,
+)
 from test_support.microcosm_build.emitter import FakeEmitterClient
 from test_support.microcosm_build.spec_release import (
     BUILD_COMMIT,
@@ -65,6 +80,69 @@ def _sha256(path: Path) -> str:
 
 def _read(path: Path) -> dict:
     return json.loads(path.read_text())
+
+
+def _write_produced(build_path: Path, filename: str, key: str, data: bytes) -> None:
+    path = build_path / filename
+    path.write_bytes(data)
+    status_path = build_path / BUILD_STATUS_FILE
+    status = _read(status_path)
+    status["produced"][key] = file_artifact(path)
+    status_path.write_text(json.dumps(status))
+
+
+def _donor_profile(rent_choice: str) -> DonorProfile:
+    return DonorProfile(
+        name="populace-us-cps-asec",
+        version=3,
+        donor_sha256="a" * 64,
+        choices={
+            "assisted_renter_tenure": "rented_public_authority",
+            "blank_full_time_study": "read_false",
+            "housing_cost_contradicting_tenure": "tenure_wins",
+            "zero_rent_in_rented_tenure": rent_choice,
+        },
+    )
+
+
+def _with_create_receipt(build_path: Path, kernel: str, receipt: dict) -> None:
+    run = run_manifest("be")
+    create = NodeReceipt(
+        key="e" * 64,
+        hit=False,
+        seed=0,
+        kernel_ref=kernel,
+        kernel_impl_hash="c" * 64,
+        capabilities=TransportCreateKernel.capabilities,
+        receipt=receipt,
+    )
+    run = replace(run, nodes={**run.nodes, "be.create": create})
+    _write_produced(build_path, RUN_MANIFEST_FILE, "run_manifest", run.to_json_bytes())
+
+
+def _with_create_node(build_path: Path, kernel: str, **params: str) -> None:
+    create = Node(
+        id="be.create",
+        kernel=kernel,
+        outputs=(Owned("household", "household_id", "int64"),),
+        params=params,
+        structural=StructuralDelta.CREATE,
+        sources=("donor",),
+    )
+    graph = graph_from_json((build_path / GRAPH_FILENAME).read_text())
+    graph = replace(
+        graph,
+        nodes=(create, *graph.nodes),
+        sources=(SourceRef("donor", "populace-us-h5-v1"),),
+    )
+    _write_produced(build_path, GRAPH_FILENAME, "graph", graph_to_json(graph).encode())
+
+
+def _with_profiled_create(
+    build_path: Path, kernel: str, profile_text: str, receipt: dict
+) -> None:
+    _with_create_node(build_path, kernel, donor_profile=profile_text)
+    _with_create_receipt(build_path, kernel, receipt)
 
 
 def _expected_build(be_spec: dict, period: int = 2026) -> str:
@@ -311,6 +389,194 @@ def test_assembly_refuses_a_run_manifest_that_changed_after_the_build(
 
     with pytest.raises(SpecReleaseAssemblyError, match="manifest.json"):
         assemble_spec_release(build.path, country="be", out_dir=tmp_path / "releases")
+
+
+@pytest.mark.parametrize("missing", [True, False], ids=["missing", "changed"])
+def test_assembly_requires_the_graph_the_build_wrote(
+    tmp_path: Path, missing: bool
+) -> None:
+    build = write_transport_build_folder(tmp_path / "out")
+    graph = build.path / GRAPH_FILENAME
+    if missing:
+        graph.unlink()
+    else:
+        graph.write_bytes(graph.read_bytes() + b"\n")
+    releases = tmp_path / "releases"
+
+    with pytest.raises(SpecReleaseAssemblyError, match=r"graph\.json"):
+        assemble_spec_release(build.path, country="be", out_dir=releases)
+
+    assert not releases.exists()
+
+
+def test_assembly_requires_a_digest_for_the_present_graph(tmp_path: Path) -> None:
+    build = write_transport_build_folder(tmp_path / "out")
+    status_path = build.path / BUILD_STATUS_FILE
+    status = _read(status_path)
+    del status["produced"]["graph"]
+    status_path.write_text(json.dumps(status))
+    releases = tmp_path / "releases"
+
+    with pytest.raises(
+        SpecReleaseAssemblyError, match=r"records no SHA-256 for graph\.json"
+    ):
+        assemble_spec_release(build.path, country="be", out_dir=releases)
+
+    assert not releases.exists()
+
+
+@pytest.mark.parametrize("kernel_ref", ["transport.create@1", "transport.create@2"])
+def test_assembly_refuses_a_measurement_only_donor_fill_with_passing_gates(
+    tmp_path: Path, kernel_ref: str
+) -> None:
+    build = write_transport_build_folder(tmp_path / "out")
+    _with_create_receipt(
+        build.path,
+        kernel_ref,
+        {
+            "donor_profile": {
+                "choices": {"zero_rent_in_rented_tenure": "draw_from_paying_renters"}
+            }
+        },
+    )
+    releases = tmp_path / "releases"
+
+    with pytest.raises(
+        SpecReleaseAssemblyError,
+        match=(
+            "CREATE node 'be.create' recorded a measurement-only donor fill "
+            r"\(zero_rent_in_rented_tenure: draw_from_paying_renters\)"
+        ),
+    ):
+        assemble_spec_release(build.path, country="be", out_dir=releases)
+
+    assert not releases.exists()
+
+
+@pytest.mark.parametrize(
+    ("profile_text", "refusal"),
+    [
+        pytest.param(
+            _donor_profile("draw_from_paying_renters").canonical_text,
+            "measurement-only donor fill",
+            id="measurement-only-fill",
+        ),
+        pytest.param("{", "donor_profile", id="malformed-profile"),
+    ],
+)
+def test_assembly_checks_donor_profiles_on_non_create_graph_nodes(
+    tmp_path: Path, profile_text: str, refusal: str
+) -> None:
+    build = write_transport_build_folder(tmp_path / "out")
+    graph = graph_from_json((build.path / GRAPH_FILENAME).read_text())
+    calibrate = replace(
+        graph.node("be.calibrate"), params={"donor_profile": profile_text}
+    )
+    graph = replace(
+        graph,
+        nodes=tuple(
+            calibrate if node.id == calibrate.id else node for node in graph.nodes
+        ),
+    )
+    _write_produced(build.path, GRAPH_FILENAME, "graph", graph_to_json(graph).encode())
+    releases = tmp_path / "releases"
+
+    with pytest.raises(SpecReleaseAssemblyError, match=refusal):
+        assemble_spec_release(build.path, country="be", out_dir=releases)
+
+    assert not releases.exists()
+
+
+def test_assembly_refuses_an_unknown_structural_create_kernel(tmp_path: Path) -> None:
+    build = write_transport_build_folder(tmp_path / "out")
+    _with_create_node(build.path, "test.create@1")
+    releases = tmp_path / "releases"
+
+    with pytest.raises(
+        SpecReleaseAssemblyError,
+        match=(
+            r"structural CREATE node 'be\.create' uses unsupported "
+            r"kernel 'test\.create@1'"
+        ),
+    ):
+        assemble_spec_release(build.path, country="be", out_dir=releases)
+
+    assert not releases.exists()
+
+
+def test_assembly_refuses_a_create_node_without_a_receipt(tmp_path: Path) -> None:
+    build = write_transport_build_folder(tmp_path / "out")
+    _with_create_node(build.path, "transport.create@2")
+    releases = tmp_path / "releases"
+
+    with pytest.raises(
+        SpecReleaseAssemblyError,
+        match=r"CREATE node 'be\.create' has no matching 'transport\.create@2' receipt",
+    ):
+        assemble_spec_release(build.path, country="be", out_dir=releases)
+
+    assert not releases.exists()
+
+
+def test_assembly_refuses_an_orphan_create_receipt(tmp_path: Path) -> None:
+    build = write_transport_build_folder(tmp_path / "out")
+    _with_create_receipt(build.path, "transport.create@2", {})
+    releases = tmp_path / "releases"
+
+    with pytest.raises(
+        SpecReleaseAssemblyError,
+        match=r"CREATE receipts \['be\.create'\] have no matching nodes in graph\.json",
+    ):
+        assemble_spec_release(build.path, country="be", out_dir=releases)
+
+    assert not releases.exists()
+
+
+@pytest.mark.parametrize(
+    "receipt",
+    [
+        pytest.param({}, id="missing-profile"),
+        pytest.param(
+            {"donor_profile": {"choices": {}}},
+            id="different-choices",
+        ),
+    ],
+)
+def test_assembly_requires_create_receipt_choices_to_match_the_graph(
+    tmp_path: Path, receipt: dict
+) -> None:
+    build = write_transport_build_folder(tmp_path / "out")
+    _with_profiled_create(
+        build.path,
+        "transport.create@2",
+        _donor_profile("keep_zero").canonical_text,
+        receipt,
+    )
+    releases = tmp_path / "releases"
+
+    with pytest.raises(
+        SpecReleaseAssemblyError, match=r"CREATE node 'be\.create'.*donor_profile"
+    ):
+        assemble_spec_release(build.path, country="be", out_dir=releases)
+
+    assert not releases.exists()
+
+
+def test_assembly_accepts_matching_create_receipt_choices(tmp_path: Path) -> None:
+    build = write_transport_build_folder(tmp_path / "out")
+    profile = _donor_profile("keep_zero")
+    _with_profiled_create(
+        build.path,
+        "transport.create@2",
+        profile.canonical_text,
+        {"donor_profile": {"choices": dict(profile.choices)}},
+    )
+
+    assembled = assemble_spec_release(
+        build.path, country="be", out_dir=tmp_path / "releases"
+    )
+
+    assert assembled.release_dir.is_dir()
 
 
 def test_assembly_refuses_a_build_that_left_out_an_active_reference(

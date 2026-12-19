@@ -31,6 +31,9 @@ import test_support.microcosm_build.transport_create_payer_zero_baseline as paye
 import test_support.microcosm_build.transport_nz_toy as nz_toy_module
 import test_support.microcosm_build.transport_population as population_module
 from microcosm.build.transport.codecs import load_populace_us_h5
+from microcosm.build.transport.donor_profile import (
+    MEASUREMENT_ONLY_DONOR_FILLS_METADATA,
+)
 from microcosm.build.transport.population_kernels import (
     TRANSPORT_CREATE,
     TRANSPORT_CREATE_DECLARED,
@@ -680,7 +683,11 @@ def test_the_fill_through_create_changes_only_eligible_zero_rents(tmp_path, kern
             version1.frame.weights_for(entity).values,
         )
     pd.testing.assert_series_equal(filled.frame.strata, version1.frame.strata)
-    assert dict(filled.frame.metadata) == dict(version1.frame.metadata)
+    metadata = dict(filled.frame.metadata)
+    assert metadata.pop(MEASUREMENT_ONLY_DONOR_FILLS_METADATA) == (
+        f"{RENT_ZERO}: {FILL}",
+    )
+    assert metadata == dict(version1.frame.metadata)
     assert canonical_json(_without(filled.receipt, {"donor_profile"})) == (
         canonical_json(_without(version1.receipt, {"donor_profile"}))
     )

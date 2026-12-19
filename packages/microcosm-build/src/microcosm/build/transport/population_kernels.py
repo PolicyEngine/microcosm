@@ -74,7 +74,7 @@ from microcosm.graph import (
 from microcosm.graph.canonical import canonical_json
 from microcosm.graph.population import dtype_for_token
 
-from . import graph_inputs, target_kernels, unit_declarations
+from . import donor_profile, graph_inputs, target_kernels, unit_declarations
 from .artifact_types import TARGET_SURFACE_TYPE
 from .graph_inputs import (
     canonical_document_param,
@@ -184,6 +184,7 @@ class TransportCreateKernel(KernelBase):
             graph_inputs,
             target_kernels,
             unit_declarations,
+            donor_profile,
             transport_module,
             units_module,
             concepts_module,
@@ -331,18 +332,26 @@ class TransportCreateKernel(KernelBase):
             dtype=object,
         )
         surface = decode_target_surface(surface_bytes)
+        fills = (
+            donor_profile.measurement_only_donor_fills(profile.choices)
+            if profile is not None
+            else ()
+        )
+        metadata: dict[str, object] = {
+            "content_basis": donor.content_basis.value,
+            "donor_country": donor.donor_country,
+            "country": country,
+            "donor_currency": donor.currency,
+            "donor_time_period": donor.time_period,
+        }
+        if fills:
+            metadata[donor_profile.MEASUREMENT_ONLY_DONOR_FILLS_METADATA] = fills
         frame = Frame(
             tables,
             declaration.entity_schema()[0],
             {"household": weights},
             strata,
-            metadata={
-                "content_basis": donor.content_basis.value,
-                "donor_country": donor.donor_country,
-                "country": country,
-                "donor_currency": donor.currency,
-                "donor_time_period": donor.time_period,
-            },
+            metadata=metadata,
         )
         diagnostics = {
             unit.rule.entity: benefit_unit_diagnostics(

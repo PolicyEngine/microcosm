@@ -11,11 +11,13 @@ command wrote under ``--out``:
   there are none), the Microcosm commit, the Python and package versions and
   the digest of each JSON spec resource the build ran on (they must equal
   those of the spec this step loads), and the digests of the H5, its
-  descriptor, the diagnostics and the run manifest it wrote;
+  descriptor, the diagnostics, the graph and the run manifest it wrote;
 - ``skeleton.h5`` and ``export-descriptor.json``: the population, read back
   against its descriptor, and its period and weight entity;
 - ``calibration-diagnostics.json``: the calibration's diagnostics;
-- ``manifest.json``: the run manifest, whose gate nodes must all have passed.
+- ``graph.json``: the executed graph, whose donor profiles must allow release;
+- ``manifest.json``: the run manifest, whose gate nodes must all have passed
+  and whose CREATE donor profile choices must agree with the graph.
 
 From the country's spec it reads the release contract (the dataset file name,
 the release repository and the required files), the target and holdout
@@ -63,9 +65,11 @@ from microcosm.build.spec_release_files import (
     reform_validation_payload,
     source_coverage_payload,
 )
-from microcosm.build.transport.cli import EXPORT_FILENAME
+from microcosm.build.transport.cli import EXPORT_FILENAME, GRAPH_FILENAME
 from microcosm.build.transport.compose import load_transport_spec
+from microcosm.build.transport.donor_profile import measurement_only_donor_fills
 from microcosm.build.transport.terminal_kernels import validate_export
+from microcosm.build.transport.unit_declarations import CREATE_REFS
 from microcosm.data.build_checks import complete_build_checks
 from microcosm.data.contract import (
     REQUIRED_RELEASE_FILES,
@@ -75,7 +79,16 @@ from microcosm.data.contract import (
 )
 from microcosm.diagnostics import SUPPORTED_CALIBRATION_DIAGNOSTICS_SCHEMA_VERSIONS
 from microcosm.frame.adapters.axiom import AxiomEntityTableDataset
-from microcosm.graph import Capabilities, KernelRole, NodeReceipt, RunManifest
+from microcosm.frame.transport import parse_donor_profile
+from microcosm.graph import (
+    Capabilities,
+    Graph,
+    KernelRole,
+    NodeReceipt,
+    RunManifest,
+    StructuralDelta,
+    graph_from_json,
+)
 
 __all__ = [
     "BUILD_STATUS_FILE",
@@ -280,7 +293,7 @@ def _role(node: NodeReceipt) -> KernelRole:
 
 
 def _run_record(path: Path, country: str) -> tuple[RunManifest, dict[str, str]]:
-    """The run manifest and its gate outcomes; every gate must have passed.
+    """The run manifest and gate outcomes for a publishable run.
 
     ``known_failures`` lists each gate node whose outcome is neither ``pass``
     nor ``not_applicable`` and each rejected node, so refusing on it refuses
@@ -314,12 +327,90 @@ def _run_record(path: Path, country: str) -> tuple[RunManifest, dict[str, str]]:
         raise SpecReleaseAssemblyError(
             f"{path.name} records the release tier {tier!r}, not 'certified'."
         )
+    for node_id, node in run.nodes.items():
+        if node.kernel_ref not in CREATE_REFS:
+            continue
+        profile = node.receipt.get("donor_profile")
+        choices = profile.get("choices") if isinstance(profile, Mapping) else None
+        if isinstance(choices, Mapping) and (
+            fills := measurement_only_donor_fills(choices)
+        ):
+            raise SpecReleaseAssemblyError(
+                f"CREATE node {node_id!r} recorded a measurement-only donor fill "
+                f"({', '.join(fills)}). A build with this fill cannot be released."
+            )
     outcomes = {
         node_id: str(node.receipt.get("outcome"))
         for node_id, node in sorted(run.nodes.items())
         if _role(node) is KernelRole.GATE
     }
     return run, outcomes
+
+
+def _graph_record(path: Path, country: str) -> Graph:
+    try:
+        graph = graph_from_json(path.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError) as error:
+        raise SpecReleaseAssemblyError(
+            f"{path.name} is not a valid transport graph: {error}."
+        ) from error
+    if graph.country != country:
+        raise SpecReleaseAssemblyError(
+            f"{path.name} is a graph of {graph.country!r}, not {country!r}."
+        )
+    return graph
+
+
+def _require_release_donor_profiles(graph: Graph, run: RunManifest) -> None:
+    """Check the graph's profiles and match the shipped CREATE receipts to it."""
+    creates = {
+        node_id: receipt
+        for node_id, receipt in run.nodes.items()
+        if receipt.kernel_ref in CREATE_REFS
+    }
+    for node in graph.nodes:
+        choices = None
+        if "donor_profile" in node.params:
+            try:
+                choices = parse_donor_profile(node.params["donor_profile"]).choices
+            except (TypeError, ValueError) as error:
+                raise SpecReleaseAssemblyError(
+                    f"{GRAPH_FILENAME} node {node.id!r} has an invalid "
+                    f"donor_profile: {error}"
+                ) from error
+            if fills := measurement_only_donor_fills(choices):
+                raise SpecReleaseAssemblyError(
+                    f"{GRAPH_FILENAME} node {node.id!r} selects a measurement-only "
+                    f"donor fill ({', '.join(fills)}). A build with this fill cannot "
+                    "be released."
+                )
+        if node.kernel not in CREATE_REFS:
+            if node.structural is StructuralDelta.CREATE:
+                raise SpecReleaseAssemblyError(
+                    f"{GRAPH_FILENAME} structural CREATE node {node.id!r} uses "
+                    f"unsupported kernel {node.kernel!r}."
+                )
+            continue
+        receipt = creates.pop(node.id, None)
+        if receipt is None or receipt.kernel_ref != node.kernel:
+            raise SpecReleaseAssemblyError(
+                f"{GRAPH_FILENAME} CREATE node {node.id!r} has no matching "
+                f"{node.kernel!r} receipt in {RUN_MANIFEST_FILE}."
+            )
+        if choices is None and "donor_profile" not in receipt.receipt:
+            continue
+        profile = receipt.receipt.get("donor_profile")
+        recorded = profile.get("choices") if isinstance(profile, Mapping) else None
+        if not isinstance(recorded, Mapping) or recorded != choices:
+            raise SpecReleaseAssemblyError(
+                f"CREATE node {node.id!r} receipt donor_profile choices differ "
+                f"from {GRAPH_FILENAME}."
+            )
+    if creates:
+        raise SpecReleaseAssemblyError(
+            f"{RUN_MANIFEST_FILE} CREATE receipts {sorted(creates)} have no "
+            f"matching nodes in {GRAPH_FILENAME}."
+        )
 
 
 def _utc_stamp(value: str, label: str) -> str:
@@ -552,12 +643,12 @@ def assemble_spec_release(
     Raises:
         SpecReleaseAssemblyError: If the build cannot be published: it owes
             outputs; records no clean commit, no runtime or no spec digests;
-            ran on another spec; a file changed after the build wrote it; a
-            gate failed; its year has no release; its source coverage fails;
-            an earlier assembly is in the way; or the release contract
-            refuses the assembled directory. Nothing is left in the build
-            folder or the release directory then; ``out_dir`` itself may
-            have been created.
+            ran on another spec; a required build file is missing or changed;
+            a gate failed; a donor profile is invalid, selects a measurement-only
+            fill or disagrees with a CREATE receipt; its year has no release;
+            its source coverage fails; an earlier assembly is in the way; or
+            the release contract refuses the assembled directory. Only the
+            empty ``out_dir`` may be left behind after a refusal.
     """
     build_dir = Path(build_dir).absolute()
     out_dir = Path(out_dir).absolute()
@@ -591,10 +682,16 @@ def assemble_spec_release(
     produced = _mapping(status.get("produced"), f"{BUILD_STATUS_FILE} 'produced'")
     dataset_source = build_dir / EXPORT_FILENAME
     diagnostics_source = build_dir / BUILD_DIAGNOSTICS_FILE
+    graph_source = build_dir / GRAPH_FILENAME
+    run_source = build_dir / RUN_MANIFEST_FILE
     _require_produced(produced, "skeleton_dataset", dataset_source)
     _require_produced(produced, "calibration_diagnostics", diagnostics_source)
     _require_produced(produced, "export_descriptor", build_dir / EXPORT_DESCRIPTOR_FILE)
-    _require_produced(produced, "run_manifest", build_dir / RUN_MANIFEST_FILE)
+    _require_produced(produced, "run_manifest", run_source)
+    _require_produced(produced, "graph", graph_source)
+
+    run, gate_outcomes = _run_record(run_source, country)
+    _require_release_donor_profiles(_graph_record(graph_source, country), run)
 
     descriptor = _load_json(build_dir / EXPORT_DESCRIPTOR_FILE)
     try:
@@ -616,7 +713,6 @@ def assemble_spec_release(
             f"{EXPORT_DESCRIPTOR_FILE} names no 'weight_entity'."
         )
 
-    run, gate_outcomes = _run_record(build_dir / RUN_MANIFEST_FILE, country)
     feed = _mapping(resources.get("chronicle_feed"), "The spec's Chronicle feed")
     chronicle_commit = str(feed.get("source_commit"))
     release, build = spec_release_identity(

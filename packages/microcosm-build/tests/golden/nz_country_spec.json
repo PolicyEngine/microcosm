@@ -1,6 +1,6 @@
 {
   "country": "nz",
-  "fingerprint": "f5adca7859c480a2957cc2c7ad9dd2aac4f672fe15137a86ef8629c111bb309b",
+  "fingerprint": "b9972c23a0c9e0d4da6bafbc6716fb55899e6747eaea51979869102444232491",
   "gate_ids": [
     "calibration_per_family_fit",
     "demography_per_family_fit",
@@ -53,7 +53,7 @@
     "concept_mapping.json": "1d527c093870839cf535f34f8b4d4ad477547ed1aa57d7acb35087ce0ec974e8",
     "country_package.json": "2ab5232bf49b45763908864235bb21f3979fa8e30e9e08033d75a5af8d497571",
     "currency_bridge.json": "ddf6fdb30ce2b930496fcfe18e1c2848443ae0a5dbb4100e109403ec3620c6aa",
-    "donor_profile.json": "f8775a9c0c2904c2b209784bdf4109f04806eca37688bf57d86ed451691802b3",
+    "donor_profile.json": "f7e0a828ba2d68a4b6dd2ae83085bdf2326059ec16677ee210d1da49207dfe0a",
     "earnings_bands.json": "6b94358638cd30a05167a7297cfdf145e0abe522fc51e2d09236d9e6b7646786",
     "entitlement_graph.json": "d41a4575e2dd63dfa6a5accd710fd27e5e4ce3cfe271db99691cb57313b3a5ac",
     "export_contract.json": "3fb78dd3a6d1b0f59b6a2df8883f1a175b07a2a2f57f35c1eb89a8802c983993",

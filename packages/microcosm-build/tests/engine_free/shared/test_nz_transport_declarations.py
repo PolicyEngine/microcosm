@@ -8,8 +8,10 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import replace
 from functools import cache
 from hashlib import sha256
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import numpy as np
@@ -21,8 +23,10 @@ from hypothesis import strategies as st
 from microcosm.build.calibration_predicates import predicate_mask
 from microcosm.build.transport import compose
 from microcosm.build.transport.column_kernels import validate_receipt_contract
+from microcosm.build.transport.population_kernels import TRANSPORT_CREATE
 from microcosm.build.transport.reference_selection import validate_exemptions
 from microcosm.calibrate.ordered_kernels import _PARAMS
+from test_support.locked_versions import locked_versions
 from test_support.paths import paths_for
 
 
@@ -862,18 +866,20 @@ def test_every_real_create_column_is_a_canonical_concept_or_unit_output():
     } == {("household", "reference_person_id"): "Int64"}
 
 
-def test_the_create_inventory_fixture_is_the_pinned_donors_stored_payload():
-    """The fixture's bytes, donor identity and kernel ref match the package.
-
-    A donor re-pin or a new CREATE kernel ref fails here. A staging change
-    under the same kernel ref does not: this test cannot see what CREATE
-    returns, so the fixture's provenance says to rerun the probe then.
-    """
-    provenance = json.loads(
+@pytest.fixture
+def create_inventory_provenance():
+    return json.loads(
         _CREATE_INVENTORY.with_name(
             _CREATE_INVENTORY.name + ".provenance.json"
         ).read_text()
     )
+
+
+def test_the_create_inventory_fixture_is_the_pinned_donors_stored_payload(
+    create_inventory_provenance,
+):
+    """The capture's payload, donor identity and profile match the package."""
+    provenance = create_inventory_provenance
     assert (
         sha256(_CREATE_INVENTORY.read_bytes()).hexdigest()
         == provenance["payload_sha256"]
@@ -898,7 +904,45 @@ def test_the_create_inventory_fixture_is_the_pinned_donors_stored_payload():
     profile = parse_donor_profile(
         canonical_json(spec["resources"]["donor_profile"]).decode("utf-8")
     )
-    assert provenance["donor_profile"]["document_sha256"] == profile.sha256
+    recorded_profile = provenance["donor_profile"]
+    assert recorded_profile["document_sha256"] == profile.sha256
+    assert recorded_profile["profile"] == profile.name
+    assert recorded_profile["version"] == profile.version
+    assert recorded_profile["choices"] == profile.choices
+
+    if profile.choices.get("zero_rent_in_rented_tenure") == "draw_from_paying_renters":
+        rent = recorded_profile["receipt_counts"]["payer_zeros"]["rent"]
+        assert (
+            0
+            <= rent["excluded_households"]
+            == rent["zero_households_after"]
+            <= rent["zero_households"]
+        )
+        fill_map_sha256 = recorded_profile["fill_map_sha256"]
+        if rent["zero_households_after"] == rent["zero_households"]:
+            assert fill_map_sha256 is None
+        else:
+            assert fill_map_sha256 is not None
+            assert re.fullmatch(r"[0-9a-f]{64}", fill_map_sha256)
+
+
+def test_the_create_inventory_fixture_records_the_current_implementation_hash(
+    create_inventory_provenance,
+):
+    provenance = create_inventory_provenance
+    assert TRANSPORT_CREATE.ref == provenance["create_kernel"]
+    dependencies = TRANSPORT_CREATE.capabilities.dependencies
+    recorded = provenance["captured"]["dependencies"]
+    assert recorded == locked_versions(dependencies)
+    try:
+        installed = {name: version(name) for name in dependencies}
+    except PackageNotFoundError as error:
+        pytest.skip(f"CREATE dependency {error.name!r} is unavailable.")
+    if installed != recorded:
+        pytest.skip(f"CREATE hash was captured with {recorded}, not {installed}.")
+    assert provenance["create_implementation_hash"] == (
+        TRANSPORT_CREATE.implementation_hash()
+    )
 
 
 def test_nz_composes_against_the_real_profiled_inventory_alone():
@@ -1043,6 +1087,46 @@ def test_every_composed_battery_keeps_the_d1982_release_candidate_off():
     }
     assert "nz.gates.terminal" in composed
     assert composed == dict.fromkeys(composed, False)
+
+
+@pytest.mark.parametrize("battery_id", ["nz.gates.terminal", "nz.test.gates"])
+def test_nz_rent_fill_refuses_release_candidate_batteries(battery_id):
+    spec, config = _nz_composition_spec_and_config()
+    choices = spec["resources"]["donor_profile"]["choices"]
+    rent_zero = "zero_rent_in_rented_tenure"
+    choices[rent_zero] = "keep_zero"
+    if battery_id == "nz.gates.terminal":
+        battery = next(
+            node
+            for node in spec["resources"]["transport_graph"]["nodes"]
+            if node["id"] == battery_id
+        )
+        battery["params"]["release_candidate"] = True
+    else:
+
+        def extension(_spec, _config, skeleton):
+            battery = skeleton.node("nz.gates.terminal")
+            return (
+                replace(
+                    battery,
+                    id=battery_id,
+                    params={**battery.params, "release_candidate": True},
+                ),
+            )
+
+        config = replace(config, extensions=(extension,))
+
+    graph = compose.compose_transport_graph(spec, config)
+    assert graph.node(battery_id).params["release_candidate"] is True
+
+    choices[rent_zero] = "draw_from_paying_renters"
+    with pytest.raises(
+        ValueError,
+        match=r"measurement-only donor fills zero_rent_in_rented_tenure: draw_from_paying_renters",
+    ) as error:
+        compose.compose_transport_graph(spec, config)
+    assert battery_id in str(error.value)
+    assert "release_candidate" in str(error.value)
 
 
 def test_only_the_composed_standins_declare_the_measurement():
