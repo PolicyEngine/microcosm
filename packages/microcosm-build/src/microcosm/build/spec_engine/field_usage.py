@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 33534
+EXPECTED_AUTHORED_FIELD_COUNT = 33582
 EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18996
-EXPECTED_CONFIGURATION_FIELD_COUNT = 52530
+EXPECTED_CONFIGURATION_FIELD_COUNT = 52578
 
 
 class FieldUsageError(AssertionError):
@@ -340,7 +340,7 @@ def _path_inventory(rows: Sequence[tuple[str, object]]) -> tuple[int, str]:
 # Filled with reviewed values below.  Keeping them separate makes an accidental
 # wildcard broadening a source diff rather than an automatically accepted field.
 _PINS: dict[str, tuple[int, str]] = {
-    "battery": (842, '61eb788869d017d374f57101518b199c6ad8317fe8712276fd5c9561dc8314b6'),
+    "battery": (847, 'faa04f1923e407adac05e9a058f7cfb4b20d695e24a0de24f72057476ebf1d6d'),
     "bundle_country": (
         1,
         "d40841674279a8854f8eadd926c5da31938781c11fd5c7a1c156954abcae8324",
@@ -361,7 +361,7 @@ _PINS: dict[str, tuple[int, str]] = {
         320,
         "506aa3def1c3e1defecaf82552a3c257fcdacebfcbf51c3eed21856127c490d6",
     ),
-    "catalog_columns": (1647, '4321c975d5d1a4fdf17f9db45a40d23cf346b3ab16bd2689a63228b7cd2125f5'),
+    "catalog_columns": (1656, '520b8254b68e91b106baf5a998ad6151cb462cc4dac8b179693be0cf9b3022f2'),
     "country_manifest": (131, 'd72e5d3024e02447d85ff9c64a1c817331cc396728430a413efc4218c04c79ac'),
     "generated_authorities": (
         17784,
@@ -375,10 +375,7 @@ _PINS: dict[str, tuple[int, str]] = {
         1,
         "e6f1851db8754554dcbab4b09ca911a63ddba82fdd9743a7af542f216037bf9d",
     ),
-    "imputation_chaining": (
-        20,
-        "e910767eb8a7df05d22ec1a901a00580a3cd5aa26b66bf881b3297e47cca66b8",
-    ),
+    "imputation_chaining": (23, 'aeb1d68f2b50b1a4b1c8900d1073982b77acb1db4638905174b7ed7689e79c7d'),
     "imputation_concepts": (
         20,
         "18a2b6f4cd5c6296092e606243d7b7fb2f00fa513dfd7936aafdbb202407b43d",
@@ -387,7 +384,7 @@ _PINS: dict[str, tuple[int, str]] = {
         52,
         "bdf40812604e7cd35d68093fe14b7cd1371cb8ab8658fd6002b254610b062781",
     ),
-    "imputation_family_execution": (1799, '9fca57a60a5a200896ff857047174ce675252cd90647aec1b73eec8e33c50610'),
+    "imputation_family_execution": (1808, '2aba7b9657f7b50c313e8f7ee9a1ea4a249e2ea85497e60b215bc60a99b64fe2'),
     "imputation_gap_fill_schedule": (
         5,
         "deb4acc6f962df9eb458e4206e1a75a3fe596a9a9cdb9c9163e75fd8d4f7b77a",
@@ -404,8 +401,8 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "e1dd7dc5123ab0f39d08ea4939d98dd09a6fdb8e7449a7ca3125fb1ddbd5b4e9",
     ),
-    "imputation_producer_graph": (24800, '95b848a89a2f2bbdbc0336cade39f3c6efe72cd0e866d3139ee2d51020686d0e'),
-    "imputation_transfer_execution": (118, '62f68f5cc8fb9ce7bb71216b3e5eb005e0022b35bd6d50af0b44e750736dd9da'),
+    "imputation_producer_graph": (24813, 'e1e86e647adaf1cc2e2e70bdb515e5ff52331aa931f62058fa1d327567a69a98'),
+    "imputation_transfer_execution": (127, '716fa71608ede95cd97730a48f12d881d624b72d9fddefde6efa5bcfa9ad3a1b'),
     "imputation_waiver_records": (
         70,
         "8075fc95d112a7442fa1d9e0f5a6a6d27ad081039147569d635993219eeac92a",

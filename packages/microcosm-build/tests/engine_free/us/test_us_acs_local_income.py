@@ -561,10 +561,13 @@ def test_aligned_retp_stands_in_for_the_shared_analog_in_two_families_only():
 def test_the_shared_contract_is_unchanged_and_the_local_one_binds_the_extensions():
     shared = acs_transfer_execution_contract_identity()
     assert "person_predictor_extensions" not in shared
-    # The shared retirement predictor keeps its pension/regular-IRA analog.
-    assert shared["donor_combined_components"][
-        ACS_LOCAL_SHARED_RETIREMENT_FEATURE
-    ] == list(ACS_LOCAL_INCOME_SHARED_RETIREMENT_COMPONENTS)
+    # The transfer carries the federal memo amount, already counted in public.
+    shared_leaves = list(ACS_LOCAL_INCOME_SHARED_RETIREMENT_COMPONENTS)
+    shared_leaves.remove("taxable_federal_pension_income")
+    assert (
+        shared["donor_combined_components"][ACS_LOCAL_SHARED_RETIREMENT_FEATURE]
+        == shared_leaves
+    )
     assert ACS_LOCAL_OTHER_INCOME_FEATURE not in shared["person_optional_predictors"]
     local = acs_transfer_execution_contract_identity(
         person_predictor_extensions=ACS_LOCAL_INCOME_PREDICTOR_EXTENSIONS

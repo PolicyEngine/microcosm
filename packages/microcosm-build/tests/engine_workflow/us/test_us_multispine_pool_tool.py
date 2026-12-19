@@ -431,9 +431,10 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # (microcosm#1585 item 11) moves it again through the seed protocol.
             # microcosm#2040's regularised sign gate moves it again.
             # microcosm#453's child-disability stage moves it again.
+            # microcosm#2173's federal pension leaf moves it again.
             # microcosm#1928's adult-band fence for the L0+refit arm, in
             # ssi_take_up's docstring, moves it again through the seed protocol.
-            "spec_sha256": '3c0cae594a0f70c14c63ec47932e61c880776d18fe95d278fa2bae7c50b4d653',
+            "spec_sha256": '295b093523bd11dc02291204f88f54884f6073fb3a414bfb00fc582d527426c7',
         },
     }
 
@@ -858,7 +859,7 @@ def test_stacked_checkpoint_identity_binds_both_scale_controls_and_manifest(
     producer_schedule = identities["base"]["pool_code"]["gap_fill_producer_schedule"]
     assert producer_schedule["status"] == "all_producers_precede_activation"
     assert producer_schedule["direction_count"] == 2
-    assert producer_schedule["target_count"] == 50
+    assert producer_schedule["target_count"] == 51
     digests = {
         name: pool_tool._pool_checkpoint_identity_sha256(value)
         for name, value in identities.items()

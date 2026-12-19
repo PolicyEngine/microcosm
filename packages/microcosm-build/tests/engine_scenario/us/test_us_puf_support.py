@@ -72,3 +72,147 @@ def test_policyengine_broadcasts_annual_reported_enrollment_to_each_month(
         simulation.calculate("receives_wic", period),
         person_flags["receives_wic"].to_numpy(dtype=bool),
     )
+
+
+def test_policyengine_chip_reporter_is_not_disqualified_by_medicaid_at_interview() -> (
+    None
+):
+    """Microcosm #1412 end-to-end: a CHIP-only reporter (NOW_PCHIP=1, NOW_CAID=2,
+    NOW_MCAID=1) must not get has_medicaid_health_coverage_at_interview=True and
+    be disqualified from CHIP in policyengine-us."""
+    try:
+        from policyengine_us import Simulation
+    except ImportError:
+        pytest.skip("requires the policyengine-us [us] extra")
+
+    # Two identical NJ parent+child households at $50,000 wages (~250% FPL):
+    # - Household 1 child reports CHIP at interview (NOW_PCHIP=1, NOW_CAID=2, NOW_MCAID=1)
+    # - Household 2 child reports Medicaid at interview (NOW_CAID=1, NOW_PCHIP=2, NOW_MCAID=1)
+    person = pd.DataFrame(
+        {
+            "person_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+            "person_household_id": np.asarray([1, 1, 2, 2], dtype="int64"),
+            "person_tax_unit_id": np.asarray([10, 10, 20, 20], dtype="int64"),
+            "person_spm_unit_id": np.asarray([100, 100, 200, 200], dtype="int64"),
+            "person_family_id": np.asarray([1000, 1000, 2000, 2000], dtype="int64"),
+            "person_marital_unit_id": np.asarray(
+                [10000, 10001, 20000, 20001], dtype="int64"
+            ),
+            "A_AGE": [35, 8, 35, 8],
+            "A_SEX": [2, 1, 2, 1],
+            "WSAL_VAL": [50_000.0, 0.0, 50_000.0, 0.0],
+            "OI_VAL": [0.0, 0.0, 0.0, 0.0],
+            "OI_OFF": [0, 0, 0, 0],
+            "NOW_CAID": [2, 2, 2, 1],
+            "NOW_PCHIP": [2, 1, 2, 2],
+            "NOW_OTHMT": [2, 2, 2, 2],
+            "NOW_MCAID": [2, 1, 2, 1],
+            "NOW_GRP": [2, 2, 2, 2],
+            "NOW_MRK": [2, 2, 2, 2],
+        }
+    )
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame(
+                {
+                    "household_id": np.asarray([1, 2], dtype="int64"),
+                    "state_fips": np.asarray([34, 34], dtype="int64"),
+                }
+            ),
+            "tax_unit": pd.DataFrame(
+                {"tax_unit_id": np.asarray([10, 20], dtype="int64")}
+            ),
+            "spm_unit": pd.DataFrame(
+                {"spm_unit_id": np.asarray([100, 200], dtype="int64")}
+            ),
+            "family": pd.DataFrame(
+                {"family_id": np.asarray([1000, 2000], dtype="int64")}
+            ),
+            "marital_unit": pd.DataFrame(
+                {
+                    "marital_unit_id": np.asarray(
+                        [10000, 10001, 20000, 20001], dtype="int64"
+                    )
+                }
+            ),
+        },
+        US_SCHEMA,
+        {"household": Weights(np.asarray([1.0, 1.0]), WeightKind.DESIGN)},
+    )
+
+    derived = derive_us_cps_carried_inputs(frame).table("person").set_index("person_id")
+
+    def _simulate_child(parent_id: int, child_id: int) -> tuple[bool, float]:
+        situation = {
+            "people": {
+                "parent": {
+                    "age": {"2024": int(derived.loc[parent_id, "age"])},
+                    "employment_income_before_lsr": {
+                        "2024": float(
+                            derived.loc[parent_id, "employment_income_before_lsr"]
+                        )
+                    },
+                    "has_medicaid_health_coverage_at_interview": {
+                        "2024": bool(
+                            derived.loc[
+                                parent_id, "has_medicaid_health_coverage_at_interview"
+                            ]
+                        )
+                    },
+                    "has_other_means_tested_health_coverage_at_interview": {
+                        "2024": bool(
+                            derived.loc[
+                                parent_id,
+                                "has_other_means_tested_health_coverage_at_interview",
+                            ]
+                        )
+                    },
+                },
+                "child": {
+                    "age": {"2024": int(derived.loc[child_id, "age"])},
+                    "has_medicaid_health_coverage_at_interview": {
+                        "2024": bool(
+                            derived.loc[
+                                child_id, "has_medicaid_health_coverage_at_interview"
+                            ]
+                        )
+                    },
+                    "has_other_means_tested_health_coverage_at_interview": {
+                        "2024": bool(
+                            derived.loc[
+                                child_id,
+                                "has_other_means_tested_health_coverage_at_interview",
+                            ]
+                        )
+                    },
+                },
+            },
+            "families": {"family": {"members": ["parent", "child"]}},
+            "marital_units": {
+                "parent_mu": {"members": ["parent"]},
+                "child_mu": {"members": ["child"]},
+            },
+            "tax_units": {"tax_unit": {"members": ["parent", "child"]}},
+            "spm_units": {"spm_unit": {"members": ["parent", "child"]}},
+            "households": {
+                "household": {
+                    "members": ["parent", "child"],
+                    "state_code": {"2024": "NJ"},
+                }
+            },
+        }
+        sim = Simulation(situation=situation)
+        eligible = bool(sim.calculate("is_chip_eligible", "2024")[1])
+        chip_benefit = float(sim.calculate("chip", "2024")[1])
+        return eligible, chip_benefit
+
+    chip_reporter_eligible, chip_reporter_benefit = _simulate_child(1, 2)
+    medicaid_reporter_eligible, medicaid_reporter_benefit = _simulate_child(3, 4)
+
+    assert chip_reporter_eligible is True
+    assert chip_reporter_benefit > 0.0
+    assert medicaid_reporter_eligible is False
+    assert medicaid_reporter_benefit == 0.0
+    assert bool(derived.loc[2, "has_medicaid_health_coverage_at_interview"]) is False
+    assert bool(derived.loc[4, "has_medicaid_health_coverage_at_interview"]) is True

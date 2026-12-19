@@ -2,9 +2,21 @@
 
 Issue #1191 proposes binding the SOI and CBO wage targets to
 `irs_employment_income`. Its recommendation waited on one audit: whether builds
-from current main store PUF-channel wages net of elective deferrals. This folder
-holds the scripts and receipts of that audit. The report is the audit comment
-on the issue. Nothing here changes a build.
+from main at `7639ef8b0` (10 October 2026) store PUF-channel wages net of
+elective deferrals. This folder holds the scripts and receipts of that audit.
+The report is the audit comment on the issue. Nothing here changes a build.
+
+> **As of 10 October 2026, policyengine-us 2.2.1.** Every size in this folder
+> comes from the three files under "Files measured", and we computed the
+> engine's figures with that policyengine-us version. Since then, main's build
+> has started to age every PUF donor column to the build year
+> ([#2147](https://github.com/PolicyEngine/microcosm/pull/2147)), and main now
+> runs policyengine-us 2.180.7
+> ([#1985](https://github.com/PolicyEngine/microcosm/pull/1985)). The deferral
+> finding still held on main at `3028ebf3d` on 18 December 2026, and we haven't
+> measured its size on a build from that commit. The
+> [follow-up comment on #1191](https://github.com/PolicyEngine/microcosm/issues/1191#issuecomment-7848968305)
+> has the detail.
 
 ## Result
 

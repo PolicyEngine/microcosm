@@ -546,7 +546,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # docstring, moves it again.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '783a037655759f70b10fea28befcd790b6d7f05d548704d1f37a453592d17212'
+        == '813586fdda784200f22f99d2009439ceb58cb4bf58d0ce087ec38c24bb18008a'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
