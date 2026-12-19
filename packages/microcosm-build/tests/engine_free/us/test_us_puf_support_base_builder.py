@@ -979,10 +979,10 @@ def test_direct_immigration_path_uses_labor_force_status_ephemerally(
 # extended with measured A_LFSR for #767, and the base H5 loader at 5842909 (merge of #1887). Both H5 formats give the
 # loader the same data.
 _RAW_STAGE_CHECKPOINT_SHA256 = (
-    "afd5cce26f879df4cf8eadfca1eeee84c4e157ecf1644e8fe36b6971f51a8d66"  # HUB-REPIN
+    "6708a2e52671f9e28ec13a6e33b6956fb93a5441f2e9ac7da4c1ce275e942f4e"
 )
 _LOADED_BASE_CHECKPOINT_SHA256 = (
-    "49fccc0927e192335ae49774af361723702353ac68f4adad11d948fa4197bf8d"  # HUB-REPIN
+    "49fccc0927e192335ae49774af361723702353ac68f4adad11d948fa4197bf8d"
 )
 
 

@@ -459,7 +459,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#2173's federal pension leaf moves it again.
             # microcosm#767's humanitarian immigration controls, its attested
             # immigration kernel and its frozen legacy schedule move it again.
-            "spec_sha256": '9df9cb06fb77a5d7d1c0fab859baa96a88a00663b58524e5b4cf4ba4ccab8fad',
+            "spec_sha256": '8f37e60f604172adee1179928fdfe560641c38892692cd6b17c9005c4800f6c7',
         },
     }
 

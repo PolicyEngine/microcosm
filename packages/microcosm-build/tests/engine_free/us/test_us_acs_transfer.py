@@ -3624,13 +3624,13 @@ def test_adult_care_qualifying_rows_fails_closed_on_missing_structure(
 #: post_transfer_structure entry immigration_clock_age_bound (enabled
 #: only when the clock is a target).
 _DEFAULT_CONTRACT_SHA256 = (
-    "cf91e75c2b9dc65588e7814d2265b3340ed4b67e4d0bd85cb12f97b5aeac6783"
+    "9efdcfed4f5a1d0c2caa47100208aa75794a210b58d4f7749e708c17870e166d"
 )
 _DECLARED_PLAN_CONTRACT_SHA256 = (
-    "8fb9fec894d922a1a8ee4bb912415713792c02cc9f73b61b24a3b5680dfe3238"
+    "fbb0abe0a94b216afac99045286b0225978180609e1ed62e8c8866a46ff2b8ca"
 )
 _PREGNANCY_CONTRACT_SHA256 = (
-    "5b33bc2c5147674dfa0d8cc02effb8be1c1dffc390f6d69316914f2bb292ca23"
+    "8bf39d740db714932cc53648afd570f0f620fbf0639cdb85ae352c9aac9b07ee"
 )
 _EXTENSION_FEATURE = "__acs_transfer_fixture_interest_total"
 _EXTENSION_FAMILIES = {

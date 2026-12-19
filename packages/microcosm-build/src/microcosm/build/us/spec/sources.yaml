@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 37aa9e92003c3f5ba12fe34cd05628296bc5f45da53762462fbe3c36f40e2528
+  sha256: ff8afa6dd8a0d33234280ea8715a73a854d4abdd7fd9379200891e338d94a710
 stage_manifest:
   version: 1
   country: us
@@ -2416,12 +2416,13 @@ stages:
     their cited targets with a coarse band (the ASEC undercovers 2022-24 arrivals — the Ukraine parole
     pool saturates below its admin count); reconciling levels is the calibration lane''s job. DACA (arrival
     cohort among EAD holders) and CUBAN_HAITIAN_ENTRANT (nativity plus post-1980 arrival) keep their statutory
-    tests; other documented non-citizens stay LEGAL_PERMANENT_RESIDENT, the modal true status. years_since_us_entry (microcosm#776) is the time
-    period minus an arrival year drawn uniformly within the person''s PEINUSYR band, read in the codebook
-    of the person''s own ASEC vintage (Census re-bins the top codes every year) and bounded below by birth
-    year, clipped at zero, for the foreign-born (PRCITSHP 4/5); it is age for the US-born (PRCITSHP 1-3).
-    The draw has its own salt, so it never moves a status label. It counts from physical entry, not from
-    the grant of qualified status, so it runs long for people who adjusted status.'
+    tests; other documented non-citizens stay LEGAL_PERMANENT_RESIDENT, the modal true status. years_since_us_entry
+    (microcosm#776) is the time period minus an arrival year drawn uniformly within the person''s PEINUSYR
+    band, read in the codebook of the person''s own ASEC vintage (Census re-bins the top codes every year)
+    and bounded below by birth year, clipped at zero, for the foreign-born (PRCITSHP 4/5); it is age for
+    the US-born (PRCITSHP 1-3). The draw has its own salt, so it never moves a status label. It counts
+    from physical entry, not from the grant of qualified status, so it runs long for people who adjusted
+    status.'
 - stage: hours_worked
   survey: Census CPS ASEC
   source: https://www.census.gov/programs-surveys/cps.html

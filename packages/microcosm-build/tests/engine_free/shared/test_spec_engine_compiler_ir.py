@@ -22,7 +22,7 @@ from microcosm.build.spec_engine.model import (
 from microcosm.build.spec_engine.resolver import F0_CONTRACT_ONLY_KERNEL_IDS
 from test_support.microcosm_build.packaged_bundles import packaged_bundle
 
-US_SCHEDULE_SHA256 = '154cd01420268146cb235816bb2585c13d9fdc2b1f0fdb52e01b18299ba83b52'
+US_SCHEDULE_SHA256 = '0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926'
 
 
 @pytest.fixture(scope="module")

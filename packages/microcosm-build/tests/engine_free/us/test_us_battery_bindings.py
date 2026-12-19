@@ -127,14 +127,18 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # national line's current build on the shared rule (microcosm#2088),
         # then by its values, structural columns and summed term (María's
         # ruling of 16 December 2026).
+        # Moved by the humanitarian immigration target band on
+        # us_national_immigration_composition and the delivered-weight
+        # terminal entry us_national_immigration_composition_export
+        # (microcosm#767).
         "gates_manifest_sha256": (
-            "497ac8b2e46a9bc86f9fa8a0725d048e4ce098c7d694aaeb0e8680887a7633b9"
+            "0c6176a0c7192d7e8343b7209e480f43dc5599aee531f435bb24dcf8eb130718"
         ),
         "policy_sha256": (
-            "94cce5a6dbfb378ca4d162a83fd08908df7592fdb3d58fdc7f58feb1840aba7b"
+            "c10eeaa6577f636a8e7d147d75888e7ef87e1b8510c466614bab0a005c048a28"
         ),
         "spec_fingerprint": (
-            "1bdc8fb8bedacea638e1bfee82bf6cbfb45a6b331472c248d936d87a1c824344"
+            "61e8f1ef3c5be63a9a7c8aacba9705940a3949158d80aacd87b45f78ba17459d"
         ),
     },
     "us_local": {

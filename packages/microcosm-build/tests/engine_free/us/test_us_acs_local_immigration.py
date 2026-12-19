@@ -1849,9 +1849,10 @@ def test_a_larger_stock_selects_a_superset_of_acs_rows(low, high, seed) -> None:
 # Results are built without copying the input frame's tables (2.2 · 5).
 
 #: ``frame_contents_sha256`` of the fixture's result, measured before the
-#: stage stopped copying every table.
+#: stage stopped copying every table and updated for humanitarian status
+#: imputation and reconciliation (microcosm#767).
 _IMMIGRATION_RESULT_SHA256 = (
-    "d7fdcfb5b204226abd6b84ad40d72f11fd35278061f9ed050200a1e20d152a27"  # HUB-REPIN
+    "a189aef5f7813fcaca85bc9229505979b648eeb6292d6b681b61411499bc9c56"
 )
 
 
