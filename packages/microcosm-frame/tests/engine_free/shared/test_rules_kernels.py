@@ -117,6 +117,9 @@ class _PersonEngine:
 class _FamilyEngine:
     """Pure-Python engine with two family outputs, one tri-state code."""
 
+    def __init__(self):
+        self.calls = []
+
     def variable_metadata(self, name: str) -> VariableMetadata:
         metadata = {
             "family_support": VariableMetadata(
@@ -140,6 +143,7 @@ class _FamilyEngine:
     def materialize(
         self, bundle: Frame, variables: Sequence[str], period: int | str
     ) -> Mapping[str, np.ndarray]:
+        self.calls.append(tuple(variables))
         rent = bundle.table("family")["family_rent"].to_numpy(dtype=np.float64)
         available = {
             "family_support": np.maximum(
@@ -773,13 +777,23 @@ _POPULATION = {
 }
 
 
-def _family_counterfactual(override, *sources) -> pd.Series:
+def _counterfactual_frame() -> Frame:
     frame = _population_frame()
     # The first member by id differs from the first row in family 10 and
     # from the highest earner in family 21.
     frame.person["person_id"] = [2, 1, 3, 4, 5, 6]
     frame.person["earnings"] = [200.0, 300.0, 500.0, 600.0, 900.0, 800.0]
-    kernel = SimulateCounterfactualKernel({FAMILY_REF: _FamilyEngine()})
+    return frame
+
+
+def _family_counterfactual(
+    override, *sources, engine=None, frame=None, components=()
+) -> pd.Series:
+    if frame is None:
+        frame = _counterfactual_frame()
+    if engine is None:
+        engine = _FamilyEngine()
+    kernel = SimulateCounterfactualKernel({FAMILY_REF: engine, "second": engine})
     target = {"entity": "family", "column": "support"}
     node = Node(
         "rules.counterfactual",
@@ -793,6 +807,7 @@ def _family_counterfactual(override, *sources) -> pd.Series:
             "engine_ref": FAMILY_REF,
             "period": "2026-27",
             "variables": ("family_support",),
+            "components": json.dumps(components),
             "input_overrides": json.dumps(
                 [{"entity": "family", "column": "family_rent", **override}]
             ),
@@ -860,6 +875,102 @@ class TestCounterfactualColumns:
     def test_refuses_invalid_override_aggregation(self, source, match):
         with pytest.raises(ValueError, match=match):
             _family_counterfactual({"aggregation": "sum", **source})
+
+    @pytest.mark.parametrize(
+        "entity,column,options,match",
+        [
+            ("person", "earnings", {}, "require sum, max or first"),
+            ("person", "earnings", {"aggregation": "min"}, "require sum, max or first"),
+            ("family", "family_rent", {"aggregation": "max"}, "Same-entity"),
+            ("family", "family_rent", {"aggregation": None}, "Same-entity"),
+        ],
+    )
+    def test_refuses_source_aggregation_before_engine(
+        self, entity, column, options, match
+    ):
+        engine = _FamilyEngine()
+        with pytest.raises(ValueError, match=match):
+            _family_counterfactual(
+                {"value": 500},
+                {
+                    "source_entity": entity,
+                    "source_column": column,
+                    "coefficient": 1,
+                    **options,
+                },
+                engine=engine,
+            )
+        assert engine.calls == []
+
+    def test_refuses_later_override_before_first_engine(self):
+        engine = _FamilyEngine()
+        component = {
+            "engine_ref": "second",
+            "variables": ["family_support"],
+            "period": "2026-27",
+            "input_overrides": [
+                {
+                    "entity": "family",
+                    "column": "family_rent",
+                    "source_entity": "person",
+                    "source_column": "earnings",
+                    "aggregation": "min",
+                }
+            ],
+        }
+        with pytest.raises(ValueError, match="require sum, max or first"):
+            _family_counterfactual(
+                {"value": 500}, engine=engine, components=[component]
+            )
+        assert engine.calls == []
+
+    @pytest.mark.parametrize(
+        "aggregation,pair",
+        [
+            ("sum", [np.nan, 100.0]),
+            ("max", [-np.inf, 100.0]),
+            ("first", [np.inf, 100.0]),
+            ("sum", [1e308, 1e308]),
+        ],
+    )
+    def test_refuses_nonfinite_override_before_and_after_reduction(
+        self, aggregation, pair
+    ):
+        frame = _counterfactual_frame()
+        frame.person.loc[:1, "earnings"] = pair
+        engine = _FamilyEngine()
+        with pytest.raises(ValueError, match="override values must be finite"):
+            _family_counterfactual(
+                {
+                    "source_entity": "person",
+                    "source_column": "earnings",
+                    "aggregation": aggregation,
+                },
+                engine=engine,
+                frame=frame,
+            )
+        assert engine.calls == []
+
+    def test_refuses_missing_override_after_group_reindex(self):
+        # NumPy equates these ids during frame validation, but pandas cannot
+        # reindex the out-of-order integer groups by boolean family ids.
+        frame = _counterfactual_frame()
+        frame.person["person_family_id"] = [1, 1, 0, 0, 0, 1]
+        family = frame.table("family")
+        family.drop(index=[2, 3], inplace=True)
+        family["family_id"] = [False, True]
+        engine = _FamilyEngine()
+        with pytest.raises(ValueError, match="override values must be finite"):
+            _family_counterfactual(
+                {
+                    "source_entity": "person",
+                    "source_column": "earnings",
+                    "aggregation": "sum",
+                },
+                engine=engine,
+                frame=frame,
+            )
+        assert engine.calls == []
 
     def test_source_terms_read_original_frame_and_mask_before_aggregation(self):
         support = _family_counterfactual(
