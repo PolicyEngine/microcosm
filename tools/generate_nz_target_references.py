@@ -261,11 +261,12 @@ WFF_UNIVERSE_COLUMN = f"{WFF_INCOME_COLUMN}_universe_status"
 WFF_INCOME_DIMENSION = "family_scheme_income_band_source_label"
 WFF_INCOME_CREDITS = ("wff", "ftc", "iwtc", "bstc")
 WFF_PARKING_REASON = (
-    "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially "
-    "for MFTC. Budget 2025 introduced first-year Best Start income testing for "
-    "births from April 2026 and the 2026 IWTC increase changed eligibility by "
-    "income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main "
-    "Estimates for credit amounts (PolicyEngine/chronicle#500)."
+    "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full "
+    "entitlement, especially for MFTC. Budget 2025 introduced first-year Best "
+    "Start income testing for births from April 2026. The 2026 IWTC increase "
+    "changed which families receive IWTC or any WFF at a given income. Wave 4 "
+    "will use FY2026/27 Vote Revenue Main Estimates for credit amounts "
+    "(PolicyEngine/chronicle#500)."
 )
 WFF_CHILD_COUNTS = (
     ("1", ("1_child",)),

@@ -1,6 +1,6 @@
 {
   "country": "nz",
-  "fingerprint": "bf09f3514e83de25e9352371e566284f92b5388baf19584c614ad54597bd08b7",
+  "fingerprint": "f73151fe5f1139af1bfc71e116a4fdd95cc415465e2b4a26d13b1eceab44a3d6",
   "gate_ids": [
     "calibration_per_family_fit",
     "demography_per_family_fit",
@@ -79,7 +79,7 @@
     "reference_intervals.json": "ce507d167092184764de7b09a2228961e3797ffebd9482fdfd904118fc1c0037",
     "reference_inventory.json": "1892740b7059b5af526e3f18dcbcb7ff917cbacfeb546818aeeee70d27e681c7",
     "reference_profiles.json": "d78c5f4f5b3065f4f0da82aa72afe926636e6e7ecffee2d6872ed3c34e8990ed",
-    "reference_selection.json": "0623831a92d605ab218fcb23e9478a7968f0d66aaaa5ce17b6e3c5716f4cc0f5",
+    "reference_selection.json": "aaaad8d5447eee8dafdf41c8e50c899ebdc0988df6f0a3fb5e60f1690a41a85d",
     "release_contract.json": "0c2cf38da9ce619070f12a819556a9954ce92dcae9afde3006ee170d30e37ac4",
     "rent_bands.json": "1feccbe80fe662bf14a11ab1a3a4047dd8cf62d0f813112aa2aa248799e620ed",
     "reporting_classifiers.json": "60f0936a9cab3776affda81e2612174dbc2192947630e9cc037b9b11277ca4d2",
@@ -91,7 +91,7 @@
     "spec/sources.yaml": "bf9d84e233fbb3ebd84c2104f07510f370ea560645fd360fc759de95fcb1303a",
     "spec/spine.yaml": "b3e6a2832ff7671777cae113b7fc45f5e3492bb519526f229118d0851083533e",
     "spec/vintages.yaml": "1ecc1a3f952bd25b834c394314e8c933ddb5b095fd64ba492dddb03e3cdd803e",
-    "target_references.json": "43aa5ba1a050c260d7962a7b57626f17bc7ba746dc961f974675ad9f6918f135",
+    "target_references.json": "e4d1b174ecc9bc52836d4bc26e5379e163c642a87339b1a05ee608e33684f42a",
     "transport_atomic_geography_support.json": "53465827f67c87aaf5a06c305c082cbf1e6cdf28f3843e853d1e012635517d10",
     "transport_graph.json": "bafbda5ff80fe6a5c746fc653d2857708284b1b18da0a117d728d185fc33c9d2",
     "transport_inputs.json": "c34185f8dcdf8e75088bacf7c763b05f8de7dbff414602576fd707b67d9dfa16"

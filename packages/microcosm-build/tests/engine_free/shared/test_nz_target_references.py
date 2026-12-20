@@ -310,10 +310,15 @@ def test_composed_fit_uses_only_the_16_selected_wff_counts(profile):
 
 
 def test_wff_counts_and_winter_energy_payment_match_the_pinned_feed(artifact):
-    rows = [row for row in _rows() if row["family"] == "working_for_families"]
+    # Resolve FTC aging and the family-income measurement before compiling.
+    document = compose.transport_resource(
+        compose.load_transport_spec("nz"), "target_references"
+    )
+    references = document["target_references"]
+    rows = [row for row in references if row["family"] == "working_for_families"]
     (wep,) = [
         row
-        for row in _rows()
+        for row in references
         if row["name"] == "treasury_winter_energy_payment_expenditure"
     ]
     assert wep["measure"] == "winter_energy_payment_amount_per_winter_period"

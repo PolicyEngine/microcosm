@@ -43149,7 +43149,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -43164,7 +43164,7 @@
         },
         "target_label": "IRD TY2024 Families with non-zero In-work Tax Credit entitlement"
       },
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500)."
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500)."
     },
     {
       "name": "ird_bstc_recipient_families",
@@ -43203,7 +43203,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -43218,7 +43218,7 @@
         },
         "target_label": "IRD TY2024 Families with non-zero Best Start Tax Credit entitlement"
       },
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500)."
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500)."
     },
     {
       "name": "ird_mftc_recipient_families",
@@ -43257,7 +43257,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -43272,7 +43272,7 @@
         },
         "target_label": "IRD TY2024 Families with non-zero Minimum Family Tax Credit entitlement"
       },
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500)."
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500)."
     },
     {
       "name": "ird_wff_supported_children",
@@ -43610,7 +43610,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -43626,7 +43626,7 @@
         "target_label": "IRD TY2024 WFF recipient families with scheme income up to $30,000"
       },
       "filter": "wff_income_b01_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 6
     },
@@ -43749,7 +43749,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -43765,7 +43765,7 @@
         "target_label": "IRD TY2024 IWTC recipient families with scheme income up to $30,000"
       },
       "filter": "wff_income_b01_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 6
     },
@@ -43820,7 +43820,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -43836,7 +43836,7 @@
         "target_label": "IRD TY2024 BSTC recipient families with scheme income up to $30,000"
       },
       "filter": "wff_income_b01_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 6
     },
@@ -43885,7 +43885,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -43901,7 +43901,7 @@
         "target_label": "IRD TY2024 WFF recipient families with scheme income over $30,000 and up to $45,000"
       },
       "filter": "wff_income_b02_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 3
     },
@@ -44015,7 +44015,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -44031,7 +44031,7 @@
         "target_label": "IRD TY2024 IWTC recipient families with scheme income over $30,000 and up to $45,000"
       },
       "filter": "wff_income_b02_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 3
     },
@@ -44080,7 +44080,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -44096,7 +44096,7 @@
         "target_label": "IRD TY2024 BSTC recipient families with scheme income over $30,000 and up to $45,000"
       },
       "filter": "wff_income_b02_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 3
     },
@@ -44145,7 +44145,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -44161,7 +44161,7 @@
         "target_label": "IRD TY2024 WFF recipient families with scheme income over $45,000 and up to $60,000"
       },
       "filter": "wff_income_b03_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 3
     },
@@ -44275,7 +44275,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -44291,7 +44291,7 @@
         "target_label": "IRD TY2024 IWTC recipient families with scheme income over $45,000 and up to $60,000"
       },
       "filter": "wff_income_b03_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 3
     },
@@ -44340,7 +44340,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -44356,7 +44356,7 @@
         "target_label": "IRD TY2024 BSTC recipient families with scheme income over $45,000 and up to $60,000"
       },
       "filter": "wff_income_b03_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 3
     },
@@ -44405,7 +44405,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -44421,7 +44421,7 @@
         "target_label": "IRD TY2024 WFF recipient families with scheme income over $60,000 and up to $75,000"
       },
       "filter": "wff_income_b04_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 3
     },
@@ -44535,7 +44535,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -44551,7 +44551,7 @@
         "target_label": "IRD TY2024 IWTC recipient families with scheme income over $60,000 and up to $75,000"
       },
       "filter": "wff_income_b04_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 3
     },
@@ -44600,7 +44600,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -44616,7 +44616,7 @@
         "target_label": "IRD TY2024 BSTC recipient families with scheme income over $60,000 and up to $75,000"
       },
       "filter": "wff_income_b04_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 3
     },
@@ -44665,7 +44665,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -44681,7 +44681,7 @@
         "target_label": "IRD TY2024 WFF recipient families with scheme income over $75,000 and up to $90,000"
       },
       "filter": "wff_income_b05_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 3
     },
@@ -44795,7 +44795,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -44811,7 +44811,7 @@
         "target_label": "IRD TY2024 IWTC recipient families with scheme income over $75,000 and up to $90,000"
       },
       "filter": "wff_income_b05_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 3
     },
@@ -44860,7 +44860,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -44876,7 +44876,7 @@
         "target_label": "IRD TY2024 BSTC recipient families with scheme income over $75,000 and up to $90,000"
       },
       "filter": "wff_income_b05_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 3
     },
@@ -44927,7 +44927,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -44943,7 +44943,7 @@
         "target_label": "IRD TY2024 WFF recipient families with scheme income over $90,000 and up to $110,000"
       },
       "filter": "wff_income_b06_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 4
     },
@@ -45060,7 +45060,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -45076,7 +45076,7 @@
         "target_label": "IRD TY2024 IWTC recipient families with scheme income over $90,000 and up to $110,000"
       },
       "filter": "wff_income_b06_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 4
     },
@@ -45127,7 +45127,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -45143,7 +45143,7 @@
         "target_label": "IRD TY2024 BSTC recipient families with scheme income over $90,000 and up to $110,000"
       },
       "filter": "wff_income_b06_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 4
     },
@@ -45198,7 +45198,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -45214,7 +45214,7 @@
         "target_label": "IRD TY2024 WFF recipient families with scheme income over $110,000 and up to $140,000"
       },
       "filter": "wff_income_b07_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 6
     },
@@ -45337,7 +45337,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -45353,7 +45353,7 @@
         "target_label": "IRD TY2024 IWTC recipient families with scheme income over $110,000 and up to $140,000"
       },
       "filter": "wff_income_b07_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 6
     },
@@ -45408,7 +45408,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -45424,7 +45424,7 @@
         "target_label": "IRD TY2024 BSTC recipient families with scheme income over $110,000 and up to $140,000"
       },
       "filter": "wff_income_b07_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 6
     },
@@ -45485,7 +45485,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -45501,7 +45501,7 @@
         "target_label": "IRD TY2024 WFF recipient families with scheme income over $140,000"
       },
       "filter": "wff_income_b08_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 9
     },
@@ -45633,7 +45633,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -45649,7 +45649,7 @@
         "target_label": "IRD TY2024 IWTC recipient families with scheme income over $140,000"
       },
       "filter": "wff_income_b08_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 9
     },
@@ -45710,7 +45710,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+        "parking_reason": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
         "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
       },
       "hierarchy": {
@@ -45726,7 +45726,7 @@
         "target_label": "IRD TY2024 BSTC recipient families with scheme income over $140,000"
       },
       "filter": "wff_income_b08_indicator",
-      "notes": "TY2024 claims lack a take-up bridge to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026 and the 2026 IWTC increase changed eligibility by income, including for any WFF. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
+      "notes": "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full entitlement, especially for MFTC. Budget 2025 introduced first-year Best Start income testing for births from April 2026. The 2026 IWTC increase changed which families receive IWTC or any WFF at a given income. Wave 4 will use FY2026/27 Vote Revenue Main Estimates for credit amounts (PolicyEngine/chronicle#500).",
       "value_operation": "sum",
       "expected_member_count": 9
     }

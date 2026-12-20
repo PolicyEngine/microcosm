@@ -675,6 +675,7 @@ def test_nz_executable_support_keeps_region99_separate_from_ta999():
 
 
 _MEASUREMENT = "ird_taxable_income_ty2027_v1"
+_WFF_MEASUREMENT = "ird_wff_family_scheme_income_ty2027_v1"
 _BRIDGE_AND_REGION = {
     ("person", "region_code"),
     ("family", "accommodation_supplement_base_rate_weekly_amount"),
@@ -1220,23 +1221,40 @@ def test_every_composed_battery_keeps_the_d1982_release_candidate_off():
 
 
 def test_only_the_composed_standins_declare_the_measurement():
-    """R2C-1 across every branch: each calibration's declarers are its stand-in and wage cents node."""
+    """Each calibration branch declares one producer for each measurement."""
     _, _, graph, _ = _nz_composed()
-    declarers = sorted(
-        node.id for node in graph.nodes if "measurement_id" in node.params
-    )
-    assert declarers == sorted(
-        node.id
+    declarers = {
+        node.id: node.params["measurement_id"]
         for node in graph.nodes
-        if node.kernel == "measure.combine@1" or node.id.endswith(".earnings.cents")
-    )
-    calibrations = [
-        node for node in graph.nodes if node.kernel.startswith("calibrate.")
+        if "measurement_id" in node.params
+    }
+    producers = {
+        "income.standin": _MEASUREMENT,
+        "earnings.cents": "ird_wage_salary_ty2027_v1",
+        "wff.cents": _WFF_MEASUREMENT,
+    }
+    branches = [
+        node.id.removesuffix(".calibrate")
+        for node in graph.nodes
+        if node.kernel.startswith("calibrate.")
     ]
-    assert len(declarers) == 2 * len(calibrations)
-    assert {
-        node.params["measurement_id"] for node in graph.nodes if node.id in declarers
-    } == {_MEASUREMENT, "ird_wage_salary_ty2027_v1"}
+    assert declarers == {
+        f"{branch}.{suffix}": measurement
+        for branch in branches
+        for suffix, measurement in producers.items()
+    }
+    for branch in branches:
+        prepare = graph.node(f"{branch}.targets.prepare")
+        tables = json.loads(prepare.params["intervals"])["tables"]
+        scaling = {
+            table["id"]: table["scaling"] for table in tables if "scaling" in table
+        }
+        profile = {"nz.v.V1": "low", "nz.v.V2": "high"}.get(branch, "central")
+        for table in (
+            "ird_taxable_income_standin_ty2024",
+            "ird_wff_family_scheme_income_ty2024",
+        ):
+            assert scaling[table]["factor_id"] == f"ird_ty2024_to_ty2027_{profile}"
 
 
 def test_every_calibration_node_has_its_own_standin_as_the_only_writer():
@@ -2006,7 +2024,7 @@ _INCOME_EVIDENCE = {
 
 
 def test_the_income_evidence_readers_name_the_measurement_but_dont_declare_it():
-    """R2C-1: the stand-ins are the only nodes that declare measurement_id.
+    """R2C-1: only income producers declare measurement_id.
 
     measurement_proofs counts every node upstream of a calibration that
     declares the measurement's id and needs exactly one. The three readers
@@ -2021,14 +2039,10 @@ def test_the_income_evidence_readers_name_the_measurement_but_dont_declare_it():
     spec = _spec()
     rows = spec["resources"]["transport_graph"]["nodes"]
     declarers = [row["id"] for row in rows if "measurement_id" in row.get("params", {})]
-    assert declarers == [
-        row["id"]
-        for row in rows
-        if row["kernel"] == "measure.combine@1" or row["id"].endswith(".earnings.cents")
-    ]
-    assert declarers == ["nz.earnings.cents", "nz.income.standin"]
+    assert declarers == ["nz.earnings.cents", "nz.income.standin", "nz.wff.cents"]
     by_id = {row["id"]: row for row in rows}
     assert by_id["nz.income.standin"]["params"]["measurement_id"] == _MEASUREMENT
+    assert by_id["nz.wff.cents"]["params"]["measurement_id"] == _WFF_MEASUREMENT
     assert (
         by_id["nz.earnings.cents"]["params"]["measurement_id"]
         == "ird_wage_salary_ty2027_v1"
