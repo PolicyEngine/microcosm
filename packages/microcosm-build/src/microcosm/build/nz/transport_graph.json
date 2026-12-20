@@ -285,12 +285,12 @@
         },
         {
           "entity": "person",
-          "column": "ta_code",
+          "column": "person_ta_code",
           "dtype": "string"
         }
       ],
       "params": {
-        "columns": "{\"household_region_code\":\"region_code\",\"ta_code\":\"ta_code\"}"
+        "columns": "{\"household_region_code\":\"region_code\",\"ta_code\":\"person_ta_code\"}"
       }
     },
     {
@@ -1961,7 +1961,7 @@
             "age",
             "sex",
             "region_code",
-            "ta_code",
+            "person_ta_code",
             "partner_person_id",
             "parent_1_person_id",
             "parent_2_person_id",
@@ -3099,7 +3099,7 @@
             "age",
             "sex",
             "region_code",
-            "ta_code",
+            "person_ta_code",
             "partner_person_id",
             "parent_1_person_id",
             "parent_2_person_id",

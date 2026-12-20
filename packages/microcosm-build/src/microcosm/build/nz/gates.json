@@ -244,7 +244,7 @@
           },
           {
             "entity": "person",
-            "column": "ta_code",
+            "column": "person_ta_code",
             "reason": "geography.person_location@1 projects the household territorial authority to each person; it carries assignment, not donor support."
           }
         ]

@@ -451,7 +451,7 @@ def test_all_51_family_bindings_use_matching_regions_and_prepared_type_measures(
             "age": [30] * 17,
             "sex": ["female"] * 17,
             "region_code": _REGIONS,
-            "ta_code": ["001"] * 17,
+            "person_ta_code": ["001"] * 17,
         }
     )
     tables = prepare_calibration_columns(

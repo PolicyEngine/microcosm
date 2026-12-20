@@ -2915,7 +2915,7 @@ H34_STRUCTURAL = (
     ("household", "as_area"),
     ("household", "as_area_alt"),
     ("person", "region_code"),
-    ("person", "ta_code"),
+    ("person", "person_ta_code"),
 )
 H44_REFUSED = (
     "person.employment_income",

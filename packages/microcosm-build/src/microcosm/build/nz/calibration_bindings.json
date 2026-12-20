@@ -9,7 +9,7 @@
       "age",
       "sex",
       "region_code",
-      "ta_code",
+      "person_ta_code",
       "person_id",
       "person_household_id",
       "partner_person_id",
@@ -109,7 +109,7 @@
           "99"
         ]
       },
-      "ta_code": {
+      "person_ta_code": {
         "values": [
           "001",
           "002",
@@ -8087,7 +8087,7 @@
       "name": "ta_001_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "001"
         }
@@ -8098,7 +8098,7 @@
       "name": "ta_002_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "002"
         }
@@ -8109,7 +8109,7 @@
       "name": "ta_003_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "003"
         }
@@ -8120,7 +8120,7 @@
       "name": "ta_011_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "011"
         }
@@ -8131,7 +8131,7 @@
       "name": "ta_012_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "012"
         }
@@ -8142,7 +8142,7 @@
       "name": "ta_013_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "013"
         }
@@ -8153,7 +8153,7 @@
       "name": "ta_015_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "015"
         }
@@ -8164,7 +8164,7 @@
       "name": "ta_016_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "016"
         }
@@ -8175,7 +8175,7 @@
       "name": "ta_017_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "017"
         }
@@ -8186,7 +8186,7 @@
       "name": "ta_018_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "018"
         }
@@ -8197,7 +8197,7 @@
       "name": "ta_019_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "019"
         }
@@ -8208,7 +8208,7 @@
       "name": "ta_020_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "020"
         }
@@ -8219,7 +8219,7 @@
       "name": "ta_021_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "021"
         }
@@ -8230,7 +8230,7 @@
       "name": "ta_022_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "022"
         }
@@ -8241,7 +8241,7 @@
       "name": "ta_023_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "023"
         }
@@ -8252,7 +8252,7 @@
       "name": "ta_024_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "024"
         }
@@ -8263,7 +8263,7 @@
       "name": "ta_025_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "025"
         }
@@ -8274,7 +8274,7 @@
       "name": "ta_026_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "026"
         }
@@ -8285,7 +8285,7 @@
       "name": "ta_027_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "027"
         }
@@ -8296,7 +8296,7 @@
       "name": "ta_028_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "028"
         }
@@ -8307,7 +8307,7 @@
       "name": "ta_029_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "029"
         }
@@ -8318,7 +8318,7 @@
       "name": "ta_030_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "030"
         }
@@ -8329,7 +8329,7 @@
       "name": "ta_031_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "031"
         }
@@ -8340,7 +8340,7 @@
       "name": "ta_032_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "032"
         }
@@ -8351,7 +8351,7 @@
       "name": "ta_033_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "033"
         }
@@ -8362,7 +8362,7 @@
       "name": "ta_034_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "034"
         }
@@ -8373,7 +8373,7 @@
       "name": "ta_035_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "035"
         }
@@ -8384,7 +8384,7 @@
       "name": "ta_036_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "036"
         }
@@ -8395,7 +8395,7 @@
       "name": "ta_037_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "037"
         }
@@ -8406,7 +8406,7 @@
       "name": "ta_038_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "038"
         }
@@ -8417,7 +8417,7 @@
       "name": "ta_039_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "039"
         }
@@ -8428,7 +8428,7 @@
       "name": "ta_040_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "040"
         }
@@ -8439,7 +8439,7 @@
       "name": "ta_041_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "041"
         }
@@ -8450,7 +8450,7 @@
       "name": "ta_042_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "042"
         }
@@ -8461,7 +8461,7 @@
       "name": "ta_043_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "043"
         }
@@ -8472,7 +8472,7 @@
       "name": "ta_044_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "044"
         }
@@ -8483,7 +8483,7 @@
       "name": "ta_045_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "045"
         }
@@ -8494,7 +8494,7 @@
       "name": "ta_046_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "046"
         }
@@ -8505,7 +8505,7 @@
       "name": "ta_047_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "047"
         }
@@ -8516,7 +8516,7 @@
       "name": "ta_048_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "048"
         }
@@ -8527,7 +8527,7 @@
       "name": "ta_049_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "049"
         }
@@ -8538,7 +8538,7 @@
       "name": "ta_050_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "050"
         }
@@ -8549,7 +8549,7 @@
       "name": "ta_051_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "051"
         }
@@ -8560,7 +8560,7 @@
       "name": "ta_052_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "052"
         }
@@ -8571,7 +8571,7 @@
       "name": "ta_053_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "053"
         }
@@ -8582,7 +8582,7 @@
       "name": "ta_054_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "054"
         }
@@ -8593,7 +8593,7 @@
       "name": "ta_055_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "055"
         }
@@ -8604,7 +8604,7 @@
       "name": "ta_056_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "056"
         }
@@ -8615,7 +8615,7 @@
       "name": "ta_057_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "057"
         }
@@ -8626,7 +8626,7 @@
       "name": "ta_058_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "058"
         }
@@ -8637,7 +8637,7 @@
       "name": "ta_059_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "059"
         }
@@ -8648,7 +8648,7 @@
       "name": "ta_060_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "060"
         }
@@ -8659,7 +8659,7 @@
       "name": "ta_062_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "062"
         }
@@ -8670,7 +8670,7 @@
       "name": "ta_063_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "063"
         }
@@ -8681,7 +8681,7 @@
       "name": "ta_064_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "064"
         }
@@ -8692,7 +8692,7 @@
       "name": "ta_065_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "065"
         }
@@ -8703,7 +8703,7 @@
       "name": "ta_066_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "066"
         }
@@ -8714,7 +8714,7 @@
       "name": "ta_068_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "068"
         }
@@ -8725,7 +8725,7 @@
       "name": "ta_069_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "069"
         }
@@ -8736,7 +8736,7 @@
       "name": "ta_070_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "070"
         }
@@ -8747,7 +8747,7 @@
       "name": "ta_071_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "071"
         }
@@ -8758,7 +8758,7 @@
       "name": "ta_072_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "072"
         }
@@ -8769,7 +8769,7 @@
       "name": "ta_073_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "073"
         }
@@ -8780,7 +8780,7 @@
       "name": "ta_074_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "074"
         }
@@ -8791,7 +8791,7 @@
       "name": "ta_075_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "075"
         }
@@ -8802,7 +8802,7 @@
       "name": "ta_076_indicator",
       "predicates": [
         {
-          "column": "ta_code",
+          "column": "person_ta_code",
           "operator": "eq",
           "value": "076"
         }

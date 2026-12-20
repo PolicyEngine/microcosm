@@ -84,7 +84,7 @@ def _tables():
                 "age": [0, 14, 15, 39, 40, 64, 65, 120],
                 "sex": ["female", "male"] * 4,
                 "region_code": ["01"] * 6 + ["99"] * 2,
-                "ta_code": ["001"] * 6 + ["067"] * 2,
+                "person_ta_code": ["001"] * 6 + ["067"] * 2,
             }
         ),
         "household": pd.DataFrame(
@@ -118,7 +118,7 @@ def _replace_people(tables, ages):
             "age": ages,
             "sex": ["female"] * len(ages),
             "region_code": ["01"] * len(ages),
-            "ta_code": ["001"] * len(ages),
+            "person_ta_code": ["001"] * len(ages),
         }
     )
 
@@ -253,7 +253,7 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
         "age": 20,
         "sex": "male",
         "region_code": "01",
-        "ta_code": "001",
+        "person_ta_code": "001",
     }
     tables["person"] = pd.concat(
         [tables["person"], pd.DataFrame([youngest])], ignore_index=True
@@ -344,7 +344,7 @@ def test_household_size_indicators_partition_all_regions_and_include_nine_people
                 "age": [30] * len(memberships),
                 "sex": ["female"] * len(memberships),
                 "region_code": [household_regions[index] for index in memberships],
-                "ta_code": ["001"] * len(memberships),
+                "person_ta_code": ["001"] * len(memberships),
             }
         ),
     }
@@ -537,7 +537,7 @@ def test_census_family_multiplicity_prepares_all_three_types_and_youngest_genera
             ],
             "sex": ["female"] * 18,
             "region_code": ["01"] * 18,
-            "ta_code": ["001"] * 18,
+            "person_ta_code": ["001"] * 18,
         }
     )
     # Add household 5 (two unrelated flatmates)
@@ -551,7 +551,7 @@ def test_census_family_multiplicity_prepares_all_three_types_and_youngest_genera
             "age": [25, 26],
             "sex": ["female", "male"],
             "region_code": ["01", "01"],
-            "ta_code": ["001", "001"],
+            "person_ta_code": ["001", "001"],
         }
     )
     tables = {
@@ -1295,9 +1295,9 @@ def _nz_raw_tables(draw, defect):
                         max_size=people,
                     )
                 ),
-                "ta_code": draw(
+                "person_ta_code": draw(
                     st.lists(
-                        st.sampled_from(domains["person"]["ta_code"]["values"]),
+                        st.sampled_from(domains["person"]["person_ta_code"]["values"]),
                         min_size=people,
                         max_size=people,
                     )

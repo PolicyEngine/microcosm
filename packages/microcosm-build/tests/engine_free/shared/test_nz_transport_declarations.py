@@ -2445,3 +2445,29 @@ def test_reference_parameters_keep_the_file_digest_and_the_effective_view():
     whole = {"resource": "target_references", "path": [], "encoding": "json"}
     expected = canonical_json(effective).decode("utf-8")
     assert compose._resource_param(spec, whole) == expected
+
+
+def test_nz_transport_graph_column_names_are_globally_unique_across_entities():
+    """Frame requires column names to be globally unique across entities (flattening rule)."""
+    spec = _spec()
+    create_inventory = json.loads(
+        (
+            paths_for("microcosm-build").tests
+            / "fixtures/nz/create_inventory_populace_us_e3d0758c.json"
+        ).read_bytes()
+    )
+    entities_by_column: dict[str, set[str]] = {}
+    for row in create_inventory["columns"]:
+        entities_by_column.setdefault(row["column"], set()).add(row["entity"])
+    for node in spec["resources"]["transport_graph"]["nodes"]:
+        for output in node.get("outputs", ()):
+            entities_by_column.setdefault(output["column"], set()).add(output["entity"])
+    duplicates = {
+        column: sorted(entities)
+        for column, entities in sorted(entities_by_column.items())
+        if len(entities) > 1
+    }
+    assert not duplicates, (
+        "Frame flattening rule violated — column names owned by multiple entities: "
+        f"{duplicates}"
+    )

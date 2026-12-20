@@ -1893,11 +1893,14 @@ def documents():
                 ],
                 outputs=[
                     owned("person", "region_code", "string"),
-                    owned("person", "ta_code", "string"),
+                    owned("person", "person_ta_code", "string"),
                 ],
                 params={
                     "columns": json.dumps(
-                        {"household_region_code": "region_code", "ta_code": "ta_code"},
+                        {
+                            "household_region_code": "region_code",
+                            "ta_code": "person_ta_code",
+                        },
                         sort_keys=True,
                         separators=(",", ":"),
                     )

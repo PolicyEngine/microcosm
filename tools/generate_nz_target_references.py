@@ -875,7 +875,7 @@ def calibration_bindings():
                 "entity": "person",
                 "name": f"ta_{ta_code}_indicator",
                 "predicates": [
-                    {"column": "ta_code", "operator": "eq", "value": ta_code}
+                    {"column": "person_ta_code", "operator": "eq", "value": ta_code}
                 ],
             }
         )
@@ -907,7 +907,7 @@ def calibration_bindings():
                 "age",
                 "sex",
                 "region_code",
-                "ta_code",
+                "person_ta_code",
                 "person_id",
                 "person_household_id",
                 "partner_person_id",
@@ -973,7 +973,7 @@ def calibration_bindings():
                 "age": {"kind": "nonnegative_integer"},
                 "sex": {"values": list(SEX_DOMAIN)},
                 "region_code": {"values": regions},
-                "ta_code": {"values": list(TA_CODES)},
+                "person_ta_code": {"values": list(TA_CODES)},
             },
             "household": {
                 "household_id": {"kind": "identity"},
