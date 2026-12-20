@@ -1950,6 +1950,12 @@
       "population": "nz.central",
       "inputs": [
         {
+          "entity": "family",
+          "columns": [
+            "family_head_person_id"
+          ]
+        },
+        {
           "entity": "person",
           "columns": [
             "age",
@@ -2503,6 +2509,35 @@
       }
     },
     {
+      "id": "nz.wff.cents",
+      "kernel": "money.minor_units@1",
+      "population": "nz.central",
+      "inputs": [
+        {
+          "entity": "family",
+          "columns": [
+            "wff_family_scheme_income"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "family",
+          "column": "wff_family_scheme_income_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "family",
+          "column": "wff_family_scheme_income_universe_status",
+          "dtype": "string"
+        }
+      ],
+      "params": {
+        "declaration": "{\"columns\":[{\"include_zero\":true,\"output_column\":\"wff_family_scheme_income_cents\",\"quantum\":\"0.01\",\"rounding\":\"half_even\",\"source_column\":\"wff_family_scheme_income\",\"universe_output_column\":\"wff_family_scheme_income_universe_status\"}],\"entity\":\"family\"}",
+        "measurement_id": "ird_wff_family_scheme_income_ty2027_v1"
+      }
+    },
+    {
       "id": "nz.wff.best_start",
       "kernel": "simulate.counterfactual@1",
       "population": "nz.central",
@@ -2710,8 +2745,7 @@
             "family_best_start_tax_credit",
             "minimum_family_tax_credit",
             "wff_total_entitlement_nzd",
-            "n_dependent_children",
-            "wff_family_scheme_income"
+            "n_dependent_children"
           ]
         }
       ],
@@ -2770,51 +2804,11 @@
           "entity": "family",
           "column": "wff_children_5_plus_indicator",
           "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "wff_income_b01_indicator",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "wff_income_b02_indicator",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "wff_income_b03_indicator",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "wff_income_b04_indicator",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "wff_income_b05_indicator",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "wff_income_b06_indicator",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "wff_income_b07_indicator",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "wff_income_b08_indicator",
-          "dtype": "bool"
         }
       ],
       "params": {
         "group": "family",
-        "declaration": "{\"columns\":[{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_after_abatement\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_best_start_tax_credit\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_total_entitlement_nzd\"],0]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"dependent_child\"],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]},{\"column\":\"wff_income_b01_indicator\",\"entity\":\"family\",\"expression\":[\"le\",[\"column\",\"wff_family_scheme_income\"],30000]},{\"column\":\"wff_income_b02_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],30000],[\"le\",[\"column\",\"wff_family_scheme_income\"],45000]]},{\"column\":\"wff_income_b03_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],45000],[\"le\",[\"column\",\"wff_family_scheme_income\"],60000]]},{\"column\":\"wff_income_b04_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],60000],[\"le\",[\"column\",\"wff_family_scheme_income\"],75000]]},{\"column\":\"wff_income_b05_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],75000],[\"le\",[\"column\",\"wff_family_scheme_income\"],90000]]},{\"column\":\"wff_income_b06_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],90000],[\"le\",[\"column\",\"wff_family_scheme_income\"],110000]]},{\"column\":\"wff_income_b07_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],110000],[\"le\",[\"column\",\"wff_family_scheme_income\"],140000]]},{\"column\":\"wff_income_b08_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_family_scheme_income\"],140000]}]}"
+        "declaration": "{\"columns\":[{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_after_abatement\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_best_start_tax_credit\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_total_entitlement_nzd\"],0]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"dependent_child\"],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]}]}"
       }
     },
     {
@@ -3083,6 +3077,13 @@
       "kernel": "calibration.prepare@1",
       "population": "nz.central",
       "inputs": [
+        {
+          "entity": "family",
+          "columns": [
+            "wff_family_scheme_income_cents",
+            "wff_family_scheme_income_universe_status"
+          ]
+        },
         {
           "entity": "person",
           "columns": [
@@ -4609,6 +4610,46 @@
           "dtype": "bool"
         },
         {
+          "entity": "family",
+          "column": "wff_income_b01_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "wff_income_b02_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "wff_income_b03_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "wff_income_b04_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "wff_income_b05_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "wff_income_b06_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "wff_income_b07_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "wff_income_b08_indicator",
+          "dtype": "bool"
+        },
+        {
           "entity": "person",
           "column": "ird_age_15_19_income_40k_60k_indicator",
           "dtype": "bool"
@@ -5691,16 +5732,6 @@
         {
           "entity": "family",
           "columns": [
-            "receives_ftc",
-            "receives_iwtc",
-            "receives_bstc",
-            "receives_mftc",
-            "receives_wff",
-            "wff_children_1_indicator",
-            "wff_children_2_indicator",
-            "wff_children_3_indicator",
-            "wff_children_4_indicator",
-            "wff_children_5_plus_indicator",
             "wff_income_b01_indicator",
             "wff_income_b02_indicator",
             "wff_income_b03_indicator",
@@ -5708,7 +5739,16 @@
             "wff_income_b05_indicator",
             "wff_income_b06_indicator",
             "wff_income_b07_indicator",
-            "wff_income_b08_indicator"
+            "wff_income_b08_indicator",
+            "wff_family_scheme_income_cents",
+            "wff_family_scheme_income_universe_status",
+            "receives_ftc",
+            "receives_wff",
+            "wff_children_1_indicator",
+            "wff_children_2_indicator",
+            "wff_children_3_indicator",
+            "wff_children_4_indicator",
+            "wff_children_5_plus_indicator"
           ]
         }
       ],

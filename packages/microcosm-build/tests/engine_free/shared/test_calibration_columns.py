@@ -24,6 +24,7 @@ from microcosm.build.reference_intervals import (
     validate_interval_document,
 )
 from microcosm.build.reference_profiles import resolve_reference_profiles
+from microcosm.build.transport import compose
 from microcosm.calibrate import Target, TargetSet
 from microcosm.calibrate.matrix import build_constraint_matrix
 from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
@@ -33,7 +34,10 @@ from test_support.microcosm_build.reference_intervals import (
     interval_table_fixture,
 )
 from test_support.paths import paths_for
-from tools.generate_nz_target_references import wff_filters
+from tools.generate_nz_target_references import (
+    WFF_MEASUREMENT_BINDING,
+    wff_child_filters,
+)
 
 
 def _packaged_bindings():
@@ -45,18 +49,18 @@ def _packaged_bindings():
     )
 
 
-def _bindings():
-    """NZ's packaged bindings without their interval outputs.
-
-    The stand-in income band indicators need the effective interval document
-    (the ``intervals`` argument), which these tests don't pass. The interval
-    tests below cover interval outputs on their own fixture.
-    """
+def _bindings(*, family_intervals=False):
+    """Keep only the packaged measurements present on the synthetic frame."""
     bindings = _packaged_bindings()
+    if not family_intervals:
+        # Family inputs serve only the WFF income intervals.
+        bindings["required_inputs"].pop("family")
+        bindings["input_domains"].pop("family")
     bindings["columns"] = [
         entry
         for entry in bindings["columns"]
-        if "interval" not in entry and "interval_bands" not in entry
+        if (family_intervals and entry["entity"] == "family")
+        or ("interval" not in entry and "interval_bands" not in entry)
     ]
     return bindings
 
@@ -129,8 +133,10 @@ def _replace_people(tables, ages):
 def test_packaged_interval_outputs_need_the_effective_interval_document():
     bindings = _packaged_bindings()
     assert any("interval" in entry for entry in bindings["columns"])
+    tables = _tables()
+    tables["family"] = pd.DataFrame({"family_id": range(8)})
     with pytest.raises(ValueError, match="need the effective interval document"):
-        prepare_calibration_columns(_tables(), bindings)
+        prepare_calibration_columns(tables, bindings)
 
 
 def test_prepared_columns_partition_age_and_canonical_tenure_on_a_real_frame():
@@ -268,48 +274,48 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
         tables["person"][f"receives_{program}"] = True
         tables["person"][f"{program}_annual_gross_transfer_nzd"] = 1.0
     tables["person"]["winter_energy_payment_amount_per_winter_period"] = 1.0
-    tables["person"]["wff_supported_child"] = tables["person"]["age"] <= 17
+    tables["person"]["wff_supported_child"] = tables["person"]["person_id"] == 0
     tables["person"]["person_family_id"] = [0, 1, 2, 3, 4, 5, 6, 7, 0]
+    # One family per aged band. Several cross a source-year cut.
+    income = np.array([0, 48_000, 65_000, 80_000, 95_000, 120_000, 150_000, 160_000])
     family = pd.DataFrame(
         {
             "family_id": range(8),
             "n_dependent_children": [1, 2, 3, 4, 5, 6, 7, 1],
-            "wff_family_scheme_income": [
-                30_000,
-                45_000,
-                60_000,
-                75_000,
-                90_000,
-                110_000,
-                140_000,
-                140_001,
-            ],
+            "wff_family_scheme_income_cents": 100 * income,
+            "wff_family_scheme_income_universe_status": "included",
+            "receives_ftc": True,
+            "receives_wff": True,
         }
     )
-    for credit in ("ftc", "iwtc", "bstc", "mftc", "wff"):
-        family[f"receives_{credit}"] = True
-    for name, (column, lower, upper) in wff_filters().items():
+    for name, (column, lower, upper) in wff_child_filters().items():
         family[name] = family[column].between(
             -math.inf if lower is None else lower,
             math.inf if upper is None else upper,
             inclusive="right",
         )
     tables["family"] = family
+    spec = compose.load_transport_spec("nz")
+    resources = spec["resources"]
+    proofs, _ = compose.measurement_proofs(spec)
+    # Only the family measurement is present on this frame.
+    effective, intervals, _ = resolve_reference_profiles(
+        resources["target_references"],
+        resources["reference_profiles"],
+        {},
+        resources["reference_intervals"],
+        factor_context=resources["reference_aging"],
+        measurement_proofs={WFF_MEASUREMENT_BINDING: proofs[WFF_MEASUREMENT_BINDING]},
+    )
+    prepared = prepare_calibration_columns(
+        tables, _bindings(family_intervals=True), intervals=intervals
+    )
+    bands = [f"wff_income_b{i:02d}_indicator" for i in range(1, 9)]
+    np.testing.assert_array_equal(prepared["family"][bands], np.eye(8, dtype=bool))
     frame = Frame(
-        prepare_calibration_columns(tables, _bindings()),
+        prepared,
         EntitySchema(group_entities=("household", "family")),
         {"household": Weights(np.ones(len(tables["household"])), WeightKind.DESIGN)},
-    )
-    root = paths_for("microcosm-build").package / "src/microcosm/build/nz"
-    profiles = json.loads((root / "reference_profiles.json").read_text())
-    effective, _, _ = resolve_reference_profiles(
-        json.loads((root / "target_references.json").read_text()),
-        profiles,
-        {},
-        json.loads((root / profiles["interval_resource"]).read_text()),
-        factor_context=json.loads(
-            (root / profiles["factor_context_resource"]).read_text()
-        ),
     )
     references = [
         ref
@@ -331,7 +337,15 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
     )
     problem = build_constraint_matrix(frame, targets, "household")
     assert not problem.skipped
-    assert len(problem.names) == len(references) == 361
+    assert len(problem.names) == len(references) == 334
+    assert (
+        sorted(
+            target.filter
+            for target in problem.targets
+            if target.measure == "receives_ftc" and target.filter
+        )
+        == bands
+    )
 
 
 def test_household_size_indicators_partition_all_regions_and_include_nine_people():

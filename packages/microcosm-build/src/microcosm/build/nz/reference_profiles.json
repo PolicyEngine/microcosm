@@ -94066,6 +94066,24 @@
                 "ird_wage_salary_standin_ty2026"
               ],
               "required_measurement_binding": "ird_wage_salary_ty2027_v1"
+            },
+            {
+              "operation": "bind_measurement_counts",
+              "factor_id": "ird_ty2024_to_ty2027_low",
+              "reference_names": [
+                "ird_ftc_recipient_families_by_family_income_band__b01",
+                "ird_ftc_recipient_families_by_family_income_band__b02",
+                "ird_ftc_recipient_families_by_family_income_band__b03",
+                "ird_ftc_recipient_families_by_family_income_band__b04",
+                "ird_ftc_recipient_families_by_family_income_band__b05",
+                "ird_ftc_recipient_families_by_family_income_band__b06",
+                "ird_ftc_recipient_families_by_family_income_band__b07",
+                "ird_ftc_recipient_families_by_family_income_band__b08"
+              ],
+              "interval_table_ids": [
+                "ird_wff_family_scheme_income_ty2024"
+              ],
+              "required_measurement_binding": "ird_wff_family_scheme_income_ty2027_v1"
             }
           ]
         },
@@ -94210,6 +94228,24 @@
                 "ird_wage_salary_standin_ty2026"
               ],
               "required_measurement_binding": "ird_wage_salary_ty2027_v1"
+            },
+            {
+              "operation": "bind_measurement_counts",
+              "factor_id": "ird_ty2024_to_ty2027_central",
+              "reference_names": [
+                "ird_ftc_recipient_families_by_family_income_band__b01",
+                "ird_ftc_recipient_families_by_family_income_band__b02",
+                "ird_ftc_recipient_families_by_family_income_band__b03",
+                "ird_ftc_recipient_families_by_family_income_band__b04",
+                "ird_ftc_recipient_families_by_family_income_band__b05",
+                "ird_ftc_recipient_families_by_family_income_band__b06",
+                "ird_ftc_recipient_families_by_family_income_band__b07",
+                "ird_ftc_recipient_families_by_family_income_band__b08"
+              ],
+              "interval_table_ids": [
+                "ird_wff_family_scheme_income_ty2024"
+              ],
+              "required_measurement_binding": "ird_wff_family_scheme_income_ty2027_v1"
             }
           ]
         },
@@ -94354,6 +94390,24 @@
                 "ird_wage_salary_standin_ty2026"
               ],
               "required_measurement_binding": "ird_wage_salary_ty2027_v1"
+            },
+            {
+              "operation": "bind_measurement_counts",
+              "factor_id": "ird_ty2024_to_ty2027_high",
+              "reference_names": [
+                "ird_ftc_recipient_families_by_family_income_band__b01",
+                "ird_ftc_recipient_families_by_family_income_band__b02",
+                "ird_ftc_recipient_families_by_family_income_band__b03",
+                "ird_ftc_recipient_families_by_family_income_band__b04",
+                "ird_ftc_recipient_families_by_family_income_band__b05",
+                "ird_ftc_recipient_families_by_family_income_band__b06",
+                "ird_ftc_recipient_families_by_family_income_band__b07",
+                "ird_ftc_recipient_families_by_family_income_band__b08"
+              ],
+              "interval_table_ids": [
+                "ird_wff_family_scheme_income_ty2024"
+              ],
+              "required_measurement_binding": "ird_wff_family_scheme_income_ty2027_v1"
             }
           ]
         }

@@ -32,6 +32,7 @@ from microcosm.build.reference_profiles import (
     resolve_reference_profiles,
     validate_reference_resolution,
 )
+from microcosm.build.transport import compose
 from microcosm.build.transport.gate_bindings import (
     DIAGNOSTICS,
     SURFACE,
@@ -39,7 +40,7 @@ from microcosm.build.transport.gate_bindings import (
 )
 from microcosm.build.transport.target_kernels import parse_reference_document
 from test_support.paths import paths_for
-from tools.generate_nz_target_references import build_reference_documents, wff_filters
+from tools.generate_nz_target_references import build_reference_documents
 
 _PATHS = paths_for("microcosm-build")
 _SPEC = _PATHS.package / "src/microcosm/build/nz"
@@ -173,7 +174,7 @@ def test_inventory_has_exact_contract_counts_and_named_parking_reasons():
     }
     assert len(_rows("precal_references.json")) == 451
     for filename, active in (
-        ("target_references.json", 197),
+        ("target_references.json", 162),
         # G8-r2c E activates the 235 P1 wage rows and G8-x0 adds 133 rent rows.
         ("precal_references.json", 448),
     ):
@@ -211,8 +212,12 @@ def test_every_parked_row_refuses_direct_compilation():
 def test_wff_uses_only_recipient_and_supported_child_counts():
     rows = [row for row in _rows() if row["family"] == "working_for_families"]
     assert len(rows) == 43
-    assert {row["period"] for row in rows} == {2024}
-    assert {row["metadata"]["activation_status"] for row in rows} == {"active"}
+    assert {row["ledger_selector"]["period_value"] for row in rows} == {2024}
+    assert Counter(row["metadata"]["activation_status"] for row in rows) == {
+        "active": 8,
+        "requires_prerequisites": 8,
+        "parked_policy_shift_or_takeup": 27,
+    }
     assert {(row["entity"], row["measure"]) for row in rows if "filter" not in row} == {
         ("person", "wff_supported_child"),
         ("family", "receives_wff"),
@@ -221,8 +226,10 @@ def test_wff_uses_only_recipient_and_supported_child_counts():
         ("family", "receives_bstc"),
         ("family", "receives_mftc"),
     }
-    filters = wff_filters()
-    assert {row["filter"] for row in rows if "filter" in row} == set(filters)
+    assert {row["filter"] for row in rows if "filter" in row} == {
+        *(f"wff_income_b{i:02d}_indicator" for i in range(1, 9)),
+        *(f"wff_children_{n}_indicator" for n in (1, 2, 3, 4, "5_plus")),
+    }
     for row in rows:
         selector = row["ledger_selector"]
         assert "entitlement_nzd" not in str(selector["source_measure_id"])
@@ -239,7 +246,8 @@ def test_wff_uses_only_recipient_and_supported_child_counts():
         ]
         assert len(income) == 8
         labels = []
-        for row in income:
+        cuts = [0, 30_000, 45_000, 60_000, 75_000, 90_000, 110_000, 140_000, None]
+        for index, row in enumerate(income):
             selector = row["ledger_selector"]
             assert selector["source_measure_id"] == f"{credit}_recipient_families"
             members = selector["dimension_values"][
@@ -247,12 +255,58 @@ def test_wff_uses_only_recipient_and_supported_child_counts():
             ]
             assert row["value_operation"] == "sum"
             assert row["expected_member_count"] == len(members)
-            column, lower, upper = filters[row["filter"]]
-            assert column == "wff_family_scheme_income"
-            assert members[0] == (lower or 0) + 5000
-            assert members[-1] == (upper or "180,000+")
+            assert members[0] == cuts[index] + 5000
+            assert members[-1] == (cuts[index + 1] or "180,000+")
+            assert row["filter"] == f"wff_income_b{index + 1:02d}_indicator"
             labels.extend(members)
         assert labels == [*range(5000, 180001, 5000), "180,000+"]
+
+
+@pytest.mark.parametrize("profile", ["low", "central", "high"])
+def test_composed_fit_uses_only_the_16_selected_wff_counts(profile):
+    spec = compose.load_transport_spec("nz")
+    document = compose.transport_resource(
+        spec, "target_references", profile_selection={"aging_index": profile}
+    )
+    rows = document["target_references"]
+    active = [row for row in rows if row["metadata"]["activation_status"] == "active"]
+    assert len(active) == 436
+    assert len({row["family"] for row in active}) == 11
+    assert all(row["family"] != "accommodation_supplement" for row in rows)
+    assert {
+        row["name"] for row in active if row["family"] == "working_for_families"
+    } == {
+        "ird_ftc_recipient_families",
+        "ird_wff_recipient_families",
+        "ird_wff_supported_children",
+        *(f"ird_wff_recipient_families__children_{n}" for n in (1, 2, 3, 4, "5_plus")),
+        *(
+            f"ird_ftc_recipient_families_by_family_income_band__b{i:02d}"
+            for i in range(1, 9)
+        ),
+    }
+    exempt = {
+        row["name"]
+        for row in spec["resources"]["reference_selection"]["resources"][
+            "target_references"
+        ]["exempt"]
+    }
+    assert exempt == {
+        row["name"] for row in rows if row["metadata"]["activation_status"] != "active"
+    }
+    for row in rows:
+        if row["family"] != "working_for_families":
+            continue
+        if row["name"] in exempt:
+            assert (
+                row["metadata"]["activation_status"] == "parked_policy_shift_or_takeup"
+            )
+            assert row["metadata"]["criticality"] == "diagnostic"
+            assert "Wave 4" in row["metadata"]["parking_reason"]
+        elif row.get("filter", "").startswith("wff_income_"):
+            assert row["period"] == 2027
+            assert row["value_operation"] == "sum"
+            assert not row.get("value_operands")
 
 
 def test_wff_counts_and_winter_energy_payment_match_the_pinned_feed(artifact):
@@ -264,8 +318,11 @@ def test_wff_counts_and_winter_energy_payment_match_the_pinned_feed(artifact):
     ]
     assert wep["measure"] == "winter_energy_payment_amount_per_winter_period"
     assert wep["assertion_policy"] == "allow_source_projection"
+    assert "Veteran's Pension" in wep["notes"]
+    assert "1–2%" in wep["notes"]
+    # Audit the parked claims against Chronicle without adding them to the fit.
     registry = compile_ledger_target_references(
-        artifact.facts, _parsed([wep, *rows]), country="nz"
+        artifact.facts, _parsed([wep, *_diagnostic_rows(rows)]), country="nz"
     )
     values = {spec.name: spec.value for spec in registry.specs}
     assert values[wep["name"]] == 594_514_000
@@ -282,6 +339,10 @@ def test_wff_counts_and_winter_energy_payment_match_the_pinned_feed(artifact):
         values[f"ird_wff_recipient_families_by_family_income_band__b{i:02d}"]
         for i in range(1, 9)
     ] == [81_300, 58_490, 43_570, 38_970, 28_410, 25_120, 19_230, 29_970]
+    assert [
+        values[f"ird_ftc_recipient_families_by_family_income_band__b{i:02d}"]
+        for i in range(1, 9)
+    ] == [80_780, 58_020, 43_040, 33_210, 19_690, 10_090, 4_120, 1_020]
 
 
 def test_b1_uses_only_64_all_sex_regional_age_leaves():
@@ -315,7 +376,7 @@ def test_residual_profiles_have_exact_recipient_rosters_and_preserve_other_targe
         effective = _effective_rows(profile)
         assert (
             sum(row["metadata"]["activation_status"] == "active" for row in effective)
-            == 361
+            == 326
         )
         assert {
             row["ledger_selector"]["geography_id"]
@@ -323,12 +384,7 @@ def test_residual_profiles_have_exact_recipient_rosters_and_preserve_other_targe
             if "households_by_size" in row["name"]
         } == {*REGIONS, "99", "NZ"}
         for before, after in zip(raw, effective, strict=True):
-            if before["family"] in {
-                "income",
-                "income_tax",
-                "income_by_age",
-                "wages_and_salaries",
-            }:
+            if before["metadata"].get("required_measurement_binding"):
                 assert (
                     after["metadata"]["activation_status"] == "requires_prerequisites"
                 )
@@ -416,12 +472,12 @@ def test_full_nz_resource_resolves_directly_to_the_strict_compiler_document(prof
     assert receipt["base_intervals_sha256"] == reference_document_sha256(
         _document("reference_intervals.json")
     )
-    # Both coarse stand-in tables (taxable income and wage/salary) scale; the
-    # native national, age and wage tables stay declared and validated only.
+    # Taxable income, wages and WFF scale. The three native tables stay unscaled.
     assert ["scaling" in table for table in intervals["tables"]] == [
         False,
         False,
         False,
+        True,
         True,
         True,
     ]
@@ -434,8 +490,8 @@ def test_full_nz_resource_resolves_directly_to_the_strict_compiler_document(prof
     parked = [
         row for row in references if row.metadata["activation_status"] != "active"
     ]
-    assert len(active) == 361
-    assert len(parked) == 180
+    assert len(active) == 326
+    assert len(parked) == 215
     assert receipt["base_references_sha256"] == reference_document_sha256(raw)
     assert receipt["effective_references_sha256"] == reference_document_sha256(
         effective
@@ -520,7 +576,13 @@ def test_ageing_profiles_scale_the_24_coarse_rows_and_keep_them_parked(profile):
         tax_transformation,
         age_income_transformation,
         wage_transformation,
+        wff_transformation,
     ) = profiles["dimensions"]["aging_index"]["profiles"][profile]["transformations"]
+    assert wff_transformation["operation"] == "bind_measurement_counts"
+    assert wff_transformation["interval_table_ids"] == [
+        "ird_wff_family_scheme_income_ty2024"
+    ]
+    assert wff_transformation["factor_id"] == f"ird_ty2024_to_ty2027_{profile}"
     assert transformation["count_reference_names"] == _COARSE_COUNTS
     assert transformation["reference_names"] == _COARSE_MONEY
     assert transformation["interval_table_ids"] == ["ird_taxable_income_standin_ty2024"]
@@ -562,6 +624,7 @@ def test_ageing_profiles_scale_the_24_coarse_rows_and_keep_them_parked(profile):
     assert set(scaled_by_id) == {
         "ird_taxable_income_standin_ty2024",
         "ird_wage_salary_standin_ty2026",
+        "ird_wff_family_scheme_income_ty2024",
     }
     assert (
         scaled_by_id["ird_taxable_income_standin_ty2024"]["scaling"]["factor_id"]

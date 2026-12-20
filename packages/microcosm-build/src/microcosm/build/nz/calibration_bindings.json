@@ -2,6 +2,9 @@
   "schema_version": 1,
   "country": "nz",
   "required_inputs": {
+    "family": [
+      "family_id"
+    ],
     "person": [
       "age",
       "sex",
@@ -55,6 +58,11 @@
     }
   ],
   "input_domains": {
+    "family": {
+      "family_id": {
+        "kind": "identity"
+      }
+    },
     "person": {
       "person_id": {
         "kind": "identity"
@@ -5037,6 +5045,87 @@
       "interval": {
         "table": "ird_wage_salary_standin_ty2026",
         "band": "w14"
+      }
+    },
+    {
+      "entity": "family",
+      "name": "wff_income_b01_indicator",
+      "interval_bands": {
+        "table": "ird_wff_family_scheme_income_ty2024",
+        "bands": [
+          "nil",
+          "b01"
+        ]
+      }
+    },
+    {
+      "entity": "family",
+      "name": "wff_income_b02_indicator",
+      "interval_bands": {
+        "table": "ird_wff_family_scheme_income_ty2024",
+        "bands": [
+          "b02"
+        ]
+      }
+    },
+    {
+      "entity": "family",
+      "name": "wff_income_b03_indicator",
+      "interval_bands": {
+        "table": "ird_wff_family_scheme_income_ty2024",
+        "bands": [
+          "b03"
+        ]
+      }
+    },
+    {
+      "entity": "family",
+      "name": "wff_income_b04_indicator",
+      "interval_bands": {
+        "table": "ird_wff_family_scheme_income_ty2024",
+        "bands": [
+          "b04"
+        ]
+      }
+    },
+    {
+      "entity": "family",
+      "name": "wff_income_b05_indicator",
+      "interval_bands": {
+        "table": "ird_wff_family_scheme_income_ty2024",
+        "bands": [
+          "b05"
+        ]
+      }
+    },
+    {
+      "entity": "family",
+      "name": "wff_income_b06_indicator",
+      "interval_bands": {
+        "table": "ird_wff_family_scheme_income_ty2024",
+        "bands": [
+          "b06"
+        ]
+      }
+    },
+    {
+      "entity": "family",
+      "name": "wff_income_b07_indicator",
+      "interval_bands": {
+        "table": "ird_wff_family_scheme_income_ty2024",
+        "bands": [
+          "b07"
+        ]
+      }
+    },
+    {
+      "entity": "family",
+      "name": "wff_income_b08_indicator",
+      "interval_bands": {
+        "table": "ird_wff_family_scheme_income_ty2024",
+        "bands": [
+          "b08"
+        ]
       }
     },
     {

@@ -324,18 +324,37 @@ TAIL_ITERATIONS = 64
 WAGE_MEASUREMENT_ID = "ird_wage_salary_ty2027_v1"
 WAGE_CENTS_OUTPUT = "employment_income_cents"
 WAGE_UNIVERSE_OUTPUT = "employment_income_universe_status"
-EARNINGS_CENTS = {
-    "columns": [
-        {
-            "output_column": WAGE_CENTS_OUTPUT,
-            "quantum": "0.01",
-            "rounding": "half_even",
-            "source_column": "employment_income",
-            "universe_output_column": WAGE_UNIVERSE_OUTPUT,
-        }
-    ],
-    "entity": "person",
-}
+
+
+def income_cents_node(
+    id, population, entity, source, cents, universe, measurement, *, include_zero=False
+):
+    """Provide the measured income and its universe to interval preparation."""
+    return node(
+        id,
+        "money.minor_units@1",
+        population=population,
+        inputs=[slice_(entity, [source])],
+        outputs=[owned(entity, cents, "int64"), owned(entity, universe, "string")],
+        params={
+            "declaration": _canonical(
+                {
+                    "entity": entity,
+                    "columns": [
+                        {
+                            "source_column": source,
+                            "output_column": cents,
+                            "universe_output_column": universe,
+                            "quantum": "0.01",
+                            "rounding": "half_even",
+                            **({"include_zero": True} if include_zero else {}),
+                        }
+                    ],
+                }
+            ),
+            "measurement_id": measurement,
+        },
+    )
 
 
 def _sha256_json(document):
@@ -479,21 +498,14 @@ def earnings_nodes(population, prefix, profile="central", tail="central"):
             },
             artifact_inputs=[edge("surface", "nz.facts.precal")],
         ),
-        node(
+        income_cents_node(
             f"{prefix}.earnings.cents",
-            "money.minor_units@1",
-            population=population,
-            inputs=[slice_("person", ["employment_income"])],
-            outputs=[
-                owned("person", WAGE_CENTS_OUTPUT, "int64"),
-                owned("person", WAGE_UNIVERSE_OUTPUT, "string"),
-            ],
-            params={
-                "declaration": json.dumps(
-                    EARNINGS_CENTS, sort_keys=True, separators=(",", ":")
-                ),
-                "measurement_id": WAGE_MEASUREMENT_ID,
-            },
+            population,
+            "person",
+            "employment_income",
+            WAGE_CENTS_OUTPUT,
+            WAGE_UNIVERSE_OUTPUT,
+            WAGE_MEASUREMENT_ID,
         ),
     ]
 
@@ -893,7 +905,7 @@ def wff_prep(population, prefix):
         ["eq", col("family_has_nz_super"), False],
     ]
     hours = col("family_full_time_hours")
-    income = col("wff_family_scheme_income")
+    income = col(target_refs.WFF_INCOME_COLUMN)
     full_time = col("minimum_family_full_time_earner")
     return group_columns(
         f"{prefix}.wff.prep",
@@ -954,7 +966,7 @@ def wff_prep(population, prefix):
             ),
             (
                 "family",
-                "wff_family_scheme_income",
+                target_refs.WFF_INCOME_COLUMN,
                 "float64",
                 ["sum", "wff_adult_income"],
             ),
@@ -1059,7 +1071,7 @@ def wff_prep(population, prefix):
                 "person",
                 "best_start_family_scheme_income_for_relationship_period",
                 "float64",
-                ["broadcast", "wff_family_scheme_income"],
+                ["broadcast", target_refs.WFF_INCOME_COLUMN],
             ),
             ("person", "best_start_abatement_days", "int64", 365),
         ],
@@ -1083,7 +1095,7 @@ def wff_flags(population, prefix):
             ],
         )
     )
-    for name, (source, lower, upper) in target_refs.wff_filters().items():
+    for name, (source, lower, upper) in target_refs.wff_child_filters().items():
         bounds = []
         if lower is not None:
             bounds.append(["gt", col(source), lower])
@@ -1101,7 +1113,7 @@ def wff_flags(population, prefix):
         f"{prefix}.wff.flags",
         population,
         ["family_role"],
-        [*WFF_CREDITS.values(), "n_dependent_children", "wff_family_scheme_income"],
+        [*WFF_CREDITS.values(), "n_dependent_children"],
         columns,
     )
 
@@ -1177,6 +1189,16 @@ def wff_nodes(population, prefix, bindings):
         },
     )
     yield wff_prep(population, prefix)
+    yield income_cents_node(
+        f"{prefix}.wff.cents",
+        population,
+        "family",
+        target_refs.WFF_INCOME_COLUMN,
+        target_refs.WFF_CENTS_COLUMN,
+        target_refs.WFF_UNIVERSE_COLUMN,
+        target_refs.WFF_MEASUREMENT_BINDING,
+        include_zero=True,
+    )
     child = "family_tax_credits_best_start"
     yield counterfactual(
         f"{prefix}.wff.best_start",
@@ -1485,17 +1507,21 @@ def calibration_nodes(
     for entry in prep.get("census_family_counts", ()):
         for column_name in entry["outputs"].values():
             outputs.append(owned(entry["entity"], column_name, "int64"))
-    # Interval outputs read their tables' income and universe columns.
+    # Preparation and the problem must see the same measured interval inputs.
+    # These are downstream of receipt assignment, unlike required_inputs.
+    interval_ids = {
+        entry[key]["table"]
+        for entry in prep["columns"]
+        for key in ("interval", "interval_bands")
+        if key in entry
+    }
     interval_inputs = [
-        MEASURE_OUTPUTS["measure"],
-        MEASURE_OUTPUTS["universe_status"],
-        WAGE_CENTS_OUTPUT,
-        WAGE_UNIVERSE_OUTPUT,
+        (table["entity"], [table["income_column"], table["universe_column"]])
+        for table in read("reference_intervals")["tables"]
+        if table["id"] in interval_ids
     ]
-    if any(
-        "interval" in entry or "interval_bands" in entry for entry in prep["columns"]
-    ):
-        required["person"].extend(interval_inputs)
+    for entity, columns in interval_inputs:
+        required[entity].extend(columns)
     rows.append(
         node(
             f"{prefix}.targets.prepare",
@@ -1524,12 +1550,9 @@ def calibration_nodes(
     problem_inputs["person"].extend(
         program["output"] for program in receipt["programs"]
     )
-    if any(
-        "interval" in entry or "interval_bands" in entry for entry in prep["columns"]
-    ):
-        # The interval diagnostics read the table's columns on the problem
-        # frame, and per-band support groups by source household (hunk D).
-        problem_inputs["person"].extend(interval_inputs)
+    for entity, columns in interval_inputs:
+        problem_inputs[entity].extend(columns)
+    if interval_inputs:
         problem_inputs["household"].append(SOURCE_HOUSEHOLD_ID_COLUMN)
         problem_inputs["person"].extend(
             [MEASURE_OUTPUTS["unit"], AFTER_IETC, "employment_income"]
@@ -1537,8 +1560,8 @@ def calibration_nodes(
     # These payments and flags depend on assigned receipts. Only the problem
     # consumes them, keeping the receipt assignment inputs independent.
     problem_inputs["person"].extend([*TRANSFER_NZD_COLUMNS, WEP, "wff_supported_child"])
-    problem_inputs["family"].extend(f"receives_{credit}" for credit in WFF_CREDITS)
-    problem_inputs["family"].extend(target_refs.wff_filters())
+    problem_inputs["family"].extend(["receives_ftc", "receives_wff"])
+    problem_inputs["family"].extend(target_refs.wff_child_filters())
     rows.append(
         node(
             f"{prefix}.targets.problem",

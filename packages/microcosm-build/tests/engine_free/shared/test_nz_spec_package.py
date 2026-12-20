@@ -1319,7 +1319,11 @@ class TestReferenceSets:
         ]
         assert parked
         for reference in parked:
-            assert reference.metadata["activation_status"].startswith("requires_")
+            status = reference.metadata["activation_status"]
+            assert status.startswith("requires_") or (
+                reference.family == "working_for_families"
+                and status == "parked_policy_shift_or_takeup"
+            )
             if reference_set != "holdout":
                 assert reference.metadata["parking_reason"].strip()
             with pytest.raises(ValueError, match="non-executable placeholder"):
@@ -1327,7 +1331,7 @@ class TestReferenceSets:
         assert (
             sum(row.metadata["activation_status"] == "active" for row in references)
             # G8-r2c E activates the 235 P1 wage rows and G8-x0 adds 133 rent rows.
-            == {"calibration": 197, "precal": 448, "holdout": 2}[reference_set]
+            == {"calibration": 162, "precal": 448, "holdout": 2}[reference_set]
         )
 
     def test_pre_calibration_rows_are_not_weight_calibration_targets(self) -> None:

@@ -12,10 +12,13 @@ import os
 from fractions import Fraction
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from microcosm.build.calibration_columns import prepare_calibration_columns
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.reference_intervals import (
     classify_records,
@@ -30,6 +33,7 @@ _REPOSITORY = paths_for("microcosm-build").repository
 NATIONAL = "ird_taxable_income_national_ty2024"
 COARSE = "ird_taxable_income_standin_ty2024"
 WAGE_COARSE = "ird_wage_salary_standin_ty2026"
+WFF = "ird_wff_family_scheme_income_ty2024"
 AGE = "ird_taxable_income_age_ty2024"
 IRD_STANDIN_REASON = (
     "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that "
@@ -97,6 +101,7 @@ def test_document_validates_under_the_shared_contract_with_declared_semantics():
         "ird_wage_salary_national_ty2026",
         COARSE,
         WAGE_COARSE,
+        WFF,
     ]
     for table in _tables().values():
         assert {
@@ -331,6 +336,54 @@ def test_shared_endpoint_labels_resolve_to_the_ordered_cuts(table, rows, endpoin
     ]
 
 
+@pytest.mark.parametrize(
+    "profile,factor", [("low", 1117460), ("central", 1118491), ("high", 1119519)]
+)
+def test_wff_bands_include_nil_and_split_at_each_aged_cent_boundary(profile, factor):
+    _, intervals, receipt = resolve_reference_profiles(
+        _document("target_references.json"),
+        _document("reference_profiles.json"),
+        {"aging_index": profile},
+        _document("reference_intervals.json"),
+        factor_context=_document("reference_aging.json"),
+    )
+    table = validate_interval_document(intervals)[WFF]
+    assert table.entity == "family"
+    assert (
+        receipt["interval_tables"][WFF]["factor_id"]
+        == f"ird_ty2024_to_ty2027_{profile}"
+    )
+    cuts = [
+        Fraction(dollars * 100 * factor, 1_000_000)
+        for dollars in (30_000, 45_000, 60_000, 75_000, 90_000, 110_000, 140_000)
+    ]
+    assert table.cuts == (0, *cuts)
+    cents = [-1, 0, *(value for cut in cuts for value in (int(cut), int(cut) + 1))]
+    families = pd.DataFrame(
+        {
+            "family_id": range(len(cents)),
+            "wff_family_scheme_income_cents": cents,
+            "wff_family_scheme_income_universe_status": "included",
+        }
+    )
+    bindings = _document("calibration_bindings.json")
+    family_bindings = {
+        "schema_version": 1,
+        "required_inputs": {"family": bindings["required_inputs"]["family"]},
+        "input_domains": {"family": bindings["input_domains"]["family"]},
+        "columns": [row for row in bindings["columns"] if row["entity"] == "family"],
+    }
+    prepared = prepare_calibration_columns(
+        {"family": families}, family_bindings, intervals=intervals
+    )["family"]
+    groups = prepared[[f"wff_income_b{i:02d}_indicator" for i in range(1, 9)]]
+    np.testing.assert_array_equal(groups.sum(axis=1), 1)
+    np.testing.assert_array_equal(
+        groups.to_numpy().argmax(axis=1),
+        [0, 0, *(band for i in range(7) for band in (i, i + 1))],
+    )
+
+
 def test_central_ageing_keeps_fractional_cent_cuts_exactly():
     """The coarse table scales exactly: the central first cut is 4,473,964 cents."""
     _, intervals, receipt = resolve_reference_profiles(
@@ -400,9 +453,8 @@ def test_resolution_is_not_activation_and_no_active_row_requests_the_proxy():
             if row["metadata"].get("activation_status", "active") == "active":
                 assert row.get("filter") not in indicators
                 assert row.get("measure") not in proxy
-    # G8-r2c G binds the coarse taxable-income table's 12 indicators and the
-    # coarse wage-and-salary table's 14 indicators by interval; no other table's
-    # indicator and no proxy column is a binding output.
+    # The person intervals are single bands. The family bindings pool nil
+    # with the lowest band and use the eight FTC indicators.
     bindings = _document("calibration_bindings.json")
     coarse = [band for band in _all_tables()[COARSE]["bands"]]
     wage_coarse = [band for band in _all_tables()[WAGE_COARSE]["bands"]]
@@ -421,7 +473,8 @@ def test_resolution_is_not_activation_and_no_active_row_requests_the_proxy():
         }
         for band in wage_coarse
     ]
-    others = indicators - {band["indicator"] for band in [*coarse, *wage_coarse]}
+    wff = _all_tables()[WFF]["bands"][1:]
+    others = indicators - {band["indicator"] for band in [*coarse, *wage_coarse, *wff]}
     text = json.dumps(bindings)
     assert not any(name in text for name in proxy | others)
     precal = _document("precal_references.json")["target_references"]

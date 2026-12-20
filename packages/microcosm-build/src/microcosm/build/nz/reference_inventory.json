@@ -46,12 +46,13 @@
         "ird_wff_recipient_families_by_family_income_band": 32
       },
       "by_activation_status": {
-        "active": 197,
+        "active": 162,
         "requires_reference_profile_resolution": 164,
         "requires_household_structure_release_evidence": 72,
         "requires_region_99_release_evidence": 5,
-        "requires_prerequisites": 102,
-        "requires_unsupported_veterans_pension": 1
+        "requires_prerequisites": 110,
+        "requires_unsupported_veterans_pension": 1,
+        "parked_policy_shift_or_takeup": 27
       }
     },
     "precal_references.json": {
@@ -21342,7 +21343,7 @@
     },
     {
       "id": "wff_entitlement_dollars",
-      "reason": "IRD TY2024 entitlement amounts predate the IWTC rate increase. Only recipient and supported child counts enter calibration."
+      "reason": "IRD TY2024 entitlement amounts predate the IWTC rate increase. Wave 4 will use FY2026/27 Treasury Vote Revenue Main Estimates for FTC, IWTC and Best Start (PolicyEngine/chronicle#500)."
     },
     {
       "id": "wff_income_unknown_and_total",
