@@ -19,8 +19,11 @@ PolicyEngine/microcosm#1706 rebuilds on them.
 - :mod:`.frame`: a firm table as a root ``Frame`` (``EntitySchema.root("firm")``)
   and weighted firm totals as ``Target``s over it.
 
-The rules seam and the engine-input checks do not use that frame yet; they work on
-plain arrays and data frames, like the other pieces.
+:class:`~.rules.FirmRulesEngine` runs a rule engine on that frame through the
+``RulesEngine`` protocol. It materializes but does not export: no rules engine
+has a firm entity to export to yet, so :mod:`.engine_inputs` stays apart from
+``microcosm.frame.rules.ExportContract`` for now. The other pieces work on
+plain arrays and data frames.
 
 Thinning and registration draw from one sequential ``numpy`` generator per
 call, not the identity-keyed draws of ``microcosm.build.stochastic_assignment``:
@@ -59,7 +62,13 @@ from .registration import (
     registration_propensity,
     select_to_weighted_target,
 )
-from .rules import FirmRuleOutputs, FirmRules, align_rule_outputs, weighted_totals
+from .rules import (
+    FirmRuleOutputs,
+    FirmRules,
+    FirmRulesEngine,
+    align_rule_outputs,
+    weighted_totals,
+)
 from .thinning import stratified_thin
 
 __all__ = [
@@ -70,6 +79,7 @@ __all__ = [
     "FIRM_ENTITY",
     "FirmRuleOutputs",
     "FirmRules",
+    "FirmRulesEngine",
     "INPUT_NOT_POPULATED",
     "INPUT_STATUSES",
     "NO_MODEL_TOTAL",
