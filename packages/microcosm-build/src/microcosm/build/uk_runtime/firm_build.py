@@ -113,6 +113,7 @@ from microcosm.build.uk_runtime.firm_headcount import (
 from microcosm.build.uk_runtime.firm_legal_status_counts import (
     relabel_uk_firm_legal_status_counts,
 )
+from microcosm.build.uk_runtime.firm_light_sample import write_uk_firm_light_sample
 from microcosm.build.uk_runtime.firm_pay_by_size import (
     apply_uk_firm_pay_by_size,
     read_uk_firm_pay_by_size_source,
@@ -362,6 +363,8 @@ def build_uk_firm_dataset(
     public_headcount_by_industry_dir: str | Path | None = None,
     pay_by_size_dir: str | Path | None = None,
     pay_by_size_post_hoc: bool = False,
+    light_sample_rows: int | None = None,
+    light_sample_seed: int | None = None,
 ) -> dict[str, Any]:
     """Build the UK firm table and its receipt into ``output_dir``.
 
@@ -477,10 +480,16 @@ def build_uk_firm_dataset(
     ``pay_by_size_post_hoc`` (needs ``pay_by_size_dir``; T5-ph, post hoc,
     after the pre-registered T5's stop S3) reads the fixture with E4 as a
     report rather than a stop; the receipt and the record say so.
+    ``light_sample_rows`` and ``light_sample_seed`` (given together;
+    ``firm_light_sample.py``; opt-in) draw that many firms from the written
+    table, last of all, and write ``uk_firms_light.parquet`` and its own
+    receipt beside it. The firm table and its receipt are the same with or
+    without them.
     Returns ``table`` (the
     validated policyengine-uk firm table), ``receipt`` (the dict written as
     JSON), ``result`` (the ``UKFirmGenerationResult``), ``table_path`` and
-    ``receipt_path``.
+    ``receipt_path``, and with a light sample ``light_sample``
+    (``write_uk_firm_light_sample``'s result).
     """
 
     if config.firm_rules is not None and config.firm_rules is not rules:
@@ -522,6 +531,24 @@ def build_uk_firm_dataset(
         raise ValueError("pay_by_size_dir needs paybill_dir.")
     if pay_by_size_post_hoc and pay_by_size_dir is None:
         raise ValueError("pay_by_size_post_hoc needs pay_by_size_dir.")
+    if (light_sample_rows is None) != (light_sample_seed is None):
+        raise ValueError("light_sample_rows and light_sample_seed go together.")
+    if light_sample_rows is not None:
+        unset = [
+            name
+            for name, given in (
+                ("paybill_dir", paybill_dir),
+                ("pay_distribution_dir", pay_distribution_dir),
+                ("profit_dir", profit_dir),
+                ("rateable_value_dir", rateable_value_dir),
+                ("rd_tax_credits_dir", rd_tax_credits_dir),
+                ("bpe_dir", bpe_dir),
+                ("employment_allowance", employment_allowance or None),
+            )
+            if given is None
+        ]
+        if unset:
+            raise ValueError(f"light_sample_rows needs {', '.join(unset)}.")
     if paye_rti_check:
         check_uk_firm_paye_rti_check(
             paybill_anchor_dir=paybill_anchor_dir, attributes_dir=attributes_dir
@@ -1186,7 +1213,7 @@ def build_uk_firm_dataset(
     diagnostics_path = write_uk_firm_calibration_diagnostics(
         result.calibration_diagnostics, output / UK_FIRM_DIAGNOSTICS_FILE
     )
-    return {
+    built = {
         "table": table,
         "receipt": receipt,
         "result": result,
@@ -1194,6 +1221,11 @@ def build_uk_firm_dataset(
         "receipt_path": receipt_path,
         "diagnostics_path": diagnostics_path,
     }
+    if light_sample_rows is not None:
+        built["light_sample"] = write_uk_firm_light_sample(
+            table_path, output, rows=light_sample_rows, seed=light_sample_seed
+        )
+    return built
 
 
 def _bpe_whole_economy_employees(source: Any) -> float:

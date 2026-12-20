@@ -263,6 +263,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
             "--bpe-dir and --employment-allowance-flags)"
         ),
     )
+    parser.add_argument(
+        "--light-sample-rows",
+        type=int,
+        help=(
+            "also draw this many firms from the finished table into "
+            "uk_firms_light.parquet (opt-in; needs --light-sample-seed)"
+        ),
+    )
+    parser.add_argument("--light-sample-seed", type=int)
     parser.add_argument("--rules", choices=RULES_CHOICES, required=True)
     parser.add_argument(
         "--axiom-artifact",
@@ -346,6 +355,8 @@ def main(argv: list[str] | None = None) -> int:
         public_headcount_by_industry_dir=args.public_headcount_by_industry_dir,
         pay_by_size_dir=args.pay_by_size_dir,
         pay_by_size_post_hoc=args.pay_by_size_post_hoc,
+        light_sample_rows=args.light_sample_rows,
+        light_sample_seed=args.light_sample_seed,
     )
     receipt = built["receipt"]
     print(
