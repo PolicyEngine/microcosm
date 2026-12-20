@@ -1,13 +1,14 @@
-"""UK firm VAT liability formula that the kept report tools score VAT with.
+"""UK firm VAT liability formula that the tier 2 steps' saved test builds use.
 
 A test double: not UK VAT law, and no build uses it by default. It was first
 written for tier 2 step 2, the VAT purchase and sales mix
 (PolicyEngine/microcosm#1916). That step failed its pre-registered conditions
 and is not in this code. This formula, its recovery share and one constant are
-kept word for word, because the checks and calibration steps score VAT with it
-and their saved tables depend on it to the last digit.
+kept word for word, because the saved test builds of steps T3, T4a and T5-ph
+used it and their tables depend on it to the last digit. The rules double that
+calls it is not in this code.
 
-Where every sale is standard-rated and nothing is exempt, as in all their
+Where every sale is standard-rated and nothing is exempt, as in all those
 builds, it is the paper's ``0.20 * (turnover - input costs)`` up to rounding.
 
 **Recovery** mirrors policyengine-uk's partial exemption: the recoverable
