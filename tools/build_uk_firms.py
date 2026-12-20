@@ -168,6 +168,26 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--paye-rti-check",
+        action="store_true",
+        help=(
+            "report paybill and headcount against the PAYE RTI and D.11 anchors "
+            "in four groups, and in-frame firm counts by ONS band and legal "
+            "status against ONS Table 12 (tier 2 step 6a; needs "
+            "--paybill-anchor-dir; report only, runs after the solve)"
+        ),
+    )
+    parser.add_argument(
+        "--rti-section-dir",
+        type=Path,
+        default=None,
+        help=(
+            "directory with paye_rti_section.csv: report frame headcount and "
+            "paybill against PAYE RTI by SIC section (tier 2 step 6b; needs "
+            "--paye-rti-check; report only, runs after the solve)"
+        ),
+    )
+    parser.add_argument(
         "--public-headcount-by-industry-dir",
         type=Path,
         default=None,
@@ -310,6 +330,8 @@ def main(argv: list[str] | None = None) -> int:
         sut_input_ratio=args.sut_input_ratio,
         legal_status_counts=args.legal_status_counts,
         abs_check_dir=args.abs_check_dir,
+        paye_rti_check=args.paye_rti_check,
+        rti_section_dir=args.rti_section_dir,
         public_headcount_by_industry_dir=args.public_headcount_by_industry_dir,
         pay_by_size_dir=args.pay_by_size_dir,
         pay_by_size_post_hoc=args.pay_by_size_post_hoc,
