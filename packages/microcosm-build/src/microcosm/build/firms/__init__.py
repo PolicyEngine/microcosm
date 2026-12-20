@@ -22,8 +22,8 @@ PolicyEngine/microcosm#1706 rebuilds on them.
 :class:`~.rules.FirmRulesEngine` runs a rule engine on that frame through the
 ``RulesEngine`` protocol. It materializes but does not export: no rules engine
 has a firm entity to export to yet, so :mod:`.engine_inputs` stays apart from
-``microcosm.frame.rules.ExportContract`` for now. The other pieces work on
-plain arrays and data frames.
+``microcosm.frame.rules.ExportContract`` for now. The UK firm build solves its
+weights on that frame. The other pieces work on plain arrays and data frames.
 
 Thinning and registration draw from one sequential ``numpy`` generator per
 call, not the identity-keyed draws of ``microcosm.build.stochastic_assignment``:
