@@ -8,8 +8,8 @@ import numpy as np
 import pandas as pd
 import pytest
 import torch
-from scipy import sparse
 
+from microcosm.build.firms import FIRM_ENTITY
 from microcosm.build.uk_runtime import (
     AxiomVATRuleEvaluator as PublicAxiomVATRuleEvaluator,
 )
@@ -29,7 +29,6 @@ from microcosm.build.uk_runtime.firm_generation import (
     AxiomVATRuleEvaluator,
     UKFirmGenerationConfig,
     assign_employment,
-    build_firm_target_matrix,
     employment_band_index_array,
     employment_band_name,
     evaluate_vat_liability_if_registered_k,
@@ -40,11 +39,13 @@ from microcosm.build.uk_runtime.firm_generation import (
     large_employment_mean_range,
     large_employment_pareto_shape,
     large_employment_slice_means,
+    map_to_hmrc_band_indices,
     read_uk_firm_source_data,
     resolve_uk_firm_rules,
     uk_firm_source_data_from_frames,
     uk_firm_source_data_from_ledger_facts,
     uk_firm_target_profile_from_mapping,
+    uk_firm_target_values,
     write_uk_firm_population,
 )
 from microcosm.build.uk_runtime.firm_rules import (
@@ -56,7 +57,12 @@ from microcosm.build.uk_runtime.firm_table import (
     to_policyengine_uk_firm_table,
     validate_uk_firm_table,
 )
+from microcosm.build.uk_runtime.firm_targets import (
+    uk_firm_solve_frame,
+    uk_firm_target_registry,
+)
 from microcosm.build.uk_runtime.firm_universe import HMRC_BAND_NAMES
+from microcosm.calibrate.matrix import build_constraint_matrix
 
 
 def test_axiom_vat_rule_evaluator_is_public_uk_runtime_api() -> None:
@@ -390,11 +396,11 @@ def test_firm_generation_uses_only_public_calibrate_names() -> None:
         and node.module.startswith("microcosm.calibrate")
         for alias in node.names
     ]
-    assert "solve_constraint_system" in imported
+    assert "calibrate" in imported
     assert not [name for name in imported if name.startswith("_")]
 
 
-def test_build_firm_target_matrix_is_float32_csr_with_two_universes() -> None:
+def test_registry_targets_compile_to_two_universes() -> None:
     data = _source_data()
     config = _firm_config(data_vintage="2024-25")
     turnover = np.array([30.0, 120.0, 400.0, 0.0])
@@ -404,23 +410,31 @@ def test_build_firm_target_matrix_is_float32_csr_with_two_universes() -> None:
     propensity = np.array([0.5, 0.25, 1.0, 1.0])
     liability_k = np.array([2.0, 4.0, 8.0, 0.0])
 
-    matrix, targets, layout, names = build_firm_target_matrix(
-        config,
-        turnover,
-        sic,
-        employment_band,
-        data,
-        propensity=propensity,
-        frame_mask=frame,
-        vat_liability_if_registered_k=liability_k,
+    registry = uk_firm_target_registry(
+        uk_firm_target_values(config, data), period=config.data_vintage
     )
+    problem = build_constraint_matrix(
+        uk_firm_solve_frame(
+            registry,
+            turnover_band=map_to_hmrc_band_indices(
+                torch.as_tensor(turnover, dtype=torch.float32), config.vat_threshold
+            ).numpy(),
+            sic_codes=sic,
+            employment_band=employment_band,
+            propensity=propensity,
+            frame_mask=frame,
+            vat_liability_if_registered_k=liability_k,
+            initial_weights=np.ones(4),
+        ),
+        registry.to_target_set(),
+        weight_entity=FIRM_ENTITY,
+    )
+    names = [spec.name for spec in registry]
+    targets = problem.target_vector
 
-    assert sparse.issparse(matrix)
-    assert matrix.format == "csr"
-    assert matrix.dtype == np.float32
-    assert matrix.shape == (layout.n_targets, 4)
-    assert len(names) == len(targets) == layout.n_targets
-    dense = matrix.toarray()
+    assert not problem.skipped
+    assert problem.matrix.shape == (len(names), 4)
+    dense = problem.matrix.toarray()
     row = {name: dense[index] for index, name in enumerate(names)}
     # HMRC registered-trader rows carry the propensity.
     np.testing.assert_allclose(
@@ -629,7 +643,7 @@ def test_thinned_generation_carries_base_weights_into_the_solve() -> None:
         result.calibration.initial_weights,
         firms["base_weight"].to_numpy(),
     )
-    # ``initial_weights`` is echoed back by ``solve_firm_weights``; prove the
+    # ``initial_weights`` is the solve frame's own weights; prove the
     # solver itself started from the base weights. Its own first-epoch loss is
     # the loss at ``matrix @ base_weight`` ...
     assert result.calibration.loss_trajectory[0] == pytest.approx(

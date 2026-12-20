@@ -1,0 +1,1 @@
+The UK firm build writes `uk_firms.calibration_diagnostics.json` beside its table: the solve's targets and fit in the shared calibration diagnostics schema (microcosm#2090). No schema field is new, and the receipt does not change. The `uk_diagnostics` block, designed for households, is filled for firms (`uk_runtime/firm_diagnostics.py`).

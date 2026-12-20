@@ -307,6 +307,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"Wrote {receipt['output']['rows']} firm rows to {built['table_path']}"
         f"\nWrote the receipt to {built['receipt_path']}"
+        f"\nWrote the calibration diagnostics to {built['diagnostics_path']}"
     )
     return 0
 
