@@ -1,0 +1,1 @@
+After the solve, the UK firm build keeps its firms on one root firm `Frame` with calibrated weights, and puts each attribute step's table back on it (microcosm#2090). The steps still take and return tables. `microcosm.build.firms.replace_firm_table` refuses a step that changes the rows, their order or a weight.

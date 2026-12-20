@@ -100,6 +100,8 @@ from __future__ import annotations
 import itertools
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
 from types import MappingProxyType
 
 import numpy as np
@@ -126,6 +128,7 @@ from microcosm.calibrate.geography_constants import (
     UK_REGION_TIER,
     UK_REGION_TIER_ENUM,
 )
+from microcosm.frame.rules import ExportContract
 
 #: Share of a firm's input costs charged as VAT. A data assumption, not VAT
 #: law: every purchase is taken to be standard-rated at 20%. Replace it with
@@ -1340,10 +1343,39 @@ def to_policyengine_uk_firm_table(
     return table
 
 
+@cache
+def uk_firm_table_export_contract() -> ExportContract:
+    """The stored firm table's closed column contract.
+
+    It covers ``uk_firms.parquet``, Microcosm-only columns included. It is not
+    a rules engine's export contract: no released rules engine has a firm
+    entity (microcosm#2090).
+    """
+
+    return ExportContract.from_path(
+        Path(__file__).with_name("firm_table_export_contract.json")
+    )
+
+
+def _require_contract_columns(df: pd.DataFrame) -> None:
+    """Raise ``ValueError`` unless ``df``'s columns meet the closed contract."""
+
+    contract = uk_firm_table_export_contract()
+    present = {str(column) for column in df.columns}
+    missing = [column for column in contract.required if column not in present]
+    extra = sorted(present - {*contract.required, *contract.optional})
+    if missing or extra:
+        raise ValueError(
+            "UK firm table columns do not meet the export contract: "
+            f"missing {missing}, not in the contract {extra}."
+        )
+
+
 def validate_uk_firm_table(df: pd.DataFrame) -> None:
     """Raise ``ValueError`` unless ``df`` meets the UK firm table contract.
 
-    The contract: exactly one of ``UK_FIRM_TABLE_LAYOUTS`` (the base table
+    The contract: the columns :func:`uk_firm_table_export_contract` allows;
+    exactly one of ``UK_FIRM_TABLE_LAYOUTS`` (the base table
     and each valid set of ``UK_FIRM_EXPORT_GROUPS``), in order; no missing
     value in any column (policyengine-uk rejects NaN); integer ``firm_id``,
     unique and ascending; finite non-negative weights and money;
@@ -1358,6 +1390,7 @@ def validate_uk_firm_table(df: pd.DataFrame) -> None:
     employees.
     """
 
+    _require_contract_columns(df)
     columns = tuple(df.columns)
     groups = next(
         (names for names, layout in UK_FIRM_TABLE_LAYOUTS.items() if layout == columns),
@@ -1437,5 +1470,6 @@ __all__ = [
     "uk_firm_policyengine_uk_columns",
     "uk_firm_sic_sections",
     "uk_firm_table_columns",
+    "uk_firm_table_export_contract",
     "validate_uk_firm_table",
 ]

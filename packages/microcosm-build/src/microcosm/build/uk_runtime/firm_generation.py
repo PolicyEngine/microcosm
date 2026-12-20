@@ -24,7 +24,8 @@ commit aa1ce07):
    out-of-frame stratum (``in_frame`` False, base weight one);
 3. draw sector-conditional employment for every row;
 4. evaluate VAT liability-if-registered through the rules seam;
-5. calibrate on two universes (paper issue #37): ONS-frame rows (population,
+5. calibrate, with the shared ``calibrate()`` over a root firm ``Frame``, on
+   two universes (paper issue #37): ONS-frame rows (population,
    employment) count frame rows only; HMRC registered-trader rows (counts by
    band and sector, net VAT by band) weight every row by its band's
    registration propensity;
@@ -49,7 +50,12 @@ import torch
 from scipy import sparse
 from torch import Tensor
 
-from microcosm.build.firms import draw_in_band
+from microcosm.build.firms import (
+    FIRM_ENTITY,
+    FirmRulesEngine,
+    draw_in_band,
+    firm_frame,
+)
 from microcosm.build.uk_runtime.firm_bpe_turnover import (
     OPEN_BAND_LOWER_K,
     draw_uk_firm_open_band_turnover,
@@ -58,18 +64,21 @@ from microcosm.build.uk_runtime.firm_bpe_turnover import (
     uk_firm_open_band_tail_parameters,
     uk_firm_open_band_uniforms,
 )
+from microcosm.build.uk_runtime.firm_frame import uk_firm_solve_system
 from microcosm.build.uk_runtime.firm_rules import (
+    UK_FIRM_VAT_OUTPUT,
     LegacyVATEvaluatorRules,
     UKFirmRules,
-    align_rule_outputs,
     rule_period_for_vintage,
 )
 from microcosm.build.uk_runtime.firm_sut_ratio import sut_centred_input_ratios
 from microcosm.build.uk_runtime.firm_table import (
+    UK_FIRM_CANDIDATE_RULES_COLUMNS,
     build_candidate_rules_table,
     uk_firm_sic_sections,
 )
 from microcosm.build.uk_runtime.firm_universe import (
+    EMPLOYMENT_BAND_NAMES,
     HMRC_BAND_NAMES,
     assign_vat_scope_and_registration,
     registration_propensity,
@@ -78,6 +87,7 @@ from microcosm.build.uk_runtime.firm_universe import (
 from microcosm.calibrate.solve import (
     CONSERVE_MASS,
     FREE_MASS,
+    calibrate,
     default_target_loss_scales,
     relative_error_loss,
     solve_constraint_system,
@@ -220,15 +230,9 @@ VAT_LIABILITY_BANDS: tuple[str, ...] = HMRC_BAND_COLUMNS[1:]
 #: liability-if-registered model does not represent, and imposing it crushes
 #: weights just below the threshold.
 VAT_LIABILITY_BANDS_CALIBRATED: tuple[str, ...] = VAT_LIABILITY_BANDS[1:]
-EMPLOYMENT_BANDS: tuple[str, ...] = (
-    "0-4",
-    "5-9",
-    "10-19",
-    "20-49",
-    "50-99",
-    "100-249",
-    "250+",
-)
+#: ONS employment bands; defined once in
+#: :mod:`~microcosm.build.uk_runtime.firm_universe`.
+EMPLOYMENT_BANDS: tuple[str, ...] = EMPLOYMENT_BAND_NAMES
 
 #: ONS turnover bands as ``(inclusive lower, exclusive upper, midpoint)`` in
 #: thousands of pounds. The published integer labels are contiguous
@@ -1201,11 +1205,18 @@ def generate_uk_firm_population(
         frame_mask=frame_mask,
         vat_liability_if_registered_k=liability_if_registered_k,
     )
-    calibration = solve_firm_weights(
+    calibration = calibrate_firm_weights(
         cfg,
         target_matrix,
         target_values,
         layout,
+        target_names,
+        turnover_band=band_idx,
+        sic_codes=sic_np,
+        employment_band=employment_band_indices,
+        propensity=propensity,
+        frame_mask=frame_mask,
+        vat_liability_if_registered_k=liability_if_registered_k,
         initial_weights=base_weights,
     )
     weights_np = calibration.weights.detach().cpu().numpy().astype(np.float64)
@@ -1808,6 +1819,122 @@ def solve_firm_weights(
         learning_rate=config.learning_rate,
         seed=config.seed,
     )
+    return _calibration_result(
+        config,
+        matrix,
+        target_np,
+        initial,
+        weights,
+        trajectory,
+        loss_weights=loss_weights,
+        loss_scales=loss_scales,
+    )
+
+
+def calibrate_firm_weights(
+    config: UKFirmGenerationConfig,
+    target_matrix: sparse.sparray | sparse.spmatrix | Tensor,
+    target_values: np.ndarray | Tensor,
+    layout: UKFirmTargetLayout,
+    target_names: tuple[str, ...],
+    *,
+    turnover_band: np.ndarray,
+    sic_codes: np.ndarray,
+    employment_band: np.ndarray,
+    propensity: np.ndarray,
+    frame_mask: np.ndarray,
+    vat_liability_if_registered_k: np.ndarray,
+    initial_weights: np.ndarray,
+) -> UKFirmCalibrationResult:
+    """Solve firm weights with the shared ``calibrate()`` over a firm ``Frame``.
+
+    The targets are :func:`build_firm_target_matrix`'s, stated as ``Target``s
+    by :func:`~microcosm.build.uk_runtime.firm_frame.uk_firm_solve_system`.
+    ``target_diagnostics`` still reads ``target_matrix``, so the two systems
+    are compared bit for bit first, and any difference stops the build.
+
+    :func:`solve_firm_weights` solves the same system from the matrix alone.
+    """
+
+    matrix = _as_float32_csr(target_matrix)
+    target_np = _as_numpy(target_values, np.float64)
+    frame, targets, compiled, compiled_values = uk_firm_solve_system(
+        target_names=target_names,
+        target_values=target_np,
+        turnover_band=turnover_band,
+        sic_codes=sic_codes,
+        employment_band=employment_band,
+        propensity=propensity,
+        frame_mask=frame_mask,
+        vat_liability_if_registered_k=vat_liability_if_registered_k,
+        initial_weights=initial_weights,
+    )
+    _require_same_system(matrix, target_np, compiled, compiled_values)
+    loss_weights = _target_loss_weights(layout, config)
+    loss_scales = default_target_loss_scales(target_np)
+    solved = calibrate(
+        frame,
+        targets,
+        weight_entity=FIRM_ENTITY,
+        target_loss_weights=loss_weights,
+        target_loss_scales=loss_scales,
+        target_loss_cap=config.target_loss_cap,
+        mass=CONSERVE_MASS if config.conserve_mass else FREE_MASS,
+        max_weight_ratio=config.max_weight_ratio,
+        epochs=config.n_iterations,
+        learning_rate=config.learning_rate,
+        seed=config.seed,
+        return_frame=False,
+    )
+    return _calibration_result(
+        config,
+        matrix,
+        target_np,
+        np.asarray(initial_weights, dtype=np.float64),
+        np.asarray(solved.weights),
+        solved.loss_trajectory,
+        loss_weights=loss_weights,
+        loss_scales=loss_scales,
+    )
+
+
+def _require_same_system(
+    matrix: sparse.csr_array,
+    values: np.ndarray,
+    compiled: sparse.csr_array,
+    compiled_values: np.ndarray,
+) -> None:
+    """Raise unless the ``Frame``'s compiled system is the matrix's, bit for bit."""
+
+    same = matrix.shape == compiled.shape and all(
+        ours.dtype == theirs.dtype and ours.tobytes() == theirs.tobytes()
+        for ours, theirs in (
+            (compiled.data, matrix.data),
+            (compiled.indices, matrix.indices),
+            (compiled.indptr, matrix.indptr),
+            (compiled_values, values),
+        )
+    )
+    if not same:
+        raise RuntimeError(
+            "The UK firm targets compiled from the Frame differ from "
+            "build_firm_target_matrix's, which the diagnostics read."
+        )
+
+
+def _calibration_result(
+    config: UKFirmGenerationConfig,
+    matrix: sparse.csr_array,
+    target_np: np.ndarray,
+    initial: np.ndarray,
+    weights: np.ndarray,
+    trajectory: np.ndarray,
+    *,
+    loss_weights: np.ndarray,
+    loss_scales: np.ndarray,
+) -> UKFirmCalibrationResult:
+    """The solve's result, with its losses read on ``matrix``."""
+
     initial_estimates = matrix @ initial
     final_estimates = matrix @ weights
     return UKFirmCalibrationResult(
@@ -1947,15 +2074,31 @@ def evaluate_vat_liability_if_registered_k(
     """Each candidate firm's VAT liability if registered, in thousands of pounds.
 
     ``firms`` holds ``firm_id``, ``sic_code``, ``annual_turnover_k``,
-    ``annual_input_k`` and ``employment``. The rules see the pre-calibration
-    candidate table (policyengine-uk names, pounds) and their outputs are
-    aligned back to ``firms`` by ``firm_id``.
+    ``annual_input_k`` and ``employment``. The pre-calibration candidate table
+    (policyengine-uk names, pounds) goes on a root firm ``Frame``, and a
+    :class:`~microcosm.build.firms.FirmRulesEngine` materializes the rules'
+    VAT output on it. The result comes back in ``firms``' order.
     """
 
     candidates = build_candidate_rules_table(firms)
-    outputs = rules.evaluate(candidates, period=rule_period_for_vintage(data_vintage))
-    liability_gbp = align_rule_outputs(outputs, firms["firm_id"].to_numpy(np.int64))
-    return np.asarray(liability_gbp, dtype=np.float64) / 1000.0
+    engine = FirmRulesEngine(
+        rules=rules,
+        country="uk",
+        inputs=UK_FIRM_CANDIDATE_RULES_COLUMNS,
+        outputs=(UK_FIRM_VAT_OUTPUT,),
+    )
+    # The rules read no weight, and the solve has not run: every row counts one.
+    frame = firm_frame(candidates, np.ones(len(candidates), dtype=np.float64))
+    liability_gbp = engine.materialize(
+        frame, (UK_FIRM_VAT_OUTPUT,), rule_period_for_vintage(data_vintage)
+    )[UK_FIRM_VAT_OUTPUT]
+    # The candidate table is in firm_id order, with unique ids.
+    firm_ids = firms["firm_id"].to_numpy(np.int64)
+    candidate_ids = candidates["firm_id"].to_numpy(np.int64)
+    row = np.searchsorted(candidate_ids, firm_ids)
+    if not np.array_equal(candidate_ids[row], firm_ids):
+        raise RuntimeError("The candidate rules table is not in firm_id order.")
+    return np.asarray(liability_gbp, dtype=np.float64)[row] / 1000.0
 
 
 def validate_uk_firm_population(

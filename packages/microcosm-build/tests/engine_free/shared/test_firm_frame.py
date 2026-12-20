@@ -11,6 +11,7 @@ from microcosm.build.firms import (
     compile_firm_targets,
     firm_frame,
     in_cell,
+    replace_firm_table,
 )
 from microcosm.calibrate.target import Target
 from microcosm.frame import EntitySchema
@@ -83,3 +84,29 @@ def test_a_target_that_cannot_be_compiled_is_refused_not_skipped() -> None:
     ]
     with pytest.raises(ValueError, match="could not be compiled: lost"):
         compile_firm_targets(frame, targets)
+
+
+def test_replacing_the_firm_table_keeps_the_frames_weights() -> None:
+    table = _firms().assign(w=[2.0, 3.0, 4.0])
+    frame = firm_frame(table, table["w"].to_numpy(), kind=WeightKind.CALIBRATED)
+    changed = replace_firm_table(
+        frame, table.assign(extra=[1, 2, 3]), weight_column="w"
+    )
+    assert changed.table(FIRM_ENTITY)["extra"].tolist() == [1, 2, 3]
+    assert changed.weights_for(FIRM_ENTITY) is frame.weights_for(FIRM_ENTITY)
+    assert "extra" not in frame.table(FIRM_ENTITY)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda t: t.iloc[:2], "row count from 3 to 2"),
+        (lambda t: t.iloc[::-1], "firm ids or their order"),
+        (lambda t: t.assign(w=np.nextafter(t["w"], np.inf)), "changed w"),
+    ],
+)
+def test_a_step_that_moves_rows_or_weights_is_refused(change, message) -> None:
+    table = _firms().assign(w=[2.0, 3.0, 4.0])
+    frame = firm_frame(table, table["w"].to_numpy())
+    with pytest.raises(ValueError, match=message):
+        replace_firm_table(frame, change(table), weight_column="w")
