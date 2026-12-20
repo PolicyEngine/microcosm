@@ -32,6 +32,7 @@ from microcosm.build.transport.income_evidence_kernels import (
 )
 from microcosm.build.transport.terminal_kernels import EXPORT_SOURCE_CODEC
 from microcosm.frame import EntitySchema
+from microcosm.frame.concept_mapping import UnitRole
 from microcosm.frame.concepts import (
     CONCEPT_FRAME_SCHEMA,
     SOURCE_HOUSEHOLD_ID_COLUMN,
@@ -143,11 +144,21 @@ def mapping_document():
     mapping["bindings"] = [
         row
         for row in mapping["bindings"]
-        if row["transform"]["kind"] != "take_up_threshold"
+        if not (
+            row["transform"]["kind"] == "take_up_threshold"
+            and row["engine_input"]
+            in {
+                "charitable_or_public_benefit_gift_refund_application_made",
+                "winter_energy_payment_valid_election_not_to_receive_in_force",
+            }
+        )
     ]
-    mapping["unmapped"]["fact:person.take_up_seed"] = (
-        "The transport receipt contract supplies take-up draws separately."
-    )
+    if not any(
+        "fact:person.take_up_seed" in row["concepts"] for row in mapping["bindings"]
+    ):
+        mapping["unmapped"]["fact:person.take_up_seed"] = (
+            "The transport receipt contract supplies take-up draws separately."
+        )
     return mapping
 
 
@@ -873,7 +884,14 @@ def wff_prep(population, prefix):
     main_benefits = [f"receives_{program}" for program in target_refs.PROGRAMS]
     children = col("n_dependent_children")
     has_children = col("has_dependent_children")
-    no_benefit = ["eq", col("family_has_main_benefit"), False]
+    adult = col("is_family_adult")
+    # Wave 3 also excludes NZ Super as a modelling restriction. IRD allows
+    # working NZ Super recipients to qualify for both of these credits.
+    no_benefit = [
+        "and",
+        ["eq", col("family_has_main_benefit"), False],
+        ["eq", col("family_has_nz_super"), False],
+    ]
     hours = col("family_full_time_hours")
     income = col("wff_family_scheme_income")
     full_time = col("minimum_family_full_time_earner")
@@ -884,6 +902,8 @@ def wff_prep(population, prefix):
             MEASURE_OUTPUTS["unit"],
             TAX_SCHEDULE_1_OUTPUT,
             "age",
+            "family_role",
+            "receives_nz_super",
             "usual_weekly_hours",
             "acc_earnings_for_earners_levy",
             *main_benefits,
@@ -898,34 +918,75 @@ def wff_prep(population, prefix):
             ),
             (
                 "person",
-                "has_earnings",
+                "is_family_adult",
                 "bool",
-                ["gt", col("acc_earnings_for_earners_levy"), 0],
+                [
+                    "or",
+                    ["eq", col("family_role"), UnitRole.HEAD.value],
+                    ["eq", col("family_role"), UnitRole.PARTNER.value],
+                ],
+            ),
+            *(
+                ("person", name, "float64", ["where", adult, col(source), 0.0])
+                for name, source in (
+                    ("wff_adult_income", MEASURE_OUTPUTS["unit"]),
+                    ("wff_adult_hours", "usual_weekly_hours"),
+                    ("wff_adult_tax", TAX_SCHEDULE_1_OUTPUT),
+                )
+            ),
+            (
+                "person",
+                "wff_adult_has_earnings",
+                "bool",
+                ["and", adult, ["gt", col("acc_earnings_for_earners_levy"), 0]],
+            ),
+            (
+                "person",
+                "wff_adult_has_main_benefit",
+                "bool",
+                ["and", adult, col("receives_any_main_benefit")],
+            ),
+            (
+                "person",
+                "wff_adult_has_nz_super",
+                "bool",
+                ["and", adult, col("receives_nz_super")],
             ),
             (
                 "family",
                 "wff_family_scheme_income",
                 "float64",
-                ["sum", MEASURE_OUTPUTS["unit"]],
+                ["sum", "wff_adult_income"],
             ),
             (
                 "family",
                 "family_has_main_benefit",
                 "bool",
-                ["max", "receives_any_main_benefit"],
+                ["max", "wff_adult_has_main_benefit"],
             ),
-            ("family", "family_has_earnings", "bool", ["max", "has_earnings"]),
+            (
+                "family",
+                "family_has_nz_super",
+                "bool",
+                ["max", "wff_adult_has_nz_super"],
+            ),
+            (
+                "family",
+                "family_has_earnings",
+                "bool",
+                ["max", "wff_adult_has_earnings"],
+            ),
             (
                 "family",
                 "family_full_time_hours",
                 "float64",
-                ["sum", "usual_weekly_hours"],
+                ["sum", "wff_adult_hours"],
             ),
             (
                 "family",
                 "family_income_tax_before_credits",
                 "float64",
-                ["sum", TAX_SCHEDULE_1_OUTPUT],
+                ["sum", "wff_adult_tax"],
             ),
             ("family", "has_dependent_children", "bool", ["ge", children, 1]),
             (
@@ -1000,12 +1061,7 @@ def wff_prep(population, prefix):
                 "float64",
                 ["broadcast", "wff_family_scheme_income"],
             ),
-            (
-                "person",
-                "best_start_abatement_days",
-                "int64",
-                ["where", ["eq", col("age"), 0], 0, 365],
-            ),
+            ("person", "best_start_abatement_days", "int64", 365),
         ],
     )
 
@@ -1020,7 +1076,11 @@ def wff_flags(population, prefix):
             "person",
             "wff_supported_child",
             "bool",
-            ["and", ["le", col("age"), 17], ["broadcast", "receives_wff"]],
+            [
+                "and",
+                ["eq", col("family_role"), UnitRole.DEPENDENT_CHILD.value],
+                ["broadcast", "receives_wff"],
+            ],
         )
     )
     for name, (source, lower, upper) in target_refs.wff_filters().items():
@@ -1040,7 +1100,7 @@ def wff_flags(population, prefix):
     return group_columns(
         f"{prefix}.wff.flags",
         population,
-        ["age"],
+        ["family_role"],
         [*WFF_CREDITS.values(), "n_dependent_children", "wff_family_scheme_income"],
         columns,
     )
@@ -1064,7 +1124,7 @@ def override(column, source, entity="person"):
     }
 
 
-def counterfactual(id, population, primary, inputs, terms, *additional):
+def counterfactual(id, population, primary, inputs, terms):
     outputs = dict.fromkeys((term["entity"], term["column"]) for term in terms)
     return node(
         id,
@@ -1075,7 +1135,6 @@ def counterfactual(id, population, primary, inputs, terms, *additional):
         outputs=[owned(entity, column, "float64") for entity, column in outputs],
         params={
             **primary,
-            **({"components": list(additional)} if additional else {}),
             "output_coefficients": terms,
         },
     )
@@ -1088,6 +1147,16 @@ def term(entity, variable, column=None, coefficient=1, **kwargs):
         "entity": entity,
         "column": column or variable,
         **kwargs,
+    }
+
+
+def source_term(entity, source, column):
+    return {
+        "source_entity": entity,
+        "source_column": source,
+        "entity": entity,
+        "column": column,
+        "coefficient": 1,
     }
 
 
@@ -1135,13 +1204,7 @@ def wff_nodes(population, prefix, bindings):
             *(term("family", variable) for variable in variables),
             term("family", abating, WFF_TOTAL),
             term("family", WFF_CREDITS["mftc"], WFF_TOTAL),
-            {
-                "source_entity": "family",
-                "source_column": FAMILY_BEST_START,
-                "entity": "family",
-                "column": WFF_TOTAL,
-                "coefficient": 1,
-            },
+            source_term("family", FAMILY_BEST_START, WFF_TOTAL),
         ],
     )
     yield wff_flags(population, prefix)
@@ -1177,21 +1240,18 @@ def credit_and_winter_nodes(population, prefix):
     yield counterfactual(
         f"{prefix}.tax.after_ietc",
         population,
-        component(
-            "income_tax_schedule_1",
-            [TAX_SCHEDULE_1_OUTPUT],
-            [override("taxable_income", income)],
-        ),
+        ietc,
         [
-            slice_("person", [income, *receipts, *sorted(defaults)]),
+            slice_(
+                "person", [income, TAX_SCHEDULE_1_OUTPUT, *receipts, *sorted(defaults)]
+            ),
             slice_("family", ["receives_wff"]),
         ],
         [
-            term("person", IETC, engine_ref=ietc["engine_ref"]),
-            term("person", TAX_SCHEDULE_1_OUTPUT, AFTER_IETC),
-            term("person", IETC, AFTER_IETC, -1, engine_ref=ietc["engine_ref"]),
+            term("person", IETC),
+            source_term("person", TAX_SCHEDULE_1_OUTPUT, AFTER_IETC),
+            term("person", IETC, AFTER_IETC, -1),
         ],
-        ietc,
     )
 
     yield group_columns(
@@ -1207,10 +1267,20 @@ def credit_and_winter_nodes(population, prefix):
                 ["or", *map(col, receipts)],
             ),
             (
+                "person",
+                "qualifying_wep_head",
+                "bool",
+                [
+                    "and",
+                    ["eq", col("family_role"), UnitRole.HEAD.value],
+                    col("qualifying_benefit_payable"),
+                ],
+            ),
+            (
                 "family",
-                "n_qualifying_benefit_recipients",
-                "int64",
-                ["sum", "qualifying_benefit_payable"],
+                "head_qualifies_for_wep",
+                "bool",
+                ["max", "qualifying_wep_head"],
             ),
             (
                 "person",
@@ -1218,8 +1288,8 @@ def credit_and_winter_nodes(population, prefix):
                 "bool",
                 [
                     "and",
-                    ["eq", col("family_role"), "partner"],
-                    ["ge", ["broadcast", "n_qualifying_benefit_recipients"], 2],
+                    ["eq", col("family_role"), UnitRole.PARTNER.value],
+                    ["broadcast", "head_qualifies_for_wep"],
                 ],
             ),
         ],

@@ -2174,20 +2174,28 @@ class TestCompositionChecks:
                 )
 
     @staticmethod
-    def _individual_credits_component(spec):
-        return next(
-            component
+    def _individual_credits_component(spec, *, nested=False):
+        params = next(
+            node["params"]
             for node in spec["resources"]["transport_graph"]["nodes"]
             if node["id"] == "nz.tax.after_ietc"
-            for component in node["params"]["components"]
-            if component["engine_ref"]["binding"] == "individual_credits"
         )
+        assert params["engine_ref"]["binding"] == "individual_credits"
+        if nested:
+            # The live IETC call reuses Schedule 1 from the frame. Also check
+            # the guard on a request embedded in a second component.
+            params["components"] = [copy.deepcopy(params)]
+            return params["components"][0]
+        return params
 
-    def test_a_component_requesting_an_unverified_output_is_refused(self) -> None:
+    @pytest.mark.parametrize("nested", [False, True])
+    def test_a_component_requesting_an_unverified_output_is_refused(
+        self, nested
+    ) -> None:
         spec = compose.load_transport_spec("nz")
         compose._check_unreached_requests(spec)
         mutant = copy.deepcopy(spec)
-        component = self._individual_credits_component(mutant)
+        component = self._individual_credits_component(mutant, nested=nested)
         component["variables"] = ["payroll_donation_credit"]
         with pytest.raises(ValueError, match="payroll_donation_credit"):
             compose._check_unreached_requests(mutant)

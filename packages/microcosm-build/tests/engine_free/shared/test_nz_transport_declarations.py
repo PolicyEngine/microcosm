@@ -1061,7 +1061,7 @@ def test_wff_counts_and_income_filters_use_exact_source_cuts():
         {
             "person_id": ids * 10,
             "person_family_id": ids[::-1],
-            "age": [18] + [17] * (len(ids) - 1),
+            "family_role": ["head"] + ["dependent_child"] * (len(ids) - 1),
         }
     )
     columns = _run_family_columns("nz.wff.flags", person, family)
@@ -1095,6 +1095,8 @@ def test_wff_earnings_hours_and_main_benefit_exclusion_are_family_wide():
         {
             "person_id": range(8),
             "person_family_id": [10, 20, 30, 40, 50, 20, 30, 40],
+            "family_role": ["head"] * 5 + ["partner"] * 3,
+            "receives_nz_super": False,
             "age": 32,
             "usual_weekly_hours": [19, 10, 10, 30, 40, 20, 19, 0],
             "acc_earnings_for_earners_levy": [100, 100, 100, 100, 100, -200, 0, 0],

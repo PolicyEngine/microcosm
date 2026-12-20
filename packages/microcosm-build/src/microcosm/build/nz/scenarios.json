@@ -6432,6 +6432,8 @@
                 "ird_taxable_income_proxy_nzd",
                 "individual_income_tax_before_credits",
                 "age",
+                "family_role",
+                "receives_nz_super",
                 "usual_weekly_hours",
                 "acc_earnings_for_earners_levy",
                 "receives_jobseeker_support",
@@ -6456,7 +6458,37 @@
             },
             {
               "entity": "person",
-              "column": "has_earnings",
+              "column": "is_family_adult",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_income",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_hours",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_tax",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_earnings",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_main_benefit",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_nz_super",
               "dtype": "bool"
             },
             {
@@ -6467,6 +6499,11 @@
             {
               "entity": "family",
               "column": "family_has_main_benefit",
+              "dtype": "bool"
+            },
+            {
+              "entity": "family",
+              "column": "family_has_nz_super",
               "dtype": "bool"
             },
             {
@@ -6562,7 +6599,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"receives_any_main_benefit\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_jobseeker_support\"],[\"column\",\"receives_sole_parent_support\"],[\"column\",\"receives_supported_living_payment\"]]},{\"column\":\"has_earnings\",\"entity\":\"person\",\"expression\":[\"gt\",[\"column\",\"acc_earnings_for_earners_levy\"],0]},{\"column\":\"wff_family_scheme_income\",\"entity\":\"family\",\"expression\":[\"sum\",\"ird_taxable_income_proxy_nzd\"]},{\"column\":\"family_has_main_benefit\",\"entity\":\"family\",\"expression\":[\"max\",\"receives_any_main_benefit\"]},{\"column\":\"family_has_earnings\",\"entity\":\"family\",\"expression\":[\"max\",\"has_earnings\"]},{\"column\":\"family_full_time_hours\",\"entity\":\"family\",\"expression\":[\"sum\",\"usual_weekly_hours\"]},{\"column\":\"family_income_tax_before_credits\",\"entity\":\"family\",\"expression\":[\"sum\",\"individual_income_tax_before_credits\"]},{\"column\":\"has_dependent_children\",\"entity\":\"family\",\"expression\":[\"ge\",[\"column\",\"n_dependent_children\"],1]},{\"column\":\"family_tax_credit_eldest_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],1,0]},{\"column\":\"family_tax_credit_subsequent_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],[\"subtract\",[\"column\",\"n_dependent_children\"],1],0]},{\"column\":\"entitled_to_in_work_tax_credit\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"column\",\"family_has_earnings\"],[\"eq\",[\"column\",\"family_has_main_benefit\"],false]]},{\"column\":\"wff_family_scheme_income_for_relationship_period\",\"entity\":\"family\",\"expression\":[\"column\",\"wff_family_scheme_income\"]},{\"column\":\"minimum_family_full_time_earner\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"or\",[\"and\",[\"column\",\"is_sole_parent\"],[\"ge\",[\"column\",\"family_full_time_hours\"],20]],[\"and\",[\"column\",\"is_partnered\"],[\"ge\",[\"column\",\"family_full_time_hours\"],30]]]]},{\"column\":\"minimum_family_full_time_earner_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],52,0]},{\"column\":\"minimum_family_tax_credit_weekly_periods\",\"entity\":\"family\",\"expression\":[\"column\",\"minimum_family_full_time_earner_weeks\"]},{\"column\":\"minimum_family_scheme_income_attributable_to_full_time_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],[\"column\",\"wff_family_scheme_income\"],0]},{\"column\":\"minimum_family_adjusted_income_tax_liability\",\"entity\":\"family\",\"expression\":[\"column\",\"family_income_tax_before_credits\"]},{\"column\":\"is_best_start_child\",\"entity\":\"person\",\"expression\":[\"le\",[\"column\",\"age\"],2]},{\"column\":\"best_start_entitlement_days\",\"entity\":\"person\",\"expression\":365},{\"column\":\"best_start_child_care_fraction\",\"entity\":\"person\",\"expression\":1.0},{\"column\":\"best_start_family_scheme_income_for_relationship_period\",\"entity\":\"person\",\"expression\":[\"broadcast\",\"wff_family_scheme_income\"]},{\"column\":\"best_start_abatement_days\",\"entity\":\"person\",\"expression\":[\"where\",[\"eq\",[\"column\",\"age\"],0],0,365]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"receives_any_main_benefit\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_jobseeker_support\"],[\"column\",\"receives_sole_parent_support\"],[\"column\",\"receives_supported_living_payment\"]]},{\"column\":\"is_family_adult\",\"entity\":\"person\",\"expression\":[\"or\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"eq\",[\"column\",\"family_role\"],\"partner\"]]},{\"column\":\"wff_adult_income\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"ird_taxable_income_proxy_nzd\"],0.0]},{\"column\":\"wff_adult_hours\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"usual_weekly_hours\"],0.0]},{\"column\":\"wff_adult_tax\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"individual_income_tax_before_credits\"],0.0]},{\"column\":\"wff_adult_has_earnings\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"gt\",[\"column\",\"acc_earnings_for_earners_levy\"],0]]},{\"column\":\"wff_adult_has_main_benefit\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"column\",\"receives_any_main_benefit\"]]},{\"column\":\"wff_adult_has_nz_super\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"wff_family_scheme_income\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_income\"]},{\"column\":\"family_has_main_benefit\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_main_benefit\"]},{\"column\":\"family_has_nz_super\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_nz_super\"]},{\"column\":\"family_has_earnings\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_earnings\"]},{\"column\":\"family_full_time_hours\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_hours\"]},{\"column\":\"family_income_tax_before_credits\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_tax\"]},{\"column\":\"has_dependent_children\",\"entity\":\"family\",\"expression\":[\"ge\",[\"column\",\"n_dependent_children\"],1]},{\"column\":\"family_tax_credit_eldest_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],1,0]},{\"column\":\"family_tax_credit_subsequent_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],[\"subtract\",[\"column\",\"n_dependent_children\"],1],0]},{\"column\":\"entitled_to_in_work_tax_credit\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"column\",\"family_has_earnings\"],[\"and\",[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"eq\",[\"column\",\"family_has_nz_super\"],false]]]},{\"column\":\"wff_family_scheme_income_for_relationship_period\",\"entity\":\"family\",\"expression\":[\"column\",\"wff_family_scheme_income\"]},{\"column\":\"minimum_family_full_time_earner\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"and\",[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"eq\",[\"column\",\"family_has_nz_super\"],false]],[\"or\",[\"and\",[\"column\",\"is_sole_parent\"],[\"ge\",[\"column\",\"family_full_time_hours\"],20]],[\"and\",[\"column\",\"is_partnered\"],[\"ge\",[\"column\",\"family_full_time_hours\"],30]]]]},{\"column\":\"minimum_family_full_time_earner_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],52,0]},{\"column\":\"minimum_family_tax_credit_weekly_periods\",\"entity\":\"family\",\"expression\":[\"column\",\"minimum_family_full_time_earner_weeks\"]},{\"column\":\"minimum_family_scheme_income_attributable_to_full_time_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],[\"column\",\"wff_family_scheme_income\"],0]},{\"column\":\"minimum_family_adjusted_income_tax_liability\",\"entity\":\"family\",\"expression\":[\"column\",\"family_income_tax_before_credits\"]},{\"column\":\"is_best_start_child\",\"entity\":\"person\",\"expression\":[\"le\",[\"column\",\"age\"],2]},{\"column\":\"best_start_entitlement_days\",\"entity\":\"person\",\"expression\":365},{\"column\":\"best_start_child_care_fraction\",\"entity\":\"person\",\"expression\":1.0},{\"column\":\"best_start_family_scheme_income_for_relationship_period\",\"entity\":\"person\",\"expression\":[\"broadcast\",\"wff_family_scheme_income\"]},{\"column\":\"best_start_abatement_days\",\"entity\":\"person\",\"expression\":365}]}"
           }
         },
         {
@@ -6762,7 +6799,7 @@
             {
               "entity": "person",
               "columns": [
-                "age"
+                "family_role"
               ]
             },
             {
@@ -6877,7 +6914,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_after_abatement\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_best_start_tax_credit\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_total_entitlement_nzd\"],0]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"le\",[\"column\",\"age\"],17],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]},{\"column\":\"wff_income_b01_indicator\",\"entity\":\"family\",\"expression\":[\"le\",[\"column\",\"wff_family_scheme_income\"],30000]},{\"column\":\"wff_income_b02_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],30000],[\"le\",[\"column\",\"wff_family_scheme_income\"],45000]]},{\"column\":\"wff_income_b03_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],45000],[\"le\",[\"column\",\"wff_family_scheme_income\"],60000]]},{\"column\":\"wff_income_b04_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],60000],[\"le\",[\"column\",\"wff_family_scheme_income\"],75000]]},{\"column\":\"wff_income_b05_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],75000],[\"le\",[\"column\",\"wff_family_scheme_income\"],90000]]},{\"column\":\"wff_income_b06_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],90000],[\"le\",[\"column\",\"wff_family_scheme_income\"],110000]]},{\"column\":\"wff_income_b07_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],110000],[\"le\",[\"column\",\"wff_family_scheme_income\"],140000]]},{\"column\":\"wff_income_b08_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_family_scheme_income\"],140000]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_after_abatement\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_best_start_tax_credit\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_total_entitlement_nzd\"],0]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"dependent_child\"],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]},{\"column\":\"wff_income_b01_indicator\",\"entity\":\"family\",\"expression\":[\"le\",[\"column\",\"wff_family_scheme_income\"],30000]},{\"column\":\"wff_income_b02_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],30000],[\"le\",[\"column\",\"wff_family_scheme_income\"],45000]]},{\"column\":\"wff_income_b03_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],45000],[\"le\",[\"column\",\"wff_family_scheme_income\"],60000]]},{\"column\":\"wff_income_b04_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],60000],[\"le\",[\"column\",\"wff_family_scheme_income\"],75000]]},{\"column\":\"wff_income_b05_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],75000],[\"le\",[\"column\",\"wff_family_scheme_income\"],90000]]},{\"column\":\"wff_income_b06_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],90000],[\"le\",[\"column\",\"wff_family_scheme_income\"],110000]]},{\"column\":\"wff_income_b07_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],110000],[\"le\",[\"column\",\"wff_family_scheme_income\"],140000]]},{\"column\":\"wff_income_b08_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_family_scheme_income\"],140000]}]}"
           }
         },
         {
@@ -6892,6 +6929,7 @@
               "entity": "person",
               "columns": [
                 "ird_taxable_income_proxy_nzd",
+                "individual_income_tax_before_credits",
                 "receives_any_main_benefit",
                 "receives_nz_super",
                 "independent_earner_tax_credit_partner_receives_overseas_like_wff_tax_credit",
@@ -6923,69 +6961,46 @@
           ],
           "params": {
             "engine_ref": {
-              "binding": "income_tax_schedule_1",
+              "binding": "individual_credits",
               "field": "engine_ref"
             },
             "period": {
-              "binding": "income_tax_schedule_1",
+              "binding": "individual_credits",
               "field": "period"
             },
             "variables": [
-              "individual_income_tax_before_credits"
+              "independent_earner_tax_credit"
             ],
             "input_overrides": [
               {
                 "entity": "person",
-                "column": "taxable_income",
+                "column": "independent_earner_tax_credit_net_income",
                 "source_entity": "person",
                 "source_column": "ird_taxable_income_proxy_nzd"
-              }
-            ],
-            "components": [
+              },
               {
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                },
-                "period": {
-                  "binding": "individual_credits",
-                  "field": "period"
-                },
-                "variables": [
-                  "independent_earner_tax_credit"
-                ],
-                "input_overrides": [
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_net_income",
-                    "source_entity": "person",
-                    "source_column": "ird_taxable_income_proxy_nzd"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_receives_main_benefit",
-                    "source_entity": "person",
-                    "source_column": "receives_any_main_benefit"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_receives_new_zealand_superannuation",
-                    "source_entity": "person",
-                    "source_column": "receives_nz_super"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_entitled_to_or_receives_wff_tax_credit",
-                    "source_entity": "family",
-                    "source_column": "receives_wff"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_partner_entitled_to_and_receives_wff_tax_credit",
-                    "source_entity": "family",
-                    "source_column": "receives_wff"
-                  }
-                ]
+                "entity": "person",
+                "column": "independent_earner_tax_credit_receives_main_benefit",
+                "source_entity": "person",
+                "source_column": "receives_any_main_benefit"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_receives_new_zealand_superannuation",
+                "source_entity": "person",
+                "source_column": "receives_nz_super"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_entitled_to_or_receives_wff_tax_credit",
+                "source_entity": "family",
+                "source_column": "receives_wff"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_partner_entitled_to_and_receives_wff_tax_credit",
+                "source_entity": "family",
+                "source_column": "receives_wff"
               }
             ],
             "output_coefficients": [
@@ -6993,27 +7008,20 @@
                 "variable": "independent_earner_tax_credit",
                 "coefficient": 1,
                 "entity": "person",
-                "column": "independent_earner_tax_credit",
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                }
+                "column": "independent_earner_tax_credit"
               },
               {
-                "variable": "individual_income_tax_before_credits",
-                "coefficient": 1,
+                "source_entity": "person",
+                "source_column": "individual_income_tax_before_credits",
                 "entity": "person",
-                "column": "individual_income_tax_after_ietc"
+                "column": "individual_income_tax_after_ietc",
+                "coefficient": 1
               },
               {
                 "variable": "independent_earner_tax_credit",
                 "coefficient": -1,
                 "entity": "person",
-                "column": "individual_income_tax_after_ietc",
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                }
+                "column": "individual_income_tax_after_ietc"
               }
             ]
           }
@@ -7045,9 +7053,14 @@
               "dtype": "bool"
             },
             {
+              "entity": "person",
+              "column": "qualifying_wep_head",
+              "dtype": "bool"
+            },
+            {
               "entity": "family",
-              "column": "n_qualifying_benefit_recipients",
-              "dtype": "int64"
+              "column": "head_qualifies_for_wep",
+              "dtype": "bool"
             },
             {
               "entity": "person",
@@ -7057,7 +7070,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"qualifying_benefit_payable\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_any_main_benefit\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"n_qualifying_benefit_recipients\",\"entity\":\"family\",\"expression\":[\"sum\",\"qualifying_benefit_payable\"]},{\"column\":\"partner_already_paid\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"partner\"],[\"ge\",[\"broadcast\",\"n_qualifying_benefit_recipients\"],2]]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"qualifying_benefit_payable\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_any_main_benefit\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"qualifying_wep_head\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"column\",\"qualifying_benefit_payable\"]]},{\"column\":\"head_qualifies_for_wep\",\"entity\":\"family\",\"expression\":[\"max\",\"qualifying_wep_head\"]},{\"column\":\"partner_already_paid\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"partner\"],[\"broadcast\",\"head_qualifies_for_wep\"]]}]}"
           }
         },
         {
@@ -13096,6 +13109,8 @@
                 "ird_taxable_income_proxy_nzd",
                 "individual_income_tax_before_credits",
                 "age",
+                "family_role",
+                "receives_nz_super",
                 "usual_weekly_hours",
                 "acc_earnings_for_earners_levy",
                 "receives_jobseeker_support",
@@ -13120,7 +13135,37 @@
             },
             {
               "entity": "person",
-              "column": "has_earnings",
+              "column": "is_family_adult",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_income",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_hours",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_tax",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_earnings",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_main_benefit",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_nz_super",
               "dtype": "bool"
             },
             {
@@ -13131,6 +13176,11 @@
             {
               "entity": "family",
               "column": "family_has_main_benefit",
+              "dtype": "bool"
+            },
+            {
+              "entity": "family",
+              "column": "family_has_nz_super",
               "dtype": "bool"
             },
             {
@@ -13226,7 +13276,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"receives_any_main_benefit\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_jobseeker_support\"],[\"column\",\"receives_sole_parent_support\"],[\"column\",\"receives_supported_living_payment\"]]},{\"column\":\"has_earnings\",\"entity\":\"person\",\"expression\":[\"gt\",[\"column\",\"acc_earnings_for_earners_levy\"],0]},{\"column\":\"wff_family_scheme_income\",\"entity\":\"family\",\"expression\":[\"sum\",\"ird_taxable_income_proxy_nzd\"]},{\"column\":\"family_has_main_benefit\",\"entity\":\"family\",\"expression\":[\"max\",\"receives_any_main_benefit\"]},{\"column\":\"family_has_earnings\",\"entity\":\"family\",\"expression\":[\"max\",\"has_earnings\"]},{\"column\":\"family_full_time_hours\",\"entity\":\"family\",\"expression\":[\"sum\",\"usual_weekly_hours\"]},{\"column\":\"family_income_tax_before_credits\",\"entity\":\"family\",\"expression\":[\"sum\",\"individual_income_tax_before_credits\"]},{\"column\":\"has_dependent_children\",\"entity\":\"family\",\"expression\":[\"ge\",[\"column\",\"n_dependent_children\"],1]},{\"column\":\"family_tax_credit_eldest_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],1,0]},{\"column\":\"family_tax_credit_subsequent_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],[\"subtract\",[\"column\",\"n_dependent_children\"],1],0]},{\"column\":\"entitled_to_in_work_tax_credit\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"column\",\"family_has_earnings\"],[\"eq\",[\"column\",\"family_has_main_benefit\"],false]]},{\"column\":\"wff_family_scheme_income_for_relationship_period\",\"entity\":\"family\",\"expression\":[\"column\",\"wff_family_scheme_income\"]},{\"column\":\"minimum_family_full_time_earner\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"or\",[\"and\",[\"column\",\"is_sole_parent\"],[\"ge\",[\"column\",\"family_full_time_hours\"],20]],[\"and\",[\"column\",\"is_partnered\"],[\"ge\",[\"column\",\"family_full_time_hours\"],30]]]]},{\"column\":\"minimum_family_full_time_earner_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],52,0]},{\"column\":\"minimum_family_tax_credit_weekly_periods\",\"entity\":\"family\",\"expression\":[\"column\",\"minimum_family_full_time_earner_weeks\"]},{\"column\":\"minimum_family_scheme_income_attributable_to_full_time_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],[\"column\",\"wff_family_scheme_income\"],0]},{\"column\":\"minimum_family_adjusted_income_tax_liability\",\"entity\":\"family\",\"expression\":[\"column\",\"family_income_tax_before_credits\"]},{\"column\":\"is_best_start_child\",\"entity\":\"person\",\"expression\":[\"le\",[\"column\",\"age\"],2]},{\"column\":\"best_start_entitlement_days\",\"entity\":\"person\",\"expression\":365},{\"column\":\"best_start_child_care_fraction\",\"entity\":\"person\",\"expression\":1.0},{\"column\":\"best_start_family_scheme_income_for_relationship_period\",\"entity\":\"person\",\"expression\":[\"broadcast\",\"wff_family_scheme_income\"]},{\"column\":\"best_start_abatement_days\",\"entity\":\"person\",\"expression\":[\"where\",[\"eq\",[\"column\",\"age\"],0],0,365]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"receives_any_main_benefit\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_jobseeker_support\"],[\"column\",\"receives_sole_parent_support\"],[\"column\",\"receives_supported_living_payment\"]]},{\"column\":\"is_family_adult\",\"entity\":\"person\",\"expression\":[\"or\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"eq\",[\"column\",\"family_role\"],\"partner\"]]},{\"column\":\"wff_adult_income\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"ird_taxable_income_proxy_nzd\"],0.0]},{\"column\":\"wff_adult_hours\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"usual_weekly_hours\"],0.0]},{\"column\":\"wff_adult_tax\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"individual_income_tax_before_credits\"],0.0]},{\"column\":\"wff_adult_has_earnings\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"gt\",[\"column\",\"acc_earnings_for_earners_levy\"],0]]},{\"column\":\"wff_adult_has_main_benefit\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"column\",\"receives_any_main_benefit\"]]},{\"column\":\"wff_adult_has_nz_super\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"wff_family_scheme_income\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_income\"]},{\"column\":\"family_has_main_benefit\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_main_benefit\"]},{\"column\":\"family_has_nz_super\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_nz_super\"]},{\"column\":\"family_has_earnings\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_earnings\"]},{\"column\":\"family_full_time_hours\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_hours\"]},{\"column\":\"family_income_tax_before_credits\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_tax\"]},{\"column\":\"has_dependent_children\",\"entity\":\"family\",\"expression\":[\"ge\",[\"column\",\"n_dependent_children\"],1]},{\"column\":\"family_tax_credit_eldest_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],1,0]},{\"column\":\"family_tax_credit_subsequent_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],[\"subtract\",[\"column\",\"n_dependent_children\"],1],0]},{\"column\":\"entitled_to_in_work_tax_credit\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"column\",\"family_has_earnings\"],[\"and\",[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"eq\",[\"column\",\"family_has_nz_super\"],false]]]},{\"column\":\"wff_family_scheme_income_for_relationship_period\",\"entity\":\"family\",\"expression\":[\"column\",\"wff_family_scheme_income\"]},{\"column\":\"minimum_family_full_time_earner\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"and\",[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"eq\",[\"column\",\"family_has_nz_super\"],false]],[\"or\",[\"and\",[\"column\",\"is_sole_parent\"],[\"ge\",[\"column\",\"family_full_time_hours\"],20]],[\"and\",[\"column\",\"is_partnered\"],[\"ge\",[\"column\",\"family_full_time_hours\"],30]]]]},{\"column\":\"minimum_family_full_time_earner_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],52,0]},{\"column\":\"minimum_family_tax_credit_weekly_periods\",\"entity\":\"family\",\"expression\":[\"column\",\"minimum_family_full_time_earner_weeks\"]},{\"column\":\"minimum_family_scheme_income_attributable_to_full_time_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],[\"column\",\"wff_family_scheme_income\"],0]},{\"column\":\"minimum_family_adjusted_income_tax_liability\",\"entity\":\"family\",\"expression\":[\"column\",\"family_income_tax_before_credits\"]},{\"column\":\"is_best_start_child\",\"entity\":\"person\",\"expression\":[\"le\",[\"column\",\"age\"],2]},{\"column\":\"best_start_entitlement_days\",\"entity\":\"person\",\"expression\":365},{\"column\":\"best_start_child_care_fraction\",\"entity\":\"person\",\"expression\":1.0},{\"column\":\"best_start_family_scheme_income_for_relationship_period\",\"entity\":\"person\",\"expression\":[\"broadcast\",\"wff_family_scheme_income\"]},{\"column\":\"best_start_abatement_days\",\"entity\":\"person\",\"expression\":365}]}"
           }
         },
         {
@@ -13426,7 +13476,7 @@
             {
               "entity": "person",
               "columns": [
-                "age"
+                "family_role"
               ]
             },
             {
@@ -13541,7 +13591,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_after_abatement\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_best_start_tax_credit\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_total_entitlement_nzd\"],0]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"le\",[\"column\",\"age\"],17],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]},{\"column\":\"wff_income_b01_indicator\",\"entity\":\"family\",\"expression\":[\"le\",[\"column\",\"wff_family_scheme_income\"],30000]},{\"column\":\"wff_income_b02_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],30000],[\"le\",[\"column\",\"wff_family_scheme_income\"],45000]]},{\"column\":\"wff_income_b03_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],45000],[\"le\",[\"column\",\"wff_family_scheme_income\"],60000]]},{\"column\":\"wff_income_b04_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],60000],[\"le\",[\"column\",\"wff_family_scheme_income\"],75000]]},{\"column\":\"wff_income_b05_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],75000],[\"le\",[\"column\",\"wff_family_scheme_income\"],90000]]},{\"column\":\"wff_income_b06_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],90000],[\"le\",[\"column\",\"wff_family_scheme_income\"],110000]]},{\"column\":\"wff_income_b07_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],110000],[\"le\",[\"column\",\"wff_family_scheme_income\"],140000]]},{\"column\":\"wff_income_b08_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_family_scheme_income\"],140000]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_after_abatement\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_best_start_tax_credit\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_total_entitlement_nzd\"],0]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"dependent_child\"],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]},{\"column\":\"wff_income_b01_indicator\",\"entity\":\"family\",\"expression\":[\"le\",[\"column\",\"wff_family_scheme_income\"],30000]},{\"column\":\"wff_income_b02_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],30000],[\"le\",[\"column\",\"wff_family_scheme_income\"],45000]]},{\"column\":\"wff_income_b03_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],45000],[\"le\",[\"column\",\"wff_family_scheme_income\"],60000]]},{\"column\":\"wff_income_b04_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],60000],[\"le\",[\"column\",\"wff_family_scheme_income\"],75000]]},{\"column\":\"wff_income_b05_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],75000],[\"le\",[\"column\",\"wff_family_scheme_income\"],90000]]},{\"column\":\"wff_income_b06_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],90000],[\"le\",[\"column\",\"wff_family_scheme_income\"],110000]]},{\"column\":\"wff_income_b07_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],110000],[\"le\",[\"column\",\"wff_family_scheme_income\"],140000]]},{\"column\":\"wff_income_b08_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_family_scheme_income\"],140000]}]}"
           }
         },
         {
@@ -13556,6 +13606,7 @@
               "entity": "person",
               "columns": [
                 "ird_taxable_income_proxy_nzd",
+                "individual_income_tax_before_credits",
                 "receives_any_main_benefit",
                 "receives_nz_super",
                 "independent_earner_tax_credit_partner_receives_overseas_like_wff_tax_credit",
@@ -13587,69 +13638,46 @@
           ],
           "params": {
             "engine_ref": {
-              "binding": "income_tax_schedule_1",
+              "binding": "individual_credits",
               "field": "engine_ref"
             },
             "period": {
-              "binding": "income_tax_schedule_1",
+              "binding": "individual_credits",
               "field": "period"
             },
             "variables": [
-              "individual_income_tax_before_credits"
+              "independent_earner_tax_credit"
             ],
             "input_overrides": [
               {
                 "entity": "person",
-                "column": "taxable_income",
+                "column": "independent_earner_tax_credit_net_income",
                 "source_entity": "person",
                 "source_column": "ird_taxable_income_proxy_nzd"
-              }
-            ],
-            "components": [
+              },
               {
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                },
-                "period": {
-                  "binding": "individual_credits",
-                  "field": "period"
-                },
-                "variables": [
-                  "independent_earner_tax_credit"
-                ],
-                "input_overrides": [
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_net_income",
-                    "source_entity": "person",
-                    "source_column": "ird_taxable_income_proxy_nzd"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_receives_main_benefit",
-                    "source_entity": "person",
-                    "source_column": "receives_any_main_benefit"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_receives_new_zealand_superannuation",
-                    "source_entity": "person",
-                    "source_column": "receives_nz_super"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_entitled_to_or_receives_wff_tax_credit",
-                    "source_entity": "family",
-                    "source_column": "receives_wff"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_partner_entitled_to_and_receives_wff_tax_credit",
-                    "source_entity": "family",
-                    "source_column": "receives_wff"
-                  }
-                ]
+                "entity": "person",
+                "column": "independent_earner_tax_credit_receives_main_benefit",
+                "source_entity": "person",
+                "source_column": "receives_any_main_benefit"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_receives_new_zealand_superannuation",
+                "source_entity": "person",
+                "source_column": "receives_nz_super"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_entitled_to_or_receives_wff_tax_credit",
+                "source_entity": "family",
+                "source_column": "receives_wff"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_partner_entitled_to_and_receives_wff_tax_credit",
+                "source_entity": "family",
+                "source_column": "receives_wff"
               }
             ],
             "output_coefficients": [
@@ -13657,27 +13685,20 @@
                 "variable": "independent_earner_tax_credit",
                 "coefficient": 1,
                 "entity": "person",
-                "column": "independent_earner_tax_credit",
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                }
+                "column": "independent_earner_tax_credit"
               },
               {
-                "variable": "individual_income_tax_before_credits",
-                "coefficient": 1,
+                "source_entity": "person",
+                "source_column": "individual_income_tax_before_credits",
                 "entity": "person",
-                "column": "individual_income_tax_after_ietc"
+                "column": "individual_income_tax_after_ietc",
+                "coefficient": 1
               },
               {
                 "variable": "independent_earner_tax_credit",
                 "coefficient": -1,
                 "entity": "person",
-                "column": "individual_income_tax_after_ietc",
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                }
+                "column": "individual_income_tax_after_ietc"
               }
             ]
           }
@@ -13709,9 +13730,14 @@
               "dtype": "bool"
             },
             {
+              "entity": "person",
+              "column": "qualifying_wep_head",
+              "dtype": "bool"
+            },
+            {
               "entity": "family",
-              "column": "n_qualifying_benefit_recipients",
-              "dtype": "int64"
+              "column": "head_qualifies_for_wep",
+              "dtype": "bool"
             },
             {
               "entity": "person",
@@ -13721,7 +13747,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"qualifying_benefit_payable\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_any_main_benefit\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"n_qualifying_benefit_recipients\",\"entity\":\"family\",\"expression\":[\"sum\",\"qualifying_benefit_payable\"]},{\"column\":\"partner_already_paid\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"partner\"],[\"ge\",[\"broadcast\",\"n_qualifying_benefit_recipients\"],2]]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"qualifying_benefit_payable\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_any_main_benefit\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"qualifying_wep_head\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"column\",\"qualifying_benefit_payable\"]]},{\"column\":\"head_qualifies_for_wep\",\"entity\":\"family\",\"expression\":[\"max\",\"qualifying_wep_head\"]},{\"column\":\"partner_already_paid\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"partner\"],[\"broadcast\",\"head_qualifies_for_wep\"]]}]}"
           }
         },
         {
@@ -19760,6 +19786,8 @@
                 "ird_taxable_income_proxy_nzd",
                 "individual_income_tax_before_credits",
                 "age",
+                "family_role",
+                "receives_nz_super",
                 "usual_weekly_hours",
                 "acc_earnings_for_earners_levy",
                 "receives_jobseeker_support",
@@ -19784,7 +19812,37 @@
             },
             {
               "entity": "person",
-              "column": "has_earnings",
+              "column": "is_family_adult",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_income",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_hours",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_tax",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_earnings",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_main_benefit",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_nz_super",
               "dtype": "bool"
             },
             {
@@ -19795,6 +19853,11 @@
             {
               "entity": "family",
               "column": "family_has_main_benefit",
+              "dtype": "bool"
+            },
+            {
+              "entity": "family",
+              "column": "family_has_nz_super",
               "dtype": "bool"
             },
             {
@@ -19890,7 +19953,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"receives_any_main_benefit\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_jobseeker_support\"],[\"column\",\"receives_sole_parent_support\"],[\"column\",\"receives_supported_living_payment\"]]},{\"column\":\"has_earnings\",\"entity\":\"person\",\"expression\":[\"gt\",[\"column\",\"acc_earnings_for_earners_levy\"],0]},{\"column\":\"wff_family_scheme_income\",\"entity\":\"family\",\"expression\":[\"sum\",\"ird_taxable_income_proxy_nzd\"]},{\"column\":\"family_has_main_benefit\",\"entity\":\"family\",\"expression\":[\"max\",\"receives_any_main_benefit\"]},{\"column\":\"family_has_earnings\",\"entity\":\"family\",\"expression\":[\"max\",\"has_earnings\"]},{\"column\":\"family_full_time_hours\",\"entity\":\"family\",\"expression\":[\"sum\",\"usual_weekly_hours\"]},{\"column\":\"family_income_tax_before_credits\",\"entity\":\"family\",\"expression\":[\"sum\",\"individual_income_tax_before_credits\"]},{\"column\":\"has_dependent_children\",\"entity\":\"family\",\"expression\":[\"ge\",[\"column\",\"n_dependent_children\"],1]},{\"column\":\"family_tax_credit_eldest_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],1,0]},{\"column\":\"family_tax_credit_subsequent_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],[\"subtract\",[\"column\",\"n_dependent_children\"],1],0]},{\"column\":\"entitled_to_in_work_tax_credit\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"column\",\"family_has_earnings\"],[\"eq\",[\"column\",\"family_has_main_benefit\"],false]]},{\"column\":\"wff_family_scheme_income_for_relationship_period\",\"entity\":\"family\",\"expression\":[\"column\",\"wff_family_scheme_income\"]},{\"column\":\"minimum_family_full_time_earner\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"or\",[\"and\",[\"column\",\"is_sole_parent\"],[\"ge\",[\"column\",\"family_full_time_hours\"],20]],[\"and\",[\"column\",\"is_partnered\"],[\"ge\",[\"column\",\"family_full_time_hours\"],30]]]]},{\"column\":\"minimum_family_full_time_earner_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],52,0]},{\"column\":\"minimum_family_tax_credit_weekly_periods\",\"entity\":\"family\",\"expression\":[\"column\",\"minimum_family_full_time_earner_weeks\"]},{\"column\":\"minimum_family_scheme_income_attributable_to_full_time_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],[\"column\",\"wff_family_scheme_income\"],0]},{\"column\":\"minimum_family_adjusted_income_tax_liability\",\"entity\":\"family\",\"expression\":[\"column\",\"family_income_tax_before_credits\"]},{\"column\":\"is_best_start_child\",\"entity\":\"person\",\"expression\":[\"le\",[\"column\",\"age\"],2]},{\"column\":\"best_start_entitlement_days\",\"entity\":\"person\",\"expression\":365},{\"column\":\"best_start_child_care_fraction\",\"entity\":\"person\",\"expression\":1.0},{\"column\":\"best_start_family_scheme_income_for_relationship_period\",\"entity\":\"person\",\"expression\":[\"broadcast\",\"wff_family_scheme_income\"]},{\"column\":\"best_start_abatement_days\",\"entity\":\"person\",\"expression\":[\"where\",[\"eq\",[\"column\",\"age\"],0],0,365]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"receives_any_main_benefit\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_jobseeker_support\"],[\"column\",\"receives_sole_parent_support\"],[\"column\",\"receives_supported_living_payment\"]]},{\"column\":\"is_family_adult\",\"entity\":\"person\",\"expression\":[\"or\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"eq\",[\"column\",\"family_role\"],\"partner\"]]},{\"column\":\"wff_adult_income\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"ird_taxable_income_proxy_nzd\"],0.0]},{\"column\":\"wff_adult_hours\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"usual_weekly_hours\"],0.0]},{\"column\":\"wff_adult_tax\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"individual_income_tax_before_credits\"],0.0]},{\"column\":\"wff_adult_has_earnings\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"gt\",[\"column\",\"acc_earnings_for_earners_levy\"],0]]},{\"column\":\"wff_adult_has_main_benefit\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"column\",\"receives_any_main_benefit\"]]},{\"column\":\"wff_adult_has_nz_super\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"wff_family_scheme_income\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_income\"]},{\"column\":\"family_has_main_benefit\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_main_benefit\"]},{\"column\":\"family_has_nz_super\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_nz_super\"]},{\"column\":\"family_has_earnings\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_earnings\"]},{\"column\":\"family_full_time_hours\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_hours\"]},{\"column\":\"family_income_tax_before_credits\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_tax\"]},{\"column\":\"has_dependent_children\",\"entity\":\"family\",\"expression\":[\"ge\",[\"column\",\"n_dependent_children\"],1]},{\"column\":\"family_tax_credit_eldest_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],1,0]},{\"column\":\"family_tax_credit_subsequent_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],[\"subtract\",[\"column\",\"n_dependent_children\"],1],0]},{\"column\":\"entitled_to_in_work_tax_credit\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"column\",\"family_has_earnings\"],[\"and\",[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"eq\",[\"column\",\"family_has_nz_super\"],false]]]},{\"column\":\"wff_family_scheme_income_for_relationship_period\",\"entity\":\"family\",\"expression\":[\"column\",\"wff_family_scheme_income\"]},{\"column\":\"minimum_family_full_time_earner\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"and\",[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"eq\",[\"column\",\"family_has_nz_super\"],false]],[\"or\",[\"and\",[\"column\",\"is_sole_parent\"],[\"ge\",[\"column\",\"family_full_time_hours\"],20]],[\"and\",[\"column\",\"is_partnered\"],[\"ge\",[\"column\",\"family_full_time_hours\"],30]]]]},{\"column\":\"minimum_family_full_time_earner_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],52,0]},{\"column\":\"minimum_family_tax_credit_weekly_periods\",\"entity\":\"family\",\"expression\":[\"column\",\"minimum_family_full_time_earner_weeks\"]},{\"column\":\"minimum_family_scheme_income_attributable_to_full_time_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],[\"column\",\"wff_family_scheme_income\"],0]},{\"column\":\"minimum_family_adjusted_income_tax_liability\",\"entity\":\"family\",\"expression\":[\"column\",\"family_income_tax_before_credits\"]},{\"column\":\"is_best_start_child\",\"entity\":\"person\",\"expression\":[\"le\",[\"column\",\"age\"],2]},{\"column\":\"best_start_entitlement_days\",\"entity\":\"person\",\"expression\":365},{\"column\":\"best_start_child_care_fraction\",\"entity\":\"person\",\"expression\":1.0},{\"column\":\"best_start_family_scheme_income_for_relationship_period\",\"entity\":\"person\",\"expression\":[\"broadcast\",\"wff_family_scheme_income\"]},{\"column\":\"best_start_abatement_days\",\"entity\":\"person\",\"expression\":365}]}"
           }
         },
         {
@@ -20090,7 +20153,7 @@
             {
               "entity": "person",
               "columns": [
-                "age"
+                "family_role"
               ]
             },
             {
@@ -20205,7 +20268,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_after_abatement\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_best_start_tax_credit\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_total_entitlement_nzd\"],0]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"le\",[\"column\",\"age\"],17],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]},{\"column\":\"wff_income_b01_indicator\",\"entity\":\"family\",\"expression\":[\"le\",[\"column\",\"wff_family_scheme_income\"],30000]},{\"column\":\"wff_income_b02_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],30000],[\"le\",[\"column\",\"wff_family_scheme_income\"],45000]]},{\"column\":\"wff_income_b03_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],45000],[\"le\",[\"column\",\"wff_family_scheme_income\"],60000]]},{\"column\":\"wff_income_b04_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],60000],[\"le\",[\"column\",\"wff_family_scheme_income\"],75000]]},{\"column\":\"wff_income_b05_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],75000],[\"le\",[\"column\",\"wff_family_scheme_income\"],90000]]},{\"column\":\"wff_income_b06_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],90000],[\"le\",[\"column\",\"wff_family_scheme_income\"],110000]]},{\"column\":\"wff_income_b07_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],110000],[\"le\",[\"column\",\"wff_family_scheme_income\"],140000]]},{\"column\":\"wff_income_b08_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_family_scheme_income\"],140000]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_after_abatement\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_best_start_tax_credit\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_total_entitlement_nzd\"],0]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"dependent_child\"],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]},{\"column\":\"wff_income_b01_indicator\",\"entity\":\"family\",\"expression\":[\"le\",[\"column\",\"wff_family_scheme_income\"],30000]},{\"column\":\"wff_income_b02_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],30000],[\"le\",[\"column\",\"wff_family_scheme_income\"],45000]]},{\"column\":\"wff_income_b03_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],45000],[\"le\",[\"column\",\"wff_family_scheme_income\"],60000]]},{\"column\":\"wff_income_b04_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],60000],[\"le\",[\"column\",\"wff_family_scheme_income\"],75000]]},{\"column\":\"wff_income_b05_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],75000],[\"le\",[\"column\",\"wff_family_scheme_income\"],90000]]},{\"column\":\"wff_income_b06_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],90000],[\"le\",[\"column\",\"wff_family_scheme_income\"],110000]]},{\"column\":\"wff_income_b07_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],110000],[\"le\",[\"column\",\"wff_family_scheme_income\"],140000]]},{\"column\":\"wff_income_b08_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_family_scheme_income\"],140000]}]}"
           }
         },
         {
@@ -20220,6 +20283,7 @@
               "entity": "person",
               "columns": [
                 "ird_taxable_income_proxy_nzd",
+                "individual_income_tax_before_credits",
                 "receives_any_main_benefit",
                 "receives_nz_super",
                 "independent_earner_tax_credit_partner_receives_overseas_like_wff_tax_credit",
@@ -20251,69 +20315,46 @@
           ],
           "params": {
             "engine_ref": {
-              "binding": "income_tax_schedule_1",
+              "binding": "individual_credits",
               "field": "engine_ref"
             },
             "period": {
-              "binding": "income_tax_schedule_1",
+              "binding": "individual_credits",
               "field": "period"
             },
             "variables": [
-              "individual_income_tax_before_credits"
+              "independent_earner_tax_credit"
             ],
             "input_overrides": [
               {
                 "entity": "person",
-                "column": "taxable_income",
+                "column": "independent_earner_tax_credit_net_income",
                 "source_entity": "person",
                 "source_column": "ird_taxable_income_proxy_nzd"
-              }
-            ],
-            "components": [
+              },
               {
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                },
-                "period": {
-                  "binding": "individual_credits",
-                  "field": "period"
-                },
-                "variables": [
-                  "independent_earner_tax_credit"
-                ],
-                "input_overrides": [
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_net_income",
-                    "source_entity": "person",
-                    "source_column": "ird_taxable_income_proxy_nzd"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_receives_main_benefit",
-                    "source_entity": "person",
-                    "source_column": "receives_any_main_benefit"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_receives_new_zealand_superannuation",
-                    "source_entity": "person",
-                    "source_column": "receives_nz_super"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_entitled_to_or_receives_wff_tax_credit",
-                    "source_entity": "family",
-                    "source_column": "receives_wff"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_partner_entitled_to_and_receives_wff_tax_credit",
-                    "source_entity": "family",
-                    "source_column": "receives_wff"
-                  }
-                ]
+                "entity": "person",
+                "column": "independent_earner_tax_credit_receives_main_benefit",
+                "source_entity": "person",
+                "source_column": "receives_any_main_benefit"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_receives_new_zealand_superannuation",
+                "source_entity": "person",
+                "source_column": "receives_nz_super"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_entitled_to_or_receives_wff_tax_credit",
+                "source_entity": "family",
+                "source_column": "receives_wff"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_partner_entitled_to_and_receives_wff_tax_credit",
+                "source_entity": "family",
+                "source_column": "receives_wff"
               }
             ],
             "output_coefficients": [
@@ -20321,27 +20362,20 @@
                 "variable": "independent_earner_tax_credit",
                 "coefficient": 1,
                 "entity": "person",
-                "column": "independent_earner_tax_credit",
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                }
+                "column": "independent_earner_tax_credit"
               },
               {
-                "variable": "individual_income_tax_before_credits",
-                "coefficient": 1,
+                "source_entity": "person",
+                "source_column": "individual_income_tax_before_credits",
                 "entity": "person",
-                "column": "individual_income_tax_after_ietc"
+                "column": "individual_income_tax_after_ietc",
+                "coefficient": 1
               },
               {
                 "variable": "independent_earner_tax_credit",
                 "coefficient": -1,
                 "entity": "person",
-                "column": "individual_income_tax_after_ietc",
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                }
+                "column": "individual_income_tax_after_ietc"
               }
             ]
           }
@@ -20373,9 +20407,14 @@
               "dtype": "bool"
             },
             {
+              "entity": "person",
+              "column": "qualifying_wep_head",
+              "dtype": "bool"
+            },
+            {
               "entity": "family",
-              "column": "n_qualifying_benefit_recipients",
-              "dtype": "int64"
+              "column": "head_qualifies_for_wep",
+              "dtype": "bool"
             },
             {
               "entity": "person",
@@ -20385,7 +20424,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"qualifying_benefit_payable\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_any_main_benefit\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"n_qualifying_benefit_recipients\",\"entity\":\"family\",\"expression\":[\"sum\",\"qualifying_benefit_payable\"]},{\"column\":\"partner_already_paid\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"partner\"],[\"ge\",[\"broadcast\",\"n_qualifying_benefit_recipients\"],2]]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"qualifying_benefit_payable\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_any_main_benefit\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"qualifying_wep_head\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"column\",\"qualifying_benefit_payable\"]]},{\"column\":\"head_qualifies_for_wep\",\"entity\":\"family\",\"expression\":[\"max\",\"qualifying_wep_head\"]},{\"column\":\"partner_already_paid\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"partner\"],[\"broadcast\",\"head_qualifies_for_wep\"]]}]}"
           }
         },
         {
@@ -26424,6 +26463,8 @@
                 "ird_taxable_income_proxy_nzd",
                 "individual_income_tax_before_credits",
                 "age",
+                "family_role",
+                "receives_nz_super",
                 "usual_weekly_hours",
                 "acc_earnings_for_earners_levy",
                 "receives_jobseeker_support",
@@ -26448,7 +26489,37 @@
             },
             {
               "entity": "person",
-              "column": "has_earnings",
+              "column": "is_family_adult",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_income",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_hours",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_tax",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_earnings",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_main_benefit",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_nz_super",
               "dtype": "bool"
             },
             {
@@ -26459,6 +26530,11 @@
             {
               "entity": "family",
               "column": "family_has_main_benefit",
+              "dtype": "bool"
+            },
+            {
+              "entity": "family",
+              "column": "family_has_nz_super",
               "dtype": "bool"
             },
             {
@@ -26554,7 +26630,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"receives_any_main_benefit\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_jobseeker_support\"],[\"column\",\"receives_sole_parent_support\"],[\"column\",\"receives_supported_living_payment\"]]},{\"column\":\"has_earnings\",\"entity\":\"person\",\"expression\":[\"gt\",[\"column\",\"acc_earnings_for_earners_levy\"],0]},{\"column\":\"wff_family_scheme_income\",\"entity\":\"family\",\"expression\":[\"sum\",\"ird_taxable_income_proxy_nzd\"]},{\"column\":\"family_has_main_benefit\",\"entity\":\"family\",\"expression\":[\"max\",\"receives_any_main_benefit\"]},{\"column\":\"family_has_earnings\",\"entity\":\"family\",\"expression\":[\"max\",\"has_earnings\"]},{\"column\":\"family_full_time_hours\",\"entity\":\"family\",\"expression\":[\"sum\",\"usual_weekly_hours\"]},{\"column\":\"family_income_tax_before_credits\",\"entity\":\"family\",\"expression\":[\"sum\",\"individual_income_tax_before_credits\"]},{\"column\":\"has_dependent_children\",\"entity\":\"family\",\"expression\":[\"ge\",[\"column\",\"n_dependent_children\"],1]},{\"column\":\"family_tax_credit_eldest_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],1,0]},{\"column\":\"family_tax_credit_subsequent_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],[\"subtract\",[\"column\",\"n_dependent_children\"],1],0]},{\"column\":\"entitled_to_in_work_tax_credit\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"column\",\"family_has_earnings\"],[\"eq\",[\"column\",\"family_has_main_benefit\"],false]]},{\"column\":\"wff_family_scheme_income_for_relationship_period\",\"entity\":\"family\",\"expression\":[\"column\",\"wff_family_scheme_income\"]},{\"column\":\"minimum_family_full_time_earner\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"or\",[\"and\",[\"column\",\"is_sole_parent\"],[\"ge\",[\"column\",\"family_full_time_hours\"],20]],[\"and\",[\"column\",\"is_partnered\"],[\"ge\",[\"column\",\"family_full_time_hours\"],30]]]]},{\"column\":\"minimum_family_full_time_earner_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],52,0]},{\"column\":\"minimum_family_tax_credit_weekly_periods\",\"entity\":\"family\",\"expression\":[\"column\",\"minimum_family_full_time_earner_weeks\"]},{\"column\":\"minimum_family_scheme_income_attributable_to_full_time_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],[\"column\",\"wff_family_scheme_income\"],0]},{\"column\":\"minimum_family_adjusted_income_tax_liability\",\"entity\":\"family\",\"expression\":[\"column\",\"family_income_tax_before_credits\"]},{\"column\":\"is_best_start_child\",\"entity\":\"person\",\"expression\":[\"le\",[\"column\",\"age\"],2]},{\"column\":\"best_start_entitlement_days\",\"entity\":\"person\",\"expression\":365},{\"column\":\"best_start_child_care_fraction\",\"entity\":\"person\",\"expression\":1.0},{\"column\":\"best_start_family_scheme_income_for_relationship_period\",\"entity\":\"person\",\"expression\":[\"broadcast\",\"wff_family_scheme_income\"]},{\"column\":\"best_start_abatement_days\",\"entity\":\"person\",\"expression\":[\"where\",[\"eq\",[\"column\",\"age\"],0],0,365]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"receives_any_main_benefit\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_jobseeker_support\"],[\"column\",\"receives_sole_parent_support\"],[\"column\",\"receives_supported_living_payment\"]]},{\"column\":\"is_family_adult\",\"entity\":\"person\",\"expression\":[\"or\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"eq\",[\"column\",\"family_role\"],\"partner\"]]},{\"column\":\"wff_adult_income\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"ird_taxable_income_proxy_nzd\"],0.0]},{\"column\":\"wff_adult_hours\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"usual_weekly_hours\"],0.0]},{\"column\":\"wff_adult_tax\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"individual_income_tax_before_credits\"],0.0]},{\"column\":\"wff_adult_has_earnings\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"gt\",[\"column\",\"acc_earnings_for_earners_levy\"],0]]},{\"column\":\"wff_adult_has_main_benefit\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"column\",\"receives_any_main_benefit\"]]},{\"column\":\"wff_adult_has_nz_super\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"wff_family_scheme_income\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_income\"]},{\"column\":\"family_has_main_benefit\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_main_benefit\"]},{\"column\":\"family_has_nz_super\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_nz_super\"]},{\"column\":\"family_has_earnings\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_earnings\"]},{\"column\":\"family_full_time_hours\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_hours\"]},{\"column\":\"family_income_tax_before_credits\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_tax\"]},{\"column\":\"has_dependent_children\",\"entity\":\"family\",\"expression\":[\"ge\",[\"column\",\"n_dependent_children\"],1]},{\"column\":\"family_tax_credit_eldest_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],1,0]},{\"column\":\"family_tax_credit_subsequent_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],[\"subtract\",[\"column\",\"n_dependent_children\"],1],0]},{\"column\":\"entitled_to_in_work_tax_credit\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"column\",\"family_has_earnings\"],[\"and\",[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"eq\",[\"column\",\"family_has_nz_super\"],false]]]},{\"column\":\"wff_family_scheme_income_for_relationship_period\",\"entity\":\"family\",\"expression\":[\"column\",\"wff_family_scheme_income\"]},{\"column\":\"minimum_family_full_time_earner\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"and\",[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"eq\",[\"column\",\"family_has_nz_super\"],false]],[\"or\",[\"and\",[\"column\",\"is_sole_parent\"],[\"ge\",[\"column\",\"family_full_time_hours\"],20]],[\"and\",[\"column\",\"is_partnered\"],[\"ge\",[\"column\",\"family_full_time_hours\"],30]]]]},{\"column\":\"minimum_family_full_time_earner_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],52,0]},{\"column\":\"minimum_family_tax_credit_weekly_periods\",\"entity\":\"family\",\"expression\":[\"column\",\"minimum_family_full_time_earner_weeks\"]},{\"column\":\"minimum_family_scheme_income_attributable_to_full_time_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],[\"column\",\"wff_family_scheme_income\"],0]},{\"column\":\"minimum_family_adjusted_income_tax_liability\",\"entity\":\"family\",\"expression\":[\"column\",\"family_income_tax_before_credits\"]},{\"column\":\"is_best_start_child\",\"entity\":\"person\",\"expression\":[\"le\",[\"column\",\"age\"],2]},{\"column\":\"best_start_entitlement_days\",\"entity\":\"person\",\"expression\":365},{\"column\":\"best_start_child_care_fraction\",\"entity\":\"person\",\"expression\":1.0},{\"column\":\"best_start_family_scheme_income_for_relationship_period\",\"entity\":\"person\",\"expression\":[\"broadcast\",\"wff_family_scheme_income\"]},{\"column\":\"best_start_abatement_days\",\"entity\":\"person\",\"expression\":365}]}"
           }
         },
         {
@@ -26754,7 +26830,7 @@
             {
               "entity": "person",
               "columns": [
-                "age"
+                "family_role"
               ]
             },
             {
@@ -26869,7 +26945,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_after_abatement\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_best_start_tax_credit\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_total_entitlement_nzd\"],0]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"le\",[\"column\",\"age\"],17],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]},{\"column\":\"wff_income_b01_indicator\",\"entity\":\"family\",\"expression\":[\"le\",[\"column\",\"wff_family_scheme_income\"],30000]},{\"column\":\"wff_income_b02_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],30000],[\"le\",[\"column\",\"wff_family_scheme_income\"],45000]]},{\"column\":\"wff_income_b03_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],45000],[\"le\",[\"column\",\"wff_family_scheme_income\"],60000]]},{\"column\":\"wff_income_b04_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],60000],[\"le\",[\"column\",\"wff_family_scheme_income\"],75000]]},{\"column\":\"wff_income_b05_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],75000],[\"le\",[\"column\",\"wff_family_scheme_income\"],90000]]},{\"column\":\"wff_income_b06_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],90000],[\"le\",[\"column\",\"wff_family_scheme_income\"],110000]]},{\"column\":\"wff_income_b07_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],110000],[\"le\",[\"column\",\"wff_family_scheme_income\"],140000]]},{\"column\":\"wff_income_b08_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_family_scheme_income\"],140000]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_after_abatement\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_best_start_tax_credit\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_total_entitlement_nzd\"],0]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"dependent_child\"],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]},{\"column\":\"wff_income_b01_indicator\",\"entity\":\"family\",\"expression\":[\"le\",[\"column\",\"wff_family_scheme_income\"],30000]},{\"column\":\"wff_income_b02_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],30000],[\"le\",[\"column\",\"wff_family_scheme_income\"],45000]]},{\"column\":\"wff_income_b03_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],45000],[\"le\",[\"column\",\"wff_family_scheme_income\"],60000]]},{\"column\":\"wff_income_b04_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],60000],[\"le\",[\"column\",\"wff_family_scheme_income\"],75000]]},{\"column\":\"wff_income_b05_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],75000],[\"le\",[\"column\",\"wff_family_scheme_income\"],90000]]},{\"column\":\"wff_income_b06_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],90000],[\"le\",[\"column\",\"wff_family_scheme_income\"],110000]]},{\"column\":\"wff_income_b07_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],110000],[\"le\",[\"column\",\"wff_family_scheme_income\"],140000]]},{\"column\":\"wff_income_b08_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_family_scheme_income\"],140000]}]}"
           }
         },
         {
@@ -26884,6 +26960,7 @@
               "entity": "person",
               "columns": [
                 "ird_taxable_income_proxy_nzd",
+                "individual_income_tax_before_credits",
                 "receives_any_main_benefit",
                 "receives_nz_super",
                 "independent_earner_tax_credit_partner_receives_overseas_like_wff_tax_credit",
@@ -26915,69 +26992,46 @@
           ],
           "params": {
             "engine_ref": {
-              "binding": "income_tax_schedule_1",
+              "binding": "individual_credits",
               "field": "engine_ref"
             },
             "period": {
-              "binding": "income_tax_schedule_1",
+              "binding": "individual_credits",
               "field": "period"
             },
             "variables": [
-              "individual_income_tax_before_credits"
+              "independent_earner_tax_credit"
             ],
             "input_overrides": [
               {
                 "entity": "person",
-                "column": "taxable_income",
+                "column": "independent_earner_tax_credit_net_income",
                 "source_entity": "person",
                 "source_column": "ird_taxable_income_proxy_nzd"
-              }
-            ],
-            "components": [
+              },
               {
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                },
-                "period": {
-                  "binding": "individual_credits",
-                  "field": "period"
-                },
-                "variables": [
-                  "independent_earner_tax_credit"
-                ],
-                "input_overrides": [
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_net_income",
-                    "source_entity": "person",
-                    "source_column": "ird_taxable_income_proxy_nzd"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_receives_main_benefit",
-                    "source_entity": "person",
-                    "source_column": "receives_any_main_benefit"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_receives_new_zealand_superannuation",
-                    "source_entity": "person",
-                    "source_column": "receives_nz_super"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_entitled_to_or_receives_wff_tax_credit",
-                    "source_entity": "family",
-                    "source_column": "receives_wff"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_partner_entitled_to_and_receives_wff_tax_credit",
-                    "source_entity": "family",
-                    "source_column": "receives_wff"
-                  }
-                ]
+                "entity": "person",
+                "column": "independent_earner_tax_credit_receives_main_benefit",
+                "source_entity": "person",
+                "source_column": "receives_any_main_benefit"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_receives_new_zealand_superannuation",
+                "source_entity": "person",
+                "source_column": "receives_nz_super"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_entitled_to_or_receives_wff_tax_credit",
+                "source_entity": "family",
+                "source_column": "receives_wff"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_partner_entitled_to_and_receives_wff_tax_credit",
+                "source_entity": "family",
+                "source_column": "receives_wff"
               }
             ],
             "output_coefficients": [
@@ -26985,27 +27039,20 @@
                 "variable": "independent_earner_tax_credit",
                 "coefficient": 1,
                 "entity": "person",
-                "column": "independent_earner_tax_credit",
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                }
+                "column": "independent_earner_tax_credit"
               },
               {
-                "variable": "individual_income_tax_before_credits",
-                "coefficient": 1,
+                "source_entity": "person",
+                "source_column": "individual_income_tax_before_credits",
                 "entity": "person",
-                "column": "individual_income_tax_after_ietc"
+                "column": "individual_income_tax_after_ietc",
+                "coefficient": 1
               },
               {
                 "variable": "independent_earner_tax_credit",
                 "coefficient": -1,
                 "entity": "person",
-                "column": "individual_income_tax_after_ietc",
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                }
+                "column": "individual_income_tax_after_ietc"
               }
             ]
           }
@@ -27037,9 +27084,14 @@
               "dtype": "bool"
             },
             {
+              "entity": "person",
+              "column": "qualifying_wep_head",
+              "dtype": "bool"
+            },
+            {
               "entity": "family",
-              "column": "n_qualifying_benefit_recipients",
-              "dtype": "int64"
+              "column": "head_qualifies_for_wep",
+              "dtype": "bool"
             },
             {
               "entity": "person",
@@ -27049,7 +27101,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"qualifying_benefit_payable\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_any_main_benefit\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"n_qualifying_benefit_recipients\",\"entity\":\"family\",\"expression\":[\"sum\",\"qualifying_benefit_payable\"]},{\"column\":\"partner_already_paid\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"partner\"],[\"ge\",[\"broadcast\",\"n_qualifying_benefit_recipients\"],2]]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"qualifying_benefit_payable\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_any_main_benefit\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"qualifying_wep_head\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"column\",\"qualifying_benefit_payable\"]]},{\"column\":\"head_qualifies_for_wep\",\"entity\":\"family\",\"expression\":[\"max\",\"qualifying_wep_head\"]},{\"column\":\"partner_already_paid\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"partner\"],[\"broadcast\",\"head_qualifies_for_wep\"]]}]}"
           }
         },
         {
@@ -33088,6 +33140,8 @@
                 "ird_taxable_income_proxy_nzd",
                 "individual_income_tax_before_credits",
                 "age",
+                "family_role",
+                "receives_nz_super",
                 "usual_weekly_hours",
                 "acc_earnings_for_earners_levy",
                 "receives_jobseeker_support",
@@ -33112,7 +33166,37 @@
             },
             {
               "entity": "person",
-              "column": "has_earnings",
+              "column": "is_family_adult",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_income",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_hours",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_tax",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_earnings",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_main_benefit",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_nz_super",
               "dtype": "bool"
             },
             {
@@ -33123,6 +33207,11 @@
             {
               "entity": "family",
               "column": "family_has_main_benefit",
+              "dtype": "bool"
+            },
+            {
+              "entity": "family",
+              "column": "family_has_nz_super",
               "dtype": "bool"
             },
             {
@@ -33218,7 +33307,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"receives_any_main_benefit\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_jobseeker_support\"],[\"column\",\"receives_sole_parent_support\"],[\"column\",\"receives_supported_living_payment\"]]},{\"column\":\"has_earnings\",\"entity\":\"person\",\"expression\":[\"gt\",[\"column\",\"acc_earnings_for_earners_levy\"],0]},{\"column\":\"wff_family_scheme_income\",\"entity\":\"family\",\"expression\":[\"sum\",\"ird_taxable_income_proxy_nzd\"]},{\"column\":\"family_has_main_benefit\",\"entity\":\"family\",\"expression\":[\"max\",\"receives_any_main_benefit\"]},{\"column\":\"family_has_earnings\",\"entity\":\"family\",\"expression\":[\"max\",\"has_earnings\"]},{\"column\":\"family_full_time_hours\",\"entity\":\"family\",\"expression\":[\"sum\",\"usual_weekly_hours\"]},{\"column\":\"family_income_tax_before_credits\",\"entity\":\"family\",\"expression\":[\"sum\",\"individual_income_tax_before_credits\"]},{\"column\":\"has_dependent_children\",\"entity\":\"family\",\"expression\":[\"ge\",[\"column\",\"n_dependent_children\"],1]},{\"column\":\"family_tax_credit_eldest_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],1,0]},{\"column\":\"family_tax_credit_subsequent_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],[\"subtract\",[\"column\",\"n_dependent_children\"],1],0]},{\"column\":\"entitled_to_in_work_tax_credit\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"column\",\"family_has_earnings\"],[\"eq\",[\"column\",\"family_has_main_benefit\"],false]]},{\"column\":\"wff_family_scheme_income_for_relationship_period\",\"entity\":\"family\",\"expression\":[\"column\",\"wff_family_scheme_income\"]},{\"column\":\"minimum_family_full_time_earner\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"or\",[\"and\",[\"column\",\"is_sole_parent\"],[\"ge\",[\"column\",\"family_full_time_hours\"],20]],[\"and\",[\"column\",\"is_partnered\"],[\"ge\",[\"column\",\"family_full_time_hours\"],30]]]]},{\"column\":\"minimum_family_full_time_earner_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],52,0]},{\"column\":\"minimum_family_tax_credit_weekly_periods\",\"entity\":\"family\",\"expression\":[\"column\",\"minimum_family_full_time_earner_weeks\"]},{\"column\":\"minimum_family_scheme_income_attributable_to_full_time_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],[\"column\",\"wff_family_scheme_income\"],0]},{\"column\":\"minimum_family_adjusted_income_tax_liability\",\"entity\":\"family\",\"expression\":[\"column\",\"family_income_tax_before_credits\"]},{\"column\":\"is_best_start_child\",\"entity\":\"person\",\"expression\":[\"le\",[\"column\",\"age\"],2]},{\"column\":\"best_start_entitlement_days\",\"entity\":\"person\",\"expression\":365},{\"column\":\"best_start_child_care_fraction\",\"entity\":\"person\",\"expression\":1.0},{\"column\":\"best_start_family_scheme_income_for_relationship_period\",\"entity\":\"person\",\"expression\":[\"broadcast\",\"wff_family_scheme_income\"]},{\"column\":\"best_start_abatement_days\",\"entity\":\"person\",\"expression\":[\"where\",[\"eq\",[\"column\",\"age\"],0],0,365]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"receives_any_main_benefit\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_jobseeker_support\"],[\"column\",\"receives_sole_parent_support\"],[\"column\",\"receives_supported_living_payment\"]]},{\"column\":\"is_family_adult\",\"entity\":\"person\",\"expression\":[\"or\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"eq\",[\"column\",\"family_role\"],\"partner\"]]},{\"column\":\"wff_adult_income\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"ird_taxable_income_proxy_nzd\"],0.0]},{\"column\":\"wff_adult_hours\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"usual_weekly_hours\"],0.0]},{\"column\":\"wff_adult_tax\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"individual_income_tax_before_credits\"],0.0]},{\"column\":\"wff_adult_has_earnings\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"gt\",[\"column\",\"acc_earnings_for_earners_levy\"],0]]},{\"column\":\"wff_adult_has_main_benefit\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"column\",\"receives_any_main_benefit\"]]},{\"column\":\"wff_adult_has_nz_super\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"wff_family_scheme_income\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_income\"]},{\"column\":\"family_has_main_benefit\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_main_benefit\"]},{\"column\":\"family_has_nz_super\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_nz_super\"]},{\"column\":\"family_has_earnings\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_earnings\"]},{\"column\":\"family_full_time_hours\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_hours\"]},{\"column\":\"family_income_tax_before_credits\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_tax\"]},{\"column\":\"has_dependent_children\",\"entity\":\"family\",\"expression\":[\"ge\",[\"column\",\"n_dependent_children\"],1]},{\"column\":\"family_tax_credit_eldest_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],1,0]},{\"column\":\"family_tax_credit_subsequent_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],[\"subtract\",[\"column\",\"n_dependent_children\"],1],0]},{\"column\":\"entitled_to_in_work_tax_credit\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"column\",\"family_has_earnings\"],[\"and\",[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"eq\",[\"column\",\"family_has_nz_super\"],false]]]},{\"column\":\"wff_family_scheme_income_for_relationship_period\",\"entity\":\"family\",\"expression\":[\"column\",\"wff_family_scheme_income\"]},{\"column\":\"minimum_family_full_time_earner\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"and\",[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"eq\",[\"column\",\"family_has_nz_super\"],false]],[\"or\",[\"and\",[\"column\",\"is_sole_parent\"],[\"ge\",[\"column\",\"family_full_time_hours\"],20]],[\"and\",[\"column\",\"is_partnered\"],[\"ge\",[\"column\",\"family_full_time_hours\"],30]]]]},{\"column\":\"minimum_family_full_time_earner_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],52,0]},{\"column\":\"minimum_family_tax_credit_weekly_periods\",\"entity\":\"family\",\"expression\":[\"column\",\"minimum_family_full_time_earner_weeks\"]},{\"column\":\"minimum_family_scheme_income_attributable_to_full_time_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],[\"column\",\"wff_family_scheme_income\"],0]},{\"column\":\"minimum_family_adjusted_income_tax_liability\",\"entity\":\"family\",\"expression\":[\"column\",\"family_income_tax_before_credits\"]},{\"column\":\"is_best_start_child\",\"entity\":\"person\",\"expression\":[\"le\",[\"column\",\"age\"],2]},{\"column\":\"best_start_entitlement_days\",\"entity\":\"person\",\"expression\":365},{\"column\":\"best_start_child_care_fraction\",\"entity\":\"person\",\"expression\":1.0},{\"column\":\"best_start_family_scheme_income_for_relationship_period\",\"entity\":\"person\",\"expression\":[\"broadcast\",\"wff_family_scheme_income\"]},{\"column\":\"best_start_abatement_days\",\"entity\":\"person\",\"expression\":365}]}"
           }
         },
         {
@@ -33418,7 +33507,7 @@
             {
               "entity": "person",
               "columns": [
-                "age"
+                "family_role"
               ]
             },
             {
@@ -33533,7 +33622,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_after_abatement\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_best_start_tax_credit\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_total_entitlement_nzd\"],0]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"le\",[\"column\",\"age\"],17],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]},{\"column\":\"wff_income_b01_indicator\",\"entity\":\"family\",\"expression\":[\"le\",[\"column\",\"wff_family_scheme_income\"],30000]},{\"column\":\"wff_income_b02_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],30000],[\"le\",[\"column\",\"wff_family_scheme_income\"],45000]]},{\"column\":\"wff_income_b03_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],45000],[\"le\",[\"column\",\"wff_family_scheme_income\"],60000]]},{\"column\":\"wff_income_b04_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],60000],[\"le\",[\"column\",\"wff_family_scheme_income\"],75000]]},{\"column\":\"wff_income_b05_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],75000],[\"le\",[\"column\",\"wff_family_scheme_income\"],90000]]},{\"column\":\"wff_income_b06_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],90000],[\"le\",[\"column\",\"wff_family_scheme_income\"],110000]]},{\"column\":\"wff_income_b07_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],110000],[\"le\",[\"column\",\"wff_family_scheme_income\"],140000]]},{\"column\":\"wff_income_b08_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_family_scheme_income\"],140000]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_after_abatement\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_best_start_tax_credit\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_total_entitlement_nzd\"],0]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"dependent_child\"],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]},{\"column\":\"wff_income_b01_indicator\",\"entity\":\"family\",\"expression\":[\"le\",[\"column\",\"wff_family_scheme_income\"],30000]},{\"column\":\"wff_income_b02_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],30000],[\"le\",[\"column\",\"wff_family_scheme_income\"],45000]]},{\"column\":\"wff_income_b03_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],45000],[\"le\",[\"column\",\"wff_family_scheme_income\"],60000]]},{\"column\":\"wff_income_b04_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],60000],[\"le\",[\"column\",\"wff_family_scheme_income\"],75000]]},{\"column\":\"wff_income_b05_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],75000],[\"le\",[\"column\",\"wff_family_scheme_income\"],90000]]},{\"column\":\"wff_income_b06_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],90000],[\"le\",[\"column\",\"wff_family_scheme_income\"],110000]]},{\"column\":\"wff_income_b07_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],110000],[\"le\",[\"column\",\"wff_family_scheme_income\"],140000]]},{\"column\":\"wff_income_b08_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_family_scheme_income\"],140000]}]}"
           }
         },
         {
@@ -33548,6 +33637,7 @@
               "entity": "person",
               "columns": [
                 "ird_taxable_income_proxy_nzd",
+                "individual_income_tax_before_credits",
                 "receives_any_main_benefit",
                 "receives_nz_super",
                 "independent_earner_tax_credit_partner_receives_overseas_like_wff_tax_credit",
@@ -33579,69 +33669,46 @@
           ],
           "params": {
             "engine_ref": {
-              "binding": "income_tax_schedule_1",
+              "binding": "individual_credits",
               "field": "engine_ref"
             },
             "period": {
-              "binding": "income_tax_schedule_1",
+              "binding": "individual_credits",
               "field": "period"
             },
             "variables": [
-              "individual_income_tax_before_credits"
+              "independent_earner_tax_credit"
             ],
             "input_overrides": [
               {
                 "entity": "person",
-                "column": "taxable_income",
+                "column": "independent_earner_tax_credit_net_income",
                 "source_entity": "person",
                 "source_column": "ird_taxable_income_proxy_nzd"
-              }
-            ],
-            "components": [
+              },
               {
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                },
-                "period": {
-                  "binding": "individual_credits",
-                  "field": "period"
-                },
-                "variables": [
-                  "independent_earner_tax_credit"
-                ],
-                "input_overrides": [
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_net_income",
-                    "source_entity": "person",
-                    "source_column": "ird_taxable_income_proxy_nzd"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_receives_main_benefit",
-                    "source_entity": "person",
-                    "source_column": "receives_any_main_benefit"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_receives_new_zealand_superannuation",
-                    "source_entity": "person",
-                    "source_column": "receives_nz_super"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_entitled_to_or_receives_wff_tax_credit",
-                    "source_entity": "family",
-                    "source_column": "receives_wff"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_partner_entitled_to_and_receives_wff_tax_credit",
-                    "source_entity": "family",
-                    "source_column": "receives_wff"
-                  }
-                ]
+                "entity": "person",
+                "column": "independent_earner_tax_credit_receives_main_benefit",
+                "source_entity": "person",
+                "source_column": "receives_any_main_benefit"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_receives_new_zealand_superannuation",
+                "source_entity": "person",
+                "source_column": "receives_nz_super"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_entitled_to_or_receives_wff_tax_credit",
+                "source_entity": "family",
+                "source_column": "receives_wff"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_partner_entitled_to_and_receives_wff_tax_credit",
+                "source_entity": "family",
+                "source_column": "receives_wff"
               }
             ],
             "output_coefficients": [
@@ -33649,27 +33716,20 @@
                 "variable": "independent_earner_tax_credit",
                 "coefficient": 1,
                 "entity": "person",
-                "column": "independent_earner_tax_credit",
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                }
+                "column": "independent_earner_tax_credit"
               },
               {
-                "variable": "individual_income_tax_before_credits",
-                "coefficient": 1,
+                "source_entity": "person",
+                "source_column": "individual_income_tax_before_credits",
                 "entity": "person",
-                "column": "individual_income_tax_after_ietc"
+                "column": "individual_income_tax_after_ietc",
+                "coefficient": 1
               },
               {
                 "variable": "independent_earner_tax_credit",
                 "coefficient": -1,
                 "entity": "person",
-                "column": "individual_income_tax_after_ietc",
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                }
+                "column": "individual_income_tax_after_ietc"
               }
             ]
           }
@@ -33701,9 +33761,14 @@
               "dtype": "bool"
             },
             {
+              "entity": "person",
+              "column": "qualifying_wep_head",
+              "dtype": "bool"
+            },
+            {
               "entity": "family",
-              "column": "n_qualifying_benefit_recipients",
-              "dtype": "int64"
+              "column": "head_qualifies_for_wep",
+              "dtype": "bool"
             },
             {
               "entity": "person",
@@ -33713,7 +33778,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"qualifying_benefit_payable\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_any_main_benefit\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"n_qualifying_benefit_recipients\",\"entity\":\"family\",\"expression\":[\"sum\",\"qualifying_benefit_payable\"]},{\"column\":\"partner_already_paid\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"partner\"],[\"ge\",[\"broadcast\",\"n_qualifying_benefit_recipients\"],2]]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"qualifying_benefit_payable\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_any_main_benefit\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"qualifying_wep_head\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"column\",\"qualifying_benefit_payable\"]]},{\"column\":\"head_qualifies_for_wep\",\"entity\":\"family\",\"expression\":[\"max\",\"qualifying_wep_head\"]},{\"column\":\"partner_already_paid\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"partner\"],[\"broadcast\",\"head_qualifies_for_wep\"]]}]}"
           }
         },
         {
@@ -39748,6 +39813,8 @@
                 "ird_taxable_income_proxy_nzd",
                 "individual_income_tax_before_credits",
                 "age",
+                "family_role",
+                "receives_nz_super",
                 "usual_weekly_hours",
                 "acc_earnings_for_earners_levy",
                 "receives_jobseeker_support",
@@ -39772,7 +39839,37 @@
             },
             {
               "entity": "person",
-              "column": "has_earnings",
+              "column": "is_family_adult",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_income",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_hours",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_tax",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_earnings",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_main_benefit",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_nz_super",
               "dtype": "bool"
             },
             {
@@ -39783,6 +39880,11 @@
             {
               "entity": "family",
               "column": "family_has_main_benefit",
+              "dtype": "bool"
+            },
+            {
+              "entity": "family",
+              "column": "family_has_nz_super",
               "dtype": "bool"
             },
             {
@@ -39878,7 +39980,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"receives_any_main_benefit\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_jobseeker_support\"],[\"column\",\"receives_sole_parent_support\"],[\"column\",\"receives_supported_living_payment\"]]},{\"column\":\"has_earnings\",\"entity\":\"person\",\"expression\":[\"gt\",[\"column\",\"acc_earnings_for_earners_levy\"],0]},{\"column\":\"wff_family_scheme_income\",\"entity\":\"family\",\"expression\":[\"sum\",\"ird_taxable_income_proxy_nzd\"]},{\"column\":\"family_has_main_benefit\",\"entity\":\"family\",\"expression\":[\"max\",\"receives_any_main_benefit\"]},{\"column\":\"family_has_earnings\",\"entity\":\"family\",\"expression\":[\"max\",\"has_earnings\"]},{\"column\":\"family_full_time_hours\",\"entity\":\"family\",\"expression\":[\"sum\",\"usual_weekly_hours\"]},{\"column\":\"family_income_tax_before_credits\",\"entity\":\"family\",\"expression\":[\"sum\",\"individual_income_tax_before_credits\"]},{\"column\":\"has_dependent_children\",\"entity\":\"family\",\"expression\":[\"ge\",[\"column\",\"n_dependent_children\"],1]},{\"column\":\"family_tax_credit_eldest_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],1,0]},{\"column\":\"family_tax_credit_subsequent_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],[\"subtract\",[\"column\",\"n_dependent_children\"],1],0]},{\"column\":\"entitled_to_in_work_tax_credit\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"column\",\"family_has_earnings\"],[\"eq\",[\"column\",\"family_has_main_benefit\"],false]]},{\"column\":\"wff_family_scheme_income_for_relationship_period\",\"entity\":\"family\",\"expression\":[\"column\",\"wff_family_scheme_income\"]},{\"column\":\"minimum_family_full_time_earner\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"or\",[\"and\",[\"column\",\"is_sole_parent\"],[\"ge\",[\"column\",\"family_full_time_hours\"],20]],[\"and\",[\"column\",\"is_partnered\"],[\"ge\",[\"column\",\"family_full_time_hours\"],30]]]]},{\"column\":\"minimum_family_full_time_earner_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],52,0]},{\"column\":\"minimum_family_tax_credit_weekly_periods\",\"entity\":\"family\",\"expression\":[\"column\",\"minimum_family_full_time_earner_weeks\"]},{\"column\":\"minimum_family_scheme_income_attributable_to_full_time_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],[\"column\",\"wff_family_scheme_income\"],0]},{\"column\":\"minimum_family_adjusted_income_tax_liability\",\"entity\":\"family\",\"expression\":[\"column\",\"family_income_tax_before_credits\"]},{\"column\":\"is_best_start_child\",\"entity\":\"person\",\"expression\":[\"le\",[\"column\",\"age\"],2]},{\"column\":\"best_start_entitlement_days\",\"entity\":\"person\",\"expression\":365},{\"column\":\"best_start_child_care_fraction\",\"entity\":\"person\",\"expression\":1.0},{\"column\":\"best_start_family_scheme_income_for_relationship_period\",\"entity\":\"person\",\"expression\":[\"broadcast\",\"wff_family_scheme_income\"]},{\"column\":\"best_start_abatement_days\",\"entity\":\"person\",\"expression\":[\"where\",[\"eq\",[\"column\",\"age\"],0],0,365]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"receives_any_main_benefit\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_jobseeker_support\"],[\"column\",\"receives_sole_parent_support\"],[\"column\",\"receives_supported_living_payment\"]]},{\"column\":\"is_family_adult\",\"entity\":\"person\",\"expression\":[\"or\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"eq\",[\"column\",\"family_role\"],\"partner\"]]},{\"column\":\"wff_adult_income\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"ird_taxable_income_proxy_nzd\"],0.0]},{\"column\":\"wff_adult_hours\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"usual_weekly_hours\"],0.0]},{\"column\":\"wff_adult_tax\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"individual_income_tax_before_credits\"],0.0]},{\"column\":\"wff_adult_has_earnings\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"gt\",[\"column\",\"acc_earnings_for_earners_levy\"],0]]},{\"column\":\"wff_adult_has_main_benefit\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"column\",\"receives_any_main_benefit\"]]},{\"column\":\"wff_adult_has_nz_super\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"wff_family_scheme_income\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_income\"]},{\"column\":\"family_has_main_benefit\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_main_benefit\"]},{\"column\":\"family_has_nz_super\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_nz_super\"]},{\"column\":\"family_has_earnings\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_earnings\"]},{\"column\":\"family_full_time_hours\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_hours\"]},{\"column\":\"family_income_tax_before_credits\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_tax\"]},{\"column\":\"has_dependent_children\",\"entity\":\"family\",\"expression\":[\"ge\",[\"column\",\"n_dependent_children\"],1]},{\"column\":\"family_tax_credit_eldest_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],1,0]},{\"column\":\"family_tax_credit_subsequent_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],[\"subtract\",[\"column\",\"n_dependent_children\"],1],0]},{\"column\":\"entitled_to_in_work_tax_credit\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"column\",\"family_has_earnings\"],[\"and\",[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"eq\",[\"column\",\"family_has_nz_super\"],false]]]},{\"column\":\"wff_family_scheme_income_for_relationship_period\",\"entity\":\"family\",\"expression\":[\"column\",\"wff_family_scheme_income\"]},{\"column\":\"minimum_family_full_time_earner\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"and\",[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"eq\",[\"column\",\"family_has_nz_super\"],false]],[\"or\",[\"and\",[\"column\",\"is_sole_parent\"],[\"ge\",[\"column\",\"family_full_time_hours\"],20]],[\"and\",[\"column\",\"is_partnered\"],[\"ge\",[\"column\",\"family_full_time_hours\"],30]]]]},{\"column\":\"minimum_family_full_time_earner_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],52,0]},{\"column\":\"minimum_family_tax_credit_weekly_periods\",\"entity\":\"family\",\"expression\":[\"column\",\"minimum_family_full_time_earner_weeks\"]},{\"column\":\"minimum_family_scheme_income_attributable_to_full_time_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],[\"column\",\"wff_family_scheme_income\"],0]},{\"column\":\"minimum_family_adjusted_income_tax_liability\",\"entity\":\"family\",\"expression\":[\"column\",\"family_income_tax_before_credits\"]},{\"column\":\"is_best_start_child\",\"entity\":\"person\",\"expression\":[\"le\",[\"column\",\"age\"],2]},{\"column\":\"best_start_entitlement_days\",\"entity\":\"person\",\"expression\":365},{\"column\":\"best_start_child_care_fraction\",\"entity\":\"person\",\"expression\":1.0},{\"column\":\"best_start_family_scheme_income_for_relationship_period\",\"entity\":\"person\",\"expression\":[\"broadcast\",\"wff_family_scheme_income\"]},{\"column\":\"best_start_abatement_days\",\"entity\":\"person\",\"expression\":365}]}"
           }
         },
         {
@@ -40078,7 +40180,7 @@
             {
               "entity": "person",
               "columns": [
-                "age"
+                "family_role"
               ]
             },
             {
@@ -40193,7 +40295,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_after_abatement\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_best_start_tax_credit\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_total_entitlement_nzd\"],0]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"le\",[\"column\",\"age\"],17],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]},{\"column\":\"wff_income_b01_indicator\",\"entity\":\"family\",\"expression\":[\"le\",[\"column\",\"wff_family_scheme_income\"],30000]},{\"column\":\"wff_income_b02_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],30000],[\"le\",[\"column\",\"wff_family_scheme_income\"],45000]]},{\"column\":\"wff_income_b03_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],45000],[\"le\",[\"column\",\"wff_family_scheme_income\"],60000]]},{\"column\":\"wff_income_b04_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],60000],[\"le\",[\"column\",\"wff_family_scheme_income\"],75000]]},{\"column\":\"wff_income_b05_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],75000],[\"le\",[\"column\",\"wff_family_scheme_income\"],90000]]},{\"column\":\"wff_income_b06_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],90000],[\"le\",[\"column\",\"wff_family_scheme_income\"],110000]]},{\"column\":\"wff_income_b07_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],110000],[\"le\",[\"column\",\"wff_family_scheme_income\"],140000]]},{\"column\":\"wff_income_b08_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_family_scheme_income\"],140000]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_after_abatement\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_best_start_tax_credit\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_total_entitlement_nzd\"],0]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"dependent_child\"],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]},{\"column\":\"wff_income_b01_indicator\",\"entity\":\"family\",\"expression\":[\"le\",[\"column\",\"wff_family_scheme_income\"],30000]},{\"column\":\"wff_income_b02_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],30000],[\"le\",[\"column\",\"wff_family_scheme_income\"],45000]]},{\"column\":\"wff_income_b03_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],45000],[\"le\",[\"column\",\"wff_family_scheme_income\"],60000]]},{\"column\":\"wff_income_b04_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],60000],[\"le\",[\"column\",\"wff_family_scheme_income\"],75000]]},{\"column\":\"wff_income_b05_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],75000],[\"le\",[\"column\",\"wff_family_scheme_income\"],90000]]},{\"column\":\"wff_income_b06_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],90000],[\"le\",[\"column\",\"wff_family_scheme_income\"],110000]]},{\"column\":\"wff_income_b07_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],110000],[\"le\",[\"column\",\"wff_family_scheme_income\"],140000]]},{\"column\":\"wff_income_b08_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_family_scheme_income\"],140000]}]}"
           }
         },
         {
@@ -40208,6 +40310,7 @@
               "entity": "person",
               "columns": [
                 "ird_taxable_income_proxy_nzd",
+                "individual_income_tax_before_credits",
                 "receives_any_main_benefit",
                 "receives_nz_super",
                 "independent_earner_tax_credit_partner_receives_overseas_like_wff_tax_credit",
@@ -40239,69 +40342,46 @@
           ],
           "params": {
             "engine_ref": {
-              "binding": "income_tax_schedule_1",
+              "binding": "individual_credits",
               "field": "engine_ref"
             },
             "period": {
-              "binding": "income_tax_schedule_1",
+              "binding": "individual_credits",
               "field": "period"
             },
             "variables": [
-              "individual_income_tax_before_credits"
+              "independent_earner_tax_credit"
             ],
             "input_overrides": [
               {
                 "entity": "person",
-                "column": "taxable_income",
+                "column": "independent_earner_tax_credit_net_income",
                 "source_entity": "person",
                 "source_column": "ird_taxable_income_proxy_nzd"
-              }
-            ],
-            "components": [
+              },
               {
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                },
-                "period": {
-                  "binding": "individual_credits",
-                  "field": "period"
-                },
-                "variables": [
-                  "independent_earner_tax_credit"
-                ],
-                "input_overrides": [
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_net_income",
-                    "source_entity": "person",
-                    "source_column": "ird_taxable_income_proxy_nzd"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_receives_main_benefit",
-                    "source_entity": "person",
-                    "source_column": "receives_any_main_benefit"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_receives_new_zealand_superannuation",
-                    "source_entity": "person",
-                    "source_column": "receives_nz_super"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_entitled_to_or_receives_wff_tax_credit",
-                    "source_entity": "family",
-                    "source_column": "receives_wff"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_partner_entitled_to_and_receives_wff_tax_credit",
-                    "source_entity": "family",
-                    "source_column": "receives_wff"
-                  }
-                ]
+                "entity": "person",
+                "column": "independent_earner_tax_credit_receives_main_benefit",
+                "source_entity": "person",
+                "source_column": "receives_any_main_benefit"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_receives_new_zealand_superannuation",
+                "source_entity": "person",
+                "source_column": "receives_nz_super"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_entitled_to_or_receives_wff_tax_credit",
+                "source_entity": "family",
+                "source_column": "receives_wff"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_partner_entitled_to_and_receives_wff_tax_credit",
+                "source_entity": "family",
+                "source_column": "receives_wff"
               }
             ],
             "output_coefficients": [
@@ -40309,27 +40389,20 @@
                 "variable": "independent_earner_tax_credit",
                 "coefficient": 1,
                 "entity": "person",
-                "column": "independent_earner_tax_credit",
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                }
+                "column": "independent_earner_tax_credit"
               },
               {
-                "variable": "individual_income_tax_before_credits",
-                "coefficient": 1,
+                "source_entity": "person",
+                "source_column": "individual_income_tax_before_credits",
                 "entity": "person",
-                "column": "individual_income_tax_after_ietc"
+                "column": "individual_income_tax_after_ietc",
+                "coefficient": 1
               },
               {
                 "variable": "independent_earner_tax_credit",
                 "coefficient": -1,
                 "entity": "person",
-                "column": "individual_income_tax_after_ietc",
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                }
+                "column": "individual_income_tax_after_ietc"
               }
             ]
           }
@@ -40361,9 +40434,14 @@
               "dtype": "bool"
             },
             {
+              "entity": "person",
+              "column": "qualifying_wep_head",
+              "dtype": "bool"
+            },
+            {
               "entity": "family",
-              "column": "n_qualifying_benefit_recipients",
-              "dtype": "int64"
+              "column": "head_qualifies_for_wep",
+              "dtype": "bool"
             },
             {
               "entity": "person",
@@ -40373,7 +40451,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"qualifying_benefit_payable\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_any_main_benefit\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"n_qualifying_benefit_recipients\",\"entity\":\"family\",\"expression\":[\"sum\",\"qualifying_benefit_payable\"]},{\"column\":\"partner_already_paid\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"partner\"],[\"ge\",[\"broadcast\",\"n_qualifying_benefit_recipients\"],2]]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"qualifying_benefit_payable\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_any_main_benefit\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"qualifying_wep_head\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"column\",\"qualifying_benefit_payable\"]]},{\"column\":\"head_qualifies_for_wep\",\"entity\":\"family\",\"expression\":[\"max\",\"qualifying_wep_head\"]},{\"column\":\"partner_already_paid\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"partner\"],[\"broadcast\",\"head_qualifies_for_wep\"]]}]}"
           }
         },
         {
@@ -46412,6 +46490,8 @@
                 "ird_taxable_income_proxy_nzd",
                 "individual_income_tax_before_credits",
                 "age",
+                "family_role",
+                "receives_nz_super",
                 "usual_weekly_hours",
                 "acc_earnings_for_earners_levy",
                 "receives_jobseeker_support",
@@ -46436,7 +46516,37 @@
             },
             {
               "entity": "person",
-              "column": "has_earnings",
+              "column": "is_family_adult",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_income",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_hours",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_tax",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_earnings",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_main_benefit",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_nz_super",
               "dtype": "bool"
             },
             {
@@ -46447,6 +46557,11 @@
             {
               "entity": "family",
               "column": "family_has_main_benefit",
+              "dtype": "bool"
+            },
+            {
+              "entity": "family",
+              "column": "family_has_nz_super",
               "dtype": "bool"
             },
             {
@@ -46542,7 +46657,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"receives_any_main_benefit\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_jobseeker_support\"],[\"column\",\"receives_sole_parent_support\"],[\"column\",\"receives_supported_living_payment\"]]},{\"column\":\"has_earnings\",\"entity\":\"person\",\"expression\":[\"gt\",[\"column\",\"acc_earnings_for_earners_levy\"],0]},{\"column\":\"wff_family_scheme_income\",\"entity\":\"family\",\"expression\":[\"sum\",\"ird_taxable_income_proxy_nzd\"]},{\"column\":\"family_has_main_benefit\",\"entity\":\"family\",\"expression\":[\"max\",\"receives_any_main_benefit\"]},{\"column\":\"family_has_earnings\",\"entity\":\"family\",\"expression\":[\"max\",\"has_earnings\"]},{\"column\":\"family_full_time_hours\",\"entity\":\"family\",\"expression\":[\"sum\",\"usual_weekly_hours\"]},{\"column\":\"family_income_tax_before_credits\",\"entity\":\"family\",\"expression\":[\"sum\",\"individual_income_tax_before_credits\"]},{\"column\":\"has_dependent_children\",\"entity\":\"family\",\"expression\":[\"ge\",[\"column\",\"n_dependent_children\"],1]},{\"column\":\"family_tax_credit_eldest_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],1,0]},{\"column\":\"family_tax_credit_subsequent_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],[\"subtract\",[\"column\",\"n_dependent_children\"],1],0]},{\"column\":\"entitled_to_in_work_tax_credit\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"column\",\"family_has_earnings\"],[\"eq\",[\"column\",\"family_has_main_benefit\"],false]]},{\"column\":\"wff_family_scheme_income_for_relationship_period\",\"entity\":\"family\",\"expression\":[\"column\",\"wff_family_scheme_income\"]},{\"column\":\"minimum_family_full_time_earner\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"or\",[\"and\",[\"column\",\"is_sole_parent\"],[\"ge\",[\"column\",\"family_full_time_hours\"],20]],[\"and\",[\"column\",\"is_partnered\"],[\"ge\",[\"column\",\"family_full_time_hours\"],30]]]]},{\"column\":\"minimum_family_full_time_earner_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],52,0]},{\"column\":\"minimum_family_tax_credit_weekly_periods\",\"entity\":\"family\",\"expression\":[\"column\",\"minimum_family_full_time_earner_weeks\"]},{\"column\":\"minimum_family_scheme_income_attributable_to_full_time_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],[\"column\",\"wff_family_scheme_income\"],0]},{\"column\":\"minimum_family_adjusted_income_tax_liability\",\"entity\":\"family\",\"expression\":[\"column\",\"family_income_tax_before_credits\"]},{\"column\":\"is_best_start_child\",\"entity\":\"person\",\"expression\":[\"le\",[\"column\",\"age\"],2]},{\"column\":\"best_start_entitlement_days\",\"entity\":\"person\",\"expression\":365},{\"column\":\"best_start_child_care_fraction\",\"entity\":\"person\",\"expression\":1.0},{\"column\":\"best_start_family_scheme_income_for_relationship_period\",\"entity\":\"person\",\"expression\":[\"broadcast\",\"wff_family_scheme_income\"]},{\"column\":\"best_start_abatement_days\",\"entity\":\"person\",\"expression\":[\"where\",[\"eq\",[\"column\",\"age\"],0],0,365]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"receives_any_main_benefit\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_jobseeker_support\"],[\"column\",\"receives_sole_parent_support\"],[\"column\",\"receives_supported_living_payment\"]]},{\"column\":\"is_family_adult\",\"entity\":\"person\",\"expression\":[\"or\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"eq\",[\"column\",\"family_role\"],\"partner\"]]},{\"column\":\"wff_adult_income\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"ird_taxable_income_proxy_nzd\"],0.0]},{\"column\":\"wff_adult_hours\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"usual_weekly_hours\"],0.0]},{\"column\":\"wff_adult_tax\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"individual_income_tax_before_credits\"],0.0]},{\"column\":\"wff_adult_has_earnings\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"gt\",[\"column\",\"acc_earnings_for_earners_levy\"],0]]},{\"column\":\"wff_adult_has_main_benefit\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"column\",\"receives_any_main_benefit\"]]},{\"column\":\"wff_adult_has_nz_super\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"wff_family_scheme_income\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_income\"]},{\"column\":\"family_has_main_benefit\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_main_benefit\"]},{\"column\":\"family_has_nz_super\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_nz_super\"]},{\"column\":\"family_has_earnings\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_earnings\"]},{\"column\":\"family_full_time_hours\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_hours\"]},{\"column\":\"family_income_tax_before_credits\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_tax\"]},{\"column\":\"has_dependent_children\",\"entity\":\"family\",\"expression\":[\"ge\",[\"column\",\"n_dependent_children\"],1]},{\"column\":\"family_tax_credit_eldest_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],1,0]},{\"column\":\"family_tax_credit_subsequent_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],[\"subtract\",[\"column\",\"n_dependent_children\"],1],0]},{\"column\":\"entitled_to_in_work_tax_credit\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"column\",\"family_has_earnings\"],[\"and\",[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"eq\",[\"column\",\"family_has_nz_super\"],false]]]},{\"column\":\"wff_family_scheme_income_for_relationship_period\",\"entity\":\"family\",\"expression\":[\"column\",\"wff_family_scheme_income\"]},{\"column\":\"minimum_family_full_time_earner\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"and\",[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"eq\",[\"column\",\"family_has_nz_super\"],false]],[\"or\",[\"and\",[\"column\",\"is_sole_parent\"],[\"ge\",[\"column\",\"family_full_time_hours\"],20]],[\"and\",[\"column\",\"is_partnered\"],[\"ge\",[\"column\",\"family_full_time_hours\"],30]]]]},{\"column\":\"minimum_family_full_time_earner_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],52,0]},{\"column\":\"minimum_family_tax_credit_weekly_periods\",\"entity\":\"family\",\"expression\":[\"column\",\"minimum_family_full_time_earner_weeks\"]},{\"column\":\"minimum_family_scheme_income_attributable_to_full_time_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],[\"column\",\"wff_family_scheme_income\"],0]},{\"column\":\"minimum_family_adjusted_income_tax_liability\",\"entity\":\"family\",\"expression\":[\"column\",\"family_income_tax_before_credits\"]},{\"column\":\"is_best_start_child\",\"entity\":\"person\",\"expression\":[\"le\",[\"column\",\"age\"],2]},{\"column\":\"best_start_entitlement_days\",\"entity\":\"person\",\"expression\":365},{\"column\":\"best_start_child_care_fraction\",\"entity\":\"person\",\"expression\":1.0},{\"column\":\"best_start_family_scheme_income_for_relationship_period\",\"entity\":\"person\",\"expression\":[\"broadcast\",\"wff_family_scheme_income\"]},{\"column\":\"best_start_abatement_days\",\"entity\":\"person\",\"expression\":365}]}"
           }
         },
         {
@@ -46742,7 +46857,7 @@
             {
               "entity": "person",
               "columns": [
-                "age"
+                "family_role"
               ]
             },
             {
@@ -46857,7 +46972,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_after_abatement\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_best_start_tax_credit\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_total_entitlement_nzd\"],0]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"le\",[\"column\",\"age\"],17],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]},{\"column\":\"wff_income_b01_indicator\",\"entity\":\"family\",\"expression\":[\"le\",[\"column\",\"wff_family_scheme_income\"],30000]},{\"column\":\"wff_income_b02_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],30000],[\"le\",[\"column\",\"wff_family_scheme_income\"],45000]]},{\"column\":\"wff_income_b03_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],45000],[\"le\",[\"column\",\"wff_family_scheme_income\"],60000]]},{\"column\":\"wff_income_b04_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],60000],[\"le\",[\"column\",\"wff_family_scheme_income\"],75000]]},{\"column\":\"wff_income_b05_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],75000],[\"le\",[\"column\",\"wff_family_scheme_income\"],90000]]},{\"column\":\"wff_income_b06_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],90000],[\"le\",[\"column\",\"wff_family_scheme_income\"],110000]]},{\"column\":\"wff_income_b07_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],110000],[\"le\",[\"column\",\"wff_family_scheme_income\"],140000]]},{\"column\":\"wff_income_b08_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_family_scheme_income\"],140000]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_after_abatement\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_best_start_tax_credit\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_total_entitlement_nzd\"],0]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"dependent_child\"],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]},{\"column\":\"wff_income_b01_indicator\",\"entity\":\"family\",\"expression\":[\"le\",[\"column\",\"wff_family_scheme_income\"],30000]},{\"column\":\"wff_income_b02_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],30000],[\"le\",[\"column\",\"wff_family_scheme_income\"],45000]]},{\"column\":\"wff_income_b03_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],45000],[\"le\",[\"column\",\"wff_family_scheme_income\"],60000]]},{\"column\":\"wff_income_b04_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],60000],[\"le\",[\"column\",\"wff_family_scheme_income\"],75000]]},{\"column\":\"wff_income_b05_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],75000],[\"le\",[\"column\",\"wff_family_scheme_income\"],90000]]},{\"column\":\"wff_income_b06_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],90000],[\"le\",[\"column\",\"wff_family_scheme_income\"],110000]]},{\"column\":\"wff_income_b07_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],110000],[\"le\",[\"column\",\"wff_family_scheme_income\"],140000]]},{\"column\":\"wff_income_b08_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_family_scheme_income\"],140000]}]}"
           }
         },
         {
@@ -46872,6 +46987,7 @@
               "entity": "person",
               "columns": [
                 "ird_taxable_income_proxy_nzd",
+                "individual_income_tax_before_credits",
                 "receives_any_main_benefit",
                 "receives_nz_super",
                 "independent_earner_tax_credit_partner_receives_overseas_like_wff_tax_credit",
@@ -46903,69 +47019,46 @@
           ],
           "params": {
             "engine_ref": {
-              "binding": "income_tax_schedule_1",
+              "binding": "individual_credits",
               "field": "engine_ref"
             },
             "period": {
-              "binding": "income_tax_schedule_1",
+              "binding": "individual_credits",
               "field": "period"
             },
             "variables": [
-              "individual_income_tax_before_credits"
+              "independent_earner_tax_credit"
             ],
             "input_overrides": [
               {
                 "entity": "person",
-                "column": "taxable_income",
+                "column": "independent_earner_tax_credit_net_income",
                 "source_entity": "person",
                 "source_column": "ird_taxable_income_proxy_nzd"
-              }
-            ],
-            "components": [
+              },
               {
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                },
-                "period": {
-                  "binding": "individual_credits",
-                  "field": "period"
-                },
-                "variables": [
-                  "independent_earner_tax_credit"
-                ],
-                "input_overrides": [
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_net_income",
-                    "source_entity": "person",
-                    "source_column": "ird_taxable_income_proxy_nzd"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_receives_main_benefit",
-                    "source_entity": "person",
-                    "source_column": "receives_any_main_benefit"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_receives_new_zealand_superannuation",
-                    "source_entity": "person",
-                    "source_column": "receives_nz_super"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_entitled_to_or_receives_wff_tax_credit",
-                    "source_entity": "family",
-                    "source_column": "receives_wff"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_partner_entitled_to_and_receives_wff_tax_credit",
-                    "source_entity": "family",
-                    "source_column": "receives_wff"
-                  }
-                ]
+                "entity": "person",
+                "column": "independent_earner_tax_credit_receives_main_benefit",
+                "source_entity": "person",
+                "source_column": "receives_any_main_benefit"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_receives_new_zealand_superannuation",
+                "source_entity": "person",
+                "source_column": "receives_nz_super"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_entitled_to_or_receives_wff_tax_credit",
+                "source_entity": "family",
+                "source_column": "receives_wff"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_partner_entitled_to_and_receives_wff_tax_credit",
+                "source_entity": "family",
+                "source_column": "receives_wff"
               }
             ],
             "output_coefficients": [
@@ -46973,27 +47066,20 @@
                 "variable": "independent_earner_tax_credit",
                 "coefficient": 1,
                 "entity": "person",
-                "column": "independent_earner_tax_credit",
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                }
+                "column": "independent_earner_tax_credit"
               },
               {
-                "variable": "individual_income_tax_before_credits",
-                "coefficient": 1,
+                "source_entity": "person",
+                "source_column": "individual_income_tax_before_credits",
                 "entity": "person",
-                "column": "individual_income_tax_after_ietc"
+                "column": "individual_income_tax_after_ietc",
+                "coefficient": 1
               },
               {
                 "variable": "independent_earner_tax_credit",
                 "coefficient": -1,
                 "entity": "person",
-                "column": "individual_income_tax_after_ietc",
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                }
+                "column": "individual_income_tax_after_ietc"
               }
             ]
           }
@@ -47025,9 +47111,14 @@
               "dtype": "bool"
             },
             {
+              "entity": "person",
+              "column": "qualifying_wep_head",
+              "dtype": "bool"
+            },
+            {
               "entity": "family",
-              "column": "n_qualifying_benefit_recipients",
-              "dtype": "int64"
+              "column": "head_qualifies_for_wep",
+              "dtype": "bool"
             },
             {
               "entity": "person",
@@ -47037,7 +47128,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"qualifying_benefit_payable\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_any_main_benefit\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"n_qualifying_benefit_recipients\",\"entity\":\"family\",\"expression\":[\"sum\",\"qualifying_benefit_payable\"]},{\"column\":\"partner_already_paid\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"partner\"],[\"ge\",[\"broadcast\",\"n_qualifying_benefit_recipients\"],2]]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"qualifying_benefit_payable\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_any_main_benefit\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"qualifying_wep_head\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"column\",\"qualifying_benefit_payable\"]]},{\"column\":\"head_qualifies_for_wep\",\"entity\":\"family\",\"expression\":[\"max\",\"qualifying_wep_head\"]},{\"column\":\"partner_already_paid\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"partner\"],[\"broadcast\",\"head_qualifies_for_wep\"]]}]}"
           }
         },
         {
@@ -53076,6 +53167,8 @@
                 "ird_taxable_income_proxy_nzd",
                 "individual_income_tax_before_credits",
                 "age",
+                "family_role",
+                "receives_nz_super",
                 "usual_weekly_hours",
                 "acc_earnings_for_earners_levy",
                 "receives_jobseeker_support",
@@ -53100,7 +53193,37 @@
             },
             {
               "entity": "person",
-              "column": "has_earnings",
+              "column": "is_family_adult",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_income",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_hours",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_tax",
+              "dtype": "float64"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_earnings",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_main_benefit",
+              "dtype": "bool"
+            },
+            {
+              "entity": "person",
+              "column": "wff_adult_has_nz_super",
               "dtype": "bool"
             },
             {
@@ -53111,6 +53234,11 @@
             {
               "entity": "family",
               "column": "family_has_main_benefit",
+              "dtype": "bool"
+            },
+            {
+              "entity": "family",
+              "column": "family_has_nz_super",
               "dtype": "bool"
             },
             {
@@ -53206,7 +53334,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"receives_any_main_benefit\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_jobseeker_support\"],[\"column\",\"receives_sole_parent_support\"],[\"column\",\"receives_supported_living_payment\"]]},{\"column\":\"has_earnings\",\"entity\":\"person\",\"expression\":[\"gt\",[\"column\",\"acc_earnings_for_earners_levy\"],0]},{\"column\":\"wff_family_scheme_income\",\"entity\":\"family\",\"expression\":[\"sum\",\"ird_taxable_income_proxy_nzd\"]},{\"column\":\"family_has_main_benefit\",\"entity\":\"family\",\"expression\":[\"max\",\"receives_any_main_benefit\"]},{\"column\":\"family_has_earnings\",\"entity\":\"family\",\"expression\":[\"max\",\"has_earnings\"]},{\"column\":\"family_full_time_hours\",\"entity\":\"family\",\"expression\":[\"sum\",\"usual_weekly_hours\"]},{\"column\":\"family_income_tax_before_credits\",\"entity\":\"family\",\"expression\":[\"sum\",\"individual_income_tax_before_credits\"]},{\"column\":\"has_dependent_children\",\"entity\":\"family\",\"expression\":[\"ge\",[\"column\",\"n_dependent_children\"],1]},{\"column\":\"family_tax_credit_eldest_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],1,0]},{\"column\":\"family_tax_credit_subsequent_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],[\"subtract\",[\"column\",\"n_dependent_children\"],1],0]},{\"column\":\"entitled_to_in_work_tax_credit\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"column\",\"family_has_earnings\"],[\"eq\",[\"column\",\"family_has_main_benefit\"],false]]},{\"column\":\"wff_family_scheme_income_for_relationship_period\",\"entity\":\"family\",\"expression\":[\"column\",\"wff_family_scheme_income\"]},{\"column\":\"minimum_family_full_time_earner\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"or\",[\"and\",[\"column\",\"is_sole_parent\"],[\"ge\",[\"column\",\"family_full_time_hours\"],20]],[\"and\",[\"column\",\"is_partnered\"],[\"ge\",[\"column\",\"family_full_time_hours\"],30]]]]},{\"column\":\"minimum_family_full_time_earner_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],52,0]},{\"column\":\"minimum_family_tax_credit_weekly_periods\",\"entity\":\"family\",\"expression\":[\"column\",\"minimum_family_full_time_earner_weeks\"]},{\"column\":\"minimum_family_scheme_income_attributable_to_full_time_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],[\"column\",\"wff_family_scheme_income\"],0]},{\"column\":\"minimum_family_adjusted_income_tax_liability\",\"entity\":\"family\",\"expression\":[\"column\",\"family_income_tax_before_credits\"]},{\"column\":\"is_best_start_child\",\"entity\":\"person\",\"expression\":[\"le\",[\"column\",\"age\"],2]},{\"column\":\"best_start_entitlement_days\",\"entity\":\"person\",\"expression\":365},{\"column\":\"best_start_child_care_fraction\",\"entity\":\"person\",\"expression\":1.0},{\"column\":\"best_start_family_scheme_income_for_relationship_period\",\"entity\":\"person\",\"expression\":[\"broadcast\",\"wff_family_scheme_income\"]},{\"column\":\"best_start_abatement_days\",\"entity\":\"person\",\"expression\":[\"where\",[\"eq\",[\"column\",\"age\"],0],0,365]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"receives_any_main_benefit\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_jobseeker_support\"],[\"column\",\"receives_sole_parent_support\"],[\"column\",\"receives_supported_living_payment\"]]},{\"column\":\"is_family_adult\",\"entity\":\"person\",\"expression\":[\"or\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"eq\",[\"column\",\"family_role\"],\"partner\"]]},{\"column\":\"wff_adult_income\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"ird_taxable_income_proxy_nzd\"],0.0]},{\"column\":\"wff_adult_hours\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"usual_weekly_hours\"],0.0]},{\"column\":\"wff_adult_tax\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"individual_income_tax_before_credits\"],0.0]},{\"column\":\"wff_adult_has_earnings\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"gt\",[\"column\",\"acc_earnings_for_earners_levy\"],0]]},{\"column\":\"wff_adult_has_main_benefit\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"column\",\"receives_any_main_benefit\"]]},{\"column\":\"wff_adult_has_nz_super\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"wff_family_scheme_income\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_income\"]},{\"column\":\"family_has_main_benefit\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_main_benefit\"]},{\"column\":\"family_has_nz_super\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_nz_super\"]},{\"column\":\"family_has_earnings\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_earnings\"]},{\"column\":\"family_full_time_hours\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_hours\"]},{\"column\":\"family_income_tax_before_credits\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_tax\"]},{\"column\":\"has_dependent_children\",\"entity\":\"family\",\"expression\":[\"ge\",[\"column\",\"n_dependent_children\"],1]},{\"column\":\"family_tax_credit_eldest_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],1,0]},{\"column\":\"family_tax_credit_subsequent_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],[\"subtract\",[\"column\",\"n_dependent_children\"],1],0]},{\"column\":\"entitled_to_in_work_tax_credit\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"column\",\"family_has_earnings\"],[\"and\",[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"eq\",[\"column\",\"family_has_nz_super\"],false]]]},{\"column\":\"wff_family_scheme_income_for_relationship_period\",\"entity\":\"family\",\"expression\":[\"column\",\"wff_family_scheme_income\"]},{\"column\":\"minimum_family_full_time_earner\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"and\",[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"eq\",[\"column\",\"family_has_nz_super\"],false]],[\"or\",[\"and\",[\"column\",\"is_sole_parent\"],[\"ge\",[\"column\",\"family_full_time_hours\"],20]],[\"and\",[\"column\",\"is_partnered\"],[\"ge\",[\"column\",\"family_full_time_hours\"],30]]]]},{\"column\":\"minimum_family_full_time_earner_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],52,0]},{\"column\":\"minimum_family_tax_credit_weekly_periods\",\"entity\":\"family\",\"expression\":[\"column\",\"minimum_family_full_time_earner_weeks\"]},{\"column\":\"minimum_family_scheme_income_attributable_to_full_time_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],[\"column\",\"wff_family_scheme_income\"],0]},{\"column\":\"minimum_family_adjusted_income_tax_liability\",\"entity\":\"family\",\"expression\":[\"column\",\"family_income_tax_before_credits\"]},{\"column\":\"is_best_start_child\",\"entity\":\"person\",\"expression\":[\"le\",[\"column\",\"age\"],2]},{\"column\":\"best_start_entitlement_days\",\"entity\":\"person\",\"expression\":365},{\"column\":\"best_start_child_care_fraction\",\"entity\":\"person\",\"expression\":1.0},{\"column\":\"best_start_family_scheme_income_for_relationship_period\",\"entity\":\"person\",\"expression\":[\"broadcast\",\"wff_family_scheme_income\"]},{\"column\":\"best_start_abatement_days\",\"entity\":\"person\",\"expression\":365}]}"
           }
         },
         {
@@ -53406,7 +53534,7 @@
             {
               "entity": "person",
               "columns": [
-                "age"
+                "family_role"
               ]
             },
             {
@@ -53521,7 +53649,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_after_abatement\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_best_start_tax_credit\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_total_entitlement_nzd\"],0]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"le\",[\"column\",\"age\"],17],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]},{\"column\":\"wff_income_b01_indicator\",\"entity\":\"family\",\"expression\":[\"le\",[\"column\",\"wff_family_scheme_income\"],30000]},{\"column\":\"wff_income_b02_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],30000],[\"le\",[\"column\",\"wff_family_scheme_income\"],45000]]},{\"column\":\"wff_income_b03_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],45000],[\"le\",[\"column\",\"wff_family_scheme_income\"],60000]]},{\"column\":\"wff_income_b04_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],60000],[\"le\",[\"column\",\"wff_family_scheme_income\"],75000]]},{\"column\":\"wff_income_b05_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],75000],[\"le\",[\"column\",\"wff_family_scheme_income\"],90000]]},{\"column\":\"wff_income_b06_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],90000],[\"le\",[\"column\",\"wff_family_scheme_income\"],110000]]},{\"column\":\"wff_income_b07_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],110000],[\"le\",[\"column\",\"wff_family_scheme_income\"],140000]]},{\"column\":\"wff_income_b08_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_family_scheme_income\"],140000]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_after_abatement\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_best_start_tax_credit\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_total_entitlement_nzd\"],0]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"dependent_child\"],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]},{\"column\":\"wff_income_b01_indicator\",\"entity\":\"family\",\"expression\":[\"le\",[\"column\",\"wff_family_scheme_income\"],30000]},{\"column\":\"wff_income_b02_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],30000],[\"le\",[\"column\",\"wff_family_scheme_income\"],45000]]},{\"column\":\"wff_income_b03_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],45000],[\"le\",[\"column\",\"wff_family_scheme_income\"],60000]]},{\"column\":\"wff_income_b04_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],60000],[\"le\",[\"column\",\"wff_family_scheme_income\"],75000]]},{\"column\":\"wff_income_b05_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],75000],[\"le\",[\"column\",\"wff_family_scheme_income\"],90000]]},{\"column\":\"wff_income_b06_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],90000],[\"le\",[\"column\",\"wff_family_scheme_income\"],110000]]},{\"column\":\"wff_income_b07_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"wff_family_scheme_income\"],110000],[\"le\",[\"column\",\"wff_family_scheme_income\"],140000]]},{\"column\":\"wff_income_b08_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"wff_family_scheme_income\"],140000]}]}"
           }
         },
         {
@@ -53536,6 +53664,7 @@
               "entity": "person",
               "columns": [
                 "ird_taxable_income_proxy_nzd",
+                "individual_income_tax_before_credits",
                 "receives_any_main_benefit",
                 "receives_nz_super",
                 "independent_earner_tax_credit_partner_receives_overseas_like_wff_tax_credit",
@@ -53567,69 +53696,46 @@
           ],
           "params": {
             "engine_ref": {
-              "binding": "income_tax_schedule_1",
+              "binding": "individual_credits",
               "field": "engine_ref"
             },
             "period": {
-              "binding": "income_tax_schedule_1",
+              "binding": "individual_credits",
               "field": "period"
             },
             "variables": [
-              "individual_income_tax_before_credits"
+              "independent_earner_tax_credit"
             ],
             "input_overrides": [
               {
                 "entity": "person",
-                "column": "taxable_income",
+                "column": "independent_earner_tax_credit_net_income",
                 "source_entity": "person",
                 "source_column": "ird_taxable_income_proxy_nzd"
-              }
-            ],
-            "components": [
+              },
               {
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                },
-                "period": {
-                  "binding": "individual_credits",
-                  "field": "period"
-                },
-                "variables": [
-                  "independent_earner_tax_credit"
-                ],
-                "input_overrides": [
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_net_income",
-                    "source_entity": "person",
-                    "source_column": "ird_taxable_income_proxy_nzd"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_receives_main_benefit",
-                    "source_entity": "person",
-                    "source_column": "receives_any_main_benefit"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_receives_new_zealand_superannuation",
-                    "source_entity": "person",
-                    "source_column": "receives_nz_super"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_entitled_to_or_receives_wff_tax_credit",
-                    "source_entity": "family",
-                    "source_column": "receives_wff"
-                  },
-                  {
-                    "entity": "person",
-                    "column": "independent_earner_tax_credit_partner_entitled_to_and_receives_wff_tax_credit",
-                    "source_entity": "family",
-                    "source_column": "receives_wff"
-                  }
-                ]
+                "entity": "person",
+                "column": "independent_earner_tax_credit_receives_main_benefit",
+                "source_entity": "person",
+                "source_column": "receives_any_main_benefit"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_receives_new_zealand_superannuation",
+                "source_entity": "person",
+                "source_column": "receives_nz_super"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_entitled_to_or_receives_wff_tax_credit",
+                "source_entity": "family",
+                "source_column": "receives_wff"
+              },
+              {
+                "entity": "person",
+                "column": "independent_earner_tax_credit_partner_entitled_to_and_receives_wff_tax_credit",
+                "source_entity": "family",
+                "source_column": "receives_wff"
               }
             ],
             "output_coefficients": [
@@ -53637,27 +53743,20 @@
                 "variable": "independent_earner_tax_credit",
                 "coefficient": 1,
                 "entity": "person",
-                "column": "independent_earner_tax_credit",
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                }
+                "column": "independent_earner_tax_credit"
               },
               {
-                "variable": "individual_income_tax_before_credits",
-                "coefficient": 1,
+                "source_entity": "person",
+                "source_column": "individual_income_tax_before_credits",
                 "entity": "person",
-                "column": "individual_income_tax_after_ietc"
+                "column": "individual_income_tax_after_ietc",
+                "coefficient": 1
               },
               {
                 "variable": "independent_earner_tax_credit",
                 "coefficient": -1,
                 "entity": "person",
-                "column": "individual_income_tax_after_ietc",
-                "engine_ref": {
-                  "binding": "individual_credits",
-                  "field": "engine_ref"
-                }
+                "column": "individual_income_tax_after_ietc"
               }
             ]
           }
@@ -53689,9 +53788,14 @@
               "dtype": "bool"
             },
             {
+              "entity": "person",
+              "column": "qualifying_wep_head",
+              "dtype": "bool"
+            },
+            {
               "entity": "family",
-              "column": "n_qualifying_benefit_recipients",
-              "dtype": "int64"
+              "column": "head_qualifies_for_wep",
+              "dtype": "bool"
             },
             {
               "entity": "person",
@@ -53701,7 +53805,7 @@
           ],
           "params": {
             "group": "family",
-            "declaration": "{\"columns\":[{\"column\":\"qualifying_benefit_payable\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_any_main_benefit\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"n_qualifying_benefit_recipients\",\"entity\":\"family\",\"expression\":[\"sum\",\"qualifying_benefit_payable\"]},{\"column\":\"partner_already_paid\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"partner\"],[\"ge\",[\"broadcast\",\"n_qualifying_benefit_recipients\"],2]]}]}"
+            "declaration": "{\"columns\":[{\"column\":\"qualifying_benefit_payable\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_any_main_benefit\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"qualifying_wep_head\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"column\",\"qualifying_benefit_payable\"]]},{\"column\":\"head_qualifies_for_wep\",\"entity\":\"family\",\"expression\":[\"max\",\"qualifying_wep_head\"]},{\"column\":\"partner_already_paid\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"partner\"],[\"broadcast\",\"head_qualifies_for_wep\"]]}]}"
           }
         },
         {

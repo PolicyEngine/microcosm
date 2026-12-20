@@ -82,11 +82,6 @@
           "entity": "person",
           "column": "supported_living_payment_annual_gross_cents",
           "purpose": "calibration_measure"
-        },
-        {
-          "entity": "person",
-          "column": "individual_income_tax_after_ietc",
-          "purpose": "calibration_measure"
         }
       ],
       "citation": "https://github.com/TheAxiomFoundation/rulespec-nz/blob/8dc2507d5f10a0467c285fed54d018ee37246798/nz/statutes/income_tax/schedule_1/individual_income_tax.yaml (SHA-256 5ff8e7bf645b85e3d59d612e3c6eb70e09090fb13b40d49c3c5f8a4202e0b82a); https://www.workandincome.govt.nz/products/benefit-rates/benefit-rates-april-2026.html. Each gross-up inverts annualised Schedule 1 before credits over 52 weeks independently of other income and recovers authoritative annual cents."
@@ -127,7 +122,7 @@
           "purpose": "calibration_measure"
         }
       ],
-      "citation": "https://github.com/TheAxiomFoundation/rulespec-nz/blob/8dc2507d5f10a0467c285fed54d018ee37246798/nz/statutes/income_tax/family_scheme/tax_credits.yaml (SHA-256 d4bde4b4a72ec495dc516af1c95c9f438c0778d4f07cc02f64f242532a6efe05). The Child view selects children aged under three on the person table. Each selected child receives a full year of care, with abatement from age one. The graph sums the resulting amounts by family.",
+      "citation": "https://github.com/TheAxiomFoundation/rulespec-nz/blob/8dc2507d5f10a0467c285fed54d018ee37246798/nz/statutes/income_tax/family_scheme/tax_credits.yaml (SHA-256 d4bde4b4a72ec495dc516af1c95c9f438c0778d4f07cc02f64f242532a6efe05). The Child view selects children aged under three on the person table. The TY2027 snapshot applies a full year of care and income testing at ages zero, one and two. The graph sums the resulting amounts by family.",
       "derived_outputs": [
         {
           "entity": "family",

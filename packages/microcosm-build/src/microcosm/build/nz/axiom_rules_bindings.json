@@ -174,7 +174,7 @@
           }
         }
       ],
-      "notes": "The Child view selects children aged under three on the person table. Each selected child receives a full year of care, with abatement from age one. The graph sums the resulting amounts by family."
+      "notes": "The Child view selects children aged under three on the person table. The TY2027 snapshot applies a full year of care and income testing at ages zero, one and two. The graph sums the resulting amounts by family."
     },
     {
       "id": "individual_credits",

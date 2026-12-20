@@ -1479,7 +1479,7 @@
    "class": "encoded",
    "encoded_by": "graph_node",
    "node": "nz.wff.prep",
-   "reason": "A family with dependent children qualifies when a member has positive earnings and no member receives a main benefit."
+   "reason": "Require dependent children and earnings by the head or partner. Exclude main benefit receipt by either adult. Wave 3 also excludes NZ Super receipt by either adult as a modelling assumption, although IRD allows eligibility."
   },
   {
    "rulespec_path": "nz/statutes/income_tax/family_scheme/tax_credits.yaml",
@@ -1533,7 +1533,7 @@
    "class": "encoded",
    "encoded_by": "graph_node",
    "node": "nz.wff.prep",
-   "reason": "Sum the annual Schedule 1 tax before credits of all family members."
+   "reason": "Sum annual Schedule 1 tax before credits for the head and partner."
   },
   {
    "rulespec_path": "nz/statutes/income_tax/family_scheme/tax_credits.yaml",
@@ -1562,7 +1562,7 @@
    "class": "encoded",
    "encoded_by": "graph_node",
    "node": "nz.wff.prep",
-   "reason": "Use 52 weeks for families with dependent children, no main benefit and usual weekly hours of at least 20 for sole parents or 30 for couples. Use zero otherwise."
+   "reason": "Use 52 weeks for families with dependent children when the adults work at least 20 hours a week for sole parents or 30 combined for couples and neither adult receives a main benefit. Wave 3 also excludes NZ Super receipt by either adult as a modelling assumption, although IRD allows eligibility. Use zero weeks otherwise."
   },
   {
    "rulespec_path": "nz/statutes/income_tax/family_scheme/tax_credits.yaml",
@@ -1571,7 +1571,7 @@
    "class": "encoded",
    "encoded_by": "graph_node",
    "node": "nz.wff.prep",
-   "reason": "Use the family sum of annual taxable income proxies for full-year work. The rule ignores this input when full-time weeks are zero."
+   "reason": "Sum annual taxable income proxies for the head and partner for full-year work. The rule ignores this input when full-time weeks are zero."
   },
   {
    "rulespec_path": "nz/statutes/income_tax/family_scheme/tax_credits.yaml",
@@ -1619,7 +1619,7 @@
    "class": "encoded",
    "encoded_by": "graph_node",
    "node": "nz.wff.prep",
-   "reason": "Sum the annual IRD taxable income proxies across all family members for the full relationship period."
+   "reason": "Sum annual IRD taxable income proxies for the head and partner for the full relationship period."
   },
   {
    "rulespec_path": "nz/statutes/income_tax/family_scheme/tax_credits.yaml",
@@ -1628,7 +1628,7 @@
    "class": "encoded",
    "encoded_by": "graph_node",
    "node": "nz.wff.prep",
-   "reason": "Use zero days at age zero and 365 days at ages one and two."
+   "reason": "Budget 2025 introduced income testing from birth for children born from 1 April 2026. The TY2027 snapshot assumes 365 abatement days for all children aged zero to two, without birth-date proration."
   },
   {
    "rulespec_path": "nz/statutes/income_tax/family_scheme/tax_credits.yaml",
@@ -1655,7 +1655,7 @@
    "class": "encoded",
    "encoded_by": "graph_node",
    "node": "nz.wff.prep",
-   "reason": "Broadcast the family sum of annual taxable income proxies to each child."
+   "reason": "Broadcast the sum of the head and partner annual taxable income proxies to each child."
   },
   {
    "rulespec_path": "nz/statutes/income_tax/credits/individual_credits.yaml",
@@ -1826,7 +1826,7 @@
    "class": "encoded",
    "encoded_by": "graph_node",
    "node": "nz.wep.calc",
-   "reason": "If two members qualify, pay the family head and suppress the second payment to the partner. A sole qualifying partner remains eligible."
+   "reason": "Suppress the partner payment only when the family head receives a qualifying benefit. A dependent’s receipt does not affect the partner."
   },
   {
    "rulespec_path": "nz/statutes/social_security/winter_energy_payment/core.yaml",

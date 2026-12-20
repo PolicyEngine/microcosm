@@ -373,9 +373,7 @@ def documents(nz=NZ):
                         "column": column,
                         "purpose": "calibration_measure",
                     }
-                    # Schedule 1 and the independent earner credit share
-                    # the counterfactual that computes tax after IETC.
-                    for column in [*gross, *cents, "individual_income_tax_after_ietc"]
+                    for column in [*gross, *cents]
                 ],
                 "citation": (
                     f"{rulespec_url}/{tax['rulespec_path']} (SHA-256 {tax['sha256']}); "

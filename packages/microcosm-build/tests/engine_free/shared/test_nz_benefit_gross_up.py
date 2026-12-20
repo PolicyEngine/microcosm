@@ -319,18 +319,11 @@ def composed_gross_up(tmp_path):
         row for row in _load("axiom_rules_bindings")["bindings"] if row["id"] in wanted
     ]
     spec["resources"]["axiom_rules_bindings"]["bindings"].extend(bindings)
-    # The fixture runs the gross-ups alone. The separate tax-after-credits
-    # calculation is the only other user of the Schedule 1 stage.
+    # The fixture runs the gross-ups alone.
     stages = _load("precalibration_stages")
     stages["stages"] = [
         stage for stage in stages["stages"] if stage["rules_binding"] in wanted
     ]
-    for stage in stages["stages"]:
-        stage["derived_outputs"] = [
-            row
-            for row in stage["derived_outputs"]
-            if row["column"] != "individual_income_tax_after_ietc"
-        ]
     spec["resources"]["precalibration_stages"] = stages
     rows = spec["resources"]["transport_graph"]["nodes"]
     rows.append(

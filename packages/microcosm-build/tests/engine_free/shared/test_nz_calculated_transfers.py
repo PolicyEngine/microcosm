@@ -27,9 +27,9 @@ def _families(rule, schema):
             # Household, age, partner, parent, wages, hours, taxable income.
             (1, 38, None, None, 40000, 40, 40000),
             (2, 32, None, None, 30000, 20, 30000),
-            (2, 0, None, 2, 0, 0, 0),
+            (2, 1, None, 2, 0, 0, 0),
             (2, 2, None, 2, 0, 0, 0),
-            (2, 17, None, 2, 0, 0, 0),
+            (2, 17, None, 2, 12000, 10, 12000),
             (3, 69, 7, None, 0, 0, 25000),
             (3, 67, 6, None, 0, 0, 25000),
             (4, 62, 9, None, 0, 0, 0),
@@ -39,8 +39,22 @@ def _families(rule, schema):
             (6, 35, 13, None, 60000, 15, 60000),
             (6, 30, 12, None, 60000, 15, 60000),
             (6, 0, None, 12, 0, 0, 0),
-            (6, 2, None, 12, 0, 0, 0),
             (7, 46, None, None, 0, 0, 25000),
+            # Teen parent and infant.
+            (8, 17, None, None, 50000, 40, 50000),
+            (8, 0, None, 16, 0, 0, 0),
+            # Same income as household 6, with a second child.
+            (9, 35, 19, None, 60000, 15, 60000),
+            (9, 30, 18, None, 60000, 15, 60000),
+            (9, 0, None, 18, 0, 0, 0),
+            (9, 2, None, 18, 0, 0, 0),
+            # Partner on NZ Super and working dependent on SLP.
+            (10, 56, 23, None, 0, 0, 0),
+            (10, 66, 22, None, 0, 0, 25000),
+            (10, 16, None, 22, 12000, 10, 30000),
+            # NZ Super recipient who also works 20 hours.
+            (11, 66, None, None, 10000, 20, 35000),
+            (11, 12, None, 25, 0, 0, 0),
         ],
         columns=[
             "person_household_id",
@@ -78,16 +92,17 @@ def _families(rule, schema):
         dividend_income=0.0,
         rental_income=0.0,
         private_pension_income=0.0,
-        receives_nz_super=np.isin(ids, [6, 7, 9]),
-        receives_jobseeker_support=ids == 16,
+        receives_nz_super=np.isin(ids, [6, 7, 9, 23, 25]),
+        receives_jobseeker_support=ids == 15,
         receives_sole_parent_support=ids == 10,
-        receives_supported_living_payment=False,
+        receives_supported_living_payment=ids == 24,
     )
+    heads = person.groupby("person_household_id").person_id.first()
     household = pd.DataFrame(
         {
-            "household_id": np.arange(1, 8),
-            "reference_person_id": pd.array([1, 2, 6, 8, 10, 12, 16], dtype="Int64"),
-            "source_household_id": [str(i) for i in range(1, 8)],
+            "household_id": heads.index,
+            "reference_person_id": pd.array(heads, dtype="Int64"),
+            "source_household_id": heads.index.astype(str),
             "donor_support_stratum": "synthetic",
             "tenure": "rented_private",
             "rent": 12000.0,
@@ -143,7 +158,8 @@ def _run_calculations(root):
     return population.frame
 
 
-def test_calculated_tax_and_transfers_with_dense_axiom():
+@pytest.fixture(scope="module")
+def calculated_transfers():
     root = os.environ.get("POPULACE_RULESPEC_NZ")
     if not root:
         pytest.skip("Set POPULACE_RULESPEC_NZ to the pinned RuleSpec tree.")
@@ -153,11 +169,13 @@ def test_calculated_tax_and_transfers_with_dense_axiom():
     frame = _run_calculations(Path(root))
     people = frame.person.set_index("person_id")
     families = frame.table("family").set_index("family_household_id")
+    return people, families
 
-    # Only the independent earner gets the credit. Both adults in the
-    # high-income family lose it even though each earns only $60,000.
+
+def test_calculated_tax_and_transfers_with_dense_axiom(calculated_transfers):
+    people, families = calculated_transfers
     credits = people.independent_earner_tax_credit
-    assert credits[credits > 0].to_dict() == {1: 520}
+    assert credits[credits > 0].to_dict() == {1: 520, 12: 520, 13: 520}
     np.testing.assert_allclose(
         people.individual_income_tax_after_ietc,
         people.individual_income_tax_before_credits - credits,
@@ -167,23 +185,75 @@ def test_calculated_tax_and_transfers_with_dense_axiom():
         608
     )
 
-    # One payment for two NZ Super recipients, also one when only the
-    # partner qualifies. A single recipient without children gets $450.
-    winter = people.winter_energy_payment_amount_per_winter_period
-    assert winter[winter > 0].to_dict() == {6: 700, 9: 700, 10: 700, 16: 450}
-
-    # The infant keeps Best Start in household 6. At the same family income
-    # it has fully abated for the two-year-old.
-    best_start = people.best_start_tax_credit
-    assert best_start[best_start > 0].to_dict() == {3: 4041, 4: 4041, 14: 4041}
-    assert families.family_best_start_tax_credit.tolist() == [0, 8082, 0, 0, 0, 4041, 0]
+    # With a single infant at $120,000 no WFF remains. Both $60,000
+    # earners keep IETC. With two children some IWTC still remains.
     assert families.loc[6, "wff_family_scheme_income"] == 120000
-    assert families.loc[2, "in_work_or_child_tax_credit_after_abatement"] == 7670
-    assert families.loc[5, "in_work_or_child_tax_credit_after_abatement"] == 0
-    # The sole parent works exactly 20 hours. MFTC tops up the $30,000
-    # earnings less $4,158 tax to $36,604.
+    assert families.loc[6, "wff_total_entitlement_nzd"] == 0
+    assert families.loc[9, "in_work_or_child_tax_credit_after_abatement"] == 1392.5
+    assert credits.loc[[18, 19]].eq(0).all()
+
+
+def test_best_start_income_test_from_birth(calculated_transfers):
+    people, families = calculated_transfers
+    assert (
+        people.loc[people.is_best_start_child, "best_start_abatement_days"]
+        .eq(365)
+        .all()
+    )
+    best_start = people.best_start_tax_credit
+    assert best_start[14] == 0
+    assert families.loc[8, "wff_family_scheme_income"] == 50000
+    assert best_start[17] == 4041
+    totals = families.family_best_start_tax_credit
+    assert totals[totals > 0].to_dict() == {2: 8082, 8: 4041}
+
+
+def test_winter_payment_uses_head_eligibility(calculated_transfers):
+    people, _ = calculated_transfers
+    winter = people.winter_energy_payment_amount_per_winter_period
+    # Households 3 and 4 receive one couple payment when both adults
+    # qualify or when only the partner does. The single adult gets $450.
+    assert winter[people.is_family_adult & (winter > 0)].to_dict() == {
+        6: 700,
+        9: 700,
+        10: 700,
+        15: 450,
+        23: 700,
+        25: 700,
+    }
+    # The dependent's SLP cannot disqualify the partner when the head
+    # has no qualifying benefit.
+    assert people.loc[24, "qualifying_benefit_payable"]
+    assert not people.loc[23, "partner_already_paid"]
+
+
+def test_only_adults_contribute_to_wff_inputs(calculated_transfers):
+    people, families = calculated_transfers
+    # Teen earnings, hours and tax do not enter the sole parent's top-up.
+    assert families.loc[2, "family_full_time_hours"] == 20
+    assert families.loc[2, "wff_family_scheme_income"] == 30000
+    assert families.loc[2, "family_income_tax_before_credits"] == 4158
     assert families.loc[2, "minimum_family_tax_credit"] == 10762
     assert families.loc[2, "family_tax_credit_after_abatement"] == 20829
+    assert families.loc[2, "in_work_or_child_tax_credit_after_abatement"] == 7670
+    assert not families.loc[10, "family_has_main_benefit"]
+    assert not families.loc[10, "family_has_earnings"]
+    # Both main benefit and NZ Super receipt exclude otherwise eligible
+    # working adults from the model's IWTC and MFTC calculations.
+    for household in (5, 11):
+        assert (
+            families.loc[household, "in_work_or_child_tax_credit_after_abatement"] == 0
+        )
+        assert families.loc[household, "minimum_family_tax_credit"] == 0
+
+    # The 17-year-old parent heads household 8. Only the infant counts.
+    assert people.loc[16, "family_role"] == "head"
+    assert not people.loc[16, "wff_supported_child"]
+    assert people.loc[17, "wff_supported_child"]
+
+
+def test_wff_totals_and_recipient_counts(calculated_transfers):
+    people, families = calculated_transfers
     np.testing.assert_allclose(
         families.wff_total_entitlement_nzd,
         families.abating_wff_tax_credit
@@ -198,5 +268,6 @@ def test_calculated_tax_and_transfers_with_dense_axiom():
             "receives_bstc",
             "receives_mftc",
         ]
-    ].sum().tolist() == [3, 2, 2, 2, 1]
-    assert people.index[people.wff_supported_child].tolist() == [3, 4, 5, 11, 14, 15]
+    ].sum().tolist() == [6, 5, 3, 2, 1]
+    supported = people.index[people.wff_supported_child]
+    assert supported.tolist() == [3, 4, 5, 11, 17, 20, 21, 24, 26]
