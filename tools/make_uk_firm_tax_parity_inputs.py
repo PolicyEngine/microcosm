@@ -40,7 +40,8 @@ FIXTURE = Path("packages/microcosm-build/tests/fixtures/uk/firm_tax_parity_2024"
 INPUTS = "parity_inputs.csv"
 
 # Every input the doubles read, with policyengine-uk's default (32c8e0a37;
-# unchanged from caaf7e11e).
+# unchanged from caaf7e11e). The last, the de minimis flag, was added in step
+# N0 with pe-uk 14babd3d8's default (True); every earlier row takes it.
 DEFAULTS: dict[str, object] = {
     "firm_employees": 0,
     "firm_employees_below_secondary_threshold": 0,
@@ -65,6 +66,7 @@ DEFAULTS: dict[str, object] = {
     "firm_exempt_supplies": 0.0,
     "firm_input_vat": 0.0,
     "firm_vat_voluntarily_registered": False,
+    "firm_applies_partial_exemption_de_minimis": True,
 }
 INT_COLUMNS = {"firm_employees", "firm_employees_below_secondary_threshold"}
 BOOL_COLUMNS = {k for k, v in DEFAULTS.items() if isinstance(v, bool)}
@@ -976,6 +978,180 @@ def _rows() -> list[dict]:
         firm_paybill=12_000_000_000.0,
         firm_paybill_below_secondary_threshold=5_000_000_000.0,
     )
+
+    # ------- V and N, appended (pe-uk 14babd3d8, step N0, Fable 17 Dec) -------
+    # Frozen, with their sha256 recorded, before policyengine-uk evaluated
+    # them. VAT de minimis (regs 106 and 105A) at its edges; every row is
+    # registered (taxable supplies above 90,000, or voluntarily). Passing reg
+    # 105A alone is not reachable without the direct attribution inputs,
+    # which the doubles refuse: the recovery share is rounded up, so exempt
+    # supplies within half of all supplies keep exempt input VAT within half
+    # of input VAT, and input VAT within 7,500 keeps exempt input VAT within
+    # 7,500.
+    add(
+        "V",
+        "de minimis: 84% share, exempt input VAT exactly 7,500 (reg 106 monthly limit)",
+        edge="dm_monthly_limit_exact",
+        firm_standard_rated_supplies=100_000.0,
+        firm_exempt_supplies=20_000.0,
+        firm_input_vat=46_875.0,
+    )
+    add(
+        "V",
+        "de minimis: 84% share, exempt input VAT 7,500.01 fails reg 106",
+        edge="dm_monthly_limit_plus_penny",
+        firm_standard_rated_supplies=100_000.0,
+        firm_exempt_supplies=20_000.0,
+        firm_input_vat=46_875.0625,
+    )
+    add(
+        "V",
+        "de minimis: 90% share, exempt input VAT exactly 7,500, voluntarily registered",
+        edge="dm_monthly_limit_exact_90",
+        firm_standard_rated_supplies=90_000.0,
+        firm_exempt_supplies=10_000.0,
+        firm_input_vat=75_000.0,
+        firm_vat_voluntarily_registered=True,
+    )
+    add(
+        "V",
+        "de minimis: 49.75% rounds up to 50%, exempt input VAT exactly half",
+        edge="dm_half_exact",
+        firm_standard_rated_supplies=99_500.0,
+        firm_exempt_supplies=100_500.0,
+        firm_input_vat=3_333.33,
+    )
+    add(
+        "V",
+        "de minimis: 50% share passes reg 106 on the half leg",
+        edge="dm_half_pass",
+        firm_standard_rated_supplies=100_000.0,
+        firm_exempt_supplies=100_000.0,
+        firm_input_vat=13_999.46,
+    )
+    add(
+        "V",
+        "de minimis: the same firm with the flag False keeps the standard method",
+        edge="dm_flag_false",
+        firm_standard_rated_supplies=100_000.0,
+        firm_exempt_supplies=100_000.0,
+        firm_input_vat=13_999.46,
+        firm_applies_partial_exemption_de_minimis=False,
+    )
+    add(
+        "V",
+        "de minimis: 49% share fails reg 106 on the half leg only (and reg 105A)",
+        edge="dm_half_fail",
+        firm_standard_rated_supplies=98_000.0,
+        firm_exempt_supplies=102_000.0,
+        firm_input_vat=13_999.46,
+    )
+    add(
+        "V",
+        "de minimis: input VAT 7,500 and exempt supplies half pass reg 105A and 106",
+        edge="dm_simplified_exact",
+        firm_standard_rated_supplies=100_000.0,
+        firm_exempt_supplies=100_000.0,
+        firm_input_vat=7_500.0,
+    )
+    add(
+        "V",
+        "de minimis: input VAT 0, no test",
+        edge="dm_input_zero",
+        firm_standard_rated_supplies=200_000.0,
+        firm_exempt_supplies=100_000.0,
+        firm_input_vat=0.0,
+    )
+    add(
+        "V",
+        "de minimis: input VAT negative, no test",
+        edge="dm_input_negative",
+        firm_standard_rated_supplies=100_000.0,
+        firm_exempt_supplies=100_000.0,
+        firm_input_vat=-1_000.0,
+    )
+    # Prior-year liabilities (C10: this year's payroll at the previous year's
+    # rate and threshold, float64 until stored) at the float32 values either
+    # side of the Employment Allowance limit of 100,000 and on it. One head,
+    # so earnings above the threshold are the paybill less 9,100.
+    for paybill, label, edge in (
+        (733_737.625, "99,999.9921875 (just below)", "prior_year_below_100000"),
+        (733_737.6875, "exactly 100,000", "prior_year_at_100000"),
+        (733_737.75, "100,000.0078125 (just above)", "prior_year_above_100000"),
+        (
+            733_737.375,
+            "99,999.9609375, one float32 step from this year's 99,999.953125",
+            "prior_year_differs_from_this_year",
+        ),
+    ):
+        add(
+            "N",
+            f"prior-year liabilities {label}",
+            role="ulp",
+            edge=edge,
+            firm_employees=1,
+            firm_paybill=paybill,
+        )
+
+    # ------- C, appended (pe-uk 14babd3d8, step N0, Fable's second ruling) -------
+    # The R&D expenditure credit is computed in float64 before it is stored
+    # from 14babd3d8 (the rate is a float64 array), where it was float32 at
+    # 32c8e0a37. These R&D amounts are ones where float32(0.2) x R&D in
+    # float32 differs from the float64 product stored as float32; the profits
+    # were chosen by comparing the doubles before and after N0, not from
+    # policyengine-uk output, and frozen before policyengine-uk evaluated them.
+    for edge, note, profit, rd, form in (
+        (
+            "rd_credit_ct_moves",
+            "corporation tax moves",
+            1_000_000.0,
+            327_779.0,
+            "COMPANY",
+        ),
+        (
+            "rd_credit_mr_moves",
+            "marginal relief and the excess move",
+            75_000.0,
+            220_272.0,
+            "COMPANY",
+        ),
+        (
+            "rd_credit_excess_moves",
+            "the excess moves, no profit",
+            0.0,
+            10_081.0,
+            "COMPANY",
+        ),
+        (
+            "rd_credit_augmented_band",
+            "augmented profits ex credit between the limits; the excess moves",
+            150_000.0,
+            246_977.0,
+            "COMPANY",
+        ),
+        (
+            "rd_credit_non_company",
+            "not a company: no credit",
+            1_000_000.0,
+            327_779.0,
+            "SOLE_TRADER",
+        ),
+        (
+            "rd_credit_control",
+            "control: the two products agree",
+            1_000_000.0,
+            327_780.0,
+            "COMPANY",
+        ),
+    ):
+        add(
+            "C",
+            f"R&D credit rounding: {note}",
+            edge=edge,
+            firm_taxable_trading_profit=profit,
+            firm_qualifying_rd_expenditure=rd,
+            firm_legal_form=form,
+        )
 
     for i, row in enumerate(rows, start=1):
         row["row_id"] = f"{row['family']}{i:03d}"

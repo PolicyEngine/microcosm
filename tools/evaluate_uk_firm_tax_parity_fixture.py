@@ -6,7 +6,7 @@ microcosm's venv. It imports policyengine-uk and nothing from microcosm:
     python -I tools/evaluate_uk_firm_tax_parity_fixture.py \
         --inputs <microcosm>/packages/microcosm-build/tests/fixtures/uk/firm_tax_parity_2024/parity_inputs.csv \
         --policyengine-uk-root <policyengine-uk checkout> \
-        --expected-commit 32c8e0a37 \
+        --expected-commit 14babd3d8 \
         --out-dir <new empty directory>
 
 Before computing anything it refuses unless:
@@ -66,6 +66,7 @@ BOOL_COLUMNS = {
     "firm_is_sme",
     "firm_is_bank",
     "firm_vat_voluntarily_registered",
+    "firm_applies_partial_exemption_de_minimis",
 }
 ENUM_COLUMNS = {"firm_legal_form", "firm_region"}
 META = ["row_id", "family", "role", "edge", "note"]
@@ -118,6 +119,21 @@ PARAMETERS = {
     "vat.reduced_rate": lambda p: p.gov.hmrc.vat.reduced_rate,
     "vat.partial_exemption.rounding_threshold": lambda p: (
         p.gov.hmrc.vat.partial_exemption.rounding_threshold
+    ),
+    "vat.partial_exemption.de_minimis.monthly_limit": lambda p: (
+        p.gov.hmrc.vat.partial_exemption.de_minimis.monthly_limit
+    ),
+    "vat.partial_exemption.de_minimis.input_tax_share": lambda p: (
+        p.gov.hmrc.vat.partial_exemption.de_minimis.input_tax_share
+    ),
+    "vat.partial_exemption.de_minimis.simplified.in_effect": lambda p: (
+        p.gov.hmrc.vat.partial_exemption.de_minimis.simplified.in_effect
+    ),
+    "vat.partial_exemption.de_minimis.simplified.monthly_limit": lambda p: (
+        p.gov.hmrc.vat.partial_exemption.de_minimis.simplified.monthly_limit
+    ),
+    "vat.partial_exemption.de_minimis.simplified.exempt_supplies_share": lambda p: (
+        p.gov.hmrc.vat.partial_exemption.de_minimis.simplified.exempt_supplies_share
     ),
     "national_insurance.class_1.employer_scale.components[1].threshold": lambda p: (
         p.gov.hmrc.national_insurance.class_1.employer_scale.components[1].threshold
@@ -205,6 +221,18 @@ PARAMETERS = {
     ),
     "bank_surcharge.rate": lambda p: p.gov.hmrc.bank_surcharge.rate,
     "bank_surcharge.allowance": lambda p: p.gov.hmrc.bank_surcharge.allowance,
+}
+
+# name -> function of the parameter node at the previous year (2023), read as
+# firm_prior_year_secondary_class_1_liabilities reads it: parameters(period.last_year)
+# (step N0, pe-uk 14babd3d8).
+PREVIOUS_YEAR_PARAMETERS = {
+    "previous_year.national_insurance.class_1.employer_scale.components[1].threshold": lambda p: (
+        p.gov.hmrc.national_insurance.class_1.employer_scale.components[1].threshold
+    ),
+    "previous_year.national_insurance.class_1.employer_scale.components[1].rate": lambda p: (
+        p.gov.hmrc.national_insurance.class_1.employer_scale.components[1].rate
+    ),
 }
 
 
@@ -468,6 +496,9 @@ def main(argv: list[str] | None = None) -> int:
 
     for name, getter in PARAMETERS.items():
         parameters[name] = _entry(getter(p))
+    previous = simulation.tax_benefit_system.parameters(make_period(PERIOD).last_year)
+    for name, getter in PREVIOUS_YEAR_PARAMETERS.items():
+        parameters[name] = _entry(getter(previous))
     try:
         from policyengine_uk.model_api import MONTHS_IN_YEAR, WEEKS_IN_YEAR
 

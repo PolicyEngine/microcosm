@@ -2,9 +2,9 @@
   "purpose": "UK firm tax parity fixture, tier 2 step T2 layer 2 (hand-off H1)",
   "period": 2024,
   "policyengine_uk": {
-    "commit": "32c8e0a37219b6818521a1b1e7b50c5b0ca8d952",
-    "branch": "firm-entity-engine",
-    "files_compared": 4377,
+    "commit": "14babd3d886cdc3ddd5cf805dd3db47f49cf7a5b",
+    "branch": "HEAD",
+    "files_compared": 4800,
     "root": "<workspace>/policyengine-uk",
     "package_dir": "<workspace>/policyengine-uk/policyengine_uk",
     "version": null
@@ -12,19 +12,19 @@
   "policyengine_core_version": null,
   "policyengine_core_install": {
     "package_dir": "<workspace>/policyengine-uk/.venv/lib/python3.13/site-packages/policyengine_core",
-    "simulation_py_sha256": "8b13d45769348919fb67ad044e3aee51e88c79b98666eaa2159a72a1968e60be",
-    "dist_version": "3.34.9",
+    "simulation_py_sha256": "ff43fe52447ee553cc1a955249f37f9b23e57a2926c163b0103c10eb43a01f09",
+    "dist_version": "3.43.0",
     "direct_url": null
   },
   "numpy_version": "2.5.4",
   "python": "3.13.15",
   "inputs": {
     "file": "parity_inputs.csv",
-    "sha256": "cb782b7cc643c6f0afc86fb0368c8d66c78bff7ead8e3a993044c641c42c8f09",
-    "rows": 282
+    "sha256": "f9a62b60dcc571f40f0ffaf645810a9cb5be1cb86a640031628962e1ceec744e",
+    "rows": 302
   },
   "parity_outputs.csv": {
-    "sha256": "bd48be5149f14d73eaf3d8f67014c4ea8d9a29e704aa320936904876ccd30880",
+    "sha256": "4de29405c677f71bbcce1c33f0928368298fea1d455616217afc57beee7914bd",
     "variables": [
       "firm_vat_taxable_turnover",
       "firm_vat_registered",
@@ -118,7 +118,8 @@
       "firm_zero_rated_supplies": "float32",
       "firm_exempt_supplies": "float32",
       "firm_input_vat": "float32",
-      "firm_vat_voluntarily_registered": "bool"
+      "firm_vat_voluntarily_registered": "bool",
+      "firm_applies_partial_exemption_de_minimis": "bool"
     },
     "enum_readback_forms": {
       "firm_legal_form": "strings (<U11)",
@@ -126,10 +127,10 @@
     }
   },
   "parity_parameters.json": {
-    "sha256": "ea052c0a9d1d340c4f5fc765295b06124037fd0332048a88fdeb82e01286140d"
+    "sha256": "fdc09f092217436e96daed43d7b0b98a5477f7a66c3fc2a4762ec22307095309"
   },
-  "seconds": 1.69,
-  "generated_utc": "2026-12-08T13:06:39Z",
+  "seconds": 1.0,
+  "generated_utc": "2026-12-17T11:04:30Z",
   "command": [
     "<workspace>/policyengine-uk/.venv/bin/python",
     "<workspace>/microcosm/tools/evaluate_uk_firm_tax_parity_fixture.py",
@@ -138,10 +139,10 @@
     "--policyengine-uk-root",
     "<workspace>/policyengine-uk",
     "--expected-commit",
-    "32c8e0a37",
+    "14babd3d8",
     "--expected-inputs-sha256",
-    "cb782b7cc643c6f0afc86fb0368c8d66c78bff7ead8e3a993044c641c42c8f09",
+    "f9a62b60dcc571f40f0ffaf645810a9cb5be1cb86a640031628962e1ceec744e",
     "--out-dir",
-    "/private/tmp/claude-501/s/751598510211/scratchpad/h1-parity-out-32c8e0a37"
+    "<output directory>"
   ]
 }
