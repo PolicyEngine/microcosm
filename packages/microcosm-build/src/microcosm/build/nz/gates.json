@@ -378,6 +378,9 @@
       "criticality": "release_blocking",
       "parameters": {
         "formula_owned_columns": [
+          "abating_wff_tax_credit",
+          "acc_standard_earners_levy_excluding_gst",
+          "acc_standard_earners_levy_including_gst",
           "accommodation_supplement_cash_assets_within_limit",
           "accommodation_supplement_entitled_weekly_payment",
           "accommodation_supplement_maximum_weekly_rate",
@@ -388,19 +391,25 @@
           "accommodation_supplement_social_housing_exclusion_not_applies",
           "accommodation_supplement_weekly_amount_before_rounding",
           "accommodation_supplement_weekly_qualifying_accommodation_costs",
+          "best_start_tax_credit",
           "entitled_to_jobseeker_support",
           "entitled_to_new_zealand_superannuation",
           "entitled_to_sole_parent_support",
           "entitled_to_supported_living_payment_caring",
           "entitled_to_supported_living_payment_restricted_or_blind",
+          "family_tax_credit_after_abatement",
           "family_tax_credit_prescribed_amount",
+          "in_work_or_child_tax_credit_after_abatement",
+          "independent_earner_tax_credit",
           "individual_income_tax_before_credits",
           "jobseeker_support_gross_weekly_rate",
           "jobseeker_support_net_weekly_payment",
           "jobseeker_support_weekly_income_test_reduction",
+          "minimum_family_tax_credit",
           "nz_super_weekly_amount_before_tax",
           "sole_parent_support_net_weekly_payment",
-          "supported_living_payment_net_weekly_payment"
+          "supported_living_payment_net_weekly_payment",
+          "winter_energy_payment_amount_per_winter_period"
         ]
       },
       "evidence_absent_blocks": true,
