@@ -47,6 +47,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.firms import FIRM_ENTITY, firm_frame, replace_firm_table
 from microcosm.build.trace import sha256_file
 from microcosm.build.uk_runtime.firm_attributes import (
     UK_FIRM_LEGAL_STATUS_EMPLOYMENT_FILE,
@@ -178,6 +179,7 @@ from microcosm.build.uk_runtime.firm_vat_composition import (
     uk_firm_vat_relief_checks,
     uk_firm_vat_section_shares,
 )
+from microcosm.frame.weights import WeightKind
 
 #: policyengine-uk's 2024-25 annual secondary threshold: £175 a week
 #: (``gov.hmrc.national_insurance.class_1.employer_scale``, bracket 1) times
@@ -282,6 +284,26 @@ class _RecordingRules:
             {str(key): str(value) for key, value in outputs.provenance.items()}
         )
         return outputs
+
+
+class _FirmPopulation:
+    """The solved firms on a root firm ``Frame`` with their calibrated weights.
+
+    The attribute steps take and return tables. :meth:`update` puts each
+    step's table back on the frame, which refuses a step that changed the
+    rows, their order or a weight, and returns the table the next step reads.
+    """
+
+    def __init__(self, firms: pd.DataFrame) -> None:
+        self.frame = firm_frame(
+            firms,
+            firms["firm_weight"].to_numpy(np.float64),
+            kind=WeightKind.CALIBRATED,
+        )
+
+    def update(self, firms: pd.DataFrame) -> pd.DataFrame:
+        self.frame = replace_firm_table(self.frame, firms, weight_column="firm_weight")
+        return self.frame.table(FIRM_ENTITY)
 
 
 def build_uk_firm_dataset(
@@ -510,8 +532,11 @@ def build_uk_firm_dataset(
         raise RuntimeError("The UK firm rules were never evaluated.")
 
     attribute_source = read_uk_firm_attribute_source_data(attributes)
-    firms = assign_uk_firm_attributes(
-        result.firms, attribute_source, seed=result.config.seed
+    population = _FirmPopulation(result.firms)
+    firms = population.update(
+        assign_uk_firm_attributes(
+            result.firms, attribute_source, seed=result.config.seed
+        )
     )
     bpe_source = None
     headcount = None
@@ -521,12 +546,13 @@ def build_uk_firm_dataset(
             firms, bpe_source, seed=result.config.seed
         )
         headcount = uk_firm_small_headcount_diagnostics(firms, redrawn, bpe_source)
-        firms = redrawn
+        firms = population.update(redrawn)
     legal_status_counts_record = None
     if legal_status_counts:
         firms, legal_status_counts_record = relabel_uk_firm_legal_status_counts(
             firms, attribute_source, seed=result.config.seed
         )
+        firms = population.update(firms)
     out_of_frame_employment = None
     if out_of_frame_no_employees:
         outside = ~firms["in_frame"].to_numpy(bool)
@@ -537,14 +563,14 @@ def build_uk_firm_dataset(
         )
         employment = firms["employment"].to_numpy().copy()
         employment[outside] = 0
-        firms = firms.assign(employment=employment)
+        firms = population.update(firms.assign(employment=employment))
     mid_headcount = None
     if bpe_mid_headcount:
         remapped = remap_uk_firm_mid_headcount(
             firms, bpe_source, seed=result.config.seed
         )
         mid_headcount = _mid_headcount_record(firms, remapped)
-        firms = remapped
+        firms = population.update(remapped)
     large_headcount = None
     if bpe_large_headcount:
         remapped = remap_uk_firm_large_headcount(
@@ -552,59 +578,69 @@ def build_uk_firm_dataset(
         )
         large_headcount = _mid_headcount_record(firms, remapped)
         large_headcount["method"] = UK_FIRM_LARGE_HEADCOUNT_METHOD
-        firms = remapped
+        firms = population.update(remapped)
     public_sector = None
     if public_sector_dir is not None:
         public_sector_source = read_uk_firm_public_sector_source(public_sector_dir)
         public_sector = uk_firm_public_sector_diagnostics(firms, public_sector_source)
         before_public_rescale = firms
-        firms = scale_uk_firm_public_sector_employment(firms, public_sector_source)
+        firms = population.update(
+            scale_uk_firm_public_sector_employment(firms, public_sector_source)
+        )
     public_industry_record = None
     if public_industry_source is not None:
         firms, public_industry_record = rescale_uk_firm_public_headcount_by_industry(
             before_public_rescale, firms, public_sector_source, public_industry_source
         )
+        firms = population.update(firms)
     # The rows the paybill and pay split read: with bpe_dir their headcount
     # is employees (employment less the assumed working proprietors).
     pay_rows = firms
     if bpe_source is not None:
-        firms = firms.assign(
-            employees=uk_firm_employees(
-                firms["ons_legal_status"].to_numpy(), firms["employment"].to_numpy()
+        firms = population.update(
+            firms.assign(
+                employees=uk_firm_employees(
+                    firms["ons_legal_status"].to_numpy(), firms["employment"].to_numpy()
+                )
             )
         )
         pay_rows = firms.assign(employment=firms["employees"])
     paybill_source = None
     if paybill_dir is not None:
         paybill_source = read_uk_firm_paybill_source(paybill_dir)
-        firms = firms.assign(
-            firm_paybill=assign_uk_firm_paybill(pay_rows, paybill_source)
+        firms = population.update(
+            firms.assign(firm_paybill=assign_uk_firm_paybill(pay_rows, paybill_source))
         )
     pay_by_size_record = None
     if pay_by_size_source is not None:
         firms, pay_by_size_record = apply_uk_firm_pay_by_size(
             firms, pay_rows, paybill_source, pay_by_size_source
         )
+        firms = population.update(firms)
     pay_distribution_source = None
     if pay_distribution_dir is not None:
         pay_distribution_source = read_uk_firm_pay_distribution_source(
             pay_distribution_dir
         )
-        firms = firms.assign(
-            **assign_uk_firm_pay_below_secondary_threshold(
-                pay_rows.assign(firm_paybill=firms["firm_paybill"]),
-                pay_distribution_source,
-                threshold_gbp=UK_FIRM_SECONDARY_THRESHOLD_GBP,
+        firms = population.update(
+            firms.assign(
+                **assign_uk_firm_pay_below_secondary_threshold(
+                    pay_rows.assign(firm_paybill=firms["firm_paybill"]),
+                    pay_distribution_source,
+                    threshold_gbp=UK_FIRM_SECONDARY_THRESHOLD_GBP,
+                )
             )
         )
     if employment_allowance:
-        firms = assign_uk_firm_employment_allowance(firms)
+        firms = population.update(assign_uk_firm_employment_allowance(firms))
     profit_source = None
     if profit_dir is not None:
         profit_source = read_uk_firm_profit_source(profit_dir)
-        firms = firms.assign(
-            firm_taxable_trading_profit=assign_uk_firm_taxable_profit(
-                firms, profit_source
+        firms = population.update(
+            firms.assign(
+                firm_taxable_trading_profit=assign_uk_firm_taxable_profit(
+                    firms, profit_source
+                )
             )
         )
     rd_source = None
@@ -612,9 +648,11 @@ def build_uk_firm_dataset(
     if rd_tax_credits_dir is not None:
         rd_source = read_uk_firm_rd_source(rd_tax_credits_dir)
         rd_draw = draw_uk_firm_rd_tax_credits(firms, rd_source, seed=result.config.seed)
-        firms = firms.assign(
-            firm_qualifying_rd_expenditure=rd_draw.qualifying_rd_expenditure,
-            firm_is_sme=rd_draw.is_sme,
+        firms = population.update(
+            firms.assign(
+                firm_qualifying_rd_expenditure=rd_draw.qualifying_rd_expenditure,
+                firm_is_sme=rd_draw.is_sme,
+            )
         )
     rateable_value_source = None
     if rateable_value_dir is not None:
@@ -624,16 +662,20 @@ def build_uk_firm_dataset(
                 list(UK_FIRM_ENGLISH_REGION_CODES)
             )
         )
-        firms = firms.assign(
-            firm_rateable_value=assign_uk_firm_rateable_value(
-                in_england, rateable_value_source
+        firms = population.update(
+            firms.assign(
+                firm_rateable_value=assign_uk_firm_rateable_value(
+                    in_england, rateable_value_source
+                )
             )
         )
     if bpe_source is not None or consumption_dir is not None:
-        firms = firms.assign(
-            firm_sic_division=pd.to_numeric(firms["sic_code"])
-            .to_numpy()
-            .astype(np.int64)
+        firms = population.update(
+            firms.assign(
+                firm_sic_division=pd.to_numeric(firms["sic_code"])
+                .to_numpy()
+                .astype(np.int64)
+            )
         )
     consumption_source = None
     consumption = None
@@ -648,11 +690,13 @@ def build_uk_firm_dataset(
             firms["annual_turnover_k"].to_numpy(np.float64) * 1_000.0,
             consumption_source,
         )
-        firms = firms.assign(
-            **{
-                column: consumption.columns[column].to_numpy(np.float64)
-                for column in UK_FIRM_CONSUMPTION_COLUMNS
-            }
+        firms = population.update(
+            firms.assign(
+                **{
+                    column: consumption.columns[column].to_numpy(np.float64)
+                    for column in UK_FIRM_CONSUMPTION_COLUMNS
+                }
+            )
         )
     vat_source = None
     vat_shares = None
@@ -661,10 +705,12 @@ def build_uk_firm_dataset(
             vat_composition_dir, consumption_dir
         )
         vat_shares = uk_firm_vat_section_shares(vat_source)
-        firms = add_uk_firm_vat_composition_columns(
-            firms.assign(firm_sic_section=uk_firm_sic_sections(firms["sic_code"])),
-            vat_shares,
-        ).drop(columns="firm_sic_section")
+        firms = population.update(
+            add_uk_firm_vat_composition_columns(
+                firms.assign(firm_sic_section=uk_firm_sic_sections(firms["sic_code"])),
+                vat_shares,
+            ).drop(columns="firm_sic_section")
+        )
     takeup_source = None
     takeup = None
     if employment_allowance_takeup_dir is not None:
@@ -692,13 +738,15 @@ def build_uk_firm_dataset(
         drawn_claims = claims.reindex(firms["firm_id"].to_numpy())
         if drawn_claims.isna().any():
             raise RuntimeError("The take-up draw missed some UK firm ids.")
-        firms = firms.assign(
-            **{
-                UK_FIRM_EA_RULE_CLAIMS_COLUMN: firms[
-                    "firm_claims_employment_allowance"
-                ].to_numpy(bool),
-                "firm_claims_employment_allowance": drawn_claims.to_numpy(bool),
-            }
+        firms = population.update(
+            firms.assign(
+                **{
+                    UK_FIRM_EA_RULE_CLAIMS_COLUMN: firms[
+                        "firm_claims_employment_allowance"
+                    ].to_numpy(bool),
+                    "firm_claims_employment_allowance": drawn_claims.to_numpy(bool),
+                }
+            )
         )
     table = to_policyengine_uk_firm_table(
         firms, threshold_k=float(result.config.vat_threshold)

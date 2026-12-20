@@ -3,7 +3,8 @@
 One thinned build on a test-only rules double. The tests check that the
 solve's targets compile from a ``Frame`` to ``build_firm_target_matrix``'s
 bits, that the shared ``calibrate()`` gives ``solve_firm_weights``'s result
-bit for bit, and that a difference between the two systems stops the build.
+bit for bit, that a difference between the two systems stops the build, and that
+no attribute step may move a weight.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import microcosm.build.uk_runtime.firm_build as firm_build
 import microcosm.build.uk_runtime.firm_generation as firm_generation
 from microcosm.build.firms import FIRM_ENTITY
 from microcosm.build.uk_runtime.firm_build import build_uk_firm_dataset
@@ -138,3 +140,18 @@ def test_a_difference_between_the_two_systems_stops_the_solve(solve, change) -> 
         kwargs["sic_codes"] = np.roll(kwargs["sic_codes"], 1)
     with pytest.raises(RuntimeError, match="differ from"):
         calibrate_firm_weights(cfg, matrix, values, layout, names, **kwargs)
+
+
+def test_an_attribute_step_that_moves_a_weight_stops_the_build(
+    tmp_path, monkeypatch
+) -> None:
+    assign = firm_build.assign_uk_firm_attributes
+
+    def moved(*args, **kwargs):
+        firms = assign(*args, **kwargs)
+        return firms.assign(firm_weight=firms["firm_weight"] * 1.01)
+
+    monkeypatch.setattr(firm_build, "assign_uk_firm_attributes", moved)
+    with pytest.raises(ValueError, match="changed firm_weight"):
+        _build(tmp_path / "out")
+    assert not (tmp_path / "out").exists()

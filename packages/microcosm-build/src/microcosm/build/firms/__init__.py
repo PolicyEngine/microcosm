@@ -43,7 +43,13 @@ from .engine_inputs import (
     input_status_problems,
     read_entity_variables,
 )
-from .frame import FIRM_ENTITY, compile_firm_targets, firm_frame, in_cell
+from .frame import (
+    FIRM_ENTITY,
+    compile_firm_targets,
+    firm_frame,
+    in_cell,
+    replace_firm_table,
+)
 from .official_totals import (
     INPUT_NOT_POPULATED,
     NO_MODEL_TOTAL,
@@ -102,6 +108,7 @@ __all__ = [
     "read_official_figures",
     "registration_propensity",
     "render_comparison_markdown",
+    "replace_firm_table",
     "select_to_weighted_target",
     "stratified_thin",
     "weighted_totals",

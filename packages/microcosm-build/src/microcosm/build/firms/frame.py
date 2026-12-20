@@ -27,7 +27,13 @@ from microcosm.calibrate.target import Target, TargetSet
 from microcosm.frame import EntitySchema, Frame
 from microcosm.frame.weights import WeightKind, Weights
 
-__all__ = ["FIRM_ENTITY", "compile_firm_targets", "firm_frame", "in_cell"]
+__all__ = [
+    "FIRM_ENTITY",
+    "compile_firm_targets",
+    "firm_frame",
+    "in_cell",
+    "replace_firm_table",
+]
 
 FIRM_ENTITY = "firm"
 _SCHEMA = EntitySchema.root(FIRM_ENTITY)
@@ -53,6 +59,33 @@ def firm_frame(
         _SCHEMA,
         {FIRM_ENTITY: Weights(weights, kind=kind)},
     )
+
+
+def replace_firm_table(
+    frame: Frame, table: pd.DataFrame, *, weight_column: str
+) -> Frame:
+    """``frame`` with its firm table replaced by ``table``, weights unchanged.
+
+    For a build step that adds or changes columns of the same firms. A table
+    that also carries its weights in ``weight_column`` must still carry the
+    frame's, bit for bit.
+
+    Raises:
+        ValueError: If ``table`` has other rows, another ``firm_id`` order, or
+            other weights than ``frame``.
+    """
+
+    held = frame.table(FIRM_ENTITY)
+    if len(table) != len(held):
+        raise ValueError(
+            f"A firm step changed the row count from {len(held)} to {len(table)}."
+        )
+    if not np.array_equal(table["firm_id"].to_numpy(), held["firm_id"].to_numpy()):
+        raise ValueError("A firm step changed the firm ids or their order.")
+    weights = np.asarray(table[weight_column].to_numpy(), dtype=np.float64)
+    if weights.tobytes() != frame.weights_for(FIRM_ENTITY).values.tobytes():
+        raise ValueError(f"A firm step changed {weight_column}.")
+    return frame.replace_tables(**{FIRM_ENTITY: table})
 
 
 def in_cell(column: str, code: int) -> Callable[[Frame], np.ndarray]:
