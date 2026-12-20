@@ -1,0 +1,19 @@
+{
+  "kind": "uk_firm_tax_total_bases",
+  "schema_version": 1,
+  "period": "2024-25",
+  "method": "Every value is copied from a fixture the repository already holds, named in its row with that file's sha256; GBP million figures are multiplied by 1,000,000 with exact decimal arithmetic. No new source and no typed value. not_pinned rows carry no value; their sources belong to later steps (T7, T8, T13a).",
+  "tool": "tools/extract_uk_firm_tax_total_bases.py",
+  "sources": {
+    "packages/microcosm-build/tests/fixtures/uk/firm_2024_25/hmrc_vat_liability_by_turnover_band.csv": "a650a867c30c0d7d08b1c979f93275261cbfe641c6c859f0aa21833122767f76",
+    "packages/microcosm-build/tests/fixtures/uk/firm_ct_2024/ct_liability_bands.csv": "c3beb7499d3d2e014c7bd8c3410b9df0ca8f7baaa244abb73e24fd0a23c4b306",
+    "packages/microcosm-build/tests/fixtures/uk/firm_employment_allowance_2024_25/hmrc_employment_allowance.csv": "862921531672fd1276e24e311ae3a2a848c7ee6180d7b56375d68314668ae992",
+    "packages/microcosm-build/tests/fixtures/uk/firm_empty_property_2024_25/mhclg_nndr3_2024_25.csv": "7daf60b3babadcff6644f2de425524590a72e64aa98dd635c42f8bf7affa85cf",
+    "packages/microcosm-build/tests/fixtures/uk/firm_paybill_anchor_2024/paybill_anchors.csv": "f98bc92ae7babc0ada9473f313debc62b1296a8a1e982c7ff8f5eb5dd96539a7",
+    "packages/microcosm-build/tests/fixtures/uk/firm_tax_receipts_2024_25.csv": "c87ea1b99ec1c2f2ef159b70339fdfd3c5c09450be0921d4f274a09df31d0662"
+  },
+  "tax_total_bases.csv": {
+    "sha256": "4397d32a16682de021bb0ac30e487a17564b09d1bff015960155385c1ec2ccb4",
+    "rows": 29
+  }
+}
