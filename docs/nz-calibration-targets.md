@@ -129,26 +129,47 @@ income test uniformly to ages 0–2 also produces a small secondary effect on
 IETC eligibility up to $70,000.
 
 **Wave 4 calibration, 20 December 2026.** Active calibration expands from 420
-to 700 targets across 11 families on Chronicle feed `f63d953c`
+to 699 targets across 11 families on Chronicle feed `f63d953c`
 ([Chronicle #500](https://github.com/PolicyEngine/chronicle/pull/500)):
 
-- **Working for Families (`working_for_families`, 4 active targets):** FY2026/27
-  Treasury Vote Revenue Main Estimates dollar targets replace the 43 parked
-  TY2024 IRD WFF count rows in the fit — Family Tax Credit (`$2,585M`), In-Work
-  Tax Credit (`$844M`), Best Start Tax Credit (`$286M`), and Minimum Family Tax
-  Credit (`$8.4M`), bound to the four calculated `family.*` WFF outputs.
+- **Working for Families (`working_for_families`, 3 active targets + 1 diagnostic):**
+  FY2026/27 Treasury Vote Revenue Main Estimates dollar targets replace the 43
+  parked TY2024 IRD WFF count rows in the fit — Family Tax Credit (`$2,585M`),
+  In-Work Tax Credit (`$844M`), and Best Start Tax Credit (`$286M`), covering
+  `$3,715M` (`99.77%` of WFF spending). Because Vote Revenue appropriations
+  measure actual paid credits rather than full-entitlement 100% take-up, `nz.wff.flags`
+  applies an explicit deterministic take-up layer keyed to the family head's
+  `take_up_seed`: 100% take-up for MSD main-benefit families (`family_has_main_benefit`),
+  80% for non-benefit core WFF credits (`family_tax_credit_paid`,
+  `in_work_tax_credit_paid`, `minimum_family_tax_credit_paid`, the midpoint of
+  McLeod & Wilson 2022's 75–85% non-benefit range yielding ~87% overall WFF
+  take-up), and 97% for non-benefit Best Start (`best_start_tax_credit_paid`,
+  matching MSD's Best Start evaluation). `receives_wff` (feeding the IETC
+  exclusion in `nz.tax.after_ietc`) reflects positive paid WFF receipt so
+  non-claiming non-benefit families remain eligible for IETC. Minimum Family
+  Tax Credit (`$8.4M`, `0.23%` of WFF) is parked as a diagnostic comparator
+  (`parked_tiny_hours_sensitive_credit`) rather than a hard 5% release gate
+  because it is tiny and sensitive to donor full-time hours thresholds.
 - **Territorial Authority population (`demography`, +66 → 130 active targets):**
   June 2025 Stats NZ estimated resident population for all 66 mainland named
   TAs (`nz-ta-001`–`nz-ta-076` excluding Chatham Islands `nz-ta-067`; sum
   `5,323,810`).
 - **Subnational MSD main benefits (`main_benefits`, +210 → 222 active targets):**
-  June 2026 working-age MSD recipient counts across 48 Regional Council ×
-  benefit type cells (`JS`, `SPS`, `SLP`), 32 Regional Council × gender cells
-  (`female`, `male`), 64 Regional Council × age group cells (`18–24`, `25–39`,
-  `40–54`, `55–64`), and 66 mainland TA total cells (`receives_any_main_benefit`),
-  each reconciled proportionally via `scaled_by_ratio` so every partition sums
-  exactly to the national modeled three-benefit total (`409,236`; `218,481` JS,
-  `81,255` SPS, `109,500` SLP).
+  June 2026 working-age MSD recipient counts across:
+  - 48 Regional Council × benefit type cells (`JS`, `SPS`, `SLP`), reconciled
+    via `scaled_by_ratio` to exact national working-age totals (`218,481` JS,
+    `81,255` SPS, `109,500` SLP; total `409,236`);
+  - 32 Regional Council × gender cells (`female`, `male`) and 64 Regional
+    Council × age group cells (`18–24`, `25–39`, `40–54`, `55–64`), each
+    reconciled **per region** via `scaled_by_ratio` to that region's modeled
+    three-benefit total (`JS + SPS + SLP`), guaranteeing exact 0.000%
+    coherence inside every one of the 16 mainland regions (`405,351` domestic
+    sum across all 16 regions, `-0.95%` from national `409,236` due to `3,885`
+    `Other/Regional Council Unknown` clients);
+  - 66 mainland Territorial Authority totals (`receives_any_main_benefit`),
+    computed via exact per-TA `sum` of that TA's three modeled benefits
+    (`JS + SPS + SLP = 406,557`, excluding `other_main_benefits_incl_youth_payment`
+    per TA with zero scaling ratio needed).
 
 The 12 IRD tax targets use Schedule 1 tax less the independent earner tax
 credit, excluding WFF and donation credits. The model omits additional

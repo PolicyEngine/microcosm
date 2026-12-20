@@ -261,34 +261,45 @@ WFF_PARKING_REASON = (
     "as diagnostic comparators: between TY2024 and TY2027 the FTC abatement "
     "threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate "
     "(27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting "
-    "shifted eligibility across bands, and IRD claims differ from full-take-up "
-    "model entitlement. Wave 4 activates the four FY2026/27 Treasury Vote "
-    "Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+    "shifted eligibility across bands, and IRD claims reflect ~87% take-up "
+    "rather than full entitlement. Wave 4 activates the three major FY2026/27 "
+    "Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, "
+    "Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
+)
+WFF_MFTC_PARKING_REASON = (
+    "G8-w4: FY2026/27 Treasury Vote Revenue Main Estimates Minimum Family Tax "
+    "Credit ($8.4M, 0.23% of WFF spending) is tiny and highly sensitive to "
+    "donor full-time hours thresholds (20h sole parent / 30h couple) under the "
+    "hard 5% per-family release gate; retained as a diagnostic comparator."
 )
 TREASURY_WFF_EXPENSES = (
     (
         "treasury_family_tax_credit_expenditure",
         "Family Tax Credit",
-        "family_tax_credit_after_abatement",
+        "family_tax_credit_paid",
         "FY2026/27 Treasury Vote Revenue Main Estimates Family Tax Credit expenditure",
+        True,
     ),
     (
         "treasury_in_work_tax_credit_expenditure",
         "In-Work Tax Credit",
-        "in_work_or_child_tax_credit_after_abatement",
+        "in_work_tax_credit_paid",
         "FY2026/27 Treasury Vote Revenue Main Estimates In-Work Tax Credit expenditure",
+        True,
     ),
     (
         "treasury_best_start_tax_credit_expenditure",
         "Best Start Tax Credit",
-        "family_best_start_tax_credit",
+        "best_start_tax_credit_paid",
         "FY2026/27 Treasury Vote Revenue Main Estimates Best Start Tax Credit expenditure",
+        True,
     ),
     (
         "treasury_minimum_family_tax_credit_expenditure",
         "Minimum Family Tax Credit",
-        "minimum_family_tax_credit",
+        "minimum_family_tax_credit_paid",
         "FY2026/27 Treasury Vote Revenue Main Estimates Minimum Family Tax Credit expenditure",
+        False,
     ),
 )
 MSD_SUBNATIONAL_RECONCILIATION_MAX_RATIO = 1.05
@@ -2265,7 +2276,7 @@ def coarse_age_income_rows(inventory):
 
 
 def _msd_subnational_main_benefit_rows(inventory):
-    """210 subnational June 2026 MSD main-benefit targets reconciled to national totals."""
+    """210 subnational June 2026 MSD main-benefit targets with per-region/per-TA coherence."""
     national_program_facts = [
         inventory.one(
             "msd_benefit_statistics.month2026_06.working_age_benefit_totals",
@@ -2278,20 +2289,11 @@ def _msd_subnational_main_benefit_rows(inventory):
         )
         for program in PROGRAMS
     ]
-    national_3benefit_numerator = _selector(national_program_facts[0])
-    national_3benefit_numerator.update(
-        source_measure_id=[f"{program}_recipients" for program in PROGRAMS],
-        aggregate_fact_key=[
-            fact["aggregate_fact_key"] for fact in national_program_facts
-        ],
-        dimension_values={
-            "msd_main_benefit_age_status": "working_age",
-            "msd_main_benefit_type": list(PROGRAMS),
-        },
-    )
     rows = []
 
-    # 1. 48 Regional Council x Benefit Type (16 mainland regions x 3 programs).
+    # 1. 48 Regional Council x Benefit Type (16 mainland regions x 3 programs),
+    #    reconciled to exact national working-age program totals (409,236).
+    reg_facts_by_region = {region: [] for region in REGIONS}
     for program, national_fact in zip(PROGRAMS, national_program_facts, strict=True):
         reg_facts = [
             inventory.one(
@@ -2312,6 +2314,7 @@ def _msd_subnational_main_benefit_rows(inventory):
         )
         program_label = program.replace("_", " ")
         for region, fact in zip(REGIONS, reg_facts, strict=True):
+            reg_facts_by_region[region].append(fact)
             row = _reference(
                 fact,
                 name=f"msd_{program}_recipients__r{region}",
@@ -2352,11 +2355,29 @@ def _msd_subnational_main_benefit_rows(inventory):
             )
             rows.append(row)
 
-    # 2. 32 Regional Council x Gender (16 mainland regions x female/male).
-    reg_sex_items = [
-        (
-            region,
-            sex,
+    # Per-region 3-benefit (JS + SPS + SLP) numerator selectors shared by the
+    # regional gender and regional age partitions so every region closes exactly:
+    # sum(region sex) == sum(region age) == region (JS + SPS + SLP).
+    reg_3benefit_numerators = {}
+    for region in REGIONS:
+        region_program_facts = reg_facts_by_region[region]
+        numerator = _selector(region_program_facts[0])
+        numerator.update(
+            source_measure_id=[f"{program}_recipients" for program in PROGRAMS],
+            aggregate_fact_key=[
+                fact["aggregate_fact_key"] for fact in region_program_facts
+            ],
+            dimension_values={
+                "msd_main_benefit_age_status": "working_age",
+                "msd_main_benefit_type": list(PROGRAMS),
+            },
+        )
+        reg_3benefit_numerators[region] = numerator
+
+    # 2. 32 Regional Council x Gender (16 mainland regions x female/male),
+    #    reconciled per region to that region's 3 modeled benefits (total 405,351).
+    for region in REGIONS:
+        reg_sex_facts = [
             inventory.one(
                 "msd_benefit_statistics.month2026_06.working_age_regional_recipient_characteristics",
                 measure=f"{sex}_recipients",
@@ -2366,73 +2387,70 @@ def _msd_subnational_main_benefit_rows(inventory):
                     "msd_main_benefit_type": "all_main_benefits",
                     "msd_main_benefit_gender": sex,
                 },
-            ),
+            )
+            for sex in NZS_SEX_GROUPS
+        ]
+        sex_denom = _selector(reg_sex_facts[0])
+        sex_denom.update(
+            source_measure_id=[f"{sex}_recipients" for sex in NZS_SEX_GROUPS],
+            aggregate_fact_key=[fact["aggregate_fact_key"] for fact in reg_sex_facts],
+            dimension_values={
+                "msd_main_benefit_age_status": "working_age",
+                "msd_main_benefit_type": "all_main_benefits",
+                "msd_main_benefit_gender": list(NZS_SEX_GROUPS),
+            },
         )
-        for region in REGIONS
-        for sex in NZS_SEX_GROUPS
-    ]
-    sex_denom = _selector(reg_sex_items[0][2])
-    sex_denom.pop("source_measure_id")
-    sex_denom.pop("geography_id")
-    sex_denom["dimension_values"] = {
-        "msd_main_benefit_age_status": "working_age",
-        "msd_main_benefit_type": "all_main_benefits",
-    }
-    sex_denom["aggregate_fact_key"] = [
-        fact["aggregate_fact_key"] for _, _, fact in reg_sex_items
-    ]
-    for region, sex, fact in reg_sex_items:
-        row = _reference(
-            fact,
-            name=f"msd_main_benefit_recipients__r{region}__sex_{sex}",
-            contract="msd_main_benefit_recipients_by_region_sex",
-            entity="person",
-            measure="receives_any_main_benefit",
-            family="main_benefits",
-            filter_column=f"person_region_{region}_sex_{sex}_indicator",
-            label=(
-                f"June 2026 MSD working-age main-benefit recipients, "
-                f"{fact['geography']['name']}, {sex} (reconciled to national 3-benefit total)"
-            ),
-        )
-        row.update(
-            value_operation="scaled_by_ratio",
-            value_operands=[
-                {
-                    "role": "base",
-                    "max_ratio": MSD_SUBNATIONAL_RECONCILIATION_MAX_RATIO,
-                },
-                {
-                    "role": "numerator",
-                    "expected_member_count": len(PROGRAMS),
-                    **national_3benefit_numerator,
-                },
-                {
-                    "role": "denominator",
-                    "expected_member_count": len(reg_sex_items),
-                    **sex_denom,
-                },
-            ],
-            notes=(
-                "June 2026 MSD Regional Council working-age all-main-benefits "
-                "recipient stock by gender scaled proportionally to the national "
-                "modeled three-benefit total (Jobseeker Support + Sole Parent "
-                "Support + Supported Living Payment) so the 32 regional-sex cells "
-                "sum exactly to the national modeled total."
-            ),
-        )
-        row["metadata"]["measurement_basis"] = (
-            "June 2026 MSD Regional Council working-age recipient snapshot stock by "
-            "gender reconciled to national modeled 3-benefit total."
-        )
-        rows.append(row)
+        for sex, fact in zip(NZS_SEX_GROUPS, reg_sex_facts, strict=True):
+            row = _reference(
+                fact,
+                name=f"msd_main_benefit_recipients__r{region}__sex_{sex}",
+                contract="msd_main_benefit_recipients_by_region_sex",
+                entity="person",
+                measure="receives_any_main_benefit",
+                family="main_benefits",
+                filter_column=f"person_region_{region}_sex_{sex}_indicator",
+                label=(
+                    f"June 2026 MSD working-age main-benefit recipients, "
+                    f"{fact['geography']['name']}, {sex} (reconciled to regional 3-benefit total)"
+                ),
+            )
+            row.update(
+                value_operation="scaled_by_ratio",
+                value_operands=[
+                    {
+                        "role": "base",
+                        "max_ratio": MSD_SUBNATIONAL_RECONCILIATION_MAX_RATIO,
+                    },
+                    {
+                        "role": "numerator",
+                        "expected_member_count": len(PROGRAMS),
+                        **reg_3benefit_numerators[region],
+                    },
+                    {
+                        "role": "denominator",
+                        "expected_member_count": len(reg_sex_facts),
+                        **sex_denom,
+                    },
+                ],
+                notes=(
+                    "June 2026 MSD Regional Council working-age all-main-benefits "
+                    "recipient stock by gender scaled per region to that region's "
+                    "modeled three-benefit total (Jobseeker Support + Sole Parent "
+                    "Support + Supported Living Payment) so each region's female+male "
+                    "sum equals its modeled 3-benefit total without distorting "
+                    "gender-diverse shares across regions."
+                ),
+            )
+            row["metadata"]["measurement_basis"] = (
+                "June 2026 MSD Regional Council working-age recipient snapshot stock by "
+                "gender reconciled per region to regional modeled 3-benefit total."
+            )
+            rows.append(row)
 
-    # 3. 64 Regional Council x Age Group (16 mainland regions x 4 working-age bands).
-    reg_age_items = [
-        (
-            region,
-            code,
-            age_label,
+    # 3. 64 Regional Council x Age Group (16 mainland regions x 4 working-age bands),
+    #    reconciled per region to that region's 3 modeled benefits (total 405,351).
+    for region in REGIONS:
+        reg_age_facts = [
             inventory.one(
                 "msd_benefit_statistics.month2026_06.working_age_regional_recipient_characteristics",
                 measure=f"age_{code}_recipients",
@@ -2442,85 +2460,85 @@ def _msd_subnational_main_benefit_rows(inventory):
                     "msd_main_benefit_age_status": "working_age",
                     "msd_main_benefit_type": "all_main_benefits",
                 },
-            ),
-        )
-        for region in REGIONS
-        for code, age_label, _, _ in RECEIPT_AGES
-    ]
-    age_denom = _selector(reg_age_items[0][3])
-    age_denom.pop("source_measure_id")
-    age_denom.pop("geography_id")
-    age_denom["dimension_values"] = {
-        "msd_main_benefit_age_status": "working_age",
-        "msd_main_benefit_type": "all_main_benefits",
-    }
-    age_denom["aggregate_fact_key"] = [
-        fact["aggregate_fact_key"] for _, _, _, fact in reg_age_items
-    ]
-    for region, code, age_label, fact in reg_age_items:
-        row = _reference(
-            fact,
-            name=f"msd_main_benefit_recipients__r{region}__age_{code}",
-            contract="msd_main_benefit_recipients_by_region_age",
-            entity="person",
-            measure="receives_any_main_benefit",
-            family="main_benefits",
-            filter_column=f"person_region_{region}_age_{code}_indicator",
-            label=(
-                f"June 2026 MSD working-age main-benefit recipients, "
-                f"{fact['geography']['name']}, {age_label} (reconciled to national 3-benefit total)"
-            ),
-        )
-        row.update(
-            value_operation="scaled_by_ratio",
-            value_operands=[
-                {"role": "base"},
-                {
-                    "role": "numerator",
-                    "expected_member_count": len(PROGRAMS),
-                    **national_3benefit_numerator,
-                },
-                {
-                    "role": "denominator",
-                    "expected_member_count": len(reg_age_items),
-                    **age_denom,
-                },
+            )
+            for code, age_label, _, _ in RECEIPT_AGES
+        ]
+        age_denom = _selector(reg_age_facts[0])
+        age_denom.update(
+            source_measure_id=[
+                f"age_{code}_recipients" for code, _, _, _ in RECEIPT_AGES
             ],
-            notes=(
-                "June 2026 MSD Regional Council working-age all-main-benefits "
-                "recipient stock by age group scaled proportionally to the national "
-                "modeled three-benefit total (Jobseeker Support + Sole Parent "
-                "Support + Supported Living Payment) so the 64 regional-age cells "
-                "sum exactly to the national modeled total."
-            ),
-        )
-        row["metadata"]["measurement_basis"] = (
-            "June 2026 MSD Regional Council working-age recipient snapshot stock by "
-            "age group reconciled to national modeled 3-benefit total."
-        )
-        rows.append(row)
-
-    # 4. 66 Territorial Authority total working-age main-benefit recipients.
-    ta_facts = [
-        inventory.one(
-            "msd_benefit_statistics.month2026_06.working_age_ta_by_benefit",
-            measure="all_main_benefits_recipients",
-            geography=f"nz-ta-{ta_code}",
-            dimensions={
+            aggregate_fact_key=[fact["aggregate_fact_key"] for fact in reg_age_facts],
+            dimension_values={
+                "msd_main_benefit_age_group_source_label": [
+                    age_label for _, age_label, _, _ in RECEIPT_AGES
+                ],
                 "msd_main_benefit_age_status": "working_age",
                 "msd_main_benefit_type": "all_main_benefits",
             },
         )
-        for ta_code in NAMED_NZ_SUPER_TA_CODES
-    ]
-    ta_denom = _selector(ta_facts[0])
-    ta_denom.update(
-        geography_id=[fact["geography"]["id"] for fact in ta_facts],
-        aggregate_fact_key=[fact["aggregate_fact_key"] for fact in ta_facts],
-    )
-    for ta_code, fact in zip(NAMED_NZ_SUPER_TA_CODES, ta_facts, strict=True):
+        for (code, age_label, _, _), fact in zip(
+            RECEIPT_AGES, reg_age_facts, strict=True
+        ):
+            row = _reference(
+                fact,
+                name=f"msd_main_benefit_recipients__r{region}__age_{code}",
+                contract="msd_main_benefit_recipients_by_region_age",
+                entity="person",
+                measure="receives_any_main_benefit",
+                family="main_benefits",
+                filter_column=f"person_region_{region}_age_{code}_indicator",
+                label=(
+                    f"June 2026 MSD working-age main-benefit recipients, "
+                    f"{fact['geography']['name']}, {age_label} (reconciled to regional 3-benefit total)"
+                ),
+            )
+            row.update(
+                value_operation="scaled_by_ratio",
+                value_operands=[
+                    {"role": "base"},
+                    {
+                        "role": "numerator",
+                        "expected_member_count": len(PROGRAMS),
+                        **reg_3benefit_numerators[region],
+                    },
+                    {
+                        "role": "denominator",
+                        "expected_member_count": len(reg_age_facts),
+                        **age_denom,
+                    },
+                ],
+                notes=(
+                    "June 2026 MSD Regional Council working-age all-main-benefits "
+                    "recipient stock by age group scaled per region to that region's "
+                    "modeled three-benefit total (Jobseeker Support + Sole Parent "
+                    "Support + Supported Living Payment) so every region's age-group "
+                    "sum equals its gender sum and modeled 3-benefit total."
+                ),
+            )
+            row["metadata"]["measurement_basis"] = (
+                "June 2026 MSD Regional Council working-age recipient snapshot stock by "
+                "age group reconciled per region to regional modeled 3-benefit total."
+            )
+            rows.append(row)
+
+    # 4. 66 Territorial Authority total working-age main-benefit recipients:
+    #    exact per-TA sum of the 3 modeled benefits (JS + SPS + SLP = 406,557).
+    for ta_code in NAMED_NZ_SUPER_TA_CODES:
+        ta_bt_facts = [
+            inventory.one(
+                "msd_benefit_statistics.month2026_06.working_age_ta_by_benefit",
+                measure=f"{program}_recipients",
+                geography=f"nz-ta-{ta_code}",
+                dimensions={
+                    "msd_main_benefit_age_status": "working_age",
+                    "msd_main_benefit_type": program,
+                },
+            )
+            for program in PROGRAMS
+        ]
         row = _reference(
-            fact,
+            ta_bt_facts[0],
             name=f"msd_main_benefit_recipients__ta{ta_code}",
             contract="msd_main_benefit_recipients_by_ta",
             entity="person",
@@ -2528,36 +2546,31 @@ def _msd_subnational_main_benefit_rows(inventory):
             family="main_benefits",
             filter_column=f"ta_{ta_code}_indicator",
             label=(
-                f"June 2026 MSD working-age main-benefit recipients, "
-                f"{fact['geography']['name']} (TA {ta_code}, reconciled to national 3-benefit total)"
+                f"June 2026 MSD working-age modeled main-benefit recipients (JS + SPS + SLP), "
+                f"{ta_bt_facts[0]['geography']['name']} (TA {ta_code})"
             ),
         )
+        row["ledger_selector"].update(
+            source_measure_id=[f"{program}_recipients" for program in PROGRAMS],
+            aggregate_fact_key=[fact["aggregate_fact_key"] for fact in ta_bt_facts],
+            dimension_values={
+                "msd_main_benefit_age_status": "working_age",
+                "msd_main_benefit_type": list(PROGRAMS),
+            },
+        )
         row.update(
-            value_operation="scaled_by_ratio",
-            value_operands=[
-                {"role": "base"},
-                {
-                    "role": "numerator",
-                    "expected_member_count": len(PROGRAMS),
-                    **national_3benefit_numerator,
-                },
-                {
-                    "role": "denominator",
-                    "expected_member_count": len(ta_facts),
-                    **ta_denom,
-                },
-            ],
+            value_operation="sum",
+            expected_member_count=len(PROGRAMS),
             notes=(
-                "June 2026 MSD Territorial Authority working-age all-main-benefits "
-                "recipient stock scaled proportionally to the national modeled "
-                "three-benefit total (Jobseeker Support + Sole Parent Support + "
-                "Supported Living Payment) so the 66 mainland TA cells sum exactly "
-                "to the national modeled total."
+                "June 2026 MSD Territorial Authority working-age modeled "
+                "three-benefit recipient stock (exact sum of Jobseeker Support + "
+                "Sole Parent Support + Supported Living Payment per TA, excluding "
+                "unmodelled other_main_benefits_incl_youth_payment)."
             ),
         )
         row["metadata"]["measurement_basis"] = (
             "June 2026 MSD Territorial Authority working-age recipient snapshot "
-            "stock reconciled to national modeled 3-benefit total."
+            "stock summed directly across the three modeled main benefits."
         )
         rows.append(row)
 
@@ -2738,10 +2751,10 @@ def wff_child_filters():
 
 
 def _wff_rows(inventory):
-    """Pin 4 active FY2026/27 Vote Revenue WFF dollar targets + 43 parked IRD TY2024 counts."""
+    """Pin 3 active + 1 diagnostic FY2026/27 Vote Revenue WFF dollar rows + 43 parked IRD counts."""
     rows = []
 
-    for name, component, measure, label in TREASURY_WFF_EXPENSES:
+    for name, component, measure, label, active in TREASURY_WFF_EXPENSES:
         fact = inventory.one(
             "treasury.estimates.revenue.benefits.fy2026",
             measure="published_expenses_nzd",
@@ -2758,15 +2771,21 @@ def _wff_rows(inventory):
             entity="family",
             measure=measure,
             family="working_for_families",
+            status="active" if active else "parked_tiny_hours_sensitive_credit",
+            reason=None if active else WFF_MFTC_PARKING_REASON,
             period=2026,
             label=label,
         )
         row["assertion_policy"] = "allow_source_projection"
         row["metadata"]["measurement_basis"] = (
             "FY2026/27 Treasury Vote Revenue Main Estimates annual credit "
-            "appropriation (NZD) matched against calculated annual family "
-            "Working for Families entitlement."
+            "appropriation (NZD) matched against take-up-adjusted annual paid "
+            "family Working for Families transfers (100% take-up for MSD "
+            "main-benefit families; 80% non-benefit core WFF midpoint per "
+            "McLeod & Wilson 2022; 97% non-benefit Best Start per MSD evaluation)."
         )
+        if not active:
+            row["metadata"]["criticality"] = "diagnostic"
         rows.append(row)
 
     def add(
@@ -3805,8 +3824,9 @@ def _receipts(inventory, erp, documents, feed_pin, ta_facts, family_declaration)
             "wff_entitlement_dollars",
             "IRD TY2024 entitlement amounts predate the IWTC rate increase and "
             "Budget 2025 Best Start income test. Wave 4 activates FY2026/27 "
-            "Treasury Vote Revenue Main Estimates for FTC, IWTC, Best Start, "
-            "and MFTC (PolicyEngine/chronicle#500).",
+            "Treasury Vote Revenue Main Estimates for take-up-adjusted paid "
+            "FTC, IWTC, and Best Start (99.77% of WFF; MFTC $8.4M remains "
+            "diagnostic) from PolicyEngine/chronicle#500.",
         ),
         (
             "wff_income_unknown_and_total",

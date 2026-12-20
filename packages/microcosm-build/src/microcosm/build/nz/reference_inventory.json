@@ -52,12 +52,13 @@
         "ird_wff_recipient_families_by_family_income_band": 32
       },
       "by_activation_status": {
-        "active": 434,
+        "active": 433,
         "requires_reference_profile_resolution": 164,
         "requires_household_structure_release_evidence": 72,
         "requires_region_99_release_evidence": 5,
         "requires_prerequisites": 102,
         "requires_unsupported_veterans_pension": 1,
+        "parked_tiny_hours_sensitive_credit": 1,
         "parked_policy_shift_or_takeup": 43
       }
     },
@@ -21349,7 +21350,7 @@
     },
     {
       "id": "wff_entitlement_dollars",
-      "reason": "IRD TY2024 entitlement amounts predate the IWTC rate increase and Budget 2025 Best Start income test. Wave 4 activates FY2026/27 Treasury Vote Revenue Main Estimates for FTC, IWTC, Best Start, and MFTC (PolicyEngine/chronicle#500)."
+      "reason": "IRD TY2024 entitlement amounts predate the IWTC rate increase and Budget 2025 Best Start income test. Wave 4 activates FY2026/27 Treasury Vote Revenue Main Estimates for take-up-adjusted paid FTC, IWTC, and Best Start (99.77% of WFF; MFTC $8.4M remains diagnostic) from PolicyEngine/chronicle#500."
     },
     {
       "id": "wff_income_unknown_and_total",

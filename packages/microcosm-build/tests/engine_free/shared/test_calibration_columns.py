@@ -273,10 +273,9 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
         {
             "family_id": tables["household"]["household_id"],
             "family_household_id": tables["household"]["household_id"],
-            "family_tax_credit_after_abatement": 1.0,
-            "in_work_or_child_tax_credit_after_abatement": 1.0,
-            "family_best_start_tax_credit": 1.0,
-            "minimum_family_tax_credit": 1.0,
+            "family_tax_credit_paid": 1.0,
+            "in_work_tax_credit_paid": 1.0,
+            "best_start_tax_credit_paid": 1.0,
         }
     )
     spec = compose.load_transport_spec("nz")
@@ -314,7 +313,7 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
     )
     problem = build_constraint_matrix(frame, targets, "household")
     assert not problem.skipped
-    assert len(problem.names) == len(references) == 598
+    assert len(problem.names) == len(references) == 597
 
 
 def test_household_size_indicators_partition_all_regions_and_include_nine_people():
