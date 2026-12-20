@@ -297,8 +297,9 @@ UK_FIRM_PAYBILL_POLICYENGINE_UK_COLUMNS = ("firm_paybill",)
 #: - ``not_set``: not exported; policyengine-uk's default applies.
 UK_FIRM_INPUT_STATUSES = INPUT_STATUSES
 
-#: Every formula-less policyengine-uk firm input (branch firm-entity-engine
-#: at ``b40cca0f4``, the committed snapshot; policyengine_uk/variables/firm/)
+#: Every formula-less policyengine-uk firm input (branch firm-pillar-two at
+#: ``14babd3d8``, the top of the draft firm stack and the committed snapshot;
+#: policyengine_uk/variables/firm/)
 #: -> how the fullest export, with every group, fills it. The keys with status
 #: other than ``not_set`` are exactly the base policyengine-uk columns and those
 #: of every ``UK_FIRM_EXPORT_GROUPS`` entry; a table without some groups sets a
@@ -463,6 +464,78 @@ UK_FIRM_POLICYENGINE_UK_INPUT_STATUS: Mapping[str, str] = MappingProxyType(
         "firm_termination_awards": "not_set",
         "firm_trading_loss_surrendered": "not_set",
         "firm_uk_digital_services_revenues": "not_set",
+        # Added to policyengine-uk after b40cca0f4 (snapshot at 14babd3d8, the
+        # firm stack head, step N0): none is set yet.
+        "firm_aggregates_levy_tonnes": "not_set",
+        "firm_aia_transition_restricted_share": "not_set",
+        "firm_bank_levy_allowance_share": "not_set",
+        "firm_bank_levy_long_term_liabilities": "not_set",
+        "firm_bank_levy_short_term_liabilities": "not_set",
+        "firm_ccl_electricity_kwh": "not_set",
+        "firm_ccl_gas_kwh": "not_set",
+        "firm_ccl_lpg_kg": "not_set",
+        "firm_ccl_other_kg": "not_set",
+        "firm_connected_companies_rd_expenditure": "not_set",
+        "firm_connected_companies_total_relevant_expenditure": "not_set",
+        "firm_cps_coal_gj": "not_set",
+        "firm_cps_gas_kwh": "not_set",
+        "firm_cps_lpg_kg": "not_set",
+        "firm_creative_core_expenditure": "not_set",
+        "firm_creative_relief_type": "not_set",
+        "firm_creative_uk_core_expenditure": "not_set",
+        "firm_creative_uk_vfx_expenditure": "not_set",
+        "firm_egl_allowance_share": "not_set",
+        "firm_egl_receipts_before_allowance": "not_set",
+        "firm_excluded_from_flat_rate_scheme": "not_set",
+        "firm_flat_rate_capital_goods_input_vat": "not_set",
+        "firm_flat_rate_category": "not_set",
+        "firm_flat_rate_first_year_share": "not_set",
+        "firm_flat_rate_relevant_goods_expenditure": "not_set",
+        "firm_flat_rate_relevant_goods_supplied": "not_set",
+        "firm_flat_rate_scheme_continuing_member": "not_set",
+        "firm_has_climate_change_agreement": "not_set",
+        "firm_ipt_higher_rate_premiums": "not_set",
+        "firm_ipt_standard_rate_premiums": "not_set",
+        "firm_is_film_studio": "not_set",
+        "firm_landfill_tonnes_lower_rate": "not_set",
+        "firm_landfill_tonnes_standard_rate": "not_set",
+        "firm_largest_property_rateable_value": "not_set",
+        "firm_lpg_kg": "not_set",
+        "firm_main_rate_first_year_allowance_share_from_1_january": "not_set",
+        "firm_n_local_authorities": "not_set",
+        "firm_n_non_residential_purchases": "not_set",
+        "firm_natural_gas_kg": "not_set",
+        "firm_non_residential_consideration": "not_set",
+        "firm_non_residential_lease_npv": "not_set",
+        "firm_partners": "not_set",
+        "firm_petrol_diesel_litres": "not_set",
+        "firm_pillar_two_excess_profit": "not_set",
+        "firm_pillar_two_in_scope": "not_set",
+        "firm_rateable_value_march_2023": "not_set",
+        "firm_rateable_value_march_2026": "not_set",
+        "firm_rates_on_scottish_island": "not_set",
+        "firm_rates_relief_property_class": "not_set",
+        "firm_rd_in_ring_fence_trade": "not_set",
+        "firm_rebated_gas_oil_litres": "not_set",
+        "firm_retail_hospitality_leisure_cap_share": "not_set",
+        "firm_ring_fence_activated_allowance_brought_forward": "not_set",
+        "firm_ring_fence_financing_costs": "not_set",
+        "firm_ring_fence_investment_expenditure": "not_set",
+        "firm_ring_fence_profits": "not_set",
+        "firm_ring_fence_profits_supplied": "not_set",
+        "firm_ring_fence_relevant_income": "not_set",
+        "firm_ring_fence_unactivated_allowance_brought_forward": "not_set",
+        "firm_sba_first_year_use_share": "not_set",
+        "firm_sba_special_tax_site_cost_brought_forward": "not_set",
+        "firm_sba_special_tax_site_share": "not_set",
+        "firm_second_largest_property_rateable_value": "not_set",
+        "firm_special_tax_site": "not_set",
+        "firm_special_tax_site_employees": "not_set",
+        "firm_special_tax_site_paybill": "not_set",
+        "firm_special_tax_site_rates_relief_share": "not_set",
+        "firm_special_tax_site_special_rate_share": "not_set",
+        "firm_uk_ets_emissions": "not_set",
+        "firm_uk_ets_free_allocation": "not_set",
     }
 )
 
