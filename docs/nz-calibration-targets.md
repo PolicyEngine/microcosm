@@ -101,26 +101,48 @@ under 15) with a matching regional mask. A household may contain several nuclei,
 so these measures retain multiplicities. Region-99 geography support comes from
 G8-m2 (#1393, main 4e31e42e).
 
-**Wave 3 calibration, 19 December 2026.** The
-[NZ target generator](../tools/generate_nz_target_references.py) draws 43
-Working for Families (WFF) counts from the pinned Chronicle feed. IRD's
-TY2024 national counts cover families receiving any credit and each of FTC,
-IWTC, Best Start and MFTC, plus supported children. Five more rows group
-recipient families by child count, pooling five or more. Another 32 rows
-group families receiving any credit, FTC, IWTC or Best Start into eight
-family income bands. Each upper bound is inclusive. The bands omit unknown
-income and the published total.
+**Wave 3 calibration, 19 December 2026.** The 436 active targets span 11
+families. The [NZ target generator](../tools/generate_nz_target_references.py)
+retains 43 IRD TY2024 Working for Families (WFF) counts from Chronicle.
+Sixteen enter the fit. They cover 252,500 Family Tax Credit (FTC) recipient
+families, 328,400 families receiving any WFF, 656,500 supported children,
+five groups by number of children (one through five or more), and eight
+FTC family income bands.
 
-The model uses positive TY2027 entitlement as a proxy for receipt, sums
-taxable income over family members to approximate family scheme income,
-and keeps the TY2024 counts and dollar cut points fixed. These counts
-therefore cannot independently validate WFF take-up. The IWTC rate change
-makes TY2024 WFF dollars unsuitable for the TY2027 fit. The 12 IRD tax
-targets use Schedule 1 tax less the independent earner tax credit, excluding
-WFF and donation credits. The model omits the additional IR3/PTS rebates
-specified in IRD's definition. The Winter Energy Payment target uses Treasury's
-FY2025/26 Main Estimates projection. All Accommodation Supplement comparators
-remain strictly held out.
+The model approximates family scheme income with the head and partner's
+taxable income. It uses those adults' hours, tax and benefit status and counts
+only dependent children in families with positive WFF entitlement. IRD counts
+claims, so the full-take-up model cannot independently validate WFF take-up.
+Wave 3 excludes families with an adult receiving NZ Super from IWTC and MFTC.
+This modelling restriction is stricter than [IRD's eligibility table](https://www.ird.govt.nz/working-for-families/types/government-payments),
+which allows both credits for qualifying NZ Super recipients.
+
+The count targets retain their published levels. The selected IRD income
+factor ages the seven TY2024 cuts ($30k, $45k, $60k, $75k, $90k, $110k and
+$140k) to TY2027. The central factor is 1.118491. The low and high scenarios
+use the same factors as individual taxable income. The graph compares family
+income in cents against exact scaled cuts. Each finite upper bound is inclusive.
+The first band includes zero. The income bands omit unknown income and the
+published total.
+
+The remaining 27 counts stay out of calibration. The TY2024 MFTC count lacks
+a take-up adjustment for the model's full-year hours proxy. The
+[2026 IWTC increase](https://www.ird.govt.nz/in-work-tax-credit-increase)
+and Budget 2025's [Best Start change](https://www.ird.govt.nz/working-for-families/types/best-start)
+affect the two national component counts and the income bands for those
+credits and any WFF. The snapshot assumes 365 income-tested days at ages
+zero to two. It treats infants as born from 1 April 2026 and does not prorate
+the transition for earlier births. Wave 4 will use the FY2026/27 Treasury Vote
+Revenue Main Estimates in [Chronicle #500](https://github.com/PolicyEngine/chronicle/pull/500)
+for FTC ($2.585 billion), IWTC ($844 million) and Best Start ($286 million).
+
+The 12 IRD tax targets use Schedule 1 tax less the independent earner tax
+credit, excluding WFF and donation credits. The model omits additional
+IR3/PTS rebates. Treasury's FY2025/26 Winter Energy Payment target of
+$594,514,000 includes [qualifying payments](https://www.workandincome.govt.nz/products/a-z-benefits/winter-energy-payment.html)
+outside the model, including Veteran's Pension, Emergency Benefit, Youth
+Payment and Young Parent Payment. The estimated scope difference is 1–2%.
+All Accommodation Supplement comparators remain strictly held out.
 
 **Dollar-level calibration design (numerator/denominator):**
 - **Denominator (full-entitlement modelled $):** our own rules × calibrated population. Treasury DistributionExplorer CSVs (#5) are TAWA-modelled; AS values assigned by TAWA's take-up model; an independent comparison, not full entitlement, for AS; TAWA assumes full take-up for the WFF credits ([TAWA methodology](https://treasury.govt.nz/sites/default/files/2024-08/tawa-model-methodology.pdf), "Modelling take-up").
