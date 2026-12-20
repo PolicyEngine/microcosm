@@ -931,13 +931,14 @@ class TestCounterfactualColumns:
             ("max", [-np.inf, 100.0]),
             ("first", [np.inf, 100.0]),
             ("sum", [1e308, 1e308]),
+            ("sum", ["2", "3"]),
         ],
     )
-    def test_refuses_nonfinite_override_before_and_after_reduction(
+    def test_refuses_invalid_override_before_and_after_reduction(
         self, aggregation, pair
     ):
         frame = _counterfactual_frame()
-        frame.person.loc[:1, "earnings"] = pair
+        frame.person["earnings"] = [*pair, *frame.person["earnings"].iloc[2:]]
         engine = _FamilyEngine()
         with pytest.raises(ValueError, match="override values must be finite"):
             _family_counterfactual(

@@ -1240,11 +1240,16 @@ def _mask(frame, record, entity, *, refuse_missing=False):
 
 def _require_finite_override(values):
     try:
-        finite = np.isfinite(np.asarray(values, dtype=np.float64)).all()
+        # Check the values pandas will reduce. Casting numeric text for
+        # validation alone would still let groupby sum concatenate strings.
+        if values.dtype.kind == "O":
+            finite = all(math.isfinite(value) for value in values)
+        else:
+            finite = values.dtype.kind in "biuf" and np.isfinite(values).all()
     except (TypeError, ValueError, OverflowError):
         finite = False
     if not finite:
-        raise ValueError("Person-to-group override values must be finite.")
+        raise ValueError("Person-to-group override values must be finite numbers.")
 
 
 def _validate_mapping(schema, source, target, aggregation):
