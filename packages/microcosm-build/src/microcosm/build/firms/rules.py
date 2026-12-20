@@ -15,9 +15,9 @@ What the table's columns mean, which outputs are read and what ``period``
 stands for are the country's business.
 
 ``microcosm.frame.rules.RulesEngine`` is the household-side counterpart. It
-materializes variables onto a ``Frame``, and no firm-only ``Frame`` exists yet
-(``EntitySchema`` needs person and group entities), so firm builds use this
-array-level seam until one does.
+materializes variables onto a ``Frame``. :mod:`.frame` puts a firm table on
+a root ``Frame``, but this seam does not read it: firm builds call it on
+plain arrays and data frames.
 """
 
 from __future__ import annotations

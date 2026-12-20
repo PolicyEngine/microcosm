@@ -6,4 +6,4 @@
 - `read_entity_variables` reads a policyengine-core package's entity variables from source with `ast`, and `input_status_problems` and `export_schema_problems` check a build's input-status record and its export against them;
 - `firms.official_totals` sets model totals beside sourced official figures, without inventing a gap for an unset input or a missing figure.
 
-The UK firm port (#1706) is rebuilt on these. The firm-only `Frame` is not included: it needs `EntitySchema` root populations, and until it exists the rules seam and engine-input checks stay apart from `microcosm.frame.rules`, which takes a `Frame`.
+The UK firm port (#1706) is rebuilt on these.

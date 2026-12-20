@@ -15,14 +15,12 @@ PolicyEngine/microcosm#1706 rebuilds on them.
 - :mod:`.engine_inputs`: a rule engine's entity inputs read from source, the
   input-status record a build keeps, and checks of an export against both;
 - :mod:`.official_totals`: model totals beside sourced official figures, as a
-  diagnostic table that never invents a gap.
+  diagnostic table that never invents a gap;
+- :mod:`.frame`: a firm table as a root ``Frame`` (``EntitySchema.root("firm")``)
+  and weighted firm totals as ``Target``s over it.
 
-The firm-only ``Frame`` is not here yet: it needs ``EntitySchema`` to allow a
-root population with no person or group entities. Until it is, these pieces
-work on plain arrays and data frames, which is also why the rules seam and
-the engine-input checks are separate from ``microcosm.frame.rules``
-(``RulesEngine``, ``ExportContract``): those take a ``Frame``. They are meant
-to fold into it once a firm-only ``Frame`` exists.
+The rules seam and the engine-input checks do not use that frame yet; they work on
+plain arrays and data frames, like the other pieces.
 
 Thinning and registration draw from one sequential ``numpy`` generator per
 call, not the identity-keyed draws of ``microcosm.build.stochastic_assignment``:
@@ -41,6 +39,7 @@ from .engine_inputs import (
     input_status_problems,
     read_entity_variables,
 )
+from .frame import FIRM_ENTITY, compile_firm_targets, firm_frame, in_cell
 from .official_totals import (
     INPUT_NOT_POPULATED,
     NO_MODEL_TOTAL,
@@ -68,6 +67,7 @@ __all__ = [
     "ComparisonRow",
     "EXPORTED_INPUT_STATUSES",
     "EntityVariables",
+    "FIRM_ENTITY",
     "FirmRuleOutputs",
     "FirmRules",
     "INPUT_NOT_POPULATED",
@@ -81,8 +81,11 @@ __all__ = [
     "assign_scope_and_registration",
     "build_comparison_rows",
     "compare_total",
+    "compile_firm_targets",
     "draw_in_band",
     "export_schema_problems",
+    "firm_frame",
+    "in_cell",
     "input_status_problems",
     "read_entity_variables",
     "read_official_figures",
