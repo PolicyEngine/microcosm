@@ -64,6 +64,7 @@ from microcosm.build.uk_runtime.firm_bpe_turnover import (
     uk_firm_open_band_tail_parameters,
     uk_firm_open_band_uniforms,
 )
+from microcosm.build.uk_runtime.firm_diagnostics import uk_firm_diagnostics_payload
 from microcosm.build.uk_runtime.firm_rules import (
     UK_FIRM_VAT_OUTPUT,
     LegacyVATEvaluatorRules,
@@ -822,6 +823,8 @@ class UKFirmGenerationResult:
     config: UKFirmGenerationConfig
     bpe_turnover: Mapping[str, Any] | None = None
     sut_input_ratio: Mapping[str, Any] | None = None
+    #: The solve in the shared calibration diagnostics schema, unvalidated.
+    calibration_diagnostics: Mapping[str, Any] | None = None
 
 
 def read_uk_firm_source_data(
@@ -1200,6 +1203,9 @@ def generate_uk_firm_population(
         config=cfg,
         bpe_turnover=bpe_turnover,
         sut_input_ratio=sut_input_ratio,
+        calibration_diagnostics=uk_firm_diagnostics_payload(
+            solved, registry, in_frame=frame_mask
+        ),
     )
 
 

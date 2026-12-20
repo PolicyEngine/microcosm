@@ -19,6 +19,10 @@ import microcosm.build.uk_runtime.firm_build as firm_build
 import microcosm.build.uk_runtime.firm_generation as firm_generation
 from microcosm.build.firms import FIRM_ENTITY
 from microcosm.build.uk_runtime.firm_build import build_uk_firm_dataset
+from microcosm.build.uk_runtime.firm_diagnostics import (
+    UK_FIRM_DIAGNOSTICS_FILE,
+    write_uk_firm_calibration_diagnostics,
+)
 from microcosm.build.uk_runtime.firm_generation import (
     UKFirmGenerationConfig,
     calibrate_firm_weights,
@@ -37,6 +41,7 @@ from microcosm.calibrate.solve import (
     default_target_loss_scales,
     solve_constraint_system,
 )
+from microcosm.diagnostics import CalibrationDiagnosticsV9
 from test_support.microcosm_build import uk_firm_target_matrix_reference as before
 from test_support.paths import paths_for
 
@@ -198,6 +203,54 @@ def test_the_receipt_names_targets_by_their_registry_names(solve) -> None:
     assert [row["target_name"] for row in rows] == [
         spec.name for spec in solve["registry"]
     ]
+
+
+def test_the_diagnostics_file_holds_every_solve_target(solve) -> None:
+    built = solve["built"]
+    path = built["diagnostics_path"]
+    assert path == built["table_path"].parent / UK_FIRM_DIAGNOSTICS_FILE
+    written = CalibrationDiagnosticsV9.model_validate_json(path.read_bytes())
+    receipt = built["receipt"]["target_diagnostics"]
+    assert [row.target_name for row in written.targets] == [
+        row["target_name"] for row in receipt
+    ]
+    np.testing.assert_allclose(
+        [row.final_estimate for row in written.targets],
+        [row["estimate"] for row in receipt],
+        rtol=1e-5,
+    )
+    assert written.target_registry.version == solve["registry"].version
+    assert written.weight_entity == FIRM_ENTITY
+
+    uk = written.uk_diagnostics
+    in_frame = solve["arrays"]["frame_mask"]
+    assert {
+        row.stratum["in_frame"]: row.rows for row in uk.zero_weight_rows_by_stratum
+    } == {True: in_frame.sum(), False: (~in_frame).sum()}
+    rates = {
+        row.geography_level: row for row in uk.target_pass_rates_by_geography_level
+    }
+    within = sum(abs(row.relative_error) <= 0.1 for row in written.targets)
+    assert rates["country"].n_within_10pct == within
+    assert all(row.n_targets == 0 for level, row in rates.items() if level != "country")
+
+
+def test_the_receipt_does_not_mention_the_diagnostics_file(solve) -> None:
+    text = solve["built"]["receipt_path"].read_text(encoding="utf-8")
+    assert UK_FIRM_DIAGNOSTICS_FILE not in text
+    assert "calibration_diagnostics" not in text
+
+
+def test_a_diagnostics_file_that_cannot_be_written_is_an_error(solve, tmp_path) -> None:
+    payload = solve["built"]["result"].calibration_diagnostics
+    blocked = tmp_path / "file"
+    blocked.write_text("")
+    with pytest.raises(RuntimeError, match="were not written"):
+        write_uk_firm_calibration_diagnostics(payload, blocked / "diagnostics.json")
+    with pytest.raises(ValueError, match="uk_diagnostics"):
+        write_uk_firm_calibration_diagnostics(
+            {**payload, "uk_diagnostics": None}, tmp_path / "diagnostics.json"
+        )
 
 
 def test_a_target_that_does_not_compile_stops_the_solve(solve) -> None:
