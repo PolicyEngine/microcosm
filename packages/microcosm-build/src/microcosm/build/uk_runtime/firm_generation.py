@@ -64,7 +64,6 @@ from microcosm.build.uk_runtime.firm_bpe_turnover import (
     uk_firm_open_band_tail_parameters,
     uk_firm_open_band_uniforms,
 )
-from microcosm.build.uk_runtime.firm_frame import uk_firm_solve_system
 from microcosm.build.uk_runtime.firm_rules import (
     UK_FIRM_VAT_OUTPUT,
     LegacyVATEvaluatorRules,
@@ -77,6 +76,11 @@ from microcosm.build.uk_runtime.firm_table import (
     build_candidate_rules_table,
     uk_firm_sic_sections,
 )
+from microcosm.build.uk_runtime.firm_targets import (
+    uk_firm_solve_frame,
+    uk_firm_target_loss_weights,
+    uk_firm_target_registry,
+)
 from microcosm.build.uk_runtime.firm_universe import (
     EMPLOYMENT_BAND_NAMES,
     HMRC_BAND_NAMES,
@@ -84,14 +88,16 @@ from microcosm.build.uk_runtime.firm_universe import (
     registration_propensity,
     stratified_thin,
 )
+from microcosm.calibrate.registry import TargetRegistry
 from microcosm.calibrate.solve import (
     CONSERVE_MASS,
     FREE_MASS,
+    CalibrationResult,
     calibrate,
     default_target_loss_scales,
     relative_error_loss,
-    solve_constraint_system,
 )
+from microcosm.frame import Frame
 
 logger = logging.getLogger(__name__)
 
@@ -762,64 +768,6 @@ class UKFirmSourceData:
 
 
 @dataclass(frozen=True)
-class UKFirmTargetLayout:
-    """Target row layout in the generated calibration matrix.
-
-    Rows run: HMRC registered-trader counts for all eight HMRC turnover bands
-    (``Negative_or_Zero`` included, since its traders enter the solve), the
-    ONS frame population, HMRC registered traders by sector, ONS employment
-    bands, optional net VAT by sector, then net VAT by calibrated band.
-    """
-
-    n_sectors: int
-    n_vat_sectors: int
-
-    @property
-    def n_turnover(self) -> int:
-        return len(HMRC_BAND_COLUMNS)
-
-    @property
-    def n_population(self) -> int:
-        return 1
-
-    @property
-    def n_employment(self) -> int:
-        return len(EMPLOYMENT_BANDS)
-
-    @property
-    def n_vat_bands(self) -> int:
-        return len(VAT_LIABILITY_BANDS_CALIBRATED)
-
-    @property
-    def turnover_start(self) -> int:
-        return 0
-
-    @property
-    def population_start(self) -> int:
-        return self.turnover_start + self.n_turnover
-
-    @property
-    def sector_start(self) -> int:
-        return self.population_start + self.n_population
-
-    @property
-    def employment_start(self) -> int:
-        return self.sector_start + self.n_sectors
-
-    @property
-    def vat_sector_start(self) -> int:
-        return self.employment_start + self.n_employment
-
-    @property
-    def vat_band_start(self) -> int:
-        return self.vat_sector_start + self.n_vat_sectors
-
-    @property
-    def n_targets(self) -> int:
-        return self.vat_band_start + self.n_vat_bands
-
-
-@dataclass(frozen=True)
 class UKFirmValidationReport:
     """Accuracy scores for the experimental generated firm population."""
 
@@ -1195,30 +1143,25 @@ def generate_uk_firm_population(
         hmrc_counts,
     )
 
-    target_matrix, target_values, layout, target_names = build_firm_target_matrix(
-        cfg,
-        turnover_np,
-        sic_np,
-        employment_band_indices,
-        data,
-        propensity=propensity,
-        frame_mask=frame_mask,
-        vat_liability_if_registered_k=liability_if_registered_k,
+    registry = uk_firm_target_registry(
+        uk_firm_target_values(cfg, data), period=cfg.data_vintage
     )
-    calibration = calibrate_firm_weights(
+    solved = calibrate_firm_weights(
         cfg,
-        target_matrix,
-        target_values,
-        layout,
-        target_names,
-        turnover_band=band_idx,
-        sic_codes=sic_np,
-        employment_band=employment_band_indices,
-        propensity=propensity,
-        frame_mask=frame_mask,
-        vat_liability_if_registered_k=liability_if_registered_k,
-        initial_weights=base_weights,
+        registry,
+        uk_firm_solve_frame(
+            registry,
+            turnover_band=band_idx,
+            sic_codes=sic_np,
+            employment_band=employment_band_indices,
+            propensity=propensity,
+            frame_mask=frame_mask,
+            vat_liability_if_registered_k=liability_if_registered_k,
+            initial_weights=base_weights,
+        ),
     )
+    target_matrix = _as_float32_csr(solved.problem.matrix)
+    calibration = _calibration_result(cfg, solved, target_matrix)
     weights_np = calibration.weights.detach().cpu().numpy().astype(np.float64)
     vat_scope, vat_registered = assign_vat_scope_and_registration(
         band_idx,
@@ -1244,9 +1187,9 @@ def generate_uk_firm_population(
     validation = validate_uk_firm_population(firms, data, cfg)
     diagnostics = target_diagnostics(
         target_matrix,
-        target_values,
+        solved.problem.target_vector,
         weights_np,
-        target_names,
+        tuple(spec.name for spec in registry),
         initial_weights=base_weights,
     )
     return UKFirmGenerationResult(
@@ -1619,265 +1562,66 @@ def employment_band_index_array(employment: np.ndarray) -> np.ndarray:
     )
 
 
-def build_firm_target_matrix(
-    config: UKFirmGenerationConfig,
-    turnover_values: np.ndarray | Tensor,
-    sic_codes: np.ndarray | Tensor,
-    employment_band_indices: np.ndarray | Tensor,
-    data: UKFirmSourceData,
-    *,
-    propensity: np.ndarray,
-    frame_mask: np.ndarray,
-    vat_liability_if_registered_k: np.ndarray,
-) -> tuple[sparse.csr_array, np.ndarray, UKFirmTargetLayout, tuple[str, ...]]:
-    """Construct the firm calibration matrix (float32 CSR) and target vector.
+def uk_firm_target_values(
+    config: UKFirmGenerationConfig, data: UKFirmSourceData
+) -> dict[str, dict[str, float]]:
+    """The solve's target values: family -> cell label -> value, in row order.
 
-    Two universes (paper issue #37). ONS-frame rows (population, employment
-    bands) give frame rows a one and appended HMRC traders a zero. HMRC
-    registered-trader rows (counts by band and sector, net VAT by sector and
-    calibrated band) give every row its registration ``propensity``; net-VAT
-    rows multiply it by the row's liability-if-registered in thousands of
-    pounds. The matrix is assembled from COO triples, never densified.
+    Two universes (paper issue #37): the ONS families count ONS-frame firms, the
+    HMRC families VAT-registered traders. Net VAT is in thousands of pounds.
+    Net VAT by sector is a target only with ``calibrate_vat_liability_sector``.
     """
 
-    threshold = float(config.vat_threshold)
-    turnover = _as_numpy(turnover_values, np.float64)
-    sic = _as_numpy(sic_codes, np.int64)
-    employment_band = _as_numpy(employment_band_indices, np.int64)
-    frame = np.asarray(frame_mask, dtype=bool)
-    prop = np.asarray(propensity, dtype=np.float64)
-    liability = np.asarray(vat_liability_if_registered_k, dtype=np.float64)
-    n_firms = len(turnover)
-    for name, values in (
-        ("sic_codes", sic),
-        ("employment_band_indices", employment_band),
-        ("frame_mask", frame),
-        ("propensity", prop),
-        ("vat_liability_if_registered_k", liability),
-    ):
-        if values.shape != (n_firms,):
-            raise ValueError(f"{name} has shape {values.shape}; expected ({n_firms},).")
-
-    hmrc_bands = _hmrc_band_targets_for_vintage(
-        data.hmrc_population_band,
-        config.data_vintage,
+    vintage = config.data_vintage
+    hmrc_bands = _hmrc_band_targets_for_vintage(data.hmrc_population_band, vintage)
+    vat_bands = _vat_liability_band_targets_for_vintage(
+        data.hmrc_liability_band, vintage
     )
-    vat_liability_bands = _vat_liability_band_targets_for_vintage(
-        data.hmrc_liability_band,
-        config.data_vintage,
-    )
-    sector_targets = hmrc_sector_targets(data, config.data_vintage)
+    values = {
+        "hmrc_vat_population": hmrc_bands,
+        "ons_firm_population": {"total": float(data.ons_total)},
+        "hmrc_vat_population_sector": {
+            str(code): value
+            for code, value in hmrc_sector_targets(data, vintage).items()
+        },
+        "ons_firm_employment": _employment_targets(data.ons_employment),
+    }
     if config.calibrate_vat_liability_sector:
-        vat_sector_rows = data.hmrc_liability_sector[
-            data.hmrc_liability_sector["Trade_Sector"] != "Total"
-        ].copy()
-    else:
-        vat_sector_rows = data.hmrc_liability_sector.iloc[0:0].copy()
-
-    layout = UKFirmTargetLayout(
-        n_sectors=len(sector_targets),
-        n_vat_sectors=len(vat_sector_rows),
-    )
-    band_indices = map_to_hmrc_band_indices(
-        torch.as_tensor(turnover, dtype=torch.float32),
-        threshold,
-    ).numpy()
-    columns = np.arange(n_firms, dtype=np.int64)
-    row_blocks: list[np.ndarray] = []
-    column_blocks: list[np.ndarray] = []
-    value_blocks: list[np.ndarray] = []
-
-    def add(rows: np.ndarray, mask: np.ndarray, values: np.ndarray) -> None:
-        row_blocks.append(np.asarray(rows, dtype=np.int64)[mask])
-        column_blocks.append(columns[mask])
-        value_blocks.append(np.asarray(values, dtype=np.float32)[mask])
-
-    # HMRC registered-trader counts by turnover band: row b for band b.
-    add(layout.turnover_start + band_indices, prop != 0, prop)
-    target_names = [f"hmrc_vat_population/{band}" for band in HMRC_BAND_COLUMNS]
-
-    # ONS frame population.
-    add(
-        np.full(n_firms, layout.population_start),
-        frame,
-        np.ones(n_firms),
-    )
-    target_names.append("ons_firm_population/total")
-
-    sector_codes = list(sector_targets)
-    sector_row = _row_lookup(sic, sector_codes, layout.sector_start)
-    add(sector_row, (sector_row >= 0) & (prop != 0), prop)
-    target_names.extend(f"hmrc_vat_population_sector/{code}" for code in sector_codes)
-
-    add(
-        layout.employment_start + employment_band,
-        frame,
-        np.ones(n_firms),
-    )
-    target_names.extend(f"ons_firm_employment/{band}" for band in EMPLOYMENT_BANDS)
-
-    weighted_liability = liability * prop
-    vat_sector_codes = [
-        int(row["Trade_Sector"]) for _, row in vat_sector_rows.iterrows()
-    ]
-    vat_sector_row = _row_lookup(sic, vat_sector_codes, layout.vat_sector_start)
-    add(
-        vat_sector_row,
-        (vat_sector_row >= 0) & (weighted_liability != 0),
-        weighted_liability,
-    )
-    target_names.extend(
-        f"hmrc_vat_liability_sector/{code}" for code in vat_sector_codes
-    )
-
-    band_row = np.full(n_firms, -1, dtype=np.int64)
-    for offset, band in enumerate(VAT_LIABILITY_BANDS_CALIBRATED):
-        band_row[band_indices == HMRC_BAND_COLUMNS.index(band)] = (
-            layout.vat_band_start + offset
-        )
-    add(band_row, (band_row >= 0) & (weighted_liability != 0), weighted_liability)
-    target_names.extend(
-        f"hmrc_vat_liability/{band}" for band in VAT_LIABILITY_BANDS_CALIBRATED
-    )
-
-    rows = np.concatenate(row_blocks)
-    index_dtype = (
-        np.int32
-        if max(layout.n_targets, n_firms) < np.iinfo(np.int32).max
-        else np.int64
-    )
-    matrix = sparse.csr_array(
-        (
-            np.concatenate(value_blocks),
-            (
-                rows.astype(index_dtype),
-                np.concatenate(column_blocks).astype(index_dtype),
-            ),
-        ),
-        shape=(layout.n_targets, n_firms),
-        dtype=np.float32,
-    )
-
-    turnover_targets = [float(hmrc_bands[band]) for band in HMRC_BAND_COLUMNS]
-    vat_sector_targets = [
-        _vintage_column_value(row, config.data_vintage, "HMRC liability sectors")
-        * 1000.0
-        for _, row in vat_sector_rows.iterrows()
-    ]
-    vat_band_targets = [
-        float(vat_liability_bands[band]) * 1000.0
-        for band in VAT_LIABILITY_BANDS_CALIBRATED
-    ]
-    targets = np.asarray(
-        turnover_targets
-        + [float(data.ons_total)]
-        + list(sector_targets.values())
-        + list(_employment_targets(data.ons_employment).values())
-        + vat_sector_targets
-        + vat_band_targets,
-        dtype=np.float64,
-    )
-    return matrix, targets, layout, tuple(target_names)
-
-
-def solve_firm_weights(
-    config: UKFirmGenerationConfig,
-    target_matrix: sparse.sparray | sparse.spmatrix | Tensor,
-    target_values: np.ndarray | Tensor,
-    layout: UKFirmTargetLayout,
-    *,
-    initial_weights: np.ndarray | None = None,
-) -> UKFirmCalibrationResult:
-    """Solve firm weights with Microcosm's public constraint-system solver.
-
-    ``initial_weights`` default to one per row; stratified builds pass their
-    base weights, so the solve starts from (and its result is reported
-    against) a draw whose base-weighted totals reproduce the full draw.
-    """
-
-    matrix = _as_float32_csr(target_matrix)
-    _, n_firms = matrix.shape
-    initial = (
-        np.ones(n_firms, dtype=np.float64)
-        if initial_weights is None
-        else np.asarray(initial_weights, dtype=np.float64)
-    )
-    target_np = _as_numpy(target_values, np.float64)
-    loss_weights = _target_loss_weights(layout, config)
-    loss_scales = default_target_loss_scales(target_np)
-
-    weights, trajectory = solve_constraint_system(
-        matrix,
-        target_np,
-        initial,
-        target_loss_weights=loss_weights,
-        target_loss_scales=loss_scales,
-        target_loss_cap=config.target_loss_cap,
-        mass=CONSERVE_MASS if config.conserve_mass else FREE_MASS,
-        max_weight_ratio=config.max_weight_ratio,
-        epochs=config.n_iterations,
-        learning_rate=config.learning_rate,
-        seed=config.seed,
-    )
-    return _calibration_result(
-        config,
-        matrix,
-        target_np,
-        initial,
-        weights,
-        trajectory,
-        loss_weights=loss_weights,
-        loss_scales=loss_scales,
-    )
+        values["hmrc_vat_liability_sector"] = {
+            str(int(row["Trade_Sector"])): _vintage_column_value(
+                row, vintage, "HMRC liability sectors"
+            )
+            * 1000.0
+            for _, row in data.hmrc_liability_sector.iterrows()
+            if row["Trade_Sector"] != "Total"
+        }
+    values["hmrc_vat_liability"] = {
+        band: vat_bands[band] * 1000.0 for band in VAT_LIABILITY_BANDS_CALIBRATED
+    }
+    return values
 
 
 def calibrate_firm_weights(
-    config: UKFirmGenerationConfig,
-    target_matrix: sparse.sparray | sparse.spmatrix | Tensor,
-    target_values: np.ndarray | Tensor,
-    layout: UKFirmTargetLayout,
-    target_names: tuple[str, ...],
-    *,
-    turnover_band: np.ndarray,
-    sic_codes: np.ndarray,
-    employment_band: np.ndarray,
-    propensity: np.ndarray,
-    frame_mask: np.ndarray,
-    vat_liability_if_registered_k: np.ndarray,
-    initial_weights: np.ndarray,
-) -> UKFirmCalibrationResult:
-    """Solve firm weights with the shared ``calibrate()`` over a firm ``Frame``.
+    config: UKFirmGenerationConfig, registry: TargetRegistry, frame: Frame
+) -> CalibrationResult:
+    """Solve firm weights for ``registry`` with the shared ``calibrate()``.
 
-    The targets are :func:`build_firm_target_matrix`'s, stated as ``Target``s
-    by :func:`~microcosm.build.uk_runtime.firm_frame.uk_firm_solve_system`.
-    ``target_diagnostics`` still reads ``target_matrix``, so the two systems
-    are compared bit for bit first, and any difference stops the build.
+    ``frame`` is :func:`~microcosm.build.uk_runtime.firm_targets.uk_firm_solve_frame`'s;
+    its weights are the solve's start.
 
-    :func:`solve_firm_weights` solves the same system from the matrix alone.
+    Raises:
+        ValueError: If a target does not compile. The shared compiler would
+            skip it.
     """
 
-    matrix = _as_float32_csr(target_matrix)
-    target_np = _as_numpy(target_values, np.float64)
-    frame, targets, compiled, compiled_values = uk_firm_solve_system(
-        target_names=target_names,
-        target_values=target_np,
-        turnover_band=turnover_band,
-        sic_codes=sic_codes,
-        employment_band=employment_band,
-        propensity=propensity,
-        frame_mask=frame_mask,
-        vat_liability_if_registered_k=vat_liability_if_registered_k,
-        initial_weights=initial_weights,
-    )
-    _require_same_system(matrix, target_np, compiled, compiled_values)
-    loss_weights = _target_loss_weights(layout, config)
-    loss_scales = default_target_loss_scales(target_np)
+    targets = registry.to_target_set()
+    values = np.array([target.value for target in targets], dtype=np.float64)
     solved = calibrate(
         frame,
         targets,
         weight_entity=FIRM_ENTITY,
-        target_loss_weights=loss_weights,
-        target_loss_scales=loss_scales,
+        target_loss_weights=uk_firm_target_loss_weights(registry, config),
+        target_loss_scales=default_target_loss_scales(values),
         target_loss_cap=config.target_loss_cap,
         mass=CONSERVE_MASS if config.conserve_mass else FREE_MASS,
         max_weight_ratio=config.max_weight_ratio,
@@ -1886,97 +1630,42 @@ def calibrate_firm_weights(
         seed=config.seed,
         return_frame=False,
     )
-    return _calibration_result(
-        config,
-        matrix,
-        target_np,
-        np.asarray(initial_weights, dtype=np.float64),
-        np.asarray(solved.weights),
-        solved.loss_trajectory,
-        loss_weights=loss_weights,
-        loss_scales=loss_scales,
-    )
-
-
-def _require_same_system(
-    matrix: sparse.csr_array,
-    values: np.ndarray,
-    compiled: sparse.csr_array,
-    compiled_values: np.ndarray,
-) -> None:
-    """Raise unless the ``Frame``'s compiled system is the matrix's, bit for bit."""
-
-    same = matrix.shape == compiled.shape and all(
-        ours.dtype == theirs.dtype and ours.tobytes() == theirs.tobytes()
-        for ours, theirs in (
-            (compiled.data, matrix.data),
-            (compiled.indices, matrix.indices),
-            (compiled.indptr, matrix.indptr),
-            (compiled_values, values),
+    if solved.skipped:
+        raise ValueError(
+            "UK firm targets could not be compiled: "
+            + "; ".join(f"{s.target.name}: {s.reason}" for s in solved.skipped)
         )
-    )
-    if not same:
-        raise RuntimeError(
-            "The UK firm targets compiled from the Frame differ from "
-            "build_firm_target_matrix's, which the diagnostics read."
-        )
+    return solved
 
 
 def _calibration_result(
     config: UKFirmGenerationConfig,
+    solved: CalibrationResult,
     matrix: sparse.csr_array,
-    target_np: np.ndarray,
-    initial: np.ndarray,
-    weights: np.ndarray,
-    trajectory: np.ndarray,
-    *,
-    loss_weights: np.ndarray,
-    loss_scales: np.ndarray,
 ) -> UKFirmCalibrationResult:
-    """The solve's result, with its losses read on ``matrix``."""
+    """The solve's result, with its losses read on the float32 ``matrix``."""
 
-    initial_estimates = matrix @ initial
-    final_estimates = matrix @ weights
+    initial = np.asarray(solved.initial_weights, dtype=np.float64)
+    weights = np.asarray(solved.weights)
+
+    def loss(at: np.ndarray) -> float:
+        return relative_error_loss(
+            matrix @ at,
+            solved.problem.target_vector,
+            target_loss_weights=solved.target_loss_weights,
+            target_loss_scales=solved.target_loss_scales,
+            target_loss_cap=config.target_loss_cap,
+        )
+
     return UKFirmCalibrationResult(
         weights=torch.tensor(weights, dtype=torch.float32, device=config.device),
-        loss_trajectory=trajectory,
-        initial_loss=relative_error_loss(
-            initial_estimates,
-            target_np,
-            target_loss_weights=loss_weights,
-            target_loss_scales=loss_scales,
-            target_loss_cap=config.target_loss_cap,
-        ),
-        final_loss=relative_error_loss(
-            final_estimates,
-            target_np,
-            target_loss_weights=loss_weights,
-            target_loss_scales=loss_scales,
-            target_loss_cap=config.target_loss_cap,
-        ),
-        target_loss_weights=loss_weights,
-        target_loss_scales=loss_scales,
+        loss_trajectory=solved.loss_trajectory,
+        initial_loss=loss(initial),
+        final_loss=loss(weights),
+        target_loss_weights=solved.target_loss_weights,
+        target_loss_scales=solved.target_loss_scales,
         initial_weights=initial,
     )
-
-
-def optimize_firm_weights(
-    config: UKFirmGenerationConfig,
-    target_matrix: sparse.sparray | sparse.spmatrix | Tensor,
-    target_values: np.ndarray | Tensor,
-    layout: UKFirmTargetLayout,
-    *,
-    initial_weights: np.ndarray | None = None,
-) -> Tensor:
-    """Return core-solved firm weights for callers that only need the vector."""
-
-    return solve_firm_weights(
-        config,
-        target_matrix,
-        target_values,
-        layout,
-        initial_weights=initial_weights,
-    ).weights
 
 
 def target_diagnostics(
@@ -2404,32 +2093,6 @@ def _assemble_firm_rows(
     )
 
 
-def _target_loss_weights(
-    layout: UKFirmTargetLayout,
-    config: UKFirmGenerationConfig,
-) -> np.ndarray:
-    weights = np.ones(layout.n_targets, dtype=np.float64)
-    weights[layout.turnover_start : layout.turnover_start + layout.n_turnover] = (
-        config.turnover_importance
-    )
-    weights[layout.population_start : layout.population_start + layout.n_population] = (
-        config.population_importance
-    )
-    weights[layout.sector_start : layout.sector_start + layout.n_sectors] = (
-        config.sector_importance
-    )
-    weights[layout.employment_start : layout.employment_start + layout.n_employment] = (
-        config.employment_importance
-    )
-    weights[
-        layout.vat_sector_start : layout.vat_sector_start + layout.n_vat_sectors
-    ] = config.vat_liability_sector_importance
-    weights[layout.vat_band_start : layout.vat_band_start + layout.n_vat_bands] = (
-        config.vat_liability_band_importance
-    )
-    return weights
-
-
 def _band_membership_mask(
     turnover_values: Tensor,
     band_name: str,
@@ -2789,19 +2452,3 @@ def _as_float32_csr(
     if isinstance(matrix, Tensor):
         matrix = sparse.csr_array(matrix.detach().cpu().numpy().astype(np.float32))
     return sparse.csr_array(matrix, dtype=np.float32)
-
-
-def _row_lookup(codes: np.ndarray, row_codes: list[int], start: int) -> np.ndarray:
-    """Target row per firm for its code among ``row_codes``; -1 when absent."""
-
-    rows = np.full(len(codes), -1, dtype=np.int64)
-    if not row_codes:
-        return rows
-    ordered = np.asarray(row_codes, dtype=np.int64)
-    order = np.argsort(ordered, kind="stable")
-    sorted_codes = ordered[order]
-    position = np.searchsorted(sorted_codes, codes)
-    position = np.clip(position, 0, len(sorted_codes) - 1)
-    found = sorted_codes[position] == codes
-    rows[found] = start + order[position[found]]
-    return rows

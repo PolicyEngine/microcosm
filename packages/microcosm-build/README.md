@@ -112,8 +112,8 @@ still be passed through `AxiomVATRuleEvaluator`, which the seam wraps
 runs a local build to `uk_firms.parquet` with a JSON receipt. Calibration uses the paper's two universes (ONS frame
 rows, and HMRC registered-trader rows weighted by per-band registration
 propensity), optional stratified thinning (`UKFirmGenerationConfig.fast()`), and
-the shared `calibrate()` over a root firm `Frame` (`solve_firm_weights`, on the
-public `solve_constraint_system`, stays as the reference).
+the shared `calibrate()` over a root firm `Frame`, with its targets in a
+`TargetRegistry` (`uk_runtime/firm_targets.py`).
 `uk_runtime/firm_table.py` exports the result with policyengine-uk's firm column names. The processed-table reader
 remains for paper-repository migration comparisons; `tools/uk_firm_paper_parity.py`
 runs that comparison locally. `uk_runtime/firm_attributes.py` adds region and
