@@ -199,8 +199,10 @@ class SimulateCounterfactualKernel(SimulateRulesByRefKernel):
     The primary component uses ``engine_ref``, ``period`` and ``variables``.
     ``input_overrides`` is a JSON list of records with ``entity``, ``column``
     and either ``value`` or ``source_entity``/``source_column``. A source group
-    column broadcasts to persons through structural membership. An optional
-    ``mask`` record (``entity``, ``column``, ``equals``) limits an override.
+    column broadcasts to persons through structural membership. A person
+    column mapped to a group requires ``aggregation`` as below. An optional
+    ``mask`` record (``entity``, ``column``, ``equals``) selects target rows
+    after mapping, leaving the original input in place elsewhere.
     Override columns must be inputs of that component's engine.
 
     ``components`` is an optional JSON list of additional components, each
@@ -208,13 +210,14 @@ class SimulateCounterfactualKernel(SimulateRulesByRefKernel):
     arrays). Components evaluate independently on copies of the original
     frame, allowing modules with distinct input worlds to share a bridge.
 
-    ``output_coefficients`` is a JSON list of terms. Each declares an engine
-    ``variable``, numeric ``coefficient``, and target ``entity``/``column``.
-    ``engine_ref`` defaults to the primary reference. A person output mapped
+    ``output_coefficients`` is a JSON list of terms. Each declares a numeric
+    ``coefficient``, target ``entity``/``column`` and either a requested engine
+    ``variable`` (``engine_ref`` defaults to the primary reference) or an original
+    frame ``source_entity``/``source_column``. A person output mapped
     to a group must declare ``aggregation`` as ``sum``, ``max`` or ``first``;
     group outputs may broadcast to persons. ``first`` selects the member with
     the lowest structural person id. Terms may declare the same mask shape,
-    evaluated on the original frame, to select receipt or eligibility flags.
+    evaluated on the original frame before mapping, to select source rows.
     Terms targeting the same column add in their declared order.
 
     Every owned output is a produced float64 column on all rows. Parameters
@@ -394,7 +397,7 @@ class SimulateCounterfactualKernel(SimulateRulesByRefKernel):
                 )
                 if term["trial"] is not True:
                     raise ValueError("A trial coefficient requires trial: true.")
-            elif solver and {"source_entity", "source_column"} & set(term):
+            elif {"source_entity", "source_column"} & set(term):
                 _fields(
                     term,
                     {
@@ -404,7 +407,7 @@ class SimulateCounterfactualKernel(SimulateRulesByRefKernel):
                         "entity",
                         "column",
                     },
-                    set(),
+                    set() if solver else {"aggregation", "mask"},
                     "source coefficient",
                 )
                 source_entity, source_column = (
@@ -473,6 +476,9 @@ class SimulateCounterfactualKernel(SimulateRulesByRefKernel):
         exact_affine=False,
     ):
         materialized = {}
+        override_fields = {"value", "source_entity", "source_column", "mask"}
+        if solve_input is None:
+            override_fields.add("aggregation")
         for component in components:
             ref = component["engine_ref"]
             engine = self._delegates[ref]._engine
@@ -484,7 +490,7 @@ class SimulateCounterfactualKernel(SimulateRulesByRefKernel):
                 _fields(
                     override,
                     {"entity", "column"},
-                    {"value", "source_entity", "source_column", "mask"},
+                    override_fields,
                     "input override",
                 )
                 entity, column = override["entity"], override["column"]
@@ -501,6 +507,8 @@ class SimulateCounterfactualKernel(SimulateRulesByRefKernel):
                         "Input overrides cannot change structural columns."
                     )
                 if "value" in override:
+                    if "aggregation" in override:
+                        raise ValueError("A value override cannot declare aggregation.")
                     if "source_entity" in override or "source_column" in override:
                         raise ValueError(
                             "An override must declare either value or source column."
@@ -521,7 +529,11 @@ class SimulateCounterfactualKernel(SimulateRulesByRefKernel):
                         override["source_column"]
                     ].to_numpy()
                     values = _map_values(
-                        frame, source, source_entity, entity, aggregation=None
+                        frame,
+                        source,
+                        source_entity,
+                        entity,
+                        aggregation=override.get("aggregation"),
                     )
                 if "mask" in override:
                     if column not in tables[entity]:
@@ -720,9 +732,10 @@ class SimulateSolveZeroKernel(SimulateCounterfactualKernel):
     so a benefit that floors at zero yields its cutout. An exact-zero residual
     does not replace a nonzero answer with zero.
 
-    Only this kernel also accepts affine source-column terms (source_entity,
-    source_column, coefficient, entity, column) and trial terms (trial: true,
-    coefficient, entity, column). They never request engine output metadata.
+    Only this kernel accepts trial terms (trial: true, coefficient, entity,
+    column). Its source-column terms require exactly source_entity,
+    source_column, coefficient, entity and column. Neither form requests
+    engine output metadata. Input overrides cannot declare aggregation.
 
     Opt-in quantization requires decimal-text ``quantum`` and
     ``quantized_residual_bound``, ``tie_rule: half_even`` and an odd
