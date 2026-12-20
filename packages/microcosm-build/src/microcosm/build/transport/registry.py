@@ -696,7 +696,7 @@ def build_transport_registry(
 
 
 def register_transport_population_kernels(registry: KernelRegistry) -> KernelRegistry:
-    """Install the sixteen population kernels without import-time side effects.
+    """Install the population kernels without import-time side effects.
 
     Source codecs are separately installed with ``register_transport_codecs``;
     target, solver and terminal kernels keep their own registration functions.

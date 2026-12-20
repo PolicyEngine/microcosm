@@ -55,6 +55,16 @@ partitions, its node must name the physical `unit_entity`; `engine_entity`
 separately names the logical engine entity. The person/household concept
 mapping does not choose group partitions.
 
+`transport.group_columns@1` computes person and group columns in declaration
+order. Set `group` to the physical partition and supply a `declaration` with a
+`columns` list. Each entry names the output `entity`, `column` and `expression`.
+Expressions can read declared inputs and earlier outputs. For example,
+`["sum", "earnings"]` and `["max", "receives_benefit"]` reduce person values
+by membership, and `["broadcast", "family_income"]` reads a group value on
+each member. Within an entity, use `["column", "name"]`, literals, comparisons
+(`eq`, `gt`, `ge`, `le`), `subtract`, boolean `and` or `or`, and
+`["where", condition, if_true, if_false]`. Every group must have members.
+
 Binary Axiom bindings opt in with `relations` on the binding row. For example:
 
 ```json

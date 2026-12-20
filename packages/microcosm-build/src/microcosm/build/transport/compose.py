@@ -204,6 +204,7 @@ SKELETON_KERNELS = CREATE_REFS | frozenset(
         "transport.quantile_map@2",
         MONEY_NORMALIZE_REF,
         "transport.unit_attributes@1",
+        "transport.group_columns@1",
         "concepts.encode@1",
         "concepts.encode_groups@1",
         RULES_ROUTER,
@@ -2719,8 +2720,22 @@ def _supplies(
         entry["entity"],
         entry["input"],
     )
+
+    def view_matches(row: Mapping, entity: object) -> bool:
+        # A view reads its binding's physical person table. It is local to
+        # the binding, even when two bindings use the same module.
+        return (
+            row.get("rulespec_path") == module
+            and row.get("entity") == entity
+            and engine_entity in binding_view_entities(row)
+        )
+
     if any(
-        output.column == name and entity_names.get(output.entity) == engine_entity
+        output.column == name
+        and (
+            entity_names.get(output.entity) == engine_entity
+            or any(view_matches(row, output.entity) for row in refs.values())
+        )
         for output in node.outputs
     ):
         return True
@@ -2731,7 +2746,7 @@ def _supplies(
             row is not None
             and row.get("rulespec_path") == module
             and column == name
-            and entity_names.get(entity) == engine_entity
+            and (entity_names.get(entity) == engine_entity or view_matches(row, entity))
         )
 
     primary = node.params.get("engine_ref")
@@ -3775,6 +3790,17 @@ def _validate_precalibration_ancestry(
             if output["entity"] in unit_entities
         }
         unit_stages = set(stages).intersection(unit_bindings)
+        # A logical person view may share its module with a listed unit
+        # calculation. Allow only its own prepared reference, leaving the
+        # unit module guard in place for every other reference.
+        unit_stage_paths = {bindings[b]["rulespec_path"] for b in unit_stages}
+        staged_views = {
+            b: binding_engine_refs[b]
+            for b in stages.keys() - unit_stages
+            if b in binding_engine_refs
+            and bindings[b]["rulespec_path"] in unit_stage_paths
+            and binding_view_entities(bindings[b])
+        }
         declared_columns = set().union(*(stage_columns[name] for name in unit_stages))
         unit_columns = set().union(
             *(binding_columns[binding] for binding in unit_bindings)
@@ -3794,6 +3820,10 @@ def _validate_precalibration_ancestry(
             )
             allowed_refs = frozenset().union(
                 *(binding_refs[binding] for binding in own_units)
+            )
+            allowed_refs |= (
+                frozenset(staged_views[b] for b in own & staged_views.keys())
+                - forbidden_refs
             )
             reason = None
             if named.intersection(unit_bindings) - own_units:
@@ -4506,11 +4536,26 @@ def _node(
         raise ValueError(
             f"Kernel {kernel!r} is not a skeleton kernel; add it through an extension."
         )
+
+    def parameter(name, value):
+        # A counterfactual's additional components and coefficients may select
+        # prepared references inside records. Use the same binding resolution
+        # and canonical JSON in both skeleton and entitlement branches.
+        if (
+            kernel == "simulate.counterfactual@1"
+            and name in {"components", "output_coefficients", "input_overrides"}
+            and isinstance(value, list | tuple)
+        ):
+            from .entitlement import _bind_data
+
+            return canonical_json(_bind_data(spec, config, value)).decode("utf-8")
+        return _param(spec, value, config.engine_refs)
+
     params = (
         dict(resolved_params)
         if resolved_params is not None
         else {
-            name: _param(spec, value, config.engine_refs)
+            name: parameter(name, value)
             for name, value in _mapping(row.get("params", {}), "node params").items()
         }
     )
