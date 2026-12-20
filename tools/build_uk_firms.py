@@ -199,6 +199,16 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--abs-check-dir",
+        type=Path,
+        help=(
+            "directory holding the pinned ABS 2024 table "
+            "(tests/fixtures/uk/firm_vat_composition_2024); records the solved "
+            "frame against it in the receipt (tier 2 step 4; a check, no "
+            "weight or column changes)"
+        ),
+    )
+    parser.add_argument(
         "--rd-tax-credits-dir",
         type=Path,
         help=(
@@ -299,6 +309,7 @@ def main(argv: list[str] | None = None) -> int:
         sut_industry_dir=args.sut_industry_dir,
         sut_input_ratio=args.sut_input_ratio,
         legal_status_counts=args.legal_status_counts,
+        abs_check_dir=args.abs_check_dir,
         public_headcount_by_industry_dir=args.public_headcount_by_industry_dir,
         pay_by_size_dir=args.pay_by_size_dir,
         pay_by_size_post_hoc=args.pay_by_size_post_hoc,
