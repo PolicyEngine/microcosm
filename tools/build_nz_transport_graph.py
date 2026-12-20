@@ -40,11 +40,11 @@ from microcosm.frame.concepts import (
     concept_schema_sha256,
 )
 from microcosm.frame.unit_construction import BenefitUnitRule
-from tools.generate_nz_target_references import (
-    IRD_STANDIN_TAX_MEASURE,
-    PROGRAMS,
-    wff_filters,
-)
+
+if __package__:
+    from . import generate_nz_target_references as target_refs
+else:  # Direct invocation or imported by build_nz_entitlement_graph.py.
+    import generate_nz_target_references as target_refs
 
 ROOT = Path(__file__).resolve().parents[1]
 NZ = ROOT / "packages/microcosm-build/src/microcosm/build/nz"
@@ -827,7 +827,7 @@ def tax_schedule_1_node(population, prefix):
 
 
 IETC = "independent_earner_tax_credit"
-AFTER_IETC = IRD_STANDIN_TAX_MEASURE
+AFTER_IETC = target_refs.IRD_STANDIN_TAX_MEASURE
 WEP = "winter_energy_payment_amount_per_winter_period"
 BEST_START = "best_start_tax_credit"
 # Frame flattens columns across entities, so the aggregate has a distinct name.
@@ -870,7 +870,7 @@ def col(name):
 
 def wff_prep(population, prefix):
     """Annual family income and eligibility proxies from the assigned receipts."""
-    main_benefits = [f"receives_{program}" for program in PROGRAMS]
+    main_benefits = [f"receives_{program}" for program in target_refs.PROGRAMS]
     children = col("n_dependent_children")
     has_children = col("has_dependent_children")
     no_benefit = ["eq", col("family_has_main_benefit"), False]
@@ -1023,7 +1023,7 @@ def wff_flags(population, prefix):
             ["and", ["le", col("age"), 17], ["broadcast", "receives_wff"]],
         )
     )
-    for name, (source, lower, upper) in wff_filters().items():
+    for name, (source, lower, upper) in target_refs.wff_filters().items():
         bounds = []
         if lower is not None:
             bounds.append(["gt", col(source), lower])
@@ -1468,7 +1468,7 @@ def calibration_nodes(
     # consumes them, keeping the receipt assignment inputs independent.
     problem_inputs["person"].extend([*TRANSFER_NZD_COLUMNS, WEP, "wff_supported_child"])
     problem_inputs["family"].extend(f"receives_{credit}" for credit in WFF_CREDITS)
-    problem_inputs["family"].extend(wff_filters())
+    problem_inputs["family"].extend(target_refs.wff_filters())
     rows.append(
         node(
             f"{prefix}.targets.problem",
