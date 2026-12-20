@@ -50,7 +50,12 @@ import torch
 from scipy import sparse
 from torch import Tensor
 
-from microcosm.build.firms import FIRM_ENTITY, draw_in_band
+from microcosm.build.firms import (
+    FIRM_ENTITY,
+    FirmRulesEngine,
+    draw_in_band,
+    firm_frame,
+)
 from microcosm.build.uk_runtime.firm_bpe_turnover import (
     OPEN_BAND_LOWER_K,
     draw_uk_firm_open_band_turnover,
@@ -61,13 +66,14 @@ from microcosm.build.uk_runtime.firm_bpe_turnover import (
 )
 from microcosm.build.uk_runtime.firm_frame import uk_firm_solve_system
 from microcosm.build.uk_runtime.firm_rules import (
+    UK_FIRM_VAT_OUTPUT,
     LegacyVATEvaluatorRules,
     UKFirmRules,
-    align_rule_outputs,
     rule_period_for_vintage,
 )
 from microcosm.build.uk_runtime.firm_sut_ratio import sut_centred_input_ratios
 from microcosm.build.uk_runtime.firm_table import (
+    UK_FIRM_CANDIDATE_RULES_COLUMNS,
     build_candidate_rules_table,
     uk_firm_sic_sections,
 )
@@ -2068,15 +2074,31 @@ def evaluate_vat_liability_if_registered_k(
     """Each candidate firm's VAT liability if registered, in thousands of pounds.
 
     ``firms`` holds ``firm_id``, ``sic_code``, ``annual_turnover_k``,
-    ``annual_input_k`` and ``employment``. The rules see the pre-calibration
-    candidate table (policyengine-uk names, pounds) and their outputs are
-    aligned back to ``firms`` by ``firm_id``.
+    ``annual_input_k`` and ``employment``. The pre-calibration candidate table
+    (policyengine-uk names, pounds) goes on a root firm ``Frame``, and a
+    :class:`~microcosm.build.firms.FirmRulesEngine` materializes the rules'
+    VAT output on it. The result comes back in ``firms``' order.
     """
 
     candidates = build_candidate_rules_table(firms)
-    outputs = rules.evaluate(candidates, period=rule_period_for_vintage(data_vintage))
-    liability_gbp = align_rule_outputs(outputs, firms["firm_id"].to_numpy(np.int64))
-    return np.asarray(liability_gbp, dtype=np.float64) / 1000.0
+    engine = FirmRulesEngine(
+        rules=rules,
+        country="uk",
+        inputs=UK_FIRM_CANDIDATE_RULES_COLUMNS,
+        outputs=(UK_FIRM_VAT_OUTPUT,),
+    )
+    # The rules read no weight, and the solve has not run: every row counts one.
+    frame = firm_frame(candidates, np.ones(len(candidates), dtype=np.float64))
+    liability_gbp = engine.materialize(
+        frame, (UK_FIRM_VAT_OUTPUT,), rule_period_for_vintage(data_vintage)
+    )[UK_FIRM_VAT_OUTPUT]
+    # The candidate table is in firm_id order, with unique ids.
+    firm_ids = firms["firm_id"].to_numpy(np.int64)
+    candidate_ids = candidates["firm_id"].to_numpy(np.int64)
+    row = np.searchsorted(candidate_ids, firm_ids)
+    if not np.array_equal(candidate_ids[row], firm_ids):
+        raise RuntimeError("The candidate rules table is not in firm_id order.")
+    return np.asarray(liability_gbp, dtype=np.float64)[row] / 1000.0
 
 
 def validate_uk_firm_population(
