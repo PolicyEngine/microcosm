@@ -675,6 +675,7 @@ def test_nz_executable_support_keeps_region99_separate_from_ta999():
 
 
 _MEASUREMENT = "ird_taxable_income_ty2027_v1"
+_WFF_MEASUREMENT = "ird_wff_family_scheme_income_ty2027_v1"
 _BRIDGE_AND_REGION = {
     ("person", "region_code"),
     ("family", "accommodation_supplement_base_rate_weekly_amount"),
@@ -796,7 +797,9 @@ def _nz_composition_spec_and_config():
     )
     config = compose.TransportGraphConfig(
         engine_refs={
-            row["id"]: "synthetic:" + row["id"]
+            # Include a terminator so no binding's reference occurs inside
+            # another (e.g. the two views of the family credits module).
+            row["id"]: "synthetic:" + row["id"] + ":"
             for row in resources["axiom_rules_bindings"]["bindings"]
         },
         create_outputs=tuple(
@@ -1003,6 +1006,201 @@ def test_nz_packaged_graph_compiles_with_only_pins_and_money_producers():
         assert f"nz.v.{variant}.gap" in compiled.order
 
 
+def _run_family_columns(node_id, person, family):
+    """Run a packaged declaration on just its declared inputs and structural ids."""
+    from microcosm.build.transport.column_kernels import GROUP_COLUMNS
+    from microcosm.graph import KernelContext
+
+    node = _nz_composed()[2].node(node_id)
+    context = KernelContext(
+        node=node,
+        tables={"person": person, "family": family},
+        params=node.params,
+        weights={},
+        strata=None,
+        rng=np.random.default_rng(0),
+    )
+    return GROUP_COLUMNS.run(context).columns
+
+
+def test_wff_child_counts_and_support_follow_family_roles():
+    # Unordered person rows distinguish a membership broadcast from positional assignment.
+    ids = np.arange(10, 18)
+    family = pd.DataFrame(
+        {
+            "family_id": ids,
+            "n_dependent_children": np.arange(len(ids)),
+            "family_tax_credit_after_abatement": 0,
+            "in_work_or_child_tax_credit_after_abatement": 0,
+            "family_best_start_tax_credit": 0,
+            "minimum_family_tax_credit": (ids != ids[0]).astype(float),
+            "wff_total_entitlement_nzd": (ids != ids[0]).astype(float),
+        }
+    )
+    person = pd.DataFrame(
+        {
+            "person_id": ids * 10,
+            "person_family_id": ids[::-1],
+            "family_role": ["head"] + ["dependent_child"] * (len(ids) - 1),
+        }
+    )
+    columns = _run_family_columns("nz.wff.flags", person, family)
+    assert not any(name.startswith("wff_income_") for _, name in columns)
+    for n in range(1, 5):
+        flag = columns["family", f"wff_children_{n}_indicator"]
+        assert flag.index[flag].tolist() == [ids[n]]
+    large = columns["family", "wff_children_5_plus_indicator"]
+    assert large.index[large].tolist() == ids[5:].tolist()
+    assert columns["person", "wff_supported_child"].tolist() == [
+        False,
+        *([True] * (len(ids) - 2)),
+        False,
+    ]
+
+
+def test_wff_uses_adult_earnings_hours_and_benefits_and_tests_infants_from_birth():
+    # A couple qualifies at 30 combined hours. A main benefit for either
+    # partner excludes the family from both IWTC and MFTC.
+    # A working dependent on SLP and an infant do not change the
+    # sole parent's hours, earnings or eligibility in family 10.
+    family = pd.DataFrame(
+        {
+            "family_id": [10, 20, 30, 40, 50],
+            "n_dependent_children": [2, 2, 1, 1, 0],
+            "is_sole_parent": [True, False, False, False, False],
+            "is_partnered": [False, True, True, True, False],
+        }
+    )
+    person = pd.DataFrame(
+        {
+            "person_id": range(10),
+            "person_family_id": [10, 20, 30, 40, 50, 20, 30, 40, 10, 10],
+            "family_role": ["head"] * 5 + ["partner"] * 3 + ["dependent_child"] * 2,
+            "receives_nz_super": False,
+            "age": [32] * 8 + [16, 0],
+            "usual_weekly_hours": [19, 10, 10, 30, 40, 20, 19, 0, 10, 0],
+            "acc_earnings_for_earners_levy": [100] * 5 + [-200, 0, 0, 100, 0],
+            "individual_income_tax_before_credits": [10] * 9 + [0],
+            "ird_taxable_income_proxy_nzd": [100] * 9 + [0],
+            "receives_sole_parent_support": False,
+            "receives_supported_living_payment": np.arange(10) == 8,
+            "receives_jobseeker_support": np.arange(10) == 7,
+        }
+    )
+    columns = _run_family_columns("nz.wff.prep", person, family)
+    assert columns["person", "is_best_start_child"].loc[9]
+    assert columns["person", "best_start_abatement_days"].loc[9] == 365
+    assert columns["family", "minimum_family_tax_credit_weekly_periods"].tolist() == [
+        0,
+        52,
+        0,
+        0,
+        0,
+    ]
+    assert columns["family", "entitled_to_in_work_tax_credit"].tolist() == [
+        True,
+        True,
+        True,
+        False,
+        False,
+    ]
+    assert columns["family", "family_income_tax_before_credits"].tolist() == [
+        10,
+        20,
+        20,
+        20,
+        10,
+    ]
+    assert columns["family", "wff_family_scheme_income"].tolist() == [
+        100,
+        200,
+        200,
+        200,
+        100,
+    ]
+    # Working NZ Super recipients still qualify for IWTC and MFTC per IRD guidance.
+    person.loc[5, "receives_nz_super"] = True
+    columns = _run_family_columns("nz.wff.prep", person, family)
+    assert columns["family", "entitled_to_in_work_tax_credit"].loc[20]
+    assert columns["family", "minimum_family_tax_credit_weekly_periods"].loc[20] == 52
+
+
+def test_wep_partner_payment_depends_on_the_head_and_ignores_a_dependent_on_slp():
+    family = pd.DataFrame(
+        {
+            "family_id": [10, 20],
+            "is_partnered": True,
+            "is_single": False,
+            "has_dependent_children": True,
+        }
+    )
+    person = pd.DataFrame(
+        {
+            "person_id": range(6),
+            "person_family_id": [10, 20] * 3,
+            "family_role": ["head"] * 2 + ["partner"] * 2 + ["dependent_child"] * 2,
+            "is_family_adult": [True] * 4 + [False] * 2,
+            "receives_any_main_benefit": [False] * 4 + [True, True],
+            "receives_nz_super": [False, True, True, True, False, False],
+        }
+    )
+    columns = _run_family_columns("nz.wep.prep", person, family)
+    suppressed = columns["person", "partner_already_paid"]
+    assert suppressed.index[suppressed].tolist() == [3]
+    assert columns["person", "wep_single_rate"].tolist() == [
+        False,
+        False,
+        False,
+        False,
+        True,
+        True,
+    ]
+    assert columns["person", "wep_has_dependent_children"].tolist() == [
+        True,
+        True,
+        True,
+        True,
+        False,
+        False,
+    ]
+
+
+def test_transport_keeps_other_take_up_thresholds(tmp_path, monkeypatch):
+    from tools import build_nz_transport_graph as builder
+
+    path = Path(
+        "packages/microcosm-frame/src/microcosm/frame/adapters/axiom_concept_mappings/nz.json"
+    )
+    mapping = json.loads((builder.ROOT / path).read_text())
+    threshold = next(
+        row
+        for row in mapping["bindings"]
+        if row["transform"]["kind"] == "take_up_threshold"
+    )
+    mapping["bindings"].append({**threshold, "engine_input": "other_application"})
+    (tmp_path / path).parent.mkdir(parents=True)
+    (tmp_path / path).write_text(json.dumps(mapping))
+    monkeypatch.setattr(builder, "ROOT", tmp_path)
+    result = builder.mapping_document()
+    assert [
+        row["engine_input"]
+        for row in result["bindings"]
+        if row["transform"]["kind"] == "take_up_threshold"
+    ] == ["other_application"]
+    assert "fact:person.take_up_seed" not in result["unmapped"]
+
+
+def test_only_the_ietc_stage_declares_tax_after_ietc():
+    stages = _spec()["resources"]["precalibration_stages"]["stages"]
+    assert [
+        stage["id"]
+        for stage in stages
+        for key in ("outputs", "derived_outputs")
+        for output in stage.get(key, [])
+        if output["column"] == "individual_income_tax_after_ietc"
+    ] == ["nz.precal.individual_credits"]
+
+
 def test_nz_create_receives_the_donor_profile_as_canonical_text():
     """nz.create selects the whole profile document; CREATE's parser accepts it."""
     from microcosm.frame.transport import parse_donor_profile
@@ -1048,23 +1246,38 @@ def test_every_composed_battery_keeps_the_d1982_release_candidate_off():
 
 
 def test_only_the_composed_standins_declare_the_measurement():
-    """R2C-1 across every branch: each calibration's declarers are its stand-in and wage cents node."""
+    """Each calibration branch declares one producer for each measurement."""
     _, _, graph, _ = _nz_composed()
-    declarers = sorted(
-        node.id for node in graph.nodes if "measurement_id" in node.params
-    )
-    assert declarers == sorted(
-        node.id
+    declarers = {
+        node.id: node.params["measurement_id"]
         for node in graph.nodes
-        if node.kernel == "measure.combine@1" or node.id.endswith(".earnings.cents")
-    )
-    calibrations = [
-        node for node in graph.nodes if node.kernel.startswith("calibrate.")
+        if "measurement_id" in node.params
+    }
+    producers = {
+        "income.standin": _MEASUREMENT,
+        "earnings.cents": "ird_wage_salary_ty2027_v1",
+    }
+    branches = [
+        node.id.removesuffix(".calibrate")
+        for node in graph.nodes
+        if node.kernel.startswith("calibrate.")
     ]
-    assert len(declarers) == 2 * len(calibrations)
-    assert {
-        node.params["measurement_id"] for node in graph.nodes if node.id in declarers
-    } == {_MEASUREMENT, "ird_wage_salary_ty2027_v1"}
+    assert declarers == {
+        f"{branch}.{suffix}": measurement
+        for branch in branches
+        for suffix, measurement in producers.items()
+    }
+    for branch in branches:
+        prepare = graph.node(f"{branch}.targets.prepare")
+        tables = json.loads(prepare.params["intervals"])["tables"]
+        scaling = {
+            table["id"]: table["scaling"] for table in tables if "scaling" in table
+        }
+        profile = {"nz.v.V1": "low", "nz.v.V2": "high"}.get(branch, "central")
+        assert (
+            scaling["ird_taxable_income_standin_ty2024"]["factor_id"]
+            == f"ird_ty2024_to_ty2027_{profile}"
+        )
 
 
 def test_every_calibration_node_has_its_own_standin_as_the_only_writer():
@@ -1834,7 +2047,7 @@ _INCOME_EVIDENCE = {
 
 
 def test_the_income_evidence_readers_name_the_measurement_but_dont_declare_it():
-    """R2C-1: the stand-ins are the only nodes that declare measurement_id.
+    """R2C-1: only income producers declare measurement_id.
 
     measurement_proofs counts every node upstream of a calibration that
     declares the measurement's id and needs exactly one. The three readers
@@ -1849,11 +2062,6 @@ def test_the_income_evidence_readers_name_the_measurement_but_dont_declare_it():
     spec = _spec()
     rows = spec["resources"]["transport_graph"]["nodes"]
     declarers = [row["id"] for row in rows if "measurement_id" in row.get("params", {})]
-    assert declarers == [
-        row["id"]
-        for row in rows
-        if row["kernel"] == "measure.combine@1" or row["id"].endswith(".earnings.cents")
-    ]
     assert declarers == ["nz.earnings.cents", "nz.income.standin"]
     by_id = {row["id"]: row for row in rows}
     assert by_id["nz.income.standin"]["params"]["measurement_id"] == _MEASUREMENT

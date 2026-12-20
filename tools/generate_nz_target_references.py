@@ -96,7 +96,7 @@ IRD_STANDIN_MEASURE = "ird_taxable_income_proxy_nzd"
 IRD_STANDIN_COUNT = "ird_taxable_income_standin_people_by_band"
 IRD_STANDIN_AMOUNT = "ird_taxable_income_standin_total_by_band"
 IRD_STANDIN_TAX = "ird_tax_on_taxable_income_standin_by_band"
-IRD_STANDIN_TAX_MEASURE = "individual_income_tax_before_credits"
+IRD_STANDIN_TAX_MEASURE = "individual_income_tax_after_ietc"
 IRD_AGE_INCOME_CONTRACT = "ird_taxable_income_people_by_age_band"
 IRD_AGE_INCOME_BANDS = (
     ("15_19", "15-19", "individuals_age_d", 15, 20),
@@ -252,6 +252,30 @@ NZS_AGE_GROUPS = (
 )
 NZS_AGE_DENOMINATOR_MEMBERS = ("65_69", "70_74", "75_79", "80_84", "85_89", "90_plus")
 NZS_SEX_GROUPS = ("female", "male")
+WFF_INCOME_CUTS = (30_000, 45_000, 60_000, 75_000, 90_000, 110_000, 140_000)
+WFF_INCOME_TABLE = "ird_wff_family_scheme_income_ty2024"
+WFF_MEASUREMENT_BINDING = "ird_wff_family_scheme_income_ty2027_v1"
+WFF_INCOME_COLUMN = "wff_family_scheme_income"
+WFF_CENTS_COLUMN = f"{WFF_INCOME_COLUMN}_cents"
+WFF_UNIVERSE_COLUMN = f"{WFF_INCOME_COLUMN}_universe_status"
+WFF_INCOME_DIMENSION = "family_scheme_income_band_source_label"
+WFF_INCOME_CREDITS = ("wff", "ftc", "iwtc", "bstc")
+WFF_PARKING_REASON = (
+    "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked "
+    "in Wave 3: between TY2024 and TY2027 the FTC abatement threshold "
+    "($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), "
+    "IWTC rate, and Budget 2025 first-year Best Start targeting shifted "
+    "eligibility across bands, and IRD claims differ from full-take-up model "
+    "entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main "
+    "Estimates credit amounts from PolicyEngine/chronicle#500."
+)
+WFF_CHILD_COUNTS = (
+    ("1", ("1_child",)),
+    ("2", ("2_children",)),
+    ("3", ("3_children",)),
+    ("4", ("4_children",)),
+    ("5_plus", ("5_children", "6_children", "7_plus_children")),
+)
 TREASURY_BENEFIT_EXPENSES = (
     (
         "treasury_jobseeker_support_expenditure",
@@ -270,6 +294,12 @@ TREASURY_BENEFIT_EXPENSES = (
         "Supported Living Payment",
         "supported_living_payment_annual_gross_transfer_nzd",
         "FY2025/26 Treasury Main Estimates Supported Living Payment expenditure",
+    ),
+    (
+        "treasury_winter_energy_payment_expenditure",
+        "Winter Energy Payment",
+        "winter_energy_payment_amount_per_winter_period",
+        "FY2025/26 Treasury Main Estimates Winter Energy Payment expenditure",
     ),
 )
 # Design 80 section 3: cuts at $50k ... $1m above a first lower cut of $40k.
@@ -313,9 +343,9 @@ INTERVAL_DISCLOSURE = (
     "$300,000: national rows 29/30, 59/60, 89/90 and 229/230; age rows 27/28, "
     "57/58 and 87/88); the ordered right-closed cuts assign each shared endpoint "
     "to the lower band. Ageing scales every finite cut exactly by the selected "
-    "factor and keeps fractional cents. The income and universe columns name the "
-    "d1952 stand-in measure rather than IRD's definition; no producer exists yet "
-    "(G8-r2c) and no active row requests them. Boundary diagnostics report "
+    "factor and keeps fractional cents. Taxable income uses the d1952 stand-in "
+    "measure. WFF uses adult family scheme income and pools nil with the lowest "
+    "positive band for FTC recipient counts. Boundary diagnostics report "
     "weighted mass within $1 of every cut and the fixed-weight change under the "
     "left-closed alternative; publisher reclassification is unavailable."
 )
@@ -805,6 +835,7 @@ def calibration_bindings():
         "schema_version": 1,
         "country": "nz",
         "required_inputs": {
+            "family": ["family_id"],
             "person": [
                 "age",
                 "sex",
@@ -865,6 +896,7 @@ def calibration_bindings():
             }
         ],
         "input_domains": {
+            "family": {"family_id": {"kind": "identity"}},
             "person": {
                 "person_id": {"kind": "identity"},
                 "person_household_id": {"kind": "identity"},
@@ -1528,6 +1560,7 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
         destination.append(vp)
     targets.extend(_nz_super_breakdown_rows(inventory, nz_super_members))
     targets.extend(_treasury_benefit_expenditure_rows(inventory, nz_super_members))
+    targets.extend(_wff_rows(inventory))
     documents = {}
     for reference_set, rows, filename in (
         ("calibration", targets, "target_references.json"),
@@ -1603,8 +1636,8 @@ def _holdout_references(inventory):
         "tools/generate_nz_target_references.py generates NZ v0 held-out references. "
         "H1 counts national positive-payment recipients and H2 compares annual "
         "model dollars with historical Accommodation Assistance expenditure. "
-        "Neither enters calibration. Treasury and WFF remain exempt until their "
-        "named prerequisites close; historical observations retain their source periods."
+        "Neither enters calibration. The Treasury comparator remains parked "
+        "pending a pinned fact and scope review."
     )
     rows = document["target_references"]
     recipients = next(
@@ -1696,16 +1729,7 @@ def _reference_selection(documents):
             # their measurement producer; no exemption hides them (R2C-1).
             if row["metadata"].get("required_measurement_binding"):
                 continue
-            if row["family"] == "working_for_families":
-                reason = "WFF activation needs module bindings, receipt and claim state, and a tax-year-to-model-period bridge. G8-w3b keeps these tripwires exempt; G8-y owns the closing step."
-                if "harvested_cell_references" in status:
-                    reason = (
-                        "The income-band comparator needs harvested and pinned cell references. "
-                        + reason
-                    )
-            elif (
-                row["name"] == "treasury_an24_01_accommodation_supplement_fiscal_total"
-            ):
+            if row["name"] == "treasury_an24_01_accommodation_supplement_fiscal_total":
                 reason = "G8-w3b keeps H3 outside its comparison requests. Activation needs a pinned fact and reviewed scope for the existing Treasury row; G8-y owns the closing step."
             else:
                 reason = metadata["parking_reason"]
@@ -2323,6 +2347,230 @@ def _coarse_label(lower, upper):
     return f"${lower:,} - ${upper:,}" if upper is not None else f"Over ${lower:,}"
 
 
+def _wff_income_bands():
+    lower = None
+    for index, upper in enumerate((*WFF_INCOME_CUTS, None), start=1):
+        yield f"b{index:02d}", lower, upper
+        lower = upper
+
+
+def wff_child_filters():
+    """Child counts use fixed bounds. Income bands use the selected aging profile."""
+    return {
+        f"wff_children_{code}_indicator": (
+            "n_dependent_children",
+            count - 1,
+            count if len(members) == 1 else None,
+        )
+        for count, (code, members) in enumerate(WFF_CHILD_COUNTS, start=1)
+    }
+
+
+def _wff_income_table():
+    return {
+        "id": WFF_INCOME_TABLE,
+        "entity": "family",
+        "currency": "NZD",
+        "input_unit": "integer_cent",
+        "income_column": WFF_CENTS_COLUMN,
+        "universe_column": WFF_UNIVERSE_COLUMN,
+        "source_period": 2024,
+        "target_period": 2027,
+        "positive_band_closure": "right",
+        "nil_band": "present",
+        "negative_income_policy": "floor_zero",
+        "first_lower_cut_cents": 0,
+        "source_locator": "ird_wff_statistics.ty2024.income_distribution",
+        "diagnostics": {
+            "boundary_window_cents": 100,
+            "alternative_positive_band_closure": "left",
+        },
+        "description": (
+            "IRD TY2024 family scheme income cuts for FTC recipient counts. "
+            "Pool nil with the first positive interval and omit Unknown** and All."
+        ),
+        "bands": [
+            {"id": "nil", "kind": "nil", "indicator": "wff_income_nil_indicator"},
+            *(
+                {
+                    "id": band,
+                    "kind": "positive",
+                    "upper_cent": None if upper is None else upper * 100,
+                    "indicator": f"wff_income_{band}_indicator",
+                }
+                for band, _, upper in _wff_income_bands()
+            ),
+        ],
+    }
+
+
+def _wff_rows(inventory):
+    """Pin IRD TY2024 counts at the national, child-count and family-income levels."""
+    rows = []
+
+    def add(
+        facts,
+        *,
+        name,
+        contract,
+        measure,
+        label,
+        filter_column=None,
+        parked=False,
+        age_income=False,
+    ):
+        status, reason = "active", None
+        if parked:
+            status, reason = "parked_policy_shift_or_takeup", WFF_PARKING_REASON
+        elif age_income:
+            status = "requires_prerequisites"
+            reason = "FTC income bands require the aging profile and measured TY2027 family scheme income."
+        row = _reference(
+            facts[0],
+            name=name,
+            contract=contract,
+            entity=facts[0]["entity"]["name"],
+            measure=measure,
+            family="working_for_families",
+            status=status,
+            reason=reason,
+            period=2027 if age_income else None,
+            filter_column=filter_column,
+            label=f"IRD TY2024 {label}",
+        )
+        row["metadata"]["measurement_basis"] = (
+            "IRD TY2024 claims with non-zero final entitlement, compared with "
+            "calculated positive TY2027 entitlement assuming full take-up. "
+            "Counts retain their source levels."
+        )
+        if parked:
+            row["metadata"]["criticality"] = "diagnostic"
+        if age_income:
+            row["metadata"]["measurement_basis"] += (
+                " Age TY2024 family scheme income cuts to TY2027 using the IRD income factor."
+            )
+            row["metadata"].update(
+                reference_prerequisites=json.dumps(
+                    [
+                        "reference_profile:aging_index",
+                        f"measurement:{WFF_MEASUREMENT_BINDING}",
+                    ],
+                    separators=(",", ":"),
+                ),
+                required_reference_profile="aging_index",
+                required_measurement_binding=WFF_MEASUREMENT_BINDING,
+                reference_value_kind="count",
+                interval_table_id=WFF_INCOME_TABLE,
+            )
+        if len(facts) > 1:
+            row.update(value_operation="sum", expected_member_count=len(facts))
+            if age_income:
+                # The profile resolver checks the dimension member set itself.
+                row["ledger_selector"].pop("aggregate_fact_key")
+            else:
+                row["ledger_selector"]["aggregate_fact_key"] = [
+                    fact["aggregate_fact_key"] for fact in facts
+                ]
+        rows.append(row)
+        return row["ledger_selector"]
+
+    for credit in (*WFF_INCOME_CREDITS, "mftc"):
+        fact = inventory.one(
+            "ird_wff_statistics.ty2024.recipient_families",
+            measure=f"{credit}_recipient_families",
+            geography="NZ",
+            dimensions={
+                "wff_credit_component": "any" if credit == "wff" else credit,
+                "wff_entitlement_status": "nonzero",
+            },
+        )
+        add(
+            [fact],
+            name=f"ird_{credit}_recipient_families",
+            contract="ird_wff_recipient_families",
+            measure=f"receives_{credit}",
+            label=fact["layout"]["measure_label"],
+            parked=True,
+        )
+    children = inventory.one(
+        "ird_wff_statistics.ty2024.supported_children",
+        measure="wff_supported_children",
+        geography="NZ",
+        dimensions={},
+    )
+    add(
+        [children],
+        name="ird_wff_supported_children",
+        contract="ird_wff_supported_children",
+        measure="wff_supported_child",
+        label=children["layout"]["measure_label"],
+        parked=True,
+    )
+
+    for code, members in WFF_CHILD_COUNTS:
+        measures = [f"wff_families_{member}" for member in members]
+        facts = [
+            inventory.one(
+                "ird_wff_statistics.ty2024.recipient_families_by_child_count",
+                measure=measure,
+                geography="NZ",
+                dimensions={},
+            )
+            for measure in measures
+        ]
+        count = code.replace("_plus", "+")
+        selector = add(
+            facts,
+            name=f"ird_wff_recipient_families__children_{code}",
+            contract="ird_wff_recipient_families_by_child_count",
+            measure="receives_wff",
+            filter_column=f"wff_children_{code}_indicator",
+            label=f"WFF recipient families with {count} supported "
+            + ("child" if code == "1" else "children"),
+            parked=True,
+        )
+        if len(measures) > 1:
+            selector["source_measure_id"] = measures
+
+    for band, lower, upper in _wff_income_bands():
+        # The last numeric label closes the $175,001-$180,000 band. IRD's
+        # separate 180,000+ text label is the open tail. Omit Unknown** and All.
+        labels = list(range((lower or 0) + 5_000, (upper or 180_000) + 1, 5_000))
+        if upper is None:
+            labels.append("180,000+")
+        if lower is None:
+            bounds = f"up to ${upper:,}"
+        elif upper is None:
+            bounds = f"over ${lower:,}"
+        else:
+            bounds = f"over ${lower:,} and up to ${upper:,}"
+        for credit in WFF_INCOME_CREDITS:
+            facts = [
+                inventory.one(
+                    "ird_wff_statistics.ty2024.income_distribution",
+                    measure=f"{credit}_recipient_families",
+                    geography="NZ",
+                    dimensions={
+                        "wff_credit_component": "any" if credit == "wff" else credit,
+                        WFF_INCOME_DIMENSION: label,
+                    },
+                )
+                for label in labels
+            ]
+            selector = add(
+                facts,
+                name=f"ird_{credit}_recipient_families_by_family_income_band__{band}",
+                contract="ird_wff_recipient_families_by_family_income_band",
+                measure=f"receives_{credit}",
+                filter_column=f"wff_income_{band}_indicator",
+                label=f"{credit.upper()} recipient families with scheme income {bounds}",
+                parked=True,
+                age_income=False,
+            )
+            selector["dimension_values"][WFF_INCOME_DIMENSION] = labels
+    return rows
+
+
 def _treasury_benefit_expenditure_rows(inventory, nz_super_members):
     """Calculated FY2025/26 Treasury Main Estimates benefit expenditure targets."""
     rows = []
@@ -2347,9 +2595,20 @@ def _treasury_benefit_expenditure_rows(inventory, nz_super_members):
             label=label,
         )
         row["assertion_policy"] = "allow_source_projection"
+        if component == "Winter Energy Payment":
+            row["notes"] = (
+                "The Treasury appropriation also covers Veteran's Pension, Emergency "
+                "Benefit, Youth Payment, Young Parent Payment, Jobseeker Support "
+                "Student Hardship and Emergency Maintenance Allowance. The model "
+                "omits these groups (estimated 1–2% scope difference)."
+            )
         row["metadata"]["measurement_basis"] = (
             "FY2025/26 Treasury Main Estimates annual benefit appropriation (NZD) "
-            "matched against model annual gross benefit transfers."
+            + (
+                "matched against the model payment for one winter per eligible family."
+                if component == "Winter Energy Payment"
+                else "matched against model annual gross benefit transfers."
+            )
         )
         rows.append(row)
     nzs_fact = inventory.one(
@@ -2467,6 +2726,12 @@ def coarse_income_rows(count_facts, amount_facts, tax_facts=None):
             row["expected_member_count"] = len(members)
             if kind == "count":
                 row["value_operation"] = "sum"
+            if contract == IRD_STANDIN_TAX:
+                row["metadata"]["measurement_basis"] = (
+                    "Schedule 1 tax less the independent earner tax credit, excluding "
+                    "WFF and donation credits. The model omits the additional IR3/PTS "
+                    "rebates specified in the IRD series."
+                )
             row["metadata"].update(
                 {
                     "reference_prerequisites": json.dumps(
@@ -3212,8 +3477,15 @@ def _receipts(inventory, erp, documents, feed_pin, ta_facts, family_declaration)
             "QES/PREFU feed rows support the declared factor calculations in reference_aging.json; they never become direct calibration references or carried target values.",
         ),
         (
-            "wff_tripwires",
-            "G8-w; held-out WFF references remain explicitly parked and selected parked rows must refuse.",
+            "wff_entitlement_dollars",
+            "IRD TY2024 entitlement amounts predate the IWTC rate increase. "
+            "Wave 4 will use FY2026/27 Treasury Vote Revenue Main Estimates "
+            "for FTC, IWTC and Best Start (PolicyEngine/chronicle#500).",
+        ),
+        (
+            "wff_income_unknown_and_total",
+            "The income bands omit Unknown** and All. The separate national "
+            "recipient counts include recipients whose income is unknown.",
         ),
     ]
     family_receipts, family_totals = _family_receipts(

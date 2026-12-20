@@ -171,13 +171,14 @@ the oracle's reg 17 base rate within tolerance
 ([#1606](https://github.com/PolicyEngine/microcosm/pull/1606)). Broader activation
 still requires approved bridge data, legal review and checks with real inputs.
 
-Real WFF remains deferred pending approved input encoding, RuleSpec bindings
-and Child-rule treatment. The supplied graph plan describes three chained
-modules; this checkout does not certify their law semantics or external
-approval. A tripwire declaration must calculate the WFF measure before
-comparing it with the hold-out reference. The toy graph
-does this with its invented family-credit engine. It supplies no real WFF
-inputs or statutory claim.
+The packaged NZ transport graph evaluates Working for Families (WFF) before
+calibration. It uses the Family rules for family credits and a Child view of
+the person table for Best Start, then sums Best Start by family. The
+[calibration targets](nz-calibration-targets.md) compare positive model
+entitlements with IRD recipient counts. This assumes full take-up and leaves
+the statutory interpretation uncertified. Accommodation Supplement is the
+sole held-out family. The toy graph still exercises a separate, synthetic
+family-credit comparison.
 
 `build/nz/as_rate_bridge.json` declares both NZ bridge outputs as kernel
 calls, with no new kernel. A `calibration.prepare@1` node writes the family

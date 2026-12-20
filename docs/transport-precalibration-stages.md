@@ -142,7 +142,12 @@ checked.
   outputs, and group-encoder outputs read upstream only by listed benefit-unit
   stage nodes. Any other benefit-unit semantic upstream refuses as
   "not a declared pre-calibration stage".
-- A listed person stage admits nothing new; it only adds the rules below.
+- When a person view and a benefit-unit binding share a RuleSpec module,
+  list both stages to use the view before calibration. The view may carry
+  its own prepared engine reference. The module check still rejects other
+  references. For example, New Zealand computes Best Start on a Child view
+  of the same module that supplies the Family tax credits.
+- Other person stages only add the restrictions below.
 - A stage changes columns, not the population. A structural node (CREATE,
   FILTER, EXPAND or REWEIGHT) that belongs to a listed stage refuses, a
   REWEIGHT calibration that carries the stage's binding included, naming the
@@ -230,11 +235,12 @@ These are tested, as properties and examples, in
   the guard without stages does, malformed benefit-unit entities included.
 - Person stages only restrict: a graph accepted with only person stages listed
   is accepted without them.
-- Dropping a person stage never refuses a graph its listing admitted. While
-  another stage stays listed, dropping a benefit-unit stage never admits a
-  graph its listing refused, except when the refusal was that stage's own
-  declaration error: its schema, a hold-out measure, or a derived output that
-  no upstream stage node produces. Dropping the last stage gives exactly the
+- Dropping a person stage can remove permission for the shared-module view
+  described above. For other person bindings, dropping the stage preserves
+  acceptance. While another stage stays listed, dropping a benefit-unit
+  stage never admits a graph its listing refused, except when that stage
+  had a schema error, listed a hold-out measure, or declared a derived output
+  that no upstream stage node produces. Dropping the last stage gives exactly the
   guard without stages, which can admit more: its declaration pass follows
   structural and artifact edges, not column reads, and a resource selection
   leaves no marker in the composed graph.

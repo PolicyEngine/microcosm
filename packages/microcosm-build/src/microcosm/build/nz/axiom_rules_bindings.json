@@ -120,38 +120,18 @@
       "entity": "family",
       "engine_entity": "Family",
       "period": "2026-27",
-      "role": "as_rate_bridge_only",
+      "role": "working_for_families_and_as_rate_bridge",
       "variables": [
-        "family_tax_credit_prescribed_amount"
+        "family_tax_credit_prescribed_amount",
+        "family_tax_credit_after_abatement",
+        "in_work_or_child_tax_credit_after_abatement",
+        "abating_wff_tax_credit",
+        "minimum_family_tax_credit"
       ],
       "relations_declared": false,
       "imports_declared": false,
       "root_input_count": 21,
-      "notes": "Used only for the eldest-child family tax credit amount in the reg 17 base rate. The module also declares 4 rules on an engine Child entity that the NZ schema does not map; the bridge requests none of them, and G1/G7 must show the adapter compiles the module under that condition or stop. The G8-w4 review ran the real engine, at the commit the input closure's input_surface.engine names, against the pinned rulespec commit above and the input-surface commit: the output returned 7921 with only the two care-unit inputs at 1 and 0 and the other 15 Family roots at arbitrary values, dropping either input raised missing input, AxiomEngine.variables() listed the 17 Family roots and no Child name, and simulate.counterfactual@1 delivered both inputs as overrides with neither column on the frame. A second walk over the engine's parsed model reached exactly the two inputs.",
-      "unreached_roots": {
-        "sha256": "d4bde4b4a72ec495dc516af1c95c9f438c0778d4f07cc02f64f242532a6efe05",
-        "outputs": [
-          "family_tax_credit_prescribed_amount"
-        ],
-        "names": [
-          "child_tax_credit_for_entitlement_period",
-          "entitled_to_in_work_tax_credit",
-          "family_tax_credit_entitlement_days",
-          "in_work_tax_credit_allowed_children_count",
-          "in_work_tax_credit_weekly_periods",
-          "minimum_family_adjusted_income_tax_liability",
-          "minimum_family_amount_paid",
-          "minimum_family_amount_received",
-          "minimum_family_full_time_earner_weeks",
-          "minimum_family_scheme_income_attributable_to_full_time_weeks",
-          "minimum_family_tax_credit_weekly_periods",
-          "parental_tax_credit_additional_abatement",
-          "parental_tax_credit_for_entitlement_period",
-          "wff_family_credit_abatement_days",
-          "wff_family_scheme_income_for_relationship_period"
-        ],
-        "reason": "family_tax_credit_prescribed_amount reads only the eldest and subsequent dependent child care units, so no request this binding makes reaches these 15 Family roots. The axiom:nz concept mapping binds in_work_tax_credit_allowed_children_count, but no requested rule reads it, so the input-closure producer drops that binding from the mapping it checks. A binding that requests another output, or a module edit that moves the SHA-256 above, makes the producer refuse until a reviewer re-verifies this list."
-      }
+      "notes": "The reg 17 bridge requests only the prescribed family tax credit with its own care units. Calibration uses the family amounts after abatement and the minimum family tax credit. A separate person binding evaluates Best Start on a Child view."
     },
     {
       "id": "income_tax_schedule_1",
@@ -168,6 +148,142 @@
       "imports_declared": false,
       "root_input_count": 1,
       "notes": "https://github.com/TheAxiomFoundation/rulespec-nz/blob/8dc2507d5f10a0467c285fed54d018ee37246798/nz/statutes/income_tax/schedule_1/individual_income_tax.yaml (SHA-256 5ff8e7bf645b85e3d59d612e3c6eb70e09090fb13b40d49c3c5f8a4202e0b82a); https://www.workandincome.govt.nz/products/benefit-rates/benefit-rates-april-2026.html. Each gross-up inverts annualised Schedule 1 before credits over 52 weeks independently of other income, with solver-owned taxable_income and no ACC earners levy. NZ Super supplies before-tax amounts directly; the gross-up never inverts it."
+    },
+    {
+      "id": "family_tax_credits_best_start",
+      "rulespec_path": "nz/statutes/income_tax/family_scheme/tax_credits.yaml",
+      "sha256": "d4bde4b4a72ec495dc516af1c95c9f438c0778d4f07cc02f64f242532a6efe05",
+      "entity": "person",
+      "engine_entity": "Person",
+      "period": "2026-27",
+      "role": "working_for_families_best_start",
+      "variables": [
+        "best_start_tax_credit"
+      ],
+      "relations_declared": false,
+      "imports_declared": false,
+      "root_input_count": 21,
+      "views": [
+        {
+          "logical_entity": "Child",
+          "selector": {
+            "column": "is_best_start_child"
+          },
+          "outside": {
+            "best_start_tax_credit": 0.0
+          }
+        }
+      ],
+      "notes": "The Child view selects children aged under three on the person table. The TY2027 snapshot applies a full year of care and income testing at ages zero, one and two. The graph sums the resulting amounts by family."
+    },
+    {
+      "id": "individual_credits",
+      "rulespec_path": "nz/statutes/income_tax/credits/individual_credits.yaml",
+      "sha256": "23dd40e4675a7f49cad77c586ea2137ed841af1c30b18aa577b73f14f75a68ce",
+      "entity": "person",
+      "engine_entity": "Person",
+      "period": "2026-27",
+      "role": "independent_earner_tax_credit",
+      "variables": [
+        "independent_earner_tax_credit"
+      ],
+      "relations_declared": false,
+      "imports_declared": false,
+      "root_input_count": 47,
+      "notes": "The annual IRD tax measure subtracts the independent earner tax credit from Schedule 1 tax. Assigned benefit and NZ Super receipt and calculated Working for Families entitlement supply the exclusions.",
+      "unreached_roots": {
+        "sha256": "23dd40e4675a7f49cad77c586ea2137ed841af1c30b18aa577b73f14f75a68ce",
+        "outputs": [
+          "independent_earner_tax_credit"
+        ],
+        "names": [
+          "charitable_or_public_benefit_gift_amount",
+          "charitable_or_public_benefit_gift_claimant_has_payroll_donation_credit_for_gift",
+          "charitable_or_public_benefit_gift_claimant_is_absentee",
+          "charitable_or_public_benefit_gift_claimant_is_company",
+          "charitable_or_public_benefit_gift_claimant_is_excluded_trustee",
+          "charitable_or_public_benefit_gift_claimant_is_maori_authority",
+          "charitable_or_public_benefit_gift_claimant_is_public_authority",
+          "charitable_or_public_benefit_gift_claimant_is_unincorporated_body",
+          "charitable_or_public_benefit_gift_is_debt_forgiveness",
+          "charitable_or_public_benefit_gift_is_money",
+          "charitable_or_public_benefit_gift_is_subscription",
+          "charitable_or_public_benefit_gift_is_testamentary",
+          "charitable_or_public_benefit_gift_recipient_listed_in_schedule_32",
+          "charitable_or_public_benefit_gift_recipient_on_commissioner_list",
+          "charitable_or_public_benefit_gift_recipient_statutory_description_without_list",
+          "charitable_or_public_benefit_gift_refund_application_in_time_or_special_circumstances",
+          "charitable_or_public_benefit_gift_refund_application_made",
+          "charitable_or_public_benefit_gift_refund_information_provided",
+          "charitable_or_public_benefit_gift_requirements_of_ld1_met",
+          "charitable_or_public_benefit_gift_subscription_confers_membership_rights",
+          "charitable_or_public_benefit_gift_taxable_income",
+          "charitable_or_public_benefit_gift_total_gifts_made",
+          "payroll_donation_amount_transferred_from_pay_to_donee_organisation",
+          "payroll_donation_employer_files_employment_income_information_electronically",
+          "payroll_donation_employer_offers_payroll_giving",
+          "payroll_donation_employment_income_information_received_by_commissioner",
+          "payroll_donation_particulars_corrected",
+          "payroll_donation_particulars_incorrect",
+          "payroll_donation_person_chose_donation_from_pay",
+          "payroll_donation_person_is_employee",
+          "payroll_donation_returned_to_person",
+          "payroll_donation_statutory_or_legal_requirements_satisfied",
+          "payroll_donation_tax_for_pay_period",
+          "payroll_donation_tax_obligations_satisfied",
+          "payroll_donation_total_donations_for_pay_period",
+          "payroll_donation_transferred_to_ineligible_recipient"
+        ],
+        "reason": "The requested LC 13 credit reads only the independent earner inputs. Gift and payroll donation credits belong to separate LD rules outside the IRD tax measure."
+      }
+    },
+    {
+      "id": "winter_energy_payment",
+      "rulespec_path": "nz/statutes/social_security/winter_energy_payment/core.yaml",
+      "sha256": "e223154bd0dec999abe9b32e1f428346e5a99aa34140c6bc7a86630cf1790791",
+      "entity": "person",
+      "engine_entity": "Person",
+      "period": "2026-27",
+      "role": "winter_energy_payment",
+      "variables": [
+        "winter_energy_payment_amount_per_winter_period"
+      ],
+      "relations_declared": false,
+      "imports_declared": false,
+      "root_input_count": 19,
+      "notes": "The per-winter amount uses assigned qualifying benefit receipt and family composition. Where both partners qualify, the head receives the payment for the couple."
+    },
+    {
+      "id": "acc_earners_levy",
+      "rulespec_path": "nz/regulations/acc/earners_levy.yaml",
+      "sha256": "5fe16742f55876ab33a6560793295346f3bad34912f09b7b84311436be2effed",
+      "entity": "person",
+      "engine_entity": "Person",
+      "period": "2026-27",
+      "role": "standard_earners_levy",
+      "variables": [
+        "acc_standard_earners_levy_including_gst",
+        "acc_standard_earners_levy_excluding_gst"
+      ],
+      "relations_declared": false,
+      "imports_declared": false,
+      "root_input_count": 9,
+      "notes": "The standard earners’ levy uses annual earnings from the concept mapping. These outputs are separate from income tax.",
+      "unreached_roots": {
+        "sha256": "5fe16742f55876ab33a6560793295346f3bad34912f09b7b84311436be2effed",
+        "outputs": [
+          "acc_standard_earners_levy_including_gst",
+          "acc_standard_earners_levy_excluding_gst"
+        ],
+        "names": [
+          "acc_agreed_weekly_compensation_purchased_annual_amount",
+          "acc_employee_earnings_for_low_self_employed_formula",
+          "acc_self_employed_earnings_for_earners_levy",
+          "acc_self_employed_more_than_30_hours_per_week",
+          "acc_self_employed_purchases_weekly_compensation"
+        ],
+        "reason": "Both standard levy amounts use only earnings for the levy. The minimum for low self-employed earnings and purchased weekly compensation are separate calculations."
+      }
     }
   ],
   "keying_note": "Each Axiom-bound node is to carry its own binding entry, the rulespec and engine pin blocks, the entity names and its period, plus a digest of exactly those values, never this file's SHA-256. Otherwise an Accommodation Supplement edit would re-key the main-benefit and NZ Super nodes, which sit upstream of calibration. Which graph nodes consume which binding is the composer's business, not this resource's."

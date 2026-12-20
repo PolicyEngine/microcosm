@@ -24,6 +24,7 @@ from microcosm.build.reference_intervals import (
     validate_interval_document,
 )
 from microcosm.build.reference_profiles import resolve_reference_profiles
+from microcosm.build.transport import compose
 from microcosm.calibrate import Target, TargetSet
 from microcosm.calibrate.matrix import build_constraint_matrix
 from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
@@ -45,13 +46,10 @@ def _packaged_bindings():
 
 
 def _bindings():
-    """NZ's packaged bindings without their interval outputs.
-
-    The stand-in income band indicators need the effective interval document
-    (the ``intervals`` argument), which these tests don't pass. The interval
-    tests below cover interval outputs on their own fixture.
-    """
+    """Keep only the packaged measurements present on the synthetic frame."""
     bindings = _packaged_bindings()
+    bindings["required_inputs"].pop("family", None)
+    bindings["input_domains"].pop("family", None)
     bindings["columns"] = [
         entry
         for entry in bindings["columns"]
@@ -128,8 +126,10 @@ def _replace_people(tables, ages):
 def test_packaged_interval_outputs_need_the_effective_interval_document():
     bindings = _packaged_bindings()
     assert any("interval" in entry for entry in bindings["columns"])
+    tables = _tables()
+    tables["family"] = pd.DataFrame({"family_id": range(8)})
     with pytest.raises(ValueError, match="need the effective interval document"):
-        prepare_calibration_columns(_tables(), bindings)
+        prepare_calibration_columns(tables, bindings)
 
 
 def test_prepared_columns_partition_age_and_canonical_tenure_on_a_real_frame():
@@ -266,18 +266,18 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
     ):
         tables["person"][f"receives_{program}"] = True
         tables["person"][f"{program}_annual_gross_transfer_nzd"] = 1.0
-    frame = _frame(prepare_calibration_columns(tables, _bindings()))
-    root = paths_for("microcosm-build").package / "src/microcosm/build/nz"
-    profiles = json.loads((root / "reference_profiles.json").read_text())
-    effective, _, _ = resolve_reference_profiles(
-        json.loads((root / "target_references.json").read_text()),
-        profiles,
+    tables["person"]["winter_energy_payment_amount_per_winter_period"] = 1.0
+    spec = compose.load_transport_spec("nz")
+    resources = spec["resources"]
+    effective, intervals, _ = resolve_reference_profiles(
+        resources["target_references"],
+        resources["reference_profiles"],
         {},
-        json.loads((root / profiles["interval_resource"]).read_text()),
-        factor_context=json.loads(
-            (root / profiles["factor_context_resource"]).read_text()
-        ),
+        resources["reference_intervals"],
+        factor_context=resources["reference_aging"],
     )
+    prepared = prepare_calibration_columns(tables, _bindings(), intervals=intervals)
+    frame = _frame(prepared)
     references = [
         ref
         for ref in _validate_target_references(effective, country="nz")
@@ -298,7 +298,7 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
     )
     problem = build_constraint_matrix(frame, targets, "household")
     assert not problem.skipped
-    assert len(problem.names) == len(references) == 317
+    assert len(problem.names) == len(references) == 318
 
 
 def test_household_size_indicators_partition_all_regions_and_include_nine_people():

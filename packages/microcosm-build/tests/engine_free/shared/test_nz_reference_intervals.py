@@ -30,6 +30,7 @@ _REPOSITORY = paths_for("microcosm-build").repository
 NATIONAL = "ird_taxable_income_national_ty2024"
 COARSE = "ird_taxable_income_standin_ty2024"
 WAGE_COARSE = "ird_wage_salary_standin_ty2026"
+WFF = "ird_wff_family_scheme_income_ty2024"
 AGE = "ird_taxable_income_age_ty2024"
 IRD_STANDIN_REASON = (
     "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that "
@@ -331,6 +332,17 @@ def test_shared_endpoint_labels_resolve_to_the_ordered_cuts(table, rows, endpoin
     ]
 
 
+def test_wff_table_is_not_activated_while_ty2024_counts_stay_parked():
+    _, intervals, _ = resolve_reference_profiles(
+        _document("target_references.json"),
+        _document("reference_profiles.json"),
+        {"aging_index": "central"},
+        _document("reference_intervals.json"),
+        factor_context=_document("reference_aging.json"),
+    )
+    assert WFF not in validate_interval_document(intervals)
+
+
 def test_central_ageing_keeps_fractional_cent_cuts_exactly():
     """The coarse table scales exactly: the central first cut is 4,473,964 cents."""
     _, intervals, receipt = resolve_reference_profiles(
@@ -400,9 +412,8 @@ def test_resolution_is_not_activation_and_no_active_row_requests_the_proxy():
             if row["metadata"].get("activation_status", "active") == "active":
                 assert row.get("filter") not in indicators
                 assert row.get("measure") not in proxy
-    # G8-r2c G binds the coarse taxable-income table's 12 indicators and the
-    # coarse wage-and-salary table's 14 indicators by interval; no other table's
-    # indicator and no proxy column is a binding output.
+    # The person intervals are single bands. The family bindings pool nil
+    # with the lowest band and use the eight FTC indicators.
     bindings = _document("calibration_bindings.json")
     coarse = [band for band in _all_tables()[COARSE]["bands"]]
     wage_coarse = [band for band in _all_tables()[WAGE_COARSE]["bands"]]

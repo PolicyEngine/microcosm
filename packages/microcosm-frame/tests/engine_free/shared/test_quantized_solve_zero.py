@@ -476,14 +476,15 @@ def test_trial_as_engine_output_refuses_the_old_route():
     assert engine.calls == []
 
 
-@pytest.mark.parametrize("term", [_terms()[0], _terms()[2]], ids=["source", "trial"])
-def test_counterfactual_refuses_affine_terms(term):
+def test_counterfactual_refuses_trial_terms():
     engine = ScheduleEngine()
     kernel = SimulateCounterfactualKernel({REF: engine})
     with pytest.raises(ValueError, match="Invalid output coefficient fields"):
         kernel.run(
             _context(
-                _frame([80]), _node(kernel, terms=[term]), weighted_entities=("family",)
+                _frame([80]),
+                _node(kernel, terms=[_terms()[2]]),
+                weighted_entities=("family",),
             )
         )
     assert engine.calls == []
@@ -496,6 +497,7 @@ def test_counterfactual_refuses_affine_terms(term):
         ({**_terms()[0], "source_column": "person_id"}, "structural"),
         ({**_terms()[0], "source_column": "person_family_id"}, "structural"),
         ({**_terms()[0], "aggregation": "sum"}, "Invalid source"),
+        ({**_terms()[0], "mask": {}}, "Invalid source"),
         (
             {**_terms()[0], "source_entity": "family", "source_column": "family_id"},
             "structural",

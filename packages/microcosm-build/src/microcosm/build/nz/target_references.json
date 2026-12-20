@@ -27944,7 +27944,7 @@
         }
       },
       "entity": "person",
-      "measure": "individual_income_tax_before_credits",
+      "measure": "individual_income_tax_after_ietc",
       "period": 2027,
       "family": "income_tax",
       "assertion_policy": "observed_only",
@@ -27958,6 +27958,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "measurement_basis": "Schedule 1 tax less the independent earner tax credit, excluding WFF and donation credits. The model omits the additional IR3/PTS rebates specified in the IRD series.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -28152,7 +28153,7 @@
         }
       },
       "entity": "person",
-      "measure": "individual_income_tax_before_credits",
+      "measure": "individual_income_tax_after_ietc",
       "period": 2027,
       "family": "income_tax",
       "assertion_policy": "observed_only",
@@ -28166,6 +28167,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "measurement_basis": "Schedule 1 tax less the independent earner tax credit, excluding WFF and donation credits. The model omits the additional IR3/PTS rebates specified in the IRD series.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -28360,7 +28362,7 @@
         }
       },
       "entity": "person",
-      "measure": "individual_income_tax_before_credits",
+      "measure": "individual_income_tax_after_ietc",
       "period": 2027,
       "family": "income_tax",
       "assertion_policy": "observed_only",
@@ -28374,6 +28376,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "measurement_basis": "Schedule 1 tax less the independent earner tax credit, excluding WFF and donation credits. The model omits the additional IR3/PTS rebates specified in the IRD series.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -28568,7 +28571,7 @@
         }
       },
       "entity": "person",
-      "measure": "individual_income_tax_before_credits",
+      "measure": "individual_income_tax_after_ietc",
       "period": 2027,
       "family": "income_tax",
       "assertion_policy": "observed_only",
@@ -28582,6 +28585,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "measurement_basis": "Schedule 1 tax less the independent earner tax credit, excluding WFF and donation credits. The model omits the additional IR3/PTS rebates specified in the IRD series.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -28806,7 +28810,7 @@
         }
       },
       "entity": "person",
-      "measure": "individual_income_tax_before_credits",
+      "measure": "individual_income_tax_after_ietc",
       "period": 2027,
       "family": "income_tax",
       "assertion_policy": "observed_only",
@@ -28820,6 +28824,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "measurement_basis": "Schedule 1 tax less the independent earner tax credit, excluding WFF and donation credits. The model omits the additional IR3/PTS rebates specified in the IRD series.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -29059,7 +29064,7 @@
         }
       },
       "entity": "person",
-      "measure": "individual_income_tax_before_credits",
+      "measure": "individual_income_tax_after_ietc",
       "period": 2027,
       "family": "income_tax",
       "assertion_policy": "observed_only",
@@ -29073,6 +29078,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "measurement_basis": "Schedule 1 tax less the independent earner tax credit, excluding WFF and donation credits. The model omits the additional IR3/PTS rebates specified in the IRD series.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -29312,7 +29318,7 @@
         }
       },
       "entity": "person",
-      "measure": "individual_income_tax_before_credits",
+      "measure": "individual_income_tax_after_ietc",
       "period": 2027,
       "family": "income_tax",
       "assertion_policy": "observed_only",
@@ -29326,6 +29332,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "measurement_basis": "Schedule 1 tax less the independent earner tax credit, excluding WFF and donation credits. The model omits the additional IR3/PTS rebates specified in the IRD series.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -29640,7 +29647,7 @@
         }
       },
       "entity": "person",
-      "measure": "individual_income_tax_before_credits",
+      "measure": "individual_income_tax_after_ietc",
       "period": 2027,
       "family": "income_tax",
       "assertion_policy": "observed_only",
@@ -29654,6 +29661,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "measurement_basis": "Schedule 1 tax less the independent earner tax credit, excluding WFF and donation credits. The model omits the additional IR3/PTS rebates specified in the IRD series.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -29878,7 +29886,7 @@
         }
       },
       "entity": "person",
-      "measure": "individual_income_tax_before_credits",
+      "measure": "individual_income_tax_after_ietc",
       "period": 2027,
       "family": "income_tax",
       "assertion_policy": "observed_only",
@@ -29892,6 +29900,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "measurement_basis": "Schedule 1 tax less the independent earner tax credit, excluding WFF and donation credits. The model omits the additional IR3/PTS rebates specified in the IRD series.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -30068,7 +30077,7 @@
         }
       },
       "entity": "person",
-      "measure": "individual_income_tax_before_credits",
+      "measure": "individual_income_tax_after_ietc",
       "period": 2027,
       "family": "income_tax",
       "assertion_policy": "observed_only",
@@ -30082,6 +30091,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "measurement_basis": "Schedule 1 tax less the independent earner tax credit, excluding WFF and donation credits. The model omits the additional IR3/PTS rebates specified in the IRD series.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -30276,7 +30286,7 @@
         }
       },
       "entity": "person",
-      "measure": "individual_income_tax_before_credits",
+      "measure": "individual_income_tax_after_ietc",
       "period": 2027,
       "family": "income_tax",
       "assertion_policy": "observed_only",
@@ -30290,6 +30300,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "measurement_basis": "Schedule 1 tax less the independent earner tax credit, excluding WFF and donation credits. The model omits the additional IR3/PTS rebates specified in the IRD series.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -30457,7 +30468,7 @@
         }
       },
       "entity": "person",
-      "measure": "individual_income_tax_before_credits",
+      "measure": "individual_income_tax_after_ietc",
       "period": 2027,
       "family": "income_tax",
       "assertion_policy": "observed_only",
@@ -30471,6 +30482,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+        "measurement_basis": "Schedule 1 tax less the independent earner tax credit, excluding WFF and donation credits. The model omits the additional IR3/PTS rebates specified in the IRD series.",
         "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
         "required_reference_profile": "aging_index",
         "required_measurement_binding": "ird_taxable_income_ty2027_v1",
@@ -42708,6 +42720,59 @@
       }
     },
     {
+      "name": "treasury_winter_energy_payment_expenditure",
+      "ledger_selector": {
+        "source_name": "treasury",
+        "source_measure_id": "published_expenses_nzd",
+        "source_concept": "treasury.benefits_or_related_expenses",
+        "entity_name": "government",
+        "period_type": "fiscal_year",
+        "period_value": 2026,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "treasury.estimates.fy2026",
+        "dimensions": [
+          "amount_type",
+          "benefit_expense_component"
+        ],
+        "dimension_values": {
+          "amount_type": "Main Estimates",
+          "benefit_expense_component": "Winter Energy Payment"
+        },
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:c64d69ca166bcd6b195b87a0"
+      },
+      "entity": "person",
+      "measure": "winter_energy_payment_amount_per_winter_period",
+      "period": 2026,
+      "family": "benefit_expenditure",
+      "assertion_policy": "allow_source_projection",
+      "metadata": {
+        "contract_target_id": "treasury_benefit_expenditure",
+        "activation_status": "active",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "The Treasury",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "measurement_basis": "FY2025/26 Treasury Main Estimates annual benefit appropriation (NZD) matched against the model payment for one winter per eligible family."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "treasury",
+          "label": "The Treasury"
+        },
+        "category": {
+          "id": "benefit_expenditure",
+          "label": "Benefit Expenditure",
+          "provider_id": "treasury"
+        },
+        "target_label": "FY2025/26 Treasury Main Estimates Winter Energy Payment expenditure"
+      },
+      "notes": "The Treasury appropriation also covers Veteran's Pension, Emergency Benefit, Youth Payment, Young Parent Payment, Jobseeker Support Student Hardship and Emergency Maintenance Allowance. The model omits these groups (estimated 1–2% scope difference)."
+    },
+    {
       "name": "treasury_nz_super_expenditure",
       "ledger_selector": {
         "source_name": "treasury",
@@ -42942,6 +43007,2757 @@
         }
       ],
       "notes": "FY2025/26 Treasury Main Estimates New Zealand Superannuation expenditure scaled by the June 2026 named-TA2025 recipient share (66 named TAs over the national total) to align with the domestic named-TA NZ Super recipient scope used in calibration."
+    },
+    {
+      "name": "ird_wff_recipient_families",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "wff_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.recipient_families",
+        "dimensions": [
+          "wff_credit_component",
+          "wff_entitlement_status"
+        ],
+        "dimension_values": {
+          "wff_credit_component": "any",
+          "wff_entitlement_status": "nonzero"
+        },
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:781c3979589aee83e28a9718"
+      },
+      "entity": "family",
+      "measure": "receives_wff",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 Families receiving at least one Working for Families credit"
+      },
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+    },
+    {
+      "name": "ird_ftc_recipient_families",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "ftc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.recipient_families",
+        "dimensions": [
+          "wff_credit_component",
+          "wff_entitlement_status"
+        ],
+        "dimension_values": {
+          "wff_credit_component": "ftc",
+          "wff_entitlement_status": "nonzero"
+        },
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:dfdb645ea444ce8378ebc2ad"
+      },
+      "entity": "family",
+      "measure": "receives_ftc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 Families with non-zero Family Tax Credit entitlement"
+      },
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+    },
+    {
+      "name": "ird_iwtc_recipient_families",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "iwtc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.recipient_families",
+        "dimensions": [
+          "wff_credit_component",
+          "wff_entitlement_status"
+        ],
+        "dimension_values": {
+          "wff_credit_component": "iwtc",
+          "wff_entitlement_status": "nonzero"
+        },
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:aac8a3716a230d31acd3dca6"
+      },
+      "entity": "family",
+      "measure": "receives_iwtc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 Families with non-zero In-work Tax Credit entitlement"
+      },
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+    },
+    {
+      "name": "ird_bstc_recipient_families",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "bstc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.recipient_families",
+        "dimensions": [
+          "wff_credit_component",
+          "wff_entitlement_status"
+        ],
+        "dimension_values": {
+          "wff_credit_component": "bstc",
+          "wff_entitlement_status": "nonzero"
+        },
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:fb7478832dd5ac77207402d8"
+      },
+      "entity": "family",
+      "measure": "receives_bstc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 Families with non-zero Best Start Tax Credit entitlement"
+      },
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+    },
+    {
+      "name": "ird_mftc_recipient_families",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "mftc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.recipient_families",
+        "dimensions": [
+          "wff_credit_component",
+          "wff_entitlement_status"
+        ],
+        "dimension_values": {
+          "wff_credit_component": "mftc",
+          "wff_entitlement_status": "nonzero"
+        },
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:3a9c1e5d30b112ca1a520e15"
+      },
+      "entity": "family",
+      "measure": "receives_mftc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 Families with non-zero Minimum Family Tax Credit entitlement"
+      },
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+    },
+    {
+      "name": "ird_wff_supported_children",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "wff_supported_children",
+        "source_concept": "ird_wff_statistics.supported_children",
+        "entity_name": "person",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.supported_children",
+        "dimensions": [],
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:bc7227716f55dec9497d0ac1"
+      },
+      "entity": "person",
+      "measure": "wff_supported_child",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_supported_children",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 Children supported by Working for Families"
+      },
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+    },
+    {
+      "name": "ird_wff_recipient_families__children_1",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "wff_families_1_child",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.recipient_families_by_child_count",
+        "dimensions": [],
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:921686ee005754e9467675d9"
+      },
+      "entity": "family",
+      "measure": "receives_wff",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_child_count",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 WFF recipient families with 1 supported child"
+      },
+      "filter": "wff_children_1_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+    },
+    {
+      "name": "ird_wff_recipient_families__children_2",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "wff_families_2_children",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.recipient_families_by_child_count",
+        "dimensions": [],
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:7a52768fd840697a4cdeb9f6"
+      },
+      "entity": "family",
+      "measure": "receives_wff",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_child_count",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 WFF recipient families with 2 supported children"
+      },
+      "filter": "wff_children_2_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+    },
+    {
+      "name": "ird_wff_recipient_families__children_3",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "wff_families_3_children",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.recipient_families_by_child_count",
+        "dimensions": [],
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:8b206973d879a3a25ad85c2e"
+      },
+      "entity": "family",
+      "measure": "receives_wff",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_child_count",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 WFF recipient families with 3 supported children"
+      },
+      "filter": "wff_children_3_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+    },
+    {
+      "name": "ird_wff_recipient_families__children_4",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "wff_families_4_children",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.recipient_families_by_child_count",
+        "dimensions": [],
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:b383a1b808e3615e2482e3dd"
+      },
+      "entity": "family",
+      "measure": "receives_wff",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_child_count",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 WFF recipient families with 4 supported children"
+      },
+      "filter": "wff_children_4_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+    },
+    {
+      "name": "ird_wff_recipient_families__children_5_plus",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": [
+          "wff_families_5_children",
+          "wff_families_6_children",
+          "wff_families_7_plus_children"
+        ],
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.recipient_families_by_child_count",
+        "dimensions": [],
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:cf65adf647e806a9c0280bc2",
+          "ledger.aggregate_fact.v2:b0b1ea06411cf576a7d23697",
+          "ledger.aggregate_fact.v2:a47bd81e03f2dc5c181a2d52"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_wff",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_child_count",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 WFF recipient families with 5+ supported children"
+      },
+      "filter": "wff_children_5_plus_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 3
+    },
+    {
+      "name": "ird_wff_recipient_families_by_family_income_band__b01",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "wff_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            5000,
+            10000,
+            15000,
+            20000,
+            25000,
+            30000
+          ],
+          "wff_credit_component": "any"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:367fd7357fa5f96fc8ecd7ef",
+          "ledger.aggregate_fact.v2:8eea22f2d34961530d5464df",
+          "ledger.aggregate_fact.v2:b50992f0fc35baed900e2533",
+          "ledger.aggregate_fact.v2:ef045a3ffdcf7191e27b22d4",
+          "ledger.aggregate_fact.v2:734a48e4d4d403acab72a185",
+          "ledger.aggregate_fact.v2:a22bf11b3dec5adb3971f1f1"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_wff",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 WFF recipient families with scheme income up to $30,000"
+      },
+      "filter": "wff_income_b01_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 6
+    },
+    {
+      "name": "ird_ftc_recipient_families_by_family_income_band__b01",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "ftc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            5000,
+            10000,
+            15000,
+            20000,
+            25000,
+            30000
+          ],
+          "wff_credit_component": "ftc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:881694ccdf37d4700357e96c",
+          "ledger.aggregate_fact.v2:d38c7a413639c8540e5c2a87",
+          "ledger.aggregate_fact.v2:6d49c69a9c4a1237034ceb10",
+          "ledger.aggregate_fact.v2:a2cca519d79a26c0107dacd2",
+          "ledger.aggregate_fact.v2:ac75e40a5be92f8e69199ab6",
+          "ledger.aggregate_fact.v2:745839c09b7a26083d452457"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_ftc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 FTC recipient families with scheme income up to $30,000"
+      },
+      "filter": "wff_income_b01_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 6
+    },
+    {
+      "name": "ird_iwtc_recipient_families_by_family_income_band__b01",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "iwtc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            5000,
+            10000,
+            15000,
+            20000,
+            25000,
+            30000
+          ],
+          "wff_credit_component": "iwtc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:b892fd458a9e45d825aac314",
+          "ledger.aggregate_fact.v2:03f3ba5610f33d1adfbbd4a3",
+          "ledger.aggregate_fact.v2:44d85d2c34f9e725c637126b",
+          "ledger.aggregate_fact.v2:33be84b9becb41b9c4a92c73",
+          "ledger.aggregate_fact.v2:d385d353cd8f0ff3f9e36b3b",
+          "ledger.aggregate_fact.v2:3ca91bcb3b3c598a65db5fdc"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_iwtc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 IWTC recipient families with scheme income up to $30,000"
+      },
+      "filter": "wff_income_b01_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 6
+    },
+    {
+      "name": "ird_bstc_recipient_families_by_family_income_band__b01",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "bstc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            5000,
+            10000,
+            15000,
+            20000,
+            25000,
+            30000
+          ],
+          "wff_credit_component": "bstc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:60199943f55c6b7635f03628",
+          "ledger.aggregate_fact.v2:1f1151153068f05ffc300068",
+          "ledger.aggregate_fact.v2:53bf53f77c4c2b19c0e5fe6c",
+          "ledger.aggregate_fact.v2:4fa75118da54bd07bb071bcc",
+          "ledger.aggregate_fact.v2:184e7a216fa500205cb8edc6",
+          "ledger.aggregate_fact.v2:add08ba0632cc35b219fbe15"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_bstc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 BSTC recipient families with scheme income up to $30,000"
+      },
+      "filter": "wff_income_b01_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 6
+    },
+    {
+      "name": "ird_wff_recipient_families_by_family_income_band__b02",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "wff_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            35000,
+            40000,
+            45000
+          ],
+          "wff_credit_component": "any"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:5f1d5b29ac7ba57f09c65f8d",
+          "ledger.aggregate_fact.v2:e8342b13ad84be4dc6e35b41",
+          "ledger.aggregate_fact.v2:46c9eb713b4ddd06fdef4b37"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_wff",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 WFF recipient families with scheme income over $30,000 and up to $45,000"
+      },
+      "filter": "wff_income_b02_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 3
+    },
+    {
+      "name": "ird_ftc_recipient_families_by_family_income_band__b02",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "ftc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            35000,
+            40000,
+            45000
+          ],
+          "wff_credit_component": "ftc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:26745ed82eeb04df7ead70b3",
+          "ledger.aggregate_fact.v2:5b325f4150d5e60fd1b0965e",
+          "ledger.aggregate_fact.v2:2dc1c06d0c9457f151fbaf2a"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_ftc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 FTC recipient families with scheme income over $30,000 and up to $45,000"
+      },
+      "filter": "wff_income_b02_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 3
+    },
+    {
+      "name": "ird_iwtc_recipient_families_by_family_income_band__b02",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "iwtc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            35000,
+            40000,
+            45000
+          ],
+          "wff_credit_component": "iwtc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:92d4139da0d9171d45b01338",
+          "ledger.aggregate_fact.v2:5430e7faa1a10e9b9d7042a2",
+          "ledger.aggregate_fact.v2:ae69afc0fc1a1e8f0d885b2a"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_iwtc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 IWTC recipient families with scheme income over $30,000 and up to $45,000"
+      },
+      "filter": "wff_income_b02_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 3
+    },
+    {
+      "name": "ird_bstc_recipient_families_by_family_income_band__b02",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "bstc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            35000,
+            40000,
+            45000
+          ],
+          "wff_credit_component": "bstc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:073697e6e50b9ef8b904fa86",
+          "ledger.aggregate_fact.v2:2b225ea2fb6c8e103af06c63",
+          "ledger.aggregate_fact.v2:eb5c7df3c3661422ebfce5e2"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_bstc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 BSTC recipient families with scheme income over $30,000 and up to $45,000"
+      },
+      "filter": "wff_income_b02_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 3
+    },
+    {
+      "name": "ird_wff_recipient_families_by_family_income_band__b03",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "wff_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            50000,
+            55000,
+            60000
+          ],
+          "wff_credit_component": "any"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:6bc8e6a6d67e8477998b371c",
+          "ledger.aggregate_fact.v2:ff989f720908615b631c4f4f",
+          "ledger.aggregate_fact.v2:eb03dbb5415e49dbcc43c9e2"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_wff",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 WFF recipient families with scheme income over $45,000 and up to $60,000"
+      },
+      "filter": "wff_income_b03_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 3
+    },
+    {
+      "name": "ird_ftc_recipient_families_by_family_income_band__b03",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "ftc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            50000,
+            55000,
+            60000
+          ],
+          "wff_credit_component": "ftc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:3b185d9c49956665c0547b5e",
+          "ledger.aggregate_fact.v2:bbc9f83f4cae7ef21cc01bd5",
+          "ledger.aggregate_fact.v2:93d689e553d9125e4213b985"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_ftc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 FTC recipient families with scheme income over $45,000 and up to $60,000"
+      },
+      "filter": "wff_income_b03_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 3
+    },
+    {
+      "name": "ird_iwtc_recipient_families_by_family_income_band__b03",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "iwtc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            50000,
+            55000,
+            60000
+          ],
+          "wff_credit_component": "iwtc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:26472171cffe434e648a294b",
+          "ledger.aggregate_fact.v2:2f71410fea831fec15b27290",
+          "ledger.aggregate_fact.v2:070dc2adfae28e96dcbf2343"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_iwtc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 IWTC recipient families with scheme income over $45,000 and up to $60,000"
+      },
+      "filter": "wff_income_b03_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 3
+    },
+    {
+      "name": "ird_bstc_recipient_families_by_family_income_band__b03",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "bstc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            50000,
+            55000,
+            60000
+          ],
+          "wff_credit_component": "bstc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:fe63781d6f6798765495754c",
+          "ledger.aggregate_fact.v2:a807e255877ba1d548acca2d",
+          "ledger.aggregate_fact.v2:b33ad27ef6404ec305992bcf"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_bstc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 BSTC recipient families with scheme income over $45,000 and up to $60,000"
+      },
+      "filter": "wff_income_b03_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 3
+    },
+    {
+      "name": "ird_wff_recipient_families_by_family_income_band__b04",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "wff_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            65000,
+            70000,
+            75000
+          ],
+          "wff_credit_component": "any"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:65905245e4e8b13145837d02",
+          "ledger.aggregate_fact.v2:2a860582c2b51419a8cdfc01",
+          "ledger.aggregate_fact.v2:3dd3573b7e0515599cfe2140"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_wff",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 WFF recipient families with scheme income over $60,000 and up to $75,000"
+      },
+      "filter": "wff_income_b04_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 3
+    },
+    {
+      "name": "ird_ftc_recipient_families_by_family_income_band__b04",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "ftc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            65000,
+            70000,
+            75000
+          ],
+          "wff_credit_component": "ftc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:f584cfd939d97af45183c146",
+          "ledger.aggregate_fact.v2:7dfd08e47d5541f4352d5812",
+          "ledger.aggregate_fact.v2:9c640ae5f3b0ccfbbd026021"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_ftc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 FTC recipient families with scheme income over $60,000 and up to $75,000"
+      },
+      "filter": "wff_income_b04_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 3
+    },
+    {
+      "name": "ird_iwtc_recipient_families_by_family_income_band__b04",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "iwtc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            65000,
+            70000,
+            75000
+          ],
+          "wff_credit_component": "iwtc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:d71bcf54623f49744435f2f4",
+          "ledger.aggregate_fact.v2:47cc618f65eb1fd6ee66c7f0",
+          "ledger.aggregate_fact.v2:45fd879ad327da8837f4c26b"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_iwtc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 IWTC recipient families with scheme income over $60,000 and up to $75,000"
+      },
+      "filter": "wff_income_b04_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 3
+    },
+    {
+      "name": "ird_bstc_recipient_families_by_family_income_band__b04",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "bstc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            65000,
+            70000,
+            75000
+          ],
+          "wff_credit_component": "bstc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:e9511d39e5f55765d3203ae6",
+          "ledger.aggregate_fact.v2:fe944ef940b00af5fe6d5c97",
+          "ledger.aggregate_fact.v2:78829a59832ff87a7b15978c"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_bstc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 BSTC recipient families with scheme income over $60,000 and up to $75,000"
+      },
+      "filter": "wff_income_b04_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 3
+    },
+    {
+      "name": "ird_wff_recipient_families_by_family_income_band__b05",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "wff_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            80000,
+            85000,
+            90000
+          ],
+          "wff_credit_component": "any"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:98e0490fa99f1e2477ffb570",
+          "ledger.aggregate_fact.v2:8af6b5a96d59569addd2c7aa",
+          "ledger.aggregate_fact.v2:c5ea6c52dec06b8c872e4374"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_wff",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 WFF recipient families with scheme income over $75,000 and up to $90,000"
+      },
+      "filter": "wff_income_b05_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 3
+    },
+    {
+      "name": "ird_ftc_recipient_families_by_family_income_band__b05",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "ftc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            80000,
+            85000,
+            90000
+          ],
+          "wff_credit_component": "ftc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:ca9ee0d1223c037dca0f2314",
+          "ledger.aggregate_fact.v2:0891b8ab3d392b63e94a10d5",
+          "ledger.aggregate_fact.v2:435c222eb0c1cd6e52a383ae"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_ftc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 FTC recipient families with scheme income over $75,000 and up to $90,000"
+      },
+      "filter": "wff_income_b05_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 3
+    },
+    {
+      "name": "ird_iwtc_recipient_families_by_family_income_band__b05",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "iwtc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            80000,
+            85000,
+            90000
+          ],
+          "wff_credit_component": "iwtc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:d797ea42f3d9d6d1cc51b1fe",
+          "ledger.aggregate_fact.v2:6397a9b55e8af86b502ba760",
+          "ledger.aggregate_fact.v2:d39026f509ee99d292e3ea59"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_iwtc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 IWTC recipient families with scheme income over $75,000 and up to $90,000"
+      },
+      "filter": "wff_income_b05_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 3
+    },
+    {
+      "name": "ird_bstc_recipient_families_by_family_income_band__b05",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "bstc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            80000,
+            85000,
+            90000
+          ],
+          "wff_credit_component": "bstc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:d6f3d3c96ed09f9ee4f1f294",
+          "ledger.aggregate_fact.v2:464972119e59d0c58bf10792",
+          "ledger.aggregate_fact.v2:083a06a9b5f7c0abea460179"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_bstc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 BSTC recipient families with scheme income over $75,000 and up to $90,000"
+      },
+      "filter": "wff_income_b05_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 3
+    },
+    {
+      "name": "ird_wff_recipient_families_by_family_income_band__b06",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "wff_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            95000,
+            100000,
+            105000,
+            110000
+          ],
+          "wff_credit_component": "any"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:5647138f12e996e26c507213",
+          "ledger.aggregate_fact.v2:ee3fa8b67a62f6e548b0c976",
+          "ledger.aggregate_fact.v2:2a40816fe8e5099baf7849a7",
+          "ledger.aggregate_fact.v2:45c92c0d1c6ddbe9a39a1b02"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_wff",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 WFF recipient families with scheme income over $90,000 and up to $110,000"
+      },
+      "filter": "wff_income_b06_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 4
+    },
+    {
+      "name": "ird_ftc_recipient_families_by_family_income_band__b06",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "ftc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            95000,
+            100000,
+            105000,
+            110000
+          ],
+          "wff_credit_component": "ftc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:151624ef754bae58e139eaa0",
+          "ledger.aggregate_fact.v2:cad5ca9c91744dc99d11ba54",
+          "ledger.aggregate_fact.v2:166027e33c437a629d7dad55",
+          "ledger.aggregate_fact.v2:76eef0e9ab298ba3cb044890"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_ftc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 FTC recipient families with scheme income over $90,000 and up to $110,000"
+      },
+      "filter": "wff_income_b06_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 4
+    },
+    {
+      "name": "ird_iwtc_recipient_families_by_family_income_band__b06",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "iwtc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            95000,
+            100000,
+            105000,
+            110000
+          ],
+          "wff_credit_component": "iwtc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:e0968a767b2aaa23386540c5",
+          "ledger.aggregate_fact.v2:147ab62f5f804a4a9f4402bd",
+          "ledger.aggregate_fact.v2:046eab48f4dc107037939ee5",
+          "ledger.aggregate_fact.v2:f59982f2acac035c5b578558"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_iwtc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 IWTC recipient families with scheme income over $90,000 and up to $110,000"
+      },
+      "filter": "wff_income_b06_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 4
+    },
+    {
+      "name": "ird_bstc_recipient_families_by_family_income_band__b06",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "bstc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            95000,
+            100000,
+            105000,
+            110000
+          ],
+          "wff_credit_component": "bstc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:5659ac04ddd74981d38c8e0c",
+          "ledger.aggregate_fact.v2:995c70e25aa38bbe5e8c94b7",
+          "ledger.aggregate_fact.v2:d9098fc7280b9c8ebc81c8f4",
+          "ledger.aggregate_fact.v2:e578a88ce33d59532f9fe60c"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_bstc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 BSTC recipient families with scheme income over $90,000 and up to $110,000"
+      },
+      "filter": "wff_income_b06_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 4
+    },
+    {
+      "name": "ird_wff_recipient_families_by_family_income_band__b07",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "wff_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            115000,
+            120000,
+            125000,
+            130000,
+            135000,
+            140000
+          ],
+          "wff_credit_component": "any"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:3f475bd7db7d6ac9149769e2",
+          "ledger.aggregate_fact.v2:a0ffc35daf124858f955ef39",
+          "ledger.aggregate_fact.v2:121f13b1a32d0d035a18c047",
+          "ledger.aggregate_fact.v2:bc13b80e90b250348f4520c4",
+          "ledger.aggregate_fact.v2:94486401251474f8ac593a83",
+          "ledger.aggregate_fact.v2:4195147088207a6784cc8dbe"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_wff",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 WFF recipient families with scheme income over $110,000 and up to $140,000"
+      },
+      "filter": "wff_income_b07_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 6
+    },
+    {
+      "name": "ird_ftc_recipient_families_by_family_income_band__b07",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "ftc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            115000,
+            120000,
+            125000,
+            130000,
+            135000,
+            140000
+          ],
+          "wff_credit_component": "ftc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:1059979f3daa8250dff57cbd",
+          "ledger.aggregate_fact.v2:02346ca5d0ee7c307223cda3",
+          "ledger.aggregate_fact.v2:cd3e4ede6232aa011fbc4f17",
+          "ledger.aggregate_fact.v2:36b086e277237842b3decf71",
+          "ledger.aggregate_fact.v2:0abd3fee2740b8332eed650c",
+          "ledger.aggregate_fact.v2:6ff8188043aa8a5ad0aa0f52"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_ftc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 FTC recipient families with scheme income over $110,000 and up to $140,000"
+      },
+      "filter": "wff_income_b07_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 6
+    },
+    {
+      "name": "ird_iwtc_recipient_families_by_family_income_band__b07",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "iwtc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            115000,
+            120000,
+            125000,
+            130000,
+            135000,
+            140000
+          ],
+          "wff_credit_component": "iwtc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:96dae389aa1b32a4de15f230",
+          "ledger.aggregate_fact.v2:d7d87a02ebf745f75903dd6e",
+          "ledger.aggregate_fact.v2:59ef7b32835a197fa1ed3f3a",
+          "ledger.aggregate_fact.v2:b21a6ff6184aa5e6421e9e2c",
+          "ledger.aggregate_fact.v2:20cea6e739bb52f1b0df1420",
+          "ledger.aggregate_fact.v2:679fe973635d3ee7f299af7c"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_iwtc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 IWTC recipient families with scheme income over $110,000 and up to $140,000"
+      },
+      "filter": "wff_income_b07_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 6
+    },
+    {
+      "name": "ird_bstc_recipient_families_by_family_income_band__b07",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "bstc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            115000,
+            120000,
+            125000,
+            130000,
+            135000,
+            140000
+          ],
+          "wff_credit_component": "bstc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:fc5c60ed45294271aa217028",
+          "ledger.aggregate_fact.v2:e8781552b4d22020cd902ea8",
+          "ledger.aggregate_fact.v2:ed52a8574b5555842fb54287",
+          "ledger.aggregate_fact.v2:fe8fd6a4ab1c342bc131d35d",
+          "ledger.aggregate_fact.v2:1158629102495ac8fa1f4de6",
+          "ledger.aggregate_fact.v2:8d023d9464bef19b6764a1a7"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_bstc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 BSTC recipient families with scheme income over $110,000 and up to $140,000"
+      },
+      "filter": "wff_income_b07_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 6
+    },
+    {
+      "name": "ird_wff_recipient_families_by_family_income_band__b08",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "wff_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            145000,
+            150000,
+            155000,
+            160000,
+            165000,
+            170000,
+            175000,
+            180000,
+            "180,000+"
+          ],
+          "wff_credit_component": "any"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:28b66b0b1eee7824678aac16",
+          "ledger.aggregate_fact.v2:25b860b36eefbfbb1e6ee8f8",
+          "ledger.aggregate_fact.v2:223ffa591adb9a33cb0f02e6",
+          "ledger.aggregate_fact.v2:c41aff39543f7553c0c05368",
+          "ledger.aggregate_fact.v2:a5fc94c46223938bf9417e5a",
+          "ledger.aggregate_fact.v2:1fb4aad88ebaca4b04278690",
+          "ledger.aggregate_fact.v2:a2a0bbd9c8456e63c86f4aa5",
+          "ledger.aggregate_fact.v2:80a01828e5aa0bf7bbe5107f",
+          "ledger.aggregate_fact.v2:db991bfcef22e1d8060998ee"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_wff",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 WFF recipient families with scheme income over $140,000"
+      },
+      "filter": "wff_income_b08_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 9
+    },
+    {
+      "name": "ird_ftc_recipient_families_by_family_income_band__b08",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "ftc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            145000,
+            150000,
+            155000,
+            160000,
+            165000,
+            170000,
+            175000,
+            180000,
+            "180,000+"
+          ],
+          "wff_credit_component": "ftc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:af71010269369b6640b40793",
+          "ledger.aggregate_fact.v2:9be752687f7c567ebb95b0e9",
+          "ledger.aggregate_fact.v2:192f8cb2ba45f840cbc6f8d7",
+          "ledger.aggregate_fact.v2:e7ae5cd0b901a1747cfe8ba1",
+          "ledger.aggregate_fact.v2:b2e883062de70924b9ae93cb",
+          "ledger.aggregate_fact.v2:fd4d645dae6e017706b01907",
+          "ledger.aggregate_fact.v2:8033c518861a5c8fb13964e0",
+          "ledger.aggregate_fact.v2:0700bfc1e74e1a34fffee50b",
+          "ledger.aggregate_fact.v2:db69d4a307b4f4fd8973ac0e"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_ftc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 FTC recipient families with scheme income over $140,000"
+      },
+      "filter": "wff_income_b08_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 9
+    },
+    {
+      "name": "ird_iwtc_recipient_families_by_family_income_band__b08",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "iwtc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            145000,
+            150000,
+            155000,
+            160000,
+            165000,
+            170000,
+            175000,
+            180000,
+            "180,000+"
+          ],
+          "wff_credit_component": "iwtc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:4edead65f2784063f3911ddb",
+          "ledger.aggregate_fact.v2:88f2205328b2c688507d045d",
+          "ledger.aggregate_fact.v2:55db191c349d7506de2fba6e",
+          "ledger.aggregate_fact.v2:ea2d047ff7c5b959725469b4",
+          "ledger.aggregate_fact.v2:a4359d29155e5a13a64b27e9",
+          "ledger.aggregate_fact.v2:59ee7aa7ecce11e40214e848",
+          "ledger.aggregate_fact.v2:c49c5de33cc7e5bd450c4f9b",
+          "ledger.aggregate_fact.v2:a07d042dfabcf9685ce4d0ac",
+          "ledger.aggregate_fact.v2:4255a267c743526f715cc4fe"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_iwtc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 IWTC recipient families with scheme income over $140,000"
+      },
+      "filter": "wff_income_b08_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 9
+    },
+    {
+      "name": "ird_bstc_recipient_families_by_family_income_band__b08",
+      "ledger_selector": {
+        "source_name": "ird",
+        "source_measure_id": "bstc_recipient_families",
+        "source_concept": "ird_wff_statistics.recipient_families",
+        "entity_name": "family",
+        "period_type": "tax_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "ird_wff_statistics.ty2024.income_distribution",
+        "dimensions": [
+          "family_scheme_income_band_source_label",
+          "wff_credit_component"
+        ],
+        "dimension_values": {
+          "family_scheme_income_band_source_label": [
+            145000,
+            150000,
+            155000,
+            160000,
+            165000,
+            170000,
+            175000,
+            180000,
+            "180,000+"
+          ],
+          "wff_credit_component": "bstc"
+        },
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:3f4a1934efc177aded74b034",
+          "ledger.aggregate_fact.v2:07c1b636368b6cbbdad79fbb",
+          "ledger.aggregate_fact.v2:5b0ef4713b94bb742a44f94b",
+          "ledger.aggregate_fact.v2:29aa7a16bb9b811a718e35c9",
+          "ledger.aggregate_fact.v2:b53eaf1b95a02362f7474631",
+          "ledger.aggregate_fact.v2:efb30ca653b1117f6acfee95",
+          "ledger.aggregate_fact.v2:88a88578ce39b7b94c175d81",
+          "ledger.aggregate_fact.v2:aaf305175a33eb648c48ec0e",
+          "ledger.aggregate_fact.v2:685c971ff521dff62ce14a17"
+        ]
+      },
+      "entity": "family",
+      "measure": "receives_bstc",
+      "period": 2024,
+      "family": "working_for_families",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "ird_wff_recipient_families_by_family_income_band",
+        "activation_status": "parked_policy_shift_or_takeup",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Inland Revenue",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "ird",
+          "label": "Inland Revenue"
+        },
+        "category": {
+          "id": "working_for_families",
+          "label": "Working For Families",
+          "provider_id": "ird"
+        },
+        "target_label": "IRD TY2024 BSTC recipient families with scheme income over $140,000"
+      },
+      "filter": "wff_income_b08_indicator",
+      "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500.",
+      "value_operation": "sum",
+      "expected_member_count": 9
     }
   ],
   "target_profile": {

@@ -187,7 +187,7 @@ REFERENCE_FILES = {
     "precal": "precal_references.json",
     "holdout": "holdout_references.json",
 }
-HELD_OUT_FAMILIES = {"accommodation_supplement", "working_for_families"}
+HELD_OUT_FAMILIES = {"accommodation_supplement"}
 FORBIDDEN_VALUE_KEYS = {"value", "values", "observed", "observed_value"}
 #: The head of rulespec-nz#117, the unmerged Budget-transport draft that
 #: microcosm#821's WFF stage pinned. It must never re-enter the package.
@@ -1319,7 +1319,11 @@ class TestReferenceSets:
         ]
         assert parked
         for reference in parked:
-            assert reference.metadata["activation_status"].startswith("requires_")
+            status = reference.metadata["activation_status"]
+            assert status.startswith("requires_") or (
+                reference.family == "working_for_families"
+                and status == "parked_policy_shift_or_takeup"
+            )
             if reference_set != "holdout":
                 assert reference.metadata["parking_reason"].strip()
             with pytest.raises(ValueError, match="non-executable placeholder"):
@@ -1327,7 +1331,7 @@ class TestReferenceSets:
         assert (
             sum(row.metadata["activation_status"] == "active" for row in references)
             # G8-r2c E activates the 235 P1 wage rows and G8-x0 adds 133 rent rows.
-            == {"calibration": 153, "precal": 448, "holdout": 2}[reference_set]
+            == {"calibration": 154, "precal": 448, "holdout": 2}[reference_set]
         )
 
     def test_pre_calibration_rows_are_not_weight_calibration_targets(self) -> None:
@@ -1365,8 +1369,12 @@ class TestReferenceSets:
             "msd_nz_super_recipients_by_sex",
             "msd_veterans_pension_recipients",
             "treasury_benefit_expenditure",
+            "ird_wff_recipient_families",
+            "ird_wff_supported_children",
+            "ird_wff_recipient_families_by_child_count",
+            "ird_wff_recipient_families_by_family_income_band",
         }
-        assert len(references) == 497
+        assert len(references) == 541
         assert {reference.metadata["target_role"] for reference in references} == {
             "calibration"
         }
@@ -1380,28 +1388,16 @@ class TestReferenceSets:
             "msd_accommodation_supplement_recipients_national",
             "msd_annual_report_accommodation_assistance_expenditure",
             "treasury_an24_01_accommodation_supplement_fiscal_total",
-            "ird_wff_recipient_families",
-            "ird_iwtc_recipient_families",
-            "ird_wff_recipient_families_by_family_income_band",
         }
         for reference in references:
             assert reference.metadata["target_role"] == "validation"
             assert reference.metadata["criticality"] == "diagnostic"
             assert reference.family in HELD_OUT_FAMILIES
 
-    @pytest.mark.parametrize(
-        "reference_name",
-        [
-            "ird_wff_recipient_families",
-            "ird_iwtc_recipient_families",
-            "ird_wff_recipient_families_by_family_income_band",
-        ],
-    )
-    def test_selected_parked_wff_reference_is_named_by_preflight(
-        self, reference_name: str
-    ) -> None:
+    def test_selected_parked_treasury_reference_is_named_by_preflight(self) -> None:
         from microcosm.build.transport.compose import validate_transport_activation
 
+        reference_name = "treasury_an24_01_accommodation_supplement_fiscal_total"
         reference = next(
             row for row in _rows("holdout") if row["name"] == reference_name
         )
@@ -1544,7 +1540,10 @@ class TestReferenceSets:
         )
         required = set(gate.parameters["required_families"])
         assert required == {
-            reference.family for reference in _references("calibration")
+            reference.family
+            for reference in _references("calibration")
+            if reference.metadata.get("activation_status")
+            != "parked_policy_shift_or_takeup"
         }
         assert HELD_OUT_FAMILIES.isdisjoint(required)
 

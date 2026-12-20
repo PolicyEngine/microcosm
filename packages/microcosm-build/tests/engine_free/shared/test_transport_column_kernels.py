@@ -23,6 +23,7 @@ from microcosm.build.transport.artifact_types import TARGET_SURFACE_TYPE
 from microcosm.build.transport.column_kernels import (
     CONCEPTS_ENCODE,
     CONCEPTS_ENCODE_GROUPS,
+    GROUP_COLUMNS,
     TAKEUP_ASSIGN,
     TRANSPORT_SCENARIO_OVERRIDE,
     TRANSPORT_UNIT_ATTRIBUTES,
@@ -564,6 +565,72 @@ def _assert_column(result, frame, entity, column, expected):
     actual = result.columns[entity, column]
     assert actual.index.tolist() == frame.table(entity)[f"{entity}_id"].tolist()
     assert actual.tolist() == expected.tolist()
+
+
+def _groups_context(frame, declarations):
+    outputs = tuple(
+        Owned(entity, name, dtype) for entity, name, dtype, _ in declarations
+    )
+    params = {
+        "group": "family",
+        "declaration": canonical_text(
+            {
+                "columns": [
+                    {"entity": entity, "column": name, "expression": expression}
+                    for entity, name, _, expression in declarations
+                ]
+            }
+        ),
+    }
+    return _context(GROUP_COLUMNS, frame, params, outputs)
+
+
+@PROPERTY
+@given(tables=concept_frames(max_households=3, max_members=4))
+def test_group_columns_reduce_then_broadcast_by_membership(tables):
+    frame = _generated_frame(tables)
+    person, family = frame.person, frame.table("family")
+    context = _groups_context(
+        frame,
+        [
+            ("person", "child", "bool", ["le", ["column", "age"], 17]),
+            ("family", "count", "int64", ["sum", "child"]),
+            ("family", "any_child", "bool", ["max", "child"]),
+            ("person", "in_family_with_child", "bool", ["broadcast", "any_child"]),
+        ],
+    )
+    result = GROUP_COLUMNS.run(context)
+    child = person.age <= 17
+    counts = child.groupby(person.person_family_id).sum()
+    _assert_column(result, frame, "family", "count", family.family_id.map(counts))
+    _assert_column(
+        result, frame, "family", "any_child", family.family_id.map(counts) > 0
+    )
+    _assert_column(
+        result,
+        frame,
+        "person",
+        "in_family_with_child",
+        person.person_family_id.map(counts) > 0,
+    )
+    assert "child" not in context.tables["person"]
+
+
+@pytest.mark.parametrize(
+    "expression, error",
+    [
+        (["column", "absent"], "cannot read"),
+        (["broadcast", "age"], "invalid family operation"),
+        (["min", "age"], "invalid family operation"),
+        (["and", True, 1], "requires booleans"),
+        (["where", 1, True, False], "invalid family operation"),
+    ],
+)
+def test_group_columns_reject_invalid_inputs(tmp_path, expression, error):
+    frame = _donor_frame(write_population_sources(tmp_path))
+    context = _groups_context(frame, [("family", "output", "bool", expression)])
+    with pytest.raises(ValueError, match=error):
+        GROUP_COLUMNS.run(context)
 
 
 @PROPERTY
@@ -1503,6 +1570,7 @@ def test_capabilities_are_deterministic_country_neutral_and_rekey_on_source_edit
 ):
     for kernel in (
         TRANSPORT_UNIT_ATTRIBUTES,
+        GROUP_COLUMNS,
         CONCEPTS_ENCODE,
         CONCEPTS_ENCODE_GROUPS,
         TRANSPORT_SCENARIO_OVERRIDE,

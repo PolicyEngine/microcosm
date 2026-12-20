@@ -973,8 +973,14 @@ to the NZ spec or the generator, regenerate the case with
 diff. The extract changes only with its pinned oracle files or the extractor:
 rebuild it with `uv run --no-sync python tools/extract_nz_golden08_oracle.py
 --requests <requests.json> --full-responses <full-responses.json>` from local
-copies of the two pinned files, then regenerate the case. The packaged NZ spec
-remains inactive; real WFF inputs and law certification remain deferred.
+copies of the two pinned files, then regenerate the case. For calibration changes,
+regenerate the [NZ target inventory](nz-calibration-targets.md) with
+`python tools/generate_nz_target_references.py --artifact <pinned Chronicle NZ artifact>`,
+then run `python tools/build_nz_transport_graph.py` and
+`python tools/build_nz_entitlement_graph.py`. Working for Families counts use
+calculated positive entitlement. Keep Accommodation Supplement strictly held
+out of calibration. The golden case covers the AS bridge and provides no
+certification of the WFF calculations.
 
 UK size experiments use `microcosm-build-uk --release-role dense --dataset-households`
 (`tools/build_uk_full.py`; `tools/build_uk_rowwise_candidate.py` is a stub over it)
