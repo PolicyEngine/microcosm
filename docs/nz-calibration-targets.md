@@ -142,14 +142,19 @@ calibrated with `epochs=3000`, `learning_rate=0.05`, `mass="free"`,
   `$3,715M` (`99.77%` of WFF spending). Because Vote Revenue appropriations
   measure actual paid credits rather than full-entitlement 100% take-up, `nz.wff.flags`
   applies an explicit deterministic take-up layer keyed to the family head's
-  `take_up_seed`: 100% take-up for MSD main-benefit families (`family_has_main_benefit`),
+  `take_up_seed` (nested: every family claiming core WFF at `< 0.80` also claims
+  Best Start at `< 0.97`): 100% take-up for MSD main-benefit families (`family_has_main_benefit`),
   80% for non-benefit core WFF credits (`family_tax_credit_paid`,
   `in_work_tax_credit_paid`, `minimum_family_tax_credit_paid`, the midpoint of
   McLeod & Wilson 2022's 75–85% non-benefit range yielding ~87% overall WFF
   take-up), and 97% for non-benefit Best Start (`best_start_tax_credit_paid`,
   matching MSD's Best Start evaluation). `receives_wff` (feeding the IETC
-  exclusion in `nz.tax.after_ietc`) reflects positive paid WFF receipt so
-  non-claiming non-benefit families remain eligible for IETC. Minimum Family
+  exclusion in `nz.tax.after_ietc`) reflects positive paid WFF receipt rather
+  than statutory un-claimed entitlement (matching IRD auto-assessment behaviour),
+  so non-claiming non-benefit families remain eligible for IETC. Note that the
+  build graph uses raw `take_up_seed` inside `nz.wff.flags` and does not yet
+  export WFF claim flags in `export_contract.json` (tracked follow-up for
+  downstream replay parity). Minimum Family
   Tax Credit (`$8.4M`, `0.23%` of WFF) is parked as a diagnostic comparator
   (`parked_tiny_hours_sensitive_credit`) rather than a hard 5% release gate
   because it is tiny and sensitive to donor full-time hours thresholds.
@@ -165,11 +170,14 @@ calibrated with `epochs=3000`, `learning_rate=0.05`, `mass="free"`,
     `81,255` SPS, `109,500` SLP; total `409,236`);
   - 32 Regional Council × gender cells (`female`, `male`) and 64 Regional
     Council × age group cells (`18–24`, `25–39`, `40–54`, `55–64`), each
-    reconciled **per region** via `scaled_by_ratio` to that region's modeled
-    three-benefit total (`JS + SPS + SLP`), guaranteeing exact 0.000%
-    coherence inside every one of the 16 mainland regions (`405,351` domestic
-    sum across all 16 regions, `-0.95%` from national `409,236` due to `3,885`
-    `Other/Regional Council Unknown` clients);
+    reconciled **per region** via `scaled_by_ratio` to that region's unscaled
+    domestic three-benefit total (`JS + SPS + SLP`), guaranteeing exact 0.000%
+    mutual agreement between regional sex and regional age totals inside every
+    one of the 16 mainland regions (`405,351` domestic sum across 16 regions,
+    `-0.95%` below the national `409,236` total because `3,885` clients are in
+    MSD's `Other/Regional Council Unknown`, while TA sums total `406,557`,
+    `+0.30%` above the regional domestic sum — differences comfortably absorbed
+    inside the 5% family fit gate);
   - 66 mainland Territorial Authority totals (`receives_any_main_benefit`),
     computed via exact per-TA `sum` of that TA's three modeled benefits
     (`JS + SPS + SLP = 406,557`, excluding `other_main_benefits_incl_youth_payment`
