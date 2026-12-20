@@ -1329,7 +1329,6 @@ def test_nz_default_factor_receipt_is_compact_and_covers_the_exact_roster():
     assert set(receipt["interval_tables"]) == {
         "ird_taxable_income_standin_ty2024",
         "ird_wage_salary_standin_ty2026",
-        "ird_wff_family_scheme_income_ty2024",
     }
     assert (
         receipt["interval_tables"]["ird_taxable_income_standin_ty2024"]["bands"] == 12
@@ -1360,12 +1359,8 @@ def test_nz_default_factor_receipt_is_compact_and_covers_the_exact_roster():
         }
         | age_income_names
         | wage_names
-        | {
-            f"ird_ftc_recipient_families_by_family_income_band__b{i:02d}"
-            for i in range(1, 9)
-        }
     )
-    assert len(companions) == 110
+    assert len(companions) == 102
     assert set(companions) == expected_names
     source_rows = {row["name"]: row for row in base["target_references"]}
     for name, companion in companions.items():

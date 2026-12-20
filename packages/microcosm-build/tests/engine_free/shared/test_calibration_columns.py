@@ -34,10 +34,6 @@ from test_support.microcosm_build.reference_intervals import (
     interval_table_fixture,
 )
 from test_support.paths import paths_for
-from tools.generate_nz_target_references import (
-    WFF_MEASUREMENT_BINDING,
-    wff_child_filters,
-)
 
 
 def _packaged_bindings():
@@ -49,18 +45,15 @@ def _packaged_bindings():
     )
 
 
-def _bindings(*, family_intervals=False):
+def _bindings():
     """Keep only the packaged measurements present on the synthetic frame."""
     bindings = _packaged_bindings()
-    if not family_intervals:
-        # Family inputs serve only the WFF income intervals.
-        bindings["required_inputs"].pop("family")
-        bindings["input_domains"].pop("family")
+    bindings["required_inputs"].pop("family", None)
+    bindings["input_domains"].pop("family", None)
     bindings["columns"] = [
         entry
         for entry in bindings["columns"]
-        if (family_intervals and entry["entity"] == "family")
-        or ("interval" not in entry and "interval_bands" not in entry)
+        if "interval" not in entry and "interval_bands" not in entry
     ]
     return bindings
 
@@ -274,49 +267,17 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
         tables["person"][f"receives_{program}"] = True
         tables["person"][f"{program}_annual_gross_transfer_nzd"] = 1.0
     tables["person"]["winter_energy_payment_amount_per_winter_period"] = 1.0
-    tables["person"]["wff_supported_child"] = tables["person"]["person_id"] == 0
-    tables["person"]["person_family_id"] = [0, 1, 2, 3, 4, 5, 6, 7, 0]
-    # One family per aged band. Several cross a source-year cut.
-    income = np.array([0, 48_000, 65_000, 80_000, 95_000, 120_000, 150_000, 160_000])
-    family = pd.DataFrame(
-        {
-            "family_id": range(8),
-            "n_dependent_children": [1, 2, 3, 4, 5, 6, 7, 1],
-            "wff_family_scheme_income_cents": 100 * income,
-            "wff_family_scheme_income_universe_status": "included",
-            "receives_ftc": True,
-            "receives_wff": True,
-        }
-    )
-    for name, (column, lower, upper) in wff_child_filters().items():
-        family[name] = family[column].between(
-            -math.inf if lower is None else lower,
-            math.inf if upper is None else upper,
-            inclusive="right",
-        )
-    tables["family"] = family
     spec = compose.load_transport_spec("nz")
     resources = spec["resources"]
-    proofs, _ = compose.measurement_proofs(spec)
-    # Only the family measurement is present on this frame.
     effective, intervals, _ = resolve_reference_profiles(
         resources["target_references"],
         resources["reference_profiles"],
         {},
         resources["reference_intervals"],
         factor_context=resources["reference_aging"],
-        measurement_proofs={WFF_MEASUREMENT_BINDING: proofs[WFF_MEASUREMENT_BINDING]},
     )
-    prepared = prepare_calibration_columns(
-        tables, _bindings(family_intervals=True), intervals=intervals
-    )
-    bands = [f"wff_income_b{i:02d}_indicator" for i in range(1, 9)]
-    np.testing.assert_array_equal(prepared["family"][bands], np.eye(8, dtype=bool))
-    frame = Frame(
-        prepared,
-        EntitySchema(group_entities=("household", "family")),
-        {"household": Weights(np.ones(len(tables["household"])), WeightKind.DESIGN)},
-    )
+    prepared = prepare_calibration_columns(tables, _bindings(), intervals=intervals)
+    frame = _frame(prepared)
     references = [
         ref
         for ref in _validate_target_references(effective, country="nz")
@@ -337,15 +298,7 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
     )
     problem = build_constraint_matrix(frame, targets, "household")
     assert not problem.skipped
-    assert len(problem.names) == len(references) == 334
-    assert (
-        sorted(
-            target.filter
-            for target in problem.targets
-            if target.measure == "receives_ftc" and target.filter
-        )
-        == bands
-    )
+    assert len(problem.names) == len(references) == 318
 
 
 def test_household_size_indicators_partition_all_regions_and_include_nine_people():

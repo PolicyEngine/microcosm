@@ -2978,28 +2978,27 @@ class TestSupportRoster:
             counts[row["class"]] = counts.get(row["class"], 0) + 1
         assert counts == {
             "closure_default": 118,
-            "derived": 501,
+            "derived": 483,
             # Rule 1 (d3058): mortgage principal is pending, so no node reads
             # it and the roster leaves it out.
             "normalized": 10,
             "copied": 3,
             "quantile_mapped": 2,
-            # The family target slice now reads WFF flags, so it no
-            # longer needs the family head id as its only column.
-            "structural": 5,
+            # TY2024 WFF count targets are parked pending Wave 4 dollar
+            # targets, so the family target slice reverts to structural head id.
+            "structural": 6,
         }
         classes = {(row["entity"], row["column"]): row["class"] for row in roster}
         assert ("household", "mortgage_principal") not in classes
         assert classes["household", "rent"] == "quantile_mapped"
         assert classes["person", "liquid_financial_assets"] == "normalized"
-        assert classes["family", "receives_wff"] == "derived"
-        assert classes["family", "receives_ftc"] == "derived"
-        assert classes["family", "wff_family_scheme_income_cents"] == "derived"
         assert (
-            classes["family", "wff_family_scheme_income_universe_status"] == "derived"
+            classes["family", "in_work_tax_credit_allowed_children_count"] == "derived"
         )
-        for credit in ("iwtc", "bstc", "mftc"):
+        for credit in ("wff", "ftc", "iwtc", "bstc", "mftc"):
             assert ("family", f"receives_{credit}") not in classes
+        assert ("family", "wff_family_scheme_income_cents") not in classes
+        assert ("family", "wff_family_scheme_income_universe_status") not in classes
         assert classes["person", "individual_income_tax_after_ietc"] == "derived"
         assert (
             classes["person", "winter_energy_payment_amount_per_winter_period"]
