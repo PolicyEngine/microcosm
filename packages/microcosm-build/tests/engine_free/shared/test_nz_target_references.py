@@ -174,7 +174,7 @@ def test_inventory_has_exact_contract_counts_and_named_parking_reasons():
     }
     assert len(_rows("precal_references.json")) == 451
     for filename, active in (
-        ("target_references.json", 162),
+        ("target_references.json", 154),
         # G8-r2c E activates the 235 P1 wage rows and G8-x0 adds 133 rent rows.
         ("precal_references.json", 448),
     ):
@@ -214,9 +214,7 @@ def test_wff_uses_only_recipient_and_supported_child_counts():
     assert len(rows) == 43
     assert {row["ledger_selector"]["period_value"] for row in rows} == {2024}
     assert Counter(row["metadata"]["activation_status"] for row in rows) == {
-        "active": 8,
-        "requires_prerequisites": 8,
-        "parked_policy_shift_or_takeup": 27,
+        "parked_policy_shift_or_takeup": 43,
     }
     assert {(row["entity"], row["measure"]) for row in rows if "filter" not in row} == {
         ("person", "wff_supported_child"),
@@ -263,28 +261,17 @@ def test_wff_uses_only_recipient_and_supported_child_counts():
 
 
 @pytest.mark.parametrize("profile", ["low", "central", "high"])
-def test_composed_fit_uses_only_the_16_selected_wff_counts(profile):
+def test_composed_fit_parks_all_ty2024_wff_counts_for_wave_4(profile):
     spec = compose.load_transport_spec("nz")
     document = compose.transport_resource(
         spec, "target_references", profile_selection={"aging_index": profile}
     )
     rows = document["target_references"]
     active = [row for row in rows if row["metadata"]["activation_status"] == "active"]
-    assert len(active) == 436
-    assert len({row["family"] for row in active}) == 11
+    assert len(active) == 420
+    assert len({row["family"] for row in active}) == 10
     assert all(row["family"] != "accommodation_supplement" for row in rows)
-    assert {
-        row["name"] for row in active if row["family"] == "working_for_families"
-    } == {
-        "ird_ftc_recipient_families",
-        "ird_wff_recipient_families",
-        "ird_wff_supported_children",
-        *(f"ird_wff_recipient_families__children_{n}" for n in (1, 2, 3, 4, "5_plus")),
-        *(
-            f"ird_ftc_recipient_families_by_family_income_band__b{i:02d}"
-            for i in range(1, 9)
-        ),
-    }
+    assert not any(row["family"] == "working_for_families" for row in active)
     exempt = {
         row["name"]
         for row in spec["resources"]["reference_selection"]["resources"][
@@ -297,16 +284,10 @@ def test_composed_fit_uses_only_the_16_selected_wff_counts(profile):
     for row in rows:
         if row["family"] != "working_for_families":
             continue
-        if row["name"] in exempt:
-            assert (
-                row["metadata"]["activation_status"] == "parked_policy_shift_or_takeup"
-            )
-            assert row["metadata"]["criticality"] == "diagnostic"
-            assert "Wave 4" in row["metadata"]["parking_reason"]
-        elif row.get("filter", "").startswith("wff_income_"):
-            assert row["period"] == 2027
-            assert row["value_operation"] == "sum"
-            assert not row.get("value_operands")
+        assert row["name"] in exempt
+        assert row["metadata"]["activation_status"] == "parked_policy_shift_or_takeup"
+        assert row["metadata"]["criticality"] == "diagnostic"
+        assert "Wave 4" in row["metadata"]["parking_reason"]
 
 
 def test_wff_counts_and_winter_energy_payment_match_the_pinned_feed(artifact):
@@ -381,7 +362,7 @@ def test_residual_profiles_have_exact_recipient_rosters_and_preserve_other_targe
         effective = _effective_rows(profile)
         assert (
             sum(row["metadata"]["activation_status"] == "active" for row in effective)
-            == 326
+            == 318
         )
         assert {
             row["ledger_selector"]["geography_id"]
@@ -477,12 +458,11 @@ def test_full_nz_resource_resolves_directly_to_the_strict_compiler_document(prof
     assert receipt["base_intervals_sha256"] == reference_document_sha256(
         _document("reference_intervals.json")
     )
-    # Taxable income, wages and WFF scale. The three native tables stay unscaled.
+    # Taxable income and wages scale. The three native tables stay unscaled.
     assert ["scaling" in table for table in intervals["tables"]] == [
         False,
         False,
         False,
-        True,
         True,
         True,
     ]
@@ -495,8 +475,8 @@ def test_full_nz_resource_resolves_directly_to_the_strict_compiler_document(prof
     parked = [
         row for row in references if row.metadata["activation_status"] != "active"
     ]
-    assert len(active) == 326
-    assert len(parked) == 215
+    assert len(active) == 318
+    assert len(parked) == 223
     assert receipt["base_references_sha256"] == reference_document_sha256(raw)
     assert receipt["effective_references_sha256"] == reference_document_sha256(
         effective
@@ -581,13 +561,7 @@ def test_ageing_profiles_scale_the_24_coarse_rows_and_keep_them_parked(profile):
         tax_transformation,
         age_income_transformation,
         wage_transformation,
-        wff_transformation,
     ) = profiles["dimensions"]["aging_index"]["profiles"][profile]["transformations"]
-    assert wff_transformation["operation"] == "bind_measurement_counts"
-    assert wff_transformation["interval_table_ids"] == [
-        "ird_wff_family_scheme_income_ty2024"
-    ]
-    assert wff_transformation["factor_id"] == f"ird_ty2024_to_ty2027_{profile}"
     assert transformation["count_reference_names"] == _COARSE_COUNTS
     assert transformation["reference_names"] == _COARSE_MONEY
     assert transformation["interval_table_ids"] == ["ird_taxable_income_standin_ty2024"]
@@ -629,7 +603,6 @@ def test_ageing_profiles_scale_the_24_coarse_rows_and_keep_them_parked(profile):
     assert set(scaled_by_id) == {
         "ird_taxable_income_standin_ty2024",
         "ird_wage_salary_standin_ty2026",
-        "ird_wff_family_scheme_income_ty2024",
     }
     assert (
         scaled_by_id["ird_taxable_income_standin_ty2024"]["scaling"]["factor_id"]

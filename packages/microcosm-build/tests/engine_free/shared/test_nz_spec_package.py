@@ -1331,7 +1331,7 @@ class TestReferenceSets:
         assert (
             sum(row.metadata["activation_status"] == "active" for row in references)
             # G8-r2c E activates the 235 P1 wage rows and G8-x0 adds 133 rent rows.
-            == {"calibration": 162, "precal": 448, "holdout": 2}[reference_set]
+            == {"calibration": 154, "precal": 448, "holdout": 2}[reference_set]
         )
 
     def test_pre_calibration_rows_are_not_weight_calibration_targets(self) -> None:
@@ -1540,7 +1540,10 @@ class TestReferenceSets:
         )
         required = set(gate.parameters["required_families"])
         assert required == {
-            reference.family for reference in _references("calibration")
+            reference.family
+            for reference in _references("calibration")
+            if reference.metadata.get("activation_status")
+            != "parked_policy_shift_or_takeup"
         }
         assert HELD_OUT_FAMILIES.isdisjoint(required)
 
@@ -4093,7 +4096,6 @@ class TestDeclaredResources:
             "main_benefits",
             "superannuation",
             "wages_and_salaries",
-            "working_for_families",
         )
         for gate_id, within, selected in (
             ("calibration_per_family_fit", 0.05, families),

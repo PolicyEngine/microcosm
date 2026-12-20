@@ -261,12 +261,13 @@ WFF_UNIVERSE_COLUMN = f"{WFF_INCOME_COLUMN}_universe_status"
 WFF_INCOME_DIMENSION = "family_scheme_income_band_source_label"
 WFF_INCOME_CREDITS = ("wff", "ftc", "iwtc", "bstc")
 WFF_PARKING_REASON = (
-    "G8-w3b lacks a take-up adjustment from TY2024 claims to TY2027 full "
-    "entitlement, especially for MFTC. Budget 2025 introduced first-year Best "
-    "Start income testing for births from April 2026. The 2026 IWTC increase "
-    "changed which families receive IWTC or any WFF at a given income. Wave 4 "
-    "will use FY2026/27 Vote Revenue Main Estimates for credit amounts "
-    "(PolicyEngine/chronicle#500)."
+    "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked "
+    "in Wave 3: between TY2024 and TY2027 the FTC abatement threshold "
+    "($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), "
+    "IWTC rate, and Budget 2025 first-year Best Start targeting shifted "
+    "eligibility across bands, and IRD claims differ from full-take-up model "
+    "entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main "
+    "Estimates credit amounts from PolicyEngine/chronicle#500."
 )
 WFF_CHILD_COUNTS = (
     ("1", ("1_child",)),
@@ -767,17 +768,6 @@ def calibration_bindings():
                 "entity": "person",
                 "name": f"ird_wage_salary_standin_band_{band_id}_indicator",
                 "interval": {"table": WAGE_STANDIN_TABLE, "band": band_id},
-            }
-        )
-    for band_id, lower, _ in _wff_income_bands():
-        columns.append(
-            {
-                "entity": "family",
-                "name": f"wff_income_{band_id}_indicator",
-                "interval_bands": {
-                    "table": WFF_INCOME_TABLE,
-                    "bands": ["nil", band_id] if lower is None else [band_id],
-                },
             }
         )
     for age_code, _, _, low, high in IRD_AGE_INCOME_BANDS:
@@ -2500,7 +2490,7 @@ def _wff_rows(inventory):
             contract="ird_wff_recipient_families",
             measure=f"receives_{credit}",
             label=fact["layout"]["measure_label"],
-            parked=credit not in {"wff", "ftc"},
+            parked=True,
         )
     children = inventory.one(
         "ird_wff_statistics.ty2024.supported_children",
@@ -2514,6 +2504,7 @@ def _wff_rows(inventory):
         contract="ird_wff_supported_children",
         measure="wff_supported_child",
         label=children["layout"]["measure_label"],
+        parked=True,
     )
 
     for code, members in WFF_CHILD_COUNTS:
@@ -2536,6 +2527,7 @@ def _wff_rows(inventory):
             filter_column=f"wff_children_{code}_indicator",
             label=f"WFF recipient families with {count} supported "
             + ("child" if code == "1" else "children"),
+            parked=True,
         )
         if len(measures) > 1:
             selector["source_measure_id"] = measures
@@ -2572,8 +2564,8 @@ def _wff_rows(inventory):
                 measure=f"receives_{credit}",
                 filter_column=f"wff_income_{band}_indicator",
                 label=f"{credit.upper()} recipient families with scheme income {bounds}",
-                parked=credit != "ftc",
-                age_income=credit == "ftc",
+                parked=True,
+                age_income=False,
             )
             selector["dimension_values"][WFF_INCOME_DIMENSION] = labels
     return rows
@@ -2850,7 +2842,6 @@ def _reference_intervals(inventory):
     tables.append(wage_interval_table(_wage_labels(inventory)))
     tables.append(_coarse_table())
     tables.append(_coarse_wage_table())
-    tables.append(_wff_income_table())
     return {
         "schema_version": 1,
         "country": "nz",
@@ -3037,18 +3028,6 @@ def _reference_profiles(inventory, rows, family_declaration):
                                 ],
                                 "interval_table_ids": [WAGE_STANDIN_TABLE],
                                 "required_measurement_binding": WAGE_MEASUREMENT_BINDING,
-                            },
-                            {
-                                "operation": "bind_measurement_counts",
-                                "factor_id": f"ird_ty2024_to_ty2027_{profile}",
-                                "reference_names": [
-                                    row["name"]
-                                    for row in rows
-                                    if row["metadata"].get("interval_table_id")
-                                    == WFF_INCOME_TABLE
-                                ],
-                                "interval_table_ids": [WFF_INCOME_TABLE],
-                                "required_measurement_binding": WFF_MEASUREMENT_BINDING,
                             },
                         ]
                     }

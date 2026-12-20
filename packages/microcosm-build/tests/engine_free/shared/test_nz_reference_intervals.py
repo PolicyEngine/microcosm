@@ -12,13 +12,10 @@ import os
 from fractions import Fraction
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from microcosm.build.calibration_columns import prepare_calibration_columns
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.reference_intervals import (
     classify_records,
@@ -101,7 +98,6 @@ def test_document_validates_under_the_shared_contract_with_declared_semantics():
         "ird_wage_salary_national_ty2026",
         COARSE,
         WAGE_COARSE,
-        WFF,
     ]
     for table in _tables().values():
         assert {
@@ -336,52 +332,15 @@ def test_shared_endpoint_labels_resolve_to_the_ordered_cuts(table, rows, endpoin
     ]
 
 
-@pytest.mark.parametrize(
-    "profile,factor", [("low", 1117460), ("central", 1118491), ("high", 1119519)]
-)
-def test_wff_bands_include_nil_and_split_at_each_aged_cent_boundary(profile, factor):
-    _, intervals, receipt = resolve_reference_profiles(
+def test_wff_table_is_not_activated_while_ty2024_counts_stay_parked():
+    _, intervals, _ = resolve_reference_profiles(
         _document("target_references.json"),
         _document("reference_profiles.json"),
-        {"aging_index": profile},
+        {"aging_index": "central"},
         _document("reference_intervals.json"),
         factor_context=_document("reference_aging.json"),
     )
-    table = validate_interval_document(intervals)[WFF]
-    assert table.entity == "family"
-    assert (
-        receipt["interval_tables"][WFF]["factor_id"]
-        == f"ird_ty2024_to_ty2027_{profile}"
-    )
-    cuts = [
-        Fraction(dollars * 100 * factor, 1_000_000)
-        for dollars in (30_000, 45_000, 60_000, 75_000, 90_000, 110_000, 140_000)
-    ]
-    assert table.cuts == (0, *cuts)
-    cents = [-1, 0, *(value for cut in cuts for value in (int(cut), int(cut) + 1))]
-    families = pd.DataFrame(
-        {
-            "family_id": range(len(cents)),
-            "wff_family_scheme_income_cents": cents,
-            "wff_family_scheme_income_universe_status": "included",
-        }
-    )
-    bindings = _document("calibration_bindings.json")
-    family_bindings = {
-        "schema_version": 1,
-        "required_inputs": {"family": bindings["required_inputs"]["family"]},
-        "input_domains": {"family": bindings["input_domains"]["family"]},
-        "columns": [row for row in bindings["columns"] if row["entity"] == "family"],
-    }
-    prepared = prepare_calibration_columns(
-        {"family": families}, family_bindings, intervals=intervals
-    )["family"]
-    groups = prepared[[f"wff_income_b{i:02d}_indicator" for i in range(1, 9)]]
-    np.testing.assert_array_equal(groups.sum(axis=1), 1)
-    np.testing.assert_array_equal(
-        groups.to_numpy().argmax(axis=1),
-        [0, 0, *(band for i in range(7) for band in (i, i + 1))],
-    )
+    assert WFF not in validate_interval_document(intervals)
 
 
 def test_central_ageing_keeps_fractional_cent_cuts_exactly():
@@ -473,8 +432,7 @@ def test_resolution_is_not_activation_and_no_active_row_requests_the_proxy():
         }
         for band in wage_coarse
     ]
-    wff = _all_tables()[WFF]["bands"][1:]
-    others = indicators - {band["indicator"] for band in [*coarse, *wage_coarse, *wff]}
+    others = indicators - {band["indicator"] for band in [*coarse, *wage_coarse]}
     text = json.dumps(bindings)
     assert not any(name in text for name in proxy | others)
     precal = _document("precal_references.json")["target_references"]

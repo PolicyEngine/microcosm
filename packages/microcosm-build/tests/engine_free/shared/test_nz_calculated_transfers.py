@@ -212,13 +212,15 @@ def test_winter_payment_uses_head_eligibility(calculated_transfers):
     people, _ = calculated_transfers
     winter = people.winter_energy_payment_amount_per_winter_period
     # Households 3 and 4 receive one couple payment when both adults
-    # qualify or when only the partner does. The single adult gets $450.
-    assert winter[people.is_family_adult & (winter > 0)].to_dict() == {
+    # qualify or when only the partner does. The single adult and the
+    # dependent on SLP each receive the single-no-children $450 rate.
+    assert winter[winter > 0].to_dict() == {
         6: 700,
         9: 700,
         10: 700,
         15: 450,
         23: 700,
+        24: 450,
         25: 700,
     }
     # The dependent's SLP cannot disqualify the partner when the head
@@ -238,13 +240,13 @@ def test_only_adults_contribute_to_wff_inputs(calculated_transfers):
     assert families.loc[2, "in_work_or_child_tax_credit_after_abatement"] == 7670
     assert not families.loc[10, "family_has_main_benefit"]
     assert not families.loc[10, "family_has_earnings"]
-    # Both main benefit and NZ Super receipt exclude otherwise eligible
-    # working adults from the model's IWTC and MFTC calculations.
-    for household in (5, 11):
-        assert (
-            families.loc[household, "in_work_or_child_tax_credit_after_abatement"] == 0
-        )
-        assert families.loc[household, "minimum_family_tax_credit"] == 0
+    # Main-benefit receipt excludes household 5 from IWTC and MFTC.
+    assert families.loc[5, "in_work_or_child_tax_credit_after_abatement"] == 0
+    assert families.loc[5, "minimum_family_tax_credit"] == 0
+    # Per IRD guidance, working NZ Super recipients (household 11) still
+    # qualify for IWTC and MFTC.
+    assert families.loc[11, "in_work_or_child_tax_credit_after_abatement"] == 7670
+    assert families.loc[11, "minimum_family_tax_credit"] == pytest.approx(6637.0)
 
     # The 17-year-old parent heads household 8. Only the infant counts.
     assert people.loc[16, "family_role"] == "head"
@@ -268,6 +270,6 @@ def test_wff_totals_and_recipient_counts(calculated_transfers):
             "receives_bstc",
             "receives_mftc",
         ]
-    ].sum().tolist() == [6, 5, 3, 2, 1]
+    ].sum().tolist() == [6, 5, 4, 2, 2]
     supported = people.index[people.wff_supported_child]
     assert supported.tolist() == [3, 4, 5, 11, 17, 20, 21, 24, 26]

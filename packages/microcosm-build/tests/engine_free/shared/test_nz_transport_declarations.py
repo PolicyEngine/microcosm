@@ -1118,19 +1118,28 @@ def test_wff_uses_adult_earnings_hours_and_benefits_and_tests_infants_from_birth
         200,
         100,
     ]
+    # Working NZ Super recipients still qualify for IWTC and MFTC per IRD guidance.
     person.loc[5, "receives_nz_super"] = True
     columns = _run_family_columns("nz.wff.prep", person, family)
-    assert not columns["family", "entitled_to_in_work_tax_credit"].loc[20]
-    assert columns["family", "minimum_family_tax_credit_weekly_periods"].loc[20] == 0
+    assert columns["family", "entitled_to_in_work_tax_credit"].loc[20]
+    assert columns["family", "minimum_family_tax_credit_weekly_periods"].loc[20] == 52
 
 
 def test_wep_partner_payment_depends_on_the_head_and_ignores_a_dependent_on_slp():
-    family = pd.DataFrame({"family_id": [10, 20], "is_partnered": True})
+    family = pd.DataFrame(
+        {
+            "family_id": [10, 20],
+            "is_partnered": True,
+            "is_single": False,
+            "has_dependent_children": True,
+        }
+    )
     person = pd.DataFrame(
         {
             "person_id": range(6),
             "person_family_id": [10, 20] * 3,
             "family_role": ["head"] * 2 + ["partner"] * 2 + ["dependent_child"] * 2,
+            "is_family_adult": [True] * 4 + [False] * 2,
             "receives_any_main_benefit": [False] * 4 + [True, True],
             "receives_nz_super": [False, True, True, True, False, False],
         }
@@ -1138,6 +1147,22 @@ def test_wep_partner_payment_depends_on_the_head_and_ignores_a_dependent_on_slp(
     columns = _run_family_columns("nz.wep.prep", person, family)
     suppressed = columns["person", "partner_already_paid"]
     assert suppressed.index[suppressed].tolist() == [3]
+    assert columns["person", "wep_single_rate"].tolist() == [
+        False,
+        False,
+        False,
+        False,
+        True,
+        True,
+    ]
+    assert columns["person", "wep_has_dependent_children"].tolist() == [
+        True,
+        True,
+        True,
+        True,
+        False,
+        False,
+    ]
 
 
 def test_transport_keeps_other_take_up_thresholds(tmp_path, monkeypatch):
@@ -1231,7 +1256,6 @@ def test_only_the_composed_standins_declare_the_measurement():
     producers = {
         "income.standin": _MEASUREMENT,
         "earnings.cents": "ird_wage_salary_ty2027_v1",
-        "wff.cents": _WFF_MEASUREMENT,
     }
     branches = [
         node.id.removesuffix(".calibrate")
@@ -1250,11 +1274,10 @@ def test_only_the_composed_standins_declare_the_measurement():
             table["id"]: table["scaling"] for table in tables if "scaling" in table
         }
         profile = {"nz.v.V1": "low", "nz.v.V2": "high"}.get(branch, "central")
-        for table in (
-            "ird_taxable_income_standin_ty2024",
-            "ird_wff_family_scheme_income_ty2024",
-        ):
-            assert scaling[table]["factor_id"] == f"ird_ty2024_to_ty2027_{profile}"
+        assert (
+            scaling["ird_taxable_income_standin_ty2024"]["factor_id"]
+            == f"ird_ty2024_to_ty2027_{profile}"
+        )
 
 
 def test_every_calibration_node_has_its_own_standin_as_the_only_writer():
@@ -2039,10 +2062,9 @@ def test_the_income_evidence_readers_name_the_measurement_but_dont_declare_it():
     spec = _spec()
     rows = spec["resources"]["transport_graph"]["nodes"]
     declarers = [row["id"] for row in rows if "measurement_id" in row.get("params", {})]
-    assert declarers == ["nz.earnings.cents", "nz.income.standin", "nz.wff.cents"]
+    assert declarers == ["nz.earnings.cents", "nz.income.standin"]
     by_id = {row["id"]: row for row in rows}
     assert by_id["nz.income.standin"]["params"]["measurement_id"] == _MEASUREMENT
-    assert by_id["nz.wff.cents"]["params"]["measurement_id"] == _WFF_MEASUREMENT
     assert (
         by_id["nz.earnings.cents"]["params"]["measurement_id"]
         == "ird_wage_salary_ty2027_v1"
@@ -2206,7 +2228,6 @@ def test_cell_support_gates_require_the_three_new_variants_and_income_lists_hold
         "main_benefits",
         "superannuation",
         "wages_and_salaries",
-        "working_for_families",
     ]
     assert gates["calibration_per_family_fit"]["parameters"]["families"] == families
     assert (

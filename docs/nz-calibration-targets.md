@@ -101,32 +101,24 @@ under 15) with a matching regional mask. A household may contain several nuclei,
 so these measures retain multiplicities. Region-99 geography support comes from
 G8-m2 (#1393, main 4e31e42e).
 
-**Wave 3 calibration, 19 December 2026.** The 436 active targets span 11
-families. The [NZ target generator](../tools/generate_nz_target_references.py)
-retains 43 IRD TY2024 Working for Families (WFF) counts from Chronicle.
-Sixteen enter the fit. They cover 252,500 Family Tax Credit (FTC) recipient
-families, 328,400 families receiving any WFF, 656,500 supported children,
-five groups by number of children (one through five or more), and eight
-FTC family income bands.
+**Wave 3 calibration, 19 December 2026.** The 420 active targets span 10
+families. All 12 personal income-tax targets now measure tax after the
+independent earner tax credit (`individual_income_tax_after_ietc`), and
+`benefit_expenditure` adds FY2025/26 Treasury Main Estimates Winter Energy
+Payment (`$594.5M`). The graph also evaluates Working for Families (FTC, IWTC,
+MFTC, and 2026–27 Budget 2025 income-tested Best Start) — feeding the IETC
+exclusion — and the ACC earners' levy.
 
 The model approximates family scheme income with the head and partner's
-taxable income. It uses those adults' hours, tax and benefit status and counts
-only dependent children in families with positive WFF entitlement. IRD counts
-claims, so the full-take-up model cannot independently validate WFF take-up.
-Wave 3 excludes families with an adult receiving NZ Super from IWTC and MFTC.
-This modelling restriction is stricter than [IRD's eligibility table](https://www.ird.govt.nz/working-for-families/types/government-payments),
-which allows both credits for qualifying NZ Super recipients.
+taxable income. It uses those adults' hours, tax, and main-benefit status
+(allowing working NZ Super recipients to qualify for IWTC/MFTC per
+[IRD's eligibility table](https://www.ird.govt.nz/working-for-families/types/government-payments)),
+and counts only dependent children in families with positive WFF entitlement.
 
-The count targets retain their published levels. The selected IRD income
-factor ages the seven TY2024 cuts ($30k, $45k, $60k, $75k, $90k, $110k and
-$140k) to TY2027. The central factor is 1.118491. The low and high scenarios
-use the same factors as individual taxable income. The graph compares family
-income in cents against exact scaled cuts. Each finite upper bound is inclusive.
-The first band includes zero. The income bands omit unknown income and the
-published total.
-
-The remaining 27 counts stay out of calibration. The TY2024 MFTC count lacks
-a take-up adjustment for the model's full-year hours proxy. The
+All 43 IRD TY2024 Working for Families counts remain parked in Wave 3
+(`parked_policy_shift_or_takeup`) because between TY2024 and TY2027 the FTC
+abatement threshold (`$42,700 → $44,900`, `+5.2%` vs `+11.85%` wage growth)
+and rate (`27% → 27.5%`), the
 [2026 IWTC increase](https://www.ird.govt.nz/in-work-tax-credit-increase)
 and Budget 2025's [Best Start change](https://www.ird.govt.nz/working-for-families/types/best-start)
 affect the two national component counts and the income bands for those

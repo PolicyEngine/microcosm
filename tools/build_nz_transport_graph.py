@@ -141,16 +141,27 @@ def mapping_document():
 
     # The transport receipt layer owns keyed draws. Donation credits are
     # unreached, and the closure assumes no winter-payment opt-out.
+    dropped_take_up_inputs = {
+        "charitable_or_public_benefit_gift_refund_application_made",
+        "winter_energy_payment_valid_election_not_to_receive_in_force",
+    }
+    found_take_up_inputs = {
+        row["engine_input"]
+        for row in mapping["bindings"]
+        if row["transform"]["kind"] == "take_up_threshold"
+        and row["engine_input"] in dropped_take_up_inputs
+    }
+    if found_take_up_inputs != dropped_take_up_inputs:
+        raise ValueError(
+            "Expected take_up_threshold bindings missing from axiom:nz mapping: "
+            f"{sorted(dropped_take_up_inputs - found_take_up_inputs)!r}."
+        )
     mapping["bindings"] = [
         row
         for row in mapping["bindings"]
         if not (
             row["transform"]["kind"] == "take_up_threshold"
-            and row["engine_input"]
-            in {
-                "charitable_or_public_benefit_gift_refund_application_made",
-                "winter_energy_payment_valid_election_not_to_receive_in_force",
-            }
+            and row["engine_input"] in dropped_take_up_inputs
         )
     ]
     if not any(
@@ -897,13 +908,10 @@ def wff_prep(population, prefix):
     children = col("n_dependent_children")
     has_children = col("has_dependent_children")
     adult = col("is_family_adult")
-    # Wave 3 also excludes NZ Super as a modelling restriction. IRD allows
-    # working NZ Super recipients to qualify for both of these credits.
-    no_benefit = [
-        "and",
-        ["eq", col("family_has_main_benefit"), False],
-        ["eq", col("family_has_nz_super"), False],
-    ]
+    # Per IRD guidance, working NZ Super recipients may receive IWTC and MFTC;
+    # only main-benefit receipt excludes a family here (Student Allowance is
+    # unmodelled).
+    no_benefit = ["eq", col("family_has_main_benefit"), False]
     hours = col("family_full_time_hours")
     income = col(target_refs.WFF_INCOME_COLUMN)
     full_time = col("minimum_family_full_time_earner")
@@ -915,7 +923,6 @@ def wff_prep(population, prefix):
             TAX_SCHEDULE_1_OUTPUT,
             "age",
             "family_role",
-            "receives_nz_super",
             "usual_weekly_hours",
             "acc_earnings_for_earners_levy",
             *main_benefits,
@@ -959,12 +966,6 @@ def wff_prep(population, prefix):
                 ["and", adult, col("receives_any_main_benefit")],
             ),
             (
-                "person",
-                "wff_adult_has_nz_super",
-                "bool",
-                ["and", adult, col("receives_nz_super")],
-            ),
-            (
                 "family",
                 target_refs.WFF_INCOME_COLUMN,
                 "float64",
@@ -975,12 +976,6 @@ def wff_prep(population, prefix):
                 "family_has_main_benefit",
                 "bool",
                 ["max", "wff_adult_has_main_benefit"],
-            ),
-            (
-                "family",
-                "family_has_nz_super",
-                "bool",
-                ["max", "wff_adult_has_nz_super"],
             ),
             (
                 "family",
@@ -1189,16 +1184,6 @@ def wff_nodes(population, prefix, bindings):
         },
     )
     yield wff_prep(population, prefix)
-    yield income_cents_node(
-        f"{prefix}.wff.cents",
-        population,
-        "family",
-        target_refs.WFF_INCOME_COLUMN,
-        target_refs.WFF_CENTS_COLUMN,
-        target_refs.WFF_UNIVERSE_COLUMN,
-        target_refs.WFF_MEASUREMENT_BINDING,
-        include_zero=True,
-    )
     child = "family_tax_credits_best_start"
     yield counterfactual(
         f"{prefix}.wff.best_start",
@@ -1279,8 +1264,8 @@ def credit_and_winter_nodes(population, prefix):
     yield group_columns(
         f"{prefix}.wep.prep",
         population,
-        ["family_role", *receipts],
-        ["is_partnered"],
+        ["family_role", "is_family_adult", *receipts],
+        ["is_partnered", "is_single", "has_dependent_children"],
         [
             (
                 "person",
@@ -1314,6 +1299,26 @@ def credit_and_winter_nodes(population, prefix):
                     ["broadcast", "head_qualifies_for_wep"],
                 ],
             ),
+            (
+                "person",
+                "wep_single_rate",
+                "bool",
+                [
+                    "or",
+                    ["broadcast", "is_single"],
+                    ["eq", col("is_family_adult"), False],
+                ],
+            ),
+            (
+                "person",
+                "wep_has_dependent_children",
+                "bool",
+                [
+                    "and",
+                    ["broadcast", "has_dependent_children"],
+                    col("is_family_adult"),
+                ],
+            ),
         ],
     )
     winter = "winter_energy_payment"
@@ -1325,10 +1330,8 @@ def credit_and_winter_nodes(population, prefix):
             f"{winter}_partnered_rate_and_partner_determined_entitled",
             "partner_already_paid",
         ),
-        override(f"{winter}_single", "is_single", "family"),
-        override(
-            f"{winter}_has_dependent_children", "has_dependent_children", "family"
-        ),
+        override(f"{winter}_single", "wep_single_rate"),
+        override(f"{winter}_has_dependent_children", "wep_has_dependent_children"),
     ]
     defaults = set(closure_inputs(winter, "Person")) - {
         row["column"] for row in overrides
@@ -1344,10 +1347,11 @@ def credit_and_winter_nodes(population, prefix):
                     *receipts,
                     "qualifying_benefit_payable",
                     "partner_already_paid",
+                    "wep_single_rate",
+                    "wep_has_dependent_children",
                     *sorted(defaults),
                 ],
             ),
-            slice_("family", ["is_single", "has_dependent_children"]),
         ],
         [term("person", WEP)],
     )
@@ -1557,11 +1561,9 @@ def calibration_nodes(
         problem_inputs["person"].extend(
             [MEASURE_OUTPUTS["unit"], AFTER_IETC, "employment_income"]
         )
-    # These payments and flags depend on assigned receipts. Only the problem
-    # consumes them, keeping the receipt assignment inputs independent.
-    problem_inputs["person"].extend([*TRANSFER_NZD_COLUMNS, WEP, "wff_supported_child"])
-    problem_inputs["family"].extend(["receives_ftc", "receives_wff"])
-    problem_inputs["family"].extend(target_refs.wff_child_filters())
+    # These payments depend on assigned receipts. Only the problem consumes
+    # them, keeping the receipt assignment inputs independent.
+    problem_inputs["person"].extend([*TRANSFER_NZD_COLUMNS, WEP])
     rows.append(
         node(
             f"{prefix}.targets.problem",
