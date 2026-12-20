@@ -50,7 +50,7 @@ REAL_GOLDEN = GOLDEN.with_name("nz_real_axiom_engine_refs.json")
     reason="needs a rulespec-nz export at the pinned commit at POPULACE_RULESPEC_NZ",
 )
 def test_nz_real_refs_match_their_frozen_copy(tmp_path):
-    """NZ's six real references against a frozen copy (the tree, not the engine).
+    """NZ's real references against a frozen copy (the tree, not the engine).
 
     This check reads NZ's live binding resource and its declared RuleSpec
     commit, unlike the synthetic CI golden. To regenerate intentionally,
@@ -73,6 +73,8 @@ def test_nz_real_refs_match_their_frozen_copy(tmp_path):
     }
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(registry_module, "assert_no_relations", lambda *args: None)
+        # This identity test runs without compiling any dense program.
+        patch.setattr(registry_module, "_check_views", lambda *args: None)
         patch.setattr(
             AxiomEngine,
             "variable_metadata",
@@ -85,7 +87,12 @@ def test_nz_real_refs_match_their_frozen_copy(tmp_path):
             document, Path(RULESPEC_NZ), unit_rule=UNIT_RULE
         )
     refs = dict(sorted(registry.engine_refs.items()))
-    assert all("views" not in json.loads(ref) for ref in refs.values())
+    for row in document["bindings"]:
+        reference = json.loads(refs[row["id"]])
+        if "views" in row:
+            assert reference["views"] == row["views"]
+        else:
+            assert "views" not in reference
     if not REAL_GOLDEN.exists():
         REAL_GOLDEN.write_text(json.dumps(refs, indent=1, sort_keys=True) + "\n")
         pytest.fail(f"Froze {REAL_GOLDEN.name}; commit it at the base and rerun.")

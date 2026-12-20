@@ -420,21 +420,6 @@
           "name": "treasury_an24_01_accommodation_supplement_fiscal_total",
           "activation_status": "requires_harvested_fact_reference",
           "reason": "G8-w3b keeps H3 outside its comparison requests. Activation needs a pinned fact and reviewed scope for the existing Treasury row; G8-y owns the closing step."
-        },
-        {
-          "name": "ird_wff_recipient_families",
-          "activation_status": "requires_receipt_assignment_wff_bindings_and_2026_basis",
-          "reason": "WFF activation needs module bindings, receipt and claim state, and a tax-year-to-model-period bridge. G8-w3b keeps these tripwires exempt; G8-y owns the closing step."
-        },
-        {
-          "name": "ird_iwtc_recipient_families",
-          "activation_status": "requires_receipt_assignment_wff_bindings_and_2026_basis",
-          "reason": "WFF activation needs module bindings, receipt and claim state, and a tax-year-to-model-period bridge. G8-w3b keeps these tripwires exempt; G8-y owns the closing step."
-        },
-        {
-          "name": "ird_wff_recipient_families_by_family_income_band",
-          "activation_status": "requires_harvested_cell_references_wff_bindings_and_2026_basis",
-          "reason": "The income-band comparator needs harvested and pinned cell references. WFF activation needs module bindings, receipt and claim state, and a tax-year-to-model-period bridge. G8-w3b keeps these tripwires exempt; G8-y owns the closing step."
         }
       ]
     },

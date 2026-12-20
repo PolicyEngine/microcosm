@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Generate NZ's reusable pre-calibration gross-up node declarations.
+"""Generate NZ's reusable benefit gross-up nodes and pre-calibration stages.
 
-This generates graph data only. The pinned rules engine evaluates the tax
-schedule. The packaged NZ transport graph remains a separate wiring task.
+The packaged transport graph wires these stages to the pinned rules engine.
 """
 
 from __future__ import annotations
@@ -53,6 +52,34 @@ def _rates_selector(field):
 
 def _super_selector(field):
     return {"binding": "nz_super", "field": field}
+
+
+def _credit_stage(binding, rulespec_url, *, derived=(), exclude=()):
+    """Declare the amounts that can leave a calculation before calibration."""
+    path = binding["rulespec_path"]
+    stage = {
+        "id": f"nz.precal.{binding['id']}",
+        "rules_binding": binding["id"],
+        "rulespec_path": path,
+        "outputs": [
+            {
+                "entity": binding["entity"],
+                "column": column,
+                "purpose": "calibration_measure",
+            }
+            for column in binding["variables"]
+            if column not in exclude
+        ],
+        "citation": (
+            f"{rulespec_url}/{path} (SHA-256 {binding['sha256']}). {binding['notes']}"
+        ),
+    }
+    if derived:
+        stage["derived_outputs"] = [
+            {"entity": entity, "column": column, "purpose": "calibration_measure"}
+            for entity, column in derived
+        ]
+    return stage
 
 
 def documents(nz=NZ):
@@ -346,7 +373,9 @@ def documents(nz=NZ):
                         "column": column,
                         "purpose": "calibration_measure",
                     }
-                    for column in [*gross, *cents]
+                    # Schedule 1 and the independent earner credit share
+                    # the counterfactual that computes tax after IETC.
+                    for column in [*gross, *cents, "individual_income_tax_after_ietc"]
                 ],
                 "citation": (
                     f"{rulespec_url}/{tax['rulespec_path']} (SHA-256 {tax['sha256']}); "
@@ -388,6 +417,23 @@ def documents(nz=NZ):
                     "measure."
                 ),
             },
+            _credit_stage(
+                bindings["family_tax_credits_best_start"],
+                rulespec_url,
+                derived=[("family", "family_best_start_tax_credit")],
+            ),
+            _credit_stage(
+                bindings["family_tax_credits"],
+                rulespec_url,
+                exclude=["family_tax_credit_prescribed_amount"],
+                derived=[("family", "wff_total_entitlement_nzd")],
+            ),
+            _credit_stage(
+                bindings["individual_credits"],
+                rulespec_url,
+                derived=[("person", "individual_income_tax_after_ietc")],
+            ),
+            _credit_stage(bindings["winter_energy_payment"], rulespec_url),
         ],
     }
     return {"benefit_gross_up.json": gross_up, "precalibration_stages.json": stages}

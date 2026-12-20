@@ -796,7 +796,9 @@ def _nz_composition_spec_and_config():
     )
     config = compose.TransportGraphConfig(
         engine_refs={
-            row["id"]: "synthetic:" + row["id"]
+            # Include a terminator so no binding's reference occurs inside
+            # another (e.g. the two views of the family credits module).
+            row["id"]: "synthetic:" + row["id"] + ":"
             for row in resources["axiom_rules_bindings"]["bindings"]
         },
         create_outputs=tuple(
@@ -1001,6 +1003,137 @@ def test_nz_packaged_graph_compiles_with_only_pins_and_money_producers():
     for variant in ("V1", "V2", "V3", "V4", "VHF"):
         assert f"nz.v.{variant}.calibrate" in compiled.order
         assert f"nz.v.{variant}.gap" in compiled.order
+
+
+def _run_family_columns(node_id, person, family):
+    """Run a packaged declaration on just its declared inputs and structural ids."""
+    from microcosm.build.transport.column_kernels import GROUP_COLUMNS
+    from microcosm.graph import KernelContext
+
+    node = _nz_composed()[2].node(node_id)
+    context = KernelContext(
+        node=node,
+        tables={"person": person, "family": family},
+        params=node.params,
+        weights={},
+        strata=None,
+        rng=np.random.default_rng(0),
+    )
+    return GROUP_COLUMNS.run(context).columns
+
+
+def test_wff_counts_and_income_filters_use_exact_source_cuts():
+    # Unordered person rows also distinguish a membership broadcast from
+    # positional assignment. Income is a sum of rounded person amounts.
+    income = np.array(
+        [
+            0,
+            30_000,
+            30_000.01,
+            45_000,
+            45_000.01,
+            60_000,
+            60_000.01,
+            75_000,
+            75_000.01,
+            90_000,
+            90_000.01,
+            110_000,
+            110_000.01,
+            140_000,
+            140_000.01,
+        ]
+    )
+    ids = np.arange(10, 10 + len(income))
+    family = pd.DataFrame(
+        {
+            "family_id": ids,
+            "wff_family_scheme_income": income,
+            "n_dependent_children": np.arange(len(ids)),
+            "family_tax_credit_after_abatement": 0,
+            "in_work_or_child_tax_credit_after_abatement": 0,
+            "family_best_start_tax_credit": 0,
+            "minimum_family_tax_credit": (ids != ids[0]).astype(float),
+            "wff_total_entitlement_nzd": (ids != ids[0]).astype(float),
+        }
+    )
+    person = pd.DataFrame(
+        {
+            "person_id": ids * 10,
+            "person_family_id": ids[::-1],
+            "age": [18] + [17] * (len(ids) - 1),
+        }
+    )
+    columns = _run_family_columns("nz.wff.flags", person, family)
+    for i in range(8):
+        flag = columns["family", f"wff_income_b{i + 1:02}_indicator"]
+        assert flag.index[flag].tolist() == ids[2 * i : 2 * i + 2].tolist()
+    for n in range(1, 5):
+        flag = columns["family", f"wff_children_{n}_indicator"]
+        assert flag.index[flag].tolist() == [ids[n]]
+    large = columns["family", "wff_children_5_plus_indicator"]
+    assert large.index[large].tolist() == ids[5:].tolist()
+    assert columns["person", "wff_supported_child"].tolist() == [
+        False,
+        *([True] * (len(ids) - 2)),
+        False,
+    ]
+
+
+def test_wff_earnings_hours_and_main_benefit_exclusion_are_family_wide():
+    # A couple qualifies at 30 combined hours. A main benefit for either
+    # partner excludes the family from both IWTC and MFTC.
+    family = pd.DataFrame(
+        {
+            "family_id": [10, 20, 30, 40, 50],
+            "n_dependent_children": [1, 2, 1, 1, 0],
+            "is_sole_parent": [True, False, False, False, False],
+            "is_partnered": [False, True, True, True, False],
+        }
+    )
+    person = pd.DataFrame(
+        {
+            "person_id": range(8),
+            "person_family_id": [10, 20, 30, 40, 50, 20, 30, 40],
+            "age": 32,
+            "usual_weekly_hours": [19, 10, 10, 30, 40, 20, 19, 0],
+            "acc_earnings_for_earners_levy": [100, 100, 100, 100, 100, -200, 0, 0],
+            "individual_income_tax_before_credits": 10,
+            "ird_taxable_income_proxy_nzd": 100,
+            "receives_sole_parent_support": False,
+            "receives_supported_living_payment": False,
+            "receives_jobseeker_support": [False] * 7 + [True],
+        }
+    )
+    columns = _run_family_columns("nz.wff.prep", person, family)
+    assert columns["family", "minimum_family_tax_credit_weekly_periods"].tolist() == [
+        0,
+        52,
+        0,
+        0,
+        0,
+    ]
+    assert columns["family", "entitled_to_in_work_tax_credit"].tolist() == [
+        True,
+        True,
+        True,
+        False,
+        False,
+    ]
+    assert columns["family", "family_income_tax_before_credits"].tolist() == [
+        10,
+        20,
+        20,
+        20,
+        10,
+    ]
+    assert columns["family", "wff_family_scheme_income"].tolist() == [
+        100,
+        200,
+        200,
+        200,
+        100,
+    ]
 
 
 def test_nz_create_receives_the_donor_profile_as_canonical_text():
@@ -2020,6 +2153,7 @@ def test_cell_support_gates_require_the_three_new_variants_and_income_lists_hold
         "main_benefits",
         "superannuation",
         "wages_and_salaries",
+        "working_for_families",
     ]
     assert gates["calibration_per_family_fit"]["parameters"]["families"] == families
     assert (

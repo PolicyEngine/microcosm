@@ -33,6 +33,7 @@ from test_support.microcosm_build.reference_intervals import (
     interval_table_fixture,
 )
 from test_support.paths import paths_for
+from tools.generate_nz_target_references import wff_filters
 
 
 def _packaged_bindings():
@@ -266,7 +267,39 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
     ):
         tables["person"][f"receives_{program}"] = True
         tables["person"][f"{program}_annual_gross_transfer_nzd"] = 1.0
-    frame = _frame(prepare_calibration_columns(tables, _bindings()))
+    tables["person"]["winter_energy_payment_amount_per_winter_period"] = 1.0
+    tables["person"]["wff_supported_child"] = tables["person"]["age"] <= 17
+    tables["person"]["person_family_id"] = [0, 1, 2, 3, 4, 5, 6, 7, 0]
+    family = pd.DataFrame(
+        {
+            "family_id": range(8),
+            "n_dependent_children": [1, 2, 3, 4, 5, 6, 7, 1],
+            "wff_family_scheme_income": [
+                30_000,
+                45_000,
+                60_000,
+                75_000,
+                90_000,
+                110_000,
+                140_000,
+                140_001,
+            ],
+        }
+    )
+    for credit in ("ftc", "iwtc", "bstc", "mftc", "wff"):
+        family[f"receives_{credit}"] = True
+    for name, (column, lower, upper) in wff_filters().items():
+        family[name] = family[column].between(
+            -math.inf if lower is None else lower,
+            math.inf if upper is None else upper,
+            inclusive="right",
+        )
+    tables["family"] = family
+    frame = Frame(
+        prepare_calibration_columns(tables, _bindings()),
+        EntitySchema(group_entities=("household", "family")),
+        {"household": Weights(np.ones(len(tables["household"])), WeightKind.DESIGN)},
+    )
     root = paths_for("microcosm-build").package / "src/microcosm/build/nz"
     profiles = json.loads((root / "reference_profiles.json").read_text())
     effective, _, _ = resolve_reference_profiles(
@@ -298,7 +331,7 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
     )
     problem = build_constraint_matrix(frame, targets, "household")
     assert not problem.skipped
-    assert len(problem.names) == len(references) == 317
+    assert len(problem.names) == len(references) == 361
 
 
 def test_household_size_indicators_partition_all_regions_and_include_nine_people():

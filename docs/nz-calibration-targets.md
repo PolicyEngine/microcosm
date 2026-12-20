@@ -101,6 +101,27 @@ under 15) with a matching regional mask. A household may contain several nuclei,
 so these measures retain multiplicities. Region-99 geography support comes from
 G8-m2 (#1393, main 4e31e42e).
 
+**Wave 3 calibration, 19 December 2026.** The
+[NZ target generator](../tools/generate_nz_target_references.py) draws 43
+Working for Families (WFF) counts from the pinned Chronicle feed. IRD's
+TY2024 national counts cover families receiving any credit and each of FTC,
+IWTC, Best Start and MFTC, plus supported children. Five more rows group
+recipient families by child count, pooling five or more. Another 32 rows
+group families receiving any credit, FTC, IWTC or Best Start into eight
+family income bands. Each upper bound is inclusive. The bands omit unknown
+income and the published total.
+
+The model uses positive TY2027 entitlement as a proxy for receipt, sums
+taxable income over family members to approximate family scheme income,
+and keeps the TY2024 counts and dollar cut points fixed. These counts
+therefore cannot independently validate WFF take-up. The IWTC rate change
+makes TY2024 WFF dollars unsuitable for the TY2027 fit. The 12 IRD tax
+targets use Schedule 1 tax less the independent earner tax credit, excluding
+WFF and donation credits. The model omits the additional IR3/PTS rebates
+specified in IRD's definition. The Winter Energy Payment target uses Treasury's
+FY2025/26 Main Estimates projection. All Accommodation Supplement comparators
+remain strictly held out.
+
 **Dollar-level calibration design (numerator/denominator):**
 - **Denominator (full-entitlement modelled $):** our own rules × calibrated population. Treasury DistributionExplorer CSVs (#5) are TAWA-modelled; AS values assigned by TAWA's take-up model; an independent comparison, not full entitlement, for AS; TAWA assumes full take-up for the WFF credits ([TAWA methodology](https://treasury.govt.nz/sites/default/files/2024-08/tawa-model-methodology.pdf), "Modelling take-up").
 - **Numerator (actual $ paid):** MSD Annual Report expenditure schedule (#2) and AN24/01 fiscal totals (#10); IRD WfF expenditure (#4) for in-work credits.

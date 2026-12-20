@@ -1,0 +1,1 @@
+New Zealand calibration now uses 463 targets across 11 families. It calculates Working for Families recipient counts, Winter Energy Payment expenditure, and income tax after the independent earner tax credit. The graph also calculates the ACC earners' levy. Accommodation Supplement remains held out.
