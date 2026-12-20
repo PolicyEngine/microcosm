@@ -1,0 +1,263 @@
+"""Re-baseline draft 2: the large-firm stratum worked out on PUBLISHED CELLS ONLY. No firm table is read.
+
+usage: stratum.py REPO BPE_LARGE_CSV [SIGMA ...]   (SIGMA: log-sd of private turnover per head; the open point)
+"""
+import math, sys
+from pathlib import Path
+import numpy as np, pandas as pd
+from statistics import NormalDist
+REPO, BPE = Path(sys.argv[1]), sys.argv[2]
+for p in (REPO / "packages").glob("*/src"): sys.path.insert(0, str(p))
+F = REPO / "packages/microcosm-build/tests/fixtures/uk"
+from microcosm.build.uk_runtime.firm_sut_ratio import read_uk_firm_sut_source
+Z = NormalDist().inv_cdf
+def lr(total, share):
+    """Largest remainder; ties to the first cell."""
+    share = np.asarray(share, float); x = total * share / share.sum(); n = np.floor(x).astype(int)
+    n[np.argsort(-(x - n), kind="stable")[: int(total) - n.sum()]] += 1; return n
+def section(d):
+    for lo, hi, s in ((1,3,"A"),(5,9,"B"),(10,33,"C"),(35,35,"D"),(36,39,"E"),(41,43,"F"),(45,47,"G"),(49,53,"H"),(55,56,"I"),(58,63,"J"),(64,66,"K"),(68,68,"L"),(69,75,"M"),(77,82,"N"),(84,84,"O"),(85,85,"P"),(86,88,"Q"),(90,93,"R"),(94,96,"S"),(97,98,"T"),(99,99,"U")):
+        if lo <= d <= hi: return s
+bsec = lambda d: "BDE" if section(d) in "BDE" else section(d)
+def slices(n, lo, hi, mean):
+    """n equal slices of a density ~ x^-(a+1) on [lo, hi] whose mean is `mean`; the slice means."""
+    if n == 0: return np.empty(0)
+    def m(a):
+        q = np.linspace(0, 1, 20001)[:-1] + 0.5 / 20000
+        return quant(q, a).mean()
+    def quant(q, a):
+        if abs(a) < 1e-9: return lo * (hi / lo) ** q
+        u, v = lo ** -a, hi ** -a; return (u - q * (u - v)) ** (-1 / a)
+    A, B = -30.0, 30.0
+    for _ in range(80):
+        c = (A + B) / 2
+        if m(c) > mean: A = c
+        else: B = c
+    q = (np.arange(n * 400) + 0.5) / (n * 400); x = quant(q, A).reshape(n, 400).mean(1); return x * mean / x.mean()
+def lognormal(n, lo, mean, sd):
+    """n equal slices of a lognormal left-truncated at lo, with the given mean."""
+    nd = NormalDist(); q = (np.arange(n * 100) + 0.5) / (n * 100)
+    def x(mu):
+        p0 = nd.cdf((math.log(lo) - mu) / sd); return np.exp(mu + sd * np.array([Z(min(p0 + t * (1 - p0), 1 - 1e-12)) for t in q]))
+    A, B = -5.0, 14.0
+    for _ in range(45):
+        c = (A + B) / 2
+        if x(c).mean() > mean: B = c
+        else: A = c
+    return x(A).reshape(n, 100).mean(1)
+# ---------- sources
+rd = lambda p: pd.read_csv(F / p, dtype=str)
+t12 = rd("firm_attributes_2025/ons_legal_status_employment.csv"); ts = rd("firm_attributes_2025/ons_legal_status_turnover.csv")
+for t in (t12, ts): t["enterprises"] = t.enterprises.astype(float); t["legal_status"] = t.legal_status.astype(int)
+groups = sorted(t12.industry_group.unique()); rng = {g: tuple(int(x) for x in (g.split("-") * 2)[:2]) for g in groups}
+grp = lambda d: next(g for g in groups if rng[g][0] <= d <= rng[g][1])
+N12 = {(g, s): int(v) for g, s, v in t12[t12.employment_band == "250+"][["industry_group", "legal_status", "enterprises"]].itertuples(index=False)}
+TS = {(g, s, b): v for g, s, b, v in ts[["industry_group", "legal_status", "turnover_band", "enterprises"]].itertuples(index=False)}
+oe, ot = (rd(f"firm_2024_25/ons_firm_{k}.csv") for k in ("employment", "turnover"))
+oe, ot = (x[x["SIC Code"].fillna("").str.strip().str.isdigit()].assign(d=lambda y: y["SIC Code"].astype(int)).set_index("d") for x in (oe, ot))
+TB = {"0-49": (0, 50), "50-99": (50, 100), "100-249": (100, 250), "250-499": (250, 500), "500-999": (500, 1000), "1000-4999": (1000, 5000), "5000+": (5000, 50000)}
+ot = ot[list(TB)].astype(float); ons250 = oe["250+"].astype(float)
+num = lambda v: float(v) if v not in "cx" else None
+b = pd.read_csv(BPE, dtype=str); B = {(t, k, w): (num(n), None if num(e) is None else num(e) * 1e3, None if num(v) is None else num(v) * 1e3) for t, k, w, n, e, v in b.itertuples(index=False)}
+sut = read_uk_firm_sut_source(F / "firm_sut_industry_2024").target_input_ratio
+hp, hl = (rd(f"firm_2024_25/hmrc_vat_{k}_by_sector.csv") for k in ("population", "liability"))
+hp, hl = ({int(r["Trade_Sector"]): float(r["2024-25"]) for _, r in x.iterrows() if str(r["Trade_Sector"]).strip().isdigit()} for x in (hp, hl))
+HB = [211400, 683700, 280400, 338600, 186700, 184100, 240500, 45800]; VB = [-2910, -300, 2420, 4830, 3970, 6840, 29520, 132800]
+scale = sum(HB) / sum(hp.values()); traders = {d: v * scale for d, v in hp.items()}
+big100 = ot[["100-249", "250-499", "500-999", "1000-4999", "5000+"]].sum(axis=1)
+reg_share = {d: min(1.0, traders.get(d, 0) / big100[d]) if big100[d] else 1.0 for d in ot.index}
+MIN = 25   # a BPE division cell is used on its own from 25 businesses up; smaller ones pool to the section's remainder
+def cell(d, w, what):
+    """BPE employment (1) or turnover (2) per business or per head for division d in band w ('250-499'/'500+')."""
+    s = bsec(d); ds = [x for x in ot.index if bsec(x) == s]
+    own = lambda x: (c := B.get(("6", f"{x:02d}", w))) and c[0] >= MIN and c[1] and (what == 1 or c[2])
+    if own(d): c = B["6", f"{d:02d}", w]; return (c[1] / c[0]) if what == 1 else c[2] / c[1]
+    S = B.get(("5", s, w)) or B["5", "all", w]
+    if what == 2 and S[2] is None: return None
+    u = [B["6", f"{x:02d}", w] for x in ds if own(x)]
+    n, e, v = S[0] - sum(c[0] for c in u), S[1] - sum(c[1] for c in u), (S[2] or 0) - sum(c[2] or 0 for c in u)
+    if n <= 0 or e <= 0 or (what == 2 and v <= 0): n, e, v = S[0], S[1], S[2] or 0
+    return e / n if what == 1 else v / e
+M250, M500, N1000 = 1491e3 / 4290, 1435e3 / 2075, 1970 / 4045
+rows = []
+# ---------- private bodies: division x band from BPE Table 6, counts from Table 12
+cells5 = []
+for g in groups:
+    st = {s: N12.get((g, s), 0) for s in (1, 2, 3, 4)}; n = sum(st.values())
+    if not n: continue
+    ds = [d for d in ot.index if grp(d) == g]
+    secs = sorted({bsec(d) for d in ds}, key=lambda x: min(d for d in ds if bsec(d) == x))
+    cs = [(x, w) for x in secs for w in ("250-499", "500+") if (B.get(("5", x, w)) or (0,))[0]] or [(secs[0], "500+")]
+    def inside(x, w): return [d for d in ds if bsec(d) == x and (B.get(("6", f"{d:02d}", w)) or (0,))[0]] or [ds[0]]
+    whole = lambda x: all(d in ds for d in ot.index if bsec(d) == x)   # only G is cut by the groups
+    size = [B["5", x, w][0] if ("5", x, w) in B and whole(x) else sum((B.get(("6", f"{d:02d}", w)) or (1,))[0] for d in inside(x, w)) for x, w in cs]
+    c, k = [], []
+    for (x, w), m in zip(cs, lr(n, size)):
+        dd = inside(x, w); c += [(d, w) for d in dd]; k += list(lr(m, [(B.get(("6", f"{d:02d}", w)) or (1,))[0] for d in dd]))
+    for (d, w), m in zip(c, k):
+        if m and w == "500+": cells5.append((g, d, m, cell(d, w, 1)))
+        elif m: rows += [(g, d, "P", x, w) for x in slices(m, 250, 499, M250)]
+def odds(theta):
+    p = np.array([2 ** -(m / (m - 500)) for *_, m in cells5]); o = theta * p / (1 - p); p = o / (1 + o)
+    # staff left for the 1,000+ firms must average at least 1,250
+    lim = np.array([(m - M500) / (1250 - M500) for *_, m in cells5]); return np.clip(np.minimum(p, lim), 0, 1)
+tot5 = sum(x[2] for x in cells5); A_, B_ = 0.01, 100.0
+for _ in range(80):
+    c = math.sqrt(A_ * B_)
+    if (odds(c) * [x[2] for x in cells5]).sum() > 1970: B_ = c
+    else: A_ = c
+room5 = np.array([int(math.floor(min(1.0, max(0.0, (m - M500) / (1250 - M500))) * n + 1e-9)) for *_, n, m in cells5]); want5 = odds(A_) * np.array([x[2] for x in cells5])
+k5p = np.minimum(np.floor(want5).astype(int), room5)   # largest remainder to BPE's 1,970, never more than leaves the 1,000+ firms 1,250 staff each
+for i in np.argsort(-np.where(k5p < room5, want5 - np.floor(want5), -1), kind="stable")[: 1970 - k5p.sum()]: k5p[i] += 1
+assert k5p.sum() == 1970 and (k5p <= room5).all()
+print("mean staff of 500+ cells: lowest", round(min(x[3] for x in cells5)), "in division", min(cells5, key=lambda x: x[3])[1], "| draft 2's floor of 800 would bind in", [(x[1], x[2], round(x[3])) for x in cells5 if x[3] < 800])
+for (g, d, n, m), n1 in zip(cells5, k5p):
+    n1 = int(n1); n0 = n - n1; rows += [(g, d, "P", x, "500+") for x in slices(n0, 500, 999, M500)]
+    if n1: rows += [(g, d, "P", x, "500+") for x in slices(n1, 1000, 500000, (n * m - n0 * M500) / n1)]
+# ---------- public bodies (5, 6): class x status headcount from ONS public sector employment, less units under 250
+cls = lambda g: {"84": "O", "85": "P", "86-88": "Q"}.get(g, "other")
+BT = {"0-4": 2.0, "5-9": 5e3 / 710, "10-19": 6e3 / 400, "20-49": 28e3 / 870, "50-99": 58e3 / 810, "100-249": 171e3 / 1045}
+pin = {5: 4020e3, 6: 1977e3}; ctar = {"O": 1665e3, "P": 1658e3, "Q": 2265e3, "other": 409e3}
+small, seed = {}, {}
+for s in (5, 6):
+    for k in ctar:
+        gs = [g for g in groups if cls(g) == k]
+        small[s, k] = sum(t12[(t12.industry_group.isin(gs)) & (t12.legal_status == s) & (t12.employment_band == e)].enterprises.sum() * m for e, m in BT.items())
+        seed[s, k] = small[s, k] + sum(N12.get((g, s), 0) for g in gs) * 5552e3 / 1950
+x = dict(seed)
+for _ in range(2000):
+    for s in pin: f = pin[s] / sum(x[s, k] for k in ctar); x.update({(s, k): x[s, k] * f for k in ctar})
+    for k in ctar: f = ctar[k] / (x[5, k] + x[6, k]); x.update({(s, k): x[s, k] * f for s in pin})
+pub = {}
+for s in (5, 6):
+    for k in ctar: pub[s, k] = (sum(N12.get((g, s), 0) for g in groups if cls(g) == k), x[s, k] - small[s, k])
+def pubstaff(sd): return {c: lognormal(n, 250, j / n, sd) for c, (n, j) in pub.items() if n}
+A_, B_ = 0.3, 2.5
+for _ in range(22):
+    sd = (A_ + B_) / 2; n1 = sum((v >= 1000).sum() for v in pubstaff(sd).values())
+    if n1 > 790: A_ = sd
+    else: B_ = sd
+PS = pubstaff(sd)
+priv_d = pd.Series([r[1] for r in rows]).value_counts()
+rem = {d: max(ons250[d] - priv_d.get(d, 0), 0) for d in ot.index}
+def spread(g, s, staff):
+    """Divisions for a group's non-private bodies, in proportion to ONS's 250+ count less the private ones."""
+    ds = [d for d in ot.index if grp(d) == g]; w = [rem[d] for d in ds]
+    k = lr(len(staff), w if sum(w) else [ons250[d] + 1e-9 for d in ds]); dd = np.repeat(ds, k)
+    perm = np.random.default_rng([2112, s, rng[g][0]]).permutation(len(dd)); return [(g, int(d), s, float(x), "") for d, x in zip(dd[perm], staff)]
+for (s, k), v in PS.items():
+    gs = [g for g in groups if cls(g) == k and N12.get((g, s), 0)]; owner = np.repeat(gs, [N12[g, s] for g in gs])
+    owner = owner[np.random.default_rng([2113, s, ord(k[0])]).permutation(len(owner))]
+    for g in gs: rows += spread(g, s, v[owner == g])
+# ---------- non-profit bodies (7): BPE Table 2 bands; large ones follow ONS's counts above £50m
+g7 = [g for g in groups if N12.get((g, 7), 0)]; n7 = np.array([N12[g, 7] for g in g7]); T = n7.sum()
+def capped(total, w, cap):
+    k = np.zeros(len(cap), int); w = np.array(w, float)
+    while total - k.sum() > 0 and (w * (cap - k)).sum() > 0: k = np.minimum(cap, k + lr(total - k.sum(), w * (k < cap)))
+    return k
+k1 = capped(round(T * 265 / 1100), [TS.get((g, 7, "50000+"), 0) for g in g7], n7); k5 = capped(round(T * 270 / 1100), n7 - k1, n7 - k1)
+P1, P5, P2 = slices(k1.sum(), 1000, 500000, 852e3 / 265), slices(k5.sum(), 500, 999, 189e3 / 270), slices(T - k1.sum() - k5.sum(), 250, 499, 197e3 / 565)
+for i, v in enumerate((P1, P5, P2)):
+    k = (k1, k5, n7 - k1 - k5)[i]; owner = np.repeat(g7, k)[np.random.default_rng([2114, i]).permutation(k.sum())]
+    for g in g7: rows += spread(g, 7, v[owner == g])
+D = pd.DataFrame(rows, columns=["g", "d", "s", "staff", "w"]); D["status"] = 0
+for g in groups:   # private bodies take Table 12's statuses 1-4 in a fixed shuffled order: nothing on disk links status to size at 250+
+    i = D.index[(D.g == g) & (D.s == "P")]; lab = np.repeat([1, 2, 3, 4], [N12.get((g, s), 0) for s in (1, 2, 3, 4)]); assert len(lab) == len(i)
+    D.loc[i, "status"] = lab[np.random.default_rng([2116, rng[g][0]]).permutation(len(lab))] if len(i) else 0
+D.loc[D.s != "P", "status"] = D.s[D.s != "P"].astype(int)
+assert D.groupby(["g", "status"]).size().to_dict() == {k: v for k, v in N12.items() if v}, "Table 12 counts"
+D["staff"] = D.staff.round(); D["sec"] = D.d.map(section)
+# ---------- turnover
+def slot_turnover(sub, total):
+    """Statuses 5-7: within group x status, staff rank takes ONS's turnover slots from the top; above £50m the level is scaled to BPE."""
+    bands = [("50000+", 50000, None), ("10000-49999", 10000, 50000), ("5000-9999", 5000, 10000), ("2000-4999", 2000, 5000), ("1000-1999", 1000, 2000), ("500-999", 500, 1000), ("250-499", 250, 500), ("100-249", 100, 250), ("50-99", 50, 100), ("0-49", 1, 50)]
+    out = pd.Series(0.0, index=sub.index); top = []
+    for (g, s), q in sub.groupby(["g", "s"]):
+        idx = list(q.sort_values("staff", ascending=False, kind="stable").index); i = 0
+        for name, lo, hi in bands:
+            n = int(min(TS.get((g, s, name), 0), len(idx) - i)); take = idx[i : i + n]; i += n
+            if not n: continue
+            if hi is None: top += take
+            else: out[take] = hi * (lo / hi) ** ((np.arange(n) + 0.5) / n)
+        assert i == len(idx), (g, s)
+    need = total - out.sum(); a, b = 0.0, 1e5; st = sub.staff[top]
+    for _ in range(100):
+        c = (a + b) / 2
+        if np.maximum(50000.0, st * c).sum() > need: b = c
+        else: a = c
+    out[top] = np.maximum(50000.0, st * a); return out
+moved = {}
+def private_turnover(sigma):
+    moved.clear()
+    q = D[D.s == "P"]; out = pd.Series(0.0, index=q.index)
+    for (d, w), c in q.groupby(["d", "w"]):
+        tph = cell(d, w, 2)
+        r = np.random.default_rng([2115, d, 0 if w == "500+" else 1]); n = len(c)
+        if tph is None: out[c.index] = 50000 * (0.1) ** (1 - (c.staff.rank(method="first") - 0.5) / n); continue   # K: today's £5m-£50m draw
+        z = np.array([Z((i + 0.5) / n) for i in range(n)])[r.permutation(n)]; x = c.staff * np.exp(sigma * z); out[c.index] = x * (c.staff.sum() * tph) / x.sum()
+    for (x, w), c in q.groupby([q.d.map(bsec), "w"]):   # each section x band keeps BPE Table 5's turnover per head
+        b5 = B.get(("5", x, w))
+        if b5 and b5[2]: out[c.index] *= c.staff.sum() * b5[2] / b5[1] / out[c.index].sum()
+    for g, c in q.groupby("g"):   # no more bodies at £50m or above than ONS counts for the group: the lowest go to just under £50m
+        t = out[c.index]; room = int(sum(TS.get((g, s, "50000+"), 0) for s in (1, 2, 3, 4))); top = t[t >= 50000].sort_values(kind="stable")
+        if len(top) > room:
+            low, keep = top.index[: len(top) - room], top.index[len(top) - room :]; moved[g] = len(low)
+            give = (t[low] - 49999).sum(); out[low] = 49999.0; out[keep] *= 1 + give / t[keep].sum()
+    return out
+print("rows", len(D), "private", (D.s == "P").sum(), "| 1,000+ private", ((D.s == "P") & (D.staff >= 1000)).sum(), "jobs m", round(D[D.s == "P"].staff.sum() / 1e6, 3), "of BPE 11.246 | 1,000+ jobs", round(D[(D.s == "P") & (D.staff >= 1000)].staff.sum() / 1e6, 3), "of 8.320 | theta", round(A_, 2) if 0 else "", "| largest by section", D[D.s == "P"].groupby("sec").staff.max().astype(int).to_dict())
+bp = {"P": "private"}; chk = []
+for s in sorted({bsec(d) for d in D.d}):
+    q = D[(D.s == "P") & (D.d.map(bsec) == s)]; b5 = [B.get(("5", s, w)) for w in ("250-499", "500+")]
+    if b5[0]: chk.append((s, len(q), int(b5[0][0] + b5[1][0]), int(q.staff.sum()), int(b5[0][1] + b5[1][1]), round(q.staff.sum() / (b5[0][1] + b5[1][1]), 3), int((q.staff >= 1000).sum())))
+print(pd.DataFrame(chk, columns=["sec", "n", "BPE n", "jobs", "BPE jobs", "ratio", "1000+"]).to_string(index=False))
+print("public sd", round(sd, 3), "bands 250/500/1000+", [int(((D.s.isin([5, 6])) & (D.staff >= a) & (D.staff < z)).sum()) for a, z in ((250, 500), (500, 1000), (1000, 9e9))], "BPE 615/545/790; jobs by status x class", {k: (n, int(j), round(j / n) if n else 0, int(small[k])) for k, (n, j) in pub.items()})
+print("non-profit bands", [int(((D.s == 7) & (D.staff >= a) & (D.staff < z)).sum()) for a, z in ((250, 500), (500, 1000), (1000, 9e9))], "jobs", D[D.s == 7].staff.sum(), "1,000+ by group", dict(zip(g7, k1)))
+miss = {d: (int(ons250[d]), int((D.d == d).sum())) for d in ot.index if abs(ons250[d] - (D.d == d).sum()) > 15}; print("divisions where the stratum is more than 15 off ONS's 250+ count", miss)
+gov = D.s.isin([5, 6]); np_ = D.s == 7
+D.loc[gov, "T"] = slot_turnover(D[gov], 275112e3); D.loc[np_, "T"] = slot_turnover(D[np_], 70631e3)
+# ---------- registration: no draw. Share by division = HMRC traders over ONS firms above £100k, evenly spaced down the turnover rank
+def today():
+    """Expected top-band figures of today's draw, at starting weights."""
+    v = n = 0
+    for d in ot.index:
+        if section(d) is None: continue
+        c = ot.loc[d, "5000+"] * math.log(5) / math.log(10); n += c; v += c * 40000 / math.log(5) * 0.2 * (1 - sut.get(section(d), .6))
+    return n, v
+n0, v0 = today(); print("today: firms above £10m", round(n0), "propensity", round(45800 / n0, 3), "net VAT at start £bn", round(v0 * 45800 / n0 / 1e6, 1), "so the solve lifts the top band by x", round(132800e3 / (v0 * 45800 / n0), 2))
+for sigma in [float(x) for x in sys.argv[3:]] or [0.5, 0.75, 1.0, 1.25, 1.5]:
+    D.loc[D.s == "P", "T"] = private_turnover(sigma); D["base"] = D["T"].clip(upper=50000.0)
+    cap = {g: sum(TS.get((g, s, "50000+"), 0) for s in (1, 2, 3, 4)) for g in groups}
+    over = {g: (int(((D.s == "P") & (D.g == g) & (D["T"] >= 50000)).sum()), int(cap[g])) for g in groups}
+    bad = {g: v for g, v in over.items() if v[0] > v[1]}
+    D["reg"] = False
+    for (d, s), q in D.groupby(["d", D.s.astype(str)]):
+        i = q.sort_values("T", ascending=False, kind="stable").index; r = np.floor((np.arange(len(i)) + 1) * reg_share[d] + 0.5) > np.floor(np.arange(len(i)) * reg_share[d] + 0.5); D.loc[i, "reg"] = r
+    D["vat"] = np.where(D.reg, 0.2 * D.base * (1 - D.sec.map(lambda s: sut.get(s, .6))), 0.0)
+    edges = np.array([50, 90, 150, 300, 500, 1000, 10000]); hb = np.searchsorted(np.array([0, 90, 150, 300, 500, 1000, 10000]), D.base, side="left")
+    # ONS band x division counts each body leaves
+    tb = pd.cut(D["T"], [0, 50, 100, 250, 500, 1000, 5000, 1e12], right=False, labels=list(TB)); take = pd.crosstab(D.d, tb).reindex(index=ot.index, columns=list(TB), fill_value=0)
+    rest = ot - take; neg = [(d, c, int(ot.loc[d, c]), int(take.loc[d, c])) for d in ot.index for c in TB if rest.loc[d, c] < 0]
+    thr = {d: (round(traders[d]), int(D[(D.d == d)].reg.sum())) for d in traders if d in ot.index}; tneg = {d: v for d, v in thr.items() if v[1] > v[0]}
+    topn, topv = int(D[(hb == 7) & D.reg].shape[0]), D[(hb == 7) & D.reg].vat.sum()
+    nr = sum(rest.loc[d, "5000+"] for d in ot.index) * math.log(5) / math.log(10); vr = sum(max(rest.loc[d, "5000+"], 0) * math.log(5) / math.log(10) * 40000 / math.log(5) * 0.2 * (1 - sut.get(section(d), .6)) for d in ot.index if section(d))
+    need_n, need_v = 45800 - topn, 132800e3 - topv; pr = need_n / nr
+    P = D[D.s == "P"]
+    s36 = P[~P.sec.isin(["K"])].groupby(P.sec).apply(lambda q: round((q["T"] >= 36000).mean(), 2), include_groups=False).to_dict()
+    print(f"\n== sigma {sigma}: private turnover £bn {P['T'].sum()/1e6:.0f}; outside the VAT base {(P['T']-P.base).sum()/P['T'].sum():.3f}; all bodies {D['T'].sum()/1e6:.0f}, outside {(D['T']-D.base).sum()/D['T'].sum():.3f}; private at £50m+ {int((P['T']>=50000).sum())}; registered {int(D.reg.sum())} ({int(P.reg.sum())} private); groups over ONS's £50m+ count: {bad}")
+    print("  negative division x band cells:", neg, "| divisions with more registered than HMRC traders:", tneg)
+    print(f"  top HMRC band: stratum {topn} traders, £{topv/1e6:.1f}bn net VAT ({topv/132800e3:.2f}); the rest needs {need_n:.0f} traders from {nr:.0f} firms (propensity {pr:.3f}) and £{need_v/1e6:.1f}bn, £{need_v/need_n/1e3:.2f}m each; starts at £{vr*pr/1e6:.1f}bn, so x{need_v/(vr*pr):.2f}")
+    F36 = D[D.sec.isin(list("ABCDEFGHIJLMNRS"))]; print("  share of 250+ bodies at £36m+, sections A-J, L-N, R, S pooled:", round((F36["T"] >= 36000).mean(), 3), "; at £10.2m+:", round((F36["T"] >= 10200).mean(), 3), "| moved under £50m by ONS's cap:", dict(moved))
+    print("  stratum traders by HMRC band", [int(((hb == i) & D.reg).sum()) for i in range(8)], "| share at £36m+ by section", s36)
+# ---------- the last spread: lists for the seal
+D.to_csv(Path(BPE).with_name("stratum_last_sigma.csv"), index=False)
+lg = D.assign(c=D.s.map(lambda x: {"P": "private", 7: "non-profit"}.get(x, "public"))); z = lg.groupby(["c", "sec"]).staff.agg(["size", "sum", "max"]); z["largest share of jobs"] = (z["max"] / z["sum"]).round(3); print("\nE15. Largest record by class and section (the curve's shape is ASSUMED)"); print(z.to_string())
+v = pd.DataFrame({"stratum £m": D.groupby("d").vat.sum() / 1e3, "statuses 5-7 £m": D[D.s != "P"].groupby("d").vat.sum() / 1e3}).fillna(0); v["HMRC £m"] = pd.Series(hl); v = v[v["stratum £m"] > v["HMRC £m"]]; print("\nV1. Divisions where the stratum alone pays more net VAT than HMRC's whole sector"); print(v.round(0).astype(int).to_string()); print("statuses 5-7 pay", round(D[D.s != "P"].vat.sum() / 1e6, 2), "of", round(D.vat.sum() / 1e6, 2), "£bn")
+names = ["Negative_or_Zero", "£1_to_Threshold", "£Threshold_to_£150k", "£150k_to_£300k", "£300k_to_£500k", "£500k_to_£1m", "£1m_to_£10m", "Greater_than_£10m"]; L = []
+for i, nm in enumerate(names): L.append(("hmrc_vat_population", nm, HB[i], int(((hb == i) & D.reg).sum())))
+L.append(("ons_firm_population", "total", float(pd.read_csv(F / "firm_2024_25/ons_firm_turnover.csv").iloc[-1]["Total"]), len(D)))
+for d in hp: L.append(("hmrc_vat_population_sector", d, traders[d], int(D[(D.d == d) & D.reg].shape[0])))
+for e in ["0-4", "5-9", "10-19", "20-49", "50-99", "100-249", "250+"]: L.append(("ons_firm_employment", e, oe[e].astype(float).sum(), len(D) if e == "250+" else 0))
+for i, nm in enumerate(names):
+    if i >= 2: L.append(("hmrc_vat_liability", nm, VB[i] * 1e3, round(D[(hb == i) & D.reg].vat.sum(), 3)))
+L = pd.DataFrame(L, columns=["family", "cell", "published", "stratum", ]); L["leftover"] = L.published - L.stratum; L["in the solve"] = ~((L.family == "ons_firm_employment") & (L.cell == "250+")); L.to_csv(Path(BPE).with_name("leftover_targets.csv"), index=False)
+print("\nE14. Leftover targets:", int(L["in the solve"].sum()), "rows in the solve; lowest leftover", L[L["in the solve"]].sort_values("leftover").head(3)[["family", "cell", "published", "stratum", "leftover"]].values.tolist(), "| zero or negative:", L[L["in the solve"] & (L.leftover <= 0)][["family", "cell", "published", "stratum"]].values.tolist())
