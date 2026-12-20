@@ -1,0 +1,131 @@
+{
+  "kind": "uk_firm_rti_section_fixture",
+  "schema_version": 1,
+  "accessed": "2026-12-08",
+  "use": "check only: never a target, never a guard, not a Chronicle source",
+  "concept_notes": [
+    "Industry is the sector of the recipient's PAYE scheme (workbook note 8), not the enterprise's SIC section.",
+    "Payrolled employees are persons, not jobs (notes 3, 4): the mean of the twelve monthly figures, each an average of daily counts.",
+    "Aggregate pay is gross PAYE pay, pensions excluded (notes 6, 12), summed over April 2024 to March 2025; published by industry, not formed.",
+    "T and U are published as one column, kept as the row 'T-U'; the frame has no rows there.",
+    "Calendar months April 2024 to March 2025, not seasonally adjusted; the tax year runs 6 April to 5 April and no adjustment is made."
+  ],
+  "source": {
+    "publisher": "Office for National Statistics with HM Revenue & Customs",
+    "dataset": "Real Time Information statistics reference table, not seasonally adjusted",
+    "landing_page": "https://www.ons.gov.uk/employmentandlabourmarket/peopleinwork/earningsandworkinghours/datasets/realtimeinformationstatisticsreferencetablenonseasonallyadjusted",
+    "url": "https://www.ons.gov.uk/file?uri=/employmentandlabourmarket/peopleinwork/earningsandworkinghours/datasets/realtimeinformationstatisticsreferencetablenonseasonallyadjusted/current/rtinsanov2026.xlsx",
+    "edition": "Earnings and employment from PAYE RTI, UK: November 2026 (17 November 2026)",
+    "file": "rtinsanov2026.xlsx",
+    "size_bytes": 2248167,
+    "sha256": "8aafec63ce93a6a8b299c438faf4ce54a535d9ed331c2e2dc30106b8c163748c",
+    "sheets_read": {
+      "23. Employees (Industry)": "B6:V7 headers, A125:V136",
+      "26. Aggregate pay (Industry)": "B6:V7 headers, A125:V136",
+      "1. Payrolled employees (UK)": "A124:B135 (E4 only)",
+      "4. Aggregate pay (UK)": "A124:B135 (E4 only)"
+    },
+    "label_mapping": {
+      "B Agriculture, forestry and fishing": "A",
+      "C Mining and quarrying": "B",
+      "D Manufacturing": "C",
+      "E Energy production and supply": "D",
+      "F Water supply, sewerage and waste": "E",
+      "G Construction": "F",
+      "H Wholesale and retail; repair of motor vehicles": "G",
+      "I Transportation and storage": "H",
+      "J Accommodation and food service activities": "I",
+      "K Information and communication": "J",
+      "L Finance and insurance": "K",
+      "M Real estate": "L",
+      "N Professional, scientific and technical": "M",
+      "O Administrative and support services": "N",
+      "P Public administration and defence; social security": "O",
+      "Q Education": "P",
+      "R Health and social work": "Q",
+      "S Arts, entertainment and recreation": "R",
+      "T Other service activities": "S",
+      "U Households and Extraterritorial": "T-U"
+    }
+  },
+  "extraction_checks": {
+    "E1": {
+      "passed": true,
+      "sections": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "F",
+        "G",
+        "H",
+        "I",
+        "J",
+        "K",
+        "L",
+        "M",
+        "N",
+        "O",
+        "P",
+        "Q",
+        "R",
+        "S"
+      ],
+      "months": [
+        "April 2024",
+        "May 2024",
+        "June 2024",
+        "July 2024",
+        "August 2024",
+        "September 2024",
+        "October 2024",
+        "November 2024",
+        "December 2024",
+        "January 2025",
+        "February 2025",
+        "March 2025"
+      ],
+      "failures": [],
+      "t_u_blank_months": []
+    },
+    "E2": {
+      "passed": true,
+      "rows": 20
+    },
+    "E3": {
+      "payrolled_employees": {
+        "rows_sum": 30430260.09,
+        "anchor": 30430260.17,
+        "relative_residual": -2.628962159079151e-09
+      },
+      "aggregate_pay_gbp": {
+        "rows_sum": 1189583389652.0,
+        "anchor": 1189583389662.0,
+        "relative_residual": -8.406275675554298e-12
+      },
+      "tolerance": 0.002,
+      "passed": true
+    },
+    "E4": {
+      "tolerance": 0.0001,
+      "employees": {
+        "max_abs_relative_residual": 0.0,
+        "months": 12
+      },
+      "aggregate_pay": {
+        "max_abs_relative_residual": 0.0,
+        "months": 12
+      },
+      "passed": true
+    }
+  },
+  "tool": "tools/extract_uk_firm_rti_section.py",
+  "files": {
+    "paye_rti_section.csv": {
+      "sha256": "bf7d432d5f1cfa6bfe27b385ca646ffb2e529b81746570c29312adc9503ee8f7",
+      "bytes": 1411,
+      "rows": 20
+    }
+  }
+}

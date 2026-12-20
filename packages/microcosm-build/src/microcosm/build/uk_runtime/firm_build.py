@@ -52,6 +52,10 @@ import pandas as pd
 
 from microcosm.build.firms import FIRM_ENTITY, firm_frame, replace_firm_table
 from microcosm.build.trace import sha256_file
+from microcosm.build.uk_runtime.firm_abs_check import (
+    read_uk_firm_abs_check_source,
+    uk_firm_abs_check_record,
+)
 from microcosm.build.uk_runtime.firm_attributes import (
     UK_FIRM_LEGAL_STATUS_EMPLOYMENT_FILE,
     UK_FIRM_LEGAL_STATUS_TURNOVER_FILE,
@@ -131,6 +135,10 @@ from microcosm.build.uk_runtime.firm_paybill_anchor import (
     read_uk_firm_paybill_anchors,
     uk_firm_paybill_anchor_ratios,
 )
+from microcosm.build.uk_runtime.firm_paye_rti_check import (
+    check_uk_firm_paye_rti_check,
+    uk_firm_paye_rti_check_record,
+)
 from microcosm.build.uk_runtime.firm_profit import (
     UK_FIRM_PROFIT_METHOD,
     UK_FIRM_PROFIT_STATUS,
@@ -159,6 +167,10 @@ from microcosm.build.uk_runtime.firm_rd_tax_credits import (
     UK_FIRM_RD_STATUS,
     draw_uk_firm_rd_tax_credits,
     read_uk_firm_rd_source,
+)
+from microcosm.build.uk_runtime.firm_rti_section_check import (
+    check_uk_firm_rti_section_check,
+    uk_firm_rti_section_record,
 )
 from microcosm.build.uk_runtime.firm_rules import (
     UK_FIRM_DATA_YEARS_BY_VINTAGE,
@@ -339,6 +351,9 @@ def build_uk_firm_dataset(
     sut_industry_dir: str | Path | None = None,
     sut_input_ratio: bool = False,
     legal_status_counts: bool = False,
+    abs_check_dir: str | Path | None = None,
+    paye_rti_check: bool = False,
+    rti_section_dir: str | Path | None = None,
     public_headcount_by_industry_dir: str | Path | None = None,
     pay_by_size_dir: str | Path | None = None,
     pay_by_size_post_hoc: bool = False,
@@ -409,6 +424,22 @@ def build_uk_firm_dataset(
     and adds no target. The receipt's ``uk_firm_legal_status_counts`` records
     each cell's targets and moves. Only the T2 reference recipe plus this
     flag has been built at fit size.
+    ``abs_check_dir`` (tier 2 step 4, ``firm_abs_check.py``) reads the
+    pinned ABS 2024 table before the build (so a bad file fails fast), uses
+    it only after the solve, and records the frame against it
+    in ``uk_firm_abs_check``; it is a check and changes no weight or column.
+    ``paye_rti_check`` (needs ``paybill_anchor_dir`` and Table 12 in
+    ``attributes_dir``; tier 2 step 6a, ``firm_paye_rti_check.py``) adds the
+    report-only ``uk_firm_paye_rti_check``: weighted paybill and headcount
+    against the paybill anchors in four groups, and in-frame firm counts by
+    ONS employment band and legal status group against ONS Table 12. It runs
+    after the solve and changes no weight or column.
+    ``rti_section_dir`` (needs ``paye_rti_check``; tier 2 step 6b,
+    ``firm_rti_section_check.py``) holds ONS/HMRC PAYE RTI payrolled
+    employees and pay by SIC section
+    (``tests/fixtures/uk/firm_rti_section_2024_25``) and adds the
+    report-only ``by_section`` to ``uk_firm_paye_rti_check``. It runs after
+    the solve and changes no weight or column.
     ``public_headcount_by_industry_dir`` (needs ``public_sector_dir``; tier 2
     step T4a, ``firm_public_headcount_by_industry.py``; opt-in) holds ONS
     Public sector employment Table 2 and Table 1 March 2025 headcounts
@@ -458,8 +489,10 @@ def build_uk_firm_dataset(
         ("employment_allowance_takeup_dir", employment_allowance_takeup_dir),
         ("consumption_dir", consumption_dir),
         ("vat_composition_dir", vat_composition_dir),
+        ("abs_check_dir", abs_check_dir),
         ("paybill_anchor_dir", paybill_anchor_dir),
         ("rd_tax_credits_dir", rd_tax_credits_dir),
+        ("rti_section_dir", rti_section_dir),
         ("public_headcount_by_industry_dir", public_headcount_by_industry_dir),
         ("pay_by_size_dir", pay_by_size_dir),
     ):
@@ -476,6 +509,17 @@ def build_uk_firm_dataset(
         raise ValueError("pay_by_size_dir needs paybill_dir.")
     if pay_by_size_post_hoc and pay_by_size_dir is None:
         raise ValueError("pay_by_size_post_hoc needs pay_by_size_dir.")
+    if paye_rti_check:
+        check_uk_firm_paye_rti_check(
+            paybill_anchor_dir=paybill_anchor_dir, attributes_dir=attributes_dir
+        )
+    rti_section_source = (
+        check_uk_firm_rti_section_check(
+            rti_section_dir=rti_section_dir, paye_rti_check=paye_rti_check
+        )
+        if rti_section_dir is not None
+        else None
+    )
     if sut_input_ratio != (sut_industry_dir is not None):
         raise ValueError("sut_input_ratio and sut_industry_dir go together.")
     if vat_composition_dir is not None and consumption_dir is None:
@@ -514,6 +558,11 @@ def build_uk_firm_dataset(
 
     recorder = _RecordingRules(rules)
     run_config = dataclasses.replace(config, firm_rules=recorder)
+    # Read before the build so a bad file fails fast; nothing below reads it
+    # until the receipt.
+    abs_source = (
+        None if abs_check_dir is None else read_uk_firm_abs_check_source(abs_check_dir)
+    )
     public_industry_source = None
     if public_headcount_by_industry_dir is not None:
         public_industry_source = read_uk_firm_public_industry_source(
@@ -790,7 +839,9 @@ def build_uk_firm_dataset(
                     "hmrc_rd_statistics": rd_tax_credits_dir is not None,
                     "voa_rating_list": rateable_value_dir is not None,
                     "ons_supply_use": consumption_dir is not None,
-                    "ons_abs": vat_composition_dir is not None,
+                    "ons_abs": (
+                        vat_composition_dir is not None or abs_check_dir is not None
+                    ),
                     "paybill_anchor": paybill_anchor_dir is not None,
                 }
             ),
@@ -997,6 +1048,22 @@ def build_uk_firm_dataset(
             weight,
             anchors,
         )
+        if paye_rti_check:
+            rti_record = uk_firm_paye_rti_check_record(
+                table,
+                anchors,
+                paybill_anchor_dir=paybill_anchor_dir,
+                attributes_dir=attributes_dir,
+            )
+            receipt["inputs"]["paye_rti_check"] = dict(rti_record["files_sha256"])
+            if rti_section_source is not None:
+                rti_record["by_section"] = uk_firm_rti_section_record(
+                    table, anchors, rti_section_source
+                )
+                receipt["inputs"]["rti_section_check"] = dict(
+                    rti_record["by_section"]["file_sha256"]
+                )
+            receipt["uk_firm_paye_rti_check"] = rti_record
     if takeup_source is not None:
         receipt["inputs"]["employment_allowance_takeup"] = dict(takeup_source.sha256)
         receipt["uk_firm_employment_allowance_takeup"] = {
@@ -1065,6 +1132,20 @@ def build_uk_firm_dataset(
             **dict(result.sut_input_ratio or {}),
             "solved_fit": _records(fit),
         }
+    if abs_source is not None:
+        receipt["inputs"]["abs_check"] = {abs_source.file: abs_source.sha256}
+        solved = result.firms
+        receipt["uk_firm_abs_check"] = uk_firm_abs_check_record(
+            turnover_k=solved["annual_turnover_k"].to_numpy(np.float64),
+            inputs_k=solved["annual_input_k"].to_numpy(np.float64),
+            final_weight=solved["firm_weight"].to_numpy(np.float64),
+            base_weight=solved["base_weight"].to_numpy(np.float64),
+            sic_code=solved["sic_code"],
+            source=abs_source,
+            sut_target_input_ratio=(
+                None if sut_source is None else sut_source.target_input_ratio
+            ),
+        )
     if consumption_source is not None:
         uk_firm_division_coicop_shares(consumption_source).to_csv(
             output / UK_FIRM_DIVISION_COICOP_SHARES_FILE, float_format="%.12g"
