@@ -1,0 +1,41 @@
+{
+  "kind": "uk_firm_sut_industry_fixture",
+  "schema_version": 1,
+  "period": "calendar year 2024",
+  "accessed": "2026-12-07",
+  "method": "Figures were read from the downloaded workbook on the access date by tools/extract_uk_firm_sut_industry_tables.py; none was filled from memory. Values are pounds million at current prices as published. Industry accounts are the account rows under Table 2's combined use matrix; trade margins are Table 1's distributors' trading margins.",
+  "identities_checked": [
+    "intermediate consumption + taxes less subsidies on production + compensation of employees + gross operating surplus and mixed income = output at basic prices (each industry, within 3)",
+    "industries sum to Table 2's total column (each account row)"
+  ],
+  "notes": [
+    "Gross operating surplus includes mixed income, the self-employed's return; the table does not split them.",
+    "L68A is the imputed rent of owner-occupiers, output with no firm behind it.",
+    "Compensation of employees (D.1) includes employers' social contributions; wages and salaries alone are D.11."
+  ],
+  "source": {
+    "publisher": "Office for National Statistics",
+    "dataset_title": "Input-output supply and use tables",
+    "landing_page": "https://www.ons.gov.uk/economy/nationalaccounts/supplyandusetables/datasets/inputoutputsupplyandusetables",
+    "url": "https://www.ons.gov.uk/file?uri=/economy/nationalaccounts/supplyandusetables/datasets/inputoutputsupplyandusetables/current/supublicationtablesbb26.xlsx",
+    "edition": "Supply and Use Tables, 1997 - 2024 (consistent with UK National Accounts 2026 Blue Book), released October 2026",
+    "sha256": "716c9e023e95cad60d3ca6affb058540887f436ad21a2f3c0f8f01eec0bbeaa8",
+    "sheets": [
+      "Table 2 - Int Con 2024",
+      "Table 1 - Supply 2024"
+    ],
+    "units": "pounds million, current prices",
+    "licence": "Open Government Licence v3.0"
+  },
+  "tool": "tools/extract_uk_firm_sut_industry_tables.py",
+  "files": {
+    "sut_industry_accounts.csv": {
+      "sha256": "51dfd5c1a236509fd3916d01e0c6005b3ec899659e7398d7146dc7d54fa8d1e6",
+      "bytes": 9333
+    },
+    "sut_trade_margins.csv": {
+      "sha256": "961161e1e0cde756681a05d81c2de51a0874a08623f873174fb4809b65b2a990",
+      "bytes": 95
+    }
+  }
+}
