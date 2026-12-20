@@ -19,6 +19,7 @@
         "min_hard_family_share": 1,
         "min_family_size": 1,
         "families": [
+          "accommodation_supplement",
           "benefit_expenditure",
           "demography",
           "household_structure",
@@ -61,6 +62,7 @@
       "parameters": {
         "default_rtol": 0.05,
         "families": [
+          "accommodation_supplement",
           "benefit_expenditure",
           "demography",
           "household_structure",
@@ -96,6 +98,7 @@
       "criticality": "release_blocking",
       "parameters": {
         "required_families": [
+          "accommodation_supplement",
           "benefit_expenditure",
           "demography",
           "household_structure",
@@ -110,7 +113,7 @@
         ]
       },
       "evidence_absent_blocks": true,
-      "notes": "The active national profile must retain every family of the D1 MC5 calibration set (target_references.json). Accommodation Supplement stays held out (holdout_references.json) and must never be required here. Treasury model outputs (DistributionExplorer, IncomeExplorer) and official Budget reform scores are validation oracles, never calibration targets."
+      "notes": "The active v1 national profile must retain all 12 active calibration families in target_references.json, including Accommodation Supplement (v1 lifts the v0 permanent AS holdout per 2026-12-20 ruling; full-entitlement sensitivity comparators live in entitlement_comparators.json). Treasury model outputs (DistributionExplorer, IncomeExplorer) and official Budget reform scores remain validation oracles, never calibration targets."
     },
     {
       "id": "measurement_prefit",

@@ -254,7 +254,9 @@ def test_net_cents_node_rounds_half_even_ahead_of_every_gross_up():
         if stage["rules_binding"] == "main_benefits_rates"
     ]
     assert [row["column"] for row in rates["derived_outputs"]] == [
-        f"{p}_net_weekly_payment_cents" for p in PROGRAMMES
+        *(f"{p}_net_weekly_payment_cents" for p in PROGRAMMES),
+        "as_precal_cutout_weekly_amount",
+        "as_precal_base_rate_weekly_amount",
     ]
 
 
@@ -319,10 +321,20 @@ def composed_gross_up(tmp_path):
         row for row in _load("axiom_rules_bindings")["bindings"] if row["id"] in wanted
     ]
     spec["resources"]["axiom_rules_bindings"]["bindings"].extend(bindings)
-    # The fixture runs the gross-ups alone.
+    # The fixture runs the gross-ups alone (excluding AS pre-calibration bridge
+    # outputs that live on the full NZ transport graph).
     stages = _load("precalibration_stages")
     stages["stages"] = [
-        stage for stage in stages["stages"] if stage["rules_binding"] in wanted
+        {
+            **stage,
+            "derived_outputs": [
+                row
+                for row in stage.get("derived_outputs", [])
+                if not row["column"].startswith("as_precal_")
+            ],
+        }
+        for stage in stages["stages"]
+        if stage["rules_binding"] in wanted
     ]
     spec["resources"]["precalibration_stages"] = stages
     rows = spec["resources"]["transport_graph"]["nodes"]

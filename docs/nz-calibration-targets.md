@@ -212,8 +212,75 @@ calibrated with `epochs=3000`, `learning_rate=0.05`, `mass="free"`,
   targets within 5% (worst `+3.80%`, `603/610` within 2%), `130/130` demography
   targets within 2% (worst `+1.58%`), source-household ESS `88,498` (gate
   `>= 4,000`, stretch `>= 16,000`), and MC15 `max/positive_median = 4.806`
-  (gate `<= 5.0`). Accommodation Supplement remains strictly held out (`0`
+  (gate `<= 5.0`). Accommodation Supplement remained held out in Wave 4 (`0`
   active calibration targets).
+
+**Wave 5 calibration (v1 steady-state all-targets), 20 December 2026.** Active
+calibration expands from 610 to **612 targets across 12 families** on pinned
+Chronicle feed `f63d953c`, lifting the v0 permanent Accommodation Supplement
+holdout per the 2026-12-20 steady-state ruling so the calibrated NZ microdata
+delivers a full all-targets best guess for external partners (NZ Treasury and
+NZIER):
+
+- **Accommodation Supplement (`accommodation_supplement`, 12th active family,
+  +2 → 612 active targets):**
+  - `msd_accommodation_supplement_recipients_national`: June 2026 MSD national
+    snapshot **`363,309`** recipients (`msd.supplementary_assistance_recipients`,
+    `accommodation_supplement`, `2026-06`) matched against
+    `family.accommodation_supplement_paid_indicator` (`float64` `0.0`/`1.0`).
+  - `treasury_accommodation_assistance_expenditure`: FY2026/27 Vote Social
+    Development Main Estimates **`NZ$2,322,160,000`**
+    (`treasury.benefits_or_related_expenses`, `Accommodation Assistance`,
+    `assertion_policy: allow_source_projection`) matched against
+    `family.accommodation_supplement_paid_annual` (`52 * paid_weekly`).
+- **Pre-calibration Accommodation Supplement & beneficiary-stratified take-up
+  (`nz.as.inputs`, `nz.as.prep`, `nz.as.sole_parent_gross_rate`, `nz.as.cutout`,
+  `nz.as.base_rate`, `nz.as.calc`, `nz.as.flags`):**
+  - Moves the central `nz.as.inputs` group encoder upstream onto `nz.central`
+    (and `{variant}.as.inputs` onto each calibration variant) and evaluates
+    statutory Accommodation Supplement entitlement (`rulespec-nz`
+    `accommodation_supplement/core.yaml`, declared in
+    `precalibration_stages.json`) using the reg 18 non-beneficiary income
+    cutout and the statutory reg 17(2)(b)–(e) base rate (incorporating NZ
+    Superannuation before tax for superannuitant units so calibrated AS
+    includes NZ's ~50k superannuitant AS recipients rather than forcing all
+    363,309 recipients onto working-age families).
+  - Applies an explicit deterministic beneficiary-stratified take-up layer in
+    `nz.as.flags` keyed to `family.family_take_up_seed` (projected from
+    `UnitRole.HEAD`'s `person.take_up_seed`, matching `nz.wff.flags`), grounded
+    in MSD's 2022 New Zealand Income Support Survey Findings Pack 7 [M6]
+    (pp. 14–15, overall self-reported receipt `43.9%`):
+    - **`85%`** (`0.85`) for MSD main-benefit families
+      (`family_has_main_benefit`): sits at the upper 95% confidence bound
+      (~64–84%, bar ~74%) of Pack 7 self-reported main-benefit receipt,
+      correcting for survey under-reporting of AS paid bundled with a main
+      benefit (Pack 7 p. 13).
+    - **`26%`** (`0.26`) for non-main-benefit families (working-age
+      non-beneficiaries and superannuitants): matches Pack 7 p. 15 (~26%,
+      95% CI ~21–32%) directly, and prevents over-assigning AS to
+      superannuitants in the absence of the unmodelled Schedule 5
+      superannuitant income cutoff.
+  - Cleanly separates **full statutory entitlement**
+    (`family.accommodation_supplement_entitled_precal_weekly`, and
+    post-calibration `family.accommodation_supplement_entitled_weekly_payment`
+    across sensitivity scenarios `S0–S5` / `V1–VPT`) from **take-up-adjusted
+    paid AS** (`family.accommodation_supplement_paid_weekly`,
+    `family.accommodation_supplement_paid_annual`,
+    `family.accommodation_supplement_paid_indicator`).
+- **Honest v0 → v1 holdout transition:**
+  - `holdout_references.json` is now empty (`target_references: []`) — NZ v1
+    has no permanent program holdout once Accommodation Supplement is actively
+    calibrated, matching the UK and US specs.
+  - Post-calibration full-statutory-entitlement diagnostic comparators for
+    sensitivity bands (`S0–S5`, `V1–VPT`, `nz.as.bands`,
+    `nz.as.bands.cell_diagnostics`, and `measurement_prefit` evidence
+    `scenario_vsi`/`scenario_vex`/`scenario_vpt`) move to
+    `entitlement_comparators.json` so all 13 sensitivity scenarios continue to
+    compose and run cleanly without pretending AS is held out.
+  - `gates.json` adds `accommodation_supplement` as the 12th required family
+    in `calibration_per_family_fit`, `national_and_region_admin_aggregates`,
+    and `target_profile_coverage`. All 89 Wave 4 parked infeasible/vintage
+    diagnostic targets, 43 TY2024 IRD WFF counts, and MFTC ($8.4M) stay parked.
 
 The 12 IRD tax targets use Schedule 1 tax less the independent earner tax
 credit, excluding WFF and donation credits. The model omits additional
@@ -221,7 +288,8 @@ IR3/PTS rebates. Treasury's FY2025/26 Winter Energy Payment target of
 $594,514,000 includes [qualifying payments](https://www.workandincome.govt.nz/products/a-z-benefits/winter-energy-payment.html)
 outside the model, including Veteran's Pension, Emergency Benefit, Youth
 Payment and Young Parent Payment. The estimated scope difference is 1–2%.
-All Accommodation Supplement comparators remain strictly held out.
+Post-calibration full-statutory-entitlement Accommodation Supplement
+sensitivity comparators live in `entitlement_comparators.json`.
 
 **Dollar-level calibration design (numerator/denominator):**
 - **Denominator (full-entitlement modelled $):** our own rules × calibrated population. Treasury DistributionExplorer CSVs (#5) are TAWA-modelled; AS values assigned by TAWA's take-up model; an independent comparison, not full entitlement, for AS; TAWA assumes full take-up for the WFF credits ([TAWA methodology](https://treasury.govt.nz/sites/default/files/2024-08/tawa-model-methodology.pdf), "Modelling take-up").

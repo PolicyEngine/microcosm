@@ -126,6 +126,8 @@ def _families(rule, schema):
             "rent": 12000.0,
             "mortgage_interest": 0.0,
             "property_tax": 0.0,
+            "as_area": "1",
+            "as_area_alt": "1",
         }
     )
     family, person["person_family_id"] = build_benefit_units(person, household, rule)
@@ -136,7 +138,7 @@ def _families(rule, schema):
     )
 
 
-def _run_calculations(root):
+def _compiled_transport(root):
     spec = compose.load_transport_spec("nz")
     resources = spec["resources"]
     rule = BenefitUnitRule.from_spec(resources["benefit_unit_rule"])
@@ -154,6 +156,23 @@ def _run_calculations(root):
         ),
     )
     compiled = compile_graph(compose.compose_transport_graph(spec, config))
+    return rule, registry, compiled
+
+
+@pytest.fixture(scope="module")
+def nz_dense_runtime():
+    root = os.environ.get("POPULACE_RULESPEC_NZ")
+    if not root:
+        pytest.skip("Set POPULACE_RULESPEC_NZ to the pinned RuleSpec tree.")
+    dense = pytest.importorskip("axiom_rules_engine.dense")
+    if dense.NativeCompiledDenseProgram is None:
+        pytest.skip("Requires the native Axiom dense extension.")
+    root_path = Path(root)
+    rule, registry, compiled = _compiled_transport(root_path)
+    return root_path, rule, registry, compiled
+
+
+def _run_calculations(root, rule, registry, compiled):
     population = Population.from_frame(_families(rule, registry.schema), "nz.open")
     for name in compiled.order:
         if name not in {
@@ -177,14 +196,9 @@ def _run_calculations(root):
 
 
 @pytest.fixture(scope="module")
-def calculated_transfers():
-    root = os.environ.get("POPULACE_RULESPEC_NZ")
-    if not root:
-        pytest.skip("Set POPULACE_RULESPEC_NZ to the pinned RuleSpec tree.")
-    dense = pytest.importorskip("axiom_rules_engine.dense")
-    if dense.NativeCompiledDenseProgram is None:
-        pytest.skip("Requires the native Axiom dense extension.")
-    frame = _run_calculations(Path(root))
+def calculated_transfers(nz_dense_runtime):
+    root, rule, registry, compiled = nz_dense_runtime
+    frame = _run_calculations(root, rule, registry, compiled)
     people = frame.person.set_index("person_id")
     families = frame.table("family").set_index("family_household_id")
     return people, families
@@ -358,3 +372,178 @@ def test_wff_totals_and_recipient_counts(calculated_transfers):
     )
     assert people.receives_any_main_benefit.equals(expected_any_mb)
     assert people.index[people.receives_any_main_benefit].tolist() == [10, 15, 24]
+
+
+def _as_families(rule, schema):
+    """Synthetic 7-household fixture covering every AS take-up and eligibility regime."""
+    # Households:
+    # 1: Single Jobseeker Support beneficiary, seed=0.40 (< 0.85) -> claims AS
+    # 2: Single Jobseeker Support beneficiary, seed=0.90 (>= 0.85) -> skips AS
+    # 3: Single low-income working non-beneficiary, seed=0.10 (< 0.26) -> claims AS
+    # 4: Single low-income working non-beneficiary, seed=0.40 (>= 0.26) -> skips AS
+    # 5: Single NZ Superannuitant (age 70), seed=0.15 (< 0.26) -> claims AS (reg 17 NZS base rate)
+    # 6: Single NZ Superannuitant (age 70), seed=0.50 (>= 0.26) -> skips AS
+    # 7: Single renter with liquid assets $25,000 (> $8,100 limit), seed=0.05 -> ineligible
+    person = pd.DataFrame(
+        [
+            # hh, age, wages, hours, taxable_income, assets, seed, js, nzs
+            (1, 35, 0.0, 0.0, 20000.0, 500.0, 0.40, True, False),
+            (2, 35, 0.0, 0.0, 20000.0, 500.0, 0.90, True, False),
+            (3, 35, 26000.0, 25.0, 26000.0, 500.0, 0.10, False, False),
+            (4, 35, 26000.0, 25.0, 26000.0, 500.0, 0.40, False, False),
+            (5, 70, 0.0, 0.0, 28000.0, 500.0, 0.15, False, True),
+            (6, 70, 0.0, 0.0, 28000.0, 500.0, 0.50, False, True),
+            (7, 35, 0.0, 0.0, 20000.0, 25000.0, 0.05, True, False),
+        ],
+        columns=[
+            "person_household_id",
+            "age",
+            "employment_income",
+            "usual_weekly_hours",
+            "ird_taxable_income_proxy_nzd",
+            "liquid_financial_assets",
+            "take_up_seed",
+            "receives_jobseeker_support",
+            "receives_nz_super",
+        ],
+    )
+    ids = np.arange(1, len(person) + 1)
+    person = person.assign(
+        person_id=ids,
+        partner_person_id=pd.Series(pd.NA, index=person.index, dtype="Int64"),
+        parent_1_person_id=pd.Series(pd.NA, index=person.index, dtype="Int64"),
+        parent_2_person_id=pd.Series(pd.NA, index=person.index, dtype="Int64"),
+        sex="female",
+        legal_marital_status="never_married",
+        has_disability=False,
+        enrolled_full_time=False,
+        nonfarm_self_employment_income=0.0,
+        farm_self_employment_income=0.0,
+        interest_income=0.0,
+        dividend_income=0.0,
+        rental_income=0.0,
+        private_pension_income=0.0,
+        receives_sole_parent_support=False,
+        receives_supported_living_payment=False,
+    )
+    heads = person.groupby("person_household_id").person_id.first()
+    household = pd.DataFrame(
+        {
+            "household_id": heads.index,
+            "reference_person_id": pd.array(heads, dtype="Int64"),
+            "source_household_id": heads.index.astype(str),
+            "donor_support_stratum": "synthetic",
+            "tenure": "rented_private",
+            "rent": 18200.0,  # $350/wk in Area 1 -> positive AS across all eligible regimes
+            "mortgage_interest": 0.0,
+            "property_tax": 0.0,
+            "as_area": "1",
+            "as_area_alt": "1",
+        }
+    )
+    family, person["person_family_id"] = build_benefit_units(person, household, rule)
+    return Frame(
+        {"person": person, "family": family, "household": household},
+        schema,
+        {"household": Weights(np.ones(len(household)), WeightKind.DESIGN)},
+    )
+
+
+def test_accommodation_supplement_precal_and_takeup_with_dense_axiom(
+    nz_dense_runtime,
+):
+    root, rule, registry, compiled = nz_dense_runtime
+    population = Population.from_frame(_as_families(rule, registry.schema), "nz.open")
+    for name in compiled.order:
+        if name not in {
+            "nz.units.attributes",
+            "nz.encode.person",
+            "nz.acc.earners_levy",
+            "nz.tax.schedule_1",
+            "nz.wff.prep",
+        } and not name.startswith("nz.as."):
+            continue
+        if name.startswith(("nz.as.bridge", "nz.as.bands")):
+            continue
+        node = compiled.graph.node(name)
+        context = _project_context(
+            node,
+            population,
+            key="0" * 64,
+            sources={"rulespec_nz": root},
+            tolerances={},
+            numerics={},
+        )
+        result = registry.kernels.get(node.kernel).run(context)
+        with fragmentation_warnings_silenced():
+            population = patch(population, node, result)
+    families = population.frame.table("family").set_index("family_household_id")
+
+    # 1 & 2: Identical Jobseeker Support beneficiaries ($350/wk rent, Area 1);
+    # hh 1 (seed=0.40 < 0.85) claims AS, hh 2 (seed=0.90 >= 0.85) does not.
+    assert families.loc[1, "accommodation_supplement_entitled_precal_weekly"] > 0
+    assert (
+        families.loc[1, "accommodation_supplement_entitled_precal_weekly"]
+        == (families.loc[2, "accommodation_supplement_entitled_precal_weekly"])
+    )
+    assert families.loc[1, "claims_accommodation_supplement"]
+    assert not families.loc[2, "claims_accommodation_supplement"]
+    assert (
+        families.loc[1, "accommodation_supplement_paid_weekly"]
+        == (families.loc[1, "accommodation_supplement_entitled_precal_weekly"])
+    )
+    assert families.loc[1, "accommodation_supplement_paid_annual"] == pytest.approx(
+        52.0 * families.loc[1, "accommodation_supplement_paid_weekly"]
+    )
+    assert families.loc[1, "accommodation_supplement_paid_indicator"] == 1.0
+    assert families.loc[2, "accommodation_supplement_paid_weekly"] == 0.0
+    assert families.loc[2, "accommodation_supplement_paid_annual"] == 0.0
+    assert families.loc[2, "accommodation_supplement_paid_indicator"] == 0.0
+
+    # 3 & 4: Identical low-income working non-beneficiaries ($26k/yr = $500/wk,
+    # $350/wk rent, Area 1); hh 3 (seed=0.10 < 0.26) claims, hh 4 (0.40 >= 0.26) skips.
+    assert families.loc[3, "accommodation_supplement_entitled_precal_weekly"] > 0
+    assert (
+        families.loc[3, "accommodation_supplement_entitled_precal_weekly"]
+        == (families.loc[4, "accommodation_supplement_entitled_precal_weekly"])
+    )
+    assert families.loc[3, "claims_accommodation_supplement"]
+    assert not families.loc[4, "claims_accommodation_supplement"]
+    assert families.loc[3, "accommodation_supplement_paid_indicator"] == 1.0
+    assert families.loc[4, "accommodation_supplement_paid_indicator"] == 0.0
+
+    # 5 & 6: Identical single NZ Superannuitants (age 70, $350/wk rent, Area 1);
+    # reg 17(2)(b)-(e) uses NZ Super before tax (higher than Jobseeker Support)
+    # as the base rate, so the entry threshold is higher and weekly AS is lower
+    # than for a Jobseeker beneficiary at the same rent. hh 5 (seed=0.15 < 0.26)
+    # claims, hh 6 (0.50 >= 0.26) skips.
+    assert families.loc[5, "family_has_nz_super"]
+    assert (
+        families.loc[5, "as_precal_base_rate_weekly_amount"]
+        > (families.loc[1, "as_precal_base_rate_weekly_amount"])
+    )
+    assert families.loc[5, "accommodation_supplement_entitled_precal_weekly"] > 0
+    assert (
+        families.loc[5, "accommodation_supplement_entitled_precal_weekly"]
+        < (families.loc[1, "accommodation_supplement_entitled_precal_weekly"])
+    )
+    assert families.loc[5, "claims_accommodation_supplement"]
+    assert not families.loc[6, "claims_accommodation_supplement"]
+    assert (
+        families.loc[5, "accommodation_supplement_paid_weekly"]
+        == (families.loc[5, "accommodation_supplement_entitled_precal_weekly"])
+    )
+    assert families.loc[5, "accommodation_supplement_paid_annual"] == pytest.approx(
+        52.0 * families.loc[5, "accommodation_supplement_paid_weekly"]
+    )
+    assert families.loc[5, "accommodation_supplement_paid_indicator"] == 1.0
+    assert families.loc[6, "accommodation_supplement_paid_indicator"] == 0.0
+
+    # 7: Beneficiary failing the $8,100 single cash-asset limit ($25,000 assets):
+    # statutory judgment fails (-1.0), so entitled and paid AS are strictly $0.
+    assert families.loc[7, "as_precal_entitlement_requirements"] == -1.0
+    assert not families.loc[7, "as_precal_positive_entitlement"]
+    assert families.loc[7, "accommodation_supplement_entitled_precal_weekly"] == 0.0
+    assert families.loc[7, "accommodation_supplement_paid_weekly"] == 0.0
+    assert families.loc[7, "accommodation_supplement_paid_annual"] == 0.0
+    assert families.loc[7, "accommodation_supplement_paid_indicator"] == 0.0

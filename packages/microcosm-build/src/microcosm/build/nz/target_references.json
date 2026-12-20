@@ -73143,6 +73143,108 @@
       "notes": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
       "value_operation": "sum",
       "expected_member_count": 9
+    },
+    {
+      "name": "msd_accommodation_supplement_recipients_national",
+      "ledger_selector": {
+        "source_name": "msd",
+        "source_measure_id": "recipients",
+        "source_concept": "msd.supplementary_assistance_recipients",
+        "entity_name": "person",
+        "period_type": "month",
+        "period_value": "2026-06",
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "msd_benefit_statistics.month2026_06.national_supplementary_assistance",
+        "dimensions": [
+          "msd_supplementary_assistance_type"
+        ],
+        "dimension_values": {
+          "msd_supplementary_assistance_type": "accommodation_supplement"
+        },
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:ecdce133eeb78feb10d567cc"
+      },
+      "entity": "family",
+      "measure": "accommodation_supplement_paid_indicator",
+      "period": "2026-06",
+      "family": "accommodation_supplement",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "msd_accommodation_supplement_recipients",
+        "activation_status": "active",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "Ministry of Social Development",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "measurement_basis": "June 2026 MSD national Accommodation Supplement recipient snapshot stock (363,309) matched against take-up-adjusted paid family Accommodation Supplement indicator (85% take-up for MSD main-benefit families; 26% for non-main-benefit families including superannuitants, grounded in MSD 2022 Income Support Survey Findings Pack 7 [M6])."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "msd",
+          "label": "Ministry of Social Development"
+        },
+        "category": {
+          "id": "accommodation_supplement",
+          "label": "Accommodation Supplement",
+          "provider_id": "msd"
+        },
+        "target_label": "June 2026 MSD Accommodation Supplement recipients (national)"
+      }
+    },
+    {
+      "name": "treasury_accommodation_assistance_expenditure",
+      "ledger_selector": {
+        "source_name": "treasury",
+        "source_measure_id": "published_expenses_nzd",
+        "source_concept": "treasury.benefits_or_related_expenses",
+        "entity_name": "government",
+        "period_type": "fiscal_year",
+        "period_value": 2026,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "treasury.estimates.fy2026",
+        "dimensions": [
+          "amount_type",
+          "benefit_expense_component"
+        ],
+        "dimension_values": {
+          "amount_type": "Main Estimates",
+          "benefit_expense_component": "Accommodation Assistance"
+        },
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:111551cfa3dd3ec036746c45"
+      },
+      "entity": "family",
+      "measure": "accommodation_supplement_paid_annual",
+      "period": 2026,
+      "family": "accommodation_supplement",
+      "assertion_policy": "allow_source_projection",
+      "metadata": {
+        "contract_target_id": "treasury_accommodation_assistance_expenditure",
+        "activation_status": "active",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "The Treasury",
+        "target_role": "calibration",
+        "reference_set": "calibration",
+        "method_card_row": "MC5",
+        "measurement_basis": "FY2026/27 Treasury Vote Social Development Main Estimates annual Accommodation Assistance appropriation (NZD 2,322,160,000) matched against 52-week annualised take-up-adjusted paid family Accommodation Supplement transfers (85% take-up for MSD main-benefit families; 26% for non-main-benefit families including superannuitants, grounded in MSD 2022 Income Support Survey Findings Pack 7 [M6])."
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "treasury",
+          "label": "The Treasury"
+        },
+        "category": {
+          "id": "accommodation_supplement",
+          "label": "Accommodation Supplement",
+          "provider_id": "treasury"
+        },
+        "target_label": "FY2026/27 Treasury Vote Social Development Main Estimates Accommodation Assistance expenditure"
+      }
     }
   ],
   "target_profile": {

@@ -2991,7 +2991,9 @@ def test_packaged_holdout_references_are_disjoint_from_calibration_references():
             "precal_references", key
         )
         holdout = values("holdout_references", key)
-        assert calibration and holdout
+        # NZ v1 lifted its v0 permanent AS holdout (holdout_references is empty);
+        # any declared holdout rows must remain disjoint from calibration/mass.
+        assert calibration
         assert holdout.isdisjoint(calibration | values("mass_references", key))
     compose_module.validate_transport_calibration_ancestry(spec)
 
@@ -3009,7 +3011,7 @@ def test_packaged_wff_family_rules_require_declared_precalibration_stages(stages
         _precalibration_reference_guard,
         compose_module.validate_transport_calibration_ancestry,
     ):
-        with pytest.raises(ValueError, match=r"nz\.wff\..*benefit-unit"):
+        with pytest.raises(ValueError, match=r"nz\.(as|wff)\..*benefit-unit"):
             guard(spec)
 
 

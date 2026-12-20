@@ -186,8 +186,12 @@ REFERENCE_FILES = {
     "calibration": "target_references.json",
     "precal": "precal_references.json",
     "holdout": "holdout_references.json",
+    "entitlement_comparator": "entitlement_comparators.json",
 }
-HELD_OUT_FAMILIES = {"accommodation_supplement"}
+# NZ v1 lifted the v0 permanent Accommodation Supplement holdout (2026-12-20);
+# full-entitlement sensitivity comparators live in entitlement_comparators.json.
+HELD_OUT_FAMILIES: set[str] = set()
+COMPARATOR_FAMILIES = {"accommodation_supplement"}
 FORBIDDEN_VALUE_KEYS = {"value", "values", "observed", "observed_value"}
 #: The head of rulespec-nz#117, the unmerged Budget-transport draft that
 #: microcosm#821's WFF stage pinned. It must never re-enter the package.
@@ -1285,9 +1289,13 @@ class TestReferenceSets:
             ],
             "precal": ["identity", "sum"],
             "holdout": ["identity"],
+            "entitlement_comparator": ["identity"],
         }[reference_set]
         assert document["allowed_value_operations"] == expected_operations
         rows = document["target_references"]
+        if reference_set == "holdout":
+            assert rows == []
+            return
         assert rows
         assert FORBIDDEN_VALUE_KEYS.isdisjoint(_nested_keys(rows))
         names = [row["name"] for row in rows]
@@ -1317,6 +1325,9 @@ class TestReferenceSets:
         parked = [
             row for row in references if row.metadata["activation_status"] != "active"
         ]
+        if reference_set == "holdout":
+            assert references == []
+            return
         assert parked
         for reference in parked:
             status = reference.metadata["activation_status"]
@@ -1328,14 +1339,18 @@ class TestReferenceSets:
                 "parked_fiscal_year_indexation_vs_snapshot_rate_ceiling",
                 "parked_vintage_gap_nzs2026_exceeds_erp2025_65plus",
             }
-            if reference_set != "holdout":
+            if reference_set != "entitlement_comparator":
                 assert reference.metadata["parking_reason"].strip()
             with pytest.raises(ValueError, match="non-executable placeholder"):
                 compile_ledger_target_references([], [reference], country="nz")
         assert (
             sum(row.metadata["activation_status"] == "active" for row in references)
             # G8-r2c E activates the 235 P1 wage rows and G8-x0 adds 133 rent rows.
-            == {"calibration": 429, "precal": 448, "holdout": 2}[reference_set]
+            == {
+                "calibration": 431,
+                "precal": 448,
+                "entitlement_comparator": 2,
+            }[reference_set]
         )
 
     def test_pre_calibration_rows_are_not_weight_calibration_targets(self) -> None:
@@ -1377,6 +1392,8 @@ class TestReferenceSets:
             "msd_nz_super_recipients_by_age",
             "msd_nz_super_recipients_by_sex",
             "msd_veterans_pension_recipients",
+            "msd_accommodation_supplement_recipients",
+            "treasury_accommodation_assistance_expenditure",
             "treasury_benefit_expenditure",
             "treasury_wff_expenditure",
             "ird_wff_recipient_families",
@@ -1384,7 +1401,7 @@ class TestReferenceSets:
             "ird_wff_recipient_families_by_child_count",
             "ird_wff_recipient_families_by_family_income_band",
         }
-        assert len(references) == 821
+        assert len(references) == 823
         assert {reference.metadata["target_role"] for reference in references} == {
             "calibration"
         }
@@ -1393,7 +1410,11 @@ class TestReferenceSets:
         }
 
     def test_holdout_set_is_validation_only(self) -> None:
-        references = _references("holdout")
+        # v1 lifted the permanent v0 AS holdout; holdout_references.json is
+        # honestly empty while post-calibration full-entitlement comparators
+        # live in entitlement_comparators.json.
+        assert _references("holdout") == []
+        references = _references("entitlement_comparator")
         assert {reference.name for reference in references} == {
             "msd_accommodation_supplement_recipients_national",
             "msd_annual_report_accommodation_assistance_expenditure",
@@ -1402,14 +1423,16 @@ class TestReferenceSets:
         for reference in references:
             assert reference.metadata["target_role"] == "validation"
             assert reference.metadata["criticality"] == "diagnostic"
-            assert reference.family in HELD_OUT_FAMILIES
+            assert reference.family in COMPARATOR_FAMILIES
 
     def test_selected_parked_treasury_reference_is_named_by_preflight(self) -> None:
         from microcosm.build.transport.compose import validate_transport_activation
 
         reference_name = "treasury_an24_01_accommodation_supplement_fiscal_total"
         reference = next(
-            row for row in _rows("holdout") if row["name"] == reference_name
+            row
+            for row in _rows("entitlement_comparator")
+            if row["name"] == reference_name
         )
         assert reference["metadata"]["activation_status"].startswith("requires_")
         spec = {
@@ -1444,9 +1467,6 @@ class TestReferenceSets:
         held = _references("holdout")
         upstream = _references("calibration") + _references("precal")
         assert {reference.family for reference in held} == HELD_OUT_FAMILIES
-        # The AS recipients hold-out and the main-benefit calibration row share
-        # the source msd_quarterly_benefit_facts but not a measure, so they
-        # name different facts (the plan's "filter by fact key").
         assert (
             holdout_leaks(_references("calibration"), _references("precal"), held) == []
         )
@@ -1462,7 +1482,9 @@ class TestReferenceSets:
     def test_source_only_ratio_plant_reaches_a_differently_pinned_holdout(
         self, name: str
     ) -> None:
-        held = next(row for row in _references("holdout") if row.name == name)
+        held = next(
+            row for row in _references("entitlement_comparator") if row.name == name
+        )
         donor = _references("calibration")[0]
         planted = _as_ratio_numerator(
             donor, {"source_name": held.ledger_selector["source_name"]}
@@ -1490,12 +1512,27 @@ class TestReferenceSets:
         self, data, kind: str, target: str, identity: str, insert: bool
     ) -> None:
         sets = {name: _references(name) for name in REFERENCE_FILES}
-        held = data.draw(st.integers(0, len(sets["holdout"]) - 1))
-        sets["holdout"][held], plant = _fresh_hold_out_and_plant(
-            sets["holdout"][held], kind, identity, data
+        # Exercise holdout_leaks using a synthetic holdout cloned from an
+        # entitlement comparator with a fresh base identity (since v1
+        # holdout_references is empty and AS is an active calibration family).
+        template = sets["entitlement_comparator"][
+            data.draw(st.integers(0, len(sets["entitlement_comparator"]) - 1))
+        ]
+        synthetic_base = dataclasses.replace(
+            template,
+            name="synthetic_holdout_ref",
+            family="synthetic_holdout_family",
+            ledger_selector={
+                "source_name": "synthetic_holdout",
+                "source_measure_id": "synthetic_measure",
+                "geography_level": "country",
+                "aggregate_fact_key": "ledger.aggregate_fact.v2:synthetic0000000000000000",
+            },
         )
+        mutated, plant = _fresh_hold_out_and_plant(synthetic_base, kind, identity, data)
+        fresh_held = [mutated]
         # A fresh identity: before the plant, no upstream reference carries it.
-        assume(not holdout_leaks(sets["calibration"], sets["precal"], sets["holdout"]))
+        assume(not holdout_leaks(sets["calibration"], sets["precal"], fresh_held))
         upstream = sets[target]
         if insert:
             donor = data.draw(st.sampled_from(upstream))
@@ -1504,7 +1541,7 @@ class TestReferenceSets:
         else:
             position = data.draw(st.integers(0, len(upstream) - 1))
             upstream[position] = plant(upstream[position])
-        leaks = holdout_leaks(sets["calibration"], sets["precal"], sets["holdout"])
+        leaks = holdout_leaks(sets["calibration"], sets["precal"], fresh_held)
         assert any(
             leak.startswith(f"{target} ") and f": hold-out {kind} " in leak
             for leak in leaks
@@ -4105,6 +4142,7 @@ class TestDeclaredResources:
         spec = load_country_spec("nz")
         gates = {gate.id: gate for gate in spec.gates.gates}
         families = (
+            "accommodation_supplement",
             "benefit_expenditure",
             "demography",
             "household_structure",

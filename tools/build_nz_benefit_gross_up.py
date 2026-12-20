@@ -348,6 +348,18 @@ def documents(nz=NZ):
                         "purpose": "calibration_measure",
                     }
                     for column in net_cents
+                ]
+                + [
+                    {
+                        "entity": "family",
+                        "column": "as_precal_cutout_weekly_amount",
+                        "purpose": "calibration_measure",
+                    },
+                    {
+                        "entity": "family",
+                        "column": "as_precal_base_rate_weekly_amount",
+                        "purpose": "calibration_measure",
+                    },
                 ],
                 "citation": (
                     f"{rulespec_url}/{bindings['main_benefits_rates']['rulespec_path']} "
@@ -404,7 +416,12 @@ def documents(nz=NZ):
                         "entity": "person",
                         "column": nzs_cents,
                         "purpose": "calibration_measure",
-                    }
+                    },
+                    {
+                        "entity": "family",
+                        "column": "as_precal_base_rate_weekly_amount",
+                        "purpose": "calibration_measure",
+                    },
                 ],
                 "citation": (
                     f"{rulespec_url}/{bindings['nz_super']['rulespec_path']} "
@@ -424,7 +441,10 @@ def documents(nz=NZ):
                 bindings["family_tax_credits"],
                 rulespec_url,
                 exclude=["family_tax_credit_prescribed_amount"],
-                derived=[("family", "wff_total_entitlement_nzd")],
+                derived=[
+                    ("family", "wff_total_entitlement_nzd"),
+                    ("family", "as_precal_base_rate_weekly_amount"),
+                ],
             ),
             _credit_stage(
                 bindings["individual_credits"],
@@ -432,6 +452,37 @@ def documents(nz=NZ):
                 derived=[("person", "individual_income_tax_after_ietc")],
             ),
             _credit_stage(bindings["winter_energy_payment"], rulespec_url),
+            {
+                "id": "nz.precal.accommodation_supplement",
+                "rules_binding": "accommodation_supplement",
+                "rulespec_path": bindings["accommodation_supplement"]["rulespec_path"],
+                "outputs": [],
+                "derived_outputs": [
+                    {
+                        "entity": "family",
+                        "column": "as_precal_rounded_weekly_payment",
+                        "purpose": "calibration_measure",
+                    },
+                    {
+                        "entity": "family",
+                        "column": "as_precal_rounded_annual_payment",
+                        "purpose": "calibration_measure",
+                    },
+                    {
+                        "entity": "family",
+                        "column": "as_precal_entitlement_requirements",
+                        "purpose": "classification",
+                    },
+                ],
+                "citation": (
+                    f"{rulespec_url}/{bindings['accommodation_supplement']['rulespec_path']} "
+                    f"(SHA-256 {bindings['accommodation_supplement']['sha256']}). "
+                    "Evaluates statutory Accommodation Supplement entitlement upstream of "
+                    "calibration using the reg 17 base rate (with NZ Superannuation before "
+                    "tax for superannuitant units) and reg 18 non-beneficiary income cutout, "
+                    "feeding the beneficiary-stratified take-up layer."
+                ),
+            },
         ],
     }
     return {"benefit_gross_up.json": gross_up, "precalibration_stages.json": stages}

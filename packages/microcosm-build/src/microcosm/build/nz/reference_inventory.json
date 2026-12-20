@@ -20,7 +20,7 @@
   },
   "reference_counts": {
     "target_references.json": {
-      "total": 821,
+      "total": 823,
       "by_contract": {
         "stats_nz_population_by_age_region": 64,
         "stats_nz_census_households_by_size_region": 152,
@@ -49,10 +49,12 @@
         "ird_wff_recipient_families": 5,
         "ird_wff_supported_children": 1,
         "ird_wff_recipient_families_by_child_count": 5,
-        "ird_wff_recipient_families_by_family_income_band": 32
+        "ird_wff_recipient_families_by_family_income_band": 32,
+        "msd_accommodation_supplement_recipients": 1,
+        "treasury_accommodation_assistance_expenditure": 1
       },
       "by_activation_status": {
-        "active": 429,
+        "active": 431,
         "parked_census_private_dwelling_vs_erp_scope_gap": 84,
         "requires_household_structure_release_evidence": 72,
         "requires_reference_profile_resolution": 80,
@@ -86,6 +88,11 @@
       }
     },
     "holdout_references.json": {
+      "total": 0,
+      "by_contract": {},
+      "by_activation_status": {}
+    },
+    "entitlement_comparators.json": {
       "total": 3,
       "by_contract": {
         "msd_accommodation_supplement_recipients_national": 1,

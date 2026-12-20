@@ -2978,7 +2978,7 @@ class TestSupportRoster:
             counts[row["class"]] = counts.get(row["class"], 0) + 1
         assert counts == {
             "closure_default": 118,
-            "derived": 599,
+            "derived": 601,
             # Rule 1 (d3058): mortgage principal is pending, so no node reads
             # it and the roster leaves it out.
             "normalized": 10,
@@ -2995,6 +2995,8 @@ class TestSupportRoster:
             "family_tax_credit_paid",
             "in_work_tax_credit_paid",
             "best_start_tax_credit_paid",
+            "accommodation_supplement_paid_indicator",
+            "accommodation_supplement_paid_annual",
         ):
             assert classes["family", col] == "derived"
         assert ("family", "minimum_family_tax_credit_paid") not in classes

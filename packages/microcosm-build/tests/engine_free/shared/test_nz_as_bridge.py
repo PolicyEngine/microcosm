@@ -964,7 +964,7 @@ def test_reporting_and_gap_read_the_entitled_payment():
     assert conventions["reporting_cells"]["measure"] == _ENTITLED
     rows = {
         row["metadata"]["holdout_use"]: row
-        for row in resources["holdout_references"]["target_references"]
+        for row in resources["entitlement_comparators"]["target_references"]
         if row["metadata"].get("activation_status") == "active"
     }
     assert rows["accommodation_supplement_recipient_comparator"]["measure"] == _POSITIVE

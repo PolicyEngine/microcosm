@@ -1080,6 +1080,9 @@
       ]
     },
     "holdout_references": {
+      "exempt": []
+    },
+    "entitlement_comparators": {
       "exempt": [
         {
           "name": "treasury_an24_01_accommodation_supplement_fiscal_total",

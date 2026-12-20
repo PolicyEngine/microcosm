@@ -171,6 +171,8 @@ def test_inventory_has_exact_contract_counts_and_named_parking_reasons():
         "msd_nz_super_recipients_by_age": 4,
         "msd_nz_super_recipients_by_sex": 2,
         "msd_veterans_pension_recipients": 1,
+        "msd_accommodation_supplement_recipients": 1,
+        "treasury_accommodation_assistance_expenditure": 1,
         "treasury_benefit_expenditure": 5,
         "treasury_wff_expenditure": 4,
         "ird_wff_recipient_families": 5,
@@ -180,7 +182,7 @@ def test_inventory_has_exact_contract_counts_and_named_parking_reasons():
     }
     assert len(_rows("precal_references.json")) == 451
     for filename, active in (
-        ("target_references.json", 429),
+        ("target_references.json", 431),
         # G8-r2c E activates the 235 P1 wage rows and G8-x0 adds 133 rent rows.
         ("precal_references.json", 448),
     ):
@@ -313,15 +315,16 @@ def test_wff_uses_active_vote_revenue_dollars_and_parks_ty2024_counts():
 
 
 @pytest.mark.parametrize("profile", ["low", "central", "high"])
-def test_composed_fit_has_610_active_targets_and_parks_ty2024_wff_counts(profile):
+def test_composed_fit_has_612_active_targets_and_parks_ty2024_wff_counts(profile):
     spec = compose.load_transport_spec("nz")
     document = compose.transport_resource(
         spec, "target_references", profile_selection={"aging_index": profile}
     )
     rows = document["target_references"]
     active = [row for row in rows if row["metadata"]["activation_status"] == "active"]
-    assert len(active) == 610
+    assert len(active) == 612
     assert Counter(row["family"] for row in active) == {
+        "accommodation_supplement": 2,
         "benefit_expenditure": 4,
         "demography": 130,
         "household_structure": 48,
@@ -334,9 +337,8 @@ def test_composed_fit_has_610_active_targets_and_parks_ty2024_wff_counts(profile
         "wages_and_salaries": 28,
         "working_for_families": 3,
     }
-    assert all(row["family"] != "accommodation_supplement" for row in rows)
-    assert all("accommodation_supplement" not in row["name"] for row in active)
-    # Accommodation Supplement columns never enter nz.targets.problem.
+    # Wave 5 (v1): Accommodation Supplement paid indicator & annual dollars enter
+    # nz.targets.problem, while full-entitlement columns stay post-calibration.
     problem_node = next(
         node
         for node in spec["resources"]["transport_graph"]["nodes"]
@@ -345,7 +347,10 @@ def test_composed_fit_has_610_active_targets_and_parks_ty2024_wff_counts(profile
     problem_cols = [
         column for entry in problem_node["inputs"] for column in entry["columns"]
     ]
-    assert all("accommodation_supplement" not in col for col in problem_cols)
+    assert "accommodation_supplement_paid_indicator" in problem_cols
+    assert "accommodation_supplement_paid_annual" in problem_cols
+    assert "accommodation_supplement_entitled_weekly_payment" not in problem_cols
+    assert "accommodation_supplement_positive_payment_indicator" not in problem_cols
     assert "minimum_family_tax_credit_paid" not in problem_cols
     exempt = {
         row["name"]
@@ -391,7 +396,9 @@ def test_wave4_wff_dollars_ta_population_and_subnational_main_benefits(artifact)
         artifact.facts, _parsed(active_rows), country="nz"
     )
     by_name = {spec.name: spec for spec in registry.specs}
-    assert len(by_name) == 610
+    assert len(by_name) == 612
+    assert by_name["msd_accommodation_supplement_recipients_national"].value == 363309
+    assert by_name["treasury_accommodation_assistance_expenditure"].value == 2322160000
     rows_by_name = {row["name"]: row for row in document["target_references"]}
     # Verify the 89 empirically parked diagnostic rows are absent from active targets.
     assert "ird_taxable_income_people_by_age_band__a15_19__i40k_60k" not in by_name
@@ -655,7 +662,7 @@ def test_residual_profiles_have_exact_recipient_rosters_and_preserve_other_targe
         effective = _effective_rows(profile)
         assert (
             sum(row["metadata"]["activation_status"] == "active" for row in effective)
-            == 509
+            == 511
         )
         assert {
             row["ledger_selector"]["geography_id"]
@@ -762,14 +769,14 @@ def test_full_nz_resource_resolves_directly_to_the_strict_compiler_document(prof
     ]
     assert set(effective) == set(raw) & REFERENCE_DOCUMENT_KEYS
     references = parse_reference_document(effective, country="nz")
-    assert len(references) == 821
+    assert len(references) == 823
     active = [
         row for row in references if row.metadata["activation_status"] == "active"
     ]
     parked = [
         row for row in references if row.metadata["activation_status"] != "active"
     ]
-    assert len(active) == 509
+    assert len(active) == 511
     assert len(parked) == 312
     assert receipt["base_references_sha256"] == reference_document_sha256(raw)
     assert receipt["effective_references_sha256"] == reference_document_sha256(
@@ -1275,7 +1282,7 @@ def test_receipt_snapshots_activate_thirteen_targets_and_keep_vp_unsupported():
             for row in _rows(filename)
             if row["ledger_selector"]["source_name"] == "msd"
         ]
-        expected_count = 296 if filename == "target_references.json" else 14
+        expected_count = 297 if filename == "target_references.json" else 14
         assert len(rows) == expected_count
         core_rows = [
             row
@@ -1652,9 +1659,10 @@ def test_reference_generation_uses_source_templates_independent_of_outputs(
 
 
 def test_h1_count_and_h2_historical_annual_dollars_pin_distinct_source_cells(artifact):
+    assert _rows("holdout_references.json") == []
     rows = [
         row
-        for row in _rows("holdout_references.json")
+        for row in _rows("entitlement_comparators.json")
         if row["metadata"]["activation_status"] == "active"
     ]
     assert [row["name"] for row in rows] == [
@@ -2041,6 +2049,7 @@ _EXECUTABLE = (
     "target_references.json",
     "precal_references.json",
     "holdout_references.json",
+    "entitlement_comparators.json",
     "mass_references.json",
 )
 
