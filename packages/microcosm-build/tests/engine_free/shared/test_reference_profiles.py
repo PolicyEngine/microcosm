@@ -630,6 +630,39 @@ def _effective_cuts(intervals, table_id="reviewed_table"):
     ]
 
 
+def test_count_only_intervals_scale_the_cuts_and_keep_the_counts():
+    references, declarations, context, _ = _interval_inputs()
+    intervals = _interval_document(companions=False)
+    rows = references["target_references"][:2]
+    references["target_references"] = rows
+    for row in rows:
+        row["metadata"]["interval_table_id"] = "reviewed_table"
+    transform = declarations["dimensions"]["aging_index"]["profiles"]["central"][
+        "transformations"
+    ][0]
+    transform["operation"] = "bind_measurement_counts"
+    transform["reference_names"] = transform.pop("count_reference_names")
+    effective, scaled, receipt = resolve_reference_profiles(
+        references, declarations, {}, intervals, factor_context=context
+    )
+    assert _effective_cuts(scaled) == [11_000, None]
+    assert receipt["interval_tables"]["reviewed_table"]["factor_id"] == "toy_factor"
+    for source, result in zip(rows, effective["target_references"], strict=True):
+        assert result["ledger_selector"] == source["ledger_selector"]
+        assert result["value_operation"] == "identity"
+        assert result["value_operands"] == []
+        assert result["metadata"]["activation_status"] == "requires_prerequisites"
+    with pytest.raises(ValueError, match="cannot bypass paired"):
+        resolve_reference_profiles(
+            references, declarations, {}, _interval_document(), factor_context=context
+        )
+    rows[0]["filter"] = rows[1]["filter"]
+    with pytest.raises(ValueError, match="own count filter"):
+        resolve_reference_profiles(
+            references, declarations, {}, intervals, factor_context=context
+        )
+
+
 def test_named_interval_tables_scale_once_with_their_money_factor():
     references, declarations, context, intervals = _interval_inputs(3)
     original = copy.deepcopy((references, declarations, context, intervals))

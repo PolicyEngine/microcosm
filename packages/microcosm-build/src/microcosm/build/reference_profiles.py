@@ -548,8 +548,26 @@ def _interval_table_ids(transform: Mapping) -> list[str]:
 def _validate_interval_companions(
     transform: Mapping, tables: Mapping, by_name: Mapping, declaration: Mapping
 ) -> None:
-    """Every scaled band names exactly one count/money companion pair."""
-    money, counts = _validate_companions(transform, by_name)
+    """Bind scaled bands to paired references or to a count-only roster."""
+    counts_only = transform["operation"] == BIND_MEASUREMENT_COUNTS
+    if counts_only:
+        counts = _validate_count_roster(transform, by_name)
+        count_filters = {}
+        for name in counts:
+            row = by_name[name]
+            key = (
+                row["metadata"].get("interval_table_id"),
+                row.get("entity"),
+                row.get("filter"),
+            )
+            if not all(isinstance(value, str) and value for value in key):
+                raise ValueError(
+                    "Interval counts must name a table, entity and filter."
+                )
+            count_filters[key] = name
+        money = []
+    else:
+        money, counts = _validate_companions(transform, by_name)
     band_money, band_counts = [], []
     for table_id in _interval_table_ids(transform):
         table = tables[table_id]
@@ -561,6 +579,19 @@ def _validate_interval_companions(
                 "Factor and interval table source/target periods are incompatible."
             )
         for band in table.declaration["bands"]:
+            if counts_only:
+                if "count_reference" in band:
+                    raise ValueError(
+                        "Count-only scaling cannot bypass paired references."
+                    )
+                # A binding may pool nil with the first positive band.
+                if band["kind"] == "nil":
+                    continue
+                key = (table.id, table.entity, band["indicator"])
+                if key not in count_filters:
+                    raise ValueError("Each positive band needs its own count filter.")
+                band_counts.append(count_filters[key])
+                continue
             if "count_reference" not in band:
                 raise ValueError(
                     "An interval table without companion references cannot be scaled."
@@ -603,7 +634,9 @@ def _scaled_intervals(
     requests = {}
     for dimension, choice in chosen.items():
         for transform in choice["declaration"].get("transformations", []):
-            if transform.get("operation") != SCALE_MONEY_AND_INTERVALS:
+            if "interval_table_ids" not in transform or transform.get(
+                "operation"
+            ) not in {SCALE_MONEY_AND_INTERVALS, BIND_MEASUREMENT_COUNTS}:
                 continue
             for table_id in _interval_table_ids(transform):
                 if table_id in requests:
@@ -956,6 +989,8 @@ def resolve_reference_profiles(
                     "required_measurement_binding",
                     "metadata",
                 }
+                if operation == BIND_MEASUREMENT_COUNTS:
+                    allowed.add("interval_table_ids")
             if set(transform) - allowed:
                 raise ValueError("Unknown reference transformation fields.")
             if operation not in {
