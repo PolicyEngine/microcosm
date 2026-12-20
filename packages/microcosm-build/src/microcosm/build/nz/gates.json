@@ -28,7 +28,8 @@
           "income_tax",
           "main_benefits",
           "superannuation",
-          "wages_and_salaries"
+          "wages_and_salaries",
+          "working_for_families"
         ]
       },
       "evidence_absent_blocks": true
@@ -69,7 +70,8 @@
           "income_tax",
           "main_benefits",
           "superannuation",
-          "wages_and_salaries"
+          "wages_and_salaries",
+          "working_for_families"
         ],
         "geography_levels": [
           "country",
@@ -103,7 +105,8 @@
           "income_tax",
           "main_benefits",
           "superannuation",
-          "wages_and_salaries"
+          "wages_and_salaries",
+          "working_for_families"
         ]
       },
       "evidence_absent_blocks": true,

@@ -2228,6 +2228,7 @@ def test_cell_support_gates_require_the_three_new_variants_and_income_lists_hold
         "main_benefits",
         "superannuation",
         "wages_and_salaries",
+        "working_for_families",
     ]
     assert gates["calibration_per_family_fit"]["parameters"]["families"] == families
     assert (

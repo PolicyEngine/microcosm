@@ -8,16 +8,16 @@
     "country": "nz",
     "scope": "nz_calibration",
     "source_repo": "PolicyEngine/chronicle",
-    "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+    "source_commit": "f63d953cab1a2f9fbce0e5722b00be1fc90e8386",
     "build": "build-bundle --suite nz -> build-consumer-artifact",
     "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
     "consumer_fact_schema_versions": [
       "chronicle.consumer_fact.v5"
     ],
     "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-    "fact_row_count": 12535,
-    "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
-    "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e"
+    "fact_row_count": 13104,
+    "facts_sha256": "8b81dc5abee01a61ce9bec14555631d2d07c3ad2c40680d27829209dae9acbce",
+    "manifest_sha256": "a6212dfd210364d3447072dd09088b4d1ad73ef02cfefecbad4cda03c61dd3d6"
   },
   "rates_resource": "msd_benefit_rates_20260401.json",
   "rates_sha256": "1d03bcbe2ff34a27e6efe42e69871a71271c4e16fe9e3327f79acb8dba7d6b26",
@@ -498,6 +498,20 @@
     ],
     "msd_benefit_statistics.month2026_06.working_age_by_benefit_and_age": [
       "msd_main_benefit_age_group_source_label",
+      "msd_main_benefit_age_status",
+      "msd_main_benefit_type"
+    ],
+    "msd_benefit_statistics.month2026_06.working_age_regional_by_benefit": [
+      "msd_main_benefit_age_status",
+      "msd_main_benefit_type"
+    ],
+    "msd_benefit_statistics.month2026_06.working_age_regional_recipient_characteristics": [
+      "msd_main_benefit_age_group_source_label",
+      "msd_main_benefit_age_status",
+      "msd_main_benefit_gender",
+      "msd_main_benefit_type"
+    ],
+    "msd_benefit_statistics.month2026_06.working_age_ta_by_benefit": [
       "msd_main_benefit_age_status",
       "msd_main_benefit_type"
     ],

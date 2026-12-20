@@ -1291,13 +1291,25 @@ def _scaled_by_ratio_value(
             f"Ledger target reference {reference.name!r}: scaled_by_ratio "
             f"denominator {denominator!r} must be a finite positive value."
         )
+    max_ratio = (
+        float(reference.value_operands[0]["max_ratio"])
+        if reference.value_operation == "scaled_by_ratio"
+        and "max_ratio" in reference.value_operands[0]
+        else 1.0
+    )
     ratio = numerator / denominator
-    if not math.isfinite(ratio) or ratio <= 0 or ratio > 1:
+    if not math.isfinite(ratio) or ratio <= 0 or ratio > max_ratio:
+        if max_ratio == 1.0:
+            raise ValueError(
+                f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                f"produced ratio {ratio!r} from numerator {numerator!r} and "
+                f"denominator {denominator!r}; a translated cell is a subset "
+                "share of the published cell, so the ratio must lie in (0, 1]."
+            )
         raise ValueError(
             f"Ledger target reference {reference.name!r}: scaled_by_ratio "
             f"produced ratio {ratio!r} from numerator {numerator!r} and "
-            f"denominator {denominator!r}; a translated cell is a subset "
-            "share of the published cell, so the ratio must lie in (0, 1]."
+            f"denominator {denominator!r}; ratio must lie in (0, {max_ratio:g}]."
         )
     value = base * ratio
     if not math.isfinite(value) or value < 0:
@@ -1305,12 +1317,15 @@ def _scaled_by_ratio_value(
             f"Ledger target reference {reference.name!r}: scaled_by_ratio "
             f"produced invalid value {value!r}."
         )
-    return value, {
+    metadata = {
         "ledger_value_base": repr(float(base)),
         "ledger_value_numerator": repr(float(numerator)),
         "ledger_value_denominator": repr(float(denominator)),
         "ledger_value_ratio": repr(float(ratio)),
     }
+    if max_ratio != 1.0:
+        metadata["ledger_value_max_ratio"] = repr(float(max_ratio))
+    return value, metadata
 
 
 def _rolled_forward_by_ratio_value(
@@ -2603,7 +2618,9 @@ def _validate_scaled_by_ratio_operands(
             f"{roles!r}."
         )
     base_overrides = {
-        key for key in operands[0] if key not in {"role", "expected_member_count"}
+        key
+        for key in operands[0]
+        if key not in {"role", "expected_member_count", "max_ratio"}
     }
     if base_overrides:
         raise ValueError(
@@ -2621,6 +2638,18 @@ def _validate_scaled_by_ratio_operands(
             f"LedgerTargetReference {name!r}: scaled_by_ratio base "
             "expected_member_count must be a positive integer."
         )
+    if "max_ratio" in operands[0]:
+        max_ratio = operands[0]["max_ratio"]
+        if (
+            isinstance(max_ratio, bool)
+            or not isinstance(max_ratio, (int, float))
+            or not math.isfinite(float(max_ratio))
+            or not 1.0 < float(max_ratio) <= ROLLED_FORWARD_RATIO_BOUNDS[1]
+        ):
+            raise ValueError(
+                f"LedgerTargetReference {name!r}: scaled_by_ratio base "
+                f"max_ratio must be a finite number in (1, {ROLLED_FORWARD_RATIO_BOUNDS[1]:g}]."
+            )
     pin_states = []
     for operand in operands[1:]:
         role = operand.get("role")

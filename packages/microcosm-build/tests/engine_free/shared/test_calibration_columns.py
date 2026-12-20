@@ -266,7 +266,19 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
     ):
         tables["person"][f"receives_{program}"] = True
         tables["person"][f"{program}_annual_gross_transfer_nzd"] = 1.0
+    tables["person"]["receives_any_main_benefit"] = True
     tables["person"]["winter_energy_payment_amount_per_winter_period"] = 1.0
+    tables["person"]["person_family_id"] = tables["person"]["person_household_id"]
+    tables["family"] = pd.DataFrame(
+        {
+            "family_id": tables["household"]["household_id"],
+            "family_household_id": tables["household"]["household_id"],
+            "family_tax_credit_after_abatement": 1.0,
+            "in_work_or_child_tax_credit_after_abatement": 1.0,
+            "family_best_start_tax_credit": 1.0,
+            "minimum_family_tax_credit": 1.0,
+        }
+    )
     spec = compose.load_transport_spec("nz")
     resources = spec["resources"]
     effective, intervals, _ = resolve_reference_profiles(
@@ -277,7 +289,11 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
         factor_context=resources["reference_aging"],
     )
     prepared = prepare_calibration_columns(tables, _bindings(), intervals=intervals)
-    frame = _frame(prepared)
+    frame = Frame(
+        prepared,
+        EntitySchema(group_entities=("household", "family")),
+        {"household": Weights(np.ones(len(prepared["household"])), WeightKind.DESIGN)},
+    )
     references = [
         ref
         for ref in _validate_target_references(effective, country="nz")
@@ -298,7 +314,7 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
     )
     problem = build_constraint_matrix(frame, targets, "household")
     assert not problem.skipped
-    assert len(problem.names) == len(references) == 318
+    assert len(problem.names) == len(references) == 598
 
 
 def test_household_size_indicators_partition_all_regions_and_include_nine_people():

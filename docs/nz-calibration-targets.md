@@ -115,7 +115,7 @@ taxable income. It uses those adults' hours, tax, and main-benefit status
 [IRD's eligibility table](https://www.ird.govt.nz/working-for-families/types/government-payments)),
 and counts only dependent children in families with positive WFF entitlement.
 
-All 43 IRD TY2024 Working for Families counts remain parked in Wave 3
+All 43 IRD TY2024 Working for Families counts remain parked
 (`parked_policy_shift_or_takeup`) because between TY2024 and TY2027 the FTC
 abatement threshold (`$42,700 → $44,900`, `+5.2%` vs `+11.85%` wage growth)
 and rate (`27% → 27.5%`), the
@@ -124,9 +124,31 @@ and Budget 2025's [Best Start change](https://www.ird.govt.nz/working-for-famili
 affect the two national component counts and the income bands for those
 credits and any WFF. The snapshot assumes 365 income-tested days at ages
 zero to two. It treats infants as born from 1 April 2026 and does not prorate
-the transition for earlier births. Wave 4 will use the FY2026/27 Treasury Vote
-Revenue Main Estimates in [Chronicle #500](https://github.com/PolicyEngine/chronicle/pull/500)
-for FTC ($2.585 billion), IWTC ($844 million) and Best Start ($286 million).
+the transition for earlier births; applying Budget 2025's Year-1 Best Start
+income test uniformly to ages 0–2 also produces a small secondary effect on
+IETC eligibility up to $70,000.
+
+**Wave 4 calibration, 20 December 2026.** Active calibration expands from 420
+to 700 targets across 11 families on Chronicle feed `f63d953c`
+([Chronicle #500](https://github.com/PolicyEngine/chronicle/pull/500)):
+
+- **Working for Families (`working_for_families`, 4 active targets):** FY2026/27
+  Treasury Vote Revenue Main Estimates dollar targets replace the 43 parked
+  TY2024 IRD WFF count rows in the fit — Family Tax Credit (`$2,585M`), In-Work
+  Tax Credit (`$844M`), Best Start Tax Credit (`$286M`), and Minimum Family Tax
+  Credit (`$8.4M`), bound to the four calculated `family.*` WFF outputs.
+- **Territorial Authority population (`demography`, +66 → 130 active targets):**
+  June 2025 Stats NZ estimated resident population for all 66 mainland named
+  TAs (`nz-ta-001`–`nz-ta-076` excluding Chatham Islands `nz-ta-067`; sum
+  `5,323,810`).
+- **Subnational MSD main benefits (`main_benefits`, +210 → 222 active targets):**
+  June 2026 working-age MSD recipient counts across 48 Regional Council ×
+  benefit type cells (`JS`, `SPS`, `SLP`), 32 Regional Council × gender cells
+  (`female`, `male`), 64 Regional Council × age group cells (`18–24`, `25–39`,
+  `40–54`, `55–64`), and 66 mainland TA total cells (`receives_any_main_benefit`),
+  each reconciled proportionally via `scaled_by_ratio` so every partition sums
+  exactly to the national modeled three-benefit total (`409,236`; `218,481` JS,
+  `81,255` SPS, `109,500` SLP).
 
 The 12 IRD tax targets use Schedule 1 tax less the independent earner tax
 credit, excluding WFF and donation credits. The model omits additional

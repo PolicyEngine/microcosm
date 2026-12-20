@@ -273,3 +273,11 @@ def test_wff_totals_and_recipient_counts(calculated_transfers):
     ].sum().tolist() == [6, 5, 4, 2, 2]
     supported = people.index[people.wff_supported_child]
     assert supported.tolist() == [3, 4, 5, 11, 17, 20, 21, 24, 26]
+    # receives_any_main_benefit is the exact union of JS, SPS, and SLP.
+    expected_any_mb = (
+        people.receives_jobseeker_support
+        | people.receives_sole_parent_support
+        | people.receives_supported_living_payment
+    )
+    assert people.receives_any_main_benefit.equals(expected_any_mb)
+    assert people.index[people.receives_any_main_benefit].tolist() == [10, 15, 24]

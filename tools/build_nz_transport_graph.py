@@ -1563,7 +1563,12 @@ def calibration_nodes(
         )
     # These payments depend on assigned receipts. Only the problem consumes
     # them, keeping the receipt assignment inputs independent.
-    problem_inputs["person"].extend([*TRANSFER_NZD_COLUMNS, WEP])
+    problem_inputs["person"].extend(
+        [*TRANSFER_NZD_COLUMNS, WEP, "receives_any_main_benefit"]
+    )
+    problem_inputs["family"].extend(
+        WFF_CREDITS[credit] for credit in ("ftc", "iwtc", "bstc", "mftc")
+    )
     rows.append(
         node(
             f"{prefix}.targets.problem",

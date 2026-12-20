@@ -4788,6 +4788,566 @@
         },
         {
           "entity": "person",
+          "column": "person_region_01_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_01_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_01_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_01_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_01_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_01_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_01_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_02_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_02_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_02_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_02_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_02_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_02_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_02_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_03_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_03_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_03_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_03_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_03_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_03_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_03_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_04_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_04_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_04_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_04_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_04_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_04_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_04_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_05_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_05_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_05_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_05_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_05_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_05_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_05_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_06_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_06_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_06_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_06_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_06_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_06_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_06_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_07_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_07_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_07_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_07_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_07_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_07_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_07_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_08_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_08_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_08_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_08_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_08_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_08_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_08_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_09_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_09_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_09_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_09_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_09_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_09_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_09_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_12_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_12_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_12_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_12_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_12_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_12_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_12_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_13_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_13_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_13_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_13_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_13_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_13_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_13_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_14_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_14_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_14_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_14_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_14_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_14_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_14_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_15_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_15_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_15_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_15_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_15_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_15_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_15_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_16_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_16_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_16_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_16_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_16_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_16_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_16_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_17_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_17_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_17_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_17_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_17_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_17_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_17_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_18_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_18_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_18_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_18_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_18_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_18_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_18_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
           "column": "ta_001_indicator",
           "dtype": "bool"
         },
@@ -5347,6 +5907,118 @@
             "age_25_39_indicator",
             "age_40_54_indicator",
             "age_55_64_indicator",
+            "person_region_01_indicator",
+            "person_region_01_sex_female_indicator",
+            "person_region_01_sex_male_indicator",
+            "person_region_01_age_18_24_indicator",
+            "person_region_01_age_25_39_indicator",
+            "person_region_01_age_40_54_indicator",
+            "person_region_01_age_55_64_indicator",
+            "person_region_02_indicator",
+            "person_region_02_sex_female_indicator",
+            "person_region_02_sex_male_indicator",
+            "person_region_02_age_18_24_indicator",
+            "person_region_02_age_25_39_indicator",
+            "person_region_02_age_40_54_indicator",
+            "person_region_02_age_55_64_indicator",
+            "person_region_03_indicator",
+            "person_region_03_sex_female_indicator",
+            "person_region_03_sex_male_indicator",
+            "person_region_03_age_18_24_indicator",
+            "person_region_03_age_25_39_indicator",
+            "person_region_03_age_40_54_indicator",
+            "person_region_03_age_55_64_indicator",
+            "person_region_04_indicator",
+            "person_region_04_sex_female_indicator",
+            "person_region_04_sex_male_indicator",
+            "person_region_04_age_18_24_indicator",
+            "person_region_04_age_25_39_indicator",
+            "person_region_04_age_40_54_indicator",
+            "person_region_04_age_55_64_indicator",
+            "person_region_05_indicator",
+            "person_region_05_sex_female_indicator",
+            "person_region_05_sex_male_indicator",
+            "person_region_05_age_18_24_indicator",
+            "person_region_05_age_25_39_indicator",
+            "person_region_05_age_40_54_indicator",
+            "person_region_05_age_55_64_indicator",
+            "person_region_06_indicator",
+            "person_region_06_sex_female_indicator",
+            "person_region_06_sex_male_indicator",
+            "person_region_06_age_18_24_indicator",
+            "person_region_06_age_25_39_indicator",
+            "person_region_06_age_40_54_indicator",
+            "person_region_06_age_55_64_indicator",
+            "person_region_07_indicator",
+            "person_region_07_sex_female_indicator",
+            "person_region_07_sex_male_indicator",
+            "person_region_07_age_18_24_indicator",
+            "person_region_07_age_25_39_indicator",
+            "person_region_07_age_40_54_indicator",
+            "person_region_07_age_55_64_indicator",
+            "person_region_08_indicator",
+            "person_region_08_sex_female_indicator",
+            "person_region_08_sex_male_indicator",
+            "person_region_08_age_18_24_indicator",
+            "person_region_08_age_25_39_indicator",
+            "person_region_08_age_40_54_indicator",
+            "person_region_08_age_55_64_indicator",
+            "person_region_09_indicator",
+            "person_region_09_sex_female_indicator",
+            "person_region_09_sex_male_indicator",
+            "person_region_09_age_18_24_indicator",
+            "person_region_09_age_25_39_indicator",
+            "person_region_09_age_40_54_indicator",
+            "person_region_09_age_55_64_indicator",
+            "person_region_12_indicator",
+            "person_region_12_sex_female_indicator",
+            "person_region_12_sex_male_indicator",
+            "person_region_12_age_18_24_indicator",
+            "person_region_12_age_25_39_indicator",
+            "person_region_12_age_40_54_indicator",
+            "person_region_12_age_55_64_indicator",
+            "person_region_13_indicator",
+            "person_region_13_sex_female_indicator",
+            "person_region_13_sex_male_indicator",
+            "person_region_13_age_18_24_indicator",
+            "person_region_13_age_25_39_indicator",
+            "person_region_13_age_40_54_indicator",
+            "person_region_13_age_55_64_indicator",
+            "person_region_14_indicator",
+            "person_region_14_sex_female_indicator",
+            "person_region_14_sex_male_indicator",
+            "person_region_14_age_18_24_indicator",
+            "person_region_14_age_25_39_indicator",
+            "person_region_14_age_40_54_indicator",
+            "person_region_14_age_55_64_indicator",
+            "person_region_15_indicator",
+            "person_region_15_sex_female_indicator",
+            "person_region_15_sex_male_indicator",
+            "person_region_15_age_18_24_indicator",
+            "person_region_15_age_25_39_indicator",
+            "person_region_15_age_40_54_indicator",
+            "person_region_15_age_55_64_indicator",
+            "person_region_16_indicator",
+            "person_region_16_sex_female_indicator",
+            "person_region_16_sex_male_indicator",
+            "person_region_16_age_18_24_indicator",
+            "person_region_16_age_25_39_indicator",
+            "person_region_16_age_40_54_indicator",
+            "person_region_16_age_55_64_indicator",
+            "person_region_17_indicator",
+            "person_region_17_sex_female_indicator",
+            "person_region_17_sex_male_indicator",
+            "person_region_17_age_18_24_indicator",
+            "person_region_17_age_25_39_indicator",
+            "person_region_17_age_40_54_indicator",
+            "person_region_17_age_55_64_indicator",
+            "person_region_18_indicator",
+            "person_region_18_sex_female_indicator",
+            "person_region_18_sex_male_indicator",
+            "person_region_18_age_18_24_indicator",
+            "person_region_18_age_25_39_indicator",
+            "person_region_18_age_40_54_indicator",
+            "person_region_18_age_55_64_indicator",
             "ta_001_indicator",
             "ta_002_indicator",
             "ta_003_indicator",
@@ -5434,7 +6106,8 @@
             "sole_parent_support_annual_gross_transfer_nzd",
             "supported_living_payment_annual_gross_transfer_nzd",
             "nz_super_annual_gross_transfer_nzd",
-            "winter_energy_payment_amount_per_winter_period"
+            "winter_energy_payment_amount_per_winter_period",
+            "receives_any_main_benefit"
           ]
         },
         {
@@ -5658,7 +6331,10 @@
         {
           "entity": "family",
           "columns": [
-            "family_head_person_id"
+            "family_tax_credit_after_abatement",
+            "in_work_or_child_tax_credit_after_abatement",
+            "family_best_start_tax_credit",
+            "minimum_family_tax_credit"
           ]
         }
       ],
