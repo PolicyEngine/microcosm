@@ -262,6 +262,8 @@ def test_settings_export_and_receipt_profiles_declare_the_reviewed_scope():
     assert set(settings["reasons"]) == _PARAMS
     assert {key: settings[key] for key in _PARAMS} == {
         "epochs": 3000,
+        "l2_basis": "chi_square",
+        "l2_lambda": 0.001,
         "learning_rate": 0.05,
         "mass": "free",
         "max_weight_ratio": 3,

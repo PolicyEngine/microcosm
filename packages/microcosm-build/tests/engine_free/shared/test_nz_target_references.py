@@ -180,7 +180,7 @@ def test_inventory_has_exact_contract_counts_and_named_parking_reasons():
     }
     assert len(_rows("precal_references.json")) == 451
     for filename, active in (
-        ("target_references.json", 433),
+        ("target_references.json", 429),
         # G8-r2c E activates the 235 P1 wage rows and G8-x0 adds 133 rent rows.
         ("precal_references.json", 448),
     ):
@@ -313,24 +313,24 @@ def test_wff_uses_active_vote_revenue_dollars_and_parks_ty2024_counts():
 
 
 @pytest.mark.parametrize("profile", ["low", "central", "high"])
-def test_composed_fit_has_699_active_targets_and_parks_ty2024_wff_counts(profile):
+def test_composed_fit_has_610_active_targets_and_parks_ty2024_wff_counts(profile):
     spec = compose.load_transport_spec("nz")
     document = compose.transport_resource(
         spec, "target_references", profile_selection={"aging_index": profile}
     )
     rows = document["target_references"]
     active = [row for row in rows if row["metadata"]["activation_status"] == "active"]
-    assert len(active) == 699
+    assert len(active) == 610
     assert Counter(row["family"] for row in active) == {
-        "benefit_expenditure": 5,
+        "benefit_expenditure": 4,
         "demography": 130,
-        "household_structure": 132,
+        "household_structure": 48,
         "housing_tenure": 32,
         "income": 24,
-        "income_by_age": 38,
+        "income_by_age": 37,
         "income_tax": 12,
         "main_benefits": 222,
-        "superannuation": 73,
+        "superannuation": 70,
         "wages_and_salaries": 28,
         "working_for_families": 3,
     }
@@ -391,7 +391,52 @@ def test_wave4_wff_dollars_ta_population_and_subnational_main_benefits(artifact)
         artifact.facts, _parsed(active_rows), country="nz"
     )
     by_name = {spec.name: spec for spec in registry.specs}
-    assert len(by_name) == 699
+    assert len(by_name) == 610
+    rows_by_name = {row["name"]: row for row in document["target_references"]}
+    # Verify the 89 empirically parked diagnostic rows are absent from active targets.
+    assert "ird_taxable_income_people_by_age_band__a15_19__i40k_60k" not in by_name
+    assert (
+        rows_by_name["ird_taxable_income_people_by_age_band__a15_19__i40k_60k"][
+            "metadata"
+        ]["activation_status"]
+        == "parked_donor_support_ratio_exceeds_weight_cap"
+    )
+    assert (
+        rows_by_name["ird_taxable_income_people_by_age_band__a15_19__i40k_60k"][
+            "metadata"
+        ]["criticality"]
+        == "diagnostic"
+    )
+    assert "treasury_sole_parent_support_expenditure" not in by_name
+    assert (
+        rows_by_name["treasury_sole_parent_support_expenditure"]["metadata"][
+            "activation_status"
+        ]
+        == "parked_fiscal_year_indexation_vs_snapshot_rate_ceiling"
+    )
+    assert (
+        rows_by_name["treasury_sole_parent_support_expenditure"]["metadata"][
+            "criticality"
+        ]
+        == "diagnostic"
+    )
+    for ta_code in ("055", "056", "057"):
+        nzs_ta = f"msd_nz_super_recipients__ta{ta_code}"
+        assert nzs_ta not in by_name
+        assert (
+            rows_by_name[nzs_ta]["metadata"]["activation_status"]
+            == "parked_vintage_gap_nzs2026_exceeds_erp2025_65plus"
+        )
+        assert rows_by_name[nzs_ta]["metadata"]["criticality"] == "diagnostic"
+    hh_size_parked = [
+        row
+        for row in document["target_references"]
+        if row["metadata"]["activation_status"]
+        == "parked_census_private_dwelling_vs_erp_scope_gap"
+    ]
+    assert len(hh_size_parked) == 84
+    assert all(row["name"] not in by_name for row in hh_size_parked)
+    assert all(row["metadata"]["criticality"] == "diagnostic" for row in hh_size_parked)
 
     # 1. 3 active WFF FY2026/27 Vote Revenue Main Estimates paid dollar targets,
     #    plus MFTC ($8.4M) verified parked/diagnostic.
@@ -610,7 +655,7 @@ def test_residual_profiles_have_exact_recipient_rosters_and_preserve_other_targe
         effective = _effective_rows(profile)
         assert (
             sum(row["metadata"]["activation_status"] == "active" for row in effective)
-            == 597
+            == 509
         )
         assert {
             row["ledger_selector"]["geography_id"]
@@ -640,6 +685,7 @@ def test_residual_profiles_have_exact_recipient_rosters_and_preserve_other_targe
                 "requires_reference_profile_resolution",
                 "requires_household_structure_release_evidence",
                 "requires_region_99_release_evidence",
+                "parked_census_private_dwelling_vs_erp_scope_gap",
             }:
                 assert before == after
                 continue
@@ -723,8 +769,8 @@ def test_full_nz_resource_resolves_directly_to_the_strict_compiler_document(prof
     parked = [
         row for row in references if row.metadata["activation_status"] != "active"
     ]
-    assert len(active) == 597
-    assert len(parked) == 224
+    assert len(active) == 509
+    assert len(parked) == 312
     assert receipt["base_references_sha256"] == reference_document_sha256(raw)
     assert receipt["effective_references_sha256"] == reference_document_sha256(
         effective
@@ -824,7 +870,7 @@ def test_ageing_profiles_scale_the_24_coarse_rows_and_keep_them_parked(profile):
         "ird_taxable_income_ty2027_v1"
     )
     assert age_income_transformation["operation"] == "bind_measurement_counts"
-    assert len(age_income_transformation["reference_names"]) == 38
+    assert len(age_income_transformation["reference_names"]) == 37
     assert age_income_transformation["factor_id"] == f"ird_ty2024_to_ty2027_{profile}"
     assert age_income_transformation["required_measurement_binding"] == (
         "ird_taxable_income_ty2027_v1"
@@ -1197,8 +1243,9 @@ def test_grouped_tenure_family_multiplicities_and_parked_definitions():
             ):
                 assert (
                     row["metadata"]["activation_status"]
-                    == "requires_reference_profile_resolution"
+                    == "parked_census_private_dwelling_vs_erp_scope_gap"
                 )
+                assert row["metadata"]["criticality"] == "diagnostic"
             else:
                 assert "G8-w4" in row["metadata"]["parking_reason"]
                 assert (
@@ -1310,6 +1357,16 @@ def test_receipt_snapshots_activate_thirteen_targets_and_keep_vp_unsupported():
                     "msd_nzs_vp.benefit_type": "vp",
                     "msd_nzs_vp.recipient_total": "all",
                 }
+            elif row["name"] in {
+                "msd_nz_super_recipients__ta055",
+                "msd_nz_super_recipients__ta056",
+                "msd_nz_super_recipients__ta057",
+            }:
+                assert (
+                    row["metadata"]["activation_status"]
+                    == "parked_vintage_gap_nzs2026_exceeds_erp2025_65plus"
+                )
+                assert row["metadata"]["criticality"] == "diagnostic"
             else:
                 assert row["metadata"]["activation_status"] == "active"
     assert source_sets[0] == source_sets[1]

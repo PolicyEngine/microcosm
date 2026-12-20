@@ -52,12 +52,16 @@
         "ird_wff_recipient_families_by_family_income_band": 32
       },
       "by_activation_status": {
-        "active": 433,
-        "requires_reference_profile_resolution": 164,
+        "active": 429,
+        "parked_census_private_dwelling_vs_erp_scope_gap": 84,
         "requires_household_structure_release_evidence": 72,
+        "requires_reference_profile_resolution": 80,
         "requires_region_99_release_evidence": 5,
-        "requires_prerequisites": 102,
+        "requires_prerequisites": 101,
+        "parked_donor_support_ratio_exceeds_weight_cap": 1,
         "requires_unsupported_veterans_pension": 1,
+        "parked_vintage_gap_nzs2026_exceeds_erp2025_65plus": 3,
+        "parked_fiscal_year_indexation_vs_snapshot_rate_ceiling": 1,
         "parked_tiny_hours_sensitive_credit": 1,
         "parked_policy_shift_or_takeup": 43
       }

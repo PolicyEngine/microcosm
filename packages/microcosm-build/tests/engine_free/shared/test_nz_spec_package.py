@@ -1320,14 +1320,14 @@ class TestReferenceSets:
         assert parked
         for reference in parked:
             status = reference.metadata["activation_status"]
-            assert status.startswith("requires_") or (
-                reference.family == "working_for_families"
-                and status
-                in {
-                    "parked_policy_shift_or_takeup",
-                    "parked_tiny_hours_sensitive_credit",
-                }
-            )
+            assert status.startswith("requires_") or status in {
+                "parked_policy_shift_or_takeup",
+                "parked_tiny_hours_sensitive_credit",
+                "parked_census_private_dwelling_vs_erp_scope_gap",
+                "parked_donor_support_ratio_exceeds_weight_cap",
+                "parked_fiscal_year_indexation_vs_snapshot_rate_ceiling",
+                "parked_vintage_gap_nzs2026_exceeds_erp2025_65plus",
+            }
             if reference_set != "holdout":
                 assert reference.metadata["parking_reason"].strip()
             with pytest.raises(ValueError, match="non-executable placeholder"):
@@ -1335,7 +1335,7 @@ class TestReferenceSets:
         assert (
             sum(row.metadata["activation_status"] == "active" for row in references)
             # G8-r2c E activates the 235 P1 wage rows and G8-x0 adds 133 rent rows.
-            == {"calibration": 433, "precal": 448, "holdout": 2}[reference_set]
+            == {"calibration": 429, "precal": 448, "holdout": 2}[reference_set]
         )
 
     def test_pre_calibration_rows_are_not_weight_calibration_targets(self) -> None:

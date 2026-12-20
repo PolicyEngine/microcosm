@@ -554,3 +554,102 @@ def test_property_differential_holds_where_the_cap_binds(n, data) -> None:
     assert (values <= np.nextafter(1.5 * start, np.inf)).all()
     # The cap binds: some weight sits at its limit.
     assert np.any(values >= 1.5 * start * (1 - 1e-4))
+
+
+def test_ordered_adam_supports_optional_l2_lambda_and_chi_square_basis() -> None:
+    from microcosm.calibrate import calibrate
+
+    frame = _frame()
+    payload = _problem_payload(frame)
+    base_node = _ordered_node()
+
+    # Omitting l2_lambda/l2_basis keeps defaults and omits them from the receipt.
+    default_res = CALIBRATE_ORDERED_ADAM.run(
+        _context(frame, base_node, columns=("income",), problem=payload)
+    )
+    assert "l2_lambda" not in default_res.receipt
+    assert "l2_basis" not in default_res.receipt
+
+    # Explicit l2_lambda=0.0 matches default byte-for-byte.
+    zero_node = Node(
+        id=base_node.id,
+        kernel=base_node.kernel,
+        inputs=base_node.inputs,
+        params={**base_node.params, "l2_lambda": 0.0, "l2_basis": "record"},
+        structural=StructuralDelta.REWEIGHT,
+        base="source",
+        weights=base_node.weights,
+        mass=base_node.mass,
+        artifact_outputs=_OUTPUTS,
+    )
+    zero_res = CALIBRATE_ORDERED_ADAM.run(
+        _context(frame, zero_node, columns=("income",), problem=payload)
+    )
+    assert zero_res.weights.values.tobytes() == default_res.weights.values.tobytes()
+    assert "l2_lambda" not in zero_res.receipt
+
+    # Positive l2_lambda with l2_basis="chi_square" forwards cleanly to calibrate()
+    # and records both settings in the receipt.
+    reg_node = Node(
+        id=base_node.id,
+        kernel=base_node.kernel,
+        inputs=base_node.inputs,
+        params={**base_node.params, "l2_lambda": 0.01, "l2_basis": "chi_square"},
+        structural=StructuralDelta.REWEIGHT,
+        base="source",
+        weights=base_node.weights,
+        mass=base_node.mass,
+        artifact_outputs=_OUTPUTS,
+    )
+    reg_res = CALIBRATE_ORDERED_ADAM.run(
+        _context(frame, reg_node, columns=("income",), problem=payload)
+    )
+    direct = calibrate(
+        frame,
+        decode_problem(payload).to_target_set(),
+        weight_entity="household",
+        method="adam",
+        max_weight_ratio=base_node.params["max_weight_ratio"],
+        epochs=base_node.params["epochs"],
+        learning_rate=base_node.params["learning_rate"],
+        mass=base_node.params["mass"],
+        l2_lambda=0.01,
+        l2_basis="chi_square",
+        seed=0,
+    )
+    assert (
+        reg_res.weights.values.tobytes()
+        == direct.frame.weights_for("household").values.tobytes()
+    )
+    assert reg_res.receipt["l2_lambda"] == 0.01
+    assert reg_res.receipt["l2_basis"] == "chi_square"
+
+
+@pytest.mark.parametrize(
+    ("extra", "exc_type", "match"),
+    [
+        ({"l2_lambda": True}, TypeError, "l2_lambda"),
+        ({"l2_lambda": "0.001"}, TypeError, "l2_lambda"),
+        ({"l2_lambda": -0.001}, ValueError, "l2_lambda"),
+        ({"l2_lambda": float("nan")}, ValueError, "l2_lambda"),
+        ({"l2_lambda": float("inf")}, ValueError, "l2_lambda"),
+        ({"l2_basis": 123}, TypeError, "l2_basis"),
+        ({"l2_basis": "bogus"}, ValueError, "l2_basis"),
+    ],
+)
+def test_ordered_adam_rejects_invalid_l2_params(extra, exc_type, match) -> None:
+    frame = _frame()
+    payload = _problem_payload(frame)
+    base_node = _ordered_node()
+    ctx = _context(frame, base_node, columns=("income",), problem=payload)
+    bad_ctx = KernelContext(
+        node=ctx.node,
+        tables=ctx.tables,
+        weights=ctx.weights,
+        strata=ctx.strata,
+        params={**ctx.params, **extra},
+        rng=ctx.rng,
+        artifacts=ctx.artifacts,
+    )
+    with pytest.raises(exc_type, match=match):
+        CALIBRATE_ORDERED_ADAM.run(bad_ctx)

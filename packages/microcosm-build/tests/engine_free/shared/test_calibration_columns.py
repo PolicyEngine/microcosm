@@ -313,7 +313,7 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
     )
     problem = build_constraint_matrix(frame, targets, "household")
     assert not problem.skipped
-    assert len(problem.names) == len(references) == 597
+    assert len(problem.names) == len(references) == 509
 
 
 def test_household_size_indicators_partition_all_regions_and_include_nine_people():

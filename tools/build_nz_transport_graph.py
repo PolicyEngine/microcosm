@@ -1693,7 +1693,10 @@ def calibration_nodes(
                     "mass",
                     "max_weight_ratio",
                     "weight_anchor",
+                    "l2_lambda",
+                    "l2_basis",
                 )
+                if name in read("calibration_settings")
             },
             artifact_inputs=[edge("problem", f"{prefix}.targets.problem")],
         )

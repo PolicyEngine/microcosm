@@ -129,8 +129,11 @@ income test uniformly to ages 0–2 also produces a small secondary effect on
 IETC eligibility up to $70,000.
 
 **Wave 4 calibration, 20 December 2026.** Active calibration expands from 420
-to 699 targets across 11 families on Chronicle feed `f63d953c`
-([Chronicle #500](https://github.com/PolicyEngine/chronicle/pull/500)):
+to 610 empirically gate-passing targets across 11 families on Chronicle feed
+`f63d953c` ([Chronicle #500](https://github.com/PolicyEngine/chronicle/pull/500)),
+calibrated with `epochs=3000`, `learning_rate=0.05`, `mass="free"`,
+`max_weight_ratio=3`, `weight_anchor="design"`, `l2_lambda=0.001`, and
+`l2_basis="chi_square"` on `calibrate.ordered_adam@1`:
 
 - **Working for Families (`working_for_families`, 3 active targets + 1 diagnostic):**
   FY2026/27 Treasury Vote Revenue Main Estimates dollar targets replace the 43
@@ -153,7 +156,8 @@ to 699 targets across 11 families on Chronicle feed `f63d953c`
 - **Territorial Authority population (`demography`, +66 → 130 active targets):**
   June 2025 Stats NZ estimated resident population for all 66 mainland named
   TAs (`nz-ta-001`–`nz-ta-076` excluding Chatham Islands `nz-ta-067`; sum
-  `5,323,810`).
+  `5,323,810`), projected through `person.person_ta_code` (preserving unique
+  column names across `household.ta_code` and `person.person_ta_code`).
 - **Subnational MSD main benefits (`main_benefits`, +210 → 222 active targets):**
   June 2026 working-age MSD recipient counts across:
   - 48 Regional Council × benefit type cells (`JS`, `SPS`, `SLP`), reconciled
@@ -170,6 +174,38 @@ to 699 targets across 11 families on Chronicle feed `f63d953c`
     computed via exact per-TA `sum` of that TA's three modeled benefits
     (`JS + SPS + SLP = 406,557`, excluding `other_main_benefits_incl_youth_payment`
     per TA with zero scaling ratio needed).
+- **89 algebraically-infeasible / vintage-inconsistent targets parked as
+  diagnostic** following empirical full-donor (`f50bd5d`, 345,942 households)
+  verification:
+  1. **84 Census household-size rows** (`parked_census_private_dwelling_vs_erp_scope_gap`;
+     `household_structure` retains all 48 mainland regional family-type rows):
+     2023 Census occupied private dwellings imply `4,860,964` people after B2
+     ERP growth (`-8.70%` below June 2025 ERP `5,324,200`, e.g., Auckland
+     `1.629M` vs `1.816M`), making simultaneous satisfaction with `demography`
+     and `housing_tenure` algebraically impossible.
+  2. **1 youth income-by-age cell** (`ird_taxable_income_people_by_age_band__a15_19__i40k_60k`,
+     `parked_donor_support_ratio_exceeds_weight_cap`; `income_by_age` retains
+     37/38 cells): donor `f50bd5d` carries `5,483` initial weighted 15–19
+     earners vs target `20,090` (`3.66× > max_weight_ratio = 3.0`, algebraic
+     ceiling `-18.12%`).
+  3. **1 Sole Parent Support expenditure row** (`treasury_sole_parent_support_expenditure`,
+     `parked_fiscal_year_indexation_vs_snapshot_rate_ceiling`; `benefit_expenditure`
+     retains JS, SLP, WEP, and NZ Super = 4 targets, `93.1%` of modeled Vote
+     Social Development expenditure): FY2026/27 Main Estimates `$2,474M ÷ 81,258`
+     implies `$30,446/yr` (`96.5%` of the 52-week April 2026 statutory max
+     `$31,548/yr`, algebraic ceiling `+3.35%`).
+  4. **3 West Coast NZ Super TA rows** (`ta055` Buller, `ta056` Grey, `ta057`
+     Westland, `parked_vintage_gap_nzs2026_exceeds_erp2025_65plus`;
+     `superannuation` retains 70 targets = national + 63 TAs + 4 age + 2 sex):
+     June 2026 MSD NZ Super recipients (`3,156 + 3,213 + 2,154 = 8,523`)
+     strictly exceed June 2025 Stats NZ West Coast ERP 65+ (`8,300`) by
+     `+2.69% > 2.00%` demography gate.
+- **Verified full-donor replay (`f50bd5d`, 345,942 households):** `610/610`
+  targets within 5% (worst `+3.80%`, `603/610` within 2%), `130/130` demography
+  targets within 2% (worst `+1.58%`), source-household ESS `88,498` (gate
+  `>= 4,000`, stretch `>= 16,000`), and MC15 `max/positive_median = 4.806`
+  (gate `<= 5.0`). Accommodation Supplement remains strictly held out (`0`
+  active calibration targets).
 
 The 12 IRD tax targets use Schedule 1 tax less the independent earner tax
 credit, excluding WFF and donation credits. The model omits additional

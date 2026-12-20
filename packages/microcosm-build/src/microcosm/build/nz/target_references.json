@@ -3303,15 +3303,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -3337,7 +3337,7 @@
         "target_label": "Northland Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_01_size_1_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -3404,15 +3404,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -3438,7 +3438,7 @@
         "target_label": "Northland Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_01_size_2_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -3505,15 +3505,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -3539,7 +3539,7 @@
         "target_label": "Northland Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_01_size_3_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -3606,15 +3606,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -3640,7 +3640,7 @@
         "target_label": "Northland Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_01_size_4_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -4111,15 +4111,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -4145,7 +4145,7 @@
         "target_label": "Auckland Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_02_size_1_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -4212,15 +4212,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -4246,7 +4246,7 @@
         "target_label": "Auckland Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_02_size_2_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -4313,15 +4313,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -4347,7 +4347,7 @@
         "target_label": "Auckland Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_02_size_3_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -4414,15 +4414,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -4448,7 +4448,7 @@
         "target_label": "Auckland Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_02_size_4_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -4919,15 +4919,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -4953,7 +4953,7 @@
         "target_label": "Waikato Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_03_size_1_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -5020,15 +5020,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -5054,7 +5054,7 @@
         "target_label": "Waikato Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_03_size_2_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -5121,15 +5121,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -5155,7 +5155,7 @@
         "target_label": "Waikato Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_03_size_3_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -5222,15 +5222,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -5256,7 +5256,7 @@
         "target_label": "Waikato Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_03_size_4_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -5727,15 +5727,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -5761,7 +5761,7 @@
         "target_label": "Bay of Plenty Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_04_size_1_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -5828,15 +5828,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -5862,7 +5862,7 @@
         "target_label": "Bay of Plenty Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_04_size_2_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -5929,15 +5929,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -5963,7 +5963,7 @@
         "target_label": "Bay of Plenty Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_04_size_3_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -6030,15 +6030,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -6064,7 +6064,7 @@
         "target_label": "Bay of Plenty Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_04_size_4_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -6535,15 +6535,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -6569,7 +6569,7 @@
         "target_label": "Gisborne Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_05_size_1_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -6636,15 +6636,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -6670,7 +6670,7 @@
         "target_label": "Gisborne Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_05_size_2_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -6737,15 +6737,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -6771,7 +6771,7 @@
         "target_label": "Gisborne Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_05_size_3_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -6838,15 +6838,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -6872,7 +6872,7 @@
         "target_label": "Gisborne Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_05_size_4_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -7343,15 +7343,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -7377,7 +7377,7 @@
         "target_label": "Hawke's Bay Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_06_size_1_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -7444,15 +7444,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -7478,7 +7478,7 @@
         "target_label": "Hawke's Bay Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_06_size_2_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -7545,15 +7545,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -7579,7 +7579,7 @@
         "target_label": "Hawke's Bay Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_06_size_3_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -7646,15 +7646,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -7680,7 +7680,7 @@
         "target_label": "Hawke's Bay Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_06_size_4_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -8151,15 +8151,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -8185,7 +8185,7 @@
         "target_label": "Taranaki Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_07_size_1_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -8252,15 +8252,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -8286,7 +8286,7 @@
         "target_label": "Taranaki Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_07_size_2_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -8353,15 +8353,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -8387,7 +8387,7 @@
         "target_label": "Taranaki Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_07_size_3_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -8454,15 +8454,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -8488,7 +8488,7 @@
         "target_label": "Taranaki Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_07_size_4_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -8959,15 +8959,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -8993,7 +8993,7 @@
         "target_label": "Manawatū-Whanganui Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_08_size_1_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -9060,15 +9060,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -9094,7 +9094,7 @@
         "target_label": "Manawatū-Whanganui Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_08_size_2_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -9161,15 +9161,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -9195,7 +9195,7 @@
         "target_label": "Manawatū-Whanganui Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_08_size_3_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -9262,15 +9262,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -9296,7 +9296,7 @@
         "target_label": "Manawatū-Whanganui Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_08_size_4_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -9767,15 +9767,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -9801,7 +9801,7 @@
         "target_label": "Wellington Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_09_size_1_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -9868,15 +9868,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -9902,7 +9902,7 @@
         "target_label": "Wellington Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_09_size_2_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -9969,15 +9969,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -10003,7 +10003,7 @@
         "target_label": "Wellington Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_09_size_3_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -10070,15 +10070,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -10104,7 +10104,7 @@
         "target_label": "Wellington Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_09_size_4_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -10575,15 +10575,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -10609,7 +10609,7 @@
         "target_label": "West Coast Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_12_size_1_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -10676,15 +10676,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -10710,7 +10710,7 @@
         "target_label": "West Coast Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_12_size_2_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -10777,15 +10777,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -10811,7 +10811,7 @@
         "target_label": "West Coast Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_12_size_3_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -10878,15 +10878,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -10912,7 +10912,7 @@
         "target_label": "West Coast Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_12_size_4_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -11383,15 +11383,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -11417,7 +11417,7 @@
         "target_label": "Canterbury Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_13_size_1_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -11484,15 +11484,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -11518,7 +11518,7 @@
         "target_label": "Canterbury Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_13_size_2_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -11585,15 +11585,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -11619,7 +11619,7 @@
         "target_label": "Canterbury Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_13_size_3_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -11686,15 +11686,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -11720,7 +11720,7 @@
         "target_label": "Canterbury Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_13_size_4_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -12191,15 +12191,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -12225,7 +12225,7 @@
         "target_label": "Otago Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_14_size_1_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -12292,15 +12292,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -12326,7 +12326,7 @@
         "target_label": "Otago Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_14_size_2_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -12393,15 +12393,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -12427,7 +12427,7 @@
         "target_label": "Otago Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_14_size_3_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -12494,15 +12494,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -12528,7 +12528,7 @@
         "target_label": "Otago Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_14_size_4_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -12999,15 +12999,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -13033,7 +13033,7 @@
         "target_label": "Southland Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_15_size_1_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -13100,15 +13100,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -13134,7 +13134,7 @@
         "target_label": "Southland Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_15_size_2_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -13201,15 +13201,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -13235,7 +13235,7 @@
         "target_label": "Southland Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_15_size_3_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -13302,15 +13302,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -13336,7 +13336,7 @@
         "target_label": "Southland Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_15_size_4_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -13807,15 +13807,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -13841,7 +13841,7 @@
         "target_label": "Tasman Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_16_size_1_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -13908,15 +13908,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -13942,7 +13942,7 @@
         "target_label": "Tasman Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_16_size_2_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -14009,15 +14009,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -14043,7 +14043,7 @@
         "target_label": "Tasman Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_16_size_3_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -14110,15 +14110,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -14144,7 +14144,7 @@
         "target_label": "Tasman Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_16_size_4_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -14615,15 +14615,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -14649,7 +14649,7 @@
         "target_label": "Nelson Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_17_size_1_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -14716,15 +14716,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -14750,7 +14750,7 @@
         "target_label": "Nelson Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_17_size_2_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -14817,15 +14817,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -14851,7 +14851,7 @@
         "target_label": "Nelson Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_17_size_3_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -14918,15 +14918,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -14952,7 +14952,7 @@
         "target_label": "Nelson Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_17_size_4_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -15423,15 +15423,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -15457,7 +15457,7 @@
         "target_label": "Marlborough Region Census household size 1, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_18_size_1_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -15524,15 +15524,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -15558,7 +15558,7 @@
         "target_label": "Marlborough Region Census household size 2, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_18_size_2_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -15625,15 +15625,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -15659,7 +15659,7 @@
         "target_label": "Marlborough Region Census household size 3, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_18_size_3_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -15726,15 +15726,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -15760,7 +15760,7 @@
         "target_label": "Marlborough Region Census household size 4, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_18_size_4_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -22256,15 +22256,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -22290,7 +22290,7 @@
         "target_label": "Northland Region Census household size 5+, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_01_size_5_plus_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -22362,15 +22362,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -22396,7 +22396,7 @@
         "target_label": "Auckland Census household size 5+, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_02_size_5_plus_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -22468,15 +22468,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -22502,7 +22502,7 @@
         "target_label": "Waikato Region Census household size 5+, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_03_size_5_plus_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -22574,15 +22574,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -22608,7 +22608,7 @@
         "target_label": "Bay of Plenty Region Census household size 5+, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_04_size_5_plus_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -22680,15 +22680,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -22714,7 +22714,7 @@
         "target_label": "Gisborne Region Census household size 5+, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_05_size_5_plus_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -22786,15 +22786,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -22820,7 +22820,7 @@
         "target_label": "Hawke's Bay Region Census household size 5+, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_06_size_5_plus_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -22892,15 +22892,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -22926,7 +22926,7 @@
         "target_label": "Taranaki Region Census household size 5+, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_07_size_5_plus_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -22998,15 +22998,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -23032,7 +23032,7 @@
         "target_label": "Manawatū-Whanganui Region Census household size 5+, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_08_size_5_plus_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -23104,15 +23104,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -23138,7 +23138,7 @@
         "target_label": "Wellington Region Census household size 5+, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_09_size_5_plus_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -23210,15 +23210,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -23244,7 +23244,7 @@
         "target_label": "West Coast Region Census household size 5+, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_12_size_5_plus_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -23316,15 +23316,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -23350,7 +23350,7 @@
         "target_label": "Canterbury Region Census household size 5+, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_13_size_5_plus_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -23422,15 +23422,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -23456,7 +23456,7 @@
         "target_label": "Otago Region Census household size 5+, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_14_size_5_plus_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -23528,15 +23528,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -23562,7 +23562,7 @@
         "target_label": "Southland Region Census household size 5+, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_15_size_5_plus_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -23634,15 +23634,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -23668,7 +23668,7 @@
         "target_label": "Tasman Region Census household size 5+, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_16_size_5_plus_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -23740,15 +23740,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -23774,7 +23774,7 @@
         "target_label": "Nelson Region Census household size 5+, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_17_size_5_plus_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -23846,15 +23846,15 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_region",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_households_by_composition",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -23880,7 +23880,7 @@
         "target_label": "Marlborough Region Census household size 5+, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_region_18_size_5_plus_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -23948,14 +23948,14 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_national",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -23981,7 +23981,7 @@
         "target_label": "New Zealand Census household size 5, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_size_5_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -24048,14 +24048,14 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_national",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -24081,7 +24081,7 @@
         "target_label": "New Zealand Census household size 6, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_size_6_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -24148,14 +24148,14 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_national",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -24181,7 +24181,7 @@
         "target_label": "New Zealand Census household size 7, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_size_7_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -24248,14 +24248,14 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_households_by_size_national",
-        "activation_status": "requires_reference_profile_resolution",
-        "criticality": "release_blocking",
+        "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+        "parking_reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -24281,7 +24281,7 @@
         "target_label": "New Zealand Census household size 8+, ERP-density bridge to June 2025; d1886 profile-resolved allocation"
       },
       "filter": "household_size_8_indicator",
-      "notes": "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows.",
+      "notes": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -30556,17 +30556,14 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "ird_taxable_income_people_by_age_band",
-        "activation_status": "requires_prerequisites",
-        "criticality": "release_blocking",
+        "activation_status": "parked_donor_support_ratio_exceeds_weight_cap",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Inland Revenue",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
-        "reference_prerequisites": "[\"reference_profile:aging_index\",\"measurement:ird_taxable_income_ty2027_v1\"]",
-        "required_reference_profile": "aging_index",
-        "required_measurement_binding": "ird_taxable_income_ty2027_v1",
+        "parking_reason": "G8-w4: donor f50bd5d carries 5,483 initial weighted 15-19 earners in $40k-$60k against the IRD target 20,090 (3.66x > max_weight_ratio = 3.0, exact algebraic ceiling -18.12%); retained as a diagnostic comparator.",
         "reference_value_kind": "count",
         "interval_table_id": "ird_taxable_income_standin_ty2024",
         "native_rows": "row_48,row_49,row_50,row_51,row_52,row_53,row_54,row_55,row_56,row_57,row_58,row_59,row_60,row_61,row_62,row_63,row_64,row_65,row_66,row_67"
@@ -30584,7 +30581,7 @@
         "target_label": "TY2026-27 IRD taxpayers age 15-19, taxable income $40,000 - $60,000"
       },
       "filter": "ird_age_15_19_income_40k_60k_indicator",
-      "notes": "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that exactly one node upstream of each calibration node, declaring measurement_id ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns on person. Until that proof holds they stay parked and compilation refuses; nothing exempts them.",
+      "notes": "G8-w4: donor f50bd5d carries 5,483 initial weighted 15-19 earners in $40k-$60k against the IRD target 20,090 (3.66x > max_weight_ratio = 3.0, exact algebraic ceiling -18.12%); retained as a diagnostic comparator.",
       "expected_member_count": 20,
       "value_operation": "sum"
     },
@@ -67281,13 +67278,14 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "msd_nz_super_recipients_by_ta",
-        "activation_status": "active",
-        "criticality": "release_blocking",
+        "activation_status": "parked_vintage_gap_nzs2026_exceeds_erp2025_65plus",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Ministry of Social Development",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
+        "parking_reason": "G8-w4: June 2026 MSD NZ Super recipients in Buller (3,156), Grey (3,213), and Westland (2,154) sum to 8,523, strictly exceeding June 2025 Stats NZ West Coast ERP aged 65+ (8,300) by +2.69% (> 2.00% demography gate); retained as diagnostic comparators while all 63 other mainland TAs, national domestic NZ Super, age, and sex remain active.",
         "measurement_basis": "June 2026 MSD Territorial Authority recipient snapshot stock."
       },
       "hierarchy": {
@@ -67302,7 +67300,8 @@
         },
         "target_label": "June 2026 NZ Super recipients, Buller District (TA 055)"
       },
-      "filter": "ta_055_indicator"
+      "filter": "ta_055_indicator",
+      "notes": "G8-w4: June 2026 MSD NZ Super recipients in Buller (3,156), Grey (3,213), and Westland (2,154) sum to 8,523, strictly exceeding June 2025 Stats NZ West Coast ERP aged 65+ (8,300) by +2.69% (> 2.00% demography gate); retained as diagnostic comparators while all 63 other mainland TAs, national domestic NZ Super, age, and sex remain active."
     },
     {
       "name": "msd_nz_super_recipients__ta056",
@@ -67332,13 +67331,14 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "msd_nz_super_recipients_by_ta",
-        "activation_status": "active",
-        "criticality": "release_blocking",
+        "activation_status": "parked_vintage_gap_nzs2026_exceeds_erp2025_65plus",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Ministry of Social Development",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
+        "parking_reason": "G8-w4: June 2026 MSD NZ Super recipients in Buller (3,156), Grey (3,213), and Westland (2,154) sum to 8,523, strictly exceeding June 2025 Stats NZ West Coast ERP aged 65+ (8,300) by +2.69% (> 2.00% demography gate); retained as diagnostic comparators while all 63 other mainland TAs, national domestic NZ Super, age, and sex remain active.",
         "measurement_basis": "June 2026 MSD Territorial Authority recipient snapshot stock."
       },
       "hierarchy": {
@@ -67353,7 +67353,8 @@
         },
         "target_label": "June 2026 NZ Super recipients, Grey District (TA 056)"
       },
-      "filter": "ta_056_indicator"
+      "filter": "ta_056_indicator",
+      "notes": "G8-w4: June 2026 MSD NZ Super recipients in Buller (3,156), Grey (3,213), and Westland (2,154) sum to 8,523, strictly exceeding June 2025 Stats NZ West Coast ERP aged 65+ (8,300) by +2.69% (> 2.00% demography gate); retained as diagnostic comparators while all 63 other mainland TAs, national domestic NZ Super, age, and sex remain active."
     },
     {
       "name": "msd_nz_super_recipients__ta057",
@@ -67383,13 +67384,14 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "msd_nz_super_recipients_by_ta",
-        "activation_status": "active",
-        "criticality": "release_blocking",
+        "activation_status": "parked_vintage_gap_nzs2026_exceeds_erp2025_65plus",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Ministry of Social Development",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
+        "parking_reason": "G8-w4: June 2026 MSD NZ Super recipients in Buller (3,156), Grey (3,213), and Westland (2,154) sum to 8,523, strictly exceeding June 2025 Stats NZ West Coast ERP aged 65+ (8,300) by +2.69% (> 2.00% demography gate); retained as diagnostic comparators while all 63 other mainland TAs, national domestic NZ Super, age, and sex remain active.",
         "measurement_basis": "June 2026 MSD Territorial Authority recipient snapshot stock."
       },
       "hierarchy": {
@@ -67404,7 +67406,8 @@
         },
         "target_label": "June 2026 NZ Super recipients, Westland District (TA 057)"
       },
-      "filter": "ta_057_indicator"
+      "filter": "ta_057_indicator",
+      "notes": "G8-w4: June 2026 MSD NZ Super recipients in Buller (3,156), Grey (3,213), and Westland (2,154) sum to 8,523, strictly exceeding June 2025 Stats NZ West Coast ERP aged 65+ (8,300) by +2.69% (> 2.00% demography gate); retained as diagnostic comparators while all 63 other mainland TAs, national domestic NZ Super, age, and sex remain active."
     },
     {
       "name": "msd_nz_super_recipients__ta058",
@@ -69815,13 +69818,14 @@
       "assertion_policy": "allow_source_projection",
       "metadata": {
         "contract_target_id": "treasury_benefit_expenditure",
-        "activation_status": "active",
-        "criticality": "release_blocking",
+        "activation_status": "parked_fiscal_year_indexation_vs_snapshot_rate_ceiling",
+        "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "The Treasury",
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
+        "parking_reason": "G8-w4: FY2026/27 Main Estimates Sole Parent Support appropriation ($2,474M) divided by June 2026 snapshot 81,258 implies $30,446/yr (96.5% of the 52-week April 2026 statutory max $31,548/yr, algebraic ceiling +3.35% against snapshot rates); retained as a diagnostic comparator while JS, SLP, WEP, and NZ Super remain active (93.1% of modeled Vote Social Development expenditure).",
         "measurement_basis": "FY2025/26 Treasury Main Estimates annual benefit appropriation (NZD) matched against model annual gross benefit transfers."
       },
       "hierarchy": {
@@ -69835,7 +69839,8 @@
           "provider_id": "treasury"
         },
         "target_label": "FY2025/26 Treasury Main Estimates Sole Parent Support expenditure"
-      }
+      },
+      "notes": "G8-w4: FY2026/27 Main Estimates Sole Parent Support appropriation ($2,474M) divided by June 2026 snapshot 81,258 implies $30,446/yr (96.5% of the 52-week April 2026 statutory max $31,548/yr, algebraic ceiling +3.35% against snapshot rates); retained as a diagnostic comparator while JS, SLP, WEP, and NZ Super remain active (93.1% of modeled Vote Social Development expenditure)."
     },
     {
       "name": "treasury_supported_living_payment_expenditure",

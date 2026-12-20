@@ -70,6 +70,34 @@ TENURE = {
 }
 RESIDUAL_REASON = "The shared reference-profile resolver must apply d1886 Census not-stated residual allocation before the single ERP bridge; G8-w3b selects the resolved tenure rows."
 SIZE_REASON = "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
+HOUSEHOLD_SIZE_SCOPE_GAP_REASON = (
+    "G8-w4: 2023 Census occupied private dwelling household-size distribution "
+    "implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP "
+    "5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous "
+    "satisfaction with demography and housing_tenure algebraically impossible; "
+    "retained as diagnostic comparators."
+)
+YOUTH_INCOME_PARKING_REASON = (
+    "G8-w4: donor f50bd5d carries 5,483 initial weighted 15-19 earners in "
+    "$40k-$60k against the IRD target 20,090 (3.66x > max_weight_ratio = 3.0, "
+    "exact algebraic ceiling -18.12%); retained as a diagnostic comparator."
+)
+SPS_EXPENDITURE_PARKING_REASON = (
+    "G8-w4: FY2026/27 Main Estimates Sole Parent Support appropriation "
+    "($2,474M) divided by June 2026 snapshot 81,258 implies $30,446/yr "
+    "(96.5% of the 52-week April 2026 statutory max $31,548/yr, algebraic "
+    "ceiling +3.35% against snapshot rates); retained as a diagnostic "
+    "comparator while JS, SLP, WEP, and NZ Super remain active (93.1% of "
+    "modeled Vote Social Development expenditure)."
+)
+WEST_COAST_NZS_PARKED_TA_CODES = frozenset(("055", "056", "057"))
+WEST_COAST_NZS_PARKING_REASON = (
+    "G8-w4: June 2026 MSD NZ Super recipients in Buller (3,156), Grey (3,213), "
+    "and Westland (2,154) sum to 8,523, strictly exceeding June 2025 Stats NZ "
+    "West Coast ERP aged 65+ (8,300) by +2.69% (> 2.00% demography gate); "
+    "retained as diagnostic comparators while all 63 other mainland TAs, "
+    "national domestic NZ Super, age, and sex remain active."
+)
 REGION_99_REASON = "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series."
 RESIDUAL_DISCLOSURE = (
     "d1886 modelling convention, 23 October 2026. Microcosm allocates Census "
@@ -1231,19 +1259,21 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
                     dimensions={dimension: code},
                 )
                 is_family = table == "family_type"
-                is_active_size = not is_family and region in REGIONS and code <= 4
+                is_parked_size_scope_gap = (
+                    not is_family and region in REGIONS and code <= 4
+                )
                 row_status = (
                     "requires_region_99_release_evidence"
                     if is_family and region == "99"
-                    else "requires_reference_profile_resolution"
-                    if is_active_size
+                    else "parked_census_private_dwelling_vs_erp_scope_gap"
+                    if is_parked_size_scope_gap
                     else status
                 )
                 row_reason = (
                     REGION_99_REASON
                     if is_family and region == "99"
-                    else RESIDUAL_REASON
-                    if is_active_size
+                    else HOUSEHOLD_SIZE_SCOPE_GAP_REASON
+                    if is_parked_size_scope_gap
                     else reason
                 )
                 row = _reference(
@@ -1262,6 +1292,8 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
                     else f"household_region_{region}_size_{code}_indicator",
                     label=f"{fact['geography']['name']} Census {'family type' if is_family else 'household size'} {code}, ERP-density bridge to June 2025",
                 )
+                if is_parked_size_scope_gap:
+                    row["metadata"]["criticality"] = "diagnostic"
                 _bridge(row, region, erp)
                 if is_family:
                     row["metadata"].update(
@@ -1311,13 +1343,14 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             entity="household",
             measure="households",
             family="household_structure",
-            status="requires_reference_profile_resolution",
-            reason=RESIDUAL_REASON,
+            status="parked_census_private_dwelling_vs_erp_scope_gap",
+            reason=HOUSEHOLD_SIZE_SCOPE_GAP_REASON,
             filter_column=f"household_region_{region}_size_5_plus_indicator",
             label=f"{fact['geography']['name']} Census household size 5+, ERP-density bridge to June 2025",
         )
         _bridge(row, region, erp, members=[5, 6, 7, 8])
         row["metadata"]["required_reference_profile"] = "census_residual_allocation"
+        row["metadata"]["criticality"] = "diagnostic"
         row["hierarchy"]["target_label"] += "; d1886 profile-resolved allocation"
         targets.append(row)
     for code in (5, 6, 7, 8):
@@ -1333,13 +1366,14 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             entity="household",
             measure="households",
             family="household_structure",
-            status="requires_reference_profile_resolution",
-            reason=RESIDUAL_REASON,
+            status="parked_census_private_dwelling_vs_erp_scope_gap",
+            reason=HOUSEHOLD_SIZE_SCOPE_GAP_REASON,
             filter_column=f"household_size_{code}_indicator",
             label=f"New Zealand Census household size {size_label}, ERP-density bridge to June 2025",
         )
         _bridge(row, "NZ", erp)
         row["metadata"]["required_reference_profile"] = "census_residual_allocation"
+        row["metadata"]["criticality"] = "diagnostic"
         row["hierarchy"]["target_label"] += "; d1886 profile-resolved allocation"
         targets.append(row)
     for region in (*REGIONS, "99"):
@@ -2234,6 +2268,7 @@ def coarse_age_income_rows(inventory):
                 raise ValueError(
                     f"Age-by-income cell {age_code}/{tier_code} repeats a label"
                 )
+            is_parked_youth = age_code == "15_19" and tier_code == "40k_60k"
             row = _reference(
                 first_fact,
                 name=f"{IRD_AGE_INCOME_CONTRACT}__a{age_code}__i{tier_code}",
@@ -2242,8 +2277,12 @@ def coarse_age_income_rows(inventory):
                 measure="people",
                 family="income_by_age",
                 period=2027,
-                status="requires_prerequisites",
-                reason=IRD_STANDIN_REASON,
+                status="parked_donor_support_ratio_exceeds_weight_cap"
+                if is_parked_youth
+                else "requires_prerequisites",
+                reason=YOUTH_INCOME_PARKING_REASON
+                if is_parked_youth
+                else IRD_STANDIN_REASON,
                 filter_column=f"ird_age_{age_code}_income_{tier_code}_indicator",
                 label=f"TY2026-27 IRD taxpayers age {age_label}, taxable income {tier_label}",
             )
@@ -2255,22 +2294,32 @@ def coarse_age_income_rows(inventory):
             }
             row["expected_member_count"] = len(row_ids)
             row["value_operation"] = "sum"
-            row["metadata"].update(
-                {
-                    "reference_prerequisites": json.dumps(
-                        [
-                            "reference_profile:aging_index",
-                            f"measurement:{IRD_MEASUREMENT_BINDING}",
-                        ],
-                        separators=(",", ":"),
-                    ),
-                    "required_reference_profile": "aging_index",
-                    "required_measurement_binding": IRD_MEASUREMENT_BINDING,
-                    "reference_value_kind": "count",
-                    "interval_table_id": IRD_STANDIN_TABLE,
-                    "native_rows": ",".join(row_ids),
-                }
-            )
+            if is_parked_youth:
+                row["metadata"].update(
+                    {
+                        "criticality": "diagnostic",
+                        "reference_value_kind": "count",
+                        "interval_table_id": IRD_STANDIN_TABLE,
+                        "native_rows": ",".join(row_ids),
+                    }
+                )
+            else:
+                row["metadata"].update(
+                    {
+                        "reference_prerequisites": json.dumps(
+                            [
+                                "reference_profile:aging_index",
+                                f"measurement:{IRD_MEASUREMENT_BINDING}",
+                            ],
+                            separators=(",", ":"),
+                        ),
+                        "required_reference_profile": "aging_index",
+                        "required_measurement_binding": IRD_MEASUREMENT_BINDING,
+                        "reference_value_kind": "count",
+                        "interval_table_id": IRD_STANDIN_TABLE,
+                        "native_rows": ",".join(row_ids),
+                    }
+                )
             rows.append(row)
     return rows
 
@@ -2582,6 +2631,7 @@ def _nz_super_breakdown_rows(inventory, nz_super_members):
     rows = []
     for fact in nz_super_members:
         ta_code = fact["geography"]["id"].removeprefix("nz-ta-")
+        is_west_coast = ta_code in WEST_COAST_NZS_PARKED_TA_CODES
         row = _reference(
             fact,
             name=f"msd_nz_super_recipients__ta{ta_code}",
@@ -2589,9 +2639,15 @@ def _nz_super_breakdown_rows(inventory, nz_super_members):
             entity="person",
             measure="receives_nz_super",
             family="superannuation",
+            status="parked_vintage_gap_nzs2026_exceeds_erp2025_65plus"
+            if is_west_coast
+            else "active",
+            reason=WEST_COAST_NZS_PARKING_REASON if is_west_coast else None,
             filter_column=f"ta_{ta_code}_indicator",
             label=f"June 2026 NZ Super recipients, {fact['geography']['name']} (TA {ta_code})",
         )
+        if is_west_coast:
+            row["metadata"]["criticality"] = "diagnostic"
         row["metadata"]["measurement_basis"] = (
             "June 2026 MSD Territorial Authority recipient snapshot stock."
         )
@@ -2928,6 +2984,7 @@ def _treasury_benefit_expenditure_rows(inventory, nz_super_members):
                 "benefit_expense_component": component,
             },
         )
+        is_parked_sps = name == "treasury_sole_parent_support_expenditure"
         row = _reference(
             fact,
             name=name,
@@ -2935,9 +2992,15 @@ def _treasury_benefit_expenditure_rows(inventory, nz_super_members):
             entity="person",
             measure=measure,
             family="benefit_expenditure",
+            status="parked_fiscal_year_indexation_vs_snapshot_rate_ceiling"
+            if is_parked_sps
+            else "active",
+            reason=SPS_EXPENDITURE_PARKING_REASON if is_parked_sps else None,
             period=2026,
             label=label,
         )
+        if is_parked_sps:
+            row["metadata"]["criticality"] = "diagnostic"
         row["assertion_policy"] = "allow_source_projection"
         if component == "Winter Energy Payment":
             row["notes"] = (
@@ -3261,6 +3324,7 @@ def _reference_profiles(inventory, rows, family_declaration):
                 "requires_reference_profile_resolution",
                 "requires_household_structure_release_evidence",
                 "requires_region_99_release_evidence",
+                "parked_census_private_dwelling_vs_erp_scope_gap",
             }:
                 continue
             size = "households_by_size" in row["name"]
@@ -3356,6 +3420,8 @@ def _reference_profiles(inventory, rows, family_declaration):
                                     for row in rows
                                     if row["metadata"].get("contract_target_id")
                                     == IRD_AGE_INCOME_CONTRACT
+                                    and row["metadata"]["activation_status"]
+                                    == "requires_prerequisites"
                                 ],
                                 "required_measurement_binding": IRD_MEASUREMENT_BINDING,
                             },

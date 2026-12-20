@@ -10554,6 +10554,20 @@
                 "weight_anchor"
               ],
               "encoding": "value"
+            },
+            "l2_lambda": {
+              "resource": "calibration_settings",
+              "path": [
+                "l2_lambda"
+              ],
+              "encoding": "value"
+            },
+            "l2_basis": {
+              "resource": "calibration_settings",
+              "path": [
+                "l2_basis"
+              ],
+              "encoding": "value"
             }
           },
           "artifact_inputs": [
@@ -17896,6 +17910,20 @@
               "resource": "calibration_settings",
               "path": [
                 "weight_anchor"
+              ],
+              "encoding": "value"
+            },
+            "l2_lambda": {
+              "resource": "calibration_settings",
+              "path": [
+                "l2_lambda"
+              ],
+              "encoding": "value"
+            },
+            "l2_basis": {
+              "resource": "calibration_settings",
+              "path": [
+                "l2_basis"
               ],
               "encoding": "value"
             }
@@ -25242,6 +25270,20 @@
                 "weight_anchor"
               ],
               "encoding": "value"
+            },
+            "l2_lambda": {
+              "resource": "calibration_settings",
+              "path": [
+                "l2_lambda"
+              ],
+              "encoding": "value"
+            },
+            "l2_basis": {
+              "resource": "calibration_settings",
+              "path": [
+                "l2_basis"
+              ],
+              "encoding": "value"
             }
           },
           "artifact_inputs": [
@@ -32584,6 +32626,20 @@
               "resource": "calibration_settings",
               "path": [
                 "weight_anchor"
+              ],
+              "encoding": "value"
+            },
+            "l2_lambda": {
+              "resource": "calibration_settings",
+              "path": [
+                "l2_lambda"
+              ],
+              "encoding": "value"
+            },
+            "l2_basis": {
+              "resource": "calibration_settings",
+              "path": [
+                "l2_basis"
               ],
               "encoding": "value"
             }
@@ -39930,6 +39986,20 @@
                 "weight_anchor"
               ],
               "encoding": "value"
+            },
+            "l2_lambda": {
+              "resource": "calibration_settings",
+              "path": [
+                "l2_lambda"
+              ],
+              "encoding": "value"
+            },
+            "l2_basis": {
+              "resource": "calibration_settings",
+              "path": [
+                "l2_basis"
+              ],
+              "encoding": "value"
             }
           },
           "artifact_inputs": [
@@ -47268,6 +47338,20 @@
               "resource": "calibration_settings",
               "path": [
                 "weight_anchor"
+              ],
+              "encoding": "value"
+            },
+            "l2_lambda": {
+              "resource": "calibration_settings",
+              "path": [
+                "l2_lambda"
+              ],
+              "encoding": "value"
+            },
+            "l2_basis": {
+              "resource": "calibration_settings",
+              "path": [
+                "l2_basis"
               ],
               "encoding": "value"
             }
@@ -54614,6 +54698,20 @@
                 "weight_anchor"
               ],
               "encoding": "value"
+            },
+            "l2_lambda": {
+              "resource": "calibration_settings",
+              "path": [
+                "l2_lambda"
+              ],
+              "encoding": "value"
+            },
+            "l2_basis": {
+              "resource": "calibration_settings",
+              "path": [
+                "l2_basis"
+              ],
+              "encoding": "value"
             }
           },
           "artifact_inputs": [
@@ -61956,6 +62054,20 @@
               "resource": "calibration_settings",
               "path": [
                 "weight_anchor"
+              ],
+              "encoding": "value"
+            },
+            "l2_lambda": {
+              "resource": "calibration_settings",
+              "path": [
+                "l2_lambda"
+              ],
+              "encoding": "value"
+            },
+            "l2_basis": {
+              "resource": "calibration_settings",
+              "path": [
+                "l2_basis"
               ],
               "encoding": "value"
             }

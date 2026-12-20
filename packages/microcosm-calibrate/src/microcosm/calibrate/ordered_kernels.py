@@ -59,7 +59,7 @@ import microcosm.calibrate.initialization as initialization_module
 import microcosm.calibrate.kernels as adam_kernels_module
 import microcosm.calibrate.monetary_binding as monetary_binding_module
 import microcosm.calibrate.stored_rows as stored_rows_module
-from microcosm.calibrate import calibrate
+from microcosm.calibrate import L2_BASES, L2_BASIS_RECORD, calibrate
 from microcosm.calibrate.artifacts import (
     PROBLEM_TYPE,
     RESULT_TYPE,
@@ -112,6 +112,9 @@ _PARAMS = frozenset(
         # Which weights the cap is measured against. The executor enforces the
         # anchor (charter D3); the kernel refuses a cap that names none.
         "weight_anchor",
+        # Optional L2 regularization strength and distance basis (default 0.0 / "record").
+        "l2_lambda",
+        "l2_basis",
     }
 )
 _REQUIRED_PARAMS = frozenset({"epochs", "learning_rate", "mass"})
@@ -251,6 +254,36 @@ class CalibrateOrderedAdamKernel(KernelBase):
             )
         epochs = _integer_param(context, "epochs")
         learning_rate = _numeric_param(context, "learning_rate")
+        raw_l2_lambda = context.params.get("l2_lambda")
+        if raw_l2_lambda is None:
+            l2_lambda = 0.0
+        else:
+            if isinstance(raw_l2_lambda, bool) or not isinstance(
+                raw_l2_lambda, int | float
+            ):
+                raise TypeError(
+                    f"{_REF} parameter 'l2_lambda' must be numeric or None."
+                )
+            l2_lambda = float(raw_l2_lambda)
+            if not math.isfinite(l2_lambda) or l2_lambda < 0.0:
+                raise ValueError(
+                    f"{_REF} parameter 'l2_lambda' must be finite and >= 0, "
+                    f"got {raw_l2_lambda!r}."
+                )
+        raw_l2_basis = context.params.get("l2_basis")
+        if raw_l2_basis is None:
+            l2_basis = L2_BASIS_RECORD
+        else:
+            if not isinstance(raw_l2_basis, str):
+                raise TypeError(
+                    f"{_REF} parameter 'l2_basis' must be a string or None."
+                )
+            if raw_l2_basis not in L2_BASES:
+                raise ValueError(
+                    f"{_REF} parameter 'l2_basis' must be one of {sorted(L2_BASES)}, "
+                    f"got {raw_l2_basis!r}."
+                )
+            l2_basis = raw_l2_basis
 
         if ORDERED_PROBLEM_INPUT not in context.artifacts:
             raise ValueError(
@@ -316,6 +349,8 @@ class CalibrateOrderedAdamKernel(KernelBase):
             epochs=epochs,
             learning_rate=learning_rate,
             mass=mass,
+            l2_lambda=l2_lambda,
+            l2_basis=l2_basis,
             seed=0,
         )
         calibrated = result.frame.weights_for(entity)
@@ -345,6 +380,11 @@ class CalibrateOrderedAdamKernel(KernelBase):
                 # CREATE design anchor, which is the one the cap means.
                 "ratio_to_starting_weights_max": _finite_or_none(
                     result.realized_max_weight_ratio
+                ),
+                **(
+                    {"l2_lambda": l2_lambda, "l2_basis": l2_basis}
+                    if l2_lambda > 0.0
+                    else {}
                 ),
             },
         )
