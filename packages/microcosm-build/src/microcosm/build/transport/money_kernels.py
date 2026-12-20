@@ -415,6 +415,10 @@ class MoneyMinorUnitsKernel(KernelBase):
     multiple, rather than a binary64 multiplication, is authoritative. An
     unquantized before-tax payment may declare ``rounding: half_even``.
 
+    A column with ``universe_output_column`` excludes values that round to
+    zero minor units unless it declares ``include_zero: true``. The interval
+    table's negative income policy governs negative minor units.
+
     An optional engine reference attributes derived outputs to a declared
     pre-calibration rules stage, and an optional period names that stage's
     period. Composition finds a stage's nodes by the prepared reference they
@@ -461,7 +465,9 @@ class MoneyMinorUnitsKernel(KernelBase):
             row = _closed_money_document(
                 value,
                 frozenset({"source_column", "output_column", "quantum", "rounding"}),
-                optional=frozenset({"source_tax_basis", "universe_output_column"}),
+                optional=frozenset(
+                    {"source_tax_basis", "universe_output_column", "include_zero"}
+                ),
                 label="minor-unit column",
             )
             source = _money_text(row["source_column"], "source_column")
@@ -471,6 +477,11 @@ class MoneyMinorUnitsKernel(KernelBase):
                 if "universe_output_column" in row
                 else None
             )
+            if "include_zero" in row:
+                if universe_output is None:
+                    raise ValueError("include_zero requires universe_output_column.")
+                if not isinstance(row["include_zero"], bool):
+                    raise ValueError("include_zero must be a boolean.")
             quantum = _decimal_text(row["quantum"], "quantum")
             if row["rounding"] not in {"exact", "half_even"}:
                 raise ValueError("Minor-unit rounding must be exact or half_even.")
@@ -513,10 +524,11 @@ class MoneyMinorUnitsKernel(KernelBase):
                 units.append(_money_int64(_half_even(exact), f"{entity}.{output}"))
             result[entity, output] = _money_result_column(table, entity, output, units)
             if universe_output is not None:
-                # Zero minor units are excluded; nonzero (including negative)
-                # minor units stay included so the interval table's declared
-                # negative_income_policy ("refuse" vs "floor_zero") governs them.
-                statuses = ["excluded" if unit == 0 else "included" for unit in units]
+                include_zero = row.get("include_zero", False)
+                statuses = [
+                    "included" if include_zero or unit != 0 else "excluded"
+                    for unit in units
+                ]
                 result[entity, universe_output] = pd.Series(
                     statuses,
                     index=index,

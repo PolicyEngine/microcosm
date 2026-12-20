@@ -42,7 +42,7 @@ from microcosm.build.transport.compose import (
     SKELETON_KERNELS,
     validate_transport_activation,
 )
-from microcosm.build.transport.money_kernels import MONEY_NORMALIZE
+from microcosm.build.transport.money_kernels import MONEY_MINOR_UNITS, MONEY_NORMALIZE
 from microcosm.build.transport.registry import register_transport_population_kernels
 from microcosm.graph import (
     SOURCE_CODECS,
@@ -922,30 +922,30 @@ def test_annual_transfers_unit_output_column_emits_float64_dollars():
     ]
 
 
-def test_money_minor_units_emits_universe_status_and_accepts_measurement_id():
-    from microcosm.build.transport.money_kernels import MONEY_MINOR_UNITS
-
+def _minor_units_context(*, with_universe=True, **options):
     declaration = {
         "entity": "person",
         "columns": [
             {
                 "source_column": "employment_income",
                 "output_column": "employment_income_cents",
-                "universe_output_column": "employment_income_universe_status",
                 "quantum": "0.01",
                 "rounding": "half_even",
+                **options,
             }
         ],
     }
+    outputs = [Owned("person", "employment_income_cents", "int64")]
+    if with_universe:
+        universe = "employment_income_universe_status"
+        declaration["columns"][0].setdefault("universe_output_column", universe)
+        outputs.append(Owned("person", universe, "string"))
     node = Node(
         id="nz.earnings.cents",
         kernel=MONEY_MINOR_UNITS.ref,
         population="nz.central",
         inputs=(Slice("person", ("employment_income",)),),
-        outputs=(
-            Owned("person", "employment_income_cents", "int64"),
-            Owned("person", "employment_income_universe_status", "string"),
-        ),
+        outputs=tuple(outputs),
         params={
             "declaration": json.dumps(
                 declaration, sort_keys=True, separators=(",", ":")
@@ -956,7 +956,7 @@ def test_money_minor_units_emits_universe_status_and_accepts_measurement_id():
     table = pd.DataFrame(
         {"person_id": [1, 2, 3], "employment_income": [0.0, 50_000.25, 0.004]}
     )
-    ctx = KernelContext(
+    return KernelContext(
         node=node,
         tables={"person": table},
         weights={},
@@ -966,6 +966,38 @@ def test_money_minor_units_emits_universe_status_and_accepts_measurement_id():
         sources={},
         params=node.params,
     )
+
+
+@pytest.mark.parametrize("include_zero", [True, False])
+def test_minor_units_can_include_rounded_zero_in_the_universe(include_zero):
+    result = MONEY_MINOR_UNITS.run(_minor_units_context(include_zero=include_zero))
+    zero_status = "included" if include_zero else "excluded"
+    assert result.columns["person", "employment_income_universe_status"].tolist() == [
+        zero_status,
+        "included",
+        zero_status,
+    ]
+    assert result.receipt["columns"][0]["include_zero"] is include_zero
+
+
+@pytest.mark.parametrize("value", [None, 0, 1, "false"])
+def test_minor_units_requires_a_boolean_include_zero(value):
+    with pytest.raises(ValueError, match="include_zero must be a boolean"):
+        MONEY_MINOR_UNITS.run(_minor_units_context(include_zero=value))
+
+
+def test_minor_units_requires_a_universe_column_for_include_zero():
+    with pytest.raises(
+        ValueError, match="include_zero requires universe_output_column"
+    ):
+        MONEY_MINOR_UNITS.run(
+            _minor_units_context(with_universe=False, include_zero=True)
+        )
+
+
+def test_money_minor_units_emits_universe_status_and_accepts_measurement_id():
+    ctx = _minor_units_context()
+    node = ctx.node
     result = MONEY_MINOR_UNITS.run(ctx)
     assert result.columns["person", "employment_income_cents"].tolist() == [
         0,
@@ -996,19 +1028,9 @@ def test_money_minor_units_emits_universe_status_and_accepts_measurement_id():
     ].tolist() == ["included", "excluded"]
 
     # Column name collision between output_column and universe_output_column refuses.
-    colliding_decl = copy.deepcopy(declaration)
-    colliding_decl["columns"][0]["universe_output_column"] = "employment_income_cents"
-    colliding_node = replace(
-        node,
-        params={
-            "declaration": json.dumps(
-                colliding_decl, sort_keys=True, separators=(",", ":")
-            )
-        },
-    )
     with pytest.raises(ValueError, match="unique sources and outputs"):
         MONEY_MINOR_UNITS.run(
-            replace(ctx, node=colliding_node, params=colliding_node.params)
+            _minor_units_context(universe_output_column="employment_income_cents")
         )
 
     # Empty measurement_id refuses.
