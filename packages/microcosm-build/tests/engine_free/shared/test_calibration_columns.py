@@ -84,7 +84,7 @@ def _tables():
                 "age": [0, 14, 15, 39, 40, 64, 65, 120],
                 "sex": ["female", "male"] * 4,
                 "region_code": ["01"] * 6 + ["99"] * 2,
-                "ta_code": ["001"] * 6 + ["067"] * 2,
+                "person_ta_code": ["001"] * 6 + ["067"] * 2,
             }
         ),
         "household": pd.DataFrame(
@@ -118,7 +118,7 @@ def _replace_people(tables, ages):
             "age": ages,
             "sex": ["female"] * len(ages),
             "region_code": ["01"] * len(ages),
-            "ta_code": ["001"] * len(ages),
+            "person_ta_code": ["001"] * len(ages),
         }
     )
 
@@ -253,7 +253,7 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
         "age": 20,
         "sex": "male",
         "region_code": "01",
-        "ta_code": "001",
+        "person_ta_code": "001",
     }
     tables["person"] = pd.concat(
         [tables["person"], pd.DataFrame([youngest])], ignore_index=True
@@ -266,7 +266,18 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
     ):
         tables["person"][f"receives_{program}"] = True
         tables["person"][f"{program}_annual_gross_transfer_nzd"] = 1.0
+    tables["person"]["receives_any_main_benefit"] = True
     tables["person"]["winter_energy_payment_amount_per_winter_period"] = 1.0
+    tables["person"]["person_family_id"] = tables["person"]["person_household_id"]
+    tables["family"] = pd.DataFrame(
+        {
+            "family_id": tables["household"]["household_id"],
+            "family_household_id": tables["household"]["household_id"],
+            "family_tax_credit_paid": 1.0,
+            "in_work_tax_credit_paid": 1.0,
+            "best_start_tax_credit_paid": 1.0,
+        }
+    )
     spec = compose.load_transport_spec("nz")
     resources = spec["resources"]
     effective, intervals, _ = resolve_reference_profiles(
@@ -277,7 +288,11 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
         factor_context=resources["reference_aging"],
     )
     prepared = prepare_calibration_columns(tables, _bindings(), intervals=intervals)
-    frame = _frame(prepared)
+    frame = Frame(
+        prepared,
+        EntitySchema(group_entities=("household", "family")),
+        {"household": Weights(np.ones(len(prepared["household"])), WeightKind.DESIGN)},
+    )
     references = [
         ref
         for ref in _validate_target_references(effective, country="nz")
@@ -298,7 +313,7 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
     )
     problem = build_constraint_matrix(frame, targets, "household")
     assert not problem.skipped
-    assert len(problem.names) == len(references) == 318
+    assert len(problem.names) == len(references) == 509
 
 
 def test_household_size_indicators_partition_all_regions_and_include_nine_people():
@@ -329,7 +344,7 @@ def test_household_size_indicators_partition_all_regions_and_include_nine_people
                 "age": [30] * len(memberships),
                 "sex": ["female"] * len(memberships),
                 "region_code": [household_regions[index] for index in memberships],
-                "ta_code": ["001"] * len(memberships),
+                "person_ta_code": ["001"] * len(memberships),
             }
         ),
     }
@@ -522,7 +537,7 @@ def test_census_family_multiplicity_prepares_all_three_types_and_youngest_genera
             ],
             "sex": ["female"] * 18,
             "region_code": ["01"] * 18,
-            "ta_code": ["001"] * 18,
+            "person_ta_code": ["001"] * 18,
         }
     )
     # Add household 5 (two unrelated flatmates)
@@ -536,7 +551,7 @@ def test_census_family_multiplicity_prepares_all_three_types_and_youngest_genera
             "age": [25, 26],
             "sex": ["female", "male"],
             "region_code": ["01", "01"],
-            "ta_code": ["001", "001"],
+            "person_ta_code": ["001", "001"],
         }
     )
     tables = {
@@ -1280,9 +1295,9 @@ def _nz_raw_tables(draw, defect):
                         max_size=people,
                     )
                 ),
-                "ta_code": draw(
+                "person_ta_code": draw(
                     st.lists(
-                        st.sampled_from(domains["person"]["ta_code"]["values"]),
+                        st.sampled_from(domains["person"]["person_ta_code"]["values"]),
                         min_size=people,
                         max_size=people,
                     )

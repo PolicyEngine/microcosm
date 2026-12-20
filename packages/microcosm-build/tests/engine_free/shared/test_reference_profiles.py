@@ -1341,6 +1341,7 @@ def test_nz_default_factor_receipt_is_compact_and_covers_the_exact_roster():
         row["name"]
         for row in base["target_references"]
         if row["family"] == "income_by_age"
+        and row["metadata"]["activation_status"] == "requires_prerequisites"
     }
     wage_names = {
         f"ird_wage_salary_standin_{kind}_by_band__w{index:02d}"
@@ -1360,7 +1361,7 @@ def test_nz_default_factor_receipt_is_compact_and_covers_the_exact_roster():
         | age_income_names
         | wage_names
     )
-    assert len(companions) == 102
+    assert len(companions) == 101
     assert set(companions) == expected_names
     source_rows = {row["name"]: row for row in base["target_references"]}
     for name, companion in companions.items():
@@ -1877,8 +1878,21 @@ def test_bind_measurement_counts_activates_only_on_proof_and_refuses_money():
         if row["family"] == "income_by_age"
     ]
     assert len(age_rows) == 38
-    assert all(row["metadata"]["activation_status"] == "active" for row in age_rows)
-    assert all(row["value_operation"] == "sum" for row in age_rows)
+    active_age = [
+        row for row in age_rows if row["metadata"]["activation_status"] == "active"
+    ]
+    parked_age = [
+        row for row in age_rows if row["metadata"]["activation_status"] != "active"
+    ]
+    assert len(active_age) == 37
+    assert [row["name"] for row in parked_age] == [
+        "ird_taxable_income_people_by_age_band__a15_19__i40k_60k"
+    ]
+    assert (
+        parked_age[0]["metadata"]["activation_status"]
+        == "parked_donor_support_ratio_exceeds_weight_cap"
+    )
+    assert all(row["value_operation"] == "sum" for row in active_age)
     # Refuses a money reference in bind_measurement_counts.
     bad_decl = copy.deepcopy(declarations)
     for t in bad_decl["dimensions"]["aging_index"]["profiles"]["central"][

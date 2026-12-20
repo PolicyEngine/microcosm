@@ -7,20 +7,20 @@
     "country": "nz",
     "scope": "nz_calibration",
     "source_repo": "PolicyEngine/chronicle",
-    "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
+    "source_commit": "f63d953cab1a2f9fbce0e5722b00be1fc90e8386",
     "build": "build-bundle --suite nz -> build-consumer-artifact",
     "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
     "consumer_fact_schema_versions": [
       "chronicle.consumer_fact.v5"
     ],
     "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-    "fact_row_count": 12535,
-    "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
-    "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e"
+    "fact_row_count": 13104,
+    "facts_sha256": "8b81dc5abee01a61ce9bec14555631d2d07c3ad2c40680d27829209dae9acbce",
+    "manifest_sha256": "a6212dfd210364d3447072dd09088b4d1ad73ef02cfefecbad4cda03c61dd3d6"
   },
   "reference_counts": {
     "target_references.json": {
-      "total": 541,
+      "total": 821,
       "by_contract": {
         "stats_nz_population_by_age_region": 64,
         "stats_nz_census_households_by_size_region": 152,
@@ -33,25 +33,36 @@
         "ird_taxable_income_people_by_age_band": 38,
         "ird_wage_salary_standin_people_by_band": 14,
         "ird_wage_salary_standin_total_by_band": 14,
+        "stats_nz_population_by_territorial_authority": 66,
         "msd_main_benefit_recipients_by_program_age": 12,
         "msd_nz_super_recipients": 1,
         "msd_veterans_pension_recipients": 1,
+        "msd_main_benefit_recipients_by_program_region": 48,
+        "msd_main_benefit_recipients_by_region_sex": 32,
+        "msd_main_benefit_recipients_by_region_age": 64,
+        "msd_main_benefit_recipients_by_ta": 66,
         "msd_nz_super_recipients_by_ta": 66,
         "msd_nz_super_recipients_by_age": 4,
         "msd_nz_super_recipients_by_sex": 2,
         "treasury_benefit_expenditure": 5,
+        "treasury_wff_expenditure": 4,
         "ird_wff_recipient_families": 5,
         "ird_wff_supported_children": 1,
         "ird_wff_recipient_families_by_child_count": 5,
         "ird_wff_recipient_families_by_family_income_band": 32
       },
       "by_activation_status": {
-        "active": 154,
-        "requires_reference_profile_resolution": 164,
+        "active": 429,
+        "parked_census_private_dwelling_vs_erp_scope_gap": 84,
         "requires_household_structure_release_evidence": 72,
+        "requires_reference_profile_resolution": 80,
         "requires_region_99_release_evidence": 5,
-        "requires_prerequisites": 102,
+        "requires_prerequisites": 101,
+        "parked_donor_support_ratio_exceeds_weight_cap": 1,
         "requires_unsupported_veterans_pension": 1,
+        "parked_vintage_gap_nzs2026_exceeds_erp2025_65plus": 3,
+        "parked_fiscal_year_indexation_vs_snapshot_rate_ceiling": 1,
+        "parked_tiny_hours_sensitive_credit": 1,
         "parked_policy_shift_or_takeup": 43
       }
     },
@@ -21343,7 +21354,7 @@
     },
     {
       "id": "wff_entitlement_dollars",
-      "reason": "IRD TY2024 entitlement amounts predate the IWTC rate increase. Wave 4 will use FY2026/27 Treasury Vote Revenue Main Estimates for FTC, IWTC and Best Start (PolicyEngine/chronicle#500)."
+      "reason": "IRD TY2024 entitlement amounts predate the IWTC rate increase and Budget 2025 Best Start income test. Wave 4 activates FY2026/27 Treasury Vote Revenue Main Estimates for take-up-adjusted paid FTC, IWTC, and Best Start (99.77% of WFF; MFTC $8.4M remains diagnostic) from PolicyEngine/chronicle#500."
     },
     {
       "id": "wff_income_unknown_and_total",

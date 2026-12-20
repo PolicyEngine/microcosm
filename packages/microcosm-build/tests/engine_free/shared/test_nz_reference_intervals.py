@@ -403,10 +403,21 @@ def test_resolution_is_not_activation_and_no_active_row_requests_the_proxy():
             if row["name"].startswith("ird_taxable_income_")
         ]
         assert len(ird) == 62
+        parked_youth = [
+            row
+            for row in ird
+            if row["name"] == "ird_taxable_income_people_by_age_band__a15_19__i40k_60k"
+        ]
+        assert len(parked_youth) == 1
+        assert (
+            parked_youth[0]["metadata"]["activation_status"]
+            == "parked_donor_support_ratio_exceeds_weight_cap"
+        )
         assert all(
             row["metadata"]["activation_status"] == "requires_prerequisites"
             and row["metadata"]["parking_reason"] == IRD_STANDIN_REASON
             for row in ird
+            if row["name"] != "ird_taxable_income_people_by_age_band__a15_19__i40k_60k"
         )
         for row in effective["target_references"]:
             if row["metadata"].get("activation_status", "active") == "active":

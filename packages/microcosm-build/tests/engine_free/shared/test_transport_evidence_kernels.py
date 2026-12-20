@@ -2915,7 +2915,7 @@ H34_STRUCTURAL = (
     ("household", "as_area"),
     ("household", "as_area_alt"),
     ("person", "region_code"),
-    ("person", "ta_code"),
+    ("person", "person_ta_code"),
 )
 H44_REFUSED = (
     "person.employment_income",
@@ -2978,20 +2978,26 @@ class TestSupportRoster:
             counts[row["class"]] = counts.get(row["class"], 0) + 1
         assert counts == {
             "closure_default": 118,
-            "derived": 483,
+            "derived": 599,
             # Rule 1 (d3058): mortgage principal is pending, so no node reads
             # it and the roster leaves it out.
             "normalized": 10,
             "copied": 3,
             "quantile_mapped": 2,
-            # TY2024 WFF count targets are parked pending Wave 4 dollar
-            # targets, so the family target slice reverts to structural head id.
-            "structural": 6,
+            "structural": 5,
         }
         classes = {(row["entity"], row["column"]): row["class"] for row in roster}
         assert ("household", "mortgage_principal") not in classes
         assert classes["household", "rent"] == "quantile_mapped"
         assert classes["person", "liquid_financial_assets"] == "normalized"
+        assert classes["person", "receives_any_main_benefit"] == "derived"
+        for col in (
+            "family_tax_credit_paid",
+            "in_work_tax_credit_paid",
+            "best_start_tax_credit_paid",
+        ):
+            assert classes["family", col] == "derived"
+        assert ("family", "minimum_family_tax_credit_paid") not in classes
         assert (
             classes["family", "in_work_tax_credit_allowed_children_count"] == "derived"
         )

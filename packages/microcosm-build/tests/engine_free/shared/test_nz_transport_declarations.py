@@ -262,6 +262,8 @@ def test_settings_export_and_receipt_profiles_declare_the_reviewed_scope():
     assert set(settings["reasons"]) == _PARAMS
     assert {key: settings[key] for key in _PARAMS} == {
         "epochs": 3000,
+        "l2_basis": "chi_square",
+        "l2_lambda": 0.001,
         "learning_rate": 0.05,
         "mass": "free",
         "max_weight_ratio": 3,
@@ -1034,7 +1036,8 @@ def test_wff_child_counts_and_support_follow_family_roles():
             "in_work_or_child_tax_credit_after_abatement": 0,
             "family_best_start_tax_credit": 0,
             "minimum_family_tax_credit": (ids != ids[0]).astype(float),
-            "wff_total_entitlement_nzd": (ids != ids[0]).astype(float),
+            "family_has_main_benefit": False,
+            "family_take_up_seed": 0.4,
         }
     )
     person = pd.DataFrame(
@@ -1076,6 +1079,7 @@ def test_wff_uses_adult_earnings_hours_and_benefits_and_tests_infants_from_birth
             "person_id": range(10),
             "person_family_id": [10, 20, 30, 40, 50, 20, 30, 40, 10, 10],
             "family_role": ["head"] * 5 + ["partner"] * 3 + ["dependent_child"] * 2,
+            "take_up_seed": 0.4,
             "receives_nz_super": False,
             "age": [32] * 8 + [16, 0],
             "usual_weekly_hours": [19, 10, 10, 30, 40, 20, 19, 0, 10, 0],
@@ -2228,6 +2232,7 @@ def test_cell_support_gates_require_the_three_new_variants_and_income_lists_hold
         "main_benefits",
         "superannuation",
         "wages_and_salaries",
+        "working_for_families",
     ]
     assert gates["calibration_per_family_fit"]["parameters"]["families"] == families
     assert (
@@ -2442,3 +2447,29 @@ def test_reference_parameters_keep_the_file_digest_and_the_effective_view():
     whole = {"resource": "target_references", "path": [], "encoding": "json"}
     expected = canonical_json(effective).decode("utf-8")
     assert compose._resource_param(spec, whole) == expected
+
+
+def test_nz_transport_graph_column_names_are_globally_unique_across_entities():
+    """Frame requires column names to be globally unique across entities (flattening rule)."""
+    spec = _spec()
+    create_inventory = json.loads(
+        (
+            paths_for("microcosm-build").tests
+            / "fixtures/nz/create_inventory_populace_us_e3d0758c.json"
+        ).read_bytes()
+    )
+    entities_by_column: dict[str, set[str]] = {}
+    for row in create_inventory["columns"]:
+        entities_by_column.setdefault(row["column"], set()).add(row["entity"])
+    for node in spec["resources"]["transport_graph"]["nodes"]:
+        for output in node.get("outputs", ()):
+            entities_by_column.setdefault(output["column"], set()).add(output["entity"])
+    duplicates = {
+        column: sorted(entities)
+        for column, entities in sorted(entities_by_column.items())
+        if len(entities) > 1
+    }
+    assert not duplicates, (
+        "Frame flattening rule violated — column names owned by multiple entities: "
+        f"{duplicates}"
+    )

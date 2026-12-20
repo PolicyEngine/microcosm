@@ -5537,6 +5537,39 @@ def test__given_ratio_outside_a_subset_share__then_scaled_by_ratio_refuses(
         compile_ledger_target_references(facts, [_ratio_reference()], country="uk")
 
 
+def test__given_explicit_max_ratio__then_scaled_by_ratio_reconciles_within_bound() -> (
+    None
+):
+    facts = _ratio_facts(numerator=560_000, denominator=550_000)
+    operands = (
+        {"role": "base", "max_ratio": 1.05},
+        *_ratio_reference().value_operands[1:],
+    )
+    reg = compile_ledger_target_references(
+        facts, [_ratio_reference(value_operands=operands)], country="uk"
+    )
+    spec = reg.specs[0]
+    assert spec.value == pytest.approx(113_000 * (560_000 / 550_000))
+    assert spec.metadata["ledger_value_max_ratio"] == repr(1.05)
+
+    # Exceeding the declared max_ratio still refuses.
+    too_large = _ratio_facts(numerator=600_000, denominator=550_000)
+    with pytest.raises(ValueError, match=r"must lie in \(0, 1\.05\]"):
+        compile_ledger_target_references(
+            too_large, [_ratio_reference(value_operands=operands)], country="uk"
+        )
+
+
+@pytest.mark.parametrize("bad_max", [1.0, 0.5, 2.5, True, "1.05"])
+def test__given_invalid_max_ratio__then_scaled_by_ratio_refuses(bad_max) -> None:
+    operands = (
+        {"role": "base", "max_ratio": bad_max},
+        *_ratio_reference().value_operands[1:],
+    )
+    with pytest.raises(ValueError, match="max_ratio must be a finite number"):
+        _ratio_reference(value_operands=operands)
+
+
 def test__given_operand_without_a_fact__then_scaled_by_ratio_refuses() -> None:
     facts = _ratio_facts()[:2]
     with pytest.raises(ValueError, match="'denominator' did not resolve exactly once"):

@@ -55,6 +55,17 @@ def _families(rule, schema):
             # NZ Super recipient who also works 20 hours.
             (11, 66, None, None, 10000, 20, 35000),
             (11, 12, None, 25, 0, 0, 0),
+            # Non-benefit family with take_up_seed=0.85 (>=0.80): non-claiming core WFF -> keeps IETC.
+            (12, 34, None, None, 60000, 40, 60000),
+            (12, 5, None, 27, 0, 0, 0),
+            # Non-benefit family with infant and take_up_seed=0.90 (in [0.80, 0.97)):
+            # skips core WFF, claims Best Start -> excluded from IETC.
+            (13, 34, None, None, 60000, 40, 60000),
+            (13, 1, None, 29, 0, 0, 0),
+            # Non-benefit family with infant and take_up_seed=0.98 (>=0.97):
+            # skips both core WFF and Best Start -> keeps IETC.
+            (14, 34, None, None, 50000, 40, 50000),
+            (14, 1, None, 31, 0, 0, 0),
         ],
         columns=[
             "person_household_id",
@@ -75,6 +86,13 @@ def _families(rule, schema):
         }
     )
     ids = np.arange(1, len(person) + 1)
+    take_up_seeds = np.full(len(person), 0.4, dtype=np.float64)
+    # Household 5 (person 10, on Sole Parent Support) has seed 0.99 >= 0.97 yet
+    # still claims 100% because main-benefit families receive WFF automatically.
+    take_up_seeds[ids == 10] = 0.99
+    take_up_seeds[ids == 27] = 0.85
+    take_up_seeds[ids == 29] = 0.90
+    take_up_seeds[ids == 31] = 0.98
     person = person.assign(
         person_id=ids,
         parent_2_person_id=pd.Series(pd.NA, index=person.index, dtype="Int64"),
@@ -82,7 +100,7 @@ def _families(rule, schema):
         legal_marital_status=np.where(
             person.partner_person_id.notna(), "married", "never_married"
         ),
-        take_up_seed=0.4,
+        take_up_seed=take_up_seeds,
         has_disability=False,
         enrolled_full_time=False,
         liquid_financial_assets=0.0,
@@ -175,7 +193,18 @@ def calculated_transfers():
 def test_calculated_tax_and_transfers_with_dense_axiom(calculated_transfers):
     people, families = calculated_transfers
     credits = people.independent_earner_tax_credit
-    assert credits[credits > 0].to_dict() == {1: 520, 12: 520, 13: 520}
+    # Persons 1, 12, 13 have no WFF entitlement; persons 27 and 31 are non-benefit
+    # parents whose take_up_seed is above the WFF claim threshold so they receive
+    # $0 paid WFF and remain eligible for IETC ($520). Person 29 (seed 0.90) claims
+    # Best Start and is therefore excluded from IETC.
+    assert credits[credits > 0].to_dict() == {
+        1: 520,
+        12: 520,
+        13: 520,
+        27: 520,
+        31: 520,
+    }
+    assert credits.loc[29] == 0
     np.testing.assert_allclose(
         people.individual_income_tax_after_ietc,
         people.individual_income_tax_before_credits - credits,
@@ -205,7 +234,10 @@ def test_best_start_income_test_from_birth(calculated_transfers):
     assert families.loc[8, "wff_family_scheme_income"] == 50000
     assert best_start[17] == 4041
     totals = families.family_best_start_tax_credit
-    assert totals[totals > 0].to_dict() == {2: 8082, 8: 4041}
+    assert totals[totals > 0].to_dict() == {2: 8082, 8: 4041, 13: 4041, 14: 4041}
+    paid_bstc = families.best_start_tax_credit_paid
+    # Household 14 (seed 0.98 >= 0.97) does not claim Best Start; households 2, 8, 13 do.
+    assert paid_bstc[paid_bstc > 0].to_dict() == {2: 8082, 8: 4041, 13: 4041}
 
 
 def test_winter_payment_uses_head_eligibility(calculated_transfers):
@@ -270,6 +302,59 @@ def test_wff_totals_and_recipient_counts(calculated_transfers):
             "receives_bstc",
             "receives_mftc",
         ]
-    ].sum().tolist() == [6, 5, 4, 2, 2]
+    ].sum().tolist() == [7, 5, 4, 3, 2]
     supported = people.index[people.wff_supported_child]
-    assert supported.tolist() == [3, 4, 5, 11, 17, 20, 21, 24, 26]
+    assert supported.tolist() == [3, 4, 5, 11, 17, 20, 21, 24, 26, 30]
+    # Verify deterministic WFF take-up layer across all regimes:
+    # 1. Main-benefit family (household 5, seed=0.99 >= 0.97): claims 100% via MSD.
+    assert families.loc[5, "family_has_main_benefit"]
+    assert families.loc[5, "family_take_up_seed"] == pytest.approx(0.99)
+    assert families.loc[5, "claims_wff_core"]
+    assert families.loc[5, "claims_wff_best_start"]
+    assert families.loc[5, "family_tax_credit_paid"] == pytest.approx(
+        families.loc[5, "family_tax_credit_after_abatement"]
+    )
+    assert families.loc[5, "family_tax_credit_paid"] > 0
+    # 2. Non-benefit core-claiming family (household 2, seed=0.40 < 0.80): paid == entitled.
+    assert families.loc[2, "claims_wff_core"]
+    assert families.loc[2, "family_tax_credit_paid"] == pytest.approx(
+        families.loc[2, "family_tax_credit_after_abatement"]
+    )
+    assert families.loc[2, "in_work_tax_credit_paid"] == pytest.approx(
+        families.loc[2, "in_work_or_child_tax_credit_after_abatement"]
+    )
+    assert families.loc[2, "minimum_family_tax_credit_paid"] == pytest.approx(
+        families.loc[2, "minimum_family_tax_credit"]
+    )
+    # 3. Non-benefit non-claiming core WFF (household 12, seed=0.85 >= 0.80): $0 paid, keeps IETC.
+    assert families.loc[12, "family_tax_credit_after_abatement"] > 0
+    assert families.loc[12, "in_work_or_child_tax_credit_after_abatement"] > 0
+    assert not families.loc[12, "claims_wff_core"]
+    assert families.loc[12, "family_tax_credit_paid"] == 0
+    assert families.loc[12, "in_work_tax_credit_paid"] == 0
+    assert not families.loc[12, "receives_wff"]
+    # 4. Non-benefit Best-Start-only claimer (household 13, seed=0.90 in [0.80, 0.97)):
+    assert families.loc[13, "family_tax_credit_after_abatement"] > 0
+    assert not families.loc[13, "claims_wff_core"]
+    assert families.loc[13, "claims_wff_best_start"]
+    assert families.loc[13, "family_tax_credit_paid"] == 0
+    assert families.loc[13, "in_work_tax_credit_paid"] == 0
+    assert families.loc[13, "best_start_tax_credit_paid"] == 4041
+    assert families.loc[13, "receives_bstc"]
+    assert families.loc[13, "receives_wff"]
+    # 5. Non-benefit non-claiming core + Best Start (household 14, seed=0.98 >= 0.97): $0 paid, keeps IETC.
+    assert families.loc[14, "family_best_start_tax_credit"] == 4041
+    assert not families.loc[14, "claims_wff_core"]
+    assert not families.loc[14, "claims_wff_best_start"]
+    assert families.loc[14, "family_tax_credit_paid"] == 0
+    assert families.loc[14, "in_work_tax_credit_paid"] == 0
+    assert families.loc[14, "best_start_tax_credit_paid"] == 0
+    assert not families.loc[14, "receives_wff"]
+    # receives_any_main_benefit is the exact union of JS, SPS, and SLP.
+    expected_any_mb = (
+        people.receives_jobseeker_support
+        | people.receives_sole_parent_support
+        | people.receives_supported_living_payment
+    )
+    assert people.receives_any_main_benefit.equals(expected_any_mb)
+    assert people.index[people.receives_any_main_benefit].tolist() == [10, 15, 24]

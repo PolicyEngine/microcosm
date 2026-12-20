@@ -93986,7 +93986,6 @@
               "operation": "bind_measurement_counts",
               "factor_id": "ird_ty2024_to_ty2027_low",
               "reference_names": [
-                "ird_taxable_income_people_by_age_band__a15_19__i40k_60k",
                 "ird_taxable_income_people_by_age_band__a15_19__i60k_plus",
                 "ird_taxable_income_people_by_age_band__a20_24__i40k_60k",
                 "ird_taxable_income_people_by_age_band__a20_24__i60k_100k",
@@ -94130,7 +94129,6 @@
               "operation": "bind_measurement_counts",
               "factor_id": "ird_ty2024_to_ty2027_central",
               "reference_names": [
-                "ird_taxable_income_people_by_age_band__a15_19__i40k_60k",
                 "ird_taxable_income_people_by_age_band__a15_19__i60k_plus",
                 "ird_taxable_income_people_by_age_band__a20_24__i40k_60k",
                 "ird_taxable_income_people_by_age_band__a20_24__i60k_100k",
@@ -94274,7 +94272,6 @@
               "operation": "bind_measurement_counts",
               "factor_id": "ird_ty2024_to_ty2027_high",
               "reference_names": [
-                "ird_taxable_income_people_by_age_band__a15_19__i40k_60k",
                 "ird_taxable_income_people_by_age_band__a15_19__i60k_plus",
                 "ird_taxable_income_people_by_age_band__a20_24__i40k_60k",
                 "ird_taxable_income_people_by_age_band__a20_24__i60k_100k",

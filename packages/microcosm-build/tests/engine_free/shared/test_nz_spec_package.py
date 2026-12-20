@@ -1320,10 +1320,14 @@ class TestReferenceSets:
         assert parked
         for reference in parked:
             status = reference.metadata["activation_status"]
-            assert status.startswith("requires_") or (
-                reference.family == "working_for_families"
-                and status == "parked_policy_shift_or_takeup"
-            )
+            assert status.startswith("requires_") or status in {
+                "parked_policy_shift_or_takeup",
+                "parked_tiny_hours_sensitive_credit",
+                "parked_census_private_dwelling_vs_erp_scope_gap",
+                "parked_donor_support_ratio_exceeds_weight_cap",
+                "parked_fiscal_year_indexation_vs_snapshot_rate_ceiling",
+                "parked_vintage_gap_nzs2026_exceeds_erp2025_65plus",
+            }
             if reference_set != "holdout":
                 assert reference.metadata["parking_reason"].strip()
             with pytest.raises(ValueError, match="non-executable placeholder"):
@@ -1331,7 +1335,7 @@ class TestReferenceSets:
         assert (
             sum(row.metadata["activation_status"] == "active" for row in references)
             # G8-r2c E activates the 235 P1 wage rows and G8-x0 adds 133 rent rows.
-            == {"calibration": 154, "precal": 448, "holdout": 2}[reference_set]
+            == {"calibration": 429, "precal": 448, "holdout": 2}[reference_set]
         )
 
     def test_pre_calibration_rows_are_not_weight_calibration_targets(self) -> None:
@@ -1352,6 +1356,7 @@ class TestReferenceSets:
             reference.metadata["contract_target_id"] for reference in references
         } == {
             "stats_nz_population_by_age_region",
+            "stats_nz_population_by_territorial_authority",
             "stats_nz_census_households_by_size_region",
             "stats_nz_census_households_by_size_national",
             "stats_nz_census_families_by_type_region",
@@ -1363,18 +1368,23 @@ class TestReferenceSets:
             "ird_wage_salary_standin_people_by_band",
             "ird_wage_salary_standin_total_by_band",
             "msd_main_benefit_recipients_by_program_age",
+            "msd_main_benefit_recipients_by_program_region",
+            "msd_main_benefit_recipients_by_region_sex",
+            "msd_main_benefit_recipients_by_region_age",
+            "msd_main_benefit_recipients_by_ta",
             "msd_nz_super_recipients",
             "msd_nz_super_recipients_by_ta",
             "msd_nz_super_recipients_by_age",
             "msd_nz_super_recipients_by_sex",
             "msd_veterans_pension_recipients",
             "treasury_benefit_expenditure",
+            "treasury_wff_expenditure",
             "ird_wff_recipient_families",
             "ird_wff_supported_children",
             "ird_wff_recipient_families_by_child_count",
             "ird_wff_recipient_families_by_family_income_band",
         }
-        assert len(references) == 541
+        assert len(references) == 821
         assert {reference.metadata["target_role"] for reference in references} == {
             "calibration"
         }
@@ -1503,11 +1513,12 @@ class TestReferenceSets:
     def test_a_reference_in_two_upstream_sets_names_the_same_facts(self) -> None:
         calibration = {row["name"]: row for row in _rows("calibration")}
         shared = [row for row in _rows("precal") if row["name"] in calibration]
-        assert len(shared) == 14
+        assert len(shared) == 80
         assert {row["metadata"]["contract_target_id"] for row in shared} == {
             "msd_main_benefit_recipients_by_program_age",
             "msd_nz_super_recipients",
             "msd_veterans_pension_recipients",
+            "stats_nz_population_by_territorial_authority",
         }
         fact_fields = (
             "ledger_selector",
@@ -1515,7 +1526,6 @@ class TestReferenceSets:
             "expected_member_count",
             "entity",
             "measure",
-            "filter",
             "period",
             "family",
         )
@@ -1524,26 +1534,35 @@ class TestReferenceSets:
             assert {field: row.get(field) for field in fact_fields} == {
                 field: twin.get(field) for field in fact_fields
             }
-            if (
-                row["metadata"]["contract_target_id"]
-                == "msd_main_benefit_recipients_by_program_age"
-            ):
-                assert row["filter"]
-                assert row["metadata"]["activation_status"] == "active"
-            assert row["ledger_selector"]["period_value"] == "2026-06"
-            assert row["period"] == "2026-06"
+            contract = row["metadata"]["contract_target_id"]
+            if contract == "stats_nz_population_by_territorial_authority":
+                assert row.get("filter") is None
+                assert twin["filter"].startswith("ta_")
+                assert row["ledger_selector"]["period_value"] == 2025
+                assert row["period"] == 2025
+            else:
+                assert row.get("filter") == twin.get("filter")
+                if contract == "msd_main_benefit_recipients_by_program_age":
+                    assert row["filter"]
+                    assert row["metadata"]["activation_status"] == "active"
+                assert row["ledger_selector"]["period_value"] == "2026-06"
+                assert row["period"] == "2026-06"
 
     def test_gate_profile_requires_exactly_the_calibration_families(self) -> None:
+        from microcosm.build.transport import compose
+
         spec = load_country_spec("nz")
         gate = next(
             gate for gate in spec.gates.gates if gate.gate == "target_profile_coverage"
         )
         required = set(gate.parameters["required_families"])
+        resolved = compose.transport_resource(
+            compose.load_transport_spec("nz"), "target_references"
+        )
         assert required == {
-            reference.family
-            for reference in _references("calibration")
-            if reference.metadata.get("activation_status")
-            != "parked_policy_shift_or_takeup"
+            row["family"]
+            for row in resolved["target_references"]
+            if row["metadata"].get("activation_status") == "active"
         }
         assert HELD_OUT_FAMILIES.isdisjoint(required)
 
@@ -4096,6 +4115,7 @@ class TestDeclaredResources:
             "main_benefits",
             "superannuation",
             "wages_and_salaries",
+            "working_for_families",
         )
         for gate_id, within, selected in (
             ("calibration_per_family_fit", 0.05, families),

@@ -874,6 +874,24 @@ WFF_CREDITS = {
     "mftc": "minimum_family_tax_credit",
     "wff": WFF_TOTAL,
 }
+# Published WFF take-up parameters for non-benefit families:
+# - McLeod & Wilson (2022) [M5] find 75-85% WFF take-up among non-benefit
+#   families (80% midpoint) and ~100% among MSD main-benefit recipients
+#   (~87% overall).
+# - MSD's Best Start evaluation finds ~97% take-up for Best Start.
+WFF_NON_BENEFIT_CORE_TAKE_UP = 0.80
+WFF_NON_BENEFIT_BEST_START_TAKE_UP = 0.97
+WFF_PAID_CREDITS = {
+    "ftc": "family_tax_credit_paid",
+    "iwtc": "in_work_tax_credit_paid",
+    "bstc": "best_start_tax_credit_paid",
+    "mftc": "minimum_family_tax_credit_paid",
+}
+WFF_PAID_TARGET_COLUMNS = (
+    WFF_PAID_CREDITS["ftc"],
+    WFF_PAID_CREDITS["iwtc"],
+    WFF_PAID_CREDITS["bstc"],
+)
 
 
 def group_columns(id, population, person, family, columns):
@@ -925,10 +943,28 @@ def wff_prep(population, prefix):
             "family_role",
             "usual_weekly_hours",
             "acc_earnings_for_earners_levy",
+            "take_up_seed",
             *main_benefits,
         ],
         ["n_dependent_children", "is_sole_parent", "is_partnered"],
         [
+            (
+                "person",
+                "wff_head_take_up_seed",
+                "float64",
+                [
+                    "where",
+                    ["eq", col("family_role"), UnitRole.HEAD.value],
+                    col("take_up_seed"),
+                    0.0,
+                ],
+            ),
+            (
+                "family",
+                "family_take_up_seed",
+                "float64",
+                ["sum", "wff_head_take_up_seed"],
+            ),
             (
                 "person",
                 "receives_any_main_benefit",
@@ -1074,11 +1110,66 @@ def wff_prep(population, prefix):
 
 
 def wff_flags(population, prefix):
+    """Apply deterministic WFF take-up, derive paid amounts, and flag receipt."""
     columns = [
-        ("family", f"receives_{credit}", "bool", ["gt", col(amount), 0])
-        for credit, amount in WFF_CREDITS.items()
-    ]
-    columns.append(
+        (
+            "family",
+            "claims_wff_core",
+            "bool",
+            [
+                "or",
+                col("family_has_main_benefit"),
+                ["gt", WFF_NON_BENEFIT_CORE_TAKE_UP, col("family_take_up_seed")],
+            ],
+        ),
+        (
+            "family",
+            "claims_wff_best_start",
+            "bool",
+            [
+                "or",
+                col("family_has_main_benefit"),
+                [
+                    "gt",
+                    WFF_NON_BENEFIT_BEST_START_TAKE_UP,
+                    col("family_take_up_seed"),
+                ],
+            ],
+        ),
+        (
+            "family",
+            WFF_PAID_CREDITS["ftc"],
+            "float64",
+            ["where", col("claims_wff_core"), col(WFF_CREDITS["ftc"]), 0.0],
+        ),
+        (
+            "family",
+            WFF_PAID_CREDITS["iwtc"],
+            "float64",
+            ["where", col("claims_wff_core"), col(WFF_CREDITS["iwtc"]), 0.0],
+        ),
+        (
+            "family",
+            WFF_PAID_CREDITS["bstc"],
+            "float64",
+            ["where", col("claims_wff_best_start"), col(WFF_CREDITS["bstc"]), 0.0],
+        ),
+        (
+            "family",
+            WFF_PAID_CREDITS["mftc"],
+            "float64",
+            ["where", col("claims_wff_core"), col(WFF_CREDITS["mftc"]), 0.0],
+        ),
+        *(
+            ("family", f"receives_{credit}", "bool", ["gt", col(paid), 0])
+            for credit, paid in WFF_PAID_CREDITS.items()
+        ),
+        (
+            "family",
+            "receives_wff",
+            "bool",
+            ["or", *(col(f"receives_{credit}") for credit in WFF_PAID_CREDITS)],
+        ),
         (
             "person",
             "wff_supported_child",
@@ -1088,8 +1179,8 @@ def wff_flags(population, prefix):
                 ["eq", col("family_role"), UnitRole.DEPENDENT_CHILD.value],
                 ["broadcast", "receives_wff"],
             ],
-        )
-    )
+        ),
+    ]
     for name, (source, lower, upper) in target_refs.wff_child_filters().items():
         bounds = []
         if lower is not None:
@@ -1108,7 +1199,12 @@ def wff_flags(population, prefix):
         f"{prefix}.wff.flags",
         population,
         ["family_role"],
-        [*WFF_CREDITS.values(), "n_dependent_children"],
+        [
+            *(WFF_CREDITS[credit] for credit in WFF_PAID_CREDITS),
+            "family_has_main_benefit",
+            "family_take_up_seed",
+            "n_dependent_children",
+        ],
         columns,
     )
 
@@ -1563,7 +1659,10 @@ def calibration_nodes(
         )
     # These payments depend on assigned receipts. Only the problem consumes
     # them, keeping the receipt assignment inputs independent.
-    problem_inputs["person"].extend([*TRANSFER_NZD_COLUMNS, WEP])
+    problem_inputs["person"].extend(
+        [*TRANSFER_NZD_COLUMNS, WEP, "receives_any_main_benefit"]
+    )
+    problem_inputs["family"].extend(WFF_PAID_TARGET_COLUMNS)
     rows.append(
         node(
             f"{prefix}.targets.problem",
@@ -1594,7 +1693,10 @@ def calibration_nodes(
                     "mass",
                     "max_weight_ratio",
                     "weight_anchor",
+                    "l2_lambda",
+                    "l2_basis",
                 )
+                if name in read("calibration_settings")
             },
             artifact_inputs=[edge("problem", f"{prefix}.targets.problem")],
         )
@@ -1794,11 +1896,14 @@ def documents():
                 ],
                 outputs=[
                     owned("person", "region_code", "string"),
-                    owned("person", "ta_code", "string"),
+                    owned("person", "person_ta_code", "string"),
                 ],
                 params={
                     "columns": json.dumps(
-                        {"household_region_code": "region_code", "ta_code": "ta_code"},
+                        {
+                            "household_region_code": "region_code",
+                            "ta_code": "person_ta_code",
+                        },
                         sort_keys=True,
                         separators=(",", ":"),
                     )

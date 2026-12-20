@@ -4,6 +4,26 @@
     "target_references": {
       "exempt": [
         {
+          "name": "stats_nz_census_households_by_size_region__r01__n1",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r01__n2",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r01__n3",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r01__n4",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
           "name": "stats_nz_census_households_by_size_region__r01__n5",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
@@ -22,6 +42,26 @@
           "name": "stats_nz_census_households_by_size_region__r01__n8",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r02__n1",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r02__n2",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r02__n3",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r02__n4",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
         },
         {
           "name": "stats_nz_census_households_by_size_region__r02__n5",
@@ -44,6 +84,26 @@
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
         {
+          "name": "stats_nz_census_households_by_size_region__r03__n1",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r03__n2",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r03__n3",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r03__n4",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
           "name": "stats_nz_census_households_by_size_region__r03__n5",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
@@ -62,6 +122,26 @@
           "name": "stats_nz_census_households_by_size_region__r03__n8",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r04__n1",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r04__n2",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r04__n3",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r04__n4",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
         },
         {
           "name": "stats_nz_census_households_by_size_region__r04__n5",
@@ -84,6 +164,26 @@
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
         {
+          "name": "stats_nz_census_households_by_size_region__r05__n1",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r05__n2",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r05__n3",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r05__n4",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
           "name": "stats_nz_census_households_by_size_region__r05__n5",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
@@ -102,6 +202,26 @@
           "name": "stats_nz_census_households_by_size_region__r05__n8",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r06__n1",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r06__n2",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r06__n3",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r06__n4",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
         },
         {
           "name": "stats_nz_census_households_by_size_region__r06__n5",
@@ -124,6 +244,26 @@
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
         {
+          "name": "stats_nz_census_households_by_size_region__r07__n1",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r07__n2",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r07__n3",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r07__n4",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
           "name": "stats_nz_census_households_by_size_region__r07__n5",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
@@ -142,6 +282,26 @@
           "name": "stats_nz_census_households_by_size_region__r07__n8",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r08__n1",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r08__n2",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r08__n3",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r08__n4",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
         },
         {
           "name": "stats_nz_census_households_by_size_region__r08__n5",
@@ -164,6 +324,26 @@
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
         {
+          "name": "stats_nz_census_households_by_size_region__r09__n1",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r09__n2",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r09__n3",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r09__n4",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
           "name": "stats_nz_census_households_by_size_region__r09__n5",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
@@ -182,6 +362,26 @@
           "name": "stats_nz_census_households_by_size_region__r09__n8",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r12__n1",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r12__n2",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r12__n3",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r12__n4",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
         },
         {
           "name": "stats_nz_census_households_by_size_region__r12__n5",
@@ -204,6 +404,26 @@
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
         {
+          "name": "stats_nz_census_households_by_size_region__r13__n1",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r13__n2",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r13__n3",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r13__n4",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
           "name": "stats_nz_census_households_by_size_region__r13__n5",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
@@ -222,6 +442,26 @@
           "name": "stats_nz_census_households_by_size_region__r13__n8",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r14__n1",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r14__n2",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r14__n3",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r14__n4",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
         },
         {
           "name": "stats_nz_census_households_by_size_region__r14__n5",
@@ -244,6 +484,26 @@
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
         {
+          "name": "stats_nz_census_households_by_size_region__r15__n1",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r15__n2",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r15__n3",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r15__n4",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
           "name": "stats_nz_census_households_by_size_region__r15__n5",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
@@ -262,6 +522,26 @@
           "name": "stats_nz_census_households_by_size_region__r15__n8",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r16__n1",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r16__n2",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r16__n3",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r16__n4",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
         },
         {
           "name": "stats_nz_census_households_by_size_region__r16__n5",
@@ -284,6 +564,26 @@
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
         },
         {
+          "name": "stats_nz_census_households_by_size_region__r17__n1",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r17__n2",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r17__n3",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r17__n4",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
           "name": "stats_nz_census_households_by_size_region__r17__n5",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
@@ -302,6 +602,26 @@
           "name": "stats_nz_census_households_by_size_region__r17__n8",
           "activation_status": "requires_household_structure_release_evidence",
           "reason": "G8-w4 must provide Census household-structure support and release-input coverage evidence, or obtain a reviewed diagnostic posture; d1886 residual resolution alone does not release these size rows."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r18__n1",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r18__n2",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r18__n3",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r18__n4",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
         },
         {
           "name": "stats_nz_census_households_by_size_region__r18__n5",
@@ -379,6 +699,106 @@
           "reason": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series."
         },
         {
+          "name": "stats_nz_census_households_by_size_region__r01__n5_plus",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r02__n5_plus",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r03__n5_plus",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r04__n5_plus",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r05__n5_plus",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r06__n5_plus",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r07__n5_plus",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r08__n5_plus",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r09__n5_plus",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r12__n5_plus",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r13__n5_plus",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r14__n5_plus",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r15__n5_plus",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r16__n5_plus",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r17__n5_plus",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_region__r18__n5_plus",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_national__n5",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_national__n6",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_national__n7",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
+          "name": "stats_nz_census_households_by_size_national__n8",
+          "activation_status": "parked_census_private_dwelling_vs_erp_scope_gap",
+          "reason": "G8-w4: 2023 Census occupied private dwelling household-size distribution implies 4,860,964 people after B2 ERP growth (-8.70% below June 2025 ERP 5,324,200, e.g. Auckland 1.629M vs 1.816M ERP), making simultaneous satisfaction with demography and housing_tenure algebraically impossible; retained as diagnostic comparators."
+        },
+        {
           "name": "stats_nz_census_households_by_tenure_region__r99__owned",
           "activation_status": "requires_region_99_release_evidence",
           "reason": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series."
@@ -389,224 +809,254 @@
           "reason": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series."
         },
         {
+          "name": "ird_taxable_income_people_by_age_band__a15_19__i40k_60k",
+          "activation_status": "parked_donor_support_ratio_exceeds_weight_cap",
+          "reason": "G8-w4: donor f50bd5d carries 5,483 initial weighted 15-19 earners in $40k-$60k against the IRD target 20,090 (3.66x > max_weight_ratio = 3.0, exact algebraic ceiling -18.12%); retained as a diagnostic comparator."
+        },
+        {
           "name": "msd_veterans_pension_recipients",
           "activation_status": "requires_unsupported_veterans_pension",
           "reason": "G8-w3b must refuse Veterans Pension as unsupported under H4. Activation needs veteran facts and a reviewed receipt producer; G8-y owns the closing step."
         },
         {
+          "name": "msd_nz_super_recipients__ta055",
+          "activation_status": "parked_vintage_gap_nzs2026_exceeds_erp2025_65plus",
+          "reason": "G8-w4: June 2026 MSD NZ Super recipients in Buller (3,156), Grey (3,213), and Westland (2,154) sum to 8,523, strictly exceeding June 2025 Stats NZ West Coast ERP aged 65+ (8,300) by +2.69% (> 2.00% demography gate); retained as diagnostic comparators while all 63 other mainland TAs, national domestic NZ Super, age, and sex remain active."
+        },
+        {
+          "name": "msd_nz_super_recipients__ta056",
+          "activation_status": "parked_vintage_gap_nzs2026_exceeds_erp2025_65plus",
+          "reason": "G8-w4: June 2026 MSD NZ Super recipients in Buller (3,156), Grey (3,213), and Westland (2,154) sum to 8,523, strictly exceeding June 2025 Stats NZ West Coast ERP aged 65+ (8,300) by +2.69% (> 2.00% demography gate); retained as diagnostic comparators while all 63 other mainland TAs, national domestic NZ Super, age, and sex remain active."
+        },
+        {
+          "name": "msd_nz_super_recipients__ta057",
+          "activation_status": "parked_vintage_gap_nzs2026_exceeds_erp2025_65plus",
+          "reason": "G8-w4: June 2026 MSD NZ Super recipients in Buller (3,156), Grey (3,213), and Westland (2,154) sum to 8,523, strictly exceeding June 2025 Stats NZ West Coast ERP aged 65+ (8,300) by +2.69% (> 2.00% demography gate); retained as diagnostic comparators while all 63 other mainland TAs, national domestic NZ Super, age, and sex remain active."
+        },
+        {
+          "name": "treasury_sole_parent_support_expenditure",
+          "activation_status": "parked_fiscal_year_indexation_vs_snapshot_rate_ceiling",
+          "reason": "G8-w4: FY2026/27 Main Estimates Sole Parent Support appropriation ($2,474M) divided by June 2026 snapshot 81,258 implies $30,446/yr (96.5% of the 52-week April 2026 statutory max $31,548/yr, algebraic ceiling +3.35% against snapshot rates); retained as a diagnostic comparator while JS, SLP, WEP, and NZ Super remain active (93.1% of modeled Vote Social Development expenditure)."
+        },
+        {
+          "name": "treasury_minimum_family_tax_credit_expenditure",
+          "activation_status": "parked_tiny_hours_sensitive_credit",
+          "reason": "G8-w4: FY2026/27 Treasury Vote Revenue Main Estimates Minimum Family Tax Credit ($8.4M, 0.23% of WFF spending) is tiny and highly sensitive to donor full-time hours thresholds (20h sole parent / 30h couple) under the hard 5% per-family release gate; retained as a diagnostic comparator."
+        },
+        {
           "name": "ird_wff_recipient_families",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_ftc_recipient_families",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_iwtc_recipient_families",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_bstc_recipient_families",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_mftc_recipient_families",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_wff_supported_children",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_wff_recipient_families__children_1",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_wff_recipient_families__children_2",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_wff_recipient_families__children_3",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_wff_recipient_families__children_4",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_wff_recipient_families__children_5_plus",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_wff_recipient_families_by_family_income_band__b01",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_ftc_recipient_families_by_family_income_band__b01",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_iwtc_recipient_families_by_family_income_band__b01",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_bstc_recipient_families_by_family_income_band__b01",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_wff_recipient_families_by_family_income_band__b02",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_ftc_recipient_families_by_family_income_band__b02",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_iwtc_recipient_families_by_family_income_band__b02",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_bstc_recipient_families_by_family_income_band__b02",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_wff_recipient_families_by_family_income_band__b03",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_ftc_recipient_families_by_family_income_band__b03",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_iwtc_recipient_families_by_family_income_band__b03",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_bstc_recipient_families_by_family_income_band__b03",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_wff_recipient_families_by_family_income_band__b04",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_ftc_recipient_families_by_family_income_band__b04",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_iwtc_recipient_families_by_family_income_band__b04",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_bstc_recipient_families_by_family_income_band__b04",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_wff_recipient_families_by_family_income_band__b05",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_ftc_recipient_families_by_family_income_band__b05",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_iwtc_recipient_families_by_family_income_band__b05",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_bstc_recipient_families_by_family_income_band__b05",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_wff_recipient_families_by_family_income_band__b06",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_ftc_recipient_families_by_family_income_band__b06",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_iwtc_recipient_families_by_family_income_band__b06",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_bstc_recipient_families_by_family_income_band__b06",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_wff_recipient_families_by_family_income_band__b07",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_ftc_recipient_families_by_family_income_band__b07",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_iwtc_recipient_families_by_family_income_band__b07",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_bstc_recipient_families_by_family_income_band__b07",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_wff_recipient_families_by_family_income_band__b08",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_ftc_recipient_families_by_family_income_band__b08",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_iwtc_recipient_families_by_family_income_band__b08",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         },
         {
           "name": "ird_bstc_recipient_families_by_family_income_band__b08",
           "activation_status": "parked_policy_shift_or_takeup",
-          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked in Wave 3: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims differ from full-take-up model entitlement. Wave 4 activates exact FY2026/27 Treasury Vote Revenue Main Estimates credit amounts from PolicyEngine/chronicle#500."
+          "reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500."
         }
       ]
     },
