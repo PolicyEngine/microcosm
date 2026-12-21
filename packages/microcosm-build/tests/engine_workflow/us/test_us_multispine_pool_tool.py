@@ -463,7 +463,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # ssi_take_up's docstring, moves it again through the seed protocol.
             # The capital-gains tail reading its input tables without copying
             # them moves it again through the seed protocol; no draw changes.
-            "spec_sha256": '49d1b5a3edbcb5b2e1fc0ed968e2255ce0ba50ef7a18b657486b87ef5f4b9076',
+            "spec_sha256": '21f544ff307c7f667536ea954f04e2304d228e1976829c49c1c720f8b9484d34',
         },
     }
 
