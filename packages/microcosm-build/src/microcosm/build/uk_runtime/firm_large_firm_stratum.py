@@ -1300,7 +1300,18 @@ def hold_uk_firm_large_firm_stratum_public_staff(
     if outside:
         misses.append(f"class factors outside {lo} to {hi}: {outside}")
     if misses:
-        raise ValueError("Large-firm stratum hold stops: " + "; ".join(misses) + ".")
+        # Report every figure the build would print, so a stop costs no
+        # second build to read them.
+        raise ValueError(
+            "Large-firm stratum hold stops: "
+            + "; ".join(misses)
+            + f". Jobs moved {hold['jobs_moved']:.0f} (up "
+            + f"{hold['jobs_moved_up']:.0f} on {hold['rows_moved_up']} rows, down "
+            + f"{hold['jobs_moved_down']:.0f} on {hold['rows_moved_down']} rows); "
+            + "class factors: "
+            + ", ".join(f"{k} {g:.4f}" for k, g in factors.items())
+            + "."
+        )
     result = firms.copy()
     result["employment"] = held.astype(firms["employment"].dtype)
     record = dict(t4a_record)

@@ -475,8 +475,14 @@ def test_the_hold_stops_on_jobs_moved() -> None:
 def test_the_hold_stops_on_a_class_factor_outside_its_bounds() -> None:
     firms, stratum_ids, t4a = _hold_frame()
     t4a["cells"]["6/P"]["g"] = 0.89
-    with pytest.raises(ValueError, match="class factors outside"):
+    with pytest.raises(ValueError, match="class factors outside") as stop:
         hold_uk_firm_large_firm_stratum_public_staff(firms, stratum_ids, t4a)
+    # A stop still reports every figure: the jobs moved and each cell's factor.
+    message = str(stop.value)
+    assert "Jobs moved 32 (up 10 on 1 rows, down 22 on 1 rows)" in message
+    assert all(
+        f"{key} " in message for key, cell in t4a["cells"].items() if cell["rows"]
+    )
     t4a["cells"]["6/P"]["g"] = 1.1
     hold_uk_firm_large_firm_stratum_public_staff(firms, stratum_ids, t4a)
 
