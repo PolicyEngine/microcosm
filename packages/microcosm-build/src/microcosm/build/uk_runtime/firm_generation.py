@@ -65,6 +65,14 @@ from microcosm.build.uk_runtime.firm_bpe_turnover import (
     uk_firm_open_band_uniforms,
 )
 from microcosm.build.uk_runtime.firm_diagnostics import uk_firm_diagnostics_payload
+from microcosm.build.uk_runtime.firm_large_firm_stratum import (
+    UK_FIRM_LARGE_FIRM_STRATUM_ID_START,
+    UKFirmLargeFirmStratum,
+    uk_firm_large_firm_stratum_hmrc_band_index,
+    uk_firm_large_firm_stratum_leftover_values,
+    uk_firm_large_firm_stratum_rest_ons_turnover,
+    uk_firm_large_firm_stratum_target_parts,
+)
 from microcosm.build.uk_runtime.firm_rules import (
     UK_FIRM_VAT_OUTPUT,
     LegacyVATEvaluatorRules,
@@ -89,6 +97,7 @@ from microcosm.build.uk_runtime.firm_universe import (
     registration_propensity,
     stratified_thin,
 )
+from microcosm.calibrate.matrix import build_constraint_matrix
 from microcosm.calibrate.registry import TargetRegistry
 from microcosm.calibrate.solve import (
     CONSERVE_MASS,
@@ -825,6 +834,10 @@ class UKFirmGenerationResult:
     sut_input_ratio: Mapping[str, Any] | None = None
     #: The solve in the shared calibration diagnostics schema, unvalidated.
     calibration_diagnostics: Mapping[str, Any] | None = None
+    #: With a large-firm stratum only: its records' ids and statuses, its
+    #: parts of the targets, the leftover list and the solve's own
+    #: leftover-against-leftover diagnostics.
+    large_firm_stratum: Mapping[str, Any] | None = None
 
 
 def read_uk_firm_source_data(
@@ -1001,6 +1014,7 @@ def generate_uk_firm_population(
     vintage: str | None = None,
     threshold: float | None = None,
     seed: int | None = None,
+    large_firm_stratum: UKFirmLargeFirmStratum | None = None,
 ) -> UKFirmGenerationResult:
     """Generate an experimental synthetic UK firm population.
 
@@ -1013,6 +1027,17 @@ def generate_uk_firm_population(
             vintage default threshold unless ``threshold`` is supplied.
         threshold: Optional VAT threshold override in thousands of pounds.
         seed: Optional random-seed override.
+        large_firm_stratum: Optional, off by default. With it (a
+            ``firm_large_firm_stratum.UKFirmLargeFirmStratum``), the rest is
+            drawn from ONS's division x turnover cells less the stratum's,
+            with ONS's 250+ employment column set to nil, and solved to the
+            targets the stratum leaves over (the 250+ employment target leaves
+            the solve; HMRC's band counts are netted in both registration
+            calls). The stratum's records join the rows after the solve, at
+            weight 1, with ids from ``UK_FIRM_LARGE_FIRM_STRATUM_ID_START``;
+            validation and ``target_diagnostics`` score stratum plus rest
+            against the full targets. Refused with ``bpe_turnover``,
+            ``large_employment_mean`` or ``calibrate_vat_liability_sector``.
 
     Returns:
         A :class:`UKFirmGenerationResult` with firm rows, validation, and
@@ -1020,6 +1045,20 @@ def generate_uk_firm_population(
     """
 
     cfg = _resolve_config(config, vintage=vintage, threshold=threshold, seed=seed)
+    if large_firm_stratum is not None:
+        refused = [
+            name
+            for name, on in (
+                ("bpe_turnover", cfg.bpe_turnover is not None),
+                ("large_employment_mean", cfg.large_employment_mean is not None),
+                ("calibrate_vat_liability_sector", cfg.calibrate_vat_liability_sector),
+            )
+            if on
+        ]
+        if refused:
+            raise ValueError(
+                f"large_firm_stratum is refused with {', '.join(refused)}."
+            )
     rules = resolve_uk_firm_rules(cfg)
     torch.manual_seed(cfg.seed)
     np.random.seed(cfg.seed)
@@ -1033,8 +1072,19 @@ def generate_uk_firm_population(
         dtype=np.float64,
     )
     threshold_k = float(cfg.vat_threshold)
+    ons_turnover = data.ons_turnover
+    ons_employment = data.ons_employment
+    stratum = None
+    if large_firm_stratum is not None:
+        stratum = _large_firm_stratum_table_values(large_firm_stratum, threshold_k)
+        ons_turnover = uk_firm_large_firm_stratum_rest_ons_turnover(
+            data.ons_turnover, large_firm_stratum.ons_take
+        )
+        # ONS's 250+ column set to nil: no other record holds 250+.
+        ons_employment = data.ons_employment.assign(**{EMPLOYMENT_BANDS[-1]: 0.0})
+        hmrc_counts = hmrc_counts - stratum["band_counts"]
 
-    frame_sic, frame_turnover = generate_base_firms(data.ons_turnover, cfg.device)
+    frame_sic, frame_turnover = generate_base_firms(ons_turnover, cfg.device)
     if len(frame_sic) == 0:
         raise ValueError("UK firm generation requires at least one ONS firm row.")
     bpe_turnover: dict[str, Any] | None = None
@@ -1087,7 +1137,7 @@ def generate_uk_firm_population(
     # target rows and the output describe the same firms.
     employment = assign_employment(
         sic_codes,
-        data.ons_employment,
+        ons_employment,
         cfg.device,
         weights=base_weights,
         large_employment_mean=cfg.large_employment_mean,
@@ -1126,19 +1176,38 @@ def generate_uk_firm_population(
     employment_band_indices = employment_band_index_array(employment_np)
     input_np = input_values.detach().cpu().numpy().astype(np.float64)
 
-    liability_if_registered_k = evaluate_vat_liability_if_registered_k(
-        rules,
-        pd.DataFrame(
-            {
-                "firm_id": firm_ids,
-                "sic_code": sic_np,
-                "annual_turnover_k": turnover_np,
-                "annual_input_k": input_np,
-                "employment": employment_np,
-            }
-        ),
-        cfg.data_vintage,
+    candidates = pd.DataFrame(
+        {
+            "firm_id": firm_ids,
+            "sic_code": sic_np,
+            "annual_turnover_k": turnover_np,
+            "annual_input_k": input_np,
+            "employment": employment_np,
+        }
     )
+    if stratum is not None:
+        if len(firm_ids) and firm_ids[-1] >= UK_FIRM_LARGE_FIRM_STRATUM_ID_START:
+            raise ValueError("The UK firm rows reach the large-firm stratum's ids.")
+        # One rules call for every candidate, the stratum's last, so the
+        # rules report their provenance once, as without the stratum.
+        candidates = pd.concat([candidates, stratum["candidates"]], ignore_index=True)
+    liability_if_registered_k = evaluate_vat_liability_if_registered_k(
+        rules, candidates, cfg.data_vintage
+    )
+    target_values = uk_firm_target_values(cfg, data)
+    if stratum is not None:
+        stratum_liability_k = liability_if_registered_k[len(firm_ids) :]
+        liability_if_registered_k = liability_if_registered_k[: len(firm_ids)]
+        full_target_values = target_values
+        stratum_parts = uk_firm_large_firm_stratum_target_parts(
+            large_firm_stratum,
+            vat_if_registered_k=stratum_liability_k,
+            threshold_k=threshold_k,
+            vat_base_k=stratum["candidates"]["annual_turnover_k"].to_numpy(np.float64),
+        )
+        target_values, leftover_table = uk_firm_large_firm_stratum_leftover_values(
+            full_target_values, stratum_parts
+        )
     propensity = registration_propensity(
         band_idx,
         frame_mask,
@@ -1146,9 +1215,7 @@ def generate_uk_firm_population(
         hmrc_counts,
     )
 
-    registry = uk_firm_target_registry(
-        uk_firm_target_values(cfg, data), period=cfg.data_vintage
-    )
+    registry = uk_firm_target_registry(target_values, period=cfg.data_vintage)
     solved = calibrate_firm_weights(
         cfg,
         registry,
@@ -1187,7 +1254,6 @@ def generate_uk_firm_population(
         vat_registered,
         cfg,
     )
-    validation = validate_uk_firm_population(firms, data, cfg)
     diagnostics = target_diagnostics(
         target_matrix,
         solved.problem.target_vector,
@@ -1195,6 +1261,77 @@ def generate_uk_firm_population(
         tuple(spec.name for spec in registry),
         initial_weights=base_weights,
     )
+    stratum_record = None
+    if stratum is not None:
+        reg = large_firm_stratum.rows["registered"].to_numpy(bool)
+        stratum_firms = _large_firm_stratum_rows(
+            stratum,
+            np.where(reg, stratum_liability_k, 0.0),
+            reg,
+            cfg,
+        )
+        firms = pd.concat(
+            [firms.assign(firm_turnover_outside_vat_base=0.0), stratum_firms],
+            ignore_index=True,
+        )
+        # Stratum plus rest against the full targets; the solve's own
+        # diagnostics are the leftover against the leftover.
+        full_registry = uk_firm_target_registry(
+            full_target_values, period=cfg.data_vintage
+        )
+        n_stratum = len(stratum_firms)
+        full_weights = np.concatenate([weights_np, np.ones(n_stratum)])
+        full_base = np.concatenate([base_weights, np.ones(n_stratum)])
+        full_problem = build_constraint_matrix(
+            uk_firm_solve_frame(
+                full_registry,
+                turnover_band=np.concatenate([band_idx, stratum["band_index"]]),
+                sic_codes=np.concatenate(
+                    [sic_np, large_firm_stratum.rows["division"].to_numpy(np.int64)]
+                ),
+                employment_band=np.concatenate(
+                    [
+                        employment_band_indices,
+                        employment_band_index_array(
+                            stratum["candidates"]["employment"].to_numpy()
+                        ),
+                    ]
+                ),
+                propensity=np.concatenate([propensity, reg.astype(np.float64)]),
+                frame_mask=np.concatenate([frame_mask, np.ones(n_stratum, bool)]),
+                vat_liability_if_registered_k=np.concatenate(
+                    [liability_if_registered_k, stratum_liability_k]
+                ),
+                initial_weights=full_base,
+            ),
+            full_registry.to_target_set(),
+            FIRM_ENTITY,
+        )
+        if full_problem.skipped:
+            raise ValueError(
+                "UK firm full targets could not be compiled: "
+                + "; ".join(
+                    f"{s.target.name}: {s.reason}" for s in full_problem.skipped
+                )
+            )
+        stratum_record = {
+            "firm_ids": stratum["candidates"]["firm_id"].to_numpy(np.int64),
+            "ons_legal_status": large_firm_stratum.rows["ons_legal_status"].to_numpy(
+                np.int64
+            ),
+            "parts": stratum_parts,
+            "leftover_targets": leftover_table,
+            "leftover_target_diagnostics": diagnostics,
+            "hmrc_band_counts_rest": hmrc_counts,
+        }
+        diagnostics = target_diagnostics(
+            _as_float32_csr(full_problem.matrix),
+            full_problem.target_vector,
+            full_weights,
+            tuple(spec.name for spec in full_registry),
+            initial_weights=full_base,
+        )
+    validation = validate_uk_firm_population(firms, data, cfg)
     return UKFirmGenerationResult(
         firms=firms,
         validation=validation,
@@ -1206,7 +1343,84 @@ def generate_uk_firm_population(
         calibration_diagnostics=uk_firm_diagnostics_payload(
             solved, registry, in_frame=frame_mask
         ),
+        large_firm_stratum=stratum_record,
     )
+
+
+def _large_firm_stratum_table_values(
+    stratum: UKFirmLargeFirmStratum, threshold_k: float
+) -> dict[str, Any]:
+    """The stratum's candidate rows as the table carries them (float32 money).
+
+    Ids are the fixed block after ``UK_FIRM_LARGE_FIRM_STRATUM_ID_START``;
+    turnover is the VAT base and input costs the section's supply-use ratio
+    of it. ``band_counts`` are the registered bodies per HMRC band.
+    """
+
+    rows = stratum.rows
+    n = len(rows)
+    base = rows["vat_base_k"].to_numpy(np.float64)
+    turnover32 = base.astype(np.float32)
+    input32 = (base * rows["input_ratio"].to_numpy(np.float64)).astype(np.float32)
+    staff = rows["staff"].to_numpy(np.float64)
+    if np.any(staff < ONS_EMPLOYMENT_BANDS["250+"][0]):
+        raise ValueError("A large-firm stratum record has fewer than 250 staff.")
+    candidates = pd.DataFrame(
+        {
+            "firm_id": UK_FIRM_LARGE_FIRM_STRATUM_ID_START
+            + np.arange(1, n + 1, dtype=np.int64),
+            "sic_code": rows["division"].to_numpy(np.int64),
+            "annual_turnover_k": turnover32.astype(np.float64),
+            "annual_input_k": input32.astype(np.float64),
+            "employment": staff,
+        }
+    )
+    band_index = uk_firm_large_firm_stratum_hmrc_band_index(
+        turnover32.astype(np.float64), threshold_k
+    )
+    reg = rows["registered"].to_numpy(bool)
+    band_counts = np.bincount(band_index[reg], minlength=len(HMRC_BAND_COLUMNS))
+    return {
+        "candidates": candidates,
+        "band_index": band_index,
+        "band_counts": band_counts.astype(np.float64),
+        "outside_vat_base_gbp": (rows["turnover_k"].to_numpy(np.float64) - base)
+        * 1000.0,
+    }
+
+
+def _large_firm_stratum_rows(
+    stratum: dict[str, Any],
+    vat_liability_k: np.ndarray,
+    registered: np.ndarray,
+    config: UKFirmGenerationConfig,
+) -> pd.DataFrame:
+    """The stratum's generator rows: weight 1, in frame, VAT scope = registered."""
+
+    candidates = stratum["candidates"]
+    firm_ids = candidates["firm_id"].to_numpy(np.int64)
+    n = len(firm_ids)
+    rows = _assemble_firm_rows(
+        firm_ids,
+        candidates["sic_code"].to_numpy(np.int64),
+        candidates["annual_turnover_k"].to_numpy(np.float64),
+        candidates["annual_input_k"].to_numpy(np.float64),
+        vat_liability_k,
+        candidates["employment"].to_numpy(np.float64),
+        np.ones(n, dtype=np.float64),
+        np.ones(n, dtype=np.float64),
+        np.ones(n, dtype=bool),
+        registered,
+        registered,
+        config,
+    )
+    rows["source_firm_key"] = [
+        f"{config.data_vintage}:large_firm_stratum:{firm_id}" for firm_id in firm_ids
+    ]
+    rows["firm_turnover_outside_vat_base"] = np.asarray(
+        stratum["outside_vat_base_gbp"], dtype=np.float64
+    )
+    return rows
 
 
 def _bpe_open_band_tail(

@@ -560,6 +560,7 @@ def test_export_groups_register_the_attribute_and_paybill_inputs() -> None:
         "rd_tax_credits",
         "consumption",
         "vat_composition",
+        "firm_turnover_outside_vat_base",
     ]
     (
         attributes,
@@ -574,7 +575,12 @@ def test_export_groups_register_the_attribute_and_paybill_inputs() -> None:
         rd,
         consumption,
         vat_composition,
+        outside_vat_base,
     ) = UK_FIRM_EXPORT_GROUPS
+    assert outside_vat_base.source_columns == ("firm_turnover_outside_vat_base",)
+    assert outside_vat_base.policyengine_uk_columns == ()
+    assert outside_vat_base.microcosm_columns == ("firm_turnover_outside_vat_base",)
+    assert outside_vat_base.requires == ("attributes",)
     assert vat_composition.requires == ("attributes",)
     assert vat_composition.policyengine_uk_columns == ()
     assert all(c.startswith("firm_sut_") for c in vat_composition.microcosm_columns)
@@ -650,6 +656,7 @@ def test_layouts_are_the_base_and_each_closed_set_of_groups() -> None:
         "rd_tax_credits",
         "consumption",
         "vat_composition",
+        "firm_turnover_outside_vat_base",
     ]
     expected = {(): UK_FIRM_TABLE_COLUMNS}
     for size in range(len(extending) + 1):

@@ -52,7 +52,8 @@
     "firm_sut_exempt_share",
     "firm_sut_export_share",
     "firm_sut_input_vat_rate",
-    "firm_sut_input_ratio"
+    "firm_sut_input_ratio",
+    "firm_turnover_outside_vat_base"
   ],
   "formula_owned_excluded": [],
   "closed": true

@@ -1,0 +1,50 @@
+{
+  "kind": "uk_firm_bpe_large_band_fixture",
+  "schema_version": 1,
+  "period": "start of 2025 (BPE reference date), not a tax year",
+  "accessed": "2026-11-22",
+  "method": "Rows at 250 or more employees of BPE 2025 Tables 2, 5 and 6, read from the downloaded workbook (opened read-only) by the re-baseline paper's extract_bpe_large.py (sha256 a9ee59289afc7a091fb84f640676bafd09935cb85e541bb2fa0e9b3641430e55) and copied here byte for byte; none was filled from memory. Numbers are the cells as published: businesses in businesses, employment in thousands of people, turnover in millions of pounds. A cell published as [c] (disclosive) is written c; one published as [x] (not available) is written x. Band labels are shortened: 250 to 499 is 250-499, 500 to 999 is 500-999, 1000 or more is 1000+, 500 or more is 500+. key is the row's group: all, private, government or nonprofit (Table 2), a BPE section letter or BDE for sections B, D and E together, or all (Table 5), a two-digit SIC 2007 division or all (Table 6).",
+  "source": {
+    "publisher": "Department for Business and Trade",
+    "dataset_title": "Business population estimates 2025",
+    "landing_page": "https://www.gov.uk/government/statistics/business-population-estimates-2025",
+    "url": "https://assets.publishing.service.gov.uk/media/68dbccc9c487360cc70c9f4e/BPE_2025_detailed_tables.xlsx",
+    "edition": "BUSINESS POPULATION ESTIMATES FOR THE UK AND REGIONS 2025; Published 2nd October 2025",
+    "file": "bpe2025.xlsx",
+    "size_bytes": 634622,
+    "sha256": "223790dfd61d41d5866b747f2ea24535cef0db754ee261ae9a2d88bba9f478d7",
+    "sheets": {
+      "bpe_large_bands.csv": [
+        "Table 2",
+        "Table 5",
+        "Table 6"
+      ]
+    },
+    "tables": {
+      "Table 2": "Number and percentage of businesses and other organisations in the whole economy, private sector, central and local government, and non-profit organisations with associated employment and turnover, start 2025",
+      "Table 5": "Number of businesses in the private sector and their associated employment and turnover, by number of employees and industry section, UK, start 2025",
+      "Table 6": "Number of businesses in the private sector and their associated employment and turnover, by number of employees and industry division, UK, start 2025"
+    },
+    "designation": "Official statistics in development",
+    "licence": "Open Government Licence v3.0"
+  },
+  "notes": "Table 2 rows carry the bands 250-499, 500-999 and 1000+; Tables 5 and 6 carry 250-499 and 500+. Turnover excludes SIC 2007 Section K, which Table 5 publishes as x. Business counts are rounded, so totals may not equal the sum of their parts. Kept apart from firm_bpe_2025 so that the default build, which hashes that folder's files, reads nothing new.",
+  "extraction_date": "2026-12-20",
+  "tool": "extract_bpe_large.py (re-baseline paper script, outside the repository)",
+  "command": "python3 -I extract_bpe_large.py <download>/bpe2025.xlsx bpe_large.csv",
+  "files": {
+    "bpe_large_bands.csv": {
+      "sha256": "681d77892e2306f9f17f5903f9bc775832534757897e99a69dfb0b3b8af15b2a",
+      "bytes": 4996,
+      "rows": 216,
+      "columns": [
+        "table",
+        "key",
+        "band",
+        "businesses",
+        "employment_thousand",
+        "turnover_million"
+      ]
+    }
+  }
+}
