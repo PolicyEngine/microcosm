@@ -187,7 +187,7 @@ REFERENCE_FILES = {
     "precal": "precal_references.json",
     "holdout": "holdout_references.json",
 }
-HELD_OUT_FAMILIES = {"accommodation_supplement", "working_for_families"}
+HELD_OUT_FAMILIES = {"accommodation_supplement"}
 FORBIDDEN_VALUE_KEYS = {"value", "values", "observed", "observed_value"}
 #: The head of rulespec-nz#117, the unmerged Budget-transport draft that
 #: microcosm#821's WFF stage pinned. It must never re-enter the package.
@@ -1197,7 +1197,10 @@ def _as_ratio_numerator(
         {"role": "denominator", "source_name": "unrelated_source"},
     )
     return dataclasses.replace(
-        reference, value_operation="scaled_by_ratio", value_operands=operands
+        reference,
+        value_operation="scaled_by_ratio",
+        value_operands=operands,
+        expected_member_count=None,
     )
 
 
@@ -1277,6 +1280,7 @@ class TestReferenceSets:
                 "rolled_forward_by_ratio",
                 "allocated_residual_by_ratio",
                 "linear_combination",
+                "scaled_by_ratio",
                 "sum",
             ],
             "precal": ["identity", "sum"],
@@ -1315,7 +1319,15 @@ class TestReferenceSets:
         ]
         assert parked
         for reference in parked:
-            assert reference.metadata["activation_status"].startswith("requires_")
+            status = reference.metadata["activation_status"]
+            assert status.startswith("requires_") or status in {
+                "parked_policy_shift_or_takeup",
+                "parked_tiny_hours_sensitive_credit",
+                "parked_census_private_dwelling_vs_erp_scope_gap",
+                "parked_donor_support_ratio_exceeds_weight_cap",
+                "parked_fiscal_year_indexation_vs_snapshot_rate_ceiling",
+                "parked_vintage_gap_nzs2026_exceeds_erp2025_65plus",
+            }
             if reference_set != "holdout":
                 assert reference.metadata["parking_reason"].strip()
             with pytest.raises(ValueError, match="non-executable placeholder"):
@@ -1323,7 +1335,7 @@ class TestReferenceSets:
         assert (
             sum(row.metadata["activation_status"] == "active" for row in references)
             # G8-r2c E activates the 235 P1 wage rows and G8-x0 adds 133 rent rows.
-            == {"calibration": 77, "precal": 448, "holdout": 2}[reference_set]
+            == {"calibration": 429, "precal": 448, "holdout": 2}[reference_set]
         )
 
     def test_pre_calibration_rows_are_not_weight_calibration_targets(self) -> None:
@@ -1344,17 +1356,35 @@ class TestReferenceSets:
             reference.metadata["contract_target_id"] for reference in references
         } == {
             "stats_nz_population_by_age_region",
+            "stats_nz_population_by_territorial_authority",
             "stats_nz_census_households_by_size_region",
+            "stats_nz_census_households_by_size_national",
             "stats_nz_census_families_by_type_region",
             "stats_nz_census_households_by_tenure_region",
             "ird_taxable_income_standin_people_by_band",
             "ird_taxable_income_standin_total_by_band",
+            "ird_tax_on_taxable_income_standin_by_band",
+            "ird_taxable_income_people_by_age_band",
+            "ird_wage_salary_standin_people_by_band",
+            "ird_wage_salary_standin_total_by_band",
             "msd_main_benefit_recipients_by_program_age",
+            "msd_main_benefit_recipients_by_program_region",
+            "msd_main_benefit_recipients_by_region_sex",
+            "msd_main_benefit_recipients_by_region_age",
+            "msd_main_benefit_recipients_by_ta",
             "msd_nz_super_recipients",
+            "msd_nz_super_recipients_by_ta",
+            "msd_nz_super_recipients_by_age",
+            "msd_nz_super_recipients_by_sex",
             "msd_veterans_pension_recipients",
+            "treasury_benefit_expenditure",
+            "treasury_wff_expenditure",
+            "ird_wff_recipient_families",
+            "ird_wff_supported_children",
+            "ird_wff_recipient_families_by_child_count",
+            "ird_wff_recipient_families_by_family_income_band",
         }
-        # R2C-4: 24 coarse stand-in rows replace the 474 native IRD rows.
-        assert len(references) == 323
+        assert len(references) == 821
         assert {reference.metadata["target_role"] for reference in references} == {
             "calibration"
         }
@@ -1368,28 +1398,16 @@ class TestReferenceSets:
             "msd_accommodation_supplement_recipients_national",
             "msd_annual_report_accommodation_assistance_expenditure",
             "treasury_an24_01_accommodation_supplement_fiscal_total",
-            "ird_wff_recipient_families",
-            "ird_iwtc_recipient_families",
-            "ird_wff_recipient_families_by_family_income_band",
         }
         for reference in references:
             assert reference.metadata["target_role"] == "validation"
             assert reference.metadata["criticality"] == "diagnostic"
             assert reference.family in HELD_OUT_FAMILIES
 
-    @pytest.mark.parametrize(
-        "reference_name",
-        [
-            "ird_wff_recipient_families",
-            "ird_iwtc_recipient_families",
-            "ird_wff_recipient_families_by_family_income_band",
-        ],
-    )
-    def test_selected_parked_wff_reference_is_named_by_preflight(
-        self, reference_name: str
-    ) -> None:
+    def test_selected_parked_treasury_reference_is_named_by_preflight(self) -> None:
         from microcosm.build.transport.compose import validate_transport_activation
 
+        reference_name = "treasury_an24_01_accommodation_supplement_fiscal_total"
         reference = next(
             row for row in _rows("holdout") if row["name"] == reference_name
         )
@@ -1495,11 +1513,12 @@ class TestReferenceSets:
     def test_a_reference_in_two_upstream_sets_names_the_same_facts(self) -> None:
         calibration = {row["name"]: row for row in _rows("calibration")}
         shared = [row for row in _rows("precal") if row["name"] in calibration]
-        assert len(shared) == 14
+        assert len(shared) == 80
         assert {row["metadata"]["contract_target_id"] for row in shared} == {
             "msd_main_benefit_recipients_by_program_age",
             "msd_nz_super_recipients",
             "msd_veterans_pension_recipients",
+            "stats_nz_population_by_territorial_authority",
         }
         fact_fields = (
             "ledger_selector",
@@ -1507,7 +1526,6 @@ class TestReferenceSets:
             "expected_member_count",
             "entity",
             "measure",
-            "filter",
             "period",
             "family",
         )
@@ -1516,23 +1534,35 @@ class TestReferenceSets:
             assert {field: row.get(field) for field in fact_fields} == {
                 field: twin.get(field) for field in fact_fields
             }
-            if (
-                row["metadata"]["contract_target_id"]
-                == "msd_main_benefit_recipients_by_program_age"
-            ):
-                assert row["filter"]
-                assert row["metadata"]["activation_status"] == "active"
-            assert row["ledger_selector"]["period_value"] == "2026-06"
-            assert row["period"] == "2026-06"
+            contract = row["metadata"]["contract_target_id"]
+            if contract == "stats_nz_population_by_territorial_authority":
+                assert row.get("filter") is None
+                assert twin["filter"].startswith("ta_")
+                assert row["ledger_selector"]["period_value"] == 2025
+                assert row["period"] == 2025
+            else:
+                assert row.get("filter") == twin.get("filter")
+                if contract == "msd_main_benefit_recipients_by_program_age":
+                    assert row["filter"]
+                    assert row["metadata"]["activation_status"] == "active"
+                assert row["ledger_selector"]["period_value"] == "2026-06"
+                assert row["period"] == "2026-06"
 
     def test_gate_profile_requires_exactly_the_calibration_families(self) -> None:
+        from microcosm.build.transport import compose
+
         spec = load_country_spec("nz")
         gate = next(
             gate for gate in spec.gates.gates if gate.gate == "target_profile_coverage"
         )
         required = set(gate.parameters["required_families"])
+        resolved = compose.transport_resource(
+            compose.load_transport_spec("nz"), "target_references"
+        )
         assert required == {
-            reference.family for reference in _references("calibration")
+            row["family"]
+            for row in resolved["target_references"]
+            if row["metadata"].get("activation_status") == "active"
         }
         assert HELD_OUT_FAMILIES.isdisjoint(required)
 
@@ -4075,12 +4105,17 @@ class TestDeclaredResources:
         spec = load_country_spec("nz")
         gates = {gate.id: gate for gate in spec.gates.gates}
         families = (
+            "benefit_expenditure",
             "demography",
             "household_structure",
             "housing_tenure",
             "income",
+            "income_by_age",
+            "income_tax",
             "main_benefits",
             "superannuation",
+            "wages_and_salaries",
+            "working_for_families",
         )
         for gate_id, within, selected in (
             ("calibration_per_family_fit", 0.05, families),

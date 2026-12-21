@@ -26,13 +26,15 @@ from microcosm.build.transport.compose import (
     load_transport_spec,
 )
 from microcosm.build.transport.evidence_contract import (
+    binding_view_entities,
     unreached_refs,
     without_unreached,
 )
 from microcosm.build.transport.money_kernels import MONEY_MINOR_UNITS
 from microcosm.frame import Frame, WeightKind, Weights
-from microcosm.frame.adapters.axiom import NZ_SCHEMA, axiom_concept_mapping
+from microcosm.frame.adapters.axiom import NZ_SCHEMA
 from microcosm.frame.adapters.axiom_input_surface import load_axiom_input_surface
+from microcosm.frame.concept_mapping import ConceptMapping
 from microcosm.frame.input_closure import ClosureClass, EncodedBy, InputClosure
 from microcosm.frame.rules_kernels import SimulateSolveZeroKernel
 from microcosm.graph import Owned, StructuralDelta
@@ -133,11 +135,14 @@ def test_schedule_binding_is_compiled_and_taxable_income_is_solver_owned():
     assert surface.modules[tax["rulespec_path"]].sha256 == tax["sha256"]
     closure = InputClosure.from_dict(_load("axiom_input_closure"))
     bindings = _load("axiom_rules_bindings")
+    mapping = ConceptMapping.from_dict(_load("concept_mapping"))
     checked_surface, checked_mapping = without_unreached(
         surface,
-        axiom_concept_mapping("nz"),
+        mapping,
         unreached_refs(bindings["bindings"]),
-        bindings["entity_names"].values(),
+        set(bindings["entity_names"].values()).union(
+            *(binding_view_entities(row) for row in bindings["bindings"])
+        ),
     )
     assert closure.check(checked_mapping, checked_surface) == ()
     (entry,) = closure.entries_for(tax["rulespec_path"])
@@ -146,9 +151,7 @@ def test_schedule_binding_is_compiled_and_taxable_income_is_solver_owned():
     assert entry.encoded_by is EncodedBy.GRAPH_NODE
     assert entry.value is None
     assert closure.defaults(tax["rulespec_path"], "Person") == {}
-    assert not any(
-        binding.ref == entry.ref for binding in axiom_concept_mapping("nz").bindings
-    )
+    assert not any(binding.ref == entry.ref for binding in mapping.bindings)
     (ownership,) = _load("axiom_input_closure")["solver_owned_inputs"]
     assert ownership["binding"] == "income_tax_schedule_1"
     assert ownership["data_input"] is ownership["defaulted"] is False
@@ -316,7 +319,12 @@ def composed_gross_up(tmp_path):
         row for row in _load("axiom_rules_bindings")["bindings"] if row["id"] in wanted
     ]
     spec["resources"]["axiom_rules_bindings"]["bindings"].extend(bindings)
-    spec["resources"]["precalibration_stages"] = _load("precalibration_stages")
+    # The fixture runs the gross-ups alone.
+    stages = _load("precalibration_stages")
+    stages["stages"] = [
+        stage for stage in stages["stages"] if stage["rules_binding"] in wanted
+    ]
+    spec["resources"]["precalibration_stages"] = stages
     rows = spec["resources"]["transport_graph"]["nodes"]
     rows.append(
         {
