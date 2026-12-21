@@ -545,8 +545,8 @@ EXPECTED_HASHES = {
     # draws and the immigration stage gains cited humanitarian stock targets.
     # The capital-gains tail reads its input tables without copying them, which
     # moves both seed digests again: its attested bytes change; no draw does.
-    "seed_map": 'ce644977aeb0e619e9e3b4b19190cc5843601304171083da2124bc6002e63421',
-    "seed_protocol": '431aa48a290cf73bfc058542a92edb1e80c3e82d4abfc0bf3030f4690a921da8',
+    "seed_map": 'c9ec7fe04de76fa8d53da5fa423fdf703591ec46f5a298139915cb8f4d7d0a62',
+    "seed_protocol": 'b465a38952162cefe988483e43a603107f07bf95394f24828ed7f827e024c67a',
     "source_manifest": 'cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e',
     "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
