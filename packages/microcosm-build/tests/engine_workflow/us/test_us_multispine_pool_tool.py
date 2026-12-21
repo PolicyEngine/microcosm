@@ -459,7 +459,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#2173's federal pension leaf moves it again.
             # microcosm#767's humanitarian immigration controls, its attested
             # immigration kernel and its frozen legacy schedule move it again.
-            "spec_sha256": '8f37e60f604172adee1179928fdfe560641c38892692cd6b17c9005c4800f6c7',
+            # microcosm#1928's adult-band fence for the L0+refit arm, in
+            # ssi_take_up's docstring, moves it again through the seed protocol.
+            "spec_sha256": '49d1b5a3edbcb5b2e1fc0ed968e2255ce0ba50ef7a18b657486b87ef5f4b9076',
         },
     }
 

@@ -543,8 +543,10 @@ EXPECTED_HASHES = {
     # microcosm#767 moves the seed map, the protocol and the source manifest
     # again: the attested immigration kernel gains the humanitarian status
     # draws and the immigration stage gains cited humanitarian stock targets.
-    "seed_map": 'ce644977aeb0e619e9e3b4b19190cc5843601304171083da2124bc6002e63421',
-    "seed_protocol": '431aa48a290cf73bfc058542a92edb1e80c3e82d4abfc0bf3030f4690a921da8',
+    # microcosm#1928's adult-band fence for the L0+refit arm, in ssi_take_up's
+    # docstring, moves both again through its attested bytes; no draw changes.
+    "seed_map": 'a5a0ae5594758b6c848e1367877b836a595d75ac5d4ef36c8fe0b064ff7238f5',
+    "seed_protocol": '95d74e267e917f3c08f90caa45a6299c874a6e9c8cdafa597dbe99bf7c8804a7',
     "source_manifest": 'cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e',
     "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
