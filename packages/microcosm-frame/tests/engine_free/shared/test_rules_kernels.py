@@ -778,12 +778,13 @@ _POPULATION = {
 
 
 def _counterfactual_frame() -> Frame:
-    frame = _population_frame()
     # The first member by id differs from the first row in family 10 and
     # from the highest earner in family 21.
-    frame.person["person_id"] = [2, 1, 3, 4, 5, 6]
-    frame.person["earnings"] = [200.0, 300.0, 500.0, 600.0, 900.0, 800.0]
-    return frame
+    return _population_frame().with_columns(
+        "person",
+        person_id=[2, 1, 3, 4, 5, 6],
+        earnings=[200.0, 300.0, 500.0, 600.0, 900.0, 800.0],
+    )
 
 
 def _family_counterfactual(
@@ -938,7 +939,9 @@ class TestCounterfactualColumns:
         self, aggregation, pair
     ):
         frame = _counterfactual_frame()
-        frame.person["earnings"] = [*pair, *frame.person["earnings"].iloc[2:]]
+        frame = frame.with_columns(
+            "person", earnings=[*pair, *frame.person["earnings"].iloc[2:]]
+        )
         engine = _FamilyEngine()
         with pytest.raises(ValueError, match="override values must be finite"):
             _family_counterfactual(
@@ -956,10 +959,12 @@ class TestCounterfactualColumns:
         # NumPy equates these ids during frame validation, but pandas cannot
         # reindex the out-of-order integer groups by boolean family ids.
         frame = _counterfactual_frame()
-        frame.person["person_family_id"] = [1, 1, 0, 0, 0, 1]
-        family = frame.table("family")
-        family.drop(index=[2, 3], inplace=True)
+        family = frame.table("family").drop(index=[2, 3])
         family["family_id"] = [False, True]
+        frame = frame.replace_tables(
+            person=frame.person.assign(person_family_id=[1, 1, 0, 0, 0, 1]),
+            family=family,
+        )
         engine = _FamilyEngine()
         with pytest.raises(ValueError, match="override values must be finite"):
             _family_counterfactual(

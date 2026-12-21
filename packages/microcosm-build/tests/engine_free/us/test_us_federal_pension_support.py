@@ -68,12 +68,15 @@ def test_fraction_follows_each_person_after_public_allocation() -> None:
     assert FEDERAL in PUF_TAX_DETAIL_PERSON_LEAVES
     assert FEDERAL not in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
     assert PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS == (PRIVATE, PUBLIC)
-    base = _minimal_us_frame()
-    person = base.table("person")
     # The joint unit's two public pensions are 25% and 75% federal.
-    person[PUBLIC] = [100.0, 300.0, 0.0]
-    person[PRIVATE] = [0.0, 400.0, 0.0]
-    person[FEDERAL] = [25.0, 225.0, 0.0]
+    base = _minimal_us_frame().with_columns(
+        "person",
+        **{
+            PUBLIC: [100.0, 300.0, 0.0],
+            PRIVATE: [0.0, 400.0, 0.0],
+            FEDERAL: [25.0, 225.0, 0.0],
+        },
+    )
     result = _finalize(base, [2400.0, 800.0], policy=PUF_ABSENT_CELLS_PRESERVE_NULLS)
 
     # The original half-public split still allocates 1:3 to joint recipients.
@@ -83,11 +86,14 @@ def test_fraction_follows_each_person_after_public_allocation() -> None:
 
 
 def test_federal_share_follows_the_public_amount_after_the_level_pin() -> None:
-    base = _minimal_us_frame()
-    person = base.table("person")
-    person[PUBLIC] = [100.0, 300.0, 0.0]
-    person[PRIVATE] = [0.0, 400.0, 0.0]
-    person[FEDERAL] = [25.0, 225.0, 0.0]
+    base = _minimal_us_frame().with_columns(
+        "person",
+        **{
+            PUBLIC: [100.0, 300.0, 0.0],
+            PRIVATE: [0.0, 400.0, 0.0],
+            FEDERAL: [25.0, 225.0, 0.0],
+        },
+    )
     result = _finalize(
         base,
         [2400.0, 800.0],
@@ -104,13 +110,13 @@ def test_federal_share_follows_the_public_amount_after_the_level_pin() -> None:
 
 
 def test_mixed_clone_indices_preserve_distinct_federal_shares() -> None:
-    base = _puf_recipient_frame([0.0] * 2, [0.0] * 2, [1.0, 1.0])
-    person = base.table("person")
-    person[PRIVATE] = [0.0, 300.0]
-    person[PUBLIC] = [100.0, 300.0]
-    person[FEDERAL] = [25.0, 225.0]
-    frame = clone_us_frame_for_puf_support(base)
-    frame.table("person")[support_clone_index_column("person")] = [0, 0, 1, "1"]
+    base = _puf_recipient_frame([0.0] * 2, [0.0] * 2, [1.0, 1.0]).with_columns(
+        "person",
+        **{PRIVATE: [0.0, 300.0], PUBLIC: [100.0, 300.0], FEDERAL: [25.0, 225.0]},
+    )
+    frame = clone_us_frame_for_puf_support(base).with_columns(
+        "person", **{support_clone_index_column("person"): [0, 0, 1, "1"]}
+    )
 
     result = _finalize(base, [400.0, 800.0], frame=frame)
 
@@ -121,15 +127,15 @@ def test_mixed_clone_indices_preserve_distinct_federal_shares() -> None:
 
 
 def test_string_clone_indices_include_weighted_federal_fallback() -> None:
-    base = _puf_recipient_frame([0.0] * 3, [0.0] * 3, [3.0, 1.0, 1.0])
-    person = base.table("person")
-    person[PRIVATE] = 0.0
-    person[PUBLIC] = [100.0, 300.0, 0.0]
-    person[FEDERAL] = [100.0, 0.0, 0.0]
+    base = _puf_recipient_frame([0.0] * 3, [0.0] * 3, [3.0, 1.0, 1.0]).with_columns(
+        "person",
+        **{PRIVATE: 0.0, PUBLIC: [100.0, 300.0, 0.0], FEDERAL: [100.0, 0.0, 0.0]},
+    )
     frame = clone_us_frame_for_puf_support(base)
-    clones = frame.table("person")
     index = support_clone_index_column("person")
-    clones[index] = clones[index].astype(str)
+    frame = frame.with_columns(
+        "person", **{index: frame.table("person")[index].astype(str)}
+    )
 
     result = _finalize(base, [400.0, 800.0, 600.0], frame=frame)
 
@@ -141,11 +147,14 @@ def test_string_clone_indices_include_weighted_federal_fallback() -> None:
 
 
 def test_federal_shares_follow_reversed_joint_detail_rows() -> None:
-    base = _minimal_us_frame()
-    person = base.table("person")
-    person[PRIVATE] = [0.0, 400.0, 0.0]
-    person[PUBLIC] = [100.0, 300.0, 0.0]
-    person[FEDERAL] = [25.0, 225.0, 0.0]
+    base = _minimal_us_frame().with_columns(
+        "person",
+        **{
+            PRIVATE: [0.0, 400.0, 0.0],
+            PUBLIC: [100.0, 300.0, 0.0],
+            FEDERAL: [25.0, 225.0, 0.0],
+        },
+    )
     frame = clone_us_frame_for_puf_support(base)
     reordered = frame.table("person").iloc[[0, 1, 2, 4, 3, 5]].reset_index(drop=True)
     frame = frame.replace_tables(person=reordered)
@@ -165,30 +174,31 @@ def test_fallback_uses_weighted_public_dollars() -> None:
     # The first two people account for all the observed public dollars.
     # Tripling the first one's weight raises the federal share from 1/4 to 1/2.
     for weight, expected in ((1.0, 200.0), (3.0, 400.0)):
-        base = _puf_recipient_frame([0.0] * 3, [0.0] * 3, [weight, 1.0, 1.0])
-        person = base.table("person")
-        person[PRIVATE] = 0.0
-        person[PUBLIC] = [100.0, 300.0, 0.0]
-        person[FEDERAL] = [100.0, 0.0, 0.0]
+        base = _puf_recipient_frame(
+            [0.0] * 3, [0.0] * 3, [weight, 1.0, 1.0]
+        ).with_columns(
+            "person",
+            **{PRIVATE: 0.0, PUBLIC: [100.0, 300.0, 0.0], FEDERAL: [100.0, 0.0, 0.0]},
+        )
         result = _finalize(base, [1000.0, 1200.0, 800.0])
         np.testing.assert_array_equal(result[PUBLIC], [1000.0, 1200.0, 800.0])
         np.testing.assert_array_equal(result[FEDERAL], [1000.0, 0.0, expected])
 
 
 def test_no_public_basis_gives_zero_federal_even_after_imputation() -> None:
-    base = _minimal_us_frame()
-    base.table("person")[[PRIVATE, PUBLIC, FEDERAL]] = 0.0
+    base = _minimal_us_frame().with_columns(
+        "person", **{PRIVATE: 0.0, PUBLIC: 0.0, FEDERAL: 0.0}
+    )
     result = _finalize(base, [100.0, 200.0])
     np.testing.assert_array_equal(result[PUBLIC], [50.0, 0.0, 100.0])
     np.testing.assert_array_equal(result[FEDERAL], [0.0, 0.0, 0.0])
 
 
 def test_invalid_federal_basis_raises_before_rescaling() -> None:
-    base = _minimal_us_frame()
-    person = base.table("person")
-    person[PRIVATE] = 0.0
-    person[PUBLIC] = [100.0, 0.0, 0.0]
+    base = _minimal_us_frame().with_columns(
+        "person", **{PRIVATE: 0.0, PUBLIC: [100.0, 0.0, 0.0]}
+    )
     for invalid in (-1.0, 101.0, np.inf, np.nan):
-        person[FEDERAL] = [invalid, 0.0, 0.0]
+        invalid_base = base.with_columns("person", **{FEDERAL: [invalid, 0.0, 0.0]})
         with pytest.raises(ValueError, match="(?i)federal"):
-            _finalize(base, [0.0, 0.0])
+            _finalize(invalid_base, [0.0, 0.0])

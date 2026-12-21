@@ -130,7 +130,7 @@ def _stacked_frame() -> Frame:
         "acs",
     )
     person.loc[person["person_support_channel"].eq("acs"), _SOURCE] = np.nan
-    return stacked
+    return stacked.replace_tables(person=person)
 
 
 def _derive(person: pd.DataFrame) -> pd.DataFrame:

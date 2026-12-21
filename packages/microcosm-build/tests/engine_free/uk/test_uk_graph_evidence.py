@@ -790,7 +790,7 @@ def _hand_over_context(households: int):
 
     from microcosm.build.uk_runtime.national_frame import UK_NATIONAL_SCHEMA
     from microcosm.frame import Frame, WeightKind, Weights
-    from microcosm.graph import executor
+    from microcosm.frame.read_only import read_only_table
 
     ids = np.arange(1, households + 1, dtype=np.int64)
 
@@ -818,7 +818,7 @@ def _hand_over_context(households: int):
         {"household": Weights(values=np.ones(households), kind=WeightKind.DESIGN)},
     )
     tables = {
-        entity: executor._read_only_table(
+        entity: read_only_table(
             population.table(entity), list(population.table(entity).columns)
         )
         for entity in population.entities

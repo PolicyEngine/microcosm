@@ -266,8 +266,9 @@ def test_derive_stage_rejects_mutated_qbi_output_with_fresh_receipt(
 
     def mutate_kernel(frame: Frame) -> Frame:
         result = real_kernel(frame)
-        result.table("person").loc[0, "qualified_bdc_income"] = 0.25
-        return result
+        person = result.table("person")
+        person.loc[0, "qualified_bdc_income"] = 0.25
+        return result.replace_tables(person=person)
 
     monkeypatch.setattr(
         multispine_pool_module,

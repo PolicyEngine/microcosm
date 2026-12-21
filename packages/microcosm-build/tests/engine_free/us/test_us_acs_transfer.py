@@ -3455,9 +3455,9 @@ def test_no_op_transfer_canonicalizes_object_strings(
     families: dict[str, dict[str, tuple[str, ...]]],
 ) -> None:
     recipient = _recipient_frame()
-    recipient.table("person")["native_label"] = recipient.table("person")[
-        "native_label"
-    ].astype(object)
+    recipient = recipient.with_columns(
+        "person", native_label=recipient.table("person")["native_label"].astype(object)
+    )
 
     result = transfer_acs_inputs(
         recipient,
@@ -4458,7 +4458,7 @@ def test_acs_federal_subset_preserves_existing_draws_and_rejects_bad_donors(
         np.testing.assert_array_equal(
             result.frame.person[federal], result.frame.person[public] / 4
         )
-    donor.table("person")[federal] = donor.person[public] + 1.0
+    donor = donor.with_columns("person", **{federal: donor.person[public] + 1.0})
     with pytest.raises(ValueError, match="taxable_federal_pension_income"):
         transfer((public, federal))
 

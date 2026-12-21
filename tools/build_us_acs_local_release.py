@@ -2058,6 +2058,10 @@ def fill_reviewed_nulls(
     PolicyEngine-US adapter and tax-benefit system. ``quiet`` logs nothing,
     for a pass over one household chunk of the frame, whose null counts
     never match the register's.
+
+    Returns the frame with the filled columns, the fills recorded in the
+    manifest and the warnings about null counts that differ from the
+    register's. ``frame`` itself is unchanged.
     """
 
     _refuse_denied_default_fills(
@@ -2082,6 +2086,7 @@ def fill_reviewed_nulls(
 
     context = _reviewed_null_context(summary_path, engine=engine, system=system)
     fills, drift_warnings, violations = [], [], []
+    filled_tables = {}
     for entity in frame.entities:
         table = frame.table(entity)
         tag = spine_column(entity)
@@ -2105,6 +2110,7 @@ def fill_reviewed_nulls(
             table[column] = _filled_values(
                 table[column], outcome.fill_value, outcome.value_type
             )
+            filled_tables[entity] = table
             fills.append(outcome.entry)
             if outcome.drift is not None:
                 drift_warnings.append(outcome.drift)
@@ -2118,7 +2124,9 @@ def fill_reviewed_nulls(
         period=period,
         quiet=quiet,
     )
-    return fills, drift_warnings
+    if filled_tables:
+        frame = frame.replace_tables(**filled_tables)
+    return frame, fills, drift_warnings
 
 
 def _refuse_denied_default_fills(null_rows: dict[tuple[str, str], int]) -> None:
@@ -2519,7 +2527,7 @@ def _household_agi(
 
     def prepare(chunk):
         projected, _held = project_input_only(chunk, period=period)
-        fill_reviewed_nulls(
+        projected, _fills, _drift = fill_reviewed_nulls(
             projected,
             summary_path,
             manifest_path=None,
@@ -3308,7 +3316,7 @@ def prepare_materialize_chunks(
             )
         )
     if summary_path is not None:
-        fill_reviewed_nulls(
+        projected, _fills, _drift = fill_reviewed_nulls(
             projected,
             summary_path,
             manifest_path=fills_manifest_path,
@@ -4849,23 +4857,19 @@ def _recorded_take_up(identity: dict) -> dict:
     return receipt
 
 
-def _acs_engine_values(
-    view, *, variable: str, summary_path: Path, hh_chunk: int
-) -> np.ndarray:
+def _acs_engine_values(view, *, variable: str, hh_chunk: int) -> np.ndarray:
     """One household-batched engine pass over a pre-pass view (microcosm#1022).
 
     The stage calls this on the donor households first, to measure the donor
     rows' pooled contribution that sets each ACS residual target, then on the
-    ACS households. The view gets materialize's own engine-pass contract
-    (input-schema projection plus reviewed-null fill), then the fiscal lane's
-    batched helper evaluates ``variable`` in chunks of ``hh_chunk``
-    households, so the pre-pass holds one chunk's simulation at a time. The
-    view is the callable's own copy of those households, built for this call
-    by :func:`_take_up_engine_values`, so both contract steps edit it in
-    place (the classifier of :func:`project_input_only`, without its copy):
-    the pre-pass never holds a second copy of the rows, and each view is
-    freed when its call returns, so the donor views (about 5% of persons)
-    are gone before an ACS view is built.
+    ACS households. Its caller has given the view materialize's own
+    engine-pass contract (:func:`_prepass_view_contract`: input-schema
+    projection plus reviewed-null fill), on the view it built for this call
+    (:func:`_take_up_engine_values`) or the step built (SNAP). The fiscal
+    lane's batched helper evaluates ``variable`` in chunks of ``hh_chunk``
+    households, so the pre-pass holds one chunk's simulation at a time. Each
+    view is freed when its call returns, so the donor views (about 5% of
+    persons) are gone before an ACS view is built.
     """
 
     import build_us_fiscal_refresh_release as release_tool
@@ -4873,7 +4877,6 @@ def _acs_engine_values(
     run = _TAKE_UP_ENGINE_FUNCTIONS[variable]
     helper = getattr(release_tool, run.loop)
     started = time.time()
-    _prepass_view_contract(view, summary_path=summary_path)
     # The view holds the donor households or the ACS households, never the
     # whole population, so a population-aggregate variable (a sum or rank
     # over everyone in the engine) would cover only this view even when it
@@ -5057,18 +5060,19 @@ class _TakeUpEngineRuns:
     """The engine runs of a take-up step (tracker task 2.5 · 2): the SSI and
     Medicaid step's, and the SNAP step's (microcosm#1712 part B).
 
-    ``values(view, variable=...)`` is what a step's engine callables call:
-    the SSI and Medicaid step's on the view each builds from the frame, the
-    person mask and the columns the step hands it
-    (:func:`_take_up_engine_values`), the SNAP step's on the view the step
-    builds. Each call prepares the view in place, as a serial run does, and
-    computes ``variable`` for each of its persons, or for each of its SPM
-    units for the SNAP month share (:data:`_TAKE_UP_ENGINE_FUNCTIONS`):
+    ``prepared_view(view)`` is what each view is prepared with, once, before
+    any engine run over it: the SSI and Medicaid step's engine callables
+    prepare the view each builds from the frame, the person mask and the
+    columns the step hands it (:func:`_take_up_engine_values`), and the SNAP
+    step prepares each view it builds. ``values(view, variable=...)`` is what
+    they then call with the prepared view. It computes ``variable`` for each
+    of its persons, or for each of its SPM units for the SNAP month share
+    (:data:`_TAKE_UP_ENGINE_FUNCTIONS`):
 
     - with no ``workers`` request (as in tests of the step), the national
       release tool's batch loop runs in this process
       (:func:`_acs_engine_values`);
-    - otherwise each run's pool is planned once its view is prepared, before
+    - otherwise each run's pool is planned when the run starts, before
       any batch file is written, by the pooled-stage planner's local-area
       stage of the national input run it is
       (``_TakeUpEngineFunction.input_run``, tracker task 3.1 · 2), from the
@@ -5155,22 +5159,22 @@ class _TakeUpEngineRuns:
             self._directory = None
             remove_household_batch_directory(directory, made_parent)
 
+    def prepared_view(self, view) -> Frame:
+        """The frame every engine run over ``view`` is given."""
+
+        return _prepass_view_contract(view, summary_path=self._summary_path)
+
     def values(self, view, *, variable: str) -> np.ndarray:
         """``variable`` for each of ``view``'s persons, in its person order, or
-        for each of its SPM units, in its SPM-unit order."""
+        for each of its SPM units, in its SPM-unit order. ``view`` is what
+        :meth:`prepared_view` returned."""
 
         if self._workers is None:
-            return _acs_engine_values(
-                view,
-                variable=variable,
-                summary_path=self._summary_path,
-                hh_chunk=self._hh_chunk,
-            )
+            return _acs_engine_values(view, variable=variable, hh_chunk=self._hh_chunk)
         import build_us_fiscal_refresh_release as release_tool
 
         started = time.time()
         run = _TAKE_UP_ENGINE_FUNCTIONS[variable]
-        _prepass_view_contract(view, summary_path=self._summary_path)
         work = f"Engine pre-pass {variable}"
         # The batches the run's loop makes, counted without its checks, which
         # the loop runs (or, for a pooled run, ``household_batch_plan`` below).
@@ -5202,8 +5206,7 @@ class _TakeUpEngineRuns:
             record["entity"] = run.entity
             record[f"{run.entity}s"] = int(view.n(run.entity))
         if plan is None or plan.serial:
-            # The same calls as a run without a plan, after the same
-            # preparation (which leaves a prepared view as it is).
+            # The same calls as a run without a plan.
             values = getattr(release_tool, run.loop)(
                 view,
                 maximum_microsim_batch_size=self._hh_chunk,
@@ -5407,14 +5410,15 @@ def _prepass_pending_nulls(view) -> bool:
     return False
 
 
-def _with_prepass_pending_defaults(view, system) -> dict[str, int]:
-    """Read a pending column's null cells at the engine default, in place.
+def _with_prepass_pending_defaults(view, system) -> tuple[Frame, dict[str, int]]:
+    """Read a pending column's null cells at the engine default.
 
     Only a pre-pass view gets this: the cells read what the reviewed fill
     gave them before their stage existed (for the ACA inputs, take-up
     ``True``, a ratio of ``1.0`` and no price response), and the stage fills
     them before materialize's engine pass, whose fill refuses a null there.
-    Returns the cells read so, by column. Both pre-passes read these ACS
+    Returns the view with those cells filled, and how many there were, by
+    column. Both pre-passes read these ACS
     cells at their defaults before the ACA stage assigns them; from
     policyengine-us 2.180.7 Medicaid's adult-group child-coverage test reads
     takes_up_aca_if_eligible, so the pre-passes' Medicaid read sees the
@@ -5422,6 +5426,7 @@ def _with_prepass_pending_defaults(view, system) -> dict[str, int]:
     """
 
     read: dict[str, int] = {}
+    filled_columns: dict[str, dict[str, pd.Series]] = {}
     for entity, column in _PREPASS_PENDING_COLUMNS:
         table = view.table(entity)
         if column not in table.columns:
@@ -5436,19 +5441,23 @@ def _with_prepass_pending_defaults(view, system) -> dict[str, int]:
             filled = filled.astype(bool)
         elif value_type is float:
             filled = filled.astype(np.float64)
-        table[column] = filled
+        filled_columns.setdefault(entity, {})[column] = filled
         read[f"{entity}.{column}"] = int(missing.sum())
-    return read
+    for entity, columns in filled_columns.items():
+        view = view.with_columns(entity, **columns)
+    return view, read
 
 
-def _prepass_view_contract(view, *, summary_path: Path, system=None) -> None:
-    """Materialize's engine-pass contract on a pre-pass view, in place.
+def _prepass_view_contract(view, *, summary_path: Path, system=None) -> Frame:
+    """The frame that materialize's engine-pass contract makes of a pre-pass view.
 
     The classifier of :func:`project_input_only`, without its copy, then the
-    reviewed-null fill. The caller hands a view that is its own copy of
-    its households (a take-up callable's :func:`take_up_engine_view`), so
-    both steps edit it in place: a pre-pass never holds a second copy of the
-    rows. A column a later materialize stage assigns reads its engine
+    reviewed-null fill. The frame it returns shares every column that neither
+    step changes with the view, so a pre-pass never holds a second copy of
+    the rows. Its caller keeps the returned frame in place of the view
+    (:func:`_take_up_engine_values`, :func:`_take_up_aca_tax_units` and the
+    SNAP step), so the columns the fill replaces are freed before the engine
+    runs. A column a later materialize stage assigns reads its engine
     default where it is still null (:func:`_with_prepass_pending_defaults`).
     Only such a cell needs the policyengine-us tax-benefit system here, so
     ``system`` is built for it alone when not given; otherwise the
@@ -5459,30 +5468,39 @@ def _prepass_view_contract(view, *, summary_path: Path, system=None) -> None:
     """
 
     formula_owned = _formula_owned_columns(view)
+    projected_tables = {}
     for entity in view.entities:
         table = view.table(entity)
         held = sorted(set(table.columns) & formula_owned)
+        for column in held:
+            # ``drop`` would copy the columns that stay in the same pandas
+            # block, while the stage still holds the view. ``del`` copies
+            # nothing; the dropped column's memory stays with the block's.
+            del table[column]
         if held:
-            table.drop(columns=held, inplace=True)
+            projected_tables[entity] = table
+    if projected_tables:
+        view = view.replace_tables(**projected_tables)
     if system is None and _prepass_pending_nulls(view):
         from policyengine_us import CountryTaxBenefitSystem
 
         system = CountryTaxBenefitSystem()
     if system is not None:
-        pending = _with_prepass_pending_defaults(view, system)
+        view, pending = _with_prepass_pending_defaults(view, system)
         if pending:
             log(f"pre-pass reads pending cells at the engine default: {pending}")
-    fill_reviewed_nulls(view, summary_path, period=PERIOD, system=system)
+    view, _fills, _drift = fill_reviewed_nulls(
+        view, summary_path, period=PERIOD, system=system
+    )
+    return view
 
 
-def _acs_engine_aca_tax_units(
-    view, target_tables, *, summary_path: Path, hh_chunk: int
-) -> pd.DataFrame:
+def _acs_engine_aca_tax_units(view, target_tables, *, hh_chunk: int) -> pd.DataFrame:
     """The fiscal lane's ACA tax-unit table over a pre-pass view (#1720).
 
     The ACA stage calls this on the donor households, then on the ACS
     households, as :func:`_acs_engine_values` serves the SSI and Medicaid
-    stage: the same in-place contract, then the fiscal lane's own batched
+    stage: over a view with the same contract, the fiscal lane's own batched
     ``_aca_source_tax_unit_table_batched`` in chunks of ``hh_chunk``
     households, one chunk's simulation at a time, with the same refusal of
     population aggregates on every view.
@@ -5492,7 +5510,6 @@ def _acs_engine_aca_tax_units(
     from policyengine_us import Microsimulation
 
     started = time.time()
-    _prepass_view_contract(view, summary_path=summary_path)
     table = release_tool._aca_source_tax_unit_table_batched(
         view,
         target_tables,
@@ -5513,13 +5530,17 @@ def _take_up_engine_values(frame, engine: _TakeUpEngineRuns, *, variable: str):
 
     Given a person mask and the person columns to set, it builds the view of
     the masked persons' households from ``frame`` with those columns
-    (:func:`take_up_engine_view`), has ``engine`` compute ``variable`` for
-    each of the view's persons, and returns the values by person ID. The view
-    is freed when it returns.
+    (:func:`take_up_engine_view`), prepares it once
+    (:meth:`_TakeUpEngineRuns.prepared_view`), has ``engine`` compute
+    ``variable`` for each of the prepared view's persons, and returns the
+    values by person ID. Only the prepared view is kept while the engine
+    runs, and it is freed when the callable returns.
     """
 
     def values(mask, columns) -> pd.Series:
-        view = take_up_engine_view(frame, mask, columns, entity="person")
+        view = engine.prepared_view(
+            take_up_engine_view(frame, mask, columns, entity="person")
+        )
         person_ids = np.array(view.table("person")["person_id"].to_numpy(), copy=True)
         return pd.Series(engine.values(view, variable=variable), index=person_ids)
 
@@ -5706,16 +5727,20 @@ def _take_up_aca_tax_units(frame, *, summary_path: Path, hh_chunk: int):
 
     Given a person mask, the tax-unit columns to set and the target tables,
     it builds the view of the masked persons' households from ``frame`` with
-    those columns (:func:`take_up_engine_view`) and returns the fiscal lane's
-    ACA tax-unit table over it, with each row's ``tax_unit_id``
-    (:func:`_acs_engine_aca_tax_units`). The view is freed when it returns.
+    those columns (:func:`take_up_engine_view`), prepares it once
+    (:func:`_prepass_view_contract`) and returns the fiscal lane's ACA
+    tax-unit table over the prepared view, with each row's ``tax_unit_id``
+    (:func:`_acs_engine_aca_tax_units`). Only the prepared view is kept while
+    the engine runs, and it is freed when the callable returns.
     """
 
     def table(mask, columns, tables) -> pd.DataFrame:
         return _acs_engine_aca_tax_units(
-            take_up_engine_view(frame, mask, columns, entity="tax_unit"),
+            _prepass_view_contract(
+                take_up_engine_view(frame, mask, columns, entity="tax_unit"),
+                summary_path=summary_path,
+            ),
             tables,
-            summary_path=summary_path,
             hh_chunk=hh_chunk,
         )
 
@@ -6030,6 +6055,7 @@ def _with_local_snap_take_up(
                 fill_propensity=targets["fill_propensity"],
                 fill_propensity_source=targets["fill_propensity_source"],
                 reviewed_income_nulls=reviewed_income_nulls,
+                prepare_engine_view=engine.prepared_view,
             )
         except ValueError as exc:
             raise SystemExit(
@@ -8191,7 +8217,7 @@ def _staging_frame_for_calibrated_write(staging: _StagingRead):
         {"household": Weights(household_weights, WeightKind.CALIBRATED)},
     )
     refuse_denied_frame(frame, consumer=_CALIBRATED_EXPORT_CONSUMER)
-    canonicalize_frame_string_dtypes(
+    frame = canonicalize_frame_string_dtypes(
         frame, boundary=_STAGING_LOAD_BOUNDARY, in_place=True
     )
     _check_unloaded_person_objects(staging.readers["person"], listed)
@@ -8588,6 +8614,7 @@ def _streamed_calibrated_tables(
     )
     context = _reviewed_null_context(_staging_summary_path(args))
     fills, drift_warnings, violations = [], [], []
+    filled_tables = {}
     # fill_reviewed_nulls raised the first fill that failed, in its column
     # order, before writing the manifest. A copied column is filled as it is
     # written, so its fill is tried here first, and the first failure in that
@@ -8618,6 +8645,7 @@ def _streamed_calibrated_tables(
                     table[column] = _filled_values(
                         table[column], outcome.fill_value, outcome.value_type
                     )
+                    filled_tables[entity] = table
                 except Exception as error:
                     fill_failures[(entity, column)] = error
             else:
@@ -8640,6 +8668,9 @@ def _streamed_calibrated_tables(
         manifest_path=args.checkpoint_dir / "consumer_reviewed_null_fills.json",
         period=PERIOD,
     )
+
+    if filled_tables:
+        projected = projected.replace_tables(**filled_tables)
 
     # microcosm#1263: the donor's retired stored inputs, on the loaded person
     # columns, which hold every retired and live WIC and Part B column.

@@ -689,7 +689,7 @@ def test_the_stage_refuses_a_stored_output_or_a_missing_lineage() -> None:
     nulls = _frame()
     sources = nulls.table("household")["source_household_id"].astype("Int64")
     sources.iloc[0] = None
-    nulls.table("household")["source_household_id"] = sources
+    nulls = nulls.with_columns("household", source_household_id=sources)
     with pytest.raises(ValueError, match="null"):
         pp.impute_property_purchases(nulls, targets=_frame_targets())
 

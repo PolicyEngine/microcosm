@@ -192,6 +192,11 @@ EVIDENCE_KERNEL_MODULES: Mapping[str, tuple[str, ...]] = MappingProxyType(
             "microcosm.calibrate.hierarchy",
             "microcosm.frame.schema",
             "microcosm.frame.weights",
+            # Weights hands out its values as read-only arrays
+            # (frame.read_only), over frame.shared_columns' read-only memory
+            # (microcosm#2198).
+            "microcosm.frame.read_only",
+            "microcosm.frame.shared_columns",
             _CANONICAL,
             _LEAF,
         ),

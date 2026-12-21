@@ -161,9 +161,6 @@ def test_a_view_with_no_households_plans_no_pool(monkeypatch, tmp_path) -> None:
     module = load_tool_module()
     import build_us_fiscal_refresh_release as release
 
-    monkeypatch.setattr(
-        module, "_prepass_view_contract", lambda view, *, summary_path: None
-    )
     loop_calls: list[int] = []
 
     def empty_loop(view, **options):
@@ -294,7 +291,9 @@ class _TakeUpRuns:
         # reviewed null to fill.
         monkeypatch.setattr(self.module, "_formula_owned_columns", lambda view: set())
         monkeypatch.setattr(
-            self.module, "fill_reviewed_nulls", lambda frame, path, **options: None
+            self.module,
+            "fill_reviewed_nulls",
+            lambda frame, path, **options: (frame, [], []),
         )
         # This process's per-batch functions, which a serial step's batch
         # loops call.
@@ -1044,7 +1043,9 @@ class _SnapTakeUpRuns:
         }
         monkeypatch.setattr(self.module, "_formula_owned_columns", lambda view: set())
         monkeypatch.setattr(
-            self.module, "fill_reviewed_nulls", lambda frame, path, **options: None
+            self.module,
+            "fill_reviewed_nulls",
+            lambda frame, path, **options: (frame, [], []),
         )
         # This process's engine, for a serial step: the national batch loop
         # calls the per-batch function the workers run.
