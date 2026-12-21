@@ -38,6 +38,7 @@ from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     snap_fill_asset_propensity_from_record,
     us_snap_unit_fill_propensity,
 )
+from microcosm.build.us_runtime.take_up_engine_view import take_up_engine_view
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_local_gate_thresholds import (
     with_declared_thresholds,
@@ -231,11 +232,26 @@ def _propensity() -> SnapFillAssetOnlyPropensity:
     )
 
 
-def _stub(calls: list | None = None):
-    def share(view: Frame) -> np.ndarray:
+def _by_unit_id(unit: pd.DataFrame, values) -> pd.Series:
+    """``values`` of ``unit``'s rows by SPM-unit ID, in the reverse of their
+    order: the step must place them by ID."""
+
+    return pd.Series(
+        np.asarray(values, dtype=float), index=unit["spm_unit_id"].to_numpy()
+    ).iloc[::-1]
+
+
+def _stub(frame: Frame, calls: list | None = None):
+    """The step's engine callable over ``frame``: it builds the view of the
+    persons it is handed, as the release tool does, and returns the view's
+    stub month shares by SPM-unit ID. ``calls`` collects the views."""
+
+    def share(mask: np.ndarray, columns) -> pd.Series:
+        view = take_up_engine_view(frame, mask, columns, entity="spm_unit")
         if calls is not None:
             calls.append(view)
-        return view.table("spm_unit")[SHARE].to_numpy(dtype=float)
+        unit = view.table("spm_unit")
+        return _by_unit_id(unit, unit[SHARE])
 
     return share
 
@@ -323,7 +339,7 @@ def _assign(
         frame,
         seed=seed,
         state_targets=_targets(frame) if targets is None else targets,
-        benefit_month_share=_stub(calls) if share is None else share,
+        benefit_month_share=_stub(frame, calls) if share is None else share,
         fill_propensity=_propensity() if propensity is None else propensity,
         fill_propensity_source=SOURCE,
     )
@@ -564,7 +580,7 @@ def test_a_joint_donor_refuses_complex_acs_income_before_either_engine_pass() ->
         _assign(
             _with_tables(frame, person=person),
             propensity=_joint_propensity(),
-            share=_stub(calls),
+            calls=calls,
         )
     assert calls == []
 
@@ -592,7 +608,7 @@ def test_a_joint_donor_reads_only_reviewed_acs_income_nulls_as_zero() -> None:
     )
     calls: list = []
     with pytest.raises(ValueError, match=unreviewed):
-        _assign(with_nulls, propensity=joint, share=_stub(calls))
+        _assign(with_nulls, propensity=joint, calls=calls)
     # Refused before either engine pass: neither the donor's nor the ACS rows'.
     assert calls == []
 
@@ -602,7 +618,7 @@ def test_a_joint_donor_reads_only_reviewed_acs_income_nulls_as_zero() -> None:
         with_nulls,
         seed=5,
         state_targets=targets,
-        benefit_month_share=_stub(),
+        benefit_month_share=_stub(frame),
         fill_propensity=joint,
         fill_propensity_source=SOURCE,
         reviewed_income_nulls=reviewed,
@@ -619,7 +635,7 @@ def test_a_joint_donor_reads_only_reviewed_acs_income_nulls_as_zero() -> None:
         _with_tables(frame, person=zeroed),
         seed=5,
         state_targets=targets,
-        benefit_month_share=_stub(),
+        benefit_month_share=_stub(_with_tables(frame, person=zeroed)),
         fill_propensity=joint,
         fill_propensity_source=SOURCE,
         reviewed_income_nulls=reviewed,
@@ -641,7 +657,7 @@ def test_a_joint_donor_reads_only_reviewed_acs_income_nulls_as_zero() -> None:
             _with_tables(frame, person=headless),
             seed=5,
             state_targets=targets,
-            benefit_month_share=_stub(),
+            benefit_month_share=_stub(_with_tables(frame, person=headless)),
             fill_propensity=joint,
             fill_propensity_source=SOURCE,
             reviewed_income_nulls=reviewed,
@@ -716,7 +732,7 @@ def test_a_joint_donors_reviewed_nulls_read_as_the_default_in_the_factors() -> N
         _with_tables(frame, person=person),
         seed=5,
         state_targets=targets,
-        benefit_month_share=_stub(),
+        benefit_month_share=_stub(_with_tables(frame, person=person)),
         fill_propensity=joint,
         fill_propensity_source=SOURCE,
         reviewed_income_nulls=reviewed,
@@ -732,7 +748,7 @@ def test_a_joint_donors_reviewed_nulls_read_as_the_default_in_the_factors() -> N
         _with_tables(frame, person=defaulted),
         seed=5,
         state_targets=targets,
-        benefit_month_share=_stub(),
+        benefit_month_share=_stub(_with_tables(frame, person=defaulted)),
         fill_propensity=joint,
         fill_propensity_source=SOURCE,
         reviewed_income_nulls=reviewed,
@@ -763,7 +779,9 @@ def test_a_joint_donor_reads_a_null_head_flag_in_a_nullable_integer_column() -> 
             _with_tables(frame, person=person.assign(is_household_head=heads)),
             seed=5,
             state_targets=targets,
-            benefit_month_share=_stub(),
+            benefit_month_share=_stub(
+                _with_tables(frame, person=person.assign(is_household_head=heads))
+            ),
             fill_propensity=_joint_propensity(),
             fill_propensity_source=SOURCE,
             reviewed_income_nulls=["is_household_head"],
@@ -900,6 +918,45 @@ def test_engine_prepass_reads_donor_then_acs_households() -> None:
     )
 
 
+def test_the_step_hands_its_engine_callable_a_mask_and_builds_no_view_first(
+    monkeypatch,
+) -> None:
+    """Tracker task 3.1 · 5: the step hands its engine callable a boolean
+    mask over the frame's persons, the donor households' and then the ACS
+    households', and no column to set, not a frame. It selects the ACS rows
+    for the state assignment only once the ACS run has returned, so it holds
+    no copy of any rows while either run computes."""
+
+    frame = _frame(n_donor=40, n_acs_households=200)
+    person, unit = frame.table("person"), frame.table("spm_unit")
+    events: list = []
+    own_select = Frame.select
+
+    def recorded_select(self, *args, **options):
+        events.append("select")
+        return own_select(self, *args, **options)
+
+    def share(mask: np.ndarray, columns) -> pd.Series:
+        events.append((mask.copy(), dict(columns)))
+        units = unit[unit["spm_unit_id"].isin(person.loc[mask, "person_spm_unit_id"])]
+        return _by_unit_id(units, units[SHARE])
+
+    monkeypatch.setattr(Frame, "select", recorded_select)
+    result, receipt = _assign(frame, share=share)
+    monkeypatch.undo()
+
+    (donor_mask, donor_columns), (acs_mask, acs_columns), *after = events
+    acs = person[spine_column("person")].eq(ACS_2024_1YR_SPINE).to_numpy()
+    assert donor_mask.dtype == acs_mask.dtype == np.bool_
+    np.testing.assert_array_equal(donor_mask, ~acs)
+    np.testing.assert_array_equal(acs_mask, acs)
+    assert donor_columns == acs_columns == {}
+    assert after == ["select"]
+    expected, expected_receipt = _assign(frame)
+    assert receipt == expected_receipt
+    pd.testing.assert_frame_equal(result.table("spm_unit"), expected.table("spm_unit"))
+
+
 def test_two_spm_units_in_one_housing_unit_draw_and_count_apart() -> None:
     """microcosm#1061: each SPM unit of a housing unit keys its own draw on
     the housing unit and its lowest SPORDER, and takes the household's
@@ -1023,16 +1080,20 @@ def test_refuses_missing_flags_and_mixed_or_unkeyed_acs_rows() -> None:
 @pytest.mark.parametrize(
     ("values", "match"),
     [
-        (lambda n: np.zeros(n + 1), "month share"),
-        (lambda n: np.full(n, 1.5), r"outside \[0, 1\]"),
-        (lambda n: np.full(n, np.nan), r"outside \[0, 1\]"),
+        (lambda ids: pd.Series(0.0, index=ids[1:]), r"month shares: \d+ value\(s\)"),
+        (lambda ids: pd.Series(0.0, index=ids + 10**9), "month shares: .* missing"),
+        (lambda ids: np.zeros(len(ids)), "month shares: a pandas Series indexed by ID"),
+        (lambda ids: pd.Series(1.5, index=ids), r"outside \[0, 1\]"),
+        (lambda ids: pd.Series(np.nan, index=ids), r"outside \[0, 1\]"),
     ],
 )
 def test_refuses_misaligned_or_impossible_month_shares(values, match) -> None:
     frame = _frame(n_donor=10, n_acs_households=40)
 
-    def share(view: Frame) -> np.ndarray:
-        return values(view.n("spm_unit"))
+    person = frame.table("person")
+
+    def share(mask: np.ndarray, _columns) -> pd.Series:
+        return values(person.loc[mask, "person_spm_unit_id"].unique())
 
     with pytest.raises(ValueError, match=match):
         _assign(frame, share=share)

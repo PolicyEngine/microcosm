@@ -4301,9 +4301,10 @@ def test_the_aca_stage_records_a_failed_grade_and_goes_on(
         ),
     )
     targets = {"target_tables": {}}
+    engine = module._TakeUpEngineRuns(summary_path=Path("s"), hh_chunk=10)
     with armed_local_gate_battery(module, tmp_path, release_candidate=True) as battery:
         frame, recorded = module._with_local_aca_take_up(
-            "frame", seed=1, targets=targets, summary_path=Path("s"), hh_chunk=10
+            "frame", seed=1, targets=targets, engine=engine
         )
         outcome = battery.outcome("us_local_aca_take_up_materialize")
     assert outcome.status is GateStatus.FAILED
@@ -4323,7 +4324,7 @@ def test_the_aca_stage_records_a_failed_grade_and_goes_on(
     # A battery evaluates each entry once, so the second call arms its own.
     with armed_local_gate_battery(module, tmp_path, release_candidate=True):
         _frame, recorded = module._with_local_aca_take_up(
-            "frame", seed=1, targets=targets, summary_path=Path("s"), hh_chunk=10
+            "frame", seed=1, targets=targets, engine=engine
         )
     assert recorded["gate"]["passed"] is False
     assert recorded["gate"]["failures"][0].startswith(
@@ -4335,9 +4336,7 @@ def test_the_aca_stage_records_a_failed_grade_and_goes_on(
 
     monkeypatch.setattr(module, "with_acs_local_aca_take_up", unreadable)
     with pytest.raises(SystemExit, match="microcosm#1720.*no SERIALNO"):
-        module._with_local_aca_take_up(
-            "frame", seed=1, targets=targets, summary_path=Path("s"), hh_chunk=10
-        )
+        module._with_local_aca_take_up("frame", seed=1, targets=targets, engine=engine)
 
 
 def test_the_recorded_aca_assignment_file_round_trips(tmp_path) -> None:
@@ -4643,9 +4642,10 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
             name="acs_local_snap_take_up_signal", passed=True
         ),
     )
+    engine = module._TakeUpEngineRuns(summary_path=Path("s"), hh_chunk=10)
     with armed_local_gate_battery(module, tmp_path, release_candidate=True):
         frame, recorded = module._with_local_snap_take_up(
-            "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
+            "frame", seed=3, targets=targets, engine=engine
         )
     assert frame == "frame"
     (call,) = calls
@@ -4682,18 +4682,14 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
         armed_local_gate_battery(module, tmp_path),
         pytest.raises(SystemExit, match=r"\[us_local_snap_take_up_materialize\]"),
     ):
-        module._with_local_snap_take_up(
-            "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
-        )
+        module._with_local_snap_take_up("frame", seed=3, targets=targets, engine=engine)
 
     def unreadable(frame, **_k):
         raise ValueError("no SERIALNO")
 
     monkeypatch.setattr(module, "with_acs_local_snap_take_up", unreadable)
     with pytest.raises(SystemExit, match="microcosm#1712.*no SERIALNO"):
-        module._with_local_snap_take_up(
-            "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
-        )
+        module._with_local_snap_take_up("frame", seed=3, targets=targets, engine=engine)
 
 
 def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
@@ -4739,7 +4735,10 @@ def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
     )
     with armed_local_gate_battery(module, tmp_path):
         module._with_local_snap_take_up(
-            frame, seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
+            frame,
+            seed=3,
+            targets=targets,
+            engine=module._TakeUpEngineRuns(summary_path=Path("s"), hh_chunk=10),
         )
     assert read == [(Path("s"), person.dtypes.to_dict())]
     assert str(read[0][1]["is_household_head"]) == "Int64"
@@ -5268,7 +5267,8 @@ def test_recorded_ssi_medicaid_assignment_round_trips_through_the_checkpoint(
 
 def _stub_ssi_medicaid_engine(module, monkeypatch, fixtures, calls, *, eligible=None):
     """Replace projection, the reviewed-null fill and the fiscal lane's two
-    batched helpers; each helper returns the fixture's stub column."""
+    per-batch functions, which the step's runs call on each household batch
+    (tracker task 3.1 · 5); each returns the fixture's stub column."""
 
     import build_us_fiscal_refresh_release as release
 
@@ -5284,31 +5284,31 @@ def _stub_ssi_medicaid_engine(module, monkeypatch, fixtures, calls, *, eligible=
     )
 
     def helper(column, name):
-        def evaluate(
-            view, *, maximum_microsim_batch_size, refuse_population_aggregates=None
-        ):
+        def evaluate(batch_frame, *, batch, batches, refuse_population_aggregates):
             # The engine sees the projected view, never a formula output.
-            assert "invented_formula_output" not in view.table("person")
+            person = batch_frame.table("person")
+            assert "invented_formula_output" not in person
             calls.append(
                 (
                     name,
-                    view.n("household"),
-                    maximum_microsim_batch_size,
+                    batch_frame.n("household"),
+                    batch,
+                    batches,
                     refuse_population_aggregates,
                 )
             )
-            values = view.table("person")[column].to_numpy()
-            return (
+            values = person[column].to_numpy()
+            return person["person_id"].to_numpy(), (
                 values if eligible is None or name != "eligible" else eligible(values)
             )
 
         return evaluate
 
     monkeypatch.setattr(
-        release, "_ssi_person_uncapped_amount", helper(fixtures.UNCAPPED, "uncapped")
+        release, "_december_ssi_batch", helper(fixtures.UNCAPPED, "uncapped")
     )
     monkeypatch.setattr(
-        release, "_medicaid_person_eligibility", helper(fixtures.ELIGIBLE, "eligible")
+        release, "_medicaid_eligibility_batch", helper(fixtures.ELIGIBLE, "eligible")
     )
 
 
@@ -5340,24 +5340,24 @@ def test_ssi_medicaid_stage_runs_both_engine_passes_in_household_chunks(
                 "medicaid_state_targets": medicaid,
                 "medicaid_substitutions": [],
             },
-            summary_path=summary,
-            hh_chunk=100,
+            engine=module._TakeUpEngineRuns(summary_path=summary, hh_chunk=100),
         )
+    acs_batches = [(100, batch, 6, True) for batch in range(1, 7)]
     assert calls == [
         ("project",),
         ("fill", summary),
         # The donor and ACS views are each part of the population, so the
         # population-aggregate refusal is on even for a view in one chunk.
-        ("uncapped", 40, 100, True),
+        ("uncapped", 40, 1, 1, True),
         ("project",),
         ("fill", summary),
-        ("eligible", 40, 100, True),
+        ("eligible", 40, 1, 1, True),
         ("project",),
         ("fill", summary),
-        ("uncapped", 600, 100, True),
+        *(("uncapped", *batch) for batch in acs_batches),
         ("project",),
         ("fill", summary),
-        ("eligible", 600, 100, True),
+        *(("eligible", *batch) for batch in acs_batches),
     ]
     assert receipt["gate"] == {
         "name": "acs_local_ssi_medicaid_take_up_signal",
@@ -5402,8 +5402,9 @@ def test_ssi_medicaid_stage_failure_stops_materialize(tmp_path, monkeypatch) -> 
                 "medicaid_state_targets": medicaid,
                 "medicaid_substitutions": [],
             },
-            summary_path=tmp_path / "staging.summary.json",
-            hh_chunk=100,
+            engine=module._TakeUpEngineRuns(
+                summary_path=tmp_path / "staging.summary.json", hh_chunk=100
+            ),
         )
 
 
@@ -13349,12 +13350,13 @@ def _assert_handed_today_s_batches(calls: dict, configuration: str) -> None:
     process it runs in, and was handed the registered flag with today's
     dtype.
 
-    The SSI, Medicaid and SNAP runs and the chunks run in pool workers in a
-    pooled configuration; the ACA runs and the county AGI pass always run in this
-    process. The flag is ``object``, the loader's dtype, in a batch without
-    an ACS household, where the reviewed fill fills no null, and ``bool`` in
-    one with ACS households and in every matrix chunk, whose engine runs
-    are handed the configuration's ``--batch``. The county configuration's
+    The take-up steps' runs (the ACA step's too since tracker task 3.1 · 5)
+    and the chunks run in pool workers in a pooled configuration; the county
+    AGI pass always runs in this process. The flag is ``object``, the
+    loader's dtype, in a batch without an ACS household, where the reviewed
+    fill fills no null, and ``bool`` in one with ACS households and in every
+    matrix chunk, whose engine runs are handed the configuration's
+    ``--batch``. The county configuration's
     AGI pass has a batch of donor households only.
     """
 
@@ -13368,6 +13370,7 @@ def _assert_handed_today_s_batches(calls: dict, configuration: str) -> None:
             stand_ins.STAND_IN_RUNS["_december_ssi_batch"],
             stand_ins.STAND_IN_RUNS["_medicaid_eligibility_batch"],
             stand_ins.STAND_IN_RUNS["_snap_eligibility_batch"],
+            stand_ins.STAND_IN_RUNS["_aca_source_input_batch"],
             stand_ins.CHUNK_ENGINE_RUN,
         }
     )
