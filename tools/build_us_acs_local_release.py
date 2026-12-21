@@ -165,7 +165,6 @@ import dataclasses
 import functools
 import gc
 import hashlib
-import io
 import json
 import math
 import os
@@ -176,7 +175,7 @@ import subprocess
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from types import MappingProxyType
@@ -186,7 +185,18 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build import host_resources
-from microcosm.build.gate_battery import EvidenceContext
+from microcosm.build.gate_battery import (
+    EvidenceContext,
+    GateBatteryBlockedError,
+    GateOutcome,
+)
+from microcosm.build.gates import GateResult
+from microcosm.build.pool_planner import (
+    LOCAL_AREA_STAGES,
+    PooledStagePlan,
+    PoolPlanError,
+    requested_workers,
+)
 from microcosm.build.program_telemetry import program_telemetry
 from microcosm.build.resource_plan import (
     BatchSize,
@@ -197,7 +207,15 @@ from microcosm.build.resource_plan import (
     read_invocation_plans,
     resource_plan,
 )
-from microcosm.build.stage_resource_use import stage_resource_use_block
+from microcosm.build.stage_cost_model import (
+    StageCostModel,
+    StageCostModelError,
+    load_stage_cost_model,
+)
+from microcosm.build.stage_resource_use import (
+    StageResourceFile,
+    stage_resource_use_block,
+)
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
 from microcosm.build.us_runtime.acs_local_aca_take_up import (
@@ -267,6 +285,7 @@ from microcosm.build.us_runtime.acs_local_se_health_premiums import (
 from microcosm.build.us_runtime.acs_local_snap_take_up import (
     ACS_LOCAL_SNAP_MONTH_SHARE_VARIABLE,
     ACS_LOCAL_SNAP_TAKE_UP_COLUMN,
+    ACS_LOCAL_SNAP_TAKE_UP_GATE_NAME,
     ACS_LOCAL_SNAP_TAKE_UP_ISSUE,
     ACS_LOCAL_SNAP_TAKE_UP_METHOD,
     acs_local_snap_take_up_assignment,
@@ -348,26 +367,21 @@ from microcosm.build.us_runtime.acs_transfer import (
 )
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.build.us_runtime.battery_bindings import (
-    us_flag_overrides,
+    us_entry_thresholds,
     us_gate_registry,
-    us_gate_specs,
 )
 from microcosm.build.us_runtime.esi_premiums import (
     US_ESI_PREMIUMS_OUTPUT_COLUMNS,
     refuse_unassigned_us_esi_premiums,
 )
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
-from microcosm.build.us_runtime.gate_shadow import (
-    GATE_BATTERY_SHADOW_DIRECTORY,
-    GateBatteryShadow,
-    LegacyVerdict,
-    active_gate_shadow,
-    shadow_file_paths,
-    shadow_gate,
-    shadow_not_run,
-    shadow_value,
-    tool_gate_shadows_enabled,
+from microcosm.build.us_runtime.gate_enforcement import (
+    USGateEnforcement,
+    active_gate_enforcement,
+    current_gate_enforcement,
+    gate_battery_report_path,
+    stage_outcomes_path,
 )
+from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
 from microcosm.build.us_runtime.hours_worked import (
     US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
 )
@@ -402,6 +416,8 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
     US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN,
 )
 from microcosm.build.us_runtime.snap_fill_asset_propensity import (
+    SNAP_FILL_NULL_AS_DEFAULT_COLUMNS,
+    SnapFillAssetPropensity,
     snap_fill_asset_propensity_from_record,
 )
 from microcosm.build.us_runtime.ssi_disability_criteria import (
@@ -441,14 +457,13 @@ if TYPE_CHECKING:
     from microcosm.build.us_runtime.household_batches import HouseholdBatchPlan
     from microcosm.build.us_runtime.local_materialize_pool import (
         LocalMaterializeChunkResult,
-        LocalMaterializeWorkerPlan,
         MaterializeChunkFiles,
     )
     from microcosm.build.us_runtime.local_take_up_pool import (
         LocalTakeUpBatch,
         LocalTakeUpBatchResult,
-        LocalTakeUpWorkerPlan,
     )
+    from microcosm.build.worker_pool import WorkerPoolSettings
     from microcosm.calibrate.registry import TargetSpec
     from microcosm.frame import Frame
 
@@ -1560,8 +1575,9 @@ def acs_local_snap_take_up_targets(
       exactly as the fiscal lane's SNAP stage reads them
       (``_snap_state_target_table``: the ``snap_households`` rows at state
       level, the rows the release calibrates to);
-    - the liquid-asset propensity the donor release's SNAP stage divided its
-      draws by: the ``fill_propensity`` record of the donor's
+    - the fill propensity the donor release's SNAP stage divided its draws
+      by (its joint income-by-asset table, or the asset-only factors of a
+      donor built before it): the ``fill_propensity`` record of the donor's
       ``us_snap_state_take_up.json`` (``--donor-snap-take-up``), with the
       file's name and sha256 for the receipt.
 
@@ -1576,7 +1592,7 @@ def acs_local_snap_take_up_targets(
         raise SystemExit(
             "--donor-snap-take-up is required for materialize "
             f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): the ACS rows' SNAP take-up "
-            "divides its draws by the liquid-asset factors the donor release "
+            "divides its draws by the fill factors the donor release "
             "measured, from the fill_propensity record of its "
             "us_snap_state_take_up.json."
         )
@@ -2264,6 +2280,15 @@ def _reviewed_null_outcome(
 def _filled_values(values, fill_value, value_type):
     """``values`` with nulls set to ``fill_value``, cast to the variable's type."""
 
+    if (
+        isinstance(fill_value, bool | np.bool_)
+        and isinstance(values.dtype, pd.api.extensions.ExtensionDtype)
+        and values.dtype.kind in "iuf"
+    ):
+        # A nullable integer or float column refuses a fill with False or True,
+        # so the default fills as the number it equals. The cast to the
+        # variable's type below then gives what a NumPy float column gets.
+        fill_value = int(fill_value)
     filled = values.fillna(fill_value)
     if value_type is bool:
         filled = filled.astype(bool)
@@ -2849,8 +2874,9 @@ class _MaterializeChunks:
         specs: Sequence[TargetSpec],
         hh_chunk: int,
         batch: int,
-        workers: LocalMaterializeWorkerPlan | None,
+        workers: PooledStagePlan | None,
         worker_setup: Callable[[ModuleType], None] | None,
+        report_pool: Callable[[str, dict[str, object]], None] | None = None,
     ) -> None:
         self._projected: Frame | None = projected
         self._pooled = pooled
@@ -2864,9 +2890,19 @@ class _MaterializeChunks:
         self._batch = batch
         self._workers = workers
         self._worker_setup = worker_setup
+        self._report_pool = report_pool
+        self._plan_reported = False
         n_households = len(household_ids)
         self._n_chunks = (n_households + hh_chunk - 1) // hh_chunk
         self._refuse = True if self._n_chunks > 1 else None
+
+    def _report_plan(self) -> None:
+        """Hand ``report_pool`` the plan, once, before any chunk file is
+        written or chunk runs (tracker task 3.1 · 2)."""
+        if self._plan_reported or self._report_pool is None or self._workers is None:
+            return
+        self._plan_reported = True
+        self._report_pool(MATERIALIZE_CHUNKS_STAGE, {"plan": self._workers.record()})
 
     def __enter__(self) -> _MaterializeChunks:
         from microcosm.build.us_runtime.local_materialize_pool import (
@@ -2874,6 +2910,7 @@ class _MaterializeChunks:
             remove_chunk_files,
         )
 
+        self._report_plan()
         if self._chunk_directory is None:
             return self
         if not self._pooled:
@@ -2924,6 +2961,7 @@ class _MaterializeChunks:
 
     def materialize(self) -> MaterializedSurface:
         """Run every chunk and assemble the target matrix, in chunk order."""
+        self._report_plan()
         if not self._pooled:
             return self._materialize_here()
         if self._files is None:
@@ -2981,11 +3019,15 @@ class _MaterializeChunks:
             materialize_local_chunk,
             start_local_materialize_worker,
         )
-        from microcosm.build.worker_pool import WorkerPool, process_memory_bytes
+        from microcosm.build.worker_pool import (
+            WorkerPool,
+            pool_report_record,
+            process_memory_bytes,
+        )
 
         n_chunks = len(self._files)
         assembly = _ChunkAssembly(self._plan, len(self._household_ids), n_chunks)
-        settings = self._workers.pool_settings(chunks=n_chunks)
+        settings = _local_pool_settings(self._workers, units=n_chunks)
         parent_footprint = process_memory_bytes(os.getpid())
         log(
             f"materialize: {n_chunks} chunk(s) in up to {settings.workers} pool "
@@ -3033,6 +3075,11 @@ class _MaterializeChunks:
                 )
                 del result
             report = pool.report()
+        if self._report_pool is not None:
+            self._report_pool(
+                MATERIALIZE_CHUNKS_STAGE,
+                {"plan": self._workers.record(), "pool": pool_report_record(report)},
+            )
         return assembly.surface(
             {
                 **self._workers.record(),
@@ -3102,24 +3149,31 @@ def prepare_materialize_chunks(
     dropped_manifest_path: Path | None = None,
     summary_path: Path | None = None,
     fills_manifest_path: Path | None = None,
-    workers: LocalMaterializeWorkerPlan | None = None,
+    workers: _LocalPoolPlanning | None = None,
     chunk_directory: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
+    report_pool: Callable[[str, dict[str, object]], None] | None = None,
 ) -> _MaterializeChunks:
     """Prepare the frame for the engine pass and divide it into household chunks.
 
     The input projection, the reviewed-null fill and, for several chunks, the
-    nesting checks run here, on the whole frame. Then:
+    nesting checks run here, on the whole frame. With ``workers``, the
+    materialize stage's request to plan its pools (:class:`_LocalPoolPlanning`),
+    the chunks' pool is planned then, before any chunk file is written, by
+    the pooled-stage planner's ``materialize_chunks`` stage (tracker task
+    3.1 · 2, :func:`_plan_materialize_chunks`): from this process's memory
+    footprint at that moment, the chunks and the largest engine batch's
+    households. Then:
 
-    - with ``workers`` a pooled plan
-      (:func:`microcosm.build.us_runtime.local_materialize_pool.plan_local_materialize_workers`),
-      entering the returned context writes each chunk's households, persons
-      and groups to a file of its own in ``chunk_directory``
-      (``MaterializeChunkFiles``) and drops the prepared frame;
-      ``materialize()`` runs the chunks in the shared worker pool, each worker
-      reading only its chunks' files;
-    - otherwise (``None``, or a serial plan) the prepared frame is kept and
-      ``materialize()`` runs the chunks in this process, as before.
+    - with a pooled plan, entering the returned context writes each chunk's
+      households, persons and groups to a file of its own in
+      ``chunk_directory`` (``MaterializeChunkFiles``) and drops the prepared
+      frame; ``materialize()`` runs the chunks in the shared worker pool,
+      each worker reading only its chunks' files;
+    - otherwise (no ``workers``, or a plan that runs the chunks in this
+      process: the setting's ``serial``, one chunk, or no room for one
+      worker) the prepared frame is kept and ``materialize()`` runs the
+      chunks in this process, as before.
 
     Returns a context manager. Entering it first removes chunk files an
     earlier run left in ``chunk_directory``; leaving it removes this run's,
@@ -3134,14 +3188,20 @@ def prepare_materialize_chunks(
     ``worker_setup``, a module-level function, is called in each pool worker
     with the national release tool before its first chunk; tests install a
     fake engine with it.
+
+    With ``workers`` and ``report_pool``, the chunks hand ``report_pool``
+    their stage's name (``materialize_chunks``) and ``{"plan": ...}`` before
+    any chunk file is written or chunk runs, and, for a pooled plan, their
+    plan and the pool's report (``pool_report_record``) once the pool has
+    closed, as ``{"plan": ..., "pool": ...}`` (tracker task 3.1 · 2).
     """
 
     import build_us_fiscal_refresh_release as release_tool
 
-    pooled = workers is not None and not workers.serial
-    if pooled and chunk_directory is None:
+    if workers is not None and chunk_directory is None:
         raise ValueError(
-            "A pooled materialize run needs a chunk_directory for its chunk files."
+            "Materialize chunks planned for the pool need a chunk_directory "
+            "for their chunk files."
         )
     projected, dropped = project_input_only(base_frame, period=period)
     del base_frame
@@ -3192,9 +3252,16 @@ def prepare_materialize_chunks(
         assert_medicaid_claiming_tax_units_local(
             projected, work=release_tool.TARGET_MATERIALIZATION_PASS
         )
+    chunk_plan = (
+        None
+        if workers is None
+        else _plan_materialize_chunks(
+            workers, households=n_households, hh_chunk=hh_chunk, batch=batch
+        )
+    )
     return _MaterializeChunks(
         projected=projected,
-        pooled=pooled,
+        pooled=chunk_plan is not None and not chunk_plan.serial,
         chunk_directory=None if chunk_directory is None else Path(chunk_directory),
         household_ids=household_ids,
         person_position=person_position,
@@ -3202,8 +3269,9 @@ def prepare_materialize_chunks(
         specs=specs,
         hh_chunk=hh_chunk,
         batch=batch,
-        workers=workers,
+        workers=chunk_plan,
         worker_setup=worker_setup,
+        report_pool=report_pool,
     )
 
 
@@ -3217,7 +3285,7 @@ def materialize_chunked(
     dropped_manifest_path: Path | None = None,
     summary_path: Path | None = None,
     fills_manifest_path: Path | None = None,
-    workers: LocalMaterializeWorkerPlan | None = None,
+    workers: _LocalPoolPlanning | None = None,
     chunk_directory: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
 ) -> MaterializedSurface:
@@ -3242,9 +3310,10 @@ def materialize_chunked(
     household's state and district. The first chunk also materializes one
     district row of each concept directly and refuses any difference.
 
-    With ``workers`` a pooled plan, the chunks run in the shared worker pool
-    (:func:`prepare_materialize_chunks`) and give the same matrix and check
-    counts, added in chunk order.
+    With ``workers``, the materialize stage's request to plan its pools, the
+    chunks are planned when they start and, when the plan pools them, run in
+    the shared worker pool (:func:`prepare_materialize_chunks`) and give the
+    same matrix and check counts, added in chunk order.
     """
 
     with prepare_materialize_chunks(
@@ -3720,6 +3789,367 @@ def load_lean_frame(checkpoint_h5: Path):
 
 
 # ---------------------------------------------------------------------------
+# Gate battery (us/gates.json, scope us_local)
+# ---------------------------------------------------------------------------
+
+
+#: This tool's scope of us/gates.json. Its gate battery decides the tool's
+#: gates (microcosm#1585 item 11, PR 3c): each gate site evaluates its entry
+#: through the battery, which stops the stage only when its rule blocks under
+#: the run's posture, condition and waivers.
+US_LOCAL_GATE_SCOPE = "us_local"
+#: The stages that evaluate the scope's entries, in order. Each arms its own
+#: battery, which first takes the outcomes the earlier stages saved; each but
+#: package saves its own when it completes. qa evaluates none.
+_LOCAL_GATE_STAGES = ("materialize", "calibrate", "finalize", "package")
+#: The gate functions the scope's bindings call through this module's globals
+#: (``tool:<name>`` in ``us_runtime.battery_bindings``). The battery looks each
+#: name up when it evaluates, so a stand-in a test puts in its place is the
+#: gate the battery calls; this tuple only keeps every one of them imported
+#: now that no site calls them by name.
+_BATTERY_GATE_FUNCTIONS = (
+    acs_local_aca_take_up_signal_gate,
+    acs_local_esi_premium_anchor_gate,
+    acs_local_esi_premium_signal_gate,
+    acs_local_immigration_signal_gate,
+    acs_local_income_transfer_signal_gate,
+    acs_local_receipt_anchor_signal_gate,
+    acs_local_snap_take_up_signal_gate,
+    acs_local_spm_unit_signal_gate,
+    acs_local_ssi_disability_signal_gate,
+    acs_local_ssi_medicaid_take_up_signal_gate,
+    acs_local_take_up_signal_gate,
+    acs_local_work_disability_signal_gate,
+    require_us_occupation_and_work_experience_inputs,
+)
+#: The name ``acs_self_employment_identity_gate`` gives its result: package
+#: records its check of the bytes it ships under it in the gate summary.
+ACS_SELF_EMPLOYMENT_IDENTITY_GATE_NAME = "acs_self_employment_identity"
+#: Finalize's gates by their names in the gate summary, each with the entry
+#: the battery evaluates for it.
+_FINALIZE_GATE_ENTRIES: Mapping[str, str] = MappingProxyType(
+    {
+        "acs_local_hours_signal": "us_local_hours_finalize",
+        "us_puma_ladder_gate": "us_local_puma_ladder",
+        "us_block_location_gate": "us_local_block_location",
+        "hours_worked_signal": "us_local_hours_worked",
+        ACS_LOCAL_TAKE_UP_GATE_NAME: "us_local_take_up",
+        ACS_LOCAL_IMMIGRATION_GATE_NAME: "us_local_immigration",
+        ACS_LOCAL_WORK_DISABILITY_GATE_NAME: "us_local_work_disability",
+        ACS_LOCAL_INCOME_TRANSFER_GATE_NAME: "us_local_income_transfer",
+        ACS_LOCAL_SSI_DISABILITY_GATE_NAME: "us_local_ssi_disability",
+        ACS_LOCAL_SSI_MEDICAID_TAKE_UP_GATE_NAME: (
+            "us_local_ssi_medicaid_take_up_finalize"
+        ),
+        ACS_LOCAL_RECEIPT_ANCHOR_GATE_NAME: "us_local_receipt_anchors",
+        "esi_premiums_signal": "us_local_esi_premiums_signal",
+        "esi_premiums_anchor": "us_local_esi_premiums_anchor",
+        ACS_LOCAL_SPM_UNIT_GATE_NAME: "us_local_spm_units",
+        ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME: (
+            "us_local_reviewed_fill_consumers_finalize"
+        ),
+    }
+)
+#: The --allow-* flags that waive one of this scope's entries, by argparse
+#: destination: (destination, flag, entry ids), each entry declared
+#: ``waivable`` in us/gates.json. A waived entry's failure that its gate
+#: measured is recorded ``failed``, beside the flag, and does not stop the
+#: stage; a gate that could not measure still stops it. Each stage process
+#: applies the flags it runs with.
+_LOCAL_GATE_WAIVERS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    (
+        "allow_esi_premium_gaps",
+        "--allow-esi-premium-gaps",
+        ("us_local_esi_premiums_signal", "us_local_esi_premiums_anchor"),
+    ),
+)
+
+
+def _local_gate_waivers(args) -> dict[str, tuple[str, ...]]:
+    """The run's waivers: each entry its allow flags waive, with the flags."""
+
+    waivers: dict[str, tuple[str, ...]] = {}
+    for destination, flag, entry_ids in _LOCAL_GATE_WAIVERS:
+        if getattr(args, destination, False):
+            for entry_id in entry_ids:
+                waivers[entry_id] = (*waivers.get(entry_id, ()), flag)
+    return waivers
+
+
+def _local_gate_conditions(args) -> dict[str, bool]:
+    """The run's value of the condition the scope's entries apply under.
+
+    The block location applies when the staging run drew household blocks:
+    its summary records the ``block_v1`` location rule. A summary that is
+    missing or cannot be read counts as legacy here; the stages refuse it
+    where they read it.
+    """
+
+    try:
+        summary = _load_json(_staging_summary_path(args))
+    except (OSError, ValueError):
+        summary = {}
+    rule = staging_location_rule(summary) if isinstance(summary, dict) else "legacy"
+    return {"staging_location_rule_block_v1": rule == BLOCK_V1_LOCATION_RULE}
+
+
+def _local_gate_release_candidate(args, stage: str) -> bool:
+    """Whether the run may ship: a full build is a release candidate, and a
+    sample build is not.
+
+    A sample build draws a development rung (``--sample-fraction`` below 1,
+    which the stages after materialize read from the checkpoint's run
+    identity, as the resource plan does) or runs on a staging file built
+    with ``--max-households``. Package refuses both before its gates.
+    """
+
+    known, sample = (
+        (False, None)
+        if stage == "materialize"
+        else _checkpoint_sample(Path(args.checkpoint_dir))
+    )
+    if known:
+        sampled = sample is not None
+    else:
+        fraction = getattr(args, "sample_fraction", None)
+        sampled = fraction is not None and fraction < 1
+    return not sampled and _staging_household_cap(args) is None
+
+
+def _local_gate_battery_report_path(args) -> Path:
+    """``<checkpoint dir>/gate_battery/us_local.gate_battery_report.json``,
+    beside ``gate_summary.json``.
+
+    Never the release directory, whose files its checksum ledger and release
+    manifest take in.
+    """
+
+    return gate_battery_report_path(Path(args.checkpoint_dir), US_LOCAL_GATE_SCOPE)
+
+
+def _local_stage_outcomes_path(args, stage: str) -> Path:
+    """``<checkpoint dir>/gate_battery/<stage>.outcomes.json``."""
+
+    return stage_outcomes_path(Path(args.checkpoint_dir), stage)
+
+
+def _local_entry_thresholds(entry_id: str) -> dict[str, object]:
+    """The thresholds one ``us_local`` entry declares in us/gates.json.
+
+    The check file is the only source of the lane's own thresholds: a stage
+    that records one in its receipt reads it here, from the entry whose gate
+    grades against it, and the battery hands that gate the same value.
+    """
+
+    return us_entry_thresholds(us_scoped_gate_manifest(US_LOCAL_GATE_SCOPE), entry_id)
+
+
+def _local_gate_battery(args, stage: str) -> USGateEnforcement:
+    """One stage's gate battery: the ``us_local`` scope, deciding."""
+
+    return USGateEnforcement(
+        us_scoped_gate_manifest(US_LOCAL_GATE_SCOPE),
+        scope=US_LOCAL_GATE_SCOPE,
+        release_id=US_LOCAL_RELEASE_ID,
+        report_path=_local_gate_battery_report_path(args),
+        registry=us_gate_registry(US_LOCAL_GATE_SCOPE, tool=globals()),
+        release_candidate=_local_gate_release_candidate(args, stage),
+        conditions=_local_gate_conditions(args),
+        waivers=_local_gate_waivers(args),
+    )
+
+
+@contextmanager
+def _local_stage_gate_battery(args, stage: str) -> Iterator[Callable[[], None]]:
+    """Arm one stage's battery; yield the call that saves its outcomes.
+
+    The battery first takes the outcomes each earlier stage saved, so a stage
+    that blocks records every earlier phase whole, and package records the
+    last ones. An earlier stage whose outcomes are missing or cannot be read
+    is noted: its entries are then ``evidence_absent``, which stops a release
+    candidate. A stage saves before it returns, so a later stage, in this
+    process or another, finds its outcomes; a stage that stops saves none.
+    An earlier run's report goes first, so the report beside the checkpoint
+    is always the latest run's, and so do the outcomes an earlier run saved
+    for this stage and every later one: a rerun stage that stops leaves none
+    for a later stage to take as this run's.
+    """
+
+    battery = _local_gate_battery(args, stage)
+    battery.clear_report()
+    index = _LOCAL_GATE_STAGES.index(stage)
+    for stale in _LOCAL_GATE_STAGES[index:]:
+        _local_stage_outcomes_path(args, stale).unlink(missing_ok=True)
+    for completed in _LOCAL_GATE_STAGES[:index]:
+        path = _local_stage_outcomes_path(args, completed)
+        if not path.is_file():
+            battery.note_missing_outcomes(
+                f"the {completed} stage saved no gate outcomes; run --stage "
+                f"{completed} again with this tool"
+            )
+            continue
+        try:
+            battery.load_outcomes(path)
+        except ValueError as error:
+            battery.note_missing_outcomes(
+                f"the {completed} stage's gate outcomes: {error}"
+            )
+
+    def save() -> None:
+        battery.save_outcomes(_local_stage_outcomes_path(args, stage))
+
+    with active_gate_enforcement(battery):
+        yield save
+
+
+def _local_gate_stage(stage: str):
+    """Run the decorated stage under its own armed gate battery
+    (:func:`_local_stage_gate_battery`), and save its outcomes when it
+    returns. Package, the last stage, saves none: its report holds them."""
+
+    def decorate(function):
+        @functools.wraps(function)
+        def run_stage(args, *positional, **keywords):
+            with _local_stage_gate_battery(args, stage) as save:
+                result = function(args, *positional, **keywords)
+                if stage != _LOCAL_GATE_STAGES[-1]:
+                    save()
+            return result
+
+        return run_stage
+
+    return decorate
+
+
+def _gate_battery() -> USGateEnforcement:
+    """The battery armed for this stage's gate sites."""
+
+    return current_gate_enforcement(US_LOCAL_GATE_SCOPE)
+
+
+def _site_verdict(outcome: GateOutcome) -> GateResult:
+    """The verdict a site records for an outcome that let the stage go on.
+
+    The gate's own result, or, for an entry the battery could not evaluate
+    and a sample build goes on past, a failed one that says why.
+    """
+
+    if outcome.result is not None:
+        return outcome.result
+    return GateResult(
+        name=outcome.entry.gate,
+        passed=False,
+        failures=(f"{outcome.status.value}: {outcome.reason}",),
+        details={"gate_battery_status": outcome.status.value},
+    )
+
+
+def _battery_gates(
+    entry_ids: Sequence[str],
+    context: EvidenceContext,
+    *,
+    hint: str | None = None,
+) -> tuple[GateResult, ...]:
+    """Evaluate ``entry_ids`` here, through the battery, which stops the stage
+    when its rule blocks.
+
+    Returns each entry's verdict, in the order given, for the stage's own
+    records. A block writes the battery's report, then exits with its
+    message, followed by ``hint`` when one of ``entry_ids`` blocked.
+    """
+
+    try:
+        outcomes = _gate_battery().gate(entry_ids, context)
+    except GateBatteryBlockedError as blocked:
+        message = str(blocked)
+        if hint is not None and set(entry_ids) & set(blocked.blocking_gate_ids):
+            message = f"{message}\n{hint}"
+        raise SystemExit(message) from blocked
+    return tuple(_site_verdict(outcome) for outcome in outcomes)
+
+
+def _battery_gate(
+    entry_id: str, context: EvidenceContext, *, hint: str | None = None
+) -> GateResult:
+    """One entry's :func:`_battery_gates`."""
+
+    (verdict,) = _battery_gates((entry_id,), context, hint=hint)
+    return verdict
+
+
+def _battery_frame_gate(entry_id: str, frame, *, hint: str | None = None) -> GateResult:
+    """A frame gate's :func:`_battery_gates`."""
+
+    return _battery_gate(entry_id, EvidenceContext(frame=frame), hint=hint)
+
+
+def _battery_evaluate(
+    entry_id: str, context: EvidenceContext, outcomes: list[GateOutcome]
+) -> GateResult:
+    """Evaluate ``entry_id`` here, through the battery, without stopping the
+    stage.
+
+    Appends its outcome to ``outcomes``, on which the stage blocks once it
+    has gathered them (:func:`_enforce_battery_stage`), and returns its
+    verdict for the stage's own records.
+    """
+
+    (outcome,) = _gate_battery().evaluate((entry_id,), context)
+    outcomes.append(outcome)
+    return _site_verdict(outcome)
+
+
+def _battery_blocking_entries(outcomes: Sequence[GateOutcome]) -> frozenset[str]:
+    """The entries of ``outcomes`` the battery's rule blocks on, under this
+    run's posture and waivers."""
+
+    return frozenset(
+        outcome.entry.id for outcome in _gate_battery().run.blocking_outcomes(outcomes)
+    )
+
+
+def _enforce_battery_stage(
+    outcomes: Sequence[GateOutcome], *, hint: str | None = None
+) -> None:
+    """Stop the stage where the battery's rule blocks on ``outcomes``, which
+    :func:`_battery_evaluate` gathered, as a stage gate would have.
+
+    A block writes the battery's report, then exits with its message,
+    followed by ``hint``.
+    """
+
+    try:
+        _gate_battery().enforce_stage(outcomes)
+    except GateBatteryBlockedError as blocked:
+        message = str(blocked) if hint is None else f"{blocked}\n{hint}"
+        raise SystemExit(message) from blocked
+
+
+def _gate_entry_mapping(verdict: GateResult) -> dict[str, object]:
+    """A package check's verdict as the gate entry its check returns, which
+    the release's gate summary records."""
+
+    return {
+        "passed": verdict.passed,
+        "failures": list(verdict.failures),
+        **{key: value for key, value in verdict.details.items() if key != "passed"},
+    }
+
+
+def _finish_gate_battery() -> None:
+    """Record the battery's last phases and write its report.
+
+    Package calls it after its last gate and before it writes the release,
+    so a release its gates stop leaves no directory behind.
+    """
+
+    try:
+        _gate_battery().finish()
+    except GateBatteryBlockedError as blocked:
+        raise SystemExit(str(blocked)) from blocked
+
+
+# ---------------------------------------------------------------------------
 # Stages
 # ---------------------------------------------------------------------------
 
@@ -3903,22 +4333,17 @@ def _materialize_columns_before_draw() -> dict[str, tuple[str, ...]]:
 def _checked_staging_rung(frame, args, staging_summary: dict):
     """Materialize's steps before the draw on ``frame``, then the draw.
 
-    The hours and self-employment refusals (each also evaluated through the
-    check registry), ACS take-up and the development-rung draw, in that
-    order. Returns the drawn frame and the take-up and sampling receipts.
+    The hours and self-employment checks (each the gate battery's entry,
+    which stops the stage where its rule blocks), ACS take-up and the
+    development-rung draw, in that order. Returns the drawn frame and the
+    take-up and sampling receipts.
     """
 
-    _shadow_local_refusal(
+    _battery_gate(
         "us_local_hours_materialize",
-        lambda frame=frame: _require_local_hours(frame, staging_summary),
-        frame,
-        staging_summary=staging_summary,
+        EvidenceContext(frame=frame, artifacts={"staging_summary": staging_summary}),
     )
-    _shadow_local_refusal(
-        "us_local_self_employment_identity_materialize",
-        lambda frame=frame: _require_acs_self_employment_identity(frame),
-        frame,
-    )
+    _battery_frame_gate("us_local_self_employment_identity_materialize", frame)
     # microcosm#1019: seed ACS take-up on every staging row, before any
     # development rung is drawn, so a rung keeps the flags the full build
     # assigns and the export can re-derive them the same way.
@@ -4044,11 +4469,11 @@ def _finalize_columns() -> dict[str, tuple[str, ...]]:
     """The calibrated H5 columns finalize's checks read, per entity table.
 
     Every check finalize runs reads only these columns, ids and memberships
-    (always loaded) and the household weights; the second evaluation of the
-    same checks through the check registry calls the same functions. Some
-    columns are read only when the file stores them (``weeks_worked``,
-    ``AGEP``, ``ssi_reported``, ``tract_geoid``, ``VEH``, ``state_fips``):
-    loaded when stored, absent otherwise, as in the whole load. The
+    (always loaded) and the household weights. The loader includes
+    ``weeks_worked``, ``AGEP``, ``ssi_reported``, ``tract_geoid``, ``VEH``,
+    ``state_fips`` and the survey evidence (``PRCITSHP``, ``PENATVTY``,
+    ``PEINUSYR``, ``A_AGE``, ``CIT``, ``POBP``, ``YOEP``) when stored,
+    leaving them absent otherwise, as in the whole load. The
     block-location columns are listed whether or not the staging run used the
     block rule, so the list does not depend on the ladder.
     """
@@ -4082,9 +4507,15 @@ def _finalize_columns() -> dict[str, tuple[str, ...]]:
             if entity == "person"
         ),
         "HINS3",
-        # Immigration labels, entry clock and measured citizenship.
+        # Immigration labels, entry clock and ASEC and ACS cohort evidence.
         *ACS_LOCAL_IMMIGRATION_COLUMNS,
+        "PRCITSHP",
+        "PENATVTY",
+        "PEINUSYR",
+        "A_AGE",
         "CIT",
+        "POBP",
+        "YOEP",
         # Work disability: flags, ACS difficulty items and SSI amounts.
         *ACS_LOCAL_DISABILITY_COLUMNS,
         *ACS_DISABILITY_ITEMS,
@@ -4225,9 +4656,17 @@ def _package_columns() -> dict[str, tuple[str, ...]]:
 
 def _with_local_take_up(frame, *, seed: int):
     """Seed ACS-row SNAP/TANF take-up (#1019) and the engine-free fills
-    (#1022) before any reviewed-null fill."""
+    (#1022) before any reviewed-null fill. The receipt records the take-up
+    entry's thresholds for the fills."""
 
-    frame, receipt = with_acs_local_take_up_inputs(frame, seed=seed)
+    thresholds = _local_entry_thresholds("us_local_take_up")
+    frame, receipt = with_acs_local_take_up_inputs(
+        frame,
+        seed=seed,
+        discretionary_share_factors=thresholds["discretionary_share_factors"],
+        medicare_aged_share_floor=thresholds["medicare_aged_share_floor"],
+        head_start_share_factors=thresholds["head_start_share_factors"],
+    )
     for column, entry in receipt["programs"].items():
         log(
             f"ACS take-up {column}: filled {entry['filled_rows']:,} rows, "
@@ -4363,6 +4802,19 @@ def _acs_engine_values(
         f"({time.time() - started:.1f}s, peak RSS {rss():.2f}GB)"
     )
     return values
+
+
+#: The stage of the pooled-stage planner that plans each take-up engine run's
+#: pool, and that the run's records name, by the variable it computes
+#: (``LOCAL_AREA_STAGES`` in ``microcosm.build.pool_planner``, tracker task
+#: 3.1 · 2): named as the release build names the run of the same pass.
+_TAKE_UP_STAGES = {
+    "uncapped_ssi": "december_ssi_amounts",
+    "is_medicaid_eligible": "medicaid_eligibility",
+    # microcosm#1712 part B: the SNAP take-up step's runs, which compute with
+    # the national SNAP eligibility run's per-batch function.
+    ACS_LOCAL_SNAP_MONTH_SHARE_VARIABLE: "snap_eligibility",
+}
 
 
 class _TakeUpEngineFunction:
@@ -4519,13 +4971,19 @@ class _TakeUpEngineRuns:
     ``variable`` for each of its persons, or for each of its SPM units for
     the SNAP month share (:data:`_TAKE_UP_ENGINE_FUNCTIONS`):
 
-    - with no ``workers`` plan (as in tests of the step), the national release
-      tool's batch loop runs in this process (:func:`_acs_engine_values`);
-    - otherwise each run plans its own workers once its view is prepared,
-      before any batch file is written
-      (:func:`~microcosm.build.us_runtime.local_take_up_pool.plan_local_take_up_workers`,
-      from materialize's plan, this process's footprint at that moment and
-      ``hh_chunk``). A serial plan runs the batch loop here. A pooled plan
+    - with no ``workers`` request (as in tests of the step), the national
+      release tool's batch loop runs in this process
+      (:func:`_acs_engine_values`);
+    - otherwise each run's pool is planned once its view is prepared, before
+      any batch file is written, by the pooled-stage planner's local-area
+      stage of the run's pass (:data:`_TAKE_UP_STAGES`, tracker task
+      3.1 · 2), from the materialize stage's request
+      (:class:`_LocalPoolPlanning`), this process's footprint at that moment,
+      the view's household batches of up to ``hh_chunk`` households and the
+      largest batch's households. A plan that runs the batches in this
+      process (the setting's ``serial``, one batch, or no room for one
+      worker) runs the batch loop here, as does a view with no households,
+      which is not planned. A pooled plan
       writes each household batch of the view to a file of its own in
       ``batch_directory`` (``MaterializeChunkFiles``), unless the files of the
       last view written hold the same view, divided the same way: the
@@ -4540,6 +4998,12 @@ class _TakeUpEngineRuns:
     persons, plan and wall time, and for a pooled run its batch count, whether
     it wrote or reused the batch files, the pool's report, each batch's
     figures and each worker's peak.
+
+    With a request and ``report_pool``, each run hands ``report_pool`` its
+    stage's name (:data:`_TAKE_UP_STAGES`) and ``{"plan": ...}`` once it is
+    planned, before any batch file is written, and, for a pooled plan, its
+    plan and the pool's report (``pool_report_record``) once the pool has
+    closed (tracker task 3.1 · 2).
     """
 
     def __init__(
@@ -4547,14 +5011,15 @@ class _TakeUpEngineRuns:
         *,
         summary_path: Path,
         hh_chunk: int,
-        workers: LocalMaterializeWorkerPlan | None = None,
+        workers: _LocalPoolPlanning | None = None,
         batch_directory: Path | None = None,
         worker_setup: Callable[[ModuleType], None] | None = None,
+        report_pool: Callable[[str, dict[str, object]], None] | None = None,
     ) -> None:
-        if workers is not None and not workers.serial and batch_directory is None:
+        if workers is not None and batch_directory is None:
             raise ValueError(
-                "Pooled take-up engine runs need a batch_directory for their "
-                "batch files."
+                "Take-up engine runs planned for the pool need a batch_directory "
+                "for their batch files."
             )
         self._summary_path = summary_path
         self._hh_chunk = hh_chunk
@@ -4563,6 +5028,7 @@ class _TakeUpEngineRuns:
             None if batch_directory is None else Path(batch_directory)
         )
         self._worker_setup = worker_setup
+        self._report_pool = report_pool
         self._files: MaterializeChunkFiles | None = None
         self._written: _WrittenTakeUpView | None = None
         self.records: list[dict[str, object]] = []
@@ -4598,31 +5064,40 @@ class _TakeUpEngineRuns:
             )
         import build_us_fiscal_refresh_release as release_tool
 
-        from microcosm.build.us_runtime.local_take_up_pool import (
-            plan_local_take_up_workers,
-        )
-        from microcosm.build.worker_pool import process_memory_bytes
-
         started = time.time()
         run = _TAKE_UP_ENGINE_FUNCTIONS[variable]
         _prepass_view_contract(view, summary_path=self._summary_path)
         work = f"Engine pre-pass {variable}"
-        plan = plan_local_take_up_workers(
-            self._workers,
-            parent_footprint_bytes=process_memory_bytes(os.getpid()),
-            batch_size=self._hh_chunk,
+        # The batches the run's loop makes, counted without its checks, which
+        # the loop runs (or, for a pooled run, ``household_batch_plan`` below).
+        # A view with no households has no batch, and no pool to plan.
+        batch_sizes = [
+            len(positions)
+            for positions in household_position_batches(
+                view.n("household"), self._hh_chunk
+            )
+        ]
+        plan = (
+            None
+            if not batch_sizes
+            else self._workers.plan(
+                _TAKE_UP_STAGES[variable],
+                units=len(batch_sizes),
+                maximum_batch_size=max(batch_sizes),
+            )
         )
-        log(plan.describe(work))
+        if self._report_pool is not None and plan is not None:
+            self._report_pool(_TAKE_UP_STAGES[variable], {"plan": plan.record()})
         record: dict[str, object] = {
             "variable": variable,
             "households": int(view.n("household")),
             "persons": int(view.n("person")),
-            "plan": plan.record(),
+            "plan": None if plan is None else plan.record(),
         }
         if run.entity != "person":
             record["entity"] = run.entity
             record[f"{run.entity}s"] = int(view.n(run.entity))
-        if plan.serial:
+        if plan is None or plan.serial:
             # The same calls as a run without a plan, after the same
             # preparation (which leaves a prepared view as it is).
             values = getattr(release_tool, run.loop)(
@@ -4717,7 +5192,7 @@ class _TakeUpEngineRuns:
         self,
         view: Frame,
         variable: str,
-        plan: LocalTakeUpWorkerPlan,
+        plan: PooledStagePlan,
         batch_plan: HouseholdBatchPlan,
         *,
         work: str,
@@ -4730,7 +5205,7 @@ class _TakeUpEngineRuns:
             local_take_up_batch_values,
             start_local_take_up_worker,
         )
-        from microcosm.build.worker_pool import WorkerPool
+        from microcosm.build.worker_pool import WorkerPool, pool_report_record
 
         batches = batch_plan.batches
         reused = self._written is not None and self._written.matches(view, batches)
@@ -4755,7 +5230,7 @@ class _TakeUpEngineRuns:
         run = _TAKE_UP_ENGINE_FUNCTIONS[variable]
         ids = written.ids(run.entity)
         values = np.zeros(len(ids), dtype=run.dtype)
-        settings = plan.pool_settings(batches=n_batches)
+        settings = _local_pool_settings(plan, units=n_batches)
         batch_stats: list[dict[str, object]] = []
         with WorkerPool(
             settings,
@@ -4809,6 +5284,11 @@ class _TakeUpEngineRuns:
                 batch_stats.append(stat)
                 del result
             report = pool.report()
+        if self._report_pool is not None:
+            self._report_pool(
+                _TAKE_UP_STAGES[variable],
+                {"plan": plan.record(), "pool": pool_report_record(report)},
+            )
         collect_pass_garbage()
         # Each worker's peak: the largest of its batches' peaks (Anthony, 7
         # December 2026); None for a worker whose footprint cannot be read.
@@ -5050,9 +5530,10 @@ def _with_local_ssi_medicaid_take_up(
     targets: dict,
     summary_path: Path,
     hh_chunk: int,
-    workers: LocalMaterializeWorkerPlan | None = None,
+    workers: _LocalPoolPlanning | None = None,
     batch_directory: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
+    report_pool: Callable[[str, dict[str, object]], None] | None = None,
 ):
     """Assign and gate ACS-row SSI and Medicaid take-up (microcosm#1022).
 
@@ -5063,27 +5544,36 @@ def _with_local_ssi_medicaid_take_up(
     and CMS counts on the pooled weights, measured with the same two engine
     passes over the donor households (microcosm#1060 review).
 
-    With ``workers``, materialize's plan, each engine run plans its own
-    workers and runs its batches in the shared worker pool, from batch files
-    in ``batch_directory`` (:class:`_TakeUpEngineRuns`); the receipt's
-    ``engine_prepass`` records each run's plan and pool as ``engine_runs``.
+    With ``workers``, the materialize stage's request to plan its pools
+    (:class:`_LocalPoolPlanning`), each engine run's pool is planned when the
+    run starts and, when the plan pools it, the run's batches run in the
+    shared worker pool, from batch files in ``batch_directory``
+    (:class:`_TakeUpEngineRuns`); the receipt's ``engine_prepass`` records
+    each run's plan and pool as ``engine_runs``.
     ``worker_setup``, a module-level function, is called in each pool worker
     with the national release tool before its first batch; tests install a
-    stand-in engine with it.
+    stand-in engine with it. With ``workers``, each engine run hands
+    ``report_pool`` its plan and, once its pool has closed, the pool's report
+    (:class:`_TakeUpEngineRuns`, tracker task 3.1 · 2).
     """
 
     started = time.time()
+    thresholds = _local_entry_thresholds("us_local_ssi_medicaid_take_up_materialize")
     with _TakeUpEngineRuns(
         summary_path=summary_path,
         hh_chunk=hh_chunk,
         workers=workers,
         batch_directory=batch_directory,
         worker_setup=worker_setup,
+        report_pool=report_pool,
     ) as engine:
         try:
             frame, receipt = with_acs_local_ssi_medicaid_take_up(
                 frame,
                 seed=seed,
+                acs_local_ssi_band_relative_tolerance=thresholds[
+                    "acs_local_ssi_band_relative_tolerance"
+                ],
                 ssi_band_targets=targets["ssi_band_targets"],
                 medicaid_state_targets=targets["medicaid_state_targets"],
                 medicaid_substitutions=targets["medicaid_substitutions"],
@@ -5104,22 +5594,17 @@ def _with_local_ssi_medicaid_take_up(
     )
     if workers is not None:
         receipt["engine_prepass"]["engine_runs"] = engine.records
-    gate = shadow_gate(
+    # The gate battery stops the stage here when its rule blocks; the receipt
+    # records the verdict under the gate's own name.
+    gate = _battery_gate(
         "us_local_ssi_medicaid_take_up_materialize",
-        lambda: acs_local_ssi_medicaid_take_up_signal_gate(frame, receipt=receipt),
-        lambda: EvidenceContext(
-            frame=frame, artifacts={"ssi_medicaid_receipt": receipt}
-        ),
+        EvidenceContext(frame=frame, artifacts={"ssi_medicaid_receipt": receipt}),
     )
     receipt["gate"] = {
-        "name": gate.name,
+        "name": ACS_LOCAL_SSI_MEDICAID_TAKE_UP_GATE_NAME,
         "passed": gate.passed,
         "failures": list(gate.failures),
     }
-    if not gate.passed:
-        raise SystemExit(
-            "ACS local SSI/Medicaid take-up gate failed: " + "; ".join(gate.failures)
-        )
     for program in ("ssi", "medicaid"):
         entry = receipt[program]
         log(
@@ -5220,9 +5705,11 @@ def _with_local_aca_take_up(
     pooled weights, measured with one more household-batched engine pass
     over the donor households, then one over the ACS households.
 
-    The grade is report-only: it goes into the receipt and the diagnostic
-    shadow entry, a failure is logged, and the stage goes on. Only an input
-    the stage cannot run on stops it.
+    The grade is report-only: its entry in us/gates.json is diagnostic, so
+    the gate battery records it and never stops the stage on it. It goes
+    into the receipt, a failure is logged, and the stage goes on; a grade
+    that cannot run is recorded as a failure, with the battery's line. Only
+    an input the stage cannot run on stops it.
     """
 
     started = time.time()
@@ -5245,24 +5732,15 @@ def _with_local_aca_take_up(
         hh_chunk=hh_chunk,
         peak_rss_gb=round(rss(), 2),
     )
-    try:
-        # Report-only: the entry's criticality is diagnostic.
-        gate = shadow_gate(
-            "us_local_aca_take_up_materialize",
-            lambda: acs_local_aca_take_up_signal_gate(frame, receipt=receipt),
-            lambda: EvidenceContext(frame=frame, artifacts={"aca_receipt": receipt}),
-        )
-        grade = {
-            "name": gate.name,
-            "passed": gate.passed,
-            "failures": list(gate.failures),
-        }
-    except Exception as error:  # noqa: BLE001 - the grade never stops the stage
-        grade = {
-            "name": ACS_LOCAL_ACA_TAKE_UP_GATE_NAME,
-            "passed": False,
-            "failures": [f"the grade could not run: {error!r}"],
-        }
+    gate = _battery_gate(
+        "us_local_aca_take_up_materialize",
+        EvidenceContext(frame=frame, artifacts={"aca_receipt": receipt}),
+    )
+    grade = {
+        "name": ACS_LOCAL_ACA_TAKE_UP_GATE_NAME,
+        "passed": gate.passed,
+        "failures": list(gate.failures),
+    }
     receipt["gate"] = {**grade, "report_only": True}
     if not grade["passed"]:
         log(
@@ -5388,6 +5866,66 @@ def _with_recorded_aca_take_up(frame, receipt: dict, path: Path):
         ) from exc
 
 
+def _snap_fill_reviewed_income_nulls(
+    summary_path: Path, *, dtypes: Mapping | None = None, engine=None, system=None
+) -> tuple[str, ...]:
+    """Person columns the engine pass fills with what the joint SNAP fill reads
+    for a null: zero, or False for ``is_household_head``.
+
+    The fill's income ratio reads a null input that way; the released file
+    holds the engine default there only for a column :func:`fill_reviewed_nulls`
+    fills. So a column is listed only if the fill reads it as a default
+    (:data:`SNAP_FILL_NULL_AS_DEFAULT_COLUMNS`) and that pass fills it: an
+    engine input the register names, neither a declared dataset source input
+    nor a :data:`NEVER_DEFAULT_FILLED` column, whose default, filled and cast
+    as that fill does it into a null of the column's type in ``dtypes`` (the
+    person table's; a float column without them), is zero (False for the head
+    flag).
+    """
+
+    context = _reviewed_null_context(summary_path, engine=engine, system=system)
+    columns = []
+    for entity, column in sorted(context.register):
+        if (
+            entity != "person"
+            or column not in SNAP_FILL_NULL_AS_DEFAULT_COLUMNS
+            or column not in context.input_names
+            or column in context.declared
+            or (entity, column) in NEVER_DEFAULT_FILLED
+            or column not in context.system.variables
+        ):
+            continue
+        fill_value, _kind = _resolve_engine_default(context.system, column)
+        value_type = getattr(context.system.variables[column], "value_type", None)
+        # A null as the column holds it (an empty column of its type, extended
+        # by one row), filled as the pass fills it.
+        dtype = (dtypes or {}).get(column, np.float64)
+        null = pd.Series([], dtype=dtype).reindex([0])
+        if _fill_reads_as_snap_null(column, null, fill_value, value_type):
+            columns.append(column)
+    return tuple(columns)
+
+
+def _fill_reads_as_snap_null(column: str, null, fill_value, value_type) -> bool:
+    """Whether the engine pass fills ``null`` with what the joint SNAP fill
+    reads for a null: False for ``is_household_head``, zero for an income
+    column."""
+
+    try:
+        filled = _filled_values(null, fill_value, value_type).iloc[0]
+    except (TypeError, ValueError):
+        # A null the pass can't fill this way isn't one it fills with that.
+        return False
+    is_bool = isinstance(filled, bool | np.bool_)
+    if column == "is_household_head":
+        return is_bool and not filled
+    return (
+        not is_bool
+        and isinstance(filled, int | float | np.integer | np.floating)
+        and filled == 0
+    )
+
+
 def _with_local_snap_take_up(
     frame,
     *,
@@ -5395,16 +5933,17 @@ def _with_local_snap_take_up(
     targets: dict,
     summary_path: Path,
     hh_chunk: int,
-    workers: LocalMaterializeWorkerPlan | None = None,
+    workers: _LocalPoolPlanning | None = None,
     batch_directory: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
+    report_pool: Callable[[str, dict[str, object]], None] | None = None,
 ):
     """Assign and gate the ACS SPM units' SNAP take-up (microcosm#1712 part B).
 
     Runs the national ``snap_state_take_up`` stage on the ACS rows
     (:func:`~microcosm.build.us_runtime.acs_local_snap_take_up.with_acs_local_snap_take_up`):
     reporters anchor, the others draw at the state's rate, ordered by the
-    donor's liquid-asset factors, and are count-calibrated to what the donor
+    donor's fill factors, and are count-calibrated to what the donor
     rows leave of each state's FNS households on the pooled weights. Each
     SPM unit counts by its share of 2024's months with a positive
     ``snap_if_takes_up``, from two engine pre-passes: over the donor
@@ -5418,16 +5957,30 @@ def _with_local_snap_take_up(
     the engine-free stage's national-rate draw only fills the column for the
     pre-pass. ``workers``, ``batch_directory`` and ``worker_setup`` run the
     pre-passes as the SSI/Medicaid step runs its own
-    (:func:`_with_local_ssi_medicaid_take_up`).
+    (:func:`_with_local_ssi_medicaid_take_up`), each planned by the
+    pooled-stage planner's local-area stage ``snap_eligibility``; with
+    ``workers``, each run hands ``report_pool`` its plan and, once its pool
+    has closed, the pool's report (:class:`_TakeUpEngineRuns`, tracker task
+    3.1 · 2).
     """
 
     started = time.time()
+    # A joint donor's fill reads the ACS persons' income: a null there reads as
+    # zero only where the staging register fills it with that default.
+    reviewed_income_nulls = (
+        _snap_fill_reviewed_income_nulls(
+            summary_path, dtypes=frame.table("person").dtypes.to_dict()
+        )
+        if isinstance(targets["fill_propensity"], SnapFillAssetPropensity)
+        else ()
+    )
     with _TakeUpEngineRuns(
         summary_path=summary_path,
         hh_chunk=hh_chunk,
         workers=workers,
         batch_directory=batch_directory,
         worker_setup=worker_setup,
+        report_pool=report_pool,
     ) as engine:
         try:
             frame, receipt = with_acs_local_snap_take_up(
@@ -5439,6 +5992,7 @@ def _with_local_snap_take_up(
                 ),
                 fill_propensity=targets["fill_propensity"],
                 fill_propensity_source=targets["fill_propensity_source"],
+                reviewed_income_nulls=reviewed_income_nulls,
             )
         except ValueError as exc:
             raise SystemExit(
@@ -5452,20 +6006,17 @@ def _with_local_snap_take_up(
     )
     if workers is not None:
         receipt["engine_prepass"]["engine_runs"] = engine.records
-    gate = shadow_gate(
+    # The gate battery stops the stage here when its rule blocks; the receipt
+    # records the verdict under the gate's own name.
+    gate = _battery_gate(
         "us_local_snap_take_up_materialize",
-        lambda: acs_local_snap_take_up_signal_gate(frame, receipt=receipt),
-        lambda: EvidenceContext(frame=frame, artifacts={"snap_receipt": receipt}),
+        EvidenceContext(frame=frame, artifacts={"snap_receipt": receipt}),
     )
     receipt["gate"] = {
-        "name": gate.name,
+        "name": ACS_LOCAL_SNAP_TAKE_UP_GATE_NAME,
         "passed": gate.passed,
         "failures": list(gate.failures),
     }
-    if not gate.passed:
-        raise SystemExit(
-            "ACS local SNAP take-up gate failed: " + "; ".join(gate.failures)
-        )
     national = receipt["national"]
     moved = receipt["engine_free_draw"]
     log(
@@ -5619,29 +6170,141 @@ def _require_pro_rata_populations(targets: list[dict]) -> None:
         )
 
 
-def _local_materialize_workers(args):
-    """How this run's materialize chunks run, printed.
+#: The pooled-stage planner's stage for the materialize stage's household
+#: chunks (``LOCAL_AREA_STAGES``, tracker task 3.1 · 2): its records' name.
+MATERIALIZE_CHUNKS_STAGE = "materialize_chunks"
 
-    ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS`` and the machine decide
-    (:func:`~microcosm.build.us_runtime.local_materialize_pool.plan_local_materialize_workers`),
-    for engine batches of ``--batch`` households. A setting that is not one,
-    or a machine without room for one worker, stops the stage.
+
+class _LocalPoolPlanning:
+    """The materialize stage's request to plan each of its pools when the
+    pool starts (tracker task 3.1 · 2): its household chunks, and the SSI and
+    Medicaid take-up step's and the SNAP take-up step's engine runs.
+
+    Made when the stage starts, before anything is hashed or loaded: it
+    checks ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS`` in ``environment``, which
+    its pools share, and reads ``model``, the stage cost model (the
+    packaged one when ``None``), so a setting that is not one, or a model
+    that cannot be read, stops the stage there. :meth:`plan` then plans one
+    pool with the pooled-stage planner's local-area stage of that name
+    (``LOCAL_AREA_STAGES``), as the release build plans its input runs
+    (``plan_input_run_workers``): from this process's memory footprint at
+    that moment, 1 GiB for the pool's results, the pool's units and its
+    largest engine batch's households, ``environment``'s
+    ``MICROCOSM_MEMORY_BUDGET`` and ``MICROCOSM_MAX_CORES``, and the model
+    read at ``sample_fraction``, the run's sample fraction. One unit, no
+    room for one worker, or a footprint that cannot be read runs the pool's
+    units in this process, and the plan says why. ``total_memory_bytes``
+    and ``usable_cores`` replace the machine's readings, for tests. (A plain
+    class, for the reason :class:`_WrittenTakeUpView` gives.)
     """
 
-    from microcosm.build.us_runtime.local_materialize_pool import (
-        LocalMaterializeWorkersError,
-        plan_local_materialize_workers,
+    def __init__(
+        self,
+        environment: Mapping[str, str] = os.environ,
+        *,
+        model: StageCostModel | None = None,
+        sample_fraction: float = 1.0,
+        total_memory_bytes: int | None = None,
+        usable_cores: int | None = None,
+    ) -> None:
+        stage = LOCAL_AREA_STAGES[MATERIALIZE_CHUNKS_STAGE]
+        try:
+            requested_workers(stage, environment.get(stage.workers_setting, ""))
+        except PoolPlanError as error:
+            raise SystemExit(str(error)) from None
+        if model is None:
+            try:
+                model = load_stage_cost_model()
+            except StageCostModelError as error:
+                raise SystemExit(str(error)) from None
+        self.environment = environment
+        self.model = model
+        self.sample_fraction = float(sample_fraction)
+        self.total_memory_bytes = total_memory_bytes
+        self.usable_cores = usable_cores
+
+    def plan(
+        self, stage_name: str, *, units: int, maximum_batch_size: int | None
+    ) -> PooledStagePlan:
+        """Plan the pool of ``stage_name`` for ``units`` units whose largest
+        engine batch holds ``maximum_batch_size`` households, now; printed."""
+        from microcosm.build.us_runtime.input_run_pool import plan_input_run_workers
+        from microcosm.build.worker_pool import process_memory_bytes
+
+        try:
+            plan = plan_input_run_workers(
+                stage_name,
+                self.environment,
+                footprint_bytes=process_memory_bytes(os.getpid()),
+                batches=units,
+                maximum_batch_size=maximum_batch_size,
+                total_memory_bytes=self.total_memory_bytes,
+                usable_cores=self.usable_cores,
+                model=self.model,
+                sample_fraction=self.sample_fraction,
+                stages=LOCAL_AREA_STAGES,
+            )
+        except PoolPlanError as error:
+            raise SystemExit(str(error)) from None
+        log(plan.describe())
+        return plan
+
+
+def _plan_materialize_chunks(
+    planning: _LocalPoolPlanning, *, households: int, hh_chunk: int, batch: int
+) -> PooledStagePlan | None:
+    """The pool of ``households`` households' chunks of up to ``hh_chunk``,
+    planned now: one unit per chunk, and the largest engine batch, which is
+    ``batch`` households (``--batch``) or, for ``0`` (each chunk in one
+    simulation) or a chunk smaller than that, the largest chunk's
+    households. ``None`` for no households, which make no chunk."""
+    if households < 1:
+        return None
+    largest_chunk = min(hh_chunk, households)
+    return planning.plan(
+        MATERIALIZE_CHUNKS_STAGE,
+        units=-(-households // hh_chunk),
+        maximum_batch_size=largest_chunk if batch <= 0 else min(batch, largest_chunk),
     )
 
-    try:
-        plan = plan_local_materialize_workers(batch_size=args.batch)
-    except LocalMaterializeWorkersError as error:
-        raise SystemExit(str(error)) from None
-    log(plan.describe())
-    return plan
+
+def _local_pool_settings(plan: PooledStagePlan, *, units: int) -> WorkerPoolSettings:
+    """A pooled plan's pool settings for ``units`` units: at most one worker
+    per unit, and this process's policyengine-us lock-check record in each
+    worker's environment, as the release build's pools hand them on
+    (``_release_pool_settings``). Workers otherwise inherit this process's
+    environment, its thread variables included."""
+    import build_us_fiscal_refresh_release as release_tool
+
+    settings = plan.pool_settings()
+    if settings is None:
+        raise ValueError(f"The {plan.stage.name} plan runs in this process.")
+    return release_tool._release_pool_settings(settings, units=units)
 
 
-def do_materialize(args) -> None:
+def _local_planning_sample_fraction(args) -> float:
+    """The sample fraction the stage cost model is read at for the
+    materialize stage's pools: ``--sample-fraction`` below 1, else 1.0, as
+    the run's resource plan records it (:func:`_local_resource_plan`)."""
+    fraction = getattr(args, "sample_fraction", None)
+    return 1.0 if fraction is None or fraction >= 1 else float(fraction)
+
+
+def _local_materialize_workers(args) -> _LocalPoolPlanning:
+    """The materialize stage's request to plan its pools when each starts
+    (:class:`_LocalPoolPlanning`), at the run's sample fraction. A setting
+    that is not one, or a stage cost model that cannot be read, stops the
+    stage here."""
+    return _LocalPoolPlanning(sample_fraction=_local_planning_sample_fraction(args))
+
+
+@_local_gate_stage("materialize")
+def do_materialize(
+    args, *, report_pool: Callable[[str, dict[str, object]], None] | None = None
+) -> None:
+    """The ``materialize`` stage. ``report_pool``, when given, receives each
+    of the stage's pools' plan and, once the pool has closed, its report
+    (``main`` sends them to telemetry, tracker task 3.1 · 2)."""
     from scipy import sparse
 
     from microcosm.build.us_runtime import target_nesting
@@ -5721,6 +6384,7 @@ def do_materialize(args) -> None:
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
+    _require_local_pensions(staging_summary)
     _require_staging_engine(staging_summary)
     # microcosm#1661: the donor's REVIEWED_DONOR_LINEAGES entry is required
     # from calibrate on, not here. Materialize writes nothing the entry
@@ -5736,14 +6400,15 @@ def do_materialize(args) -> None:
     )
     aca_targets = acs_local_aca_take_up_targets(args.feed, compiled=compiled)
     # microcosm#1712 part B: and the FNS state households the ACS SNAP
-    # take-up stage scales, with the donor's liquid-asset factors.
+    # take-up stage scales, with the donor's fill factors.
     snap_targets = acs_local_snap_take_up_targets(
         args.feed,
         compiled=compiled,
         donor_snap_take_up=getattr(args, "donor_snap_take_up", None),
     )
     del compiled
-    # Tracker task 2.5 · 1: how the engine pass's household chunks run, read
+    # Tracker tasks 2.5 · 1 and 3.1 · 2: the request to plan the stage's
+    # pools when each starts, whose setting and stage cost model are read
     # before anything is hashed or loaded.
     materialize_workers = _local_materialize_workers(args)
     log("hashing staging inputs for the run identity …")
@@ -5752,6 +6417,9 @@ def do_materialize(args) -> None:
     frame, take_up, sampling = _staging_rung(
         args, staging_summary, staging_sha256=staging_sha
     )
+    # Even on a sampled rung every stored column is present here. Check the
+    # actual person schema before the first engine pass.
+    _require_local_pensions(staging_summary, frame.table("person").columns)
     gc.collect()
     log(
         f"loaded staging frame households={frame.n('household')} "
@@ -5773,6 +6441,7 @@ def do_materialize(args) -> None:
         hh_chunk=args.hh_chunk,
         workers=materialize_workers,
         batch_directory=args.checkpoint_dir / TAKE_UP_BATCH_DIRECTORY,
+        report_pool=report_pool,
     )
     del ssi_medicaid_targets
     ssi_medicaid["assignment_file"] = {
@@ -5813,6 +6482,7 @@ def do_materialize(args) -> None:
         hh_chunk=args.hh_chunk,
         workers=materialize_workers,
         batch_directory=args.checkpoint_dir / SNAP_TAKE_UP_BATCH_DIRECTORY,
+        report_pool=report_pool,
     )
     del snap_targets
     snap["assignment_file"] = {
@@ -5861,6 +6531,7 @@ def do_materialize(args) -> None:
         fills_manifest_path=args.checkpoint_dir / "reviewed_null_fills.json",
         workers=materialize_workers,
         chunk_directory=args.checkpoint_dir / "materialize_chunks",
+        report_pool=report_pool,
     ) as chunks:
         frame = chunks.frame_after_chunks(frame)
         gc.collect()
@@ -6849,6 +7520,7 @@ def checkpoint_families(args) -> str:
     return families
 
 
+@_local_gate_stage("calibrate")
 def do_calibrate(args) -> None:
     # The checkout's code identity as this stage starts, before it loads or
     # solves anything. The write reads it again and refuses if the commit or
@@ -6872,6 +7544,7 @@ def do_calibrate(args) -> None:
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
+    _require_local_pensions(staging_summary)
     # microcosm#1661: and a donor of another lineage whose inherited
     # limitations nobody reviewed. Calibrate fixes the commit package accepts,
     # so the entry must be in the checkout before the solve starts.
@@ -8019,6 +8692,7 @@ def _write_calibrated_artifact(
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
+    _require_local_pensions(staging_summary)
     ssi_medicaid, ssi_medicaid_path = _recorded_ssi_medicaid_take_up(
         identity, args.checkpoint_dir
     )
@@ -8028,22 +8702,19 @@ def _write_calibrated_artifact(
         args.staging_h5, expected_sha256=identity["staging_sha256"]
     )
     try:
+        _require_local_pensions(staging_summary, staging.columns("person"))
         frame = _staging_frame_for_calibrated_write(staging)
         loaded_columns = {
             entity: list(frame.table(entity).columns) for entity in frame.entities
         }
         loaded_person_ids = frame.table("person")["person_id"].to_numpy().copy()
-        _shadow_local_refusal(
+        _battery_gate(
             "us_local_hours_calibrate",
-            lambda frame=frame: _require_local_hours(frame, staging_summary),
-            frame,
-            staging_summary=staging_summary,
+            EvidenceContext(
+                frame=frame, artifacts={"staging_summary": staging_summary}
+            ),
         )
-        _shadow_local_refusal(
-            "us_local_self_employment_identity_calibrate",
-            lambda frame=frame: _require_acs_self_employment_identity(frame),
-            frame,
-        )
+        _battery_frame_gate("us_local_self_employment_identity_calibrate", frame)
         frame, take_up = _with_local_take_up(frame, seed=recorded_take_up["seed"])
         if take_up["assigned_sha256"] != recorded_take_up["assigned_sha256"]:
             raise SystemExit(
@@ -10133,7 +10804,7 @@ def finalize_reviewed_limitations(
             ),
             "treatment": (
                 "Graded by acs_local_aca_take_up_signal at materialize, "
-                "report-only: the grade and its diagnostic shadow entry "
+                "report-only: the grade and its diagnostic gate battery entry "
                 "(us_local_aca_take_up_materialize) are recorded and "
                 "materialize never stops on them. The receipt records each "
                 "table's state residuals, ACS capacity and delivery, every "
@@ -10179,9 +10850,11 @@ def finalize_reviewed_limitations(
                 "acs_snap_receipt_anchor) always takes up, as a floor even "
                 "above the residual. Every other unit draws at the state's "
                 "rate (a unit outside the domain keeps that draw, as on the "
-                "donor), its draw divided by the liquid-asset "
-                "propensity the donor release measured for its household's "
-                "bank, stock and bond assets (the fill_propensity record of "
+                "donor), its draw divided by the fill propensity the donor "
+                "release measured for the unit's income over its poverty "
+                "threshold and its household's bank, stock and bond assets "
+                "(the assets alone for a donor built before the joint "
+                "table; the fill_propensity record of "
                 "the donor's us_snap_state_take_up.json, read through "
                 "--donor-snap-take-up and recorded by sha256), and the "
                 "manifest's greedy calibration meets the residual among the "
@@ -10969,8 +11642,8 @@ def district_ess_collapse_failures(gate: dict) -> list[str]:
 
     An entry that could not be evaluated names why. A blocking entry whose
     criteria are not met records only its counts, so its line is made from
-    them, naming each check that is on, as the reviewed limitation does. Both
-    verdicts in the gate battery's shadow (microcosm#1585 item 11) read it.
+    them, naming each check that is on, as the reviewed limitation does. The
+    gate battery's binding for the entry reads it (microcosm#1585 item 11).
     """
 
     if gate.get("passed"):
@@ -11258,9 +11931,9 @@ def _require_local_immigration(staging_summary: dict) -> dict:
     the H5. A summary without both is a pre-#1020 staging run, whose ACS
     persons would all be default-filled citizens with a valid SSN and whose
     entry clocks would all be the engine default of 5 years. A receipt whose
-    worker and student targets are not the donor residual
+    targets are not the donor residuals
     (:func:`acs_local_immigration_receipt_failures`) predates the #1052
-    review and is refused too.
+    review or the microcosm#767 humanitarian residuals and is refused too.
     """
 
     receipt = staging_summary.get("acs_local_immigration")
@@ -11283,7 +11956,7 @@ def _require_local_immigration(staging_summary: dict) -> dict:
     if failures:
         raise SystemExit(
             "The staging summary's ACS local immigration receipt does not "
-            "target the donor residual (microcosm#1052 review): "
+            "target the donor residuals (microcosm#1052 review, microcosm#767): "
             + "; ".join(failures)
             + ". Re-run staging (tools/build_us_acs_multispine_base.py) with "
             "the current builder."
@@ -11365,6 +12038,42 @@ def _require_local_income_transfer(staging_summary: dict) -> dict:
             "builder."
         )
     return receipt
+
+
+def _require_local_pensions(
+    staging_summary: dict, person_columns: Sequence[str] | None = None
+) -> None:
+    """Check the shared pension transfer before loading, then the stored schema."""
+
+    coverage = staging_summary.get("transfer_coverage")
+    registered = (
+        coverage.get("registered_inputs") if isinstance(coverage, dict) else None
+    )
+    orchestration = staging_summary.get("orchestration")
+    provenance = (
+        orchestration.get("provenance") if isinstance(orchestration, dict) else None
+    )
+    inputs = provenance.get("imputed_inputs") if isinstance(provenance, dict) else None
+    transferred = {
+        entry["column"]
+        for entry in (inputs if isinstance(inputs, list) else ())
+        if isinstance(entry, dict)
+        and entry.get("entity") == "person"
+        and isinstance(entry.get("column"), str)
+        and entry.get("unmodeled_recipient_rows") == 0
+    }
+    for column in ("taxable_public_pension_income", "taxable_federal_pension_income"):
+        if (
+            not isinstance(registered, list)
+            or column not in registered
+            or column not in transferred
+            or (person_columns is not None and column not in person_columns)
+        ):
+            raise SystemExit(
+                f"ACS staging requires {column} in the person table and its "
+                "transfer receipt. Rebuild staging with "
+                "tools/build_us_acs_multispine_base.py."
+            )
 
 
 def _require_local_ssi_disability(staging_summary: dict) -> dict:
@@ -11739,15 +12448,12 @@ def _require_esi_premium_gates(gates, *, h5_sha: str, allow_gaps: bool) -> None:
             )
 
 
+@_local_gate_stage("finalize")
 def do_finalize(args) -> None:
     from microcosm.build.us_runtime.hours_worked import (
         US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
-        us_hours_worked_signal_gate,
     )
-    from microcosm.build.us_runtime.puma_ladder import (
-        load_us_puma_ladder,
-        us_puma_ladder_gate,
-    )
+    from microcosm.build.us_runtime.puma_ladder import load_us_puma_ladder
     from microcosm.calibrate import TargetRegistry
 
     staging_summary = _load_json(_staging_summary_path(args))
@@ -11806,42 +12512,42 @@ def do_finalize(args) -> None:
     frame = _load_calibrated_columns(
         args.out_h5, _finalize_columns(), _finalize_column_prefixes()
     )
-    local_hours_gate = shadow_gate(
+    # Finalize's gates are the gate battery's. Each site evaluates its entry
+    # without stopping the stage; the stage writes its summary and gate
+    # report, then stops where the battery's rule blocks on these outcomes
+    # (_enforce_battery_stage).
+    stage_outcomes: list[GateOutcome] = []
+    local_hours_gate = _battery_evaluate(
         "us_local_hours_finalize",
-        lambda frame=frame: _local_hours_gate(frame, staging_summary),
-        lambda frame=frame: EvidenceContext(
-            frame=frame, artifacts={"staging_summary": staging_summary}
-        ),
+        EvidenceContext(frame=frame, artifacts={"staging_summary": staging_summary}),
+        stage_outcomes,
     )
     households = frame.table("household")
     weights = np.asarray(frame.weights_for("household").values, dtype=np.float64)
     load_us_puma_ladder(args.ladder)
-    ladder_gate = shadow_gate(
+    ladder_gate = _battery_evaluate(
         "us_local_puma_ladder",
-        lambda: us_puma_ladder_gate(households, weights),
-        lambda: EvidenceContext(
+        EvidenceContext(
             artifacts={"household": households, "household_weights": weights}
         ),
+        stage_outcomes,
     )
     block_location_gate = None
     require_block_v1_targets_ladder(staging_summary, ladder_sha)
     block_ladder = load_staging_block_ladder(
         staging_summary, getattr(args, "block_ladder", None)
     )
+    # The entry applies on block_v1 staging only: its run condition, which
+    # the battery takes from the location rule the staging summary records
+    # (_local_gate_conditions). On legacy staging there is no block ladder,
+    # and the battery records the entry not_applicable.
     if block_ladder is not None:
-        from microcosm.build.us_runtime.block_location import us_block_location_gate
-
-        block_location_gate = shadow_gate(
+        block_location_gate = _battery_evaluate(
             "us_local_block_location",
-            lambda: us_block_location_gate(households, block_ladder),
-            lambda: EvidenceContext(
+            EvidenceContext(
                 artifacts={"household": households, "location_ladder": block_ladder}
             ),
-        )
-    else:
-        shadow_not_run(
-            "us_local_block_location",
-            "the staging used the legacy location rule; no block ladder",
+            stage_outcomes,
         )
     composition = spine_composition(households, frame.table("person"), weights)
     # microcosm#765: refuse to package an artifact whose usual-weekly-hours
@@ -11849,48 +12555,40 @@ def do_finalize(args) -> None:
     # which silently no-ops SNAP's ABAWD and general work-requirement tests.
     # weeks_worked is dropped from the pool/ACS surface, so scope the gate to
     # the two hours columns it carries.
-    hours_gate = shadow_gate(
+    hours_gate = _battery_evaluate(
         "us_local_hours_worked",
-        lambda frame=frame: us_hours_worked_signal_gate(
-            frame, required_columns=US_HOURS_WORKED_POOL_OUTPUT_COLUMNS
-        ),
-        lambda frame=frame: EvidenceContext(
+        EvidenceContext(
             frame=frame,
             artifacts={"hours_required_columns": US_HOURS_WORKED_POOL_OUTPUT_COLUMNS},
         ),
+        stage_outcomes,
     )
     # microcosm#1019: likewise refuse SNAP/TANF take-up that is missing or
     # constant (the engine-default universal take-up) on either spine, or on
     # the ACS spine this tool seeds unanchored SNAP or a TANF share out of
     # band. It reports the ACS SNAP share: materialize's SNAP stage gate
     # grades the counts (microcosm#1712).
-    take_up_gate = _shadow_local_frame_gate(
-        "us_local_take_up",
-        lambda frame=frame: acs_local_take_up_signal_gate(frame),
-        frame,
+    take_up_gate = _battery_evaluate(
+        "us_local_take_up", EvidenceContext(frame=frame), stage_outcomes
     )
     # microcosm#1020: refuse immigration labels or entry clocks that are
     # missing, all-CITIZEN or all at the engine default on either spine,
     # labels that contradict measured ACS CIT citizenship, and a file outside
-    # the non-citizen and undocumented-anchor bands.
-    immigration_gate = _shadow_local_frame_gate(
+    # the non-citizen, undocumented-anchor and humanitarian-stock bands
+    # (microcosm#767).
+    immigration_gate = _battery_evaluate(
         "us_local_immigration",
-        lambda frame=frame: acs_local_immigration_signal_gate(frame),
-        frame,
+        EvidenceContext(frame=frame, artifacts={"time_period": PERIOD}),
+        stage_outcomes,
     )
     # microcosm#1021: refuse ACS disability flags that are missing, constant,
     # or not the native ACS difficulty items on the packaged bytes, or a
     # staging receipt that shows them imputed. weeks_worked is graded at
     # staging, where its blanks are the ACS universe's; the packaged file
     # carries it with the reviewed fill in those cells.
-    work_disability_gate = shadow_gate(
+    work_disability_gate = _battery_evaluate(
         "us_local_work_disability",
-        lambda frame=frame: acs_local_work_disability_signal_gate(
-            frame,
-            receipt=staging_summary.get("acs_local_work_disability"),
-            require_weeks_worked=False,
-        ),
-        lambda frame=frame: EvidenceContext(
+        EvidenceContext(
             frame=frame,
             artifacts={
                 "work_disability_receipt": staging_summary.get(
@@ -11899,16 +12597,14 @@ def do_finalize(args) -> None:
                 "require_weeks_worked": False,
             },
         ),
+        stage_outcomes,
     )
     # microcosm#1022: refuse transferred ACS income leaves that are missing,
     # negative or carry no signal on the packaged bytes, or a staging receipt
     # that is not the complete ASEC-channel pass.
-    income_gate = shadow_gate(
+    income_gate = _battery_evaluate(
         "us_local_income_transfer",
-        lambda frame=frame: acs_local_income_transfer_signal_gate(
-            frame, receipt=staging_summary.get("acs_local_income_transfer")
-        ),
-        lambda frame=frame: EvidenceContext(
+        EvidenceContext(
             frame=frame,
             artifacts={
                 "income_transfer_receipt": staging_summary.get(
@@ -11916,16 +12612,14 @@ def do_finalize(args) -> None:
                 )
             },
         ),
+        stage_outcomes,
     )
     # microcosm#1022: refuse ACS SSI disability criteria that are missing or
     # carry no working-age signal on the packaged bytes, or a staging receipt
     # that is not the complete SIPP-pinned pass.
-    ssi_disability_gate = shadow_gate(
+    ssi_disability_gate = _battery_evaluate(
         "us_local_ssi_disability",
-        lambda frame=frame: acs_local_ssi_disability_signal_gate(
-            frame, receipt=staging_summary.get("acs_local_ssi_disability")
-        ),
-        lambda frame=frame: EvidenceContext(
+        EvidenceContext(
             frame=frame,
             artifacts={
                 "ssi_disability_receipt": staging_summary.get(
@@ -11933,31 +12627,27 @@ def do_finalize(args) -> None:
                 )
             },
         ),
+        stage_outcomes,
     )
     # microcosm#1022: refuse ACS SSI or Medicaid take-up that is missing,
     # constant or unanchored on the packaged bytes, or a materialize receipt
     # whose enforced SSI bands or Medicaid states miss their donor residuals.
-    ssi_medicaid_gate = shadow_gate(
+    ssi_medicaid_gate = _battery_evaluate(
         "us_local_ssi_medicaid_take_up_finalize",
-        lambda frame=frame: acs_local_ssi_medicaid_take_up_signal_gate(
-            frame, receipt=identity.get("acs_local_ssi_medicaid_take_up")
-        ),
-        lambda frame=frame: EvidenceContext(
+        EvidenceContext(
             frame=frame,
             artifacts={
                 "ssi_medicaid_receipt": identity.get("acs_local_ssi_medicaid_take_up")
             },
         ),
+        stage_outcomes,
     )
     # microcosm#1022: refuse ACS SNAP reporters that are not the native
     # household FS on the packaged bytes, or a staging receipt that counts
     # other households, units or anchors.
-    receipt_anchor_gate = shadow_gate(
+    receipt_anchor_gate = _battery_evaluate(
         "us_local_receipt_anchors",
-        lambda frame=frame: acs_local_receipt_anchor_signal_gate(
-            frame, receipt=staging_summary.get("acs_local_receipt_anchors")
-        ),
-        lambda frame=frame: EvidenceContext(
+        EvidenceContext(
             frame=frame,
             artifacts={
                 "receipt_anchors_receipt": staging_summary.get(
@@ -11965,37 +12655,30 @@ def do_finalize(args) -> None:
                 )
             },
         ),
+        stage_outcomes,
     )
     # microcosm#454: the lane's own verdict on the ESI employer premium, on
     # the calibrated bytes. The donor rows get the MEPS-IC recomputation, the
     # ACS rows are compared with them, and the anchor-universe total is held
     # to the stage's national anchor at the calibrated weights.
-    esi_signal_gate = _shadow_local_frame_gate(
-        "us_local_esi_premiums_signal",
-        lambda frame=frame: acs_local_esi_premium_signal_gate(frame),
-        frame,
+    esi_signal_gate = _battery_evaluate(
+        "us_local_esi_premiums_signal", EvidenceContext(frame=frame), stage_outcomes
     )
-    esi_anchor_gate = shadow_gate(
+    esi_anchor_gate = _battery_evaluate(
         "us_local_esi_premiums_anchor",
-        lambda frame=frame: acs_local_esi_premium_anchor_gate(
-            frame, time_period=PERIOD
-        ),
-        lambda frame=frame: EvidenceContext(
-            frame=frame, artifacts={"time_period": PERIOD}
-        ),
+        EvidenceContext(frame=frame, artifacts={"time_period": PERIOD}),
+        stage_outcomes,
     )
     # microcosm#1023: refuse ACS SPM units that keep an adult roommate or
     # other nonrelative with the reference person on the packaged bytes, or a
     # staging receipt that did not split them.
-    spm_unit_gate = shadow_gate(
+    spm_unit_gate = _battery_evaluate(
         "us_local_spm_units",
-        lambda frame=frame: acs_local_spm_unit_signal_gate(
-            frame, receipt=staging_summary.get("acs_local_spm_units")
-        ),
-        lambda frame=frame: EvidenceContext(
+        EvidenceContext(
             frame=frame,
             artifacts={"spm_units_receipt": staging_summary.get("acs_local_spm_units")},
         ),
+        stage_outcomes,
     )
     del frame
     gc.collect()
@@ -12009,12 +12692,12 @@ def do_finalize(args) -> None:
     # without a register entry, or a declared means-tested consumer of one
     # without a harmless or known-bias note.
     fill_manifests = _checkpoint_fill_manifests(args.checkpoint_dir)
-    reviewed_fill_gate = shadow_gate(
+    reviewed_fill_gate = _battery_evaluate(
         "us_local_reviewed_fill_consumers_finalize",
-        lambda: _reviewed_fill_consumer_gate(fill_manifests),
-        lambda: EvidenceContext(
+        EvidenceContext(
             artifacts={"fill_manifests": fill_manifests, "fill_register": None}
         ),
+        stage_outcomes,
     )
 
     breakdown: dict[str, int] = {}
@@ -12338,21 +13021,25 @@ def do_finalize(args) -> None:
         "artifact_sha256": spine_qa.get("artifact_sha256"),
     }
 
-    gates[DISTRICT_ESS_GATE] = shadow_value(
+    # The district ESS entry is diagnostic: the battery records it and never
+    # stops on it. Until its blocking is decided in the check file
+    # (microcosm#1585 item 11), --district-ess-gate-blocking still makes this
+    # code stop finalize on a collapse, graded at the flags' floors (below).
+    gates[DISTRICT_ESS_GATE] = district_ess_collapse_gate(
+        diagnostics.get("weight_origin"),
+        relative_floor=args.district_ess_relative_floor,
+        absolute_floor=args.district_ess_floor,
+        blocking=args.district_ess_gate_blocking,
+    )
+    _battery_evaluate(
         "us_local_district_ess_collapse",
-        lambda: district_ess_collapse_gate(
-            diagnostics.get("weight_origin"),
-            relative_floor=args.district_ess_relative_floor,
-            absolute_floor=args.district_ess_floor,
-            blocking=args.district_ess_gate_blocking,
-        ),
-        lambda: EvidenceContext(
+        EvidenceContext(
             artifacts={
                 "weight_origin": diagnostics.get("weight_origin"),
                 "district_ess_blocking": args.district_ess_gate_blocking,
             }
         ),
-        verdict=_legacy_district_ess_verdict,
+        stage_outcomes,
     )
 
     limitations = finalize_reviewed_limitations(
@@ -12364,6 +13051,11 @@ def do_finalize(args) -> None:
     )
     limitations += state_cd_reviewed_limitations(materialize_rss)
     limitations.append(district_ess_collapse_limitation(gates[DISTRICT_ESS_GATE]))
+    # The summary's blockers, in the gate report's names: each battery entry
+    # whose outcome the battery's rule blocks on, and each check this code
+    # still decides (calibration, consumer readiness and, under
+    # --district-ess-gate-blocking, the district ESS gate).
+    blocked = _battery_blocking_entries(stage_outcomes)
     hard_failures = [
         name
         for name in (
@@ -12382,19 +13074,25 @@ def do_finalize(args) -> None:
             "calibration",
             "consumer_ready",
         )
-        if not gates[name]["passed"]
+        if (
+            _FINALIZE_GATE_ENTRIES[name] in blocked
+            if name in _FINALIZE_GATE_ENTRIES
+            else not gates[name]["passed"]
+        )
     ]
     # Report-only unless --district-ess-gate-blocking, so it passes otherwise.
     if not gates[DISTRICT_ESS_GATE]["passed"]:
         hard_failures.append(DISTRICT_ESS_GATE)
-    if block_location_gate is not None and not block_location_gate.passed:
+    if _FINALIZE_GATE_ENTRIES["us_block_location_gate"] in blocked:
         hard_failures.append("us_block_location_gate")
-    # microcosm#454: --allow-esi-premium-gaps records a red ESI premium gate
-    # without failing a diagnostic build; the gate entries keep what was red.
-    if not args.allow_esi_premium_gaps:
-        hard_failures += [
-            name for name in ESI_PREMIUM_GATE_NAMES if not gates[name]["passed"]
-        ]
+    # microcosm#454: --allow-esi-premium-gaps waives a failure either ESI
+    # premium gate measured, so a diagnostic build records the red gate and
+    # goes on; the gate entries keep what was red.
+    hard_failures += [
+        name
+        for name in ESI_PREMIUM_GATE_NAMES
+        if _FINALIZE_GATE_ENTRIES[name] in blocked
+    ]
     updated_summary = dict(staging_summary)
     updated_summary.update(
         {
@@ -12415,11 +13113,13 @@ def do_finalize(args) -> None:
         "reviewed_limitations": limitations,
         "generated_at": datetime.now(UTC).isoformat(),
     }
-    _write_gate_report(args, gate_report)
+    args.gate_report.write_text(json.dumps(gate_report, indent=2))
+    blocked_message = (
+        f"finalize: hard gate failure(s): {hard_failures} — see {args.gate_report}."
+    )
+    _enforce_battery_stage(stage_outcomes, hint=blocked_message)
     if hard_failures:
-        raise SystemExit(
-            f"finalize: hard gate failure(s): {hard_failures} — see {args.gate_report}."
-        )
+        raise SystemExit(blocked_message)
     log(f"finalize stage complete: gates green, {len(limitations)} limitations")
 
 
@@ -12664,6 +13364,7 @@ def _new_release_dir(args) -> Path:
     return release_dir
 
 
+@_local_gate_stage("package")
 def do_package(
     args, *, resource_plans: Sequence[Mapping[str, object]] | None = None
 ) -> dict:
@@ -12684,7 +13385,7 @@ def do_package(
             "calibration_summary.json has no valid calibration_diagnostics status; "
             "run --stage calibrate with the current builder."
         )
-    gate_report = _load_gate_report(args)
+    gate_report = _load_json(args.gate_report)
     staging_summary = _load_json(_staging_summary_path(args))
     final_summary = _load_json(args.out_summary)
     held_back = _load_json(args.checkpoint_dir / "held_back_columns.json")
@@ -12712,11 +13413,11 @@ def do_package(
     # microcosm#1026: the manifest below records the installed policyengine-us
     # as build.built_with_model_package, so the artifact may store no model
     # input that engine does not define. A refused artifact leaves nothing.
-    stored_inputs_gate = _shadow_local_refusal(
-        "us_local_stored_inputs",
-        lambda: _require_stored_inputs(calibrated_h5),
-        None,
-        calibrated_h5=calibrated_h5,
+    stored_inputs_gate = _gate_entry_mapping(
+        _battery_gate(
+            "us_local_stored_inputs",
+            EvidenceContext(artifacts={"calibrated_h5": calibrated_h5}),
+        )
     )
     # microcosm#1022 (review of #1058): ACS persons the SSI disability-criteria
     # stage made criteria-positive must not ship at universal SSI take-up.
@@ -12845,61 +13546,40 @@ def do_package(
     artifact_frame = _load_calibrated_columns(calibrated_h5, _package_columns())
     # Historical staging can predate the donor/native work-experience gates.
     # Grade the actual final rows, even when its old summary is green.
-    try:
-        shadow_value(
-            "us_local_work_experience_inputs",
-            lambda artifact_frame=artifact_frame: (
-                require_us_occupation_and_work_experience_inputs(
-                    artifact_frame.table("person"), label="ACS local-area release"
-                )
-            ),
-            lambda artifact_frame=artifact_frame: EvidenceContext(
-                artifacts={
-                    "person": artifact_frame.table("person"),
-                    "work_experience_label": "ACS local-area release",
-                }
-            ),
-            verdict=lambda value: LegacyVerdict.from_failures(()),
-            refusals=(ValueError,),
-        )
-    except ValueError as error:
-        raise SystemExit(
-            f"Refusing to package: {error} Rebuild staging with a complete "
-            "ASEC donor and the native ACS occupation/work-experience mapping."
-        ) from error
+    work_experience_gate = _battery_gate(
+        "us_local_work_experience_inputs",
+        EvidenceContext(
+            artifacts={
+                "person": artifact_frame.table("person"),
+                "work_experience_label": "ACS local-area release",
+            }
+        ),
+        hint=(
+            "Rebuild staging with a complete ASEC donor and the native ACS "
+            "occupation/work-experience mapping."
+        ),
+    )
     work_experience_rows = artifact_frame.n("person")
     # microcosm#1263: the bytes must also be measurable by the engine the
     # release records as built-with.
-    spm_measurement_gate = _shadow_local_refusal(
-        "us_local_spm_measurement",
-        lambda artifact_frame=artifact_frame: _require_spm_measurement(artifact_frame),
-        artifact_frame,
+    spm_measurement_gate = _gate_entry_mapping(
+        _battery_frame_gate("us_local_spm_measurement", artifact_frame)
     )
-    package_hours_gate = shadow_gate(
-        "us_local_hours_package",
-        lambda artifact_frame=artifact_frame: _local_hours_gate(
-            artifact_frame, staging_summary
+    # The local hours signal, and microcosm#1380, #1387: a checkpoint
+    # calibrated from pre-fix staging stacks donor self-employment or
+    # partnership income on SEMP; grade the bytes being packaged. Both are
+    # evaluated before either stops the stage.
+    package_hours_gate, self_employment_gate = _battery_gates(
+        (
+            "us_local_hours_package",
+            "us_local_self_employment_identity_package",
         ),
-        lambda artifact_frame=artifact_frame: EvidenceContext(
+        EvidenceContext(
             frame=artifact_frame, artifacts={"staging_summary": staging_summary}
         ),
     )
-    # microcosm#1380, #1387: a checkpoint calibrated from pre-fix staging
-    # stacks donor self-employment or partnership income on SEMP; grade the
-    # bytes being packaged.
-    self_employment_gate = _shadow_local_refusal(
-        "us_local_self_employment_identity_package",
-        lambda artifact_frame=artifact_frame: _require_acs_self_employment_identity(
-            artifact_frame
-        ),
-        artifact_frame,
-    )
     del artifact_frame
     gc.collect()
-    if not package_hours_gate.passed:
-        raise SystemExit(
-            "Local hours coverage failed: " + "; ".join(package_hours_gate.failures)
-        )
     consumer_fills = _load_json(
         args.checkpoint_dir / "consumer_reviewed_null_fills.json"
     )
@@ -12916,44 +13596,40 @@ def do_package(
         "reviewed_null_fills.json": null_fills,
         "consumer_reviewed_null_fills.json": consumer_fills,
     }
-    package_fill_gate = shadow_gate(
+    package_fill_gate = _battery_gate(
         "us_local_reviewed_fill_consumers_package",
-        lambda: _reviewed_fill_consumer_gate(package_fill_manifests, fill_register),
-        lambda: EvidenceContext(
+        EvidenceContext(
             artifacts={
                 "fill_manifests": package_fill_manifests,
                 "fill_register": fill_register,
             }
         ),
     )
-    if not package_fill_gate.passed:
-        raise SystemExit(
-            "Refusing to package: reviewed default fills without their "
-            f"means-tested consumer notes ({ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME}): "
-            + "; ".join(package_fill_gate.failures)
-        )
+    # Each package entry records its verdict as the battery returned it: the
+    # battery stops a release candidate on a failed one before here, and a
+    # rule that let one through would still be recorded as failed.
     gate_report = {
         **gate_report,
         "gates": {
             **gate_report.get("gates", {}),
             "work_experience_inputs": {
-                "passed": True,
-                "failures": [],
+                "passed": work_experience_gate.passed,
+                "failures": list(work_experience_gate.failures),
                 "columns": list(US_ORG_OCCUPATION_AND_WORK_EXPERIENCE_OUTPUT_COLUMNS),
                 "person_rows": work_experience_rows,
                 "artifact_sha256": h5_sha,
                 "checked_at_stage": "package",
             },
             "acs_local_hours_signal": {
-                "passed": True,
-                "failures": [],
+                "passed": package_hours_gate.passed,
+                "failures": list(package_hours_gate.failures),
                 "detail": dict(package_hours_gate.details),
                 "artifact_sha256": h5_sha,
                 "checked_at_stage": "package",
             },
-            self_employment_gate.name: {
-                "passed": True,
-                "failures": [],
+            ACS_SELF_EMPLOYMENT_IDENTITY_GATE_NAME: {
+                "passed": self_employment_gate.passed,
+                "failures": list(self_employment_gate.failures),
                 "detail": dict(self_employment_gate.details),
                 "artifact_sha256": h5_sha,
                 "checked_at_stage": "package",
@@ -12974,8 +13650,8 @@ def do_package(
                 "checked_at_stage": US_LOCAL_AREA_SPM_MEASUREMENT_STAGE,
             },
             ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME: {
-                "passed": True,
-                "failures": [],
+                "passed": package_fill_gate.passed,
+                "failures": list(package_fill_gate.failures),
                 "detail": dict(package_fill_gate.details),
                 "artifact_sha256": h5_sha,
                 "checked_at_stage": "package",
@@ -13068,7 +13744,7 @@ def do_package(
         else resource_plans
     )
     stage_resource_use = stage_resource_use_block(
-        _stage_resource_entries(args.checkpoint_dir)
+        _stage_resource_file(args.checkpoint_dir).entries()
     )
     build_manifest = {
         "build_id": build_id,
@@ -13197,6 +13873,10 @@ def do_package(
     contract_files["consumer_reviewed_null_fills.json"] = consumer_fills
     # microcosm#1022: the notes the fills were graded against ship beside them.
     contract_files["reviewed_fill_consumer_register.json"] = fill_register
+    # The gate battery records its last phases and writes its report, beside
+    # the checkpoint, before the release is written: a release it stops
+    # leaves no directory behind.
+    _finish_gate_battery()
     # Created only after every gate above has passed, so a refused artifact
     # leaves no release directory behind.
     release_dir.mkdir(parents=True, exist_ok=True)
@@ -13392,7 +14072,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "The donor release's us_snap_state_take_up.json, required by "
             "materialize: the ACS rows' SNAP take-up divides its draws by the "
-            "liquid-asset factors of its fill_propensity record, and the "
+            "fill factors of its fill_propensity record, and the "
             "receipt records the file's sha256 (microcosm#1712 part B)."
         ),
     )
@@ -13782,42 +14462,41 @@ STAGE_RESOURCE_USE_FILENAME = "stage_resource_use.json"
 _STAGES_IN_ORDER = ("materialize", "calibrate", "qa", "finalize", "package")
 
 
-def _stage_resource_entries(checkpoint_dir: Path) -> list[dict]:
-    """The checkpoint's stage entries, in the order the stages ended.
+def _stage_resource_file(checkpoint_dir: Path) -> StageResourceFile:
+    """The checkpoint's figures file. A file that can't be read, or holds
+    anything but a list of entries, warns and counts as none, and no stage
+    stops for it: the entries are run metadata."""
+    return StageResourceFile(checkpoint_dir / STAGE_RESOURCE_USE_FILENAME)
 
-    They are run metadata: a file that can't be read, or holds anything but
-    a list of entries, warns and counts as none, and no stage stops for it.
-    """
-    path = checkpoint_dir / STAGE_RESOURCE_USE_FILENAME
-    if not path.is_file():
-        return []
+
+def _report_local_pool(telemetry, stage_name: str, record: dict[str, object]) -> None:
+    """Send one of materialize's pools' record to telemetry, as progress of
+    the ``materialize`` stage, under ``pool_records`` by the pool's stage
+    name, the detail every US pool planned when it starts reports under
+    (``stage_cost_readings.POOL_RECORDS_DETAIL``): its plan before its work
+    starts, and its plan and the pool's report once it has closed. The
+    per-stage cost model's reader takes each pool's reading from them
+    (tracker task 3.1 · 2). The record is run metadata: when telemetry
+    cannot take it, the stage goes on with a warning."""
+    message = (
+        f"Planned where the {stage_name} pool's work runs."
+        if record.get("pool") is None
+        else f"The {stage_name} pool finished."
+    )
     try:
-        entries = json.loads(path.read_text())
-    except (OSError, ValueError) as error:
-        entries = error
-    if isinstance(entries, list) and all(isinstance(entry, dict) for entry in entries):
-        return entries
-    print(
-        f"warning: {path} holds no list of stage entries "
-        f"({type(entries).__name__}: {entries}); the stages ended before this "
-        "run are not recorded.",
-        file=sys.stderr,
-    )
-    return []
-
-
-def _write_stage_resource_entries(checkpoint_dir: Path, entries: list[dict]) -> None:
-    path = checkpoint_dir / STAGE_RESOURCE_USE_FILENAME
-    staged = path.with_name(f".{path.name}.tmp")
-    staged.write_text(json.dumps(entries, indent=1))
-    staged.replace(path)
-
-
-def _add_stage_resource_entry(checkpoint_dir: Path, entry: dict) -> None:
-    """Keep an ended stage's entry in the checkpoint."""
-    _write_stage_resource_entries(
-        checkpoint_dir, [*_stage_resource_entries(checkpoint_dir), entry]
-    )
+        telemetry.transition_stage(
+            "materialize",
+            status="progress",
+            message=message,
+            pool_records={stage_name: record},
+        )
+    except Exception as error:
+        print(
+            f"warning: the {stage_name} pool's record did not reach telemetry "
+            f"({type(error).__name__}: {error}); the stage runs.",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def _start_local_stage(telemetry, args, stage: str) -> None:
@@ -13827,461 +14506,16 @@ def _start_local_stage(telemetry, args, stage: str) -> None:
     entries of ``stage`` and of every stage after it, which this run replaces,
     are dropped first.
     """
-    replaced = set(_STAGES_IN_ORDER[_STAGES_IN_ORDER.index(stage) :])
-    entries = _stage_resource_entries(args.checkpoint_dir)
-    kept = [entry for entry in entries if entry.get("stage_id") not in replaced]
-    if kept != entries:
-        try:
-            _write_stage_resource_entries(args.checkpoint_dir, kept)
-        except OSError as error:
-            print(
-                f"warning: {STAGE_RESOURCE_USE_FILENAME} could not be rewritten "
-                f"({type(error).__name__}: {error}); the stage runs.",
-                file=sys.stderr,
-            )
+    replaced = _STAGES_IN_ORDER[_STAGES_IN_ORDER.index(stage) :]
+    try:
+        _stage_resource_file(args.checkpoint_dir).drop_stages(replaced)
+    except OSError as error:
+        print(
+            f"warning: {STAGE_RESOURCE_USE_FILENAME} could not be rewritten "
+            f"({type(error).__name__}: {error}); the stage runs.",
+            file=sys.stderr,
+        )
     telemetry.transition_stage(stage)
-
-
-#: This tool's scope of us/gates.json, evaluated in shadow beside today's
-#: gates (microcosm#1585 item 11, PR 2 of 4).
-US_LOCAL_GATE_SCOPE = "us_local"
-_LOCAL_GATE_SHADOW_STAGES = ("materialize", "calibrate", "qa", "finalize", "package")
-
-
-def _local_gate_shadow_directory(args) -> Path:
-    """``<checkpoint dir>/gate_battery_shadow``, beside ``gate_summary.json``.
-
-    Never the release directory, whose ``*.json`` files its checksum ledger
-    and release manifest take in.
-    """
-
-    return Path(args.checkpoint_dir) / GATE_BATTERY_SHADOW_DIRECTORY
-
-
-def _local_stage_observations(args, stage: str) -> Path:
-    return _local_gate_shadow_directory(args) / f"{stage}.observations.json"
-
-
-#: The --allow-* flags that waive one of this scope's entries today, by
-#: argparse destination: (destination, flag, stage, entry ids), where the
-#: stage is the one that evaluates those entries. The shadow records them by
-#: entry id; the battery evaluates every entry as if unwaived. The stages may
-#: run as separate processes with different flags, so an entry's waiver is
-#: the one its own stage ran with (:func:`_recorded_local_gate_waivers`).
-_LOCAL_GATE_WAIVERS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
-    (
-        "allow_esi_premium_gaps",
-        "--allow-esi-premium-gaps",
-        "finalize",
-        ("us_local_esi_premiums_signal", "us_local_esi_premiums_anchor"),
-    ),
-)
-
-
-def _local_gate_waivers(args, *, stage: str | None = None) -> dict[str, list[str]]:
-    """The waivers these flags apply, by entry id.
-
-    With ``stage``, only to the entries that stage evaluates.
-    """
-
-    waivers: dict[str, list[str]] = {}
-    for destination, flag, evaluated_at, entry_ids in _LOCAL_GATE_WAIVERS:
-        if stage is not None and evaluated_at != stage:
-            continue
-        if getattr(args, destination, False):
-            for entry_id in entry_ids:
-                waivers.setdefault(entry_id, []).append(flag)
-    return waivers
-
-
-def _local_stage_waivers(args, stage: str) -> Path:
-    return _local_gate_shadow_directory(args) / f"{stage}.waivers.json"
-
-
-#: The stage that writes the gate report package selects (``--gate-report``).
-#: Its waiver record names that report by SHA-256, so the shadow attaches the
-#: record only to the report the same finalize run wrote.
-_GATE_REPORT_STAGE = "finalize"
-
-
-def _gate_report_sha256(args) -> str | None:
-    """The SHA-256 of the gate report at ``args.gate_report``; None without one."""
-
-    path = getattr(args, "gate_report", None)
-    if path is None or not Path(path).is_file():
-        return None
-    return _sha256(Path(path))
-
-
-def _write_gate_report(args, gate_report: dict) -> None:
-    """Finalize's write of its gate report to ``args.gate_report``.
-
-    Once the write succeeds, it sets ``args.gate_report_bytes_sha256`` to the
-    SHA-256 of the bytes written, which finalize's waiver record names
-    (:func:`_local_gate_shadow_stage`).
-    """
-
-    payload = json.dumps(gate_report, indent=2).encode("utf-8")
-    Path(args.gate_report).write_bytes(payload)
-    args.gate_report_bytes_sha256 = hashlib.sha256(payload).hexdigest()
-
-
-def _load_gate_report(args) -> dict:
-    """Package's read of the gate report, parsed as :func:`_load_json` parses it.
-
-    It reads ``args.gate_report`` once and sets ``args.gate_report_bytes_sha256``
-    to the SHA-256 of the bytes it parses (None without a file), so the
-    shadow matches finalize's waiver record to those bytes, not to whatever
-    file the path holds when the stage ends.
-    """
-
-    path = Path(args.gate_report)
-    if not path.exists():
-        args.gate_report_bytes_sha256 = None
-        return {}
-    payload = path.read_bytes()
-    args.gate_report_bytes_sha256 = hashlib.sha256(payload).hexdigest()
-    # Decoded as ``Path.read_text`` decodes: default encoding, universal newlines.
-    with io.TextIOWrapper(io.BytesIO(payload)) as text:
-        return json.loads(text.read())
-
-
-def _save_local_stage_waivers(
-    args, stage: str, *, gate_report_sha256: str | None = None
-) -> None:
-    """Record the waivers ``stage`` applied to its own entries, for later stages.
-
-    The gate report stage's record also names, by SHA-256, the gate report
-    that stage wrote, or None when it wrote none.
-    """
-
-    record: dict[str, object] = {"waivers": _local_gate_waivers(args, stage=stage)}
-    if stage == _GATE_REPORT_STAGE:
-        record["gate_report_sha256"] = gate_report_sha256
-    path = _local_stage_waivers(args, stage)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    staging = path.with_name(f"{path.name}.tmp")
-    staging.write_text(
-        json.dumps(record, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    staging.replace(path)
-
-
-#: A record's ``gate_report_sha256`` when it has none: records saved before
-#: they named a gate report held only the waivers, by entry id.
-_NO_RECORDED_GATE_REPORT = object()
-
-
-def _read_local_stage_waivers(
-    path: Path, stage: str
-) -> tuple[dict[str, list[str]], object]:
-    """A stage's saved waivers by entry id, and the gate report digest it names.
-
-    Raises ``FileNotFoundError`` when there is no file, and another
-    ``OSError``, ``RecursionError`` (JSON nested past the decoder's depth) or
-    ``ValueError`` (``json.JSONDecodeError`` among them) when it cannot read
-    the file or the file is not a waiver record: a mapping of the entries
-    ``stage`` evaluates to lists of flags, under ``waivers`` with an optional
-    ``gate_report_sha256``, or bare, as earlier records were.
-    """
-
-    saved = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(saved, dict):
-        raise ValueError(f"the record is a {type(saved).__name__}, not a mapping")
-    digest: object = _NO_RECORDED_GATE_REPORT
-    waivers = saved
-    if "waivers" in saved:
-        unexpected = sorted(set(saved) - {"waivers", "gate_report_sha256"})
-        if unexpected:
-            raise ValueError(f"the record has unexpected keys {unexpected}")
-        waivers = saved["waivers"]
-        digest = saved.get("gate_report_sha256", _NO_RECORDED_GATE_REPORT)
-        if digest is not None and digest is not _NO_RECORDED_GATE_REPORT:
-            if not (
-                isinstance(digest, str)
-                and len(digest) == 64
-                and all(character in "0123456789abcdef" for character in digest)
-            ):
-                raise ValueError(
-                    f"gate_report_sha256 {digest!r} is not a SHA-256 hex digest"
-                )
-    if not isinstance(waivers, dict) or not all(
-        isinstance(flags, list) and all(isinstance(flag, str) for flag in flags)
-        for flags in waivers.values()
-    ):
-        raise ValueError("its waivers are not lists of flags by entry id")
-    evaluated = {
-        entry_id
-        for _destination, _flag, evaluated_at, entry_ids in _LOCAL_GATE_WAIVERS
-        if evaluated_at == stage
-        for entry_id in entry_ids
-    }
-    foreign = sorted(set(waivers) - evaluated)
-    if foreign:
-        raise ValueError(
-            f"it names entries the {stage} stage does not waive: {foreign}"
-        )
-    return {entry_id: list(flags) for entry_id, flags in waivers.items()}, digest
-
-
-#: ``args.gate_report_bytes_sha256`` before package reads the gate report.
-_GATE_REPORT_NOT_READ = object()
-
-
-def _waiver_gate_report_mismatch(args, stage: str, recorded: object) -> str | None:
-    """Why ``stage``'s waiver record does not belong to the selected gate
-    report, or None when it names that report's digest, or names none and
-    the selected path holds no file (package then refuses: no gate report).
-
-    The selected report is the bytes package parsed (:func:`_load_gate_report`).
-    A package run stopped before it read the report has none, so the shadow
-    then hashes the file at the path when the stage ends.
-    """
-
-    selected = getattr(args, "gate_report_bytes_sha256", _GATE_REPORT_NOT_READ)
-    if selected is _GATE_REPORT_NOT_READ:
-        try:
-            selected = _gate_report_sha256(args)
-        except OSError as error:
-            return (
-                f"the selected gate report {getattr(args, 'gate_report', None)} "
-                f"could not be read to match the {stage} stage's waiver record "
-                f"to it ({type(error).__name__}: {error})"
-            )
-    if recorded is _NO_RECORDED_GATE_REPORT:
-        return (
-            f"the {stage} stage's waiver record names no gate report, so it "
-            "cannot be matched to the selected gate report "
-            f"{selected or 'none (no file)'}"
-        )
-    if recorded != selected:
-        unnamed = (
-            "none (that run wrote no gate report, or its report could not be read)"
-        )
-        return (
-            f"the {stage} stage's waiver record belongs to gate report "
-            f"{recorded or unnamed}, not to the selected gate report "
-            f"{selected or 'none (no file)'}"
-        )
-    return None
-
-
-#: What the shadow records as the waiver of an entry whose stage's waiver
-#: record it cannot attach, since it then cannot know the flags that stage
-#: ran with.
-_UNKNOWN_STAGE_WAIVER = "unknown: {reason}"
-
-
-def _recorded_local_gate_waivers(args, stage: str) -> dict[str, list[str]]:
-    """Each entry's waivers as the stage that evaluated it ran, by entry id.
-
-    This stage's come from ``args``, and an earlier stage's from the record it
-    saved beside its observations (:func:`_local_gate_shadow_stage`), so a
-    later stage's flags never rewrite the waivers an earlier stage took or
-    refused. Finalize's record also names, by SHA-256, the gate report bytes
-    that run wrote, and the shadow attaches it only when those are the bytes
-    package read (:func:`_waiver_gate_report_mismatch`): a package run on
-    another finalize run's report would otherwise show that run's waiver.
-
-    Each entry an earlier stage can waive records
-    :data:`_UNKNOWN_STAGE_WAIVER`, with the reason, instead of a waiver when
-    the stage left observations without a record (as a checkpoint saved
-    before stages kept one does), when the shadow cannot open or read its
-    record (JSON nested past the decoder's depth among the causes) or it is
-    not a waiver record, or when finalize's names another gate report, names
-    none while package read a gate report, or lacks the digest (as records
-    saved before they named one do). The shadow still rebuilds the
-    comparison. An earlier stage with neither file contributes none. The
-    shadow matches only the waiver to the gate report: it reads the latest
-    saved finalize observations, whichever report package selects.
-    """
-
-    waivers = _local_gate_waivers(args, stage=stage)
-    for name in _LOCAL_GATE_SHADOW_STAGES[: _LOCAL_GATE_SHADOW_STAGES.index(stage)]:
-        path = _local_stage_waivers(args, name)
-        # The read tells an absent record from one the shadow cannot open;
-        # ``Path.is_file`` would report a stat error as no file.
-        try:
-            saved, recorded = _read_local_stage_waivers(path, name)
-        except FileNotFoundError:
-            if not _local_stage_observations(args, name).is_file():
-                continue
-            reason = f"the {name} stage saved no waiver record"
-        except (OSError, RecursionError, ValueError) as error:
-            reason = (
-                f"{path.name} could not be read as a waiver record "
-                f"({type(error).__name__}: {error})"
-            )
-        else:
-            reason = (
-                _waiver_gate_report_mismatch(args, name, recorded)
-                if name == _GATE_REPORT_STAGE
-                else None
-            )
-            if reason is None:
-                for entry_id, flags in saved.items():
-                    waivers.setdefault(entry_id, []).extend(flags)
-                continue
-        unknown = _UNKNOWN_STAGE_WAIVER.format(reason=reason)
-        for _destination, _flag, evaluated_at, entry_ids in _LOCAL_GATE_WAIVERS:
-            if evaluated_at == name:
-                for entry_id in entry_ids:
-                    waivers.setdefault(entry_id, []).append(unknown)
-        log(
-            f"WARNING: gate battery shadow: {reason}; it records the {name} "
-            "stage's waivers as unknown."
-        )
-    return waivers
-
-
-def _local_gate_shadow(
-    args, directory: Path, *, waivers: dict[str, list[str]] | None = None
-) -> GateBatteryShadow:
-    gates = us_scoped_gate_manifest(US_LOCAL_GATE_SCOPE)
-    report_path, comparison_path = shadow_file_paths(directory, US_LOCAL_GATE_SCOPE)
-    return GateBatteryShadow(
-        gates,
-        scope=US_LOCAL_GATE_SCOPE,
-        release_id=US_LOCAL_RELEASE_ID,
-        report_path=report_path,
-        comparison_path=comparison_path,
-        registry=us_gate_registry(US_LOCAL_GATE_SCOPE, tool=globals()),
-        waivers=_local_gate_waivers(args) if waivers is None else waivers,
-        overrides=us_flag_overrides(gates, us_gate_specs(US_LOCAL_GATE_SCOPE), args),
-    )
-
-
-def _finish_local_gate_scope(args, *, stage: str, stopped_by=None) -> None:
-    """Rebuild the scope's shadow files from every stage saved so far.
-
-    Only a package stage that finished is a finished run, whose differences
-    are flagged and printed. A stage today's code stopped, or one a later
-    process follows, records and goes on. None of this fails a stage:
-    today's gates decide until the flip.
-    """
-
-    try:
-        # The stages run before this one, and this one: each should have saved.
-        stages_run = _LOCAL_GATE_SHADOW_STAGES[
-            : _LOCAL_GATE_SHADOW_STAGES.index(stage) + 1
-        ]
-        shadow = _local_gate_shadow(
-            args,
-            _local_gate_shadow_directory(args),
-            waivers=_recorded_local_gate_waivers(args, stage),
-        )
-        for name in _LOCAL_GATE_SHADOW_STAGES:
-            observations = _local_stage_observations(args, name)
-            if observations.is_file():
-                shadow.load_observations(observations)
-            elif name in stages_run:
-                # Its save failed, or it ran with the shadow off: a stopped
-                # run then never names its entries unreached.
-                shadow.note_missing_observations(
-                    f"the {name} stage saved no observations"
-                )
-    except Exception as error:  # noqa: BLE001 - the shadow never stops a stage
-        log(f"WARNING: gate battery shadow could not be rebuilt: {error}")
-        return
-    if stopped_by is not None:
-        shadow.stop(stopped_by)
-    elif stage == "package":
-        shadow.finish()
-    else:
-        shadow.finish(stopped_at=f"after the {stage} stage")
-
-
-@contextmanager
-def _local_gate_shadow_stage(args, stage: str):
-    """Observe one stage's gates in shadow, then bring the scope's files up to date.
-
-    The stages may run as separate processes, so each saves what it observed,
-    and the waivers its flags applied to its own entries, beside the
-    checkpoint; finalize's waiver record also names, by SHA-256, the gate
-    report bytes that run wrote (:func:`_write_gate_report`), or none.
-    Rerunning a stage discards its own and every later stage's files.
-    Afterwards the scope's report and comparison are rebuilt from every stage
-    saved so far. With the switch off (the test suite) the stage runs without
-    a shadow and touches no shadow file.
-    """
-
-    if not tool_gate_shadows_enabled():
-        yield None
-        return
-    try:
-        for name in _LOCAL_GATE_SHADOW_STAGES[_LOCAL_GATE_SHADOW_STAGES.index(stage) :]:
-            _local_stage_observations(args, name).unlink(missing_ok=True)
-            _local_stage_waivers(args, name).unlink(missing_ok=True)
-        # The scope's report and comparison were built from observations just
-        # discarded, so they go too: a stage that never reaches its end, killed
-        # before it rebuilds them, must not leave an earlier run's verdict.
-        for stale in shadow_file_paths(
-            _local_gate_shadow_directory(args), US_LOCAL_GATE_SCOPE
-        ):
-            stale.unlink(missing_ok=True)
-    except Exception as error:  # noqa: BLE001 - the shadow never stops a stage
-        log(f"WARNING: gate battery shadow could not clear earlier files: {error}")
-    # Only this stage's own write or read of the gate report counts
-    # (:func:`_write_gate_report`, :func:`_load_gate_report`): finalize's
-    # record names the bytes it wrote, none if it wrote none, and package's
-    # match uses the bytes it read.
-    try:
-        del args.gate_report_bytes_sha256
-    except AttributeError:
-        pass
-    shadow = _local_gate_shadow(args, _local_gate_shadow_directory(args) / stage)
-
-    def save() -> None:
-        try:
-            # The waiver record first, so observations this code saves always
-            # have one (:func:`_recorded_local_gate_waivers`).
-            _save_local_stage_waivers(
-                args,
-                stage,
-                gate_report_sha256=getattr(args, "gate_report_bytes_sha256", None),
-            )
-            shadow.save_observations(_local_stage_observations(args, stage))
-        except Exception as error:  # noqa: BLE001 - the shadow never stops a stage
-            log(f"WARNING: gate battery shadow could not save {stage}: {error}")
-
-    try:
-        with active_gate_shadow(shadow):
-            yield shadow
-    except BaseException as error:
-        save()
-        _finish_local_gate_scope(args, stage=stage, stopped_by=error)
-        raise
-    save()
-    _finish_local_gate_scope(args, stage=stage)
-
-
-def _shadow_local_frame_gate(entry_id: str, evaluate, frame):
-    """Today's frame signal gate, with the battery's entry beside it."""
-
-    return shadow_gate(entry_id, evaluate, lambda: EvidenceContext(frame=frame))
-
-
-def _shadow_local_refusal(entry_id: str, evaluate, frame, **artifacts):
-    """Today's refusal-style check, observed: its SystemExit is its failure."""
-
-    return shadow_value(
-        entry_id,
-        evaluate,
-        lambda: EvidenceContext(frame=frame, artifacts=artifacts),
-        verdict=lambda value: LegacyVerdict.from_failures(()),
-        refusals=(SystemExit,),
-    )
-
-
-def _legacy_district_ess_verdict(entry: dict) -> LegacyVerdict:
-    """Today's verdict on the district ESS gate entry.
-
-    A blocking collapse fails it with the line made from its counts, as the
-    battery's binding does (:func:`district_ess_collapse_failures`).
-    """
-
-    return LegacyVerdict.from_failures(district_ess_collapse_failures(entry))
 
 
 def _checkpoint_sample(checkpoint_dir: Path) -> tuple[bool, SampleSize | None]:
@@ -14383,8 +14617,9 @@ def main(argv: list[str] | None = None) -> int:
     ) as telemetry:
         args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         if telemetry.stage_resources is not None:
+            # No reading listener: the manifests hold ended stages only.
             telemetry.stage_resources.add_stage_end_listener(
-                functools.partial(_add_stage_resource_entry, args.checkpoint_dir)
+                _stage_resource_file(args.checkpoint_dir).add
             )
         invocation = InvocationPlans(
             args.checkpoint_dir / RESOURCE_PLANS_FILENAME,
@@ -14397,33 +14632,29 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if "materialize" in args.stages:
                 _start_local_stage(telemetry, args, "materialize")
-                with _local_gate_shadow_stage(args, "materialize"):
-                    do_materialize(args)
+                do_materialize(
+                    args,
+                    report_pool=functools.partial(_report_local_pool, telemetry),
+                )
                 invocation.add(["materialize"])
             if "calibrate" in args.stages:
                 _start_local_stage(telemetry, args, "calibrate")
-                with _local_gate_shadow_stage(args, "calibrate"):
-                    do_calibrate(args)
+                do_calibrate(args)
                 invocation.add(["calibrate"])
             if "qa" in args.stages:
                 _start_local_stage(telemetry, args, "qa")
-                with _local_gate_shadow_stage(args, "qa"):
-                    do_qa(args)
+                do_qa(args)
                 invocation.add(["qa"])
             if "finalize" in args.stages:
                 _start_local_stage(telemetry, args, "finalize")
-                with _local_gate_shadow_stage(args, "finalize"):
-                    do_finalize(args)
+                do_finalize(args)
                 invocation.add(["finalize"])
             if "package" in args.stages:
                 _start_local_stage(telemetry, args, "package")
                 # The manifests it writes hold its own plan with the others';
                 # the plans file takes the stage once it returns, so a package
                 # run refused before writing anything takes nothing.
-                with _local_gate_shadow_stage(args, "package"):
-                    do_package(
-                        args, resource_plans=invocation.entries_after(["package"])
-                    )
+                do_package(args, resource_plans=invocation.entries_after(["package"]))
                 invocation.add(["package"])
         finally:
             sampler.stop()

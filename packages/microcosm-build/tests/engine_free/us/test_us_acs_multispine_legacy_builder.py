@@ -12,6 +12,11 @@ import pandas as pd
 import pytest
 
 from microcosm.build import FitWeightRecord, GateResult
+from microcosm.build.stage_resource_use import (
+    FIGURE_NAMES,
+    MEMORY_MEASURE,
+    READING_INTERVAL_SECONDS,
+)
 from microcosm.build.us_runtime.acs_sources import (
     AcsSourceArtifact,
     AcsSourceManifest,
@@ -35,6 +40,17 @@ from test_support.microcosm_build.frame_contents import (
     frame_constructor_calls,
     frame_contents_sha256,
     h5_datasets_sha256,
+)
+from test_support.microcosm_build.traced_memory import (
+    traced_peak_bytes,
+    with_unused_number_columns,
+)
+from test_support.microcosm_build.us_acs_staging_steps import (
+    PERIOD,
+    pooled_staging_frame,
+    run_staging_steps,
+    staging_steps,
+    stub_ssi_disability_model,
 )
 from test_support.paths import paths_for
 
@@ -250,6 +266,7 @@ def test_parser_exposes_production_defaults_and_transfer_controls() -> None:
 def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    fake_telemetry_emitters,
     staging_hours_pass: bool,
     esi_premiums: str,
     allow_default: bool,
@@ -503,8 +520,10 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         order.append("immigration")
         return labelled, immigration_receipt
 
-    def fake_immigration_gate(frame):
+    def fake_immigration_gate(frame, *, time_period):
         assert frame is labelled
+        # The gate re-derives the cohort evidence at the stage's own period.
+        assert time_period == captured["immigration"][1]
         return GateResult(
             name="acs_local_immigration_signal",
             passed=True,
@@ -1224,6 +1243,29 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         },
     }
     assert summary["output"]["sha256"] == hashlib.sha256(b"combined-output").hexdigest()
+    # Tracker task 3.1 · 1: the memory footprint and CPU time of each step
+    # that ended before the summary was written, in the manifests' form.
+    # ``export`` is still open then, so its figures are in telemetry only.
+    assert "stage_resource_use" in summary
+    resource_use = summary["stage_resource_use"]
+    assert resource_use["memory_measure"] == MEMORY_MEASURE
+    assert resource_use["reading_interval_seconds"] == READING_INTERVAL_SECONDS
+    [emitter] = fake_telemetry_emitters
+    assert [
+        (entry["run_id"], entry["stage_id"], entry["status"])
+        for entry in resource_use["stages"]
+    ] == [
+        (emitter.run.run_id, step, "completed")
+        for step in (
+            "load_donor",
+            "fetch_acs_sources",
+            "build_multispine",
+            "local_inputs",
+            "audit_inputs",
+        )
+    ]
+    for entry in resource_use["stages"]:
+        assert set(FIGURE_NAMES) <= set(entry), entry["stage_id"]
 
 
 def test_esi_premium_donor_is_qualified_before_fetch(
@@ -1408,7 +1450,7 @@ def test_immigration_stage_failures_abort_staging(monkeypatch) -> None:
     monkeypatch.setattr(
         builder,
         "acs_local_immigration_signal_gate",
-        lambda frame: GateResult(
+        lambda frame, *, time_period: GateResult(
             name="acs_local_immigration_signal",
             passed=False,
             failures=("acs_2024_1yr: ssn_card_type is constant 'CITIZEN'",),
@@ -1422,7 +1464,7 @@ def test_immigration_stage_failures_abort_staging(monkeypatch) -> None:
     monkeypatch.setattr(
         builder,
         "acs_local_immigration_signal_gate",
-        lambda frame: GateResult(
+        lambda frame, *, time_period: GateResult(
             name="acs_local_immigration_signal", passed=True, failures=()
         ),
     )
@@ -3511,3 +3553,93 @@ def test_the_loaded_base_frame_and_its_rewrite_are_unchanged(tmp_path) -> None:
         "loaded": frame_contents_sha256(loaded),
         "rewritten": h5_datasets_sha256(rewritten),
     } == {"loaded": _LOADED_BASE_FRAME_SHA256, "rewritten": _REWRITTEN_BASE_H5_SHA256}
+
+
+# ---------------------------------------------------------------------------
+# The staging tables are held once, from the join to the export (3.1 · 3).
+
+#: ``frame_contents_sha256`` of the pooled staging fixture and of the frame
+#: its steps leave, and ``h5_datasets_sha256`` of the staging file written
+#: from that frame, measured before the join built its tables one column at
+#: a time and the steps stopped selecting whole rows. microcosm#2180 changes
+#: the values the shared QRF imputes, which moves the last two through the
+#: voluntary filing step; main's code, which copies whole rows, gives the
+#: same values. microcosm#767 adds donor birth-country evidence (``PENATVTY``)
+#: and humanitarian immigration reconciliation to the staging fixture and
+#: immigration step, moving all three digests.
+_POOLED_STAGING_FRAME_SHA256 = (
+    "7b1b894611a8c55f2f3b5a92592883016f110e9a9a97164e2c044fc27a87f179"
+)
+_STAGED_FRAME_SHA256 = (
+    "30e46fccc819186fd9039a36a2d6567d361e5008f88051960c19b58334643846"
+)
+_STAGING_FILE_SHA256 = (
+    "222f4ea39f927ffc6630b697ad8e14df99defb5ca24119727d66c53c199b41f2"
+)
+
+#: A step may hold at most this share of the bytes of columns it never reads.
+_UNREAD_COLUMN_SHARE_LIMIT = 0.1
+
+
+def test_the_pooled_staging_frame_is_unchanged() -> None:
+    assert frame_contents_sha256(pooled_staging_frame()) == (
+        _POOLED_STAGING_FRAME_SHA256
+    )
+
+
+def test_the_staged_frame_and_its_staging_file_are_unchanged(tmp_path) -> None:
+    pytest.importorskip("tables")  # pandas HDF backend
+    builder = _load_builder_module()
+    staged = run_staging_steps(pooled_staging_frame())
+    path = tmp_path / "staging.h5"
+    builder._write_dataset(staged, path, period=PERIOD)
+
+    assert {
+        "staged": frame_contents_sha256(staged),
+        "file": h5_datasets_sha256(path),
+    } == {"staged": _STAGED_FRAME_SHA256, "file": _STAGING_FILE_SHA256}
+
+
+@pytest.fixture(scope="module")
+def staging_step_peak_rises() -> dict[str, object]:
+    """How much more memory each staging step holds when the person and
+    tax-unit tables carry 200 number columns no step reads.
+
+    Each step runs once untraced, so that its first-call imports and caches
+    don't count, then traced on the pooled fixture without and with the
+    unused columns. Each variant's steps run on the frame its own earlier
+    steps left.
+    """
+
+    plain = pooled_staging_frame()
+    wide, added_bytes = with_unused_number_columns(plain, 200, ("person", "tax_unit"))
+    frames = {"plain": plain, "wide": wide}
+    rises: dict[str, int] = {}
+    with stub_ssi_disability_model():
+        for step in staging_steps():
+            step.run(frames["plain"])
+            peaks: dict[str, int] = {}
+            for variant in ("plain", "wide"):
+                peaks[variant], result = traced_peak_bytes(step.run, frames[variant])
+                if result is not None:
+                    frames[variant] = result
+            rises[step.name] = peaks["wide"] - peaks["plain"]
+    return {"added_bytes": added_bytes, "rises": rises}
+
+
+@pytest.mark.parametrize("step_name", [step.name for step in staging_steps()])
+def test_a_staging_step_holds_no_copy_of_columns_it_does_not_read(
+    step_name: str, staging_step_peak_rises: dict[str, object]
+) -> None:
+    """A step that copied whole rows of the pooled person or tax-unit table
+    would also copy the unused columns, and its peak would rise by up to
+    their size; a step that selects only the columns it reads holds about
+    the same memory either way."""
+
+    added_bytes = staging_step_peak_rises["added_bytes"]
+    rise = staging_step_peak_rises["rises"][step_name]
+
+    assert rise < _UNREAD_COLUMN_SHARE_LIMIT * added_bytes, (
+        f"{step_name}: peak rose by {rise} bytes with {added_bytes} bytes of "
+        "unread columns."
+    )

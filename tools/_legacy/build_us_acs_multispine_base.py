@@ -53,6 +53,11 @@ Telemetry: after parsing its arguments the builder starts the emitter
 records a stage change at each main phase (``load_donor``,
 ``fetch_acs_sources``, ``build_multispine``, ``local_inputs``,
 ``audit_inputs``, ``export``) and then completion, or failure with the error.
+The adapter records each phase's memory footprint and CPU time over the
+builder's process tree (``microcosm.build.stage_resource_use``): the event
+that ends each phase carries them, and the summary's ``stage_resource_use``
+lists the five phases that end before it is written. ``export`` is still open
+then, so its figures are in telemetry only (tracker task 3.1 · 1).
 With ``MICROCOSM_TELEMETRY_REQUIRED=1``, which the Modal stage runner sets, an
 emitter that cannot be used stops the builder before it reads any input.
 """
@@ -107,6 +112,7 @@ from microcosm.build.resource_plan import (
     resource_plan,
 )
 from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
+from microcosm.build.stage_resource_use import stage_resource_use_block
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter
 from microcosm.build.us_runtime import acs_sources
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
@@ -739,7 +745,9 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     with program_telemetry(
-        pipeline=TELEMETRY_PIPELINE, resource_plan=plan
+        pipeline=TELEMETRY_PIPELINE,
+        resource_plan=plan,
+        record_stage_resources=True,
     ) as telemetry:
         summary_path = args.summary or args.out_h5.with_suffix(".summary.json")
         invocation = InvocationPlans(
@@ -1119,6 +1127,12 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     summary.update(voluntary_filing)
     summary["local_esi_premiums"] = local_esi_premiums
     summary[ACS_LOCAL_START_RECEIPTS_KEY] = start_receipts
+    # Each step's memory footprint and CPU time, run metadata like the
+    # manifests' block of the same name: the steps that ended before this
+    # one. ``export`` is still open, so its figures are in telemetry only.
+    summary["stage_resource_use"] = stage_resource_use_block(
+        telemetry.completed_stage_resource_use()
+    )
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     rendered = json.dumps(summary, indent=2, sort_keys=True, allow_nan=False) + "\n"
     summary_path.write_text(rendered, encoding="utf-8")
@@ -1273,7 +1287,7 @@ def _with_local_immigration(
         raise SystemExit(
             f"ACS local immigration stage failed ({ACS_LOCAL_IMMIGRATION_ISSUE}): {exc}"
         ) from exc
-    gate = acs_local_immigration_signal_gate(frame)
+    gate = acs_local_immigration_signal_gate(frame, time_period=period)
     if not gate.passed:
         raise SystemExit(
             "Local staging immigration gate failed: " + "; ".join(gate.failures)

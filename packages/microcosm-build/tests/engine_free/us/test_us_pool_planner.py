@@ -86,6 +86,7 @@ def _reading(
         "tree_peak": _peak(None if parent is None else parent + 4 * GIB),
         "main_process_peak": _peak(parent),
         "worker_peak": _peak(worker),
+        "one_worker_peak": None,
         "cpu_seconds": {"seconds": 100.0, "source": "stage_end_figures"},
         "wall_seconds": 60.0,
     }
@@ -104,6 +105,8 @@ def _entry(
         "run_kind": run_kind,
         "stage": stage,
         "sample_fraction": sample_fraction,
+        "survey_years": None,
+        "household_copies": None,
         "batch_band": band,
         "pooled": True,
         "unmeasured": None if readings else UNMEASURED,
@@ -1277,3 +1280,188 @@ def test_the_environment_supplies_the_budget_and_the_model_at_stage_start() -> N
             total_memory_bytes=128 * GIB,
             usable_cores=16,
         )
+
+
+# ---------------------------------------------------------------------------
+# The local-area release build's stages (tracker task 3.1 · 2)
+# ---------------------------------------------------------------------------
+
+LOCAL_MATERIALIZE_WORKERS = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
+LOCAL_AREA_STAGE_NAMES = (
+    "materialize_chunks",
+    "december_ssi_amounts",
+    "medicaid_eligibility",
+    "snap_eligibility",
+)
+#: The local-area stages of the take-up steps' engine runs.
+LOCAL_AREA_TAKE_UP_STAGE_NAMES = LOCAL_AREA_STAGE_NAMES[1:]
+
+
+def _local_parent(footprint: int | None = 20 * GIB) -> ParentAtStart:
+    """The local-area build process when one of its pools starts: its
+    footprint and 1 GiB for the pool's results, as the national input runs
+    plan theirs (``plan_input_run_workers``)."""
+    return ParentAtStart(footprint_bytes=footprint, reserved=(("its results", GIB),))
+
+
+def test_the_local_area_build_s_stages_plan_when_they_start() -> None:
+    """The shared planner plans the pools of the local-area release build's
+    ``materialize`` stage when each starts: the matrix chunks, the SSI and
+    Medicaid take-up step's engine runs, and the SNAP take-up step's
+    (microcosm#1712 part B), named as the national build names its runs of
+    the same pass. They read ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``,
+    replace a worker after two units, and with no room for one worker run
+    in the build process. Until a build measures them, a chunk worker is
+    planned at post-export scoring's 6 GiB and 8 GiB, a take-up worker at
+    6 GiB and 16 GiB. They are kept apart from ``POOLED_STAGES`` and from
+    ``STAGES_PLANNED_WHEN_THEY_START``, where the take-up stages' names are
+    the national input runs'."""
+    local_area_stages = pool_planner.LOCAL_AREA_STAGES
+    assert "LOCAL_AREA_STAGES" in pool_planner.__all__
+    assert tuple(local_area_stages) == LOCAL_AREA_STAGE_NAMES
+    for name, stage in local_area_stages.items():
+        assert stage.name == name
+        assert (stage.pipeline, stage.run_kind) == ("us_acs_local_release", "build")
+        assert stage.workers_setting == LOCAL_MATERIALIZE_WORKERS
+        assert stage.plans_at_stage_start
+        assert stage.interim_parent_peak_bytes is None
+        assert stage.without_room == SERIAL
+        assert stage.max_units_per_worker == 2
+        assert stage not in POOLED_STAGES.values()
+        assert stage not in STAGES_PLANNED_WHEN_THEY_START.values()
+    chunks = local_area_stages["materialize_chunks"]
+    assert chunks.interim_worker_peak_bytes == {
+        SMALL_BATCHES: 6 * GIB,
+        LARGE_BATCHES: 8 * GIB,
+    }
+    assert chunks.interim_worker_peak_bytes == (
+        POST_EXPORT_SCORING.interim_worker_peak_bytes
+    )
+    assert chunks.unit_name == "household chunk"
+    for name in LOCAL_AREA_TAKE_UP_STAGE_NAMES:
+        take_up = local_area_stages[name]
+        assert take_up.interim_worker_peak_bytes == {
+            SMALL_BATCHES: 6 * GIB,
+            LARGE_BATCHES: 16 * GIB,
+        }
+        assert take_up.unit_name == "household batch"
+        assert take_up != INPUT_RUN_STAGES[name]
+    # One setting for them all, named as the materialize stage names it.
+    with pytest.raises(
+        PoolPlanError,
+        match=f"{LOCAL_MATERIALIZE_WORKERS} must be auto, serial or a positive "
+        "whole number of materialize workers, got 'two'",
+    ):
+        _plan_at_start(
+            128 * GIB,
+            18,
+            stage=chunks,
+            parent=_local_parent(),
+            environment={LOCAL_MATERIALIZE_WORKERS: "two"},
+        )
+
+
+def test_a_local_area_take_up_run_is_planned_from_the_build_process_then() -> None:
+    """On the 128 GiB, 18-core build Mac the budget is 96 GiB. With the build
+    process at 20 GiB and 1 GiB for the run's results, 75 GiB remain: four
+    take-up workers of 16 GiB for batches of 40,000 households, each capped
+    at a quarter of 75 GiB and replaced after two batches. With 4 cores, the
+    cores bound the count at three."""
+    stage = pool_planner.LOCAL_AREA_STAGES["december_ssi_amounts"]
+    plan = _plan_at_start(
+        128 * GIB,
+        18,
+        stage=stage,
+        parent=_local_parent(),
+        maximum_batch_size=40_000,
+        units=9,
+    )
+    assert (plan.serial, plan.workers, plan.chosen_by) == (False, 4, PLANNER)
+    assert plan.worker_peak.bytes == 16 * GIB
+    assert plan.memory_cap_bytes == 75 * GIB // 4
+    assert plan.max_units_per_worker == 2
+    assert plan.pool_settings() == WorkerPoolSettings(
+        workers=4,
+        memory_cap_bytes=75 * GIB // 4,
+        max_units_per_worker=2,
+        planned_worker_peak_bytes=16 * GIB,
+    )
+    record = plan.record()
+    assert record["stage"] == "december_ssi_amounts"
+    assert record["maximum_batch_size"] == 40_000
+    assert record["max_units_per_worker"] == 2
+    line = plan.describe()
+    assert line.startswith(
+        "The local-area December SSI run: 9 household batches on up to 4 pool "
+        "workers (planner; 18 usable core(s), 128.00 GiB of memory)."
+    )
+    assert "replaced after 2 household batches" in line
+    assert "replaced only when over the cap" not in line
+    assert (
+        _plan_at_start(
+            128 * GIB,
+            4,
+            stage=stage,
+            parent=_local_parent(),
+            maximum_batch_size=40_000,
+            units=9,
+        ).workers
+        == 3
+    )
+    # Batches of up to 2,000 households plan 6 GiB workers.
+    assert (
+        _plan_at_start(
+            128 * GIB,
+            18,
+            stage=stage,
+            parent=_local_parent(),
+            maximum_batch_size=2_000,
+            units=40,
+        ).workers
+        == 12
+    )
+
+
+def test_local_area_chunks_with_no_room_for_a_worker_run_in_the_build_process() -> None:
+    """On 32 GiB the budget is 24 GiB; beside the build process's 20 GiB and
+    1 GiB there is no room for an 8 GiB chunk worker, so the chunks run in
+    the build process and the plan says why, where the chunk plan before the
+    shared planner stopped the stage. A run of one unit runs there too."""
+    chunks = pool_planner.LOCAL_AREA_STAGES["materialize_chunks"]
+    plan = _plan_at_start(
+        32 * GIB,
+        10,
+        stage=chunks,
+        parent=_local_parent(),
+        maximum_batch_size=5_000,
+        units=20,
+    )
+    assert plan.serial and plan.workers is None
+    assert plan.chosen_by == PLANNER
+    assert "no room for one pool worker of 8.00 GiB" in plan.reason
+    assert f"Set {LOCAL_MATERIALIZE_WORKERS} to a number of workers" in plan.reason
+    assert plan.describe() == (
+        f"The materialize stage's engine pass runs in this process: {plan.reason}"
+    )
+    for setting in ("auto", "3"):
+        one = _plan_at_start(
+            128 * GIB,
+            18,
+            stage=chunks,
+            parent=_local_parent(),
+            maximum_batch_size=5_000,
+            units=1,
+            environment={LOCAL_MATERIALIZE_WORKERS: setting},
+        )
+        assert one.serial
+        assert "it has one household chunk" in one.reason
+    serial = _plan_at_start(
+        128 * GIB,
+        18,
+        stage=chunks,
+        parent=_local_parent(),
+        units=20,
+        environment={LOCAL_MATERIALIZE_WORKERS: "serial"},
+    )
+    assert serial.serial and serial.reason is None
+    assert serial.chosen_by == f"{LOCAL_MATERIALIZE_WORKERS}=serial"

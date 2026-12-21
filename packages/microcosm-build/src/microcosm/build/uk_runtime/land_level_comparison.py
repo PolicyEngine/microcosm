@@ -325,7 +325,12 @@ class Adjustment:
 @dataclass(frozen=True)
 class LandlordCoverage:
     """The share of privately rented land and value the households sector
-    holds, and which homes that covers."""
+    holds, and which homes that covers.
+
+    A share read off the build's ``buy_to_let_property_value`` holds two
+    price bases and is valid at the dataset's own year only: see "Landlord
+    coverage" in ``docs/uk-land-level-comparison-1521.md`` (microcosm#2161).
+    """
 
     share: float
     basis: str

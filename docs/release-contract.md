@@ -699,7 +699,17 @@ acting on them.
 `compatible_model_packages` and `compatible_core_packages` from the release
 manifest of a build in its folder, keeps each entry that names the package,
 refuses a specifier PEP 440 cannot parse, and refuses the release unless an
-entry remains and the built version satisfies one of them. At load,
+entry remains and the built version satisfies one of them. A manifest
+without one of the two keys at all certifies that package for the version
+the build was built with: the specifier is `==<version>`, read from
+`built_with_model_package` or `built_with_core_package`, and a manifest
+without that field is refused. Every published US local-area build is such a
+manifest, since the local-area contract asks for neither list.
+policyengine.py's `_release_model_basis` also reads an absent list as the
+built-with version alone, but compares the version strings themselves, so it
+refuses an installed `1.764.6+local` or `1.764.6.0` for a build of `1.764.6`,
+which `==` admits, as it does for the `==` pins national builds declare. A
+key that is present keeps the first rule, whatever it holds. At load,
 `_enforce_package_compatibility` refuses unless the installed model package
 and `policyengine-core` each satisfy one of their specifiers. Only `load`
 runs that check: `download`, `resolve_certified` and `download_certified`
@@ -801,8 +811,9 @@ Still open:
   starts one older than `MINIMUM_EMITTER_VERSION`, which it reads from
   `minimum_emitter_version.json` (0.17.0). Commands outside a build
   (`tools/stage_uk_rowwise_candidate.py`, `tools/run_uk_cut.py`,
-  `microcosm-publish-release-build`) start a short-lived emitter with only
-  the Hugging Face module (`start_bundle_emitter`).
+  `microcosm-publish-release-build`, `microcosm-stage-release-build`) start
+  a short-lived emitter with only the Hugging Face module
+  (`start_bundle_emitter`).
 - **Required telemetry.** The emitter runs best effort unless
   `MICROCOSM_TELEMETRY_REQUIRED` is `1`, when the adapter raises
   `TelemetryRequiredError` before the build does any work if it cannot use
@@ -914,20 +925,30 @@ writes one.
   emitter's release writer changes it.
 - **The registry.** `microcosm.data.registry.REGISTRY` maps
   `(country, year, variant)` to a `DatasetSpec` naming the repository, the
-  dataset file, the engine class and the `release`. It holds four entries:
+  dataset file, the engine class, the `release` and the
+  `staged_bundle_repo`, the repository that receives staged bundles of the
+  release's builds under `staged/<run ID>/` (the US staging repository for
+  US releases, each UK release's own repository for UK ones).
+  `spec_for_release` finds the one entry that names a release. It holds five
+  entries:
   - `("uk", 2023, "compact")`: release `populace-uk-2023`, the June 2023
     build, which `publishes_to_build_folder` does not name, so it takes no
     new build;
   - `("uk", 2025, "compact")`: release `microcosm-uk-2024-25-national`;
   - `("uk", 2025, "dense")`: release `microcosm-uk-2024-25-dense`;
   - `("us", 2024, "compact")`: release `microcosm-us-2024-national`, whose
-    builds declare `microcosm_us_2024.h5` or `populace_us_2024.h5`.
+    builds declare `microcosm_us_2024.h5` or `populace_us_2024.h5`;
+  - `("us", 2024, "local")`: release `microcosm-us-2024-local`, whose
+    builds declare `populace_us_2024_acs_local.h5` or
+    `microcosm_us_2024_acs_local.h5`, and carry no compatibility lists
+    (C2).
 
   The registry names no UK local-area release, so `publishes_to_build_folder`
   admits no `microcosm-uk-2024-25-local-k<N>` name yet, and
   `validate_release_dir` and `microcosm-publish-release-build` refuse one.
   The pull request that authorizes a `k`'s first publication adds its
-  registry entry, before its first build can validate.
+  registry entry, keyed `("uk", 2025, "local-k<N>")`, before its first build
+  can validate. The US local-area key `("us", 2024, "local")` is separate.
 - **How the loader resolves an entry.** `_resolve_certified_release` reads
   the repository's `releases.json`. `_resolve_build_folder_release` takes the
   release's current build, or the listed build that `build=` pins (a
@@ -938,12 +959,19 @@ writes one.
   entry does not allow. The loader refuses an entry whose repository has no
   `releases.json`, and ignores the record's `default`: the registry chooses
   the release.
-- **The gaps.** The registry has no entry for `microcosm-us-2024-local`, the
-  other US releases, BE's releases or any UK local-area release, so
-  `microcosm.data.load` reaches none of them, and a promotion of one is
-  checked against `releases.json` instead of a load. BE's releases have no
-  entry because there is no policyengine-be package and the loader's check
-  reads `compatible_core_packages`, which a BE build need not carry.
+- **A promotion's check.** A promotion of a build of a release the registry
+  names is checked by loading it (`_check_promotion`), for every such
+  release, the US local-area release included: the load reads the dataset
+  file three times (its SHA-256, every table into memory, its SHA-256
+  again), and a US local-area file is 9.8 GB to 13.3 GB.
+- **The gaps.** The registry has no entry for the other US releases
+  (`-receipt-donor`, `-evidence`, `-annual` and `-local-annual`), BE's
+  releases or any UK local-area release, so `microcosm.data.load` reaches
+  none of them, and a promotion of one is checked against `releases.json`
+  instead of a load. BE's releases have no entry because there is no
+  policyengine-be package, and a BE build without compatibility lists would
+  need `built_with_core_package` to be certified, which a BE build need not
+  carry (`contract.py`, `_check_build_folder_release_details`).
 
 #### Version 1 (planned)
 
@@ -969,9 +997,9 @@ remains:
 - **The default.** Nothing in this repository sets `releases.json`'s
   `default` in a live record, and nothing checks that it agrees with the
   registry.
-- **Every file any consumer serves has a registry entry**, including
-  `microcosm-us-2024-local`, and each entry declares its vintage
-  (`DatasetSpec` has no vintage field).
+- **Every file any consumer serves has a registry entry** (the US
+  local-area release `microcosm-us-2024-local` has one now), and each entry
+  declares its vintage (`DatasetSpec` has no vintage field).
 - **policyengine.py mirrors the registry.** A check there asserts that every
   bundle `data_releases` entry resolves, by release and build, through a
   registry entry.

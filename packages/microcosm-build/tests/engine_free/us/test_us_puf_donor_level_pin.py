@@ -1,0 +1,489 @@
+"""The finalization donor-level pin (microcosm#1248, ruling R13).
+
+The pin sets the PUF arm's weighted level per carrier, by sign leg, to the
+donor's for every amount output. The property tests check the leg rule on
+random sides; the finalize examples check the placement around it: person
+shares, joint outputs, the ASEC arm and the receipt.
+"""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+
+import microcosm.build.us_runtime.puf_support as puf_support_module
+from microcosm.build.us_runtime.puf_support import (
+    PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
+    PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE,
+    PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS,
+    PUF_TAX_DETAIL_SUPPORT_CHANNEL,
+    clone_us_frame_for_puf_support,
+    finalize_us_puf_tax_detail_predictions,
+    puf_tax_detail_donor_level_pin_identity,
+    support_channel_column,
+    support_source_id_column,
+)
+from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+
+_MIN_CARRIERS = puf_support_module._PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RECEIPT_MIN_CARRIERS
+_RECEIPT_FIELDS = {
+    "status",
+    "factor",
+    "arm_over_donor_level_before",
+    "arm_carrier_rate",
+    "withheld",
+}
+_SIGNED = "partnership_income"
+_TAX_UNIT_OUTPUT = "health_savings_account_ald"
+_PERSON_OUTPUTS = (*PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS, _SIGNED)
+_HOUSEHOLDS = 14
+
+
+def _level(values: np.ndarray, weights: np.ndarray, sign: float) -> float | None:
+    carriers = (np.sign(values) == sign) & (weights > 0.0)
+    carrier_weight = float(weights[carriers].sum())
+    if carrier_weight <= 0.0:
+        return None
+    return float((values[carriers] * weights[carriers]).sum()) / carrier_weight
+
+
+# The leg rule ---------------------------------------------------------------
+
+_values = st.one_of(
+    st.just(0.0),
+    st.floats(min_value=1.0, max_value=1e6),
+    st.floats(min_value=-1e6, max_value=-1.0),
+)
+_weights = st.one_of(st.just(0.0), st.floats(min_value=0.01, max_value=1e4))
+
+
+@st.composite
+def _sides(
+    draw: st.DrawFn,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    arm = draw(st.integers(min_value=1, max_value=25))
+    donor = draw(st.integers(min_value=1, max_value=25))
+    return (
+        np.asarray(draw(st.lists(_values, min_size=arm, max_size=arm))),
+        np.asarray(draw(st.lists(_weights, min_size=arm, max_size=arm))),
+        np.asarray(draw(st.lists(_values, min_size=donor, max_size=donor))),
+        np.asarray(draw(st.lists(_weights, min_size=donor, max_size=donor))),
+    )
+
+
+@settings(
+    max_examples=300,
+    deadline=None,
+    suppress_health_check=[HealthCheck.too_slow],
+)
+@given(_sides())
+def test_each_leg_takes_the_donor_level_per_carrier(
+    sides: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+) -> None:
+    arm_values, arm_weights, donor_values, donor_weights = sides
+
+    legs = puf_support_module._donor_level_pin_legs(
+        arm_values, arm_weights, donor_values, donor_weights
+    )
+
+    factor = np.ones_like(arm_values)
+    factor[arm_values > 0.0] = legs["positive"].factor
+    factor[arm_values < 0.0] = legs["negative"].factor
+    pinned = arm_values * factor
+    assert np.isfinite(factor).all() and (factor >= 0.0).all()
+    # Zeros stay zero and no value changes sign; a value only goes to zero.
+    assert (pinned[arm_values == 0.0] == 0.0).all()
+    assert ((pinned == 0.0) | (np.sign(pinned) == np.sign(arm_values))).all()
+    for leg, sign in (("positive", 1.0), ("negative", -1.0)):
+        arm_level = _level(arm_values, arm_weights, sign)
+        donor_level = _level(donor_values, donor_weights, sign)
+        receipt = legs[leg].receipt
+        in_leg = np.sign(arm_values) == sign
+        # The receipt never repeats a donor level or rate: the donor-aging
+        # receipt gives those under its own disclosure rule.
+        assert set(receipt) == _RECEIPT_FIELDS
+        if arm_level is not None and donor_level is not None:
+            assert receipt["status"] == "pinned"
+            assert _level(pinned, arm_weights, sign) == pytest.approx(
+                donor_level, rel=1e-9
+            )
+            carriers = min(
+                int((in_leg & (arm_weights > 0.0)).sum()),
+                int(((np.sign(donor_values) == sign) & (donor_weights > 0.0)).sum()),
+            )
+            disclosed = carriers >= _MIN_CARRIERS
+            assert receipt["withheld"] is (not disclosed)
+            if disclosed:
+                assert receipt["factor"] == legs[leg].factor
+                assert receipt["arm_over_donor_level_before"] == pytest.approx(
+                    arm_level / donor_level, rel=1e-9
+                )
+                arm_carriers = in_leg & (arm_weights > 0.0)
+                assert receipt["arm_carrier_rate"] == pytest.approx(
+                    float(arm_weights[arm_carriers].sum()) / float(arm_weights.sum()),
+                    rel=1e-9,
+                )
+            else:
+                assert all(
+                    receipt[field] is None
+                    for field in (
+                        "factor",
+                        "arm_over_donor_level_before",
+                        "arm_carrier_rate",
+                    )
+                )
+            continue
+        assert receipt["arm_over_donor_level_before"] is None
+        assert receipt["withheld"] is False
+        if arm_level is not None:
+            # A leg the donor lacks goes to zero: the arm keeps the donor's sign.
+            assert receipt["status"] == "zeroed_donor_lacks_leg"
+            assert (pinned[in_leg] == 0.0).all()
+        elif donor_level is not None:
+            # Scaling cannot make a leg the arm lacks; the receipt records it.
+            assert receipt["status"] == "left_arm_lacks_leg"
+            assert legs[leg].factor == 1.0
+        else:
+            assert receipt["status"] == "absent"
+            assert legs[leg].factor == 1.0
+
+
+def test_fixed_example_of_each_leg_status() -> None:
+    # The arm draws gains of 5 and a loss of 3; the donor has gains of 10 only.
+    legs = puf_support_module._donor_level_pin_legs(
+        np.asarray([5.0, -3.0, 0.0]),
+        np.ones(3),
+        np.asarray([10.0, 0.0]),
+        np.ones(2),
+    )
+    assert legs["positive"].factor == 2.0
+    assert legs["positive"].receipt["status"] == "pinned"
+    assert legs["negative"].factor == 0.0
+    assert legs["negative"].receipt["status"] == "zeroed_donor_lacks_leg"
+
+    # The donor has a loss leg that the arm lacks (as after a nonnegative clip).
+    legs = puf_support_module._donor_level_pin_legs(
+        np.asarray([5.0, 0.0]),
+        np.ones(2),
+        np.asarray([10.0, -4.0]),
+        np.ones(2),
+    )
+    assert legs["negative"].factor == 1.0
+    assert legs["negative"].receipt["status"] == "left_arm_lacks_leg"
+
+
+@pytest.mark.parametrize(
+    ("arm_weights", "donor_values", "match"),
+    [
+        (np.asarray([1.0, -1.0]), np.asarray([1.0]), "nonnegative arm weights"),
+        (np.ones(2), np.asarray([np.nan]), "finite donor values"),
+        (np.ones(3), np.asarray([1.0]), "one arm weight per arm value"),
+    ],
+)
+def test_the_leg_rule_refuses_malformed_sides(
+    arm_weights: np.ndarray, donor_values: np.ndarray, match: str
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        puf_support_module._donor_level_pin_legs(
+            np.asarray([1.0, 2.0]), arm_weights, donor_values, np.ones(1)
+        )
+
+
+# The pinned units -----------------------------------------------------------
+
+
+def test_every_amount_output_is_in_exactly_one_pinned_unit() -> None:
+    units = puf_support_module._donor_level_pin_units(
+        PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
+        PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    )
+
+    members = [member for _, _, unit in units for member in unit]
+    amounts = puf_support_module._recipient_share_bound_amount_outputs(
+        (
+            *PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
+            *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+        )
+    )
+    assert sorted(members) == sorted(amounts)
+    assert len(members) == len(set(members))
+    joint = puf_tax_detail_donor_level_pin_identity()["joint_outputs"]
+    assert {name: list(unit) for name, _, unit in units if len(unit) > 1} == joint
+    assert {entity for name, entity, _ in units if name in joint} == {"person"}
+
+
+def test_a_named_output_selects_its_whole_joint_unit() -> None:
+    units = puf_support_module._donor_level_pin_units(
+        _PERSON_OUTPUTS,
+        (_TAX_UNIT_OUTPUT,),
+        ("social_security_disability",),
+    )
+
+    assert units == (
+        ("social_security", "person", PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS),
+    )
+
+
+@pytest.mark.parametrize(
+    "selected",
+    [("business_is_sstb",), (_SIGNED, _SIGNED), ("not_an_output",)],
+)
+def test_named_outputs_must_be_distinct_amount_outputs(
+    selected: tuple[str, ...],
+) -> None:
+    with pytest.raises(ValueError, match="distinct amount outputs"):
+        puf_support_module._donor_level_pin_units(
+            (*_PERSON_OUTPUTS, "business_is_sstb"),
+            (_TAX_UNIT_OUTPUT,),
+            selected,
+        )
+
+
+def test_the_identity_is_json_and_names_the_rule() -> None:
+    identity = puf_tax_detail_donor_level_pin_identity()
+
+    assert json.loads(json.dumps(identity)) == identity
+    assert identity["rule"] == PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE
+    assert identity["scope"] == "every_amount_output_of_the_invocation"
+    assert identity["receipt_min_carriers"] == _MIN_CARRIERS
+
+
+# The pin in finalization -----------------------------------------------------
+
+
+def _two_person_frame() -> Frame:
+    households = np.arange(1, _HOUSEHOLDS + 1, dtype=np.int64)
+    person_household = np.repeat(households, 2)
+    first = np.tile([True, False], _HOUSEHOLDS)
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(1, 2 * _HOUSEHOLDS + 1, dtype=np.int64),
+            "person_household_id": person_household,
+            "person_tax_unit_id": person_household,
+            "person_spm_unit_id": person_household,
+            "person_family_id": person_household,
+            "person_marital_unit_id": person_household,
+            # Copied ASEC shares inside each unit: retirement on the first
+            # person, disability on the second, line 32 split 3 to 1.
+            "social_security_retirement": np.where(first, 600.0, 0.0),
+            "social_security_disability": np.where(first, 0.0, 200.0),
+            _SIGNED: np.where(first, 300.0, 100.0),
+        }
+    )
+    tables = {
+        "person": person,
+        "household": pd.DataFrame(
+            {
+                "household_id": households,
+                "state_fips": np.full(_HOUSEHOLDS, 6, dtype=np.int64),
+            }
+        ),
+        "tax_unit": pd.DataFrame(
+            {"tax_unit_id": households, "filing_status_input": ["SINGLE"] * _HOUSEHOLDS}
+        ),
+        "spm_unit": pd.DataFrame({"spm_unit_id": households}),
+        "family": pd.DataFrame({"family_id": households}),
+        "marital_unit": pd.DataFrame({"marital_unit_id": households}),
+    }
+    return clone_us_frame_for_puf_support(
+        Frame(
+            tables,
+            US_SCHEMA,
+            {
+                "household": Weights(
+                    np.linspace(1.0, 4.0, _HOUSEHOLDS), WeightKind.DESIGN
+                )
+            },
+        )
+    )
+
+
+def _donor() -> pd.DataFrame:
+    rows = 30
+    position = np.arange(rows, dtype=np.float64)
+    return pd.DataFrame(
+        {
+            # Retirement benefits only, as on the PUF (E02400).
+            "social_security_retirement": np.where(position < 24, 9_000.0, 0.0)
+            + 50.0 * position,
+            "social_security_disability": 0.0,
+            "social_security_dependents": 0.0,
+            "social_security_survivors": 0.0,
+            # Line 32 with both legs: 12 gains, 12 losses, 6 zeros.
+            _SIGNED: np.select(
+                [position < 12, position < 24],
+                [20_000.0 + 100.0 * position, -50_000.0 - 100.0 * position],
+                0.0,
+            ),
+            _TAX_UNIT_OUTPUT: np.where(position < 15, 1_000.0 + position, 0.0),
+            "weight": 1.0 + position / 10.0,
+        }
+    )
+
+
+def _predictions(frame: Frame) -> pd.DataFrame:
+    tax_unit = frame.table("tax_unit")
+    index = tax_unit.index[
+        tax_unit[support_channel_column("tax_unit")] == PUF_TAX_DETAIL_SUPPORT_CHANNEL
+    ]
+    unit = np.arange(len(index), dtype=np.float64)
+    return pd.DataFrame(
+        {
+            "social_security_retirement": 4_000.0 + 10.0 * unit,
+            "social_security_disability": 1_000.0,
+            "social_security_dependents": 0.0,
+            "social_security_survivors": 0.0,
+            # Draws regress toward balance: small gains, small losses.
+            _SIGNED: np.where(unit % 2 == 0, 5_000.0 + unit, -2_000.0 - unit),
+            _TAX_UNIT_OUTPUT: np.where(unit < 12, 400.0 + unit, 0.0),
+        },
+        index=index,
+    )
+
+
+def _finalize(frame: Frame, **kwargs: object) -> tuple[Frame, list[dict[str, object]]]:
+    diagnostics: list[dict[str, object]] = []
+    finalized = finalize_us_puf_tax_detail_predictions(
+        frame,
+        _donor(),
+        _predictions(frame),
+        person_outputs=_PERSON_OUTPUTS,
+        tax_unit_outputs=(_TAX_UNIT_OUTPUT,),
+        tail_bound_diagnostics=diagnostics,
+        **kwargs,
+    )
+    return finalized, diagnostics
+
+
+def _arm_rows(frame: Frame, entity: str) -> pd.DataFrame:
+    table = frame.table(entity)
+    arm = table[table[support_channel_column(entity)] == PUF_TAX_DETAIL_SUPPORT_CHANNEL]
+    return arm.sort_values(support_source_id_column(entity))
+
+
+def _unit_totals(frame: Frame, members: tuple[str, ...], entity: str) -> pd.Series:
+    arm = _arm_rows(frame, entity)
+    totals = arm.loc[:, list(members)].sum(axis=1)
+    if entity == "tax_unit":
+        return pd.Series(totals.to_numpy(), index=arm["tax_unit_id"].to_numpy())
+    return totals.groupby(arm["person_tax_unit_id"].to_numpy(), sort=False).sum()
+
+
+def _unit_weights(frame: Frame, tax_unit_ids: pd.Index) -> np.ndarray:
+    household_weight = pd.Series(
+        frame.weights_for("household").values,
+        index=frame.table("household")["household_id"],
+    )
+    person = frame.table("person")
+    household_of = person.groupby("person_tax_unit_id")["person_household_id"].first()
+    return household_of.reindex(tax_unit_ids).map(household_weight).to_numpy()
+
+
+_UNITS = (
+    ("social_security", PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS, "person"),
+    (_SIGNED, (_SIGNED,), "person"),
+    (_TAX_UNIT_OUTPUT, (_TAX_UNIT_OUTPUT,), "tax_unit"),
+)
+
+
+def test_finalize_sets_every_unit_to_the_donor_level_per_carrier() -> None:
+    frame = _two_person_frame()
+
+    pinned, diagnostics = _finalize(frame)
+
+    donor = _donor()
+    donor_weights = donor["weight"].to_numpy()
+    records = {
+        record["output"]: record
+        for record in diagnostics
+        if record["rule"] == PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE
+    }
+    assert set(records) == {name for name, _, _ in _UNITS}
+    for name, members, entity in _UNITS:
+        totals = _unit_totals(pinned, members, entity)
+        weights = _unit_weights(pinned, totals.index)
+        donor_totals = donor.loc[:, list(members)].sum(axis=1).to_numpy()
+        for leg, sign in (("positive", 1.0), ("negative", -1.0)):
+            donor_level = _level(donor_totals, donor_weights, sign)
+            arm_level = _level(totals.to_numpy(), weights, sign)
+            if donor_level is None:
+                assert arm_level is None
+                continue
+            assert arm_level == pytest.approx(donor_level, rel=1e-9)
+            receipt = records[name]["legs"][leg]
+            assert receipt["status"] == "pinned"
+            # Line 32 draws carry 7 units a leg on the arm: below the floor, so
+            # its receipt withholds the numbers.
+            assert receipt["withheld"] is (name == _SIGNED)
+        assert records[name]["outputs"] == list(members)
+        assert records[name]["entity"] == entity
+
+
+def test_finalize_scales_each_leg_by_one_factor_and_leaves_the_asec_arm() -> None:
+    frame = _two_person_frame()
+
+    unpinned, _ = _finalize(frame, donor_level_pin_outputs=())
+    pinned, diagnostics = _finalize(frame)
+
+    records = {
+        record["output"]: record
+        for record in diagnostics
+        if record["rule"] == PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE
+    }
+    for name, members, entity in _UNITS:
+        unit_total = _unit_totals(unpinned, members, entity)
+        weights = _unit_weights(unpinned, unit_total.index)
+        legs = records[name]["legs"]
+        factor = pd.Series(1.0, index=unit_total.index)
+        for leg, sign in (("positive", 1.0), ("negative", -1.0)):
+            if legs[leg]["status"] != "pinned":
+                continue
+            # The factor is the donor's level per carrier over the draw's.
+            donor_totals = _donor().loc[:, list(members)].sum(axis=1).to_numpy()
+            factor[np.sign(unit_total) == sign] = _level(
+                donor_totals, _donor()["weight"].to_numpy(), sign
+            ) / _level(unit_total.to_numpy(), weights, sign)
+        before = _arm_rows(unpinned, entity)
+        after = _arm_rows(pinned, entity)
+        unit_column = "tax_unit_id" if entity == "tax_unit" else "person_tax_unit_id"
+        row_factor = before[unit_column].map(factor).to_numpy()
+        for member in members:
+            # Every value of a leg moves by the leg's factor, so each person keeps
+            # its share of the unit and each component its share of the total.
+            np.testing.assert_allclose(
+                after[member].to_numpy(),
+                before[member].to_numpy() * row_factor,
+                rtol=1e-12,
+            )
+    for entity in ("person", "tax_unit"):
+        table_before = unpinned.table(entity)
+        table_after = pinned.table(entity)
+        asec = table_before[support_channel_column(entity)] != (
+            PUF_TAX_DETAIL_SUPPORT_CHANNEL
+        )
+        pd.testing.assert_frame_equal(table_after.loc[asec], table_before.loc[asec])
+
+
+def test_the_pin_runs_without_a_diagnostics_sink() -> None:
+    frame = _two_person_frame()
+
+    with_sink, _ = _finalize(frame, recipient_share_bound_outputs=())
+    without_sink = finalize_us_puf_tax_detail_predictions(
+        frame,
+        _donor(),
+        _predictions(frame),
+        person_outputs=_PERSON_OUTPUTS,
+        tax_unit_outputs=(_TAX_UNIT_OUTPUT,),
+        recipient_share_bound_outputs=(),
+    )
+
+    for entity in ("person", "tax_unit"):
+        pd.testing.assert_frame_equal(
+            without_sink.table(entity), with_sink.table(entity)
+        )

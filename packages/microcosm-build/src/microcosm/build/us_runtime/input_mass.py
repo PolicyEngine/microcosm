@@ -21,10 +21,18 @@ import pandas as pd
 
 from microcosm.build.gates import GateResult, input_mass_parity_gate
 from microcosm.build.input_mass import input_mass_totals
+from microcosm.build.input_mass_policy import (
+    ComparisonTerms,
+    SplitTerm,
+    SummedTerm,
+    TermCarriers,
+    split_counts_both,
+)
 from microcosm.frame import Frame
 
 __all__ = [
     "US_INPUT_MASS_SUMMED_COLUMNS",
+    "US_INPUT_MASS_TERMS",
     "US_LINE_32_COLUMNS",
     "US_PENSION_SPLIT_PAIRS",
     "US_TAXABLE_PENSION_COLUMNS",
@@ -53,12 +61,14 @@ us_input_mass_totals = input_mass_totals
 #: capital gain row and the Historic Table 2 state rows bind the taxable net
 #: gain (``capital_gains_gross``), CBO's projection binds ``capital_gains``
 #: (long-term plus short-term gains), and no compiled target binds the split.
-#: The ``short_term_capital_gains`` reviewed exclusion says the same of the
-#: short-term column, and a long-term column graded alone carries the mirror
-#: image of that split: on the 5% sample of the build at 74701b1a3 (15 December
-#: 2026), the long-term column alone drifts +51.1% at base weights against the
-#: 1 July 2026 reference and the sum +31.6%. Remove an entry when a target
-#: binds its split (for capital gains, SOI Table 1.4A's short-term legs).
+#: On the 5% sample of the build at 74701b1a3 (15 December 2026), the
+#: long-term column alone drifts +51.1% at base weights against the 1 July
+#: 2026 reference and the sum +31.6%. The short-term column alone carries the
+#: mirror image of that split: on the 27 November 2026 certified build against
+#: the current build it changes sign (-132%) while the sum moves -1.9%. So
+#: only the sum is graded, and the other columns of a sum leave both sides
+#: (María's ruling of 16 December 2026). Remove an entry when a target binds
+#: its split (for capital gains, SOI Table 1.4A's short-term legs).
 US_INPUT_MASS_SUMMED_COLUMNS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "long_term_capital_gains_before_response": (
@@ -76,15 +86,11 @@ def us_input_mass_on_summed_terms(totals: Mapping[str, float]) -> dict[str, floa
     the gate compares them (:data:`US_INPUT_MASS_SUMMED_COLUMNS`). A summed
     column absent from ``totals`` stays absent, and the other columns of its
     sum do not create it, so a candidate that loses the column is still
-    refused. Every other column, the other columns of a sum included, keeps its
-    own total. A non-finite total stays non-finite, so the gate's own refusal
-    reads it.
+    refused. The other columns of a sum leave ``totals``, so only the sum is
+    graded, and every other column keeps its own total. A non-finite total
+    stays non-finite, so the gate's own refusal reads it.
     """
-    summed = dict(totals)
-    for column, columns in US_INPUT_MASS_SUMMED_COLUMNS.items():
-        if column in totals:
-            summed[column] = sum(float(totals.get(name, 0.0)) for name in columns)
-    return summed
+    return US_INPUT_MASS_TERMS.summed_totals(totals)
 
 
 def us_nonzero_shares_on_summed_terms(
@@ -138,6 +144,21 @@ US_PENSION_SPLIT_PAIRS: tuple[tuple[str, str], ...] = (
     US_TAX_EXEMPT_PENSION_COLUMNS,
 )
 
+#: The US comparison terms on the shared rule
+#: (:class:`microcosm.build.input_mass_policy.ComparisonTerms`): each summed
+#: column of :data:`US_INPUT_MASS_SUMMED_COLUMNS`, graded only as its sum,
+#: then Schedule E line 32 and the two pension splits.
+US_INPUT_MASS_TERMS = ComparisonTerms(
+    summed=tuple(
+        SummedTerm(column=column, columns=columns, members_alone=False)
+        for column, columns in US_INPUT_MASS_SUMMED_COLUMNS.items()
+    ),
+    split=tuple(
+        SplitTerm(column=column, split_column=split_column)
+        for column, split_column in (US_LINE_32_COLUMNS, *US_PENSION_SPLIT_PAIRS)
+    ),
+)
+
 
 @dataclass(frozen=True)
 class UsLine32Carriers:
@@ -172,6 +193,48 @@ class UsLine32Carriers:
     candidate_tax_exempt_private_pension_income: bool = False
     reference_tax_exempt_public_pension_income: bool = False
     pension_carriers_measured: bool = field(default=False, compare=False)
+
+    def term_carriers(self) -> TermCarriers:
+        """These flags as the shared split rule reads them.
+
+        Schedule E line 32's flags are always checked against their totals. A
+        pension flag is checked once the pension carriers were measured
+        (``pension_carriers_measured``); before that it is read only where it
+        is set.
+        """
+
+        pension = self.pension_carriers_measured
+        candidate = {
+            "partnership_income": self.candidate_partnership_income,
+            "taxable_private_pension_income": (
+                self.candidate_taxable_private_pension_income
+            ),
+            "tax_exempt_private_pension_income": (
+                self.candidate_tax_exempt_private_pension_income
+            ),
+        }
+        reference = {
+            "s_corp_income": self.reference_s_corp_income,
+            "taxable_public_pension_income": (
+                self.reference_taxable_public_pension_income
+            ),
+            "tax_exempt_public_pension_income": (
+                self.reference_tax_exempt_public_pension_income
+            ),
+        }
+        always = {"partnership_income", "s_corp_income"}
+        return TermCarriers(
+            candidate={
+                column: held
+                for column, held in candidate.items()
+                if column in always or pension or held
+            },
+            reference={
+                column: held
+                for column, held in reference.items()
+                if column in always or pension or held
+            },
+        )
 
 
 def _carries(frame: Frame, column: str, *, weighted: bool) -> bool:
@@ -233,10 +296,6 @@ def us_line_32_carriers(candidate: Frame, reference: Frame) -> UsLine32Carriers:
     )
 
 
-def _nonzero(total: float) -> bool:
-    return bool(np.isfinite(total)) and total != 0.0
-
-
 def us_line_32_counts_both(
     candidate_totals: Mapping[str, float],
     reference_totals: Mapping[str, float],
@@ -245,31 +304,21 @@ def us_line_32_counts_both(
     """Whether the candidate's ``partnership_income`` counts both line 32 columns.
 
     It does when the candidate measures ``partnership_income`` and a record with
-    nonzero weight carries it, and no reference record carries ``s_corp_income``.
+    nonzero weight carries it, and no reference record carries ``s_corp_income``
+    (the shared split rule,
+    :func:`microcosm.build.input_mass_policy.split_counts_both`).
 
     Raises:
         ValueError: If a nonzero total has no carrier. A record carries every
             nonzero total, so the carriers then came from frames other than the
             ones the totals came from.
     """
-    partnership = candidate_totals.get("partnership_income", 0.0)
-    if _nonzero(partnership) and not carriers.candidate_partnership_income:
-        raise ValueError(
-            f"partnership_income: the candidate totals {partnership:.6g} but no "
-            "candidate record with nonzero weight carries it; read the carriers "
-            "from the frames the totals came from."
-        )
-    s_corp = reference_totals.get("s_corp_income", 0.0)
-    if _nonzero(s_corp) and not carriers.reference_s_corp_income:
-        raise ValueError(
-            f"s_corp_income: the reference totals {s_corp:.6g} but no reference "
-            "record carries it; read the carriers from the frames the totals "
-            "came from."
-        )
-    return (
-        "partnership_income" in candidate_totals
-        and carriers.candidate_partnership_income
-        and not carriers.reference_s_corp_income
+
+    return split_counts_both(
+        SplitTerm(*US_LINE_32_COLUMNS),
+        candidate_totals,
+        reference_totals,
+        carriers.term_carriers(),
     )
 
 
@@ -290,35 +339,11 @@ def us_pension_counts_both(
     reference record carries the public leaf, the rule stops and the gate
     compares each leaf individually.
     """
-    private_col, public_col = pair
-    if pair == US_TAXABLE_PENSION_COLUMNS:
-        candidate_has_private = carriers.candidate_taxable_private_pension_income
-        reference_has_public = carriers.reference_taxable_public_pension_income
-    elif pair == US_TAX_EXEMPT_PENSION_COLUMNS:
-        candidate_has_private = carriers.candidate_tax_exempt_private_pension_income
-        reference_has_public = carriers.reference_tax_exempt_public_pension_income
-    else:
-        raise ValueError(f"Unknown US pension split pair: {pair!r}.")
 
-    if carriers.pension_carriers_measured:
-        private_total = candidate_totals.get(private_col, 0.0)
-        if _nonzero(private_total) and not candidate_has_private:
-            raise ValueError(
-                f"{private_col}: the candidate totals {private_total:.6g} but no "
-                "candidate record with nonzero weight carries it; read the "
-                "carriers from the frames the totals came from."
-            )
-        public_total = reference_totals.get(public_col, 0.0)
-        if _nonzero(public_total) and not reference_has_public:
-            raise ValueError(
-                f"{public_col}: the reference totals {public_total:.6g} but no "
-                "reference record carries it; read the carriers from the frames "
-                "the totals came from."
-            )
-    return (
-        private_col in candidate_totals
-        and candidate_has_private
-        and not reference_has_public
+    if pair not in US_PENSION_SPLIT_PAIRS:
+        raise ValueError(f"Unknown US pension split pair: {pair!r}.")
+    return split_counts_both(
+        SplitTerm(*pair), candidate_totals, reference_totals, carriers.term_carriers()
     )
 
 
@@ -340,16 +365,10 @@ def us_line_32_on_reference_terms(
     leaf is compared individually. A candidate that loses its pre-split column
     stays as it is so the input-mass gate refuses it.
     """
-    totals = dict(candidate_totals)
-    if us_line_32_counts_both(candidate_totals, reference_totals, carriers):
-        totals["partnership_income"] += totals.get("s_corp_income", 0.0)
-    for pair in US_PENSION_SPLIT_PAIRS:
-        private_col, public_col = pair
-        if us_pension_counts_both(
-            candidate_totals, reference_totals, carriers, pair=pair
-        ):
-            totals[private_col] += totals.get(public_col, 0.0)
-    return totals
+
+    return US_INPUT_MASS_TERMS.on_reference_terms(
+        candidate_totals, reference_totals, carriers.term_carriers()
+    )
 
 
 def us_input_mass_parity_gate(
@@ -361,34 +380,18 @@ def us_input_mass_parity_gate(
 ) -> GateResult:
     """Run the input-mass gate with pre-split columns on the reference's terms.
 
-    Both sides' summed columns first carry their sums
-    (:data:`US_INPUT_MASS_SUMMED_COLUMNS`). When a rule counts more than one
+    Both sides' summed columns first carry their sums, and the other columns
+    of a sum leave both sides (:data:`US_INPUT_MASS_SUMMED_COLUMNS`). A
+    reviewed exclusion for such a column is then reported as unused. When a
+    rule counts more than one
     column (a sum, Schedule E line 32 or public/private pensions), the gate's
     details say so, because the mass and drift under that column then measure
     all of them.
     """
-    candidate_totals = us_input_mass_on_summed_terms(candidate_totals)
-    reference_totals = us_input_mass_on_summed_terms(reference_totals)
-    gate = input_mass_parity_gate(
-        us_line_32_on_reference_terms(candidate_totals, reference_totals, carriers),
-        reference_totals,
-        **gate_terms,
+    candidate_totals, reference_totals, counts = US_INPUT_MASS_TERMS.apply(
+        candidate_totals, reference_totals, carriers.term_carriers()
     )
-    extra_details: dict[str, Any] = us_input_mass_summed_details(reference_totals)
-    if us_line_32_counts_both(candidate_totals, reference_totals, carriers):
-        extra_details["partnership_income_counts"] = list(US_LINE_32_COLUMNS)
-    for pair in US_PENSION_SPLIT_PAIRS:
-        private_col, _ = pair
-        if us_pension_counts_both(
-            candidate_totals, reference_totals, carriers, pair=pair
-        ):
-            extra_details[f"{private_col}_counts"] = list(pair)
-    if not extra_details:
+    gate = input_mass_parity_gate(candidate_totals, reference_totals, **gate_terms)
+    if not counts:
         return gate
-    return replace(
-        gate,
-        details={
-            **gate.details,
-            **extra_details,
-        },
-    )
+    return replace(gate, details={**gate.details, **counts})

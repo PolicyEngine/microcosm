@@ -10,6 +10,7 @@ adapter with the in-memory emitter; one test reads this process's own tree.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -24,11 +25,13 @@ from microcosm.build import stage_resource_use as resource_use
 from microcosm.build.stage_resource_use import StageResourceRecorder, TreeFootprints
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter, TelemetryRun
 from test_support.microcosm_build.telemetry import FakeTelemetryEmitter
+from test_support.paths import paths_for
 
 FIGURE_NAMES = (
     "tree_peak_footprint_bytes",
     "main_process_peak_footprint_bytes",
     "largest_child_peak_footprint_bytes",
+    "main_and_largest_child_peak_footprint_bytes",
     "tree_cpu_user_seconds",
     "tree_cpu_system_seconds",
     "footprint_readings",
@@ -113,6 +116,7 @@ def test_a_stage_records_its_peaks_cpu_time_and_elapsed_time() -> None:
         "tree_peak_footprint_bytes": 600,
         "main_process_peak_footprint_bytes": 300,
         "largest_child_peak_footprint_bytes": 400,
+        "main_and_largest_child_peak_footprint_bytes": 600,
         "tree_cpu_user_seconds": 3.25,
         "tree_cpu_system_seconds": 1.0,
         # The start reading, the two between, and the end reading.
@@ -134,6 +138,8 @@ def test_a_stage_without_descendants_has_no_largest_child() -> None:
 
     assert figures["largest_child_peak_footprint_bytes"] is None
     assert figures["tree_peak_footprint_bytes"] == 100
+    # The main process alone, with no child read.
+    assert figures["main_and_largest_child_peak_footprint_bytes"] == 100
     assert recorder.completed_stages()[0]["status"] == "failed"
 
 
@@ -148,6 +154,49 @@ def test_a_reading_that_failed_is_not_counted() -> None:
     assert figures["footprint_readings"] == 0
     assert figures["tree_peak_footprint_bytes"] is None
     assert figures["main_process_peak_footprint_bytes"] is None
+    assert figures["main_and_largest_child_peak_footprint_bytes"] is None
+
+
+def test_the_main_process_and_its_largest_child_are_added_at_one_reading() -> None:
+    """Tracker task 3.1 · 2: what the main process and one worker held at the
+    same moment. The largest total over the stage's readings of the main
+    process and its largest child at that reading, never its two peaks added:
+    here the main process peaks at 900 before its child starts, and the child
+    peaks at 500 while the main process holds 200."""
+    readings = ChosenReadings()
+    recorder = _recorder(readings)
+
+    recorder.start_stage("materialize")
+    readings.footprints = TreeFootprints(main_process_bytes=900, child_bytes=(40,))
+    recorder.take_reading()
+    readings.footprints = TreeFootprints(
+        main_process_bytes=200, child_bytes=(500, 450, 30)
+    )
+    recorder.take_reading()
+    readings.footprints = TreeFootprints(main_process_bytes=None, child_bytes=(800,))
+    recorder.take_reading()
+    readings.footprints = TreeFootprints(main_process_bytes=150, child_bytes=())
+    figures = recorder.end_stage("completed")
+
+    assert figures["main_process_peak_footprint_bytes"] == 900
+    assert figures["largest_child_peak_footprint_bytes"] == 800
+    assert figures["tree_peak_footprint_bytes"] == 1_180
+    # 900 + 40 at the first reading; 200 + 500 = 700 at the second. The
+    # reading without the main process counts for no total, and 900 + 800,
+    # the two peaks added, was never held.
+    assert figures["main_and_largest_child_peak_footprint_bytes"] == 940
+
+
+def test_a_stage_whose_main_process_was_never_read_has_no_one_worker_total() -> None:
+    readings = ChosenReadings()
+    readings.footprints = TreeFootprints(main_process_bytes=None, child_bytes=(700,))
+    recorder = _recorder(readings)
+
+    recorder.start_stage("qa")
+    figures = recorder.end_stage("completed")
+
+    assert figures["largest_child_peak_footprint_bytes"] == 700
+    assert figures["main_and_largest_child_peak_footprint_bytes"] is None
 
 
 def test_cpu_time_that_appears_to_fall_is_recorded_as_none_used() -> None:
@@ -291,6 +340,327 @@ def test_the_manifest_block_names_the_measure_and_the_interval() -> None:
         "stages": entries,
     }
     assert block["stages"] is not entries
+
+
+def test_readings_between_steps_raise_only_the_run_s_peak() -> None:
+    """The background thread reads the tree whether or not a step is open, so
+    the run's peak covers the work between steps (the UK household build's
+    validation nodes, say). Each step's own figures, which telemetry and the
+    US manifests carry, stay as they were."""
+    readings = ChosenReadings()
+    recorder = _recorder(readings)
+
+    recorder.start_stage("materialize")
+    first = recorder.end_stage("completed")
+    readings.footprints = TreeFootprints(main_process_bytes=900, child_bytes=(50,))
+    recorder.take_reading()
+    readings.footprints = TreeFootprints(main_process_bytes=200, child_bytes=())
+    recorder.start_stage("calibrate")
+    second = recorder.end_stage("completed")
+
+    assert first["tree_peak_footprint_bytes"] == 100
+    assert second["tree_peak_footprint_bytes"] == 200
+    assert second["footprint_readings"] == 2
+    assert recorder.run_tree_peak_footprint_bytes == 950
+    assert [
+        entry["tree_peak_footprint_bytes"] for entry in recorder.completed_stages()
+    ] == [
+        100,
+        200,
+    ]
+
+
+def test_the_run_s_peak_counts_the_readings_at_each_step_s_start_and_end() -> None:
+    readings = ChosenReadings()
+    recorder = _recorder(readings)
+    assert recorder.run_tree_peak_footprint_bytes is None
+
+    recorder.start_stage("qa")
+    readings.footprints = TreeFootprints(main_process_bytes=300, child_bytes=(20,))
+    recorder.end_stage("completed")
+
+    assert recorder.run_tree_peak_footprint_bytes == 320
+
+
+def test_a_reading_with_nothing_read_leaves_the_run_s_peak_unset() -> None:
+    readings = ChosenReadings()
+    readings.footprints = TreeFootprints(main_process_bytes=None, child_bytes=())
+    recorder = _recorder(readings)
+
+    recorder.take_reading()
+
+    assert recorder.run_tree_peak_footprint_bytes is None
+
+
+def test_a_reading_taken_while_one_step_ends_and_the_next_starts_counts_in_neither() -> (
+    None
+):
+    """The background thread reads the process tree outside the recorder's
+    lock, and the build's thread may end one step and start the next while
+    it reads: that reading counts in the run's peak, but in neither step's
+    figures, which telemetry and the US manifests carry."""
+    readings = ChosenReadings()
+    switch_during_the_next_read = {"pending": False}
+
+    def read_footprints() -> TreeFootprints:
+        if not switch_during_the_next_read["pending"]:
+            return readings.footprints
+        switch_during_the_next_read["pending"] = False
+        recorder.end_stage("completed")
+        recorder.start_stage("calibrate")
+        return TreeFootprints(main_process_bytes=5000, child_bytes=())
+
+    recorder = StageResourceRecorder(
+        run_id="run-1",
+        read_footprints=read_footprints,
+        read_cpu=readings.read_cpu,
+        clock=readings.clock,
+    )
+    recorder.start_stage("materialize")
+    switch_during_the_next_read["pending"] = True
+    recorder.take_reading()
+    recorder.end_stage("completed")
+
+    [first, second] = recorder.completed_stages()
+    assert (first["stage_id"], second["stage_id"]) == ("materialize", "calibrate")
+    for entry in (first, second):
+        assert entry["tree_peak_footprint_bytes"] == 100
+        assert entry["main_process_peak_footprint_bytes"] == 100
+        assert entry["footprint_readings"] == 2
+    assert recorder.run_tree_peak_footprint_bytes == 5000
+
+
+def test_a_reading_listener_receives_the_running_step_s_figures_at_each_report() -> (
+    None
+):
+    readings = ChosenReadings()
+    recorder = _recorder(readings, report_interval_seconds=60.0)
+    received = []
+    recorder.add_reading_listener(received.append)
+    recorder.start_stage("calibrating")
+
+    readings.now = 69.0
+    recorder.read_and_report()
+    assert received == []
+    readings.cpu = (3.0, 0.75)
+    readings.now = 70.0
+    recorder.read_and_report()
+
+    assert received == [
+        {
+            "run_id": "run-1",
+            "stage_id": "calibrating",
+            "status": "running",
+            "tree_peak_footprint_bytes": 100,
+            "main_process_peak_footprint_bytes": 100,
+            "largest_child_peak_footprint_bytes": None,
+            "main_and_largest_child_peak_footprint_bytes": 100,
+            "tree_cpu_user_seconds": 2.0,
+            "tree_cpu_system_seconds": 0.25,
+            # The start reading and one at each call.
+            "footprint_readings": 3,
+            "wall_seconds": 60.0,
+        }
+    ]
+    assert recorder.current_stage == "calibrating"
+    assert recorder.completed_stages() == []
+
+
+def test_a_reading_listener_hears_nothing_between_steps() -> None:
+    readings = ChosenReadings()
+    recorder = _recorder(readings, report_interval_seconds=60.0)
+    received = []
+    recorder.add_reading_listener(received.append)
+    recorder.start_stage("qa")
+    recorder.end_stage("completed")
+
+    readings.now = 200.0
+    recorder.read_and_report()
+
+    assert received == []
+
+
+def test_a_failing_reading_listener_warns_and_the_recording_goes_on(capsys) -> None:
+    readings = ChosenReadings()
+    recorder = _recorder(readings, report_interval_seconds=60.0)
+
+    def refuse(entry) -> None:
+        raise OSError("figures disk full")
+
+    recorder.add_reading_listener(refuse)
+    recorder.start_stage("calibrating")
+    readings.now = 70.0
+    recorder.read_and_report()
+
+    assert "figures disk full" in capsys.readouterr().err
+    assert recorder.end_stage("completed") is not None
+
+
+def test_the_background_thread_hands_the_running_step_to_reading_listeners() -> None:
+    readings = ChosenReadings()
+    received = []
+    received_once = threading.Event()
+
+    def keep(entry) -> None:
+        received.append(entry)
+        received_once.set()
+
+    recorder = StageResourceRecorder(
+        run_id="run-1",
+        read_footprints=readings.read_footprints,
+        read_cpu=readings.read_cpu,
+        reading_interval_seconds=0.01,
+        report_interval_seconds=0.05,
+    )
+    recorder.add_reading_listener(keep)
+    recorder.start_stage("calibrating")
+    readings.footprints = TreeFootprints(main_process_bytes=100, child_bytes=(900,))
+    # No report function: the listeners hear each report all the same.
+    recorder.start_background_readings()
+    try:
+        assert received_once.wait(timeout=5)
+    finally:
+        recorder.stop()
+
+    assert received[0]["stage_id"] == "calibrating"
+    assert received[0]["status"] == "running"
+    assert received[0]["tree_peak_footprint_bytes"] == 1000
+    assert recorder.run_tree_peak_footprint_bytes == 1000
+
+
+# ---------------------------------------------------------------------------
+# The per-step figures file
+# ---------------------------------------------------------------------------
+
+
+def _ended(stage_id: str, run_id: str = "run-1", status: str = "completed") -> dict:
+    return {
+        "run_id": run_id,
+        "stage_id": stage_id,
+        "status": status,
+        **{name: 1 for name in FIGURE_NAMES},
+    }
+
+
+def test_the_figures_file_keeps_each_ended_step_in_the_order_it_ended(
+    tmp_path,
+) -> None:
+    figures = resource_use.StageResourceFile(tmp_path / "checkpoint" / "figures.json")
+    assert figures.entries() == []
+
+    figures.add(_ended("materialize"))
+    figures.add(_ended("calibrate", status="failed"))
+
+    assert figures.entries() == [
+        _ended("materialize"),
+        _ended("calibrate", status="failed"),
+    ]
+    assert figures.path.read_text() == json.dumps(
+        [_ended("materialize"), _ended("calibrate", status="failed")], indent=1
+    )
+    assert sorted(path.name for path in figures.path.parent.iterdir()) == [
+        "figures.json"
+    ]
+
+
+def test_the_figures_file_writes_the_bytes_the_us_local_area_tool_wrote(
+    tmp_path,
+) -> None:
+    """The fixture is the file the US local-area tool's own functions wrote
+    before the shared class replaced them: three stage ends, then a second
+    invocation's start of ``calibrate``, which drops it and every later
+    stage, and that invocation's ``calibrate`` end. A checkpoint written
+    before the change resumes with the same file."""
+    fixture = (
+        paths_for("microcosm-build").tests
+        / "fixtures"
+        / "stage_resource_use"
+        / "us_local_area_figures_file.json"
+    )
+    kept = json.loads(fixture.read_text())
+    earlier, rerun = kept[0], kept[1]
+    figures = resource_use.StageResourceFile(tmp_path / "stage_resource_use.json")
+
+    figures.add(earlier)
+    figures.add({**rerun, "run_id": "first-run"})
+    figures.add(_ended("qa", run_id="first-run", status="failed"))
+    assert figures.drop_stages(["calibrate", "qa", "finalize", "package"])
+    figures.add(rerun)
+
+    assert figures.path.read_bytes() == fixture.read_bytes()
+
+
+def test_dropping_steps_writes_only_when_one_goes(tmp_path) -> None:
+    figures = resource_use.StageResourceFile(tmp_path / "figures.json")
+
+    assert not figures.drop_stages(["qa"])
+    assert not figures.path.exists()
+    figures.add(_ended("materialize"))
+    written = figures.path.stat().st_mtime_ns
+    assert not figures.drop_stages(["qa"])
+    assert figures.path.stat().st_mtime_ns == written
+    assert figures.drop_stages(["materialize"])
+    assert figures.entries() == []
+
+
+@pytest.mark.parametrize("text", ["{not json", "[1, 2]", '{"stages": []}'])
+def test_a_figures_file_that_cannot_be_read_counts_as_none_with_a_warning(
+    tmp_path, capsys, text
+) -> None:
+    figures = resource_use.StageResourceFile(tmp_path / "figures.json")
+    figures.path.write_text(text)
+
+    assert figures.entries() == []
+    assert str(figures.path) in capsys.readouterr().err
+    figures.add(_ended("materialize"))
+    assert figures.entries() == [_ended("materialize")]
+
+
+def test_the_running_step_is_shown_but_never_counted_as_ended(tmp_path) -> None:
+    figures = resource_use.StageResourceFile(tmp_path / "figures.json")
+    figures.add(_ended("input_verification"))
+
+    figures.show_running({**_ended("hmrc_spi_income_spine"), "status": "completed"})
+    shown = json.loads(figures.path.read_text())
+    assert [(entry["stage_id"], entry["status"]) for entry in shown] == [
+        ("input_verification", "completed"),
+        ("hmrc_spi_income_spine", "running"),
+    ]
+    assert figures.entries() == [_ended("input_verification")]
+
+    # A later reading replaces the running entry, and the step's end too.
+    figures.show_running({**_ended("hmrc_spi_income_spine"), "wall_seconds": 120})
+    assert [entry["stage_id"] for entry in json.loads(figures.path.read_text())] == [
+        "input_verification",
+        "hmrc_spi_income_spine",
+    ]
+    figures.add(_ended("hmrc_spi_income_spine"))
+    assert json.loads(figures.path.read_text()) == [
+        _ended("input_verification"),
+        _ended("hmrc_spi_income_spine"),
+    ]
+
+
+def test_the_recorder_keeps_a_figures_file_as_steps_end_and_while_they_run(
+    tmp_path,
+) -> None:
+    readings = ChosenReadings()
+    recorder = _recorder(readings, report_interval_seconds=60.0)
+    figures = resource_use.StageResourceFile(tmp_path / "figures.json")
+    recorder.add_stage_end_listener(figures.add)
+    recorder.add_reading_listener(figures.show_running)
+
+    recorder.start_stage("graph_evidence_capture")
+    recorder.end_stage("completed")
+    recorder.start_stage("validation")
+    readings.now = 70.0
+    recorder.read_and_report()
+
+    assert [
+        (entry["stage_id"], entry["status"])
+        for entry in json.loads(figures.path.read_text())
+    ] == [("graph_evidence_capture", "completed"), ("validation", "running")]
+    assert figures.entries() == recorder.completed_stages()
 
 
 # ---------------------------------------------------------------------------
@@ -760,6 +1130,19 @@ def test_tree_footprints_sum_the_main_process_and_its_descendants() -> None:
     assert footprints == TreeFootprints(main_process_bytes=1000, child_bytes=(200, 300))
     assert footprints.tree_bytes == 1500
     assert footprints.largest_child_bytes == 300
+    assert footprints.main_and_largest_child_bytes == 1300
+    assert (
+        TreeFootprints(
+            main_process_bytes=1000, child_bytes=()
+        ).main_and_largest_child_bytes
+        == 1000
+    )
+    assert (
+        TreeFootprints(
+            main_process_bytes=None, child_bytes=(5,)
+        ).main_and_largest_child_bytes
+        is None
+    )
 
 
 @pytest.mark.skipif(

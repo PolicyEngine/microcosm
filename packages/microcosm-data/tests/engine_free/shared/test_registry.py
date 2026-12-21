@@ -57,6 +57,7 @@ def test_available_lists_default_variant_keys_only_sorted(monkeypatch) -> None:
         engine_class="ZZSingleYearDataset",
         engine_package="policyengine-zz",
         release="microcosm-zz-2099-dense",
+        staged_bundle_repo="policyengine/populace-zz-staging",
     )
     monkeypatch.setattr(
         loader_module,
@@ -76,7 +77,29 @@ def test_available_lists_default_variant_keys_only_sorted(monkeypatch) -> None:
 def test_available_variants_lists_registered_variant_keys_sorted() -> None:
     keys = available_variants()
     assert ("us", 2024, DEFAULT_VARIANT) in keys
+    assert ("us", 2024, "local") in keys
     assert keys == sorted(keys)
+
+
+def test_us_2024_local_is_registered_with_a_complete_spec() -> None:
+    """The US local-area release has its own key, apart from the UK
+    local-area releases, each of which a ``("uk", 2025, "local-k<N>")`` key
+    names once registered."""
+    assert ("us", 2024, "local") in REGISTRY
+    spec = REGISTRY[("us", 2024, "local")]
+    assert spec.country == "us"
+    assert spec.year == 2024
+    assert spec.variant == "local" != DEFAULT_VARIANT
+    # The same repository as the US national release.
+    assert spec.hf_repo == REGISTRY[("us", 2024, DEFAULT_VARIANT)].hf_repo
+    # The older published builds declare the first name; the newest the
+    # second.
+    assert spec.filename == "populace_us_2024_acs_local.h5"
+    assert spec.build_folder_filename == "microcosm_us_2024_acs_local.h5"
+    assert spec.release == "microcosm-us-2024-local"
+    assert spec.engine_module == "policyengine_us.data"
+    assert spec.engine_class == "USSingleYearDataset"
+    assert spec.engine_package == "policyengine-us"
 
 
 def test_register_is_idempotent_for_the_same_spec() -> None:
@@ -89,6 +112,7 @@ def test_register_is_idempotent_for_the_same_spec() -> None:
         engine_class="USSingleYearDataset",
         engine_package="policyengine-us",
         release="microcosm-us-2024-national",
+        staged_bundle_repo=REGISTRY[("us", 2024, DEFAULT_VARIANT)].staged_bundle_repo,
         build_folder_filename="microcosm_us_2024.h5",
     )
     # Re-registering the identical spec must not raise (re-import safety).
@@ -107,6 +131,7 @@ def test_register_allows_distinct_variants_for_same_country_year(monkeypatch) ->
         engine_class="ZZSingleYearDataset",
         engine_package="policyengine-zz",
         release="microcosm-zz-2099-national",
+        staged_bundle_repo="policyengine/populace-zz-staging",
     )
     local = DatasetSpec(
         country="zz",
@@ -118,6 +143,7 @@ def test_register_allows_distinct_variants_for_same_country_year(monkeypatch) ->
         engine_class="ZZSingleYearDataset",
         engine_package="policyengine-zz",
         release="microcosm-zz-2099-local",
+        staged_bundle_repo="policyengine/populace-zz-staging",
     )
 
     assert register(compact) is compact
@@ -137,6 +163,7 @@ def test_register_refuses_to_shadow_a_key_with_a_different_spec() -> None:
         engine_class="USSingleYearDataset",
         engine_package="policyengine-us",
         release="microcosm-us-2024-national",
+        staged_bundle_repo="someone-else/populace-us-staging",
     )
     with pytest.raises(ValueError, match="already registered for"):
         register(conflicting)
@@ -172,7 +199,84 @@ def test_each_registry_entry_names_its_release():
     releases.json."""
     assert {spec.key: spec.release for spec in REGISTRY.values()} == {
         ("us", 2024, DEFAULT_VARIANT): "microcosm-us-2024-national",
+        ("us", 2024, "local"): "microcosm-us-2024-local",
         ("uk", 2023, DEFAULT_VARIANT): "populace-uk-2023",
         ("uk", 2025, DEFAULT_VARIANT): "microcosm-uk-2024-25-national",
         ("uk", 2025, "dense"): "microcosm-uk-2024-25-dense",
     }
+
+
+#: The repository that receives staged bundles of the US releases' builds.
+US_STAGING_REPOSITORY = "policyengine/populace-us-staging"
+
+
+def test_each_us_release_stages_its_bundles_in_the_us_staging_repository():
+    """Both US releases, the national one and the local-area one, name the US
+    staging repository, where the US builds' staging run files already go."""
+    us_entries = {
+        spec.release: spec.staged_bundle_repo
+        for spec in REGISTRY.values()
+        if spec.country == "us"
+    }
+    assert us_entries == {
+        "microcosm-us-2024-national": US_STAGING_REPOSITORY,
+        "microcosm-us-2024-local": US_STAGING_REPOSITORY,
+    }
+
+
+def test_each_uk_release_stages_its_bundles_in_its_own_release_repository():
+    """The UK releases keep the repository UK builds staged their bundles in
+    before the registry named one: each release's own repository."""
+    uk_entries = [spec for spec in REGISTRY.values() if spec.country == "uk"]
+    assert len(uk_entries) == 3
+    assert all(spec.staged_bundle_repo == spec.hf_repo for spec in uk_entries)
+
+
+def test_every_registry_entry_names_a_staged_bundle_repository():
+    assert REGISTRY
+    assert all(spec.staged_bundle_repo for spec in REGISTRY.values())
+
+
+def test_spec_for_release_returns_the_entry_that_names_the_release():
+    spec = registry_module.spec_for_release("microcosm-uk-2024-25-dense")
+    assert spec is REGISTRY[("uk", 2025, "dense")]
+
+
+def test_spec_for_release_refuses_a_release_no_entry_names():
+    with pytest.raises(ValueError, match="microcosm-zz-2099-national"):
+        registry_module.spec_for_release("microcosm-zz-2099-national")
+
+
+def test_spec_for_release_refuses_a_release_two_entries_name(monkeypatch):
+    """Two entries naming one release do not say which repository is meant."""
+    first = DatasetSpec(
+        country="zz",
+        year=2099,
+        variant="compact",
+        hf_repo="policyengine/populace-zz",
+        filename="populace_zz_2099.h5",
+        engine_module="policyengine_zz.data",
+        engine_class="ZZSingleYearDataset",
+        engine_package="policyengine-zz",
+        release="microcosm-zz-2099-national",
+        staged_bundle_repo="policyengine/populace-zz-staging",
+    )
+    second = DatasetSpec(
+        country="zz",
+        year=2099,
+        variant="dense",
+        hf_repo="policyengine/populace-zz",
+        filename="populace_zz_2099_dense.h5",
+        engine_module="policyengine_zz.data",
+        engine_class="ZZSingleYearDataset",
+        engine_package="policyengine-zz",
+        release="microcosm-zz-2099-national",
+        staged_bundle_repo="policyengine/populace-zz-staging",
+    )
+    monkeypatch.setattr(
+        registry_module,
+        "REGISTRY",
+        {**registry_module.REGISTRY, first.key: first, second.key: second},
+    )
+    with pytest.raises(ValueError, match="2 entries"):
+        registry_module.spec_for_release("microcosm-zz-2099-national")

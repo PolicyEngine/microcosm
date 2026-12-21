@@ -607,6 +607,7 @@ def _collect_executable_content(
                 _is_executable_key(key)
                 and not declared_kernel_loader
                 and not compiler_identity_field
+                and not _is_release_input_column_key(key=key, location=location)
             ):
                 offenders.append(child_location)
             if (
@@ -814,6 +815,22 @@ def _is_reconciliation_raw_fact_keys(*, key: str, value: object, parent: dict) -
     )
 
 
+def _is_release_input_column_key(*, key: str, location: str) -> bool:
+    """Admit an engine variable name as a release-coverage column key.
+
+    ``release_input_coverage_manifest.json`` keys its ``columns`` by the
+    PolicyEngine input each row covers. ``years_since_us_entry``
+    (microcosm#776) holds the token ``entry``, but a column name is data the
+    release gate reads, never an entrypoint. Only a plain snake_case name in
+    that one mapping is admitted, and its row is still scanned.
+    """
+
+    return (
+        location.endswith("/release_input_coverage_manifest.json.columns")
+        and re.fullmatch(r"[a-z][a-z0-9_]*", key) is not None
+    )
+
+
 def _is_compiler_identity_field(
     *,
     key: str,
@@ -848,15 +865,24 @@ def _is_compiler_identity_field(
     # addressing data, never an entrypoint; the colon separates the key kind
     # from its digest and the digest can happen to start with a letter. A
     # diagnostic reference pins the same identity as its ``ledger_fact_key``.
-    # A composed ``sum`` selector pins a non-empty list of unique aggregate
-    # fact keys under ``ledger_selector.aggregate_fact_key``.
+    # A composed ``sum`` selector or ``scaled_by_ratio`` numerator operand pins
+    # a non-empty list of unique aggregate fact keys under
+    # ``ledger_selector.aggregate_fact_key`` or
+    # ``value_operands[i].aggregate_fact_key``.
     ledger_fact_identity = (
         key in {"aggregate_fact_key", "ledger_fact_key"}
         and isinstance(value, str)
         and re.fullmatch(r"ledger\.[a-z_]+\.v\d+:[0-9a-f]{24}", value) is not None
     ) or (
         key == "aggregate_fact_key"
-        and ancestry[-1:] == ("ledger_selector",)
+        and (
+            ancestry[-1:] == ("ledger_selector",)
+            or (
+                len(ancestry) >= 2
+                and ancestry[-2] == "value_operands"
+                and type(ancestry[-1]) is int
+            )
+        )
         and isinstance(value, list)
         and bool(value)
         and all(

@@ -398,8 +398,9 @@ def test_the_central_land_is_the_cells_land_per_home_capped_at_a_share_of_value(
 ) -> None:
     """Workstream 4 of #1521: a row read at its cell gets the cell's land per
     home, and a fallback row its region's share × its home value, each capped
-    at the cap share × its home's value. Land at the share is the row's share
-    × its home's value, uncapped."""
+    at the cap share × its home's value; the land before the cap is that land
+    uncapped, and zero on every other row. Land at the share is the row's
+    share × its home's value, uncapped."""
 
     cells, kappa = data.draw(_cells())
     households = data.draw(_households_for(cells))
@@ -417,6 +418,7 @@ def test_the_central_land_is_the_cells_land_per_home_capped_at_a_share_of_value(
         )
     }
     expected = np.zeros(len(households))
+    before_cap = np.zeros(len(households))
     for i, (msoa, band) in enumerate(
         zip(households["msoa_code"], households["council_tax_band"], strict=True)
     ):
@@ -427,7 +429,15 @@ def test_the_central_land_is_the_cells_land_per_home_capped_at_a_share_of_value(
         else:
             continue
         expected[i] = min(land, cap_share * value[i])
+        before_cap[i] = land
     assert frame[overlay.LAND_COLUMN].tolist() == pytest.approx(expected.tolist())
+    assert frame[overlay.LAND_BEFORE_CAP_COLUMN].tolist() == pytest.approx(
+        before_cap.tolist()
+    )
+    assert np.all(
+        frame[overlay.LAND_COLUMN].to_numpy()
+        <= frame[overlay.LAND_BEFORE_CAP_COLUMN].to_numpy()
+    )
     looked_up = np.isin(source, [overlay.SOURCE_CELL, *overlay.REGION_SOURCES])
     assert frame[overlay.LAND_AT_SHARE_COLUMN].tolist() == pytest.approx(
         np.where(looked_up, share * value, 0.0).tolist()

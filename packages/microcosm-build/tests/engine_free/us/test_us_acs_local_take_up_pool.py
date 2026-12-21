@@ -8,8 +8,10 @@ over the ACS households. With materialize's worker plan each run writes its
 view's household batches to files, once per view, and runs them in workers
 of the shared pool (:mod:`microcosm.build.worker_pool`). These tests cover:
 
-- how many workers each run plans, and their limits
-  (:func:`~microcosm.build.us_runtime.local_take_up_pool.plan_local_take_up_workers`);
+- that the shared pooled-stage planner plans each run when it starts
+  (:data:`microcosm.build.pool_planner.LOCAL_AREA_STAGES`, tracker task
+  3.1 · 2), and that a run of one batch, or with no room for one worker,
+  runs in the step's process;
 - the assignment file's bytes, its digest and the take-up columns of a pooled
   step against a serial step, at one, two and three workers;
 - that the batch files are written once per view, and that the Medicaid run
@@ -41,20 +43,16 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build import stage_cost_model
+from microcosm.build.stage_cost_model import read_stage_cost_model_document
 from microcosm.build.us_runtime import local_take_up_pool
-from microcosm.build.us_runtime.local_materialize_pool import (
-    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
-    MaterializeChunkFiles,
-    plan_local_materialize_workers,
-)
-from microcosm.build.us_runtime.local_take_up_pool import (
-    FootprintPeakSampler,
-    LocalTakeUpWorkerPlan,
-    plan_local_take_up_workers,
-    take_up_worker_peak_bytes,
-)
+from microcosm.build.us_runtime.local_materialize_pool import MaterializeChunkFiles
+from microcosm.build.us_runtime.local_take_up_pool import FootprintPeakSampler
 from microcosm.build.worker_pool import WorkerPoolUnitError
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    armed_local_gate_battery,
+)
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import load_tool_module
 from test_support.microcosm_build.us_local_take_up_pool import (
     ENGINE_LOG,
@@ -73,6 +71,20 @@ from test_support.microcosm_build.worker_pool_identity import (
 
 _GIB = 2**30
 _PLENTY_OF_FREE_MEMORY = 1024 * _GIB
+#: The setting the materialize stage's pools read (``workers_setting`` of
+#: ``pool_planner.LOCAL_AREA_STAGES``).
+SETTING = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
+#: A cost model with no entry for the take-up runs: the planner plans each
+#: with its interim figures, so these tests do not change when a refresh
+#: records a pooled local-area build in the packaged model.
+EMPTY_MODEL = read_stage_cost_model_document(
+    {
+        "kind": stage_cost_model.MODEL_KIND,
+        "schema_version": stage_cost_model.SCHEMA_VERSION,
+        "runs_kept": stage_cost_model.RUNS_KEPT,
+        "entries": [],
+    }
+)
 
 
 @pytest.fixture(autouse=True)
@@ -88,170 +100,6 @@ def _plenty_of_free_memory(monkeypatch):
     monkeypatch.setattr(
         worker_pool_module, "_free_memory_bytes", lambda: _PLENTY_OF_FREE_MEMORY
     )
-
-
-def _materialize_plan(value: str | None = None, *, memory_gib=128, cores=18):
-    environment = {}
-    if value is not None:
-        environment[LOCAL_MATERIALIZE_WORKERS_VARIABLE] = value
-    return plan_local_materialize_workers(
-        environment,
-        total_memory_bytes=memory_gib * _GIB,
-        usable_cores=cores,
-        batch_size=5_000,
-    )
-
-
-# ---------------------------------------------------------------------------
-# How many workers, and their limits
-# ---------------------------------------------------------------------------
-
-
-def test_one_workers_planned_peak_follows_the_engine_run_size() -> None:
-    """6 GiB for runs of up to 2,000 households and 8 GiB up to 5,000, as
-    materialize's chunks plan; 16 GiB for more, for one run of every
-    household and for a size not known (Anthony, 7 December 2026)."""
-
-    assert [
-        take_up_worker_peak_bytes(size) // _GIB
-        for size in (1, 2_000, 2_001, 5_000, 5_001, 40_000, 0, None)
-    ] == [6, 6, 8, 8, 16, 16, 16, 16]
-
-
-def test_the_formula_counts_this_process_at_its_measured_footprint() -> None:
-    """On the 128 GiB, 18-core build Mac the budget is 96 GiB. With this
-    process at 20 GiB, 76 GiB remain: four workers of 16 GiB for runs of
-    40,000 households, each capped at 19 GiB. With 4 cores (Modal's heavy
-    class) the cores bound the count at three, capped at a third of 76 GiB."""
-
-    plan = plan_local_take_up_workers(
-        _materialize_plan(),
-        parent_footprint_bytes=20 * _GIB,
-        batch_size=40_000,
-    )
-    assert isinstance(plan, LocalTakeUpWorkerPlan)
-    assert (plan.serial, plan.workers, plan.chosen_by) == (False, 4, "formula")
-    assert plan.worker_peak_bytes == 16 * _GIB
-    assert plan.memory_cap_bytes == 19 * _GIB
-    assert plan.max_units_per_worker == 2
-    assert plan.planned_peak_bytes == (20 + 4 * 16) * _GIB
-    assert plan.record() == {
-        "mode": "pooled",
-        "chosen_by": "formula",
-        "serial_reason": None,
-        "workers": 4,
-        "batch_size": 40_000,
-        "worker_peak_bytes": 16 * _GIB,
-        "memory_budget_bytes": 96 * _GIB,
-        "parent_footprint_bytes": 20 * _GIB,
-        "parent_planned_bytes": 20 * _GIB,
-        "planned_peak_bytes": 84 * _GIB,
-        "memory_cap_bytes": 19 * _GIB,
-        "max_units_per_worker": 2,
-    }
-    line = plan.describe("Engine pre-pass uncapped_ssi")
-    assert line.startswith("Engine pre-pass uncapped_ssi: up to 4 pool workers")
-    assert "capped at 19.00 GiB and replaced after 2 batches" in line
-
-    modal = plan_local_take_up_workers(
-        _materialize_plan(cores=4),
-        parent_footprint_bytes=20 * _GIB,
-        batch_size=40_000,
-    )
-    assert (modal.workers, modal.memory_cap_bytes) == (3, 76 * _GIB // 3)
-
-    small = plan_local_take_up_workers(
-        _materialize_plan(),
-        parent_footprint_bytes=20 * _GIB,
-        batch_size=2_000,
-    )
-    assert (small.workers, small.worker_peak_bytes) == (12, 6 * _GIB)
-    assert small.memory_cap_bytes == 76 * _GIB // 12
-
-
-def test_no_room_for_one_worker_runs_the_batches_in_this_process() -> None:
-    """On 32 GiB the budget is 24 GiB; beside a 20 GiB process there is no
-    room for a 16 GiB worker, so the run is serial, as before the pool."""
-
-    plan = plan_local_take_up_workers(
-        _materialize_plan(memory_gib=32, cores=10),
-        parent_footprint_bytes=20 * _GIB,
-        batch_size=40_000,
-    )
-    assert plan.serial is True
-    assert plan.workers is None
-    assert plan.serial_reason == "no_room"
-    assert plan.record()["mode"] == "serial"
-    assert "batches run in this process alone (no room for one worker" in (
-        plan.describe("Engine pre-pass is_medicaid_eligible")
-    )
-    with pytest.raises(ValueError, match="serial take-up plan starts no pool"):
-        plan.pool_settings(batches=3)
-
-
-def test_the_operators_count_or_serial_applies_to_the_take_up_runs() -> None:
-    counted = plan_local_take_up_workers(
-        _materialize_plan("3", memory_gib=32, cores=10),
-        parent_footprint_bytes=30 * _GIB,
-        batch_size=40_000,
-    )
-    assert (counted.serial, counted.workers) == (False, 3)
-    assert counted.chosen_by == f"{LOCAL_MATERIALIZE_WORKERS_VARIABLE}=3"
-    # No room within the budget: each worker is capped at its planned peak.
-    assert counted.memory_cap_bytes == 16 * _GIB
-
-    serial = plan_local_take_up_workers(
-        _materialize_plan("serial"),
-        parent_footprint_bytes=1 * _GIB,
-        batch_size=100,
-    )
-    assert (serial.serial, serial.serial_reason) == (True, "setting")
-    assert serial.chosen_by == f"{LOCAL_MATERIALIZE_WORKERS_VARIABLE}=serial"
-
-
-def test_a_footprint_that_cannot_be_read_is_planned_at_six_gib() -> None:
-    plan = plan_local_take_up_workers(
-        _materialize_plan(), parent_footprint_bytes=None, batch_size=40_000
-    )
-    assert plan.parent_planned_bytes == 6 * _GIB
-    assert plan.parent_footprint_bytes is None
-    assert plan.workers == 5
-    assert plan.memory_cap_bytes == 18 * _GIB
-
-
-def test_the_printed_plan_says_whether_its_planned_peak_is_within_the_budget() -> None:
-    """An operator's count can plan above the budget, and the printed plan
-    says so, as materialize's does; the formula's plan is within it. A run
-    size that is not known is printed as such, and a size of 0 or below, one
-    batch of every household, as that."""
-
-    operator = plan_local_take_up_workers(
-        _materialize_plan("3", memory_gib=32),
-        parent_footprint_bytes=20 * _GIB,
-        batch_size=40_000,
-    )
-    assert operator.planned_peak_bytes > operator.memory_budget_bytes
-    assert "above the budget of" in operator.describe("Engine pre-pass uncapped_ssi")
-    formula = plan_local_take_up_workers(
-        _materialize_plan(), parent_footprint_bytes=20 * _GIB, batch_size=40_000
-    )
-    assert formula.planned_peak_bytes <= formula.memory_budget_bytes
-    assert "within the budget of" in formula.describe("Engine pre-pass uncapped_ssi")
-    size_not_known = plan_local_take_up_workers(
-        _materialize_plan(), parent_footprint_bytes=20 * _GIB, batch_size=None
-    )
-    assert "of a size not known" in size_not_known.describe(
-        "Engine pre-pass uncapped_ssi"
-    )
-    for every_household in (0, -1):
-        one_batch = plan_local_take_up_workers(
-            _materialize_plan(),
-            parent_footprint_bytes=20 * _GIB,
-            batch_size=every_household,
-        )
-        assert "engine runs of every household" in one_batch.describe(
-            "Engine pre-pass uncapped_ssi"
-        ), every_household
 
 
 def test_the_footprint_sampler_reads_while_entered_and_stops_its_thread(
@@ -287,9 +135,14 @@ def test_the_footprint_sampler_reads_while_entered_and_stops_its_thread(
     assert unreadable.peak_bytes is None
 
 
-def test_the_pool_starts_no_more_workers_than_batches_and_hands_on_the_lock_check(
+def test_a_run_s_pool_hands_on_the_lock_check_and_a_worker_s_planned_peak(
     monkeypatch,
 ) -> None:
+    """A run's pool starts no more workers than its batches, each worker is
+    handed this process's policyengine-us lock-check record and replaced
+    after two batches, and new batches and worker starts wait while free
+    memory, less what busy workers may still grow by, is below one worker's
+    planned peak, as in the build's other pools (tracker task 2.6 · 3)."""
     import microcosm.build.us_runtime.take_up_contract as take_up_contract
 
     monkeypatch.setattr(
@@ -297,61 +150,75 @@ def test_the_pool_starts_no_more_workers_than_batches_and_hands_on_the_lock_chec
         "us_engine_abi_lock_check_environment",
         lambda: {"MICROCOSM_TEST_LOCK_CHECK": "checked"},
     )
-    plan = plan_local_take_up_workers(
-        _materialize_plan(), parent_footprint_bytes=20 * _GIB, batch_size=40_000
+    module = load_tool_module()
+    planning = module._LocalPoolPlanning(
+        {}, model=EMPTY_MODEL, total_memory_bytes=128 * _GIB, usable_cores=18
     )
-    settings = plan.pool_settings(batches=2)
-    assert settings.workers == 2
-    assert settings.memory_cap_bytes == 19 * _GIB
+    plan = planning.plan("december_ssi_amounts", units=9, maximum_batch_size=40_000)
+    settings = module._local_pool_settings(plan, units=9)
+    assert settings.workers == plan.workers
+    assert settings.memory_cap_bytes == plan.memory_cap_bytes
     assert settings.max_units_per_worker == 2
+    assert settings.planned_worker_peak_bytes == 16 * _GIB
     assert settings.worker_environment == {"MICROCOSM_TEST_LOCK_CHECK": "checked"}
-    assert plan.pool_settings(batches=9).workers == 4
+    assert module._local_pool_settings(plan, units=2).workers == min(2, plan.workers)
 
 
-def test_new_batches_and_worker_starts_wait_for_a_worker_s_peak_of_free_memory(
-    monkeypatch,
-) -> None:
-    """The pool's settings carry one worker's planned peak for the run's
-    batch size, 6 GiB up to 2,000 households, 8 GiB up to 5,000 and 16 GiB
-    above, so new batches and worker starts wait while free memory, less what
-    busy workers may still grow by, is below it, as in materialize's pool and
-    the build's other pools (tracker task 2.6 · 3; Anthony, 11 December 2026).
-    The printed plan says so; a serial plan starts no pool."""
+class _ViewWithNoHouseholds:
+    """A prepared view with no households, as far as a take-up engine run
+    reads it."""
 
-    import microcosm.build.us_runtime.take_up_contract as take_up_contract
+    entities = ()
+
+    def n(self, entity: str) -> int:
+        return 0
+
+
+def test_a_view_with_no_households_plans_no_pool(monkeypatch, tmp_path) -> None:
+    """A view with no households has no batch to plan (review round 1 of
+    tracker task 3.1 · 2): the run computes it in this process, sends no
+    plan to ``report_pool`` and records none, rather than a plan of one
+    batch that never existed."""
+    module = load_tool_module()
+    import build_us_fiscal_refresh_release as release
 
     monkeypatch.setattr(
-        take_up_contract, "us_engine_abi_lock_check_environment", lambda: {}
+        module, "_prepass_view_contract", lambda view, *, summary_path: None
     )
-    for batch_size, peak_gib in ((2_000, 6), (5_000, 8), (40_000, 16)):
-        plan = plan_local_take_up_workers(
-            _materialize_plan(),
-            parent_footprint_bytes=20 * _GIB,
-            batch_size=batch_size,
-        )
-        settings = plan.pool_settings(batches=7)
-        assert settings.planned_worker_peak_bytes == peak_gib * _GIB, batch_size
-    assert plan.describe("Engine pre-pass uncapped_ssi").endswith(
-        " New batches and worker starts wait while this machine's free memory, "
-        "less what busy workers may still grow by to reach 16.00 GiB each, is "
-        "below 16.00 GiB."
-    )
-    serial = plan_local_take_up_workers(
-        _materialize_plan("serial"),
-        parent_footprint_bytes=20 * _GIB,
-        batch_size=40_000,
-    )
-    assert "free memory" not in serial.describe("Engine pre-pass uncapped_ssi")
+    loop_calls: list[int] = []
+
+    def empty_loop(view, **options):
+        loop_calls.append(view.n("household"))
+        return np.zeros(0, dtype=np.float64)
+
+    monkeypatch.setattr(release, "_ssi_person_uncapped_amount", empty_loop)
+    reports: list[str] = []
+    with module._TakeUpEngineRuns(
+        summary_path=tmp_path / "staging.summary.json",
+        hh_chunk=_HH_CHUNK,
+        workers=_planning(module, "2"),
+        batch_directory=tmp_path / "batches",
+        report_pool=lambda stage_name, record: reports.append(stage_name),
+    ) as engine:
+        values = engine.values(_ViewWithNoHouseholds(), variable="uncapped_ssi")
+    assert len(values) == 0
+    assert loop_calls == [0]
+    assert reports == []
+    [record] = engine.records
+    assert record["plan"] is None
+    assert (record["households"], record["persons"]) == (0, 0)
+    assert "batches" not in record
 
 
 # ---------------------------------------------------------------------------
 # A pooled step against a serial step
 # ---------------------------------------------------------------------------
 
-#: Households per engine run: the 40 donor households in one batch, the 600
-#: ACS households in six.
+#: Households per engine run: the 200 donor households in two batches, the
+#: 600 ACS households in six. A run of one batch runs in the step's process
+#: (tracker task 3.1 · 2), so each view has more than one.
 _HH_CHUNK = 100
-_DONOR_HOUSEHOLDS, _ACS_HOUSEHOLDS = 40, 600
+_DONOR_HOUSEHOLDS, _ACS_HOUSEHOLDS = 200, 600
 
 
 def _take_up_fixtures():
@@ -367,12 +234,14 @@ def _take_up_fixtures():
     return fixtures
 
 
-def _pooled_plan(value: str):
-    return plan_local_materialize_workers(
-        {LOCAL_MATERIALIZE_WORKERS_VARIABLE: value},
-        total_memory_bytes=64 * _GIB,
+def _planning(module, value: str | None = None, *, memory_gib: int = 64):
+    """The materialize stage's request to plan each pool when it starts, on
+    a machine of ``memory_gib`` and 8 cores."""
+    return module._LocalPoolPlanning(
+        {} if value is None else {SETTING: value},
+        model=EMPTY_MODEL,
+        total_memory_bytes=memory_gib * _GIB,
         usable_cores=8,
-        batch_size=5_000,
     )
 
 
@@ -424,31 +293,44 @@ class _TakeUpRuns:
         workers=None,
         batch_directory=None,
         hh_chunk: int = _HH_CHUNK,
+        report_pool=None,
     ):
         """The step, with each process's stand-in engine log."""
 
         log_directory = self.tmp_path / f"engine-log-{label}"
         log_directory.mkdir()
         self.monkeypatch.setenv(ENGINE_LOG, str(log_directory))
-        result, receipt = self.module._with_local_ssi_medicaid_take_up(
-            self.frame(),
-            seed=5,
-            targets=self.targets,
-            summary_path=self.tmp_path / "staging.summary.json",
-            hh_chunk=hh_chunk,
-            workers=workers,
-            batch_directory=batch_directory,
-            worker_setup=install_take_up_stand_in,
-        )
+        # Materialize arms the gate battery the step's signal check goes
+        # through (microcosm#1585 item 11); each run here arms its own.
+        with armed_local_gate_battery(self.module, self.tmp_path / f"gates-{label}"):
+            result, receipt = self.module._with_local_ssi_medicaid_take_up(
+                self.frame(),
+                seed=5,
+                targets=self.targets,
+                summary_path=self.tmp_path / "staging.summary.json",
+                hh_chunk=hh_chunk,
+                workers=workers,
+                batch_directory=batch_directory,
+                worker_setup=install_take_up_stand_in,
+                **({} if report_pool is None else {"report_pool": report_pool}),
+            )
         return result, receipt, engine_log(log_directory)
 
-    def pooled(self, workers: int, *, label: str, hh_chunk: int = _HH_CHUNK):
+    def pooled(
+        self,
+        workers: int,
+        *,
+        label: str,
+        hh_chunk: int = _HH_CHUNK,
+        report_pool=None,
+    ):
         batch_directory = self.tmp_path / f"batches-{label}"
         result, receipt, engines = self.run(
             label=label,
-            workers=_pooled_plan(str(workers)),
+            workers=_planning(self.module, str(workers)),
             batch_directory=batch_directory,
             hh_chunk=hh_chunk,
+            report_pool=report_pool,
         )
         assert not batch_directory.exists(), label
         return result, receipt, engines
@@ -490,23 +372,83 @@ def test_pooled_runs_give_the_serial_assignment_at_any_worker_count(
     assert canonical_result_bytes(pooled) == canonical_result_bytes(serial)
 
 
-def test_views_that_fit_in_one_batch_give_the_serial_assignment(
-    monkeypatch, tmp_path
-) -> None:
+def test_views_that_fit_in_one_batch_run_in_this_process(monkeypatch, tmp_path) -> None:
     """With ``--hh-chunk`` above each view's households every run is one
-    batch: a worker computes a selection of all the view's households, where
-    the serial loop computes the view itself. The assignment is the same."""
-
+    batch, and the shared planner runs a run of one batch in this process
+    (tracker task 3.1 · 2): no batch file is written, no worker starts, the
+    plan says why, and the assignment is the serial step's."""
     runs = _TakeUpRuns(monkeypatch, tmp_path)
     serial_result, serial_receipt, _ = runs.run(label="serial", hh_chunk=1_000)
     serial = runs.outputs(serial_result, serial_receipt, label="serial")
     result, receipt, engines = runs.pooled(2, label="two", hh_chunk=1_000)
-    assert os.getpid() not in engines
+    assert set(engines) == {os.getpid()}
     engine_runs = receipt["engine_prepass"].get("engine_runs")
     assert engine_runs is not None
-    assert [entry["batches"] for entry in engine_runs] == [1, 1, 1, 1]
+    for entry in engine_runs:
+        plan = entry["plan"]
+        assert plan["mode"] == "serial"
+        assert plan["units"] == 1
+        assert "it has one household batch" in plan["reason"]
+        assert "batches" not in entry
     pooled = runs.outputs(result, receipt, label="pooled")
     assert canonical_result_bytes(pooled) == canonical_result_bytes(serial)
+
+
+def test_each_run_is_planned_by_the_shared_planner_when_it_starts(
+    monkeypatch, tmp_path
+) -> None:
+    """Each engine run's plan is the pooled-stage planner's local-area stage
+    of its pass, with 1 GiB reserved for the run's results beside this
+    process's footprint, one unit per batch, its largest batch's
+    households, the stage's interim worker figure, the setting the
+    materialize stage reads, and the run's sample fraction. (When the
+    footprint is read is not checked here.)"""
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    _result, receipt, _engines = runs.pooled(2, label="two")
+    engine_runs = receipt["engine_prepass"]["engine_runs"]
+    stages = {
+        "uncapped_ssi": "december_ssi_amounts",
+        "is_medicaid_eligible": "medicaid_eligibility",
+    }
+    for entry in engine_runs:
+        plan = entry["plan"]
+        assert plan["stage"] == stages[entry["variable"]]
+        assert plan["mode"] == "pooled"
+        assert plan["chosen_by"] == f"{SETTING}=2"
+        assert plan["workers"] == 2
+        assert plan["units"] == entry["batches"]
+        assert plan["maximum_batch_size"] == _HH_CHUNK
+        assert plan["worker_peak_bytes"] == 6 * _GIB
+        assert plan["max_units_per_worker"] == 2
+        assert plan["parent_at_start"]["reserved_bytes"] == {"its results": _GIB}
+        assert plan["figures"]["sample_fraction"] == 1.0
+
+
+def test_no_room_for_one_worker_runs_the_take_up_runs_in_this_process(
+    monkeypatch, tmp_path
+) -> None:
+    """A 4 GiB machine's 3 GiB budget has no room for a 6 GiB worker beside
+    this process and the run's results, so each run computes its batches in
+    this process, as before the pool, and the plan says why."""
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    batch_directory = tmp_path / "batches-small"
+    result, receipt, engines = runs.run(
+        label="small",
+        workers=_planning(runs.module, memory_gib=4),
+        batch_directory=batch_directory,
+    )
+    assert set(engines) == {os.getpid()}
+    assert not batch_directory.exists()
+    for entry in receipt["engine_prepass"]["engine_runs"]:
+        assert entry["plan"]["mode"] == "serial"
+        assert entry["plan"]["chosen_by"] == "planner"
+        assert "no room for one pool worker of 6.00 GiB" in entry["plan"]["reason"]
+    serial_result, serial_receipt, _ = runs.run(label="serial")
+    assert canonical_result_bytes(
+        runs.outputs(result, receipt, label="small")
+    ) == canonical_result_bytes(
+        runs.outputs(serial_result, serial_receipt, label="none")
+    )
 
 
 def test_each_view_is_written_once_and_each_worker_runs_only_its_batches(
@@ -528,27 +470,26 @@ def test_each_view_is_written_once_and_each_worker_runs_only_its_batches(
     monkeypatch.setattr(MaterializeChunkFiles, "write", classmethod(counted_write))
     _result, _receipt, engines = runs.pooled(3, label="three")
 
-    assert writes == [1, _ACS_HOUSEHOLDS // _HH_CHUNK]
+    assert writes == [_DONOR_HOUSEHOLDS // _HH_CHUNK, _ACS_HOUSEHOLDS // _HH_CHUNK]
     assert os.getpid() not in engines
     frame = runs.frame()
     household_ids = frame.table("household")["household_id"].to_numpy()
     donor = household_ids[:_DONOR_HOUSEHOLDS]
     acs = household_ids[_DONOR_HOUSEHOLDS:]
     expected = Counter()
-    for variable in ("uncapped_ssi", "is_medicaid_eligible"):
-        expected[(variable, 1, 1, tuple(int(value) for value in donor))] += 1
-    batches = len(acs) // _HH_CHUNK
-    for variable in ("uncapped_ssi", "is_medicaid_eligible"):
-        for batch in range(batches):
-            households = acs[batch * _HH_CHUNK : (batch + 1) * _HH_CHUNK]
-            expected[
-                (
-                    variable,
-                    batch + 1,
-                    batches,
-                    tuple(int(value) for value in households),
-                )
-            ] += 1
+    for view in (donor, acs):
+        batches = len(view) // _HH_CHUNK
+        for variable in ("uncapped_ssi", "is_medicaid_eligible"):
+            for batch in range(batches):
+                households = view[batch * _HH_CHUNK : (batch + 1) * _HH_CHUNK]
+                expected[
+                    (
+                        variable,
+                        batch + 1,
+                        batches,
+                        tuple(int(value) for value in households),
+                    )
+                ] += 1
     ran = Counter(
         (
             event["variable"],
@@ -599,7 +540,7 @@ def test_the_acs_medicaid_run_sees_the_ssi_take_up_the_step_assigned(
     acs_runs = {"uncapped_ssi": [], "is_medicaid_eligible": []}
     for events in engines.values():
         for event in events:
-            if event["batches"] > 1:
+            if event["households"][0] in acs_households:
                 acs_runs[event["variable"]].append(event)
     assert len(acs_runs["is_medicaid_eligible"]) == _ACS_HOUSEHOLDS // _HH_CHUNK
     for variable, events in acs_runs.items():
@@ -637,7 +578,7 @@ def test_the_receipt_records_each_runs_plan_batches_and_pool(
         _ACS_HOUSEHOLDS,
         _ACS_HOUSEHOLDS,
     ]
-    assert [entry["batches"] for entry in engine_runs] == [1, 1, 6, 6]
+    assert [entry["batches"] for entry in engine_runs] == [2, 2, 6, 6]
     assert [entry["batch_files"] for entry in engine_runs] == [
         "written",
         "reused",
@@ -647,7 +588,7 @@ def test_the_receipt_records_each_runs_plan_batches_and_pool(
     for entry in engine_runs:
         assert entry["plan"]["mode"] == "pooled"
         assert entry["plan"]["workers"] == 2
-        assert entry["plan"]["batch_size"] == _HH_CHUNK
+        assert entry["plan"]["maximum_batch_size"] == _HH_CHUNK
         assert entry["plan"]["worker_peak_bytes"] == 6 * _GIB
         assert entry["pool_workers"] == min(2, entry["batches"])
         assert entry["pool"]["units_completed"] == entry["batches"]
@@ -656,6 +597,96 @@ def test_the_receipt_records_each_runs_plan_batches_and_pool(
         assert [stat["batch"] for stat in stats] == list(range(1, entry["batches"] + 1))
         assert sum(stat["persons"] for stat in stats) == entry["persons"]
         assert os.getpid() not in {stat["worker_pid"] for stat in stats}
+
+
+def test_each_run_reports_its_plan_then_its_pool_under_its_pool_s_name(
+    monkeypatch, tmp_path
+) -> None:
+    """Tracker task 3.1 · 2: each engine run hands ``report_pool`` its plan
+    before any batch file is written, and its plan and pool's report once
+    the pool has closed, under the name the release build gives the run of
+    the same pass. The report is the planner's pool record
+    (``pool_report_record``), with the largest footprint read from any
+    worker."""
+
+    from microcosm.build import worker_pool
+    from microcosm.build.pool_planner import LOCAL_AREA_STAGES
+
+    pool_report_record = worker_pool.pool_report_record
+
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    batch_directory = tmp_path / "batches-two"
+    reports: list[tuple[str, dict, int]] = []
+
+    def report_pool(pool_name: str, record: dict) -> None:
+        files = len(list(batch_directory.iterdir())) if batch_directory.exists() else 0
+        reports.append((pool_name, record, files))
+
+    _result, receipt, _engines = runs.pooled(2, label="two", report_pool=report_pool)
+
+    engine_runs = receipt["engine_prepass"]["engine_runs"]
+    names = {
+        "uncapped_ssi": "december_ssi_amounts",
+        "is_medicaid_eligible": "medicaid_eligibility",
+    }
+    assert set(names.values()) <= set(LOCAL_AREA_STAGES)
+    expected_names = []
+    for entry in engine_runs:
+        expected_names += [names[entry["variable"]]] * 2
+    assert [name for name, _record, _files in reports] == expected_names
+    report_keys = set(pool_report_record(_a_pool_report()))
+    for index, entry in enumerate(engine_runs):
+        (_name, planned, _files_then), (_same, closed, _files_after) = reports[
+            2 * index : 2 * index + 2
+        ]
+        assert planned == {"plan": entry["plan"]}
+        assert closed["plan"] == entry["plan"]
+        assert set(closed["pool"]) == report_keys
+        assert closed["pool"]["units_completed"] == entry["batches"]
+        assert closed["pool"]["peak_worker_memory_bytes"] > 0
+    # Each plan arrives before its run writes any batch file: the donor SSI
+    # run's before the donor view's two files, and the ACS SSI run's while
+    # the donor view's files are still there, before the ACS view's six.
+    assert [files for _name, record, files in reports if "pool" not in record] == [
+        0,
+        2,
+        2,
+        6,
+    ]
+
+
+def test_a_run_planned_in_this_process_reports_only_its_plan(
+    monkeypatch, tmp_path
+) -> None:
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    reports: list[tuple[str, dict]] = []
+    runs.run(
+        label="serial-setting",
+        workers=_planning(runs.module, "serial"),
+        batch_directory=tmp_path / "batches-serial",
+        report_pool=lambda pool_name, record: reports.append((pool_name, record)),
+    )
+    assert [name for name, _record in reports] == [
+        "december_ssi_amounts",
+        "medicaid_eligibility",
+        "december_ssi_amounts",
+        "medicaid_eligibility",
+    ]
+    assert all(set(record) == {"plan"} for _name, record in reports)
+    assert {record["plan"]["mode"] for _name, record in reports} == {"serial"}
+
+
+def _a_pool_report():
+    from microcosm.build.worker_pool import WorkerPoolReport
+
+    return WorkerPoolReport(
+        worker_starts=1,
+        units_completed=1,
+        failed_attempts=(),
+        max_live_workers=1,
+        peak_worker_memory_bytes=1,
+        workers_stopped_over_cap=0,
+    )
 
 
 def test_the_receipt_records_each_workers_peak(monkeypatch, tmp_path) -> None:
@@ -771,7 +802,7 @@ def test_a_serial_setting_runs_the_step_here_with_no_batch_file(
     left.write_bytes(b"an earlier run's batch file")
     result, receipt, engines = runs.run(
         label="serial-setting",
-        workers=_pooled_plan("serial"),
+        workers=_planning(runs.module, "serial"),
         batch_directory=batch_directory,
     )
     assert set(engines) == {os.getpid()}
@@ -779,7 +810,10 @@ def test_a_serial_setting_runs_the_step_here_with_no_batch_file(
     engine_runs = receipt["engine_prepass"].get("engine_runs")
     assert engine_runs is not None
     assert [entry["plan"]["mode"] for entry in engine_runs] == ["serial"] * 4
-    assert {entry["plan"]["serial_reason"] for entry in engine_runs} == {"setting"}
+    assert {entry["plan"]["chosen_by"] for entry in engine_runs} == {
+        f"{SETTING}=serial"
+    }
+    assert {entry["plan"]["reason"] for entry in engine_runs} == {None}
     serial_result, serial_receipt, _ = runs.run(label="serial")
     assert canonical_result_bytes(
         runs.outputs(result, receipt, label="setting")
@@ -823,7 +857,7 @@ def test_a_refusal_in_a_worker_stops_the_step_as_it_does_in_this_process(
     with pytest.raises(BaseException) as pooled:
         runs.run(
             label="pooled-refused",
-            workers=_pooled_plan("2"),
+            workers=_planning(runs.module, "2"),
             batch_directory=batch_directory,
         )
     assert isinstance(pooled.value, SystemExit), repr(pooled.value)
@@ -892,28 +926,35 @@ class _SnapTakeUpRuns:
             n_donor=_DONOR_HOUSEHOLDS, n_acs_households=_ACS_HOUSEHOLDS
         )
 
-    def run(self, *, label: str, workers=None, batch_directory=None):
+    def run(self, *, label: str, workers=None, batch_directory=None, report_pool=None):
         log_directory = self.tmp_path / f"snap-engine-log-{label}"
         log_directory.mkdir()
         self.monkeypatch.setenv(ENGINE_LOG, str(log_directory))
-        result, receipt = self.module._with_local_snap_take_up(
-            self.frame(),
-            seed=5,
-            targets=self.targets,
-            summary_path=self.tmp_path / "staging.summary.json",
-            hh_chunk=_HH_CHUNK,
-            workers=workers,
-            batch_directory=batch_directory,
-            worker_setup=install_take_up_stand_in,
-        )
+        # Materialize arms the gate battery the step's signal check goes
+        # through (microcosm#1585 item 11); each run here arms its own.
+        with armed_local_gate_battery(
+            self.module, self.tmp_path / f"snap-gates-{label}"
+        ):
+            result, receipt = self.module._with_local_snap_take_up(
+                self.frame(),
+                seed=5,
+                targets=self.targets,
+                summary_path=self.tmp_path / "staging.summary.json",
+                hh_chunk=_HH_CHUNK,
+                workers=workers,
+                batch_directory=batch_directory,
+                worker_setup=install_take_up_stand_in,
+                **({} if report_pool is None else {"report_pool": report_pool}),
+            )
         return result, receipt, engine_log(log_directory)
 
-    def pooled(self, workers: int, *, label: str):
+    def pooled(self, workers: int, *, label: str, report_pool=None):
         batch_directory = self.tmp_path / f"snap-batches-{label}"
         result, receipt, engines = self.run(
             label=label,
-            workers=_pooled_plan(str(workers)),
+            workers=_planning(self.module, str(workers)),
             batch_directory=batch_directory,
+            report_pool=report_pool,
         )
         assert not batch_directory.exists(), label
         return result, receipt, engines
@@ -970,7 +1011,7 @@ def test_the_snap_runs_record_their_spm_units(monkeypatch, tmp_path) -> None:
         _DONOR_HOUSEHOLDS,
         _ACS_HOUSEHOLDS,
     ]
-    assert [entry["batches"] for entry in engine_runs] == [1, 6]
+    assert [entry["batches"] for entry in engine_runs] == [2, 6]
     for entry in engine_runs:
         assert entry["entity"] == "spm_unit"
         assert entry["batch_files"] == "written"
@@ -981,7 +1022,44 @@ def test_the_snap_runs_record_their_spm_units(monkeypatch, tmp_path) -> None:
     # tool's SNAP stage passes.
     events = [event for batches in engines.values() for event in batches]
     assert {event["variable"] for event in events} == {"snap_benefit_month_share"}
-    assert len(events) == 7
+    assert len(events) == 8
+
+
+def test_the_snap_runs_are_planned_and_reported_as_the_snap_eligibility_stage(
+    monkeypatch, tmp_path
+) -> None:
+    """Tracker task 3.1 · 2: the SNAP take-up step's engine runs are planned
+    by the pooled-stage planner's local-area stage ``snap_eligibility``,
+    named as the national build names its run of the same pass, at the
+    take-up stages' interim worker figure, and each hands ``report_pool``
+    its plan and then its plan and pool's report under that name."""
+
+    from microcosm.build.pool_planner import LOCAL_AREA_STAGES
+
+    runs = _SnapTakeUpRuns(monkeypatch, tmp_path)
+    reports: list[tuple[str, dict]] = []
+    _result, receipt, _engines = runs.pooled(
+        2,
+        label="two",
+        report_pool=lambda stage_name, record: reports.append((stage_name, record)),
+    )
+    assert "snap_eligibility" in LOCAL_AREA_STAGES
+    engine_runs = receipt["engine_prepass"]["engine_runs"]
+    assert len(engine_runs) == 2
+    for entry in engine_runs:
+        plan = entry["plan"]
+        assert plan["stage"] == "snap_eligibility"
+        assert plan["mode"] == "pooled"
+        assert plan["chosen_by"] == f"{SETTING}=2"
+        assert plan["units"] == entry["batches"]
+        assert plan["maximum_batch_size"] == _HH_CHUNK
+        assert plan["worker_peak_bytes"] == 6 * _GIB
+    assert [stage_name for stage_name, _record in reports] == ["snap_eligibility"] * 4
+    for index, entry in enumerate(engine_runs):
+        (_name, planned), (_same, closed) = reports[2 * index : 2 * index + 2]
+        assert planned == {"plan": entry["plan"]}
+        assert closed["plan"] == entry["plan"]
+        assert closed["pool"]["units_completed"] == entry["batches"]
 
 
 def test_the_snap_batch_loop_places_each_batch_by_spm_unit(monkeypatch) -> None:

@@ -271,7 +271,7 @@ order:
    household's BRMA off its drawn area through the area-to-BRMA layer. Northern
    Ireland has no open BRMA geography, so its households draw a BRMA from census
    counts, as `frs_brma` did.
-   `frs_household_draws` also stores `warm_home_discount_random_draw`, the
+   `frs_household_draws` stores `warm_home_discount_random_draw`, the
    Warm Home Discount receipt draw that policyengine-uk reads as an input: a
    uniform keyed on each household's own id. So each clone has its own draw,
    and clone 0's is the one-clone spine's. Without the column the engine

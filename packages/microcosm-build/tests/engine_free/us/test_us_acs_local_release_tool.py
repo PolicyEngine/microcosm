@@ -36,8 +36,13 @@ from microcosm.build.us_runtime.org_wages import (
 from microcosm.data import stored_inputs
 from microcosm.data.build_folder_manifests import publication_commands
 from test_support.microcosm_build.us_acs_local_release_tool import (
+    armed_local_gate_battery,
     load_staging_builder_module,
     load_tool_module,
+    save_passing_local_gate_outcomes,
+)
+from test_support.microcosm_build.us_local_gate_thresholds import (
+    with_declared_thresholds,
 )
 from test_support.paths import paths_for
 
@@ -2481,12 +2486,15 @@ def test_release_checks_self_employment_wherever_it_loads_staging() -> None:
     assert all(any(load is frame for frame in checked_frames) for load in loads)
 
     simple_statements = (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign)
-    for stage in (module._checked_staging_rung, module._write_calibrated_artifact):
-        # Each check may run inside the lambda its gate battery shadow site
-        # evaluates at once (microcosm#1585 item 11), so the statements are
-        # compared, not the lines. The statements may sit in a nested block
-        # (the calibrated write runs them inside the try that closes the
-        # staging H5), so every block of the function is searched.
+    for stage, step in (
+        (module._checked_staging_rung, "materialize"),
+        (module._write_calibrated_artifact, "calibrate"),
+    ):
+        # Each check is its stage's gate battery entry (microcosm#1585 item
+        # 11), evaluated on the frame just loaded: the hours entry, then the
+        # self-employment one. The statements may sit in a nested block (the
+        # calibrated write runs them inside the try that closes the staging
+        # H5), so every block of the function is searched.
         (function,) = ast.parse(textwrap.dedent(inspect.getsource(stage))).body
         checked = 0
         for node in ast.walk(function):
@@ -2495,12 +2503,15 @@ def test_release_checks_self_employment_wherever_it_loads_staging() -> None:
                 if not isinstance(block, list):
                     continue
                 for index, statement in enumerate(block):
+                    text = ast.unparse(statement)
                     if isinstance(statement, simple_statements) and (
-                        "_require_local_hours(frame" in ast.unparse(statement)
+                        f"_battery_gate('us_local_hours_{step}'" in text
                     ):
-                        assert "_require_acs_self_employment_identity(frame)" in (
-                            ast.unparse(block[index + 1])
-                        )
+                        assert "EvidenceContext(frame=frame" in text
+                        assert (
+                            "_battery_frame_gate("
+                            f"'us_local_self_employment_identity_{step}', frame)"
+                        ) in ast.unparse(block[index + 1])
                         checked += 1
         assert checked == 1, stage.__name__
 
@@ -2817,7 +2828,13 @@ def test_reviewed_null_fill_refuses_to_default_fill_immigration(tmp_path) -> Non
 
 
 def _residual_controls(**worker_overrides) -> dict:
-    """A donor-residual controls block (microcosm#1052 review)."""
+    """A donor-residual controls block (microcosm#1052 review, microcosm#767).
+
+    The humanitarian block carries one entry per packaged stock draw, each
+    targeted at its donor residual.
+    """
+
+    from microcosm.build.us_runtime.immigration import us_immigration_controls
 
     def status(control: float, donor: float, assigned: float) -> dict:
         return {
@@ -2828,15 +2845,21 @@ def _residual_controls(**worker_overrides) -> dict:
             "pooled_total": donor + assigned,
         }
 
+    humanitarian = {}
+    for draw in us_immigration_controls().humanitarian:
+        entry = status(draw.target, 0.4 * draw.target, 0.6 * draw.target)
+        entry["target"] = entry.pop("control")
+        humanitarian[draw.label] = entry
     return {
-        "method": "national_control_minus_donor_pooled_delivered",
+        "method": "national_control_minus_donor_pooled_delivered_v2",
         "statuses": {
             "undocumented_workers": {
-                **status(8.3e6, 3.0e6, 5.3e6),
+                **status(9.7e6, 3.0e6, 6.7e6),
                 **worker_overrides,
             },
             "undocumented_students": status(4.08e5, 1.0e5, 3.08e5),
         },
+        "humanitarian": humanitarian,
     }
 
 
@@ -2884,7 +2907,28 @@ def _staging_immigration_summary(**overrides) -> dict:
             acs_local_immigration={
                 "issue": "microcosm#1020",
                 "assigned_sha256": "b" * 64,
-                "controls": _residual_controls(residual=8.3e6 * 2 / 3),
+                "controls": _residual_controls(residual=9.7e6 * 2 / 3),
+            }
+        ),
+        _staging_immigration_summary(
+            acs_local_immigration={
+                "issue": "microcosm#1020",
+                "assigned_sha256": "b" * 64,
+                "controls": {
+                    **_residual_controls(),
+                    "method": "national_control_minus_donor_pooled_delivered",
+                },
+            }
+        ),
+        _staging_immigration_summary(
+            acs_local_immigration={
+                "issue": "microcosm#1020",
+                "assigned_sha256": "b" * 64,
+                "controls": {
+                    key: value
+                    for key, value in _residual_controls().items()
+                    if key != "humanitarian"
+                },
             }
         ),
     ],
@@ -2898,6 +2942,8 @@ def _staging_immigration_summary(**overrides) -> dict:
         "no-digest",
         "pre-1052-review-share-scaled",
         "targets-not-the-donor-residual",
+        "pre-767-no-humanitarian-residuals",
+        "no-humanitarian-block",
     ],
 )
 def test_immigration_consumers_refuse_a_staging_run_without_the_stage(summary):
@@ -3602,14 +3648,28 @@ def _spm_unit_receipt(**overrides) -> dict:
 
 
 def _staging_spm_unit_summary(**overrides) -> dict:
-    """A current staging run through the SPM-unit split (microcosm#1023)."""
+    """A current staging run with the SPM-unit split and shared pension transfer."""
 
+    pensions = ["taxable_public_pension_income", "taxable_federal_pension_income"]
     summary = _staging_receipt_anchor_summary(
         acs_local_spm_units=_spm_unit_receipt(),
         acs_local_spm_units_gate={
             "name": "acs_local_spm_unit_signal",
             "passed": True,
             "failures": [],
+        },
+        transfer_coverage={"registered_inputs": pensions},
+        orchestration={
+            "provenance": {
+                "imputed_inputs": [
+                    {
+                        "entity": "person",
+                        "column": column,
+                        "unmodeled_recipient_rows": 0,
+                    }
+                    for column in pensions
+                ]
+            }
         },
     )
     summary.update(overrides)
@@ -3758,6 +3818,71 @@ def test_consumer_export_refuses_a_pre_spm_unit_staging_before_loading_it(
             {"acs_local_take_up": _TAKE_UP_RECEIPT},
             {},
             code=_STARTED_CODE,
+        )
+
+
+@pytest.mark.parametrize("missing", ["register", "receipt", "schema"])
+def test_materialize_requires_federal_pension(tmp_path, monkeypatch, missing) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(_materialize_argv(tmp_path))
+    summary = _staging_spm_unit_summary(
+        engine_versions={"policyengine_us": module._installed_engine_version()}
+    )
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    module._require_local_pensions(summary, [public, federal])
+    if missing == "register":
+        summary["transfer_coverage"]["registered_inputs"].remove(federal)
+    elif missing == "receipt":
+        summary["orchestration"]["provenance"]["imputed_inputs"].pop()
+    module._staging_summary_path(args).write_text(json.dumps(summary))
+    monkeypatch.setattr(
+        module, "state_admin_surface", lambda *a, **k: module.AdminSurface([], [], {})
+    )
+    for name in (
+        "population_ladder_input",
+        "require_one_label_per_geography",
+        "acs_local_ssi_medicaid_take_up_targets",
+        "acs_local_aca_take_up_targets",
+        "acs_local_snap_take_up_targets",
+        "_local_materialize_workers",
+    ):
+        monkeypatch.setattr(module, name, lambda *a, **k: None)
+    hashed = []
+    monkeypatch.setattr(module, "_sha256", lambda path: hashed.append(path))
+    person = pd.DataFrame({public: [800.0], federal: [200.0]})
+    if missing == "schema":
+        person = person.drop(columns=federal)
+    frame = SimpleNamespace(table=lambda entity: person)
+    monkeypatch.setattr(module, "_staging_rung", lambda *a, **k: (frame, {}, {}))
+    with pytest.raises(SystemExit, match=f"{federal}.*Rebuild staging"):
+        module.do_materialize(args)
+    # A missing receipt must stop the run before it hashes or loads anything.
+    assert bool(hashed) == (missing == "schema")
+
+
+def test_calibrated_writer_refuses_public_only_staging(tmp_path, monkeypatch) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(_calibrate_argv(tmp_path))
+    module._staging_summary_path(args).write_text(
+        json.dumps(_staging_spm_unit_summary())
+    )
+    for name in (
+        "_recorded_ssi_medicaid_take_up",
+        "_recorded_aca_take_up",
+        "_recorded_snap_take_up",
+    ):
+        monkeypatch.setattr(module, name, lambda *a: ({}, None))
+    staging = SimpleNamespace(
+        columns=lambda entity: ["taxable_public_pension_income"], close=lambda: None
+    )
+    monkeypatch.setattr(
+        module, "_open_staging_for_calibrated_write", lambda *a, **k: staging
+    )
+    identity = {"acs_local_take_up": _TAKE_UP_RECEIPT, "staging_sha256": "synthetic"}
+    with pytest.raises(SystemExit, match="taxable_federal_pension_income.*Rebuild"):
+        module._write_calibrated_artifact(
+            args, np.ones(1), identity, {}, code=_STARTED_CODE
         )
 
 
@@ -4130,8 +4255,13 @@ def test_aca_consumers_accept_a_checkpoint_whose_report_only_grade_failed(
     assert path == tmp_path / module.ACS_ACA_TAKE_UP_FILENAME
 
 
-def test_the_aca_stage_records_a_failed_grade_and_goes_on(monkeypatch) -> None:
-    """microcosm#1720: materialize never stops on the ACA grade."""
+def test_the_aca_stage_records_a_failed_grade_and_goes_on(
+    tmp_path, monkeypatch
+) -> None:
+    """microcosm#1720: materialize never stops on the ACA grade, whose gate
+    battery entry is diagnostic, not even in a full build."""
+
+    from microcosm.build.gate_battery import GateStatus
 
     module = _load_tool_module()
     receipt = {
@@ -4163,16 +4293,19 @@ def test_the_aca_stage_records_a_failed_grade_and_goes_on(monkeypatch) -> None:
     monkeypatch.setattr(
         module,
         "acs_local_aca_take_up_signal_gate",
-        lambda frame, *, receipt: GateResult(
+        lambda frame, *, receipt, **_thresholds: GateResult(
             name="acs_local_aca_take_up_signal",
             passed=False,
             failures=("state 06: invented miss.",),
         ),
     )
     targets = {"target_tables": {}}
-    frame, recorded = module._with_local_aca_take_up(
-        "frame", seed=1, targets=targets, summary_path=Path("s"), hh_chunk=10
-    )
+    with armed_local_gate_battery(module, tmp_path, release_candidate=True) as battery:
+        frame, recorded = module._with_local_aca_take_up(
+            "frame", seed=1, targets=targets, summary_path=Path("s"), hh_chunk=10
+        )
+        outcome = battery.outcome("us_local_aca_take_up_materialize")
+    assert outcome.status is GateStatus.FAILED
     assert frame == "frame"
     assert recorded["gate"] == {
         "name": "acs_local_aca_take_up_signal",
@@ -4182,15 +4315,19 @@ def test_the_aca_stage_records_a_failed_grade_and_goes_on(monkeypatch) -> None:
     }
     assert recorded["engine_prepass"]["hh_chunk"] == 10
 
-    def broken(frame, *, receipt):
+    def broken(frame, *, receipt, **_thresholds):
         raise KeyError("tables")
 
     monkeypatch.setattr(module, "acs_local_aca_take_up_signal_gate", broken)
-    _frame, recorded = module._with_local_aca_take_up(
-        "frame", seed=1, targets=targets, summary_path=Path("s"), hh_chunk=10
-    )
+    # A battery evaluates each entry once, so the second call arms its own.
+    with armed_local_gate_battery(module, tmp_path, release_candidate=True):
+        _frame, recorded = module._with_local_aca_take_up(
+            "frame", seed=1, targets=targets, summary_path=Path("s"), hh_chunk=10
+        )
     assert recorded["gate"]["passed"] is False
-    assert "the grade could not run" in recorded["gate"]["failures"][0]
+    assert recorded["gate"]["failures"][0].startswith(
+        "Gate evaluation failed closed with KeyError"
+    )
 
     def unreadable(frame, **_k):
         raise ValueError("no SERIALNO")
@@ -4315,12 +4452,15 @@ def test_donor_snap_take_up_is_an_optional_flag_that_materialize_requires(
         )
 
 
+@pytest.mark.parametrize("donor", ["asset_only", "joint"])
 def test_snap_take_up_targets_read_the_fns_households_and_the_donors_factors(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, donor
 ) -> None:
     """The state FNS households come from the registry materialize already
     compiled, read as the fiscal lane's SNAP stage reads them; the factors
-    come from the donor release's record, with its file's digest."""
+    come from the donor release's record, with its file's digest. A donor
+    built before the joint income-by-asset table stored asset-only factors,
+    and those read back as they were written."""
 
     module = _load_tool_module()
     monkeypatch.setattr(
@@ -4343,21 +4483,28 @@ def test_snap_take_up_targets_read_the_fns_households_and_the_donors_factors(
         _snap_spec("usda_snap.persons.ca", "6", 5.0e6, role="snap_persons"),
     ]
     compiled = (SimpleNamespace(specs=specs), [])
-    record = _snap_fixtures()._propensity().record()
-    donor = _donor_snap_take_up(tmp_path / "us_snap_state_take_up.json", record)
+    fixtures = _snap_fixtures()
+    written = (
+        fixtures._propensity()
+        if donor == "asset_only"
+        else fixtures._joint_propensity()
+    )
+    record = json.loads(json.dumps(written.record(), allow_nan=False))
+    path = _donor_snap_take_up(tmp_path / "us_snap_state_take_up.json", record)
 
     targets = module.acs_local_snap_take_up_targets(
-        "facts.jsonl", compiled=compiled, donor_snap_take_up=donor
+        "facts.jsonl", compiled=compiled, donor_snap_take_up=path
     )
 
     table = targets["state_targets"]
     assert table["state_fips"].tolist() == ["06", "36"]
     assert table["target"].tolist() == [1_900_000.0, 1_600_000.0]
     assert table["source_record_id"].tolist() == ["usda_snap.ca", "usda_snap.ny"]
+    assert targets["fill_propensity"] == written
     assert targets["fill_propensity"].record() == record
     assert targets["fill_propensity_source"] == {
         "name": "us_snap_state_take_up.json",
-        "sha256": module._sha256(donor),
+        "sha256": module._sha256(path),
         "entry": "fill_propensity",
     }
 
@@ -4469,11 +4616,11 @@ def _snap_stage_receipt(share: float = 0.8) -> dict:
 
 
 def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
-    monkeypatch, capsys
+    tmp_path, monkeypatch, capsys
 ) -> None:
-    """The gate is release-blocking: a failure stops materialize before the
-    engine pass. The share of ACS units taking up is logged; finalize
-    reports it without a band."""
+    """The gate is release-blocking: the gate battery stops materialize on a
+    failure before the engine pass. The share of ACS units taking up is
+    logged; finalize reports it without a band."""
 
     module = _load_tool_module()
     targets = {
@@ -4491,19 +4638,22 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
     monkeypatch.setattr(
         module,
         "acs_local_snap_take_up_signal_gate",
-        lambda frame, *, receipt: GateResult(
+        lambda frame, *, receipt, **_thresholds: GateResult(
             name="acs_local_snap_take_up_signal", passed=True
         ),
     )
-    frame, recorded = module._with_local_snap_take_up(
-        "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
-    )
+    with armed_local_gate_battery(module, tmp_path, release_candidate=True):
+        frame, recorded = module._with_local_snap_take_up(
+            "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
+        )
     assert frame == "frame"
     (call,) = calls
     assert call["seed"] == 3
     assert call["state_targets"] is targets["state_targets"]
     assert call["fill_propensity"] is targets["fill_propensity"]
     assert call["fill_propensity_source"] == targets["fill_propensity_source"]
+    # Not a joint table, so no income is read and none of the register is.
+    assert call["reviewed_income_nulls"] == ()
     assert callable(call["benefit_month_share"])
     assert recorded["gate"] == {
         "name": "acs_local_snap_take_up_signal",
@@ -4520,13 +4670,17 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
     monkeypatch.setattr(
         module,
         "acs_local_snap_take_up_signal_gate",
-        lambda frame, *, receipt: GateResult(
+        lambda frame, *, receipt, **_thresholds: GateResult(
             name="acs_local_snap_take_up_signal",
             passed=False,
             failures=("state 06: invented miss.",),
         ),
     )
-    with pytest.raises(SystemExit, match="SNAP take-up gate failed: state 06"):
+    # A sample build stops on it too: the entry is release-blocking.
+    with (
+        armed_local_gate_battery(module, tmp_path),
+        pytest.raises(SystemExit, match=r"\[us_local_snap_take_up_materialize\]"),
+    ):
         module._with_local_snap_take_up(
             "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
         )
@@ -4539,6 +4693,223 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
         module._with_local_snap_take_up(
             "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
         )
+
+
+def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """With a joint donor, the stage reads the staging register's reviewed
+    income nulls, probed in the frame's own column types, so a null it reads
+    as zero is one the released file fills with zero."""
+
+    module = _load_tool_module()
+    person = pd.DataFrame(
+        {
+            "s_corp_income": pd.Series([1.0], dtype="Float64"),
+            "is_household_head": pd.Series([pd.NA], dtype="Int64"),
+        }
+    )
+    frame = SimpleNamespace(table={"person": person}.__getitem__)
+    targets = {
+        "state_targets": pd.DataFrame({"state_fips": ["06"], "target": [1.0]}),
+        "fill_propensity": _snap_fixtures()._joint_propensity(),
+        "fill_propensity_source": {"name": "us_snap_state_take_up.json"},
+    }
+    read = []
+    monkeypatch.setattr(
+        module,
+        "_snap_fill_reviewed_income_nulls",
+        lambda path, *, dtypes: read.append((path, dtypes)) or ("s_corp_income",),
+    )
+    calls = []
+
+    def assign(frame, **kwargs):
+        calls.append(kwargs)
+        return frame, copy.deepcopy(_snap_stage_receipt(share=0.6))
+
+    monkeypatch.setattr(module, "with_acs_local_snap_take_up", assign)
+    monkeypatch.setattr(
+        module,
+        "acs_local_snap_take_up_signal_gate",
+        lambda frame, *, receipt, **_thresholds: GateResult(
+            name="acs_local_snap_take_up_signal", passed=True
+        ),
+    )
+    with armed_local_gate_battery(module, tmp_path):
+        module._with_local_snap_take_up(
+            frame, seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
+        )
+    assert read == [(Path("s"), person.dtypes.to_dict())]
+    assert str(read[0][1]["is_household_head"]) == "Int64"
+    assert calls[0]["reviewed_income_nulls"] == ("s_corp_income",)
+
+
+def test_the_snap_fill_lists_the_person_columns_the_register_fills_with_zero(
+    tmp_path, monkeypatch
+) -> None:
+    """A column is listed only if the fill reads its null as a default and the
+    engine pass fills it with that value: a registered person engine input the
+    fill reads, not a never-default column, whose default, filled into a null
+    of the column's own type and cast to the variable's, is zero (False for
+    the head flag). The rest aren't: a nonzero, Boolean or enum default for
+    an income column, a zero default for the head flag, a column the engine
+    doesn't take as an input or doesn't know, a never-default column, another
+    entity's column, a column the fill doesn't read (an ESI premium, which
+    the engine pass refuses to default), and a column whose type refuses its
+    default."""
+
+    from enum import Enum
+
+    from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
+        FakeEngine,
+        write_summary,
+    )
+
+    module = _load_tool_module()
+    monkeypatch.setattr(
+        module,
+        "NEVER_DEFAULT_FILLED",
+        module.NEVER_DEFAULT_FILLED | {("person", "workers_compensation")},
+    )
+    register = {
+        "s_corp_income": 9,
+        "employment_income_before_lsr": 4,
+        "is_household_head": 2,
+        "rental_income": 1,
+        "farm_rent_income": 1,
+        "partnership_income": 1,
+        "farm_operations_income": 1,
+        "estate_income": 1,
+        "taxable_interest_income": 2,
+        "veterans_benefits": 3,
+        "workers_compensation": 1,
+        "employer_sponsored_insurance_premiums": 5,
+        "previous_year_income_available": 9,
+    }
+    # Each other exclusion is tested on a column the fill does read, so the
+    # fill-input filter alone can't pass it.
+    fill_read = module.SNAP_FILL_NULL_AS_DEFAULT_COLUMNS
+    assert set(register) - fill_read == {
+        "employer_sponsored_insurance_premiums",
+        "previous_year_income_available",
+    }
+    assert "child_support_received" in fill_read
+    summary = write_summary(tmp_path / "summary.json", register)
+    # A tax-unit column under a fill input's name: the fill reads persons only.
+    stored = json.loads(summary.read_text())
+    stored["reviewed_engine_input_nulls"].append(
+        {"entity": "tax_unit", "column": "child_support_received", "missing_rows": 1}
+    )
+    summary.write_text(json.dumps(stored))
+
+    class Engine(FakeEngine):
+        def variables(self) -> list[str]:
+            # taxable_interest_income is a formula output, not an input.
+            return sorted(
+                {*register, "child_support_received"} - {"taxable_interest_income"}
+            )
+
+    float_zero = SimpleNamespace(default_value=0.0, value_type=float)
+    system = SimpleNamespace(
+        variables={
+            # An int default on a float variable is cast as the pass casts it.
+            "s_corp_income": SimpleNamespace(default_value=0, value_type=float),
+            "employment_income_before_lsr": float_zero,
+            "is_household_head": SimpleNamespace(default_value=False, value_type=bool),
+            # Cast to the variable's type, a False default fills a null as 0.0.
+            "rental_income": SimpleNamespace(default_value=False, value_type=float),
+            # Filled with False, not a number, so not read as zero income.
+            "farm_rent_income": SimpleNamespace(default_value=False),
+            "partnership_income": SimpleNamespace(default_value=40.0, value_type=float),
+            # A zero default on a Boolean variable fills False, not zero income.
+            "farm_operations_income": SimpleNamespace(default_value=0, value_type=bool),
+            "estate_income": SimpleNamespace(
+                default_value=Enum("Status", "NONE").NONE, value_type=Enum
+            ),
+            "taxable_interest_income": float_zero,
+            # veterans_benefits is an engine input the system doesn't define.
+            "workers_compensation": float_zero,
+            "employer_sponsored_insurance_premiums": float_zero,
+            "previous_year_income_available": SimpleNamespace(
+                default_value=True, value_type=bool
+            ),
+            "child_support_received": float_zero,
+        }
+    )
+    assert module._snap_fill_reviewed_income_nulls(
+        summary, engine=Engine(), system=system
+    ) == (
+        "employment_income_before_lsr",
+        "is_household_head",
+        "rental_income",
+        "s_corp_income",
+    )
+
+    # The probe takes each column's own type. A nullable integer or float
+    # column fills a False default as zero, as a float column does, but a
+    # nullable Boolean column refuses a numeric default, so an income column
+    # held that way isn't listed.
+    held = {
+        "employment_income_before_lsr": "Int64",
+        "is_household_head": "Float64",
+        "rental_income": "Int64",
+        "s_corp_income": "boolean",
+    }
+    assert module._snap_fill_reviewed_income_nulls(
+        summary, dtypes=held, engine=Engine(), system=system
+    ) == ("employment_income_before_lsr", "is_household_head", "rental_income")
+
+    # A head flag the engine defaulted to anything but False isn't listed.
+    system.variables["is_household_head"] = float_zero
+    assert "is_household_head" not in module._snap_fill_reviewed_income_nulls(
+        summary, engine=Engine(), system=system
+    )
+
+
+@pytest.mark.parametrize(
+    "dtype", ["Int64", "UInt8", "Float64", "boolean", "float64", "object"]
+)
+@pytest.mark.parametrize(
+    "default", [False, np.False_, 0], ids=["False", "numpy_False", "zero"]
+)
+def test_the_engine_pass_fills_a_null_flag_with_its_default_in_any_column_type(
+    dtype, default
+) -> None:
+    """A nullable integer or float column refuses a fill with False, so a
+    Boolean default fills there as the number it equals; a zero default fills
+    as it always has. A nullable Boolean column takes only a Boolean
+    default, as before."""
+
+    module = _load_tool_module()
+    null = np.nan if dtype == "float64" else None if dtype == "object" else pd.NA
+    values = pd.Series([1, 0, null], dtype=dtype)
+    if dtype == "boolean" and not isinstance(default, bool | np.bool_):
+        with pytest.raises(TypeError):
+            module._filled_values(values, default, bool)
+        return
+    filled = module._filled_values(values, default, bool)
+    assert filled.dtype == bool
+    assert filled.tolist() == [True, False, False]
+
+
+@pytest.mark.parametrize("dtype", ["Int64", "Float64", "float64"])
+def test_the_engine_pass_fills_a_false_default_on_a_float_variable_as_zero(
+    dtype,
+) -> None:
+    """Cast to the variable's type, a False default fills a null as 0.0, in a
+    NumPy float column and in a nullable integer or float one, and any other
+    default fills as itself."""
+
+    module = _load_tool_module()
+    null = np.nan if dtype == "float64" else pd.NA
+    filled = module._filled_values(pd.Series([2, null], dtype=dtype), False, float)
+    assert filled.dtype == np.float64
+    assert filled.tolist() == [2.0, 0.0]
+    if dtype != "Int64":
+        # Only a Boolean default is numbered: any other fills as itself.
+        other = module._filled_values(pd.Series([null], dtype=dtype), 2.5, float)
+        assert other.tolist() == [2.5]
 
 
 def test_the_recorded_snap_assignment_file_round_trips(tmp_path) -> None:
@@ -4959,17 +5330,18 @@ def test_ssi_medicaid_stage_runs_both_engine_passes_in_household_chunks(
     calls: list = []
     _stub_ssi_medicaid_engine(module, monkeypatch, fixtures, calls)
     summary = tmp_path / "staging.summary.json"
-    result, receipt = module._with_local_ssi_medicaid_take_up(
-        frame,
-        seed=5,
-        targets={
-            "ssi_band_targets": ssi,
-            "medicaid_state_targets": medicaid,
-            "medicaid_substitutions": [],
-        },
-        summary_path=summary,
-        hh_chunk=100,
-    )
+    with armed_local_gate_battery(module, tmp_path, release_candidate=True):
+        result, receipt = module._with_local_ssi_medicaid_take_up(
+            frame,
+            seed=5,
+            targets={
+                "ssi_band_targets": ssi,
+                "medicaid_state_targets": medicaid,
+                "medicaid_substitutions": [],
+            },
+            summary_path=summary,
+            hh_chunk=100,
+        )
     assert calls == [
         ("project",),
         ("fill", summary),
@@ -5015,7 +5387,12 @@ def test_ssi_medicaid_stage_failure_stops_materialize(tmp_path, monkeypatch) -> 
         [],
         eligible=lambda values: np.zeros(len(values), dtype=bool),
     )
-    with pytest.raises(SystemExit, match="SSI/Medicaid take-up gate failed"):
+    with (
+        armed_local_gate_battery(module, tmp_path),
+        pytest.raises(
+            SystemExit, match=r"\[us_local_ssi_medicaid_take_up_materialize\]"
+        ),
+    ):
         module._with_local_ssi_medicaid_take_up(
             frame,
             seed=5,
@@ -5232,6 +5609,9 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
 
     ckpt = tmp_path / "ckpt"
     ckpt.mkdir()
+    # The gate outcomes materialize, calibrate and finalize saved, which the
+    # package stage's gate battery records (microcosm#1585 item 11).
+    save_passing_local_gate_outcomes(ckpt)
     staging = tmp_path / "staging.h5"
     staging.write_bytes(b"staging")
     (tmp_path / "staging.summary.json").write_text(
@@ -5857,7 +6237,7 @@ def test_package_refuses_when_the_packaged_bytes_fail_the_hours_gate(
         ),
     )
     with pytest.raises(
-        SystemExit, match="Local hours coverage failed: acs_2024_1yr: invented"
+        SystemExit, match=r"\[us_local_hours_package\] acs_2024_1yr: invented"
     ):
         module.do_package(args)
     assert loaded == [Path(args.out_h5)]
@@ -5880,6 +6260,8 @@ def _package_args_before_evidence(
     """
     ckpt = tmp_path / "ckpt"
     ckpt.mkdir()
+    # The gate outcomes the earlier stages saved (microcosm#1585 item 11).
+    save_passing_local_gate_outcomes(ckpt)
     if soi_mode is not _UNSET:
         (ckpt / "materialize_rss.json").write_text(json.dumps({"soi_mode": soi_mode}))
     staging = tmp_path / "staging.h5"
@@ -6503,6 +6885,9 @@ def _finalize_args(module, tmp_path: Path):
     (tmp_path / "out.h5").write_bytes(b"invented-finalize-artifact")
     ckpt = tmp_path / "ckpt"
     ckpt.mkdir(exist_ok=True)
+    # The gate outcomes materialize and calibrate saved, which finalize's gate
+    # battery records with its own when it blocks (microcosm#1585 item 11).
+    save_passing_local_gate_outcomes(ckpt, ("materialize", "calibrate"))
     (ckpt / "calibration_summary.json").write_text(
         json.dumps(
             {
@@ -6565,7 +6950,7 @@ def _stub_local_take_up_gate(module, monkeypatch, *, passed=True) -> None:
     monkeypatch.setattr(
         module,
         "acs_local_take_up_signal_gate",
-        lambda frame: GateResult(
+        lambda frame, **_thresholds: GateResult(
             name="acs_local_take_up_signal",
             passed=passed,
             failures=() if passed else ("acs_2024_1yr: invented constant take-up",),
@@ -6580,18 +6965,19 @@ def _stub_local_immigration_gate(module, monkeypatch, *, passed=True) -> None:
 
     from microcosm.build.gates import GateResult
 
-    monkeypatch.setattr(
-        module,
-        "acs_local_immigration_signal_gate",
-        lambda frame: GateResult(
+    def gate(frame, *, time_period):
+        # The release grades the cohort evidence at its own period.
+        assert time_period == module.PERIOD
+        return GateResult(
             name="acs_local_immigration_signal",
             passed=passed,
             failures=()
             if passed
             else ("acs_2024_1yr: ssn_card_type is constant 'CITIZEN'",),
             details={},
-        ),
-    )
+        )
+
+    monkeypatch.setattr(module, "acs_local_immigration_signal_gate", gate)
 
 
 def _stub_local_work_disability_gate(
@@ -6661,7 +7047,7 @@ def _stub_local_ssi_medicaid_take_up_gate(
 
     from microcosm.build.gates import GateResult
 
-    def gate(frame, *, receipt):
+    def gate(frame, *, receipt, **_thresholds):
         if receipts is not None:
             receipts.append(receipt)
         return GateResult(
@@ -7311,55 +7697,6 @@ def test_do_finalize_hard_fails_on_a_failed_spm_unit_gate(tmp_path, monkeypatch)
     summary = json.loads(args.out_summary.read_text())
     assert summary["simulation_ready"] is False
     assert "acs_local_spm_unit_signal" in summary["simulation_readiness_blockers"]
-
-
-@pytest.mark.parametrize("passed", [True, False])
-def test_finalize_with_the_shadow_armed_grades_the_spm_unit_entry_on_its_receipt(
-    tmp_path, monkeypatch, passed
-):
-    """microcosm#1023 in the gate battery (microcosm#1585 item 11). Armed,
-    the shadow's us_local_spm_units entry calls the gate finalize calls, on
-    the same staging receipt, and grades as finalize does, line for line."""
-
-    from microcosm.build.us_runtime.gate_shadow import shadow_file_paths
-    from test_support.microcosm_build.us_gate_shadow import arm_us_tool_gate_shadows
-
-    arm_us_tool_gate_shadows(monkeypatch)
-    module = _load_tool_module()
-    assert module.tool_gate_shadows_enabled()
-    args = _finalize_args(module, tmp_path)
-    summary_path = tmp_path / "staging.summary.json"
-    staging_summary = json.loads(summary_path.read_text())
-    staging_summary["acs_local_spm_units"] = _spm_unit_receipt()
-    summary_path.write_text(json.dumps(staging_summary))
-    _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
-    receipts: list = []
-    _stub_local_spm_unit_gate(module, monkeypatch, passed=passed, receipts=receipts)
-
-    with pytest.raises(SystemExit) as exc:  # consumer_ready: no export here
-        with module._local_gate_shadow_stage(args, "finalize"):
-            module.do_finalize(args)
-
-    assert ("acs_local_spm_unit_signal" in str(exc.value)) is not passed
-    # Once for finalize's own verdict, once for the battery's.
-    assert receipts == [_spm_unit_receipt(), _spm_unit_receipt()]
-    today = json.loads(args.gate_report.read_text())["gates"][
-        "acs_local_spm_unit_signal"
-    ]
-    assert today["passed"] is passed
-    _, comparison_path = shadow_file_paths(
-        module._local_gate_shadow_directory(args), "us_local"
-    )
-    entries = {
-        entry["id"]: entry
-        for entry in json.loads(comparison_path.read_text())["entries"]
-    }
-    entry = entries["us_local_spm_units"]
-    status = "passed" if passed else "failed"
-    assert entry["match"] is True, entry["difference"]
-    assert entry["legacy"]["status"] == entry["battery"]["status"] == status
-    assert entry["legacy"]["failures"] == today["failures"]
-    assert entry["battery"]["failures"] == today["failures"]
 
 
 @requires_pytables
@@ -8089,6 +8426,7 @@ def _package_args_with_hours(
 
     _stub_local_hours_gate(module, monkeypatch)
     args = _finalize_args(module, tmp_path)
+    save_passing_local_gate_outcomes(args.checkpoint_dir, ("finalize",))
     args.out = tmp_path / "release"
     args.allow_dirty = True
     _write_frame_h5(args.out_h5, _plausible_hours_frame())
@@ -8402,7 +8740,14 @@ def test_package_refuses_historical_staging_with_incomplete_work_experience(
     identity_path.write_text(json.dumps(identity))
     _refresh_package_evidence_bindings(module, args)
 
-    with pytest.raises(SystemExit, match="Refusing to package:.*work-experience"):
+    with pytest.raises(
+        SystemExit,
+        match=(
+            r"(?s)\[us_local_work_experience_inputs\] .*\nRebuild staging with a "
+            r"complete ASEC donor and the native ACS occupation/work-experience "
+            r"mapping\.$"
+        ),
+    ):
         module.do_package(args)
     assert not (args.out / "releases").exists()
     assert not (args.out / "package_result.json").exists()
@@ -8868,7 +9213,11 @@ def test_package_refuses_an_unmeasurable_release_before_any_release_dir(
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Refusing to package: the SPM measurement gate failed")
+    assert message.startswith("Gate battery blocked at phase 'terminal'")
+    assert (
+        "[us_local_spm_measurement] Refusing to package: the SPM measurement gate "
+        "failed"
+    ) in message
     assert "1 of 8 SPM units" in message
     assert "0 inside the source SPM universe and 1 outside it" in message
     assert not (args.out / "releases").exists()
@@ -8903,7 +9252,11 @@ def test_package_refuses_a_complex_role_after_the_h5_round_trip(tmp_path, monkey
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Refusing to package: the SPM measurement gate failed")
+    assert message.startswith("Gate battery blocked at phase 'terminal'")
+    assert (
+        "[us_local_spm_measurement] Refusing to package: the SPM measurement gate "
+        "failed"
+    ) in message
     assert "8 person row(s)" in message
     assert "complex" in message
     assert not (args.out / "releases").exists()
@@ -9126,10 +9479,11 @@ def test_package_refuses_a_stale_stored_input_before_any_release_dir(
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith(
-        "Refusing to package: stored-input contract refused the release: "
-        "stored column 'would_claim_wic' (person table)"
-    )
+    assert message.startswith("Gate battery blocked at phase 'terminal'")
+    assert (
+        "[us_local_stored_inputs] Refusing to package: stored-input contract "
+        "refused the release: stored column 'would_claim_wic' (person table)"
+    ) in message
     assert "policyengine-us 2.2.1" in message
     assert "Rename it to the live input" in message
     assert not (args.out / "releases").exists()
@@ -9574,7 +9928,7 @@ def test_package_regrades_the_packaged_fill_manifests(tmp_path, monkeypatch):
     )
     with pytest.raises(
         SystemExit,
-        match="reviewed default fills without their means-tested consumer notes",
+        match=r"\[us_local_reviewed_fill_consumers_package\] .*invented_input",
     ):
         module.do_package(args)
     assert not (args.out / "package_result.json").exists()
@@ -9982,6 +10336,10 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
     monkeypatch.setattr(module, "calibrate_surface", recording_solve)
 
     class StagingRead:
+        def columns(self, entity):
+            assert entity == "person"
+            return ["taxable_public_pension_income", "taxable_federal_pension_income"]
+
         def require_unchanged(self):
             pass
 
@@ -9999,7 +10357,11 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
         module, "_staging_frame_for_calibrated_write", lambda staging: frame
     )
     monkeypatch.setattr(module, "_require_local_hours", lambda *a: None)
-    monkeypatch.setattr(module, "_require_acs_self_employment_identity", lambda f: None)
+    monkeypatch.setattr(
+        module,
+        "_require_acs_self_employment_identity",
+        lambda f: GateResult(name="acs_self_employment_identity", passed=True),
+    )
     monkeypatch.setattr(
         module,
         "_with_local_take_up",
@@ -10832,9 +11194,15 @@ def _write_calibrated(
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
-        "_require_acs_self_employment_identity",
+        # This block location fixture has no pension columns.
+        "_require_local_pensions",
     ):
         monkeypatch.setattr(module, name, lambda *a, **k: None)
+    monkeypatch.setattr(
+        module,
+        "_require_acs_self_employment_identity",
+        lambda *a, **k: GateResult(name="acs_self_employment_identity", passed=True),
+    )
     monkeypatch.setattr(
         module, "_recorded_take_up", lambda identity: {"seed": 0, "assigned_sha256": ""}
     )
@@ -10875,9 +11243,10 @@ def _write_calibrated(
         code = module._repo_code_identity(allow_dirty=True)
     # The run identity materialize records for this staging H5.
     identity = {"staging_sha256": module._sha256(args.staging_h5)}
-    module._write_calibrated_artifact(
-        args, frame.weights_for("household").values.copy(), identity, {}, code=code
-    )
+    with armed_local_gate_battery(module, tmp_path):
+        module._write_calibrated_artifact(
+            args, frame.weights_for("household").values.copy(), identity, {}, code=code
+        )
     export = json.loads((args.checkpoint_dir / "consumer_export.json").read_text())
     assert export["code"] == code
     with pd.HDFStore(args.out_h5, mode="r") as store:
@@ -10968,6 +11337,8 @@ def test_package_of_a_block_v1_staging_run_records_its_location_rule(
     )
     ladder_path, _ = _block_located_hours_frame(tmp_path)
     _mark_staging_block_v1(module, args, ladder_path)
+    # On block_v1 staging finalize also evaluated the block location.
+    save_passing_local_gate_outcomes(args.checkpoint_dir, ("finalize",), block_v1=True)
     result = module.do_package(args)
     build_manifest = json.loads(
         (Path(result["release_dir"]) / "build_manifest.json").read_text()
@@ -11204,15 +11575,33 @@ def test_finalize_hard_fails_on_a_red_esi_premium_gate(
 def test_finalize_records_a_waived_esi_premium_gate_without_failing_on_it(
     tmp_path, monkeypatch, esi_lane_frame
 ) -> None:
+    from microcosm.build.gate_battery import GateBatteryBlockedError
+
     module = _load_tool_module()
     args = _finalize_args(module, tmp_path)
     args.allow_esi_premium_gaps = True
     frame = _with_acs_premium_scaled(esi_lane_frame, 1.4)
+    _patch_esi_finalize(module, monkeypatch, args, frame)
 
-    message, report = _run_esi_finalize(module, monkeypatch, args, frame)
+    with pytest.raises(SystemExit) as exc:
+        module.do_finalize(args)
+    report = json.loads(args.gate_report.read_text())
 
-    # Finalize still fails here on the fixture's other evidence, not on this.
-    assert "esi_premiums" not in message
+    # Finalize still fails here on the fixture's other evidence, not on this:
+    # the gate battery records the waived failure, beside the flag, and stops
+    # on the others. Its message lists every failure line of the phase.
+    blocked = exc.value.__cause__
+    assert isinstance(blocked, GateBatteryBlockedError)
+    esi_entries = {f"us_local_{name}" for name in module.ESI_PREMIUM_GATE_NAMES}
+    assert "us_local_hours_worked" in blocked.blocking_gate_ids
+    assert not esi_entries & set(blocked.blocking_gate_ids)
+    assert "esi_premiums" not in str(exc.value).splitlines()[-1]
+    battery = json.loads(module._local_gate_battery_report_path(args).read_text())
+    assert battery["blocked_at_phase"] == "terminal"
+    assert battery["waivers"] == {
+        entry_id: ["--allow-esi-premium-gaps"] for entry_id in esi_entries
+    }
+    assert battery["gates"]["us_local_esi_premiums_anchor"]["status"] == "failed"
     anchor = report["gates"]["esi_premiums_anchor"]
     assert anchor["passed"] is False
     assert anchor["enforced"] is False
@@ -11266,71 +11655,46 @@ def test_the_gate_battery_grades_the_esi_premium_as_finalize_does(
 
 
 @pytest.mark.parametrize("factor", [1.0, 0.0, 1.4])
-def test_finalize_with_the_shadow_armed_records_the_esi_verdicts_it_enforces(
+def test_finalize_reports_each_esi_verdict_as_the_gate_battery_graded_it(
     tmp_path, monkeypatch, esi_lane_frame, factor
 ) -> None:
-    """A real build arms the gate battery's shadow (microcosm#1585 item 11),
-    which the test suite turns off. Armed, finalize still enforces the ESI
-    verdicts, and the shadow's us_local comparison records each ESI entry as
-    a match: the battery, given each site's evidence, grades as finalize
-    does, line for line."""
+    """Finalize evaluates each ESI premium entry through the gate battery
+    (microcosm#1585 item 11), and its gate report records the battery's
+    verdict line for line. A red verdict stops finalize with the battery's
+    message, after the report is written."""
 
-    import hashlib
+    from microcosm.build.gate_battery import GateStatus
 
-    from microcosm.build.us_runtime.gate_shadow import shadow_file_paths
-    from test_support.microcosm_build.us_gate_shadow import arm_us_tool_gate_shadows
-
-    arm_us_tool_gate_shadows(monkeypatch)
     module = _load_tool_module()
-    assert module.tool_gate_shadows_enabled()
     args = _finalize_args(module, tmp_path)
     _patch_esi_finalize(
         module, monkeypatch, args, _with_acs_premium_scaled(esi_lane_frame, factor)
     )
 
-    with pytest.raises(SystemExit) as exc:
-        with module._local_gate_shadow_stage(args, "finalize"):
-            module.do_finalize(args)
+    with armed_local_gate_battery(module, tmp_path) as battery:
+        with pytest.raises(SystemExit) as exc:
+            module.do_finalize.__wrapped__(args)
+        outcomes = {
+            name: battery.outcome("us_local_" + name)
+            for name in module.ESI_PREMIUM_GATE_NAMES
+        }
 
     message = str(exc.value)
     gates = json.loads(args.gate_report.read_text())["gates"]
+    for name, outcome in outcomes.items():
+        assert gates[name]["passed"] is (outcome.status is GateStatus.PASSED)
+        assert gates[name]["failures"] == list(outcome.result.failures)
+        assert gates[name]["enforced"] is True
     if factor == 1.0:
         # Finalize fails on the fixture's other evidence, not on the premium.
         assert "esi_premiums" not in message
         assert all(gates[name]["passed"] for name in module.ESI_PREMIUM_GATE_NAMES)
     else:
         red = "esi_premiums_signal" if factor == 0.0 else "esi_premiums_anchor"
-        assert red in message
+        assert message.startswith("Gate battery blocked at phase 'terminal'")
+        assert f"[us_local_{red}]" in message
         assert gates[red]["passed"] is False
-        assert gates[red]["enforced"] is True
         assert gates["input_coverage"]["passed"] is False
-    _, comparison_path = shadow_file_paths(
-        module._local_gate_shadow_directory(args), "us_local"
-    )
-    entries = {
-        entry["id"]: entry
-        for entry in json.loads(comparison_path.read_text())["entries"]
-    }
-    for name in module.ESI_PREMIUM_GATE_NAMES:
-        entry = entries["us_local_" + name]
-        today = gates[name]
-        status = "passed" if today["passed"] else "failed"
-        assert entry["match"] is True, entry["difference"]
-        assert entry["legacy"]["status"] == status
-        assert entry["legacy"]["failures"] == today["failures"]
-        assert entry["battery"]["status"] == status, entry["battery"]
-        assert entry["battery"]["failures"] == today["failures"]
-    # Finalize's waiver record names the report this run wrote, so package
-    # attaches it only to that report.
-    record = json.loads(
-        (
-            module._local_gate_shadow_directory(args) / "finalize.waivers.json"
-        ).read_text()
-    )
-    assert record == {
-        "gate_report_sha256": hashlib.sha256(args.gate_report.read_bytes()).hexdigest(),
-        "waivers": {},
-    }
 
 
 def test_finalize_on_an_artifact_without_the_premium_is_red_on_both_gates(
@@ -11479,67 +11843,6 @@ def test_package_ships_a_red_esi_premium_gate_only_as_a_recorded_waiver(
     assert shipped["esi_premiums_anchor"]["passed"] is True
 
 
-def test_package_with_the_shadow_armed_matches_the_waiver_to_the_report_it_read(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """Package reads the gate report once, and the shadow matches finalize's
-    waiver record to the bytes package read. Here another finalize run's
-    report, whose record carries the waiver, replaces the file after package
-    reads it: the release ships the report package read, so the shadow
-    records the ESI waiver as unknown, not as taken."""
-
-    import hashlib
-
-    from microcosm.build.us_runtime.gate_shadow import shadow_file_paths
-    from test_support.microcosm_build.us_gate_shadow import arm_us_tool_gate_shadows
-
-    arm_us_tool_gate_shadows(monkeypatch)
-    module = _load_tool_module()
-    args = _package_evidence_args(
-        module,
-        tmp_path,
-        monkeypatch,
-        hours_report={"passed": True, "failures": [], "detail": {}},
-    )
-    read = args.gate_report.read_bytes()
-    replacement = json.dumps({**json.loads(read), "run": "replacement"}).encode()
-    args.allow_esi_premium_gaps = True
-    module._save_local_stage_waivers(
-        args,
-        "finalize",
-        gate_report_sha256=hashlib.sha256(replacement).hexdigest(),
-    )
-    args.allow_esi_premium_gaps = False
-    verify_run_identity = module._verify_run_identity
-
-    def replaced_after_the_read(args):
-        args.gate_report.write_bytes(replacement)
-        return verify_run_identity(args)
-
-    monkeypatch.setattr(module, "_verify_run_identity", replaced_after_the_read)
-
-    with module._local_gate_shadow_stage(args, "package"):
-        result = module.do_package(args)
-
-    assert args.gate_report.read_bytes() == replacement
-    shipped = json.loads(
-        (Path(result["release_dir"]) / "gate_summary.json").read_text()
-    )
-    assert "run" not in shipped
-    _, comparison_path = shadow_file_paths(
-        module._local_gate_shadow_directory(args), "us_local"
-    )
-    mismatch = [
-        "unknown: the finalize stage's waiver record belongs to gate report "
-        f"{hashlib.sha256(replacement).hexdigest()}, not to the selected gate "
-        f"report {hashlib.sha256(read).hexdigest()}"
-    ]
-    assert json.loads(comparison_path.read_text())["waivers"] == {
-        "us_local_esi_premiums_signal": mismatch,
-        "us_local_esi_premiums_anchor": mismatch,
-    }
-
-
 def test_the_esi_premium_waiver_is_off_by_default(tmp_path: Path) -> None:
     module = _load_tool_module()
 
@@ -11600,6 +11903,11 @@ def _every_checked_column_frame(*, conditional: bool, asec_record_type: bool = F
     persons = len(person_households)
     person_spines = [household_spines[household - 1] for household in person_households]
     acs = np.asarray([spine == "acs_2024_1yr" for spine in person_spines])
+    # The first donor entered in 2007 (PEINUSYR 20) at age 15. Using the
+    # mapped age instead of A_AGE puts that donor outside the DACA cohort.
+    ages = np.array([33, 35, 8, 16, 35, 70] * 2)
+    citizenship = np.array([5, 1, 1, 1, 1, 1] * 2)
+    birthplace = np.where(citizenship == 5, 200, 6)
 
     def strings(values):
         return pd.array(values, dtype=pd.StringDtype("python", na_value=np.nan))
@@ -11621,7 +11929,7 @@ def _every_checked_column_frame(*, conditional: bool, asec_record_type: bool = F
         "weekly_hours_worked_before_lsr": generator.choice([0.0, 20.0, 40.0], persons),
         "hours_worked_last_week": generator.choice([0.0, 18.0, 41.0], persons),
         "weeks_worked": generator.choice([0.0, 26.0, 52.0], persons),
-        "age": generator.choice([8.0, 16.0, 35.0, 70.0], persons),
+        "age": ages,
         "AGEP": np.where(
             acs, generator.choice([8.0, 16.0, 35.0, 70.0], persons), np.nan
         ),
@@ -11631,15 +11939,19 @@ def _every_checked_column_frame(*, conditional: bool, asec_record_type: bool = F
         "takes_up_wic_if_eligible": np.arange(persons) % 3 == 0,
         "HINS3": np.where(acs, generator.choice([1.0, 2.0], persons), np.nan),
         "ssn_card_type": strings(
-            generator.choice(["CITIZEN", "NONE", "OTHER_NON_CITIZEN"], persons)
+            ["NON_CITIZEN_VALID_EAD"] + ["CITIZEN"] * 5 + ["NONE"] + ["CITIZEN"] * 5
         ),
         "immigration_status_str": strings(
-            generator.choice(
-                ["CITIZEN", "LEGAL_PERMANENT_RESIDENT", "UNDOCUMENTED"], persons
-            )
+            ["DACA"] + ["CITIZEN"] * 5 + ["UNDOCUMENTED"] + ["CITIZEN"] * 5
         ),
-        "years_since_us_entry": generator.choice([2.0, 5.0, 30.0], persons),
-        "CIT": np.where(acs, generator.choice([1.0, 4.0, 5.0], persons), np.nan),
+        "years_since_us_entry": np.where(citizenship == 5, 17.0, ages),
+        "PRCITSHP": np.where(acs, np.nan, citizenship),
+        "PENATVTY": np.where(acs, np.nan, birthplace),
+        "PEINUSYR": np.where(acs, np.nan, np.where(citizenship == 5, 20, 0)),
+        "A_AGE": np.where(acs, np.nan, [32, *ages[1:]]),
+        "CIT": np.where(acs, citizenship, np.nan),
+        "POBP": np.where(acs, birthplace, np.nan),
+        "YOEP": np.where(acs & (citizenship == 5), 2007.0, np.nan),
         "is_disabled": flags(0.2),
         "is_blind": flags(0.05),
         **{
@@ -11821,8 +12133,12 @@ def _finalize_checks(module):
         "hours worked": lambda frame: us_hours_worked_signal_gate(
             frame, required_columns=US_HOURS_WORKED_POOL_OUTPUT_COLUMNS
         ),
-        "take-up": lambda frame: module.acs_local_take_up_signal_gate(frame),
-        "immigration": lambda frame: module.acs_local_immigration_signal_gate(frame),
+        "take-up": lambda frame: with_declared_thresholds(
+            module.acs_local_take_up_signal_gate, "us_local_take_up"
+        )(frame),
+        "immigration": lambda frame: module.acs_local_immigration_signal_gate(
+            frame, time_period=module.PERIOD
+        ),
         "work disability": lambda frame: module.acs_local_work_disability_signal_gate(
             frame, receipt=None, require_weeks_worked=False
         ),
@@ -11833,9 +12149,10 @@ def _finalize_checks(module):
             frame, receipt=None
         ),
         "SSI and Medicaid take-up": (
-            lambda frame: module.acs_local_ssi_medicaid_take_up_signal_gate(
-                frame, receipt=None
-            )
+            lambda frame: with_declared_thresholds(
+                module.acs_local_ssi_medicaid_take_up_signal_gate,
+                "us_local_ssi_medicaid_take_up_finalize",
+            )(frame, receipt=None)
         ),
         "receipt anchors": lambda frame: module.acs_local_receipt_anchor_signal_gate(
             frame, receipt=None
@@ -11906,7 +12223,15 @@ def test_finalize_and_package_checks_give_the_whole_loads_results(
     assert set(loaded.table("person").columns) < set(whole.table("person").columns)
     assert "employment_income" not in set(loaded.table("person").columns)
     for name, check in checks.items():
-        assert _check_outcome(check, loaded) == _check_outcome(check, whole), name
+        actual = _check_outcome(check, loaded)
+        assert actual == _check_outcome(check, whole), name
+        if name == "immigration":
+            # Two identical evidence failures would also compare equal.
+            details = json.loads(actual)["details"]["file"]["details"]
+            cohort = details["evidence_derived_status_compatibility"]
+            assert cohort["daca_rows"] == 1
+            assert cohort["invalid_rows"] == 0
+            assert details["humanitarian_draw_achieved"]
 
 
 #: Listed columns whose absence no check's result on the comparison fixture
@@ -12054,6 +12379,7 @@ _LOCAL_STAGE_FIGURES = (
     "tree_peak_footprint_bytes",
     "main_process_peak_footprint_bytes",
     "largest_child_peak_footprint_bytes",
+    "main_and_largest_child_peak_footprint_bytes",
     "tree_cpu_user_seconds",
     "tree_cpu_system_seconds",
     "footprint_readings",
@@ -12070,9 +12396,11 @@ def _local_stage_entry(stage_id: str, run_id: str = "earlier-run") -> dict:
     }
 
 
-def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages):
-    """Run ``main`` for ``stages`` with each stage's work replaced by nothing."""
-    import contextlib
+def _run_local_main_with_stubbed_stages(
+    module, monkeypatch, checkpoint, stages, *, materialize=None
+):
+    """Run ``main`` for ``stages`` with each stage's work replaced by nothing,
+    or materialize's by ``materialize`` when given."""
 
     # hh_chunk, sample_fraction and the staging file (whose summary records
     # any household cap), which the parser always gives, size the run's
@@ -12096,11 +12424,8 @@ def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages)
         # The package stage is also handed the resource plans its manifests
         # record.
         monkeypatch.setattr(module, name, lambda stage_args, **options: None)
-    monkeypatch.setattr(
-        module,
-        "_local_gate_shadow_stage",
-        lambda stage_args, stage: contextlib.nullcontext(),
-    )
+    if materialize is not None:
+        monkeypatch.setattr(module, "do_materialize", materialize)
     return module.main([])
 
 
@@ -12160,6 +12485,75 @@ def test_a_stage_run_again_replaces_its_entry_and_those_of_later_stages(
         ("materialize", "earlier-run"),
         ("calibrate", emitter.run.run_id),
     ]
+
+
+def test_materialize_s_pools_report_to_telemetry_as_progress_of_the_stage(
+    tmp_path: Path, monkeypatch, fake_telemetry_emitters
+) -> None:
+    """Tracker task 3.1 · 2: ``main`` hands materialize a function that sends
+    a local-area pool's record as progress of the ``materialize`` stage,
+    under ``pool_records`` by the pool's stage name, as every US pool reports
+    and as the per-stage cost model's reader reads it, while the stage stays
+    open and still ends once with its figures."""
+    from microcosm.build.stage_cost_readings import POOL_RECORDS_DETAIL
+
+    module = _load_tool_module()
+    checkpoint = tmp_path / "ckpt"
+    plan = {"stage": "materialize_chunks", "mode": "pooled", "workers": 3}
+    pool = {"units_completed": 4, "peak_worker_memory_bytes": 7 * 2**30}
+
+    def materialize(stage_args, *, report_pool) -> None:
+        report_pool("materialize_chunks", {"plan": plan})
+        report_pool("materialize_chunks", {"plan": plan, "pool": pool})
+
+    assert (
+        _run_local_main_with_stubbed_stages(
+            module, monkeypatch, checkpoint, ["materialize"], materialize=materialize
+        )
+        == 0
+    )
+
+    [emitter] = fake_telemetry_emitters
+    reports = [
+        event
+        for event in emitter.events
+        if event["event_type"] == "stage" and "pool_records" in event["details"]
+    ]
+    assert POOL_RECORDS_DETAIL == "pool_records"
+    assert [(event["stage_id"], event["status"]) for event in reports] == [
+        ("materialize", "progress"),
+        ("materialize", "progress"),
+    ]
+    assert [event["details"]["pool_records"] for event in reports] == [
+        {"materialize_chunks": {"plan": plan}},
+        {"materialize_chunks": {"plan": plan, "pool": pool}},
+    ]
+    [ended] = [
+        event
+        for event in emitter.events
+        if event["event_type"] == "stage"
+        and event["stage_id"] == "materialize"
+        and event["status"] == "completed"
+    ]
+    assert set(_LOCAL_STAGE_FIGURES) <= set(ended["details"])
+
+
+def test_a_pool_report_telemetry_cannot_take_is_a_warning(capsys) -> None:
+    """A pool's record is run metadata: when telemetry raises, the stage
+    goes on with a warning that names the pool."""
+    module = _load_tool_module()
+
+    class RefusingTelemetry:
+        def transition_stage(self, *arguments, **options) -> None:
+            raise RuntimeError("the emitter has stopped")
+
+    module._report_local_pool(
+        RefusingTelemetry(), "medicaid_eligibility", {"plan": {"mode": "pooled"}}
+    )
+
+    error = capsys.readouterr().err
+    assert "medicaid_eligibility" in error
+    assert "the emitter has stopped" in error
 
 
 def test_package_records_each_stage_s_resource_use_in_both_manifests(

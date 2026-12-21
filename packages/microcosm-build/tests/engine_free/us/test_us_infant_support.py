@@ -22,6 +22,20 @@ from microcosm.build.us_runtime import (
 )
 from microcosm.calibrate.registry import TargetRegistry, TargetSpec
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_declared_thresholds import (
+    at_declared_thresholds,
+    us_declared_thresholds,
+)
+
+_ENTRY = "us_national_infant_support"
+# The battery calls these at the tolerance us/gates.json declares.
+us_infant_support_measurement = at_declared_thresholds(
+    us_infant_support_measurement, _ENTRY
+)
+us_infant_support_summary = at_declared_thresholds(us_infant_support_summary, _ENTRY)
+us_infant_support_signal_gate = at_declared_thresholds(
+    us_infant_support_signal_gate, _ENTRY
+)
 
 AGE_0_NAME = "census_pep.cy2024.national_resident_population_age.age_0.population"
 
@@ -387,9 +401,13 @@ class TestExtremeWeights:
         assert gate.details["age_0_records_holding_half_weight"] == 150
 
     def test_the_count_tolerance_is_the_only_threshold(self) -> None:
-        # microcosm#1888's pass rule; us/gates.json declares the same value
-        # and the battery pins it (test_us_battery_bindings). No ESS floor.
-        assert infant_support._AGE_0_TARGET_RELATIVE_TOLERANCE == 0.02
+        # microcosm#1888's pass rule: us/gates.json declares it and the
+        # battery routes it to the gate, whose module keeps no copy. No ESS
+        # floor.
+        assert us_declared_thresholds(_ENTRY) == {
+            "age_0_target_relative_tolerance": 0.02
+        }
+        assert not hasattr(infant_support, "_AGE_0_TARGET_RELATIVE_TOLERANCE")
         assert not hasattr(infant_support, "_MIN_AGE_0_EFFECTIVE_SAMPLE_SIZE")
 
 

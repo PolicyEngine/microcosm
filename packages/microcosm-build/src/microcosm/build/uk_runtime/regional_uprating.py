@@ -30,9 +30,12 @@ from microcosm.frame import Frame
 #: The property total and the components of it the frame carries. The factor
 #: is read off the main residence and applied to the total, so it is applied to
 #: every component too: the total stays the sum of its parts (microcosm#1063).
+#: The buy-to-let part of other residential property is scaled with its total,
+#: so it stays within it (microcosm#1521).
 UK_REGIONAL_PROPERTY_COMPONENT_REWRITES = (
     "owned_land",
     "other_residential_property_value",
+    "buy_to_let_property_value",
     "non_residential_property_value",
 )
 UK_REGIONAL_PROPERTY_REWRITES = (

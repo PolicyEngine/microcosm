@@ -395,7 +395,8 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
         )
     )
     | _GEOGRAPHIC_CLONE_LINEAGE,
-    "frs_household_draws": _GEOGRAPHIC_CLONE_LINEAGE,
+    # One identity-keyed uniform: the stage reads the household id alone.
+    "frs_household_draws": frozenset(),
     # The BRMA, in frs_brma's place: one engine materialization of
     # LHA_category over the whole frame, as frs_brma's, so its surface is
     # open (microcosm#931).
@@ -418,6 +419,8 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
             ("household", "property_wealth"),
             ("household", "owned_land"),
             ("household", "other_residential_property_value"),
+            # Scaled with its total (microcosm#1521).
+            ("household", "buy_to_let_property_value"),
             ("household", "non_residential_property_value"),
             ("household", "household_support_channel"),
             ("household", "household_clone_index"),
@@ -459,6 +462,12 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
             # Each geographic clone's purchases are fitted on their own
             # (microcosm#1815).
             ("household", "household_clone_index"),
+            # The main home's purchase probability reads the owner's home
+            # and the reference person's age (microcosm#1521).
+            ("household", "tenure_type"),
+            ("household", "main_residence_value"),
+            ("person", "age"),
+            ("person", "is_household_head"),
         }
     ),
     # The NTS band model materializes an engine predictor (household gross
@@ -1236,14 +1245,6 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         _Cell("person", "is_apprentice", "bool"),
     ),
     "frs_household_draws": (
-        *_cells(
-            "household",
-            (
-                "main_residential_property_purchased_is_first_home",
-                "property_purchased",
-            ),
-            "bool",
-        ),
         # The Warm Home Discount receipt draw the engine reads as a stored
         # input (microcosm#1815).
         _Cell("household", "warm_home_discount_random_draw", "float64"),
@@ -1279,7 +1280,8 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         *_cells("household", ("cash_isa", "stocks_and_shares_isa")),
         *_cells("household", ("mortgage_debt", "consumer_debt")),
         _Cell("person", "student_loan_balance", "float64"),
-        # The share split and the secured debts (microcosm#1095).
+        # The share split and the secured debts (microcosm#1095), and the
+        # buy-to-let part of other residential property (microcosm#1521).
         *_cells(
             "household",
             (
@@ -1287,6 +1289,7 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
                 "unit_and_investment_trusts",
                 "other_residential_property_secured_debt",
                 "non_residential_property_secured_debt",
+                "buy_to_let_property_value",
             ),
         ),
     ),
@@ -1312,6 +1315,7 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
             "property_wealth",
             "owned_land",
             "other_residential_property_value",
+            "buy_to_let_property_value",
             "non_residential_property_value",
         ),
     ),
@@ -1322,12 +1326,17 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         ("property_income", "property_finance_costs", "property_rental_income"),
     ),
     # Annual purchases from each kind of property stock (uk-data#573).
-    "property_purchases": _cells(
-        "household",
-        (
-            "additional_residential_property_purchased",
-            "non_residential_property_purchased",
+    # The main home's two rates and the two flags drawn from them
+    # (microcosm#1521).
+    "property_purchases": (
+        _Cell("household", "additional_residential_property_purchased", "float64"),
+        _Cell("household", "main_residence_first_purchase_share", "float64"),
+        _Cell("household", "main_residence_purchase_probability", "float64"),
+        _Cell(
+            "household", "main_residential_property_purchased_is_first_home", "bool"
         ),
+        _Cell("household", "non_residential_property_purchased", "float64"),
+        _Cell("household", "property_purchased", "bool"),
     ),
     "lcfs_consumption": (
         *_cells(
@@ -2465,7 +2474,7 @@ def uk_spine_operation_inventory(
                 "artifact_outputs": [output.name for output in node.artifact_outputs],
                 "randomness": "Existing literal/child seeds and draw order are preserved inside the registered transform.",
                 "coupling": (
-                    "Donor and recipient region and tenure encoding, eleven segmented fit/draw chains with their child seeds, the tenure and holder strata and the totals derived from drawn components remain coupled."
+                    "Donor and recipient region and tenure encoding, twelve segmented fit/draw chains with their child seeds, the tenure and holder strata and the totals derived from drawn components remain coupled."
                     if stage.stage == "was_wealth"
                     else "Source assembly, declared household sample selection and same-kind mass normalization execute once in CREATE."
                     if stage.stage == "frs_spine"

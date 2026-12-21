@@ -1513,6 +1513,19 @@ _KERNEL_UNBOUND_NAMES: dict[tuple[str, str], str] = {
         "gate can serve a stale count of another column under a renamed "
         "constant (microcosm#931)"
     ),
+    ("microcosm.build.donor_aging", "DonorAgingError"): (
+        "the shared donor-aging kernel's error, a record. The spine gates' "
+        "transferred phase reaches it only where the UK resolver's declaration "
+        "readers raise it to refuse a missing or malformed aging declaration: "
+        "the road-fuel level check reads the LCFS stage's declared litre "
+        "proxies through donor_aging_columns_view. Nothing on that path "
+        "catches it, and the battery's fail-closed wrapper turns any raising "
+        "evaluator into a failed gate that names the class. The resolver "
+        "imports the class by that name, so a rename edits the resolver, which "
+        "the phase's own code hashes (checked). A class that gained a method "
+        "or a field would be a value, which the rule follows into the kernel's "
+        "module, and every spine stage that ages a donor hashes that module"
+    ),
 }
 #: Where the kernel rule stops, each with why a kernel that names the
 #: definition need not hash what lies beyond it;
@@ -1939,7 +1952,7 @@ def test_clone_lineage_reaches_every_stage_counting_before_the_copies() -> None:
     source column wherever the frame carries it and refuses the clone index
     without it, but a node given neither counts every clone as a source of
     its own, and the source column's check passes such a stage: this rule
-    catches it. frs_take_up, frs_person_draws and frs_household_draws are
+    catches it. frs_take_up, frs_person_draws and property_purchases are
     among the stages it holds, so it is not vacuous."""
 
     from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
@@ -1953,7 +1966,7 @@ def test_clone_lineage_reaches_every_stage_counting_before_the_copies() -> None:
     roster = [stage.stage for stage in load_country_spec("uk").sources.stages]
     after = roster[roster.index(GEOGRAPHIC_EXPAND_STAGE_NAME) + 1 :]
     counting = [stage for stage in after if _counts_before_copies(walks[stage][2])]
-    assert {"frs_take_up", "frs_person_draws", "frs_household_draws"} <= set(counting)
+    assert {"frs_take_up", "frs_person_draws", "property_purchases"} <= set(counting)
     lineage = {SOURCE_HOUSEHOLD_ID_COLUMN, ladder_clone_index_column("household")}
     unread = {
         stage: sorted(lineage - _household_inputs(graph.node(walks[stage][0])))
@@ -2103,7 +2116,8 @@ def _uk_graph_kernels() -> MappingProxyType:
     """Every kernel the UK registries register, by ref: the spine's (the
     hermetic registry, whose stage kernels the production spine also uses)
     with its gate battery, the full build's, its gate batteries and terminal,
-    certification and inspection kernels, and the national line's."""
+    household land, certification and inspection kernels, and the national
+    line's."""
 
     from microcosm.build.uk_runtime.full_certification import (
         register_uk_full_certification_kernel,
@@ -2115,8 +2129,14 @@ def _uk_graph_kernels() -> MappingProxyType:
         register_uk_full_gate_kernels,
         register_uk_terminal_kernels,
     )
+    from microcosm.build.uk_runtime.household_land_leaf import (
+        register_uk_household_land_kernel,
+    )
     from microcosm.build.uk_runtime.inspection_export import (
         register_uk_inspection_export_kernel,
+    )
+    from microcosm.build.uk_runtime.purchase_report_leaf import (
+        register_uk_purchase_report_kernel,
     )
 
     registry = uk_registry(graph=uk_spine_graph())
@@ -2131,6 +2151,8 @@ def _uk_graph_kernels() -> MappingProxyType:
         registry, coverage_engine=object(), engine_identity="declaration-only"
     )
     register_uk_terminal_kernels(registry)
+    register_uk_household_land_kernel(registry)
+    register_uk_purchase_report_kernel(registry)
     register_uk_full_certification_kernel(registry)
     register_uk_inspection_export_kernel(registry)
     register_uk_national_kernels(registry, resolver_factory=None)
@@ -2542,35 +2564,6 @@ def test_the_kernel_rule_sees_every_kernel_the_uk_runtime_defines() -> None:
     assert sum(map(len, listed)) == len(set().union(*listed))
 
 
-def test_the_spine_builds_profile_proxy_is_no_kernel_class() -> None:
-    """``--stage-profile-dir`` wraps every spine kernel in spine_build's
-    private profile proxy, the memory guard (microcosm#931). The proxy
-    declares no ``ref`` of its own, so the census of kernel classes above
-    does not count it, and the rule holds the kernel it wraps. It forwards
-    that kernel's reference and capabilities, and its bound
-    ``implementation_hash``, so it hashes exactly what the kernel hashes and
-    its nodes keep their keys (test_uk_frs_spine runs the driver both ways)."""
-    from microcosm.build.uk_runtime import spine_build
-    from microcosm.graph import Kernel, KernelRegistry
-
-    proxy_class = spine_build._ProfiledKernel
-    assert proxy_class.__module__ == spine_build.__name__
-    defined = kernel_classes_defined(
-        [(spine_build.__name__, Path(spine_build.__file__))]
-    )
-    assert proxy_class not in defined
-    for ref in ("uk.create@1", "uk.stage.area_brma@1", "uk.spine-gates@1"):
-        kernel = _uk_graph_kernels()[ref]
-        proxy = proxy_class(kernel, Path("unused"))
-        assert isinstance(proxy, Kernel)
-        assert KernelRegistry().register(proxy) is proxy
-        assert proxy.ref == kernel.ref
-        assert proxy.capabilities is kernel.capabilities
-        assert proxy.implementation_hash == kernel.implementation_hash
-        assert proxy.implementation_hash() == kernel.implementation_hash()
-        assert _hashed_modules(proxy) == _hashed_modules(kernel), ref
-
-
 def test_every_uk_graph_kernel_hashes_each_helper_it_computes_through() -> None:
     """The stage rule, for every other UK graph kernel (microcosm#931): each
     module holding code a kernel's own methods can run to compute a value is
@@ -2624,6 +2617,16 @@ def test_every_uk_graph_kernel_hashes_each_helper_it_computes_through() -> None:
     # columns' name.
     population = inspect.signature(graph_targets.append_uk_target_nodes).parameters
     assert population["population"].default is inspect.Parameter.empty
+    # The shared donor-aging error's reason: the UK resolver raises the
+    # kernel's own class, and the spine gates' transferred code hashes the
+    # resolver.
+    from microcosm.build import donor_aging as shared_donor_aging
+    from microcosm.build.uk_runtime import donor_aging as uk_donor_aging
+
+    assert uk_donor_aging.DonorAgingError is shared_donor_aging.DonorAgingError
+    assert "microcosm.build.uk_runtime.donor_aging" in _phase_code_modules(
+        _gate_batteries()["spine"], "transferred"
+    )
     # And the premises of their reason for the writers. On the spine, the
     # geographic expansion alone writes the clone index columns, and its key
     # hashes geographic_clones; the spine build installs it at the clone count

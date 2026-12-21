@@ -46,7 +46,7 @@ def test_checked_in_us_lock_is_fresh_schema_valid_and_not_authored() -> None:
         "simulate": 2126,
     }
     assert remaining["receipt"]["manifest_sha256"] == (
-        "b8990d28d2986fd8833530c74c2581780bd262e1963018a7ec95b3fb7aed339d"
+        "46117678abfb4f2200fd0bf2bbc2e0a5f6d26d00294073fcda93754411aefff5"
     )
     assert (
         remaining["receipt"]["ssi_dependency_contract"]["engine_version_ref"]

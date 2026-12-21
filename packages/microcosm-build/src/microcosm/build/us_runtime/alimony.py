@@ -79,7 +79,6 @@ _ASEC_SEPARATE_OTHER_INCOME_CODES = frozenset(
         _ASEC_STRIKE_BENEFITS_OTHER_INCOME_CODE,
     }
 )
-_NONZERO_SHARE_BAND = (0.00001, 0.02)
 
 
 def us_alimony_stage_spec() -> SourceStageSpec:
@@ -219,7 +218,9 @@ def derive_us_alimony_from_puf(
     return result
 
 
-def us_alimony_summary(frame: Frame) -> dict[str, object]:
+def us_alimony_summary(
+    frame: Frame, *, nonzero_share_band: tuple[float, float]
+) -> dict[str, object]:
     """Return weighted signal and validity diagnostics for both leaves."""
 
     person = frame.table("person")
@@ -237,7 +238,7 @@ def us_alimony_summary(frame: Frame) -> dict[str, object]:
         )
         columns[column] = {
             "positive_share": positive_share,
-            "positive_share_band": list(_NONZERO_SHARE_BAND),
+            "positive_share_band": list(nonzero_share_band),
             "unweighted_total": float(np.nansum(values)),
             "nonfinite": int(np.count_nonzero(~finite)),
             "negative": int(np.count_nonzero(finite & (values < 0.0))),
@@ -245,7 +246,9 @@ def us_alimony_summary(frame: Frame) -> dict[str, object]:
     return {"columns": columns}
 
 
-def us_alimony_signal_gate(frame: Frame) -> GateResult:
+def us_alimony_signal_gate(
+    frame: Frame, *, nonzero_share_band: tuple[float, float]
+) -> GateResult:
     """Require finite, nonnegative, plausibly sparse signal in both leaves."""
 
     person = frame.table("person")
@@ -258,7 +261,7 @@ def us_alimony_signal_gate(frame: Frame) -> GateResult:
             details={"missing": missing},
         )
 
-    summary = us_alimony_summary(frame)
+    summary = us_alimony_summary(frame, nonzero_share_band=nonzero_share_band)
     failures: list[str] = []
     column_summaries = summary["columns"]
     for column in US_ALIMONY_OUTPUT_COLUMNS:

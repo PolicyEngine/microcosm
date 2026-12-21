@@ -18555,7 +18555,7 @@
         "policyengine": {
           "metric_name": "ons/household_land_value",
           "value_variable": "household_land_value",
-          "notes": "National balance sheet land series for the households sector (ONS E44N, households alone: NPISH land, like financial corporations' and government's, counts only in the total-economy row, ons.land.land_value); uk-data carries the last estimate flat to later years (populace-side declaration, uk-data targets/sources/_land.py:54-59 at 12a1e028afeef08d8b2d74ee03fd9de3a78b2dd3)."
+          "notes": "National balance sheet land series for the households sector (ONS E44N, households alone: NPISH land, like financial corporations' and government's, counts only in the total-economy row, ons.land.land_value); uk-data carries the last estimate flat to later years (populace-side declaration, uk-data targets/sources/_land.py:54-59 at 12a1e028afeef08d8b2d74ee03fd9de3a78b2dd3). Held as a measured diagnostic (calibration_measure_exclusions.json, María's ruling of 2026-12-15, microcosm#1521 workstream 2): E44N includes farmland and business land that household_land_value does not hold, and, bound, the row would move the weights with every change to the land model, so no ons_land row binds weights."
         },
         "axiom": {
           "metric_name": "ons/household_land_value",

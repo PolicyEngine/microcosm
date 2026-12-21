@@ -60,8 +60,11 @@ export PYTHONUNBUFFERED=1
   H5's SHA-256 against the manifest's one microdata artifact.
 - `us_snap_state_take_up.json` is the donor's SNAP take-up report, which
   certification writes in the same release folder. R2's materialize reads
-  its `fill_propensity` record, the liquid-asset factors the donor's SNAP
-  stage measured, and records the file's SHA-256 (microcosm#1712). A national
+  its `fill_propensity` record, the fill factors the donor's SNAP stage
+  measured, and records the file's SHA-256 (microcosm#1712). A donor built
+  before microcosm#2125 stores factors by liquid assets alone; one built
+  after it stores a joint table by income relative to poverty and liquid
+  assets, and its ACS units are placed by their own income. A national
   built before `b225af4479` has no such record, `12693b9db` among them, and
   materialize refuses its file in its first minutes.
 - The ladder is the one the proof of concept used. A copy is in the private
@@ -295,8 +298,11 @@ clean && r2 --stage package --out "$RUN/release"
   answer, which says only that someone in the housing unit received SNAP,
   so `FS` constrains which of the household's SPM units carry it. Of the
   units with a SNAP month in 2024, the others are drawn to each state's FNS
-  households less the donor rows' part, ordered by the donor's
-  liquid-asset factors. A unit with no SNAP month draws at the state's full
+  households less the donor rows' part, ordered by the donor's fill
+  factors: liquid assets for an asset-only donor, and for a joint donor each
+  unit's own income relative to poverty and its household's liquid assets.
+  A unit with
+  no SNAP month draws at the state's full
   rate: its FNS households over the donor and ACS units with a SNAP
   benefit, counted by month. Its gate stops the run on a failure, before
   the engine pass. Finalize's take-up gate reports the share of all ACS SPM

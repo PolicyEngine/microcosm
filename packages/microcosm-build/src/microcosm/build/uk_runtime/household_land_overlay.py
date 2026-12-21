@@ -82,6 +82,7 @@ __all__ = [
     "DEFAULT_LAND_CAP_SHARE",
     "LAND_AT_RANK_COLUMN",
     "LAND_AT_SHARE_COLUMN",
+    "LAND_BEFORE_CAP_COLUMN",
     "LAND_COLUMN",
     "LAND_SHARE_COLUMN",
     "LandOverlay",
@@ -112,6 +113,11 @@ METHOD_VERSION = "uk-household-land-overlay-v3"
 #: at the share and at the rank, the row's source, the share land at the
 #: share reads and the rank bin land at the rank reads.
 LAND_COLUMN = "main_residence_land_value"
+#: The central land before the cap: the cell's land per home on a row read at
+#: its cell, its region's share × its home's value on a fallback row, and zero
+#: elsewhere. The central land is it capped, so the cap's effect on a row is
+#: the difference (the second review of microcosm#2115).
+LAND_BEFORE_CAP_COLUMN = "main_residence_land_value_before_cap"
 LAND_AT_SHARE_COLUMN = "main_residence_land_value_at_share"
 LAND_AT_RANK_COLUMN = "main_residence_land_value_at_rank"
 SOURCE_COLUMN = "main_residence_land_source"
@@ -119,6 +125,7 @@ LAND_SHARE_COLUMN = "main_residence_land_share"
 RANK_BIN_COLUMN = "main_residence_land_rank_bin"
 OUTPUT_COLUMNS = (
     LAND_COLUMN,
+    LAND_BEFORE_CAP_COLUMN,
     LAND_AT_SHARE_COLUMN,
     LAND_AT_RANK_COLUMN,
     SOURCE_COLUMN,
@@ -531,6 +538,7 @@ def main_residence_land(
 
     columns_out = {
         LAND_COLUMN: land,
+        LAND_BEFORE_CAP_COLUMN: uncapped.copy(),
         LAND_AT_SHARE_COLUMN: np.where(looked_up, share * home_value, 0.0),
     }
     moved = np.zeros(rows, dtype=bool)

@@ -123,6 +123,16 @@
       "schema_id": "legacy_json"
     },
     {
+      "path": "input_mass_reviewed_exclusions.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "legacy_schema16_late_producer_schedule.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
       "path": "local_target_construction.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
@@ -134,6 +144,11 @@
     },
     {
       "path": "puf_aggregate_record_disaggregation.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "puf_donor_aging.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },

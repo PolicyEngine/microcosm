@@ -80,8 +80,10 @@ def test_loader_threads_source_alignment_and_summary(
         adjusted_gross_income,
         schedule_e_partnership_s_corp,
         donor_build_summary,
+        donor_aging,
     ) -> pd.DataFrame:
         captured["arrays"] = actual_arrays
+        captured["donor_aging"] = donor_aging
         captured["adjusted_gross_income"] = adjusted_gross_income
         captured["schedule_e"] = schedule_e_partnership_s_corp
         captured["donor_build_summary"] = donor_build_summary
@@ -108,12 +110,22 @@ def test_loader_threads_source_alignment_and_summary(
         "puf_tax_unit_donor_from_arrays",
         fake_donor,
     )
+    facts = (object(),)
+    donor_aging = object()
+
+    def fake_aging(*, facts, build_year, arrays, source_year_puf_csv):
+        captured["aging"] = (facts, build_year, arrays, source_year_puf_csv)
+        return donor_aging
+
+    monkeypatch.setattr(puf_donor_io, "prepare_us_puf_donor_aging", fake_aging)
 
     summary: dict[str, object] = {}
     actual = load_puf_tax_unit_donor(
         processed_path,
         source_path,
         donor_build_summary=summary,
+        facts=facts,
+        build_year=2024,
     )
 
     assert actual is expected
@@ -141,10 +153,31 @@ def test_loader_threads_source_alignment_and_summary(
     assert captured["schedule_e_nonpassive"] is processed_nonpassive
     assert captured["schedule_e"] is schedule_e
     assert captured["donor_build_summary"] is summary
+    # The donor ages to the build year from the feed (microcosm#1248).
+    aging_facts, aging_year, aging_arrays, aging_source = captured["aging"]
+    assert aging_facts is facts
+    assert aging_year == 2024
+    assert aging_arrays is loaded_arrays
+    assert aging_source == source_path
+    assert captured["donor_aging"] is donor_aging
     assert summary == {
         "mortgage_field_quarantine": {"screened_record_count": 2},
         "schedule_e_line_32": {"weighted_line_32": 900.0},
     }
+
+
+@pytest.mark.parametrize(
+    "aging_inputs",
+    [{}, {"facts": ()}, {"build_year": 2024}],
+    ids=["neither", "facts", "year"],
+)
+def test_loader_never_returns_an_unaged_donor(
+    tmp_path: Path, aging_inputs: dict[str, object]
+) -> None:
+    with pytest.raises(ValueError, match="both the feed facts and the build year"):
+        load_puf_tax_unit_donor(
+            tmp_path / "processed.h5", tmp_path / "puf_2015.csv", **aging_inputs
+        )
 
 
 def test_loader_refuses_missing_source_year_path(tmp_path: Path) -> None:
@@ -164,7 +197,7 @@ def test_loader_refuses_missing_source_year_path(tmp_path: Path) -> None:
             "to the published TY2015 SOI AGI bands"
         ),
     ):
-        load_puf_tax_unit_donor(processed_path, None)
+        load_puf_tax_unit_donor(processed_path, None, facts=(), build_year=2024)
 
 
 def test_loader_surfaces_source_year_recid_order_refusal(tmp_path: Path) -> None:
@@ -193,4 +226,4 @@ def test_loader_surfaces_source_year_recid_order_refusal(tmp_path: Path) -> None
         ValueError,
         match="Processed PUF regular RECID order does not match the TY2015 source",
     ):
-        load_puf_tax_unit_donor(processed_path, source_path)
+        load_puf_tax_unit_donor(processed_path, source_path, facts=(), build_year=2024)

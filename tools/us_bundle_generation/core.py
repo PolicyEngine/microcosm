@@ -113,12 +113,16 @@ _CATALOG_UNIT_BY_ENGINE_UNIT = {
 # Numeric pool inputs reviewed one at a time: the engine unit the class
 # declared at review (None for none) and the catalog unit the input takes, here
 # the one its label gives: "First home mortgage origination year", "Second home
-# mortgage origination year" and "Count of one's own children in the
-# household". An entry outranks the map while its class declares that unit.
+# mortgage origination year", "Count of one's own children in the
+# household" and "Years since US entry or qualified immigration status grant"
+# (a duration, although its class declares "year", the unit birth_year
+# declares too; microcosm#776). An entry outranks the map while its class
+# declares that unit.
 _REVIEWED_UNIT_BY_INPUT: dict[str, tuple[str | None, str]] = {
     "first_home_mortgage_origination_year": (None, "calendar_year"),
     "second_home_mortgage_origination_year": (None, "calendar_year"),
     "own_children_in_household": (None, "count"),
+    "years_since_us_entry": ("year", "years"),
 }
 
 
@@ -1063,7 +1067,7 @@ def build_vintages() -> dict[str, Any]:
 def build_catalogs() -> dict[str, Any]:
     """Build the complete physical column contract catalog.
 
-    PolicyEngine metadata covers the 142 modeled inputs.  The producer graph
+    PolicyEngine metadata covers the pool inputs.  The producer graph
     additionally emits generation-0 Frame structure, linkage, support
     provenance, and resolved weights which are deliberately outside the engine
     variable index; those contracts are derived from the canonical producer
@@ -1140,7 +1144,10 @@ def build_catalogs() -> dict[str, Any]:
     # first/second_home_mortgage_interest outputs (policyengine-us#9605);
     # 134 since PUF QRF splits taxable pensions into private and public
     # leaves (microcosm#1068).
-    if len(graph_physical_keys) != 134 or len(missing_graph_contracts) != 34:
+    # The years_since_us_entry output (microcosm#776) adds one more key, and
+    # the primary producer's federal share of public pensions (microcosm#2173)
+    # another. The early transfer already declares its pool input.
+    if len(graph_physical_keys) != 136 or len(missing_graph_contracts) != 34:
         raise ValueError(
             "Canonical producer/catalog closure changed; "
             f"physical_outputs={len(graph_physical_keys)}, "
@@ -1223,8 +1230,10 @@ def build_catalogs() -> dict[str, Any]:
     # (microcosm#1068); 182 adds takes_up_unsubsidized_aca_marketplace on
     # policyengine-us 2.180.7 (the two new state formula-owned flags are
     # model_simulated and never enter the pool input surface).
-    if len(seen) != 182:
-        raise ValueError(f"Closed US catalog must contain 182 keys, got {len(seen)}.")
+    # microcosm#776 adds years_since_us_entry to the catalog, and
+    # microcosm#2173 the federal pension subset.
+    if len(seen) != 184:
+        raise ValueError(f"Closed US catalog must contain 184 keys, got {len(seen)}.")
     # Every numeric column's unit comes from the engine index or the reviewed
     # table above, so the catalog declares no metadata waivers.
     return {"columns": sorted(columns, key=lambda row: str(row["key"]))}

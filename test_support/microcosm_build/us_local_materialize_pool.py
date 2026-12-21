@@ -145,18 +145,27 @@ def materialize_stand_in(module, materialize, *, calls: list | None = None):
     ``materialize(frame, specs, **options)`` gives the surface, from the frame
     the materialize stage hands over; the frame the stage keeps for its later
     steps is the tool's own ``frame_for_later_steps``. ``calls`` collects the
-    options of each call. A surface without a ``workers`` record gets the plan's.
+    options of each call. A surface without a ``workers`` record gets the
+    plan the chunks of ``frame`` would make from the stage's request
+    (``_plan_materialize_chunks``, tracker task 3.1 · 2).
     """
 
     @contextmanager
     def prepare(frame, specs, **options):
         if calls is not None:
             calls.append(options)
+        households = frame.n("household")
 
         def run():
             surface = materialize(frame, specs, **options)
             if getattr(surface, "workers", None) is None:
-                surface.workers = options["workers"].record()
+                chunk_plan = module._plan_materialize_chunks(
+                    options["workers"],
+                    households=households,
+                    hh_chunk=options["hh_chunk"],
+                    batch=options["batch"],
+                )
+                surface.workers = None if chunk_plan is None else chunk_plan.record()
             return surface
 
         yield SimpleNamespace(

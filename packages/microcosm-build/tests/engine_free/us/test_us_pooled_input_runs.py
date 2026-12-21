@@ -577,21 +577,22 @@ def test_the_build_s_request_reports_each_run_at_its_stage(
                 stage,
                 {
                     "message": f"Planned where the {name} run's batches run.",
-                    "input_run_workers": {name: planned},
+                    "pool_records": {name: planned},
                 },
             ),
             (
                 stage,
                 {
                     "message": f"The {name} run's pool finished.",
-                    "input_run_workers": {name: finished},
+                    "pool_records": {name: finished},
                 },
             ),
         )
     ]
     # The stage cost model's reader reads each pool's report from these
-    # events, and names a rerun after calibration's pool as the run's.
-    assert stage_cost_readings.INPUT_RUN_DETAIL == "input_run_workers"
+    # events, under the detail every US pool reports under (tracker task
+    # 3.1 · 2), and names a rerun after calibration's pool as the run's.
+    assert stage_cost_readings.POOL_RECORDS_DETAIL == "pool_records"
     assert stage_cost_readings.AFTER_CALIBRATION_SUFFIX == builder._AFTER_CALIBRATION
     record = planned
 

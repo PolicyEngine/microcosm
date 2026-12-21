@@ -161,6 +161,8 @@ def _record(tmp_path: Path, *, facts: bytes, crosswalk: bytes, **settings):
     release_root = tmp_path / "out"
     artifact_root = release_root / "artifacts"
     artifact_root.mkdir(parents=True)
+    build_dir = release_root / "build"
+    build_dir.mkdir()
     (artifact_root / DATASET_FILENAME).write_bytes(CERTIFIED_BYTES)
     feed = tmp_path / "consumer_facts_us.jsonl"
     feed.write_bytes(facts)
@@ -178,6 +180,7 @@ def _record(tmp_path: Path, *, facts: bytes, crosswalk: bytes, **settings):
         commit="c" * 40,
         release_root=release_root,
         artifact_root=artifact_root,
+        build_dir=build_dir,
         dataset_filename=DATASET_FILENAME,
         settings=options,
         ledger_facts_path=str(feed),
@@ -436,10 +439,43 @@ def _matching_scorecard(**changes) -> dict:
     )
 
 
+#: The build's export drift table, as its input_mass_parity.json keeps it
+#: (microcosm#2088): ratios and classes only.
+_DRIFT_TABLE = [
+    {"column": "employment_income", "class": "in_band", "drift": 0.01},
+    {"column": "rental_income", "class": "out_of_band", "drift": 1.26},
+]
+
+
+def _export_evidence(builder, record) -> dict:
+    """Write the build's export input-mass evidence; return what certification
+    records of it."""
+    label = f"{builder.US_NATIONAL_RELEASE_ID}@{CURRENT_BUILD}"
+    (record.build_dir / "input_mass_parity.json").write_text(
+        json.dumps(
+            {
+                "export_vs_base_frame": {
+                    "passed": False,
+                    "failures": ["rental_income: drift 1.26"],
+                    "details": {"reference_label": label, "drift_table": _DRIFT_TABLE},
+                }
+            }
+        )
+    )
+    return {
+        "evaluated": True,
+        "no_threshold_applied": True,
+        "reference": label,
+        "reference_is_comparison_build": True,
+        "drift_table": _DRIFT_TABLE,
+    }
+
+
 def test_the_scorecard_is_kept_reused_and_named_in_the_certification_record(
     builder, tmp_path: Path, monkeypatch
 ) -> None:
     record = _record(tmp_path, facts=b"facts", crosswalk=b"crosswalk")
+    input_mass = _export_evidence(builder, record)
     certification = _certification(builder, tmp_path)
     comparison = _prepared(builder, tmp_path, record)
     commands, child = _child_scoring(builder, monkeypatch, _matching_scorecard())
@@ -490,7 +526,9 @@ def test_the_scorecard_is_kept_reused_and_named_in_the_certification_record(
             "path": "us_certification_comparison.json",
             "sha256": hashlib.sha256(copied.read_bytes()).hexdigest(),
         },
-        "summary": SCORECARD_SUMMARY,
+        # The build's export drift against the comparison build rides beside
+        # the scorecard's summary, with no threshold (microcosm#2088).
+        "summary": {**SCORECARD_SUMMARY, "input_mass": input_mass},
     }
     # The certification record names the build compared with and the
     # scorecard in the release folder (tracker task 7b · 6).
@@ -507,8 +545,9 @@ def test_the_scorecard_is_kept_reused_and_named_in_the_certification_record(
             "sha256": hashlib.sha256(copied.read_bytes()).hexdigest(),
         },
     }
-    # Its US part keeps the losses and counts of the scorecard.
-    assert recorded["us"].get("comparison_summary") == SCORECARD_SUMMARY
+    # Its US part keeps the losses and counts of the scorecard, and the
+    # build's export drift table.
+    assert recorded["us"].get("comparison_summary") == block["summary"]
     # The release directory's copy is cleared on a rerun; the kept one is not.
     assert "us_certification_comparison.json" in builder.US_CERTIFICATION_OUTPUT_FILES
 
@@ -575,7 +614,11 @@ def test_serial_certification_scores_in_a_child_process_of_its_own(
     assert (
         copied.read_bytes() == (kept / "us_certification_comparison.json").read_bytes()
     )
-    assert block["summary"] == SCORECARD_SUMMARY
+    # A build that kept no export drift table is recorded as not evaluated:
+    # the table never stops certification.
+    summary = dict(block["summary"])
+    assert summary.pop("input_mass")["evaluated"] is False
+    assert summary == SCORECARD_SUMMARY
 
     # A child that scored other inputs, or failed, stops certification.
     copied.unlink()

@@ -490,7 +490,11 @@ class _NationalKernel(KernelBase):
         import microcosm.calibrate.matrix as calibrate_matrix
         import microcosm.calibrate.target_loss_rules as calibrate_target_loss_rules
         import microcosm.calibrate.target_sets as calibrate_target_sets
-        from microcosm.build import chronicle_epoch, declared_registers
+        from microcosm.build import (
+            chronicle_epoch,
+            declared_registers,
+            reviewed_exclusions,
+        )
 
         from . import graph_targets, receipt_counts, target_sets, weighted_integrity
         from .target_compile_modules import uk_target_compile_modules
@@ -534,9 +538,12 @@ class _NationalKernel(KernelBase):
             # full_targets takes its exclusion clock from here; hashed
             # directly, as the dense target kernels do. Its input-mass gate
             # counts source households with receipt_counts (microcosm#1095),
-            # hashed beside it so every import it makes is hashed.
+            # hashed beside it so every import it makes is hashed, with the
+            # shared reviewed exclusions its receipts' windows come from
+            # (microcosm#2088).
             weighted_integrity,
             receipt_counts,
+            reviewed_exclusions,
             *uk_target_compile_modules(),
             # What both kernels also compute through (microcosm#931): the
             # Chronicle schema versions and fact-key epochs the facts are
@@ -666,9 +673,9 @@ def materialize_uk_national_rows(
     :func:`~.full_measure.resolve_uk_full_measures` runs (one block, no local
     grains), on a frame that must hold one geographic clone: the national
     line builds at K = 1 (microcosm#931). Without one (``None``) the register
-    materialises from the frame's own columns, the seam's
-    ``measure_resolver=None`` route: the hermetic tests' path, and a
-    data-only environment's.
+    materialises from the frame's own columns, as scoring does with no
+    resolved measures (``prepare_uk_target_frame`` with ``resolution=None``):
+    the hermetic tests' path, and a data-only environment's.
     """
 
     if resolver_factory is None:
@@ -1177,7 +1184,7 @@ class UKNationalGateKernel(_NationalKernel):
             battery_bindings,
             cgt_projection,
             diagnostics,
-            donor_uprating,
+            donor_aging,
             etb_services,
             gate_scopes,
             geographic_clones,
@@ -1198,7 +1205,7 @@ class UKNationalGateKernel(_NationalKernel):
         # the frame it rebuilds (graph_population, national_frame), the
         # manifest's effective sample size (calibrate.solve), the admin
         # totals' derived anchors (etb_services), the CGT projection
-        # (cgt_projection, donor_uprating) and the canonical encoding of its
+        # (cgt_projection, donor_aging) and the canonical encoding of its
         # artifacts (microcosm#931). Its support-family fold reads the
         # geographic clone index columns the national frame carries from a
         # clone-first spine, by the names geographic_clones gives them
@@ -1236,7 +1243,7 @@ class UKNationalGateKernel(_NationalKernel):
                         national_frame,
                         etb_services,
                         cgt_projection,
-                        donor_uprating,
+                        donor_aging,
                         # The export's band flag uses the SPI channel names.
                         spi_support,
                         canonical_json,

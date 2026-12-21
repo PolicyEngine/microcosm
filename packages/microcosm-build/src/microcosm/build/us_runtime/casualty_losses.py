@@ -49,8 +49,6 @@ US_CASUALTY_LOSS_STAGE_NAME = "puf_tax_detail"
 US_CASUALTY_LOSS_OUTPUT_COLUMNS: tuple[str, ...] = ("casualty_loss",)
 US_CASUALTY_LOSS_NONCONSTANT_PERSON_COLUMNS = US_CASUALTY_LOSS_OUTPUT_COLUMNS
 
-_CASUALTY_LOSS_NONZERO_SHARE_BAND = (0.0001, 0.02)
-
 
 def us_casualty_loss_stage_spec() -> SourceStageSpec:
     """Load and validate the shared PUF tax-detail stage declaration."""
@@ -105,7 +103,9 @@ def derive_us_casualty_loss_from_puf(
     return result
 
 
-def us_casualty_loss_summary(frame: Frame) -> dict[str, object]:
+def us_casualty_loss_summary(
+    frame: Frame, *, casualty_loss_nonzero_share_band: tuple[float, float]
+) -> dict[str, object]:
     """Return weighted signal and validity diagnostics for casualty loss."""
 
     person = frame.table("person")
@@ -121,14 +121,16 @@ def us_casualty_loss_summary(frame: Frame) -> dict[str, object]:
     )
     return {
         "positive_share": positive_share,
-        "positive_share_band": list(_CASUALTY_LOSS_NONZERO_SHARE_BAND),
+        "positive_share_band": list(casualty_loss_nonzero_share_band),
         "unweighted_total": float(np.nansum(values)),
         "nonfinite": int(np.count_nonzero(~finite)),
         "negative": int(np.count_nonzero(finite & (values < 0.0))),
     }
 
 
-def us_casualty_loss_signal_gate(frame: Frame) -> GateResult:
+def us_casualty_loss_signal_gate(
+    frame: Frame, *, casualty_loss_nonzero_share_band: tuple[float, float]
+) -> GateResult:
     """Require a finite, nonnegative, plausibly sparse casualty-loss input."""
 
     person = frame.table("person")
@@ -145,7 +147,9 @@ def us_casualty_loss_signal_gate(frame: Frame) -> GateResult:
             details={"missing": missing},
         )
 
-    summary = us_casualty_loss_summary(frame)
+    summary = us_casualty_loss_summary(
+        frame, casualty_loss_nonzero_share_band=casualty_loss_nonzero_share_band
+    )
     failures: list[str] = []
     if summary["nonfinite"]:
         failures.append(f"casualty_loss nonfinite values: {int(summary['nonfinite'])}.")

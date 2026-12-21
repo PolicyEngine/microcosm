@@ -984,6 +984,8 @@ def _unmeasured_cost_model():
                     "run_kind": "certification",
                     "stage": "post_export_scoring",
                     "sample_fraction": 1.0,
+                    "survey_years": None,
+                    "household_copies": None,
                     "batch_band": band,
                     "pooled": True,
                     "unmeasured": "No run in this test measured it.",
