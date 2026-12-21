@@ -482,21 +482,47 @@ def test_a_scorer_whose_disk_fills_leaves_no_part_written_files(
     builder, tmp_path, monkeypatch
 ) -> None:
     """A write that fails partway (a full disk) leaves no batch file behind,
-    neither the part-written one nor those written before it."""
+    neither the part-written one nor those written before it.
 
-    write_bytes = Path.write_bytes
+    The disk fills at the file the batch files open, so the failure reaches
+    however a batch is written: whole (``Path.write_bytes`` opens the file
+    too), or pickled straight into the file, as the batch files write it
+    since tracker task 3.1 · 4a."""
+
+    open_path = Path.open
     batch_writes: list[Path] = []
 
-    def disk_fills_on_the_second_batch(self, data):
-        if not self.name.startswith("batch-"):
-            return write_bytes(self, data)
+    class _DiskFillsPartway:
+        """A file that writes half of the first bytes it is given, then
+        refuses, as a full disk does."""
+
+        def __init__(self, handle) -> None:
+            self._handle = handle
+
+        def write(self, data) -> int:
+            view = memoryview(data).cast("B")
+            self._handle.write(view[: len(view) // 2])
+            raise OSError(28, "No space left on device")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc_info) -> None:
+            self._handle.close()
+
+        def __getattr__(self, name):
+            return getattr(self._handle, name)
+
+    def disk_fills_on_the_second_batch(self, mode="r", *args, **kwargs):
+        handle = open_path(self, mode, *args, **kwargs)
+        if not self.name.startswith("batch-") or "w" not in mode:
+            return handle
         batch_writes.append(self)
         if len(batch_writes) == 2:
-            write_bytes(self, data[: len(data) // 2])
-            raise OSError(28, "No space left on device")
-        return write_bytes(self, data)
+            return _DiskFillsPartway(handle)
+        return handle
 
-    monkeypatch.setattr(Path, "write_bytes", disk_fills_on_the_second_batch)
+    monkeypatch.setattr(Path, "open", disk_fills_on_the_second_batch)
     parent = tmp_path / "post_export_batches"
     with pytest.raises(OSError, match="No space left") as raised:
         _open_scorer(builder, _nested_frame(), tmp_path / "h5", batch_parent=parent)

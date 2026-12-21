@@ -23,7 +23,11 @@ worker (``test_support.microcosm_build.us_pool_stand_ins``), and require:
 - each run's plan and pool report to be kept under the run's name (a
   whole-frame rerun's with ``_after_calibration``) and reported at the run's
   telemetry stage, and to reach ``build.input_run_workers`` in the
-  calibration diagnostics.
+  calibration diagnostics;
+- the pooled runner, which the local-area release's SSI, Medicaid and SNAP
+  take-up runs share (tracker task 3.1 · 4a), to run the units it is handed on the
+  batch files it is handed and leave the files to their writer, and a worker
+  to set each unit's cells on its batch before the run.
 """
 
 from __future__ import annotations
@@ -35,17 +39,20 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
 
 import microcosm.build.us_runtime.other_health_insurance as other_health_insurance
 from microcosm.build import stage_cost_model, stage_cost_readings
 from microcosm.build.stage_cost_model import read_stage_cost_model_document
+from microcosm.build.us_runtime.household_batch_files import HouseholdBatchFiles
 from microcosm.build.us_runtime.input_run_pool import (
     ACA_SOURCE_INPUT_RUN,
     DECEMBER_SSI_RUN,
     MEDICAID_ELIGIBILITY_RUN,
     OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
     SNAP_ELIGIBILITY_RUN,
+    InputRunUnit,
 )
 from microcosm.build.worker_pool import WorkerPoolSettings
 from microcosm.calibrate import TargetRegistry
@@ -692,3 +699,136 @@ def test_the_build_s_runs_place_values_by_id_on_out_of_order_rows(
     np.testing.assert_array_equal(
         values, [by_person[int(person_id)] for person_id in person_ids]
     )
+
+
+def _written_batches(builder, directory: Path, frame, plan) -> HouseholdBatchFiles:
+    """``frame``'s household batches, written as the build process writes a
+    run's batches."""
+    directory.mkdir()
+    return HouseholdBatchFiles(
+        directory,
+        builder._input_run_batch_frames(frame, plan),
+        label="The fixture run",
+        writer="fixture writer",
+    )
+
+
+def _medicaid_units(plan, columns=None) -> tuple[InputRunUnit, ...]:
+    return tuple(
+        InputRunUnit(
+            run=MEDICAID_ELIGIBILITY_RUN,
+            batch=batch,
+            n_batches=len(plan.batches),
+            refuse_population_aggregates=plan.refuse_population_aggregates,
+            columns=None if columns is None else columns[batch],
+        )
+        for batch in range(len(plan.batches))
+    )
+
+
+def test_the_pooled_runner_runs_the_units_it_is_handed_on_the_files_it_is_handed(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """Tracker task 3.1 · 4a: the runner takes written batch files and the
+    run's units, runs them in a pool with the settings it is handed, hands
+    each result to ``place`` in batch order, and leaves the files to the
+    caller that wrote them. The placed values are those this process's
+    per-batch function gives each batch."""
+
+    frame = input_loop_identity_frame()
+    plan = builder.household_batch_plan(
+        frame,
+        BATCH_SIZE,
+        refuse_population_aggregates=True,
+        work="The fixture pass",
+    )
+    files = _written_batches(builder, tmp_path / "batches", frame, plan)
+    expected = [
+        builder._medicaid_eligibility_batch(
+            files[batch],
+            batch=batch + 1,
+            batches=len(files),
+            refuse_population_aggregates=True,
+        )
+        for batch in range(len(files))
+    ]
+    log = tmp_path / "log"
+    log.mkdir()
+    monkeypatch.setenv(CALL_LOG, str(log))
+    placed: list = []
+    report = builder._run_input_batches_in_pool(
+        files,
+        _medicaid_units(plan),
+        placed.append,
+        run=MEDICAID_ELIGIBILITY_RUN,
+        settings=WorkerPoolSettings(workers=2),
+        worker_setup=install_stand_ins_in_worker,
+        arguments={},
+    )
+    assert canonical_result_bytes(placed) == canonical_result_bytes(expected)
+    assert report.units_completed == len(files) == 3
+    assert os.getpid() not in call_log(log)
+    # The files are the caller's to remove.
+    assert all(Path(path).is_file() for path, _sha256 in files.files)
+
+
+def test_a_worker_sets_each_unit_s_cells_on_its_batch_before_the_run(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """A unit's cells are set on their table of the batch, in the batch's row
+    order and with their own dtype, before the run's per-batch function sees
+    the batch; cells whose length is not the table's are refused, and the
+    refusal comes back as the unit's failure."""
+
+    frame = input_loop_identity_frame()
+    plan = builder.household_batch_plan(
+        frame,
+        BATCH_SIZE,
+        refuse_population_aggregates=True,
+        work="The fixture pass",
+    )
+    files = _written_batches(builder, tmp_path / "batches", frame, plan)
+    column = "takes_up_ssi_if_eligible"
+    cells = []
+    for batch in range(len(files)):
+        persons = files[batch].n("person")
+        cells.append(
+            {
+                "person": {
+                    column: pd.array(
+                        [bool(position % 2) for position in range(persons - 1)]
+                        + [None],
+                        dtype="boolean",
+                    )
+                }
+            }
+        )
+    seen: list[tuple] = []
+
+    def per_batch(batch_frame, *, batch, batches, refuse_population_aggregates):
+        person = batch_frame.table("person")
+        seen.append((batch, list(person[column]), str(person[column].dtype)))
+        return person["person_id"].to_numpy(), np.zeros(len(person), dtype=bool)
+
+    monkeypatch.setattr(builder, "_medicaid_eligibility_batch", per_batch)
+    worker = builder._InputRunWorker(files.files, MEDICAID_ELIGIBILITY_RUN, {})
+    for unit in _medicaid_units(plan, cells):
+        result = worker.run(unit)
+        assert result.failure is None, result.failure
+    assert seen == [
+        (batch + 1, list(cells[batch]["person"][column]), "boolean")
+        for batch in range(len(files))
+    ]
+
+    too_few = {"person": {column: pd.array([True], dtype="boolean")}}
+    (unit, *_rest) = _medicaid_units(plan, [too_few] * len(files))
+    result = worker.run(unit)
+    assert result.values is None
+    error = result.failure.exception()
+    assert type(error) is RuntimeError
+    assert str(error) == (
+        "Medicaid eligibility household batch 1/3 carries 1 "
+        f"{column} cell(s) for the {files[0].n('person')} row(s) of its "
+        "person table."
+    )
+    assert len(seen) == len(files)

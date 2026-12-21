@@ -5931,9 +5931,12 @@ class _InputRunWorker:
     the keyword arguments the run hands its per-batch function. Each unit is
     then one :meth:`run`: the run's per-batch function
     (:func:`_input_run_batch_function`) on one batch, as the build process
-    runs it. Arguments are unpickled once per worker, so an adapter among
-    them (the other-health-insurance premiums') is this worker's own and
-    serves every batch it runs. (A plain class, for the reason
+    runs it, after the unit's cells (``InputRunUnit.columns``) are set on the
+    batch. Arguments are unpickled once per worker, so an adapter among them
+    (the other-health-insurance premiums') is this worker's own and serves
+    every batch it runs. The local-area release's SSI, Medicaid and SNAP
+    take-up runs (``tools/build_us_acs_local_release.py``) run their batches
+    in these workers too (tracker task 3.1 · 4a). (A plain class, for the reason
     :class:`_ReleaseDryRun` gives.)
     """
 
@@ -5967,6 +5970,8 @@ class _InputRunWorker:
         try:
             with automatic_gc_suspended():
                 batch_frame = self._batches[unit.batch]
+                if unit.columns is not None:
+                    _set_input_run_unit_columns(batch_frame, unit)
                 values = _input_run_batch_function(unit.run)(
                     batch_frame,
                     batch=unit.batch + 1,
@@ -5989,6 +5994,22 @@ class _InputRunWorker:
         return InputRunUnitResult(values=values, failure=None, worker_pid=os.getpid())
 
 
+def _set_input_run_unit_columns(batch_frame: Frame, unit: InputRunUnit) -> None:
+    """Set each of ``unit``'s cells on its table of ``batch_frame``, in place,
+    in the batch's row order; cells whose length is not the table's are
+    refused (:exc:`RuntimeError`, which the worker returns as the unit's
+    failure)."""
+    for table_name, cells_by_column in unit.columns.items():
+        table = batch_frame.table(table_name)
+        for column, cells in cells_by_column.items():
+            if len(cells) != len(table):
+                raise RuntimeError(
+                    f"{unit.describe()} carries {len(cells)} {column} cell(s) "
+                    f"for the {len(table)} row(s) of its {table_name} table."
+                )
+            table[column] = cells
+
+
 def _describe_input_run_unit(index: int, unit: InputRunUnit) -> str:
     return unit.describe()
 
@@ -6009,89 +6030,83 @@ def _input_run_batch_frames(frame: Frame, plan: HouseholdBatchPlan) -> Iterator[
 
 
 def _run_input_batches_in_pool(
-    frame: Frame,
-    plan: HouseholdBatchPlan,
+    files: HouseholdBatchFiles,
+    units: Sequence[InputRunUnit],
     place: Callable[[Any], None],
     *,
     run: str,
-    input_run_workers: _InputRunPooling,
-    worker_plan: PooledStagePlan,
+    settings: WorkerPoolSettings,
+    worker_setup: Callable[[Any], None] | None,
     arguments: Mapping[str, Any],
 ) -> WorkerPoolReport:
-    """Run the run's batches in one pool of its own and place their results.
+    """Run one input run's units, one per batch file, in one pool of its own
+    and place their results.
 
-    Each household batch is written once to its own file; each unit is one
-    batch. Results are handed to ``place`` in batch order, with automatic
-    garbage collection suspended, as the run in this process places them;
-    the first failure in batch order is raised as that run would raise it
-    (:func:`_raise_pool_unit_failure`). The batch files are removed when this
-    returns or raises. Returns the pool's report.
+    ``files`` are the run's household batches, written by the caller, who
+    removes them; ``units`` are one per batch, in batch order. The pool runs
+    with ``settings`` (a worker plan's pool settings), with no more workers
+    than units and this process's policyengine-us lock-check record added
+    (:func:`_release_pool_settings`); each worker is this tool's
+    :class:`_InputRunWorker`, built by the shared worker loader
+    (``start_release_tool_worker``) after ``worker_setup``, an importable
+    function or ``None``, is called with the tool the worker loaded.
+    Results are handed to ``place`` in batch order, with automatic garbage
+    collection suspended, as the run in this process places them; the first
+    failure in batch order is raised as that run would raise it
+    (:func:`_raise_pool_unit_failure`). Returns the pool's report.
+
+    The national input runs call this from :func:`_run_input_batches`; the
+    local-area release's SSI, Medicaid and SNAP take-up runs
+    (``tools/build_us_acs_local_release.py``) call it with their own batch
+    files and units (tracker task 3.1 · 4a).
     """
-    n_batches = len(plan.batches)
-    units = tuple(
-        InputRunUnit(
-            run=run,
-            batch=batch,
-            n_batches=n_batches,
-            refuse_population_aggregates=plan.refuse_population_aggregates,
+    n_batches = len(files)
+    if [(unit.run, unit.batch, unit.n_batches) for unit in units] != [
+        (run, batch, n_batches) for batch in range(n_batches)
+    ]:
+        raise ValueError(
+            f"The {INPUT_RUN_LABELS[run]} run's units are not one per batch "
+            f"file, in batch order, of its {n_batches} batch files."
         )
-        for batch in range(n_batches)
+    settings = _release_pool_settings(settings, units=n_batches)
+    print(
+        f"Running the {INPUT_RUN_LABELS[run]} run's {n_batches} household "
+        f"batches on up to {settings.workers} pool worker(s).",
+        flush=True,
     )
-    directory, made_parent = new_household_batch_directory(
-        input_run_workers.batch_parent,
-        prefix=f"{_INPUT_RUN_BATCH_DIRECTORY_PREFIX}{run}-",
-    )
-    remove_batch_files = weakref.finalize(
-        input_run_workers, remove_household_batch_directory, directory, made_parent
-    )
-    try:
-        files = HouseholdBatchFiles(
-            directory,
-            _input_run_batch_frames(frame, plan),
-            label=_input_run_batch_file_label(run),
-            writer=_INPUT_RUN_BATCH_FILE_WRITER,
-        )
-        settings = _release_pool_settings(worker_plan.pool_settings(), units=n_batches)
-        print(
-            f"Running the {INPUT_RUN_LABELS[run]} run's {n_batches} household "
-            f"batches on up to {settings.workers} pool worker(s).",
-            flush=True,
-        )
-        with WorkerPool(
-            settings,
-            unit_function=run_release_tool_unit,
-            initializer=start_release_tool_worker,
-            initargs=(
-                __name__,
-                str(Path(__file__).resolve()),
-                _RELEASE_TOOL_SHA256,
-                input_run_workers.worker_setup,
-                "_InputRunWorker",
-                files.files,
-                run,
-                dict(arguments),
-            ),
-            describe_unit=_describe_input_run_unit,
-            report_hold=partial(_print_pool_hold, f"The {INPUT_RUN_LABELS[run]} run"),
-        ) as pool:
-            # Each result is taken with next() and every reference to it is
-            # dropped before the pool is asked again, as target compilation
-            # does (_compile_targets_in_pool).
-            results = pool.map(units)
-            for _unit in units:
-                result = next(results)
-                if result.failure is not None:
-                    _raise_pool_unit_failure(result.failure)
-                values = result.values
-                del result
-                with automatic_gc_suspended():
-                    place(values)
-                    del values
-                collect_batch_garbage()
-            del results
-        report = pool.report()
-    finally:
-        remove_batch_files()
+    with WorkerPool(
+        settings,
+        unit_function=run_release_tool_unit,
+        initializer=start_release_tool_worker,
+        initargs=(
+            __name__,
+            str(Path(__file__).resolve()),
+            _RELEASE_TOOL_SHA256,
+            worker_setup,
+            "_InputRunWorker",
+            files.files,
+            run,
+            dict(arguments),
+        ),
+        describe_unit=_describe_input_run_unit,
+        report_hold=partial(_print_pool_hold, f"The {INPUT_RUN_LABELS[run]} run"),
+    ) as pool:
+        # Each result is taken with next() and every reference to it is
+        # dropped before the pool is asked again, as target compilation
+        # does (_compile_targets_in_pool).
+        results = pool.map(units)
+        for _unit in units:
+            result = next(results)
+            if result.failure is not None:
+                _raise_pool_unit_failure(result.failure)
+            values = result.values
+            del result
+            with automatic_gc_suspended():
+                place(values)
+                del values
+            collect_batch_garbage()
+        del results
+    report = pool.report()
     collect_pass_garbage()
     return report
 
@@ -6117,7 +6132,10 @@ def _run_input_batches(
     (:func:`_run_input_batches_in_pool`) unless the plan keeps them here. The
     request's ``records`` keep ``{"plan": ..., "pool": ...}`` for the run,
     ``"pool"`` being ``None`` when the batches ran here; a pooled run's record
-    is reported once more when its pool has closed.
+    is reported once more when its pool has closed. A pooled run writes each
+    household batch once to its own file, in a new directory inside the
+    request's ``batch_parent``, and removes that directory when the pool
+    returns or raises.
     ``arguments`` go to every call of ``batch_function``, which must be the
     run's own (:func:`_input_run_batch_function`), since a worker looks it
     up by the run's name.
@@ -6148,15 +6166,41 @@ def _run_input_batches(
             "pool": None,
         }
         return
-    report = _run_input_batches_in_pool(
-        frame,
-        plan,
-        place,
-        run=run,
-        input_run_workers=input_run_workers,
-        worker_plan=worker_plan,
-        arguments=arguments,
+    n_batches = len(plan.batches)
+    directory, made_parent = new_household_batch_directory(
+        input_run_workers.batch_parent,
+        prefix=f"{_INPUT_RUN_BATCH_DIRECTORY_PREFIX}{run}-",
     )
+    remove_batch_files = weakref.finalize(
+        input_run_workers, remove_household_batch_directory, directory, made_parent
+    )
+    try:
+        files = HouseholdBatchFiles(
+            directory,
+            _input_run_batch_frames(frame, plan),
+            label=_input_run_batch_file_label(run),
+            writer=_INPUT_RUN_BATCH_FILE_WRITER,
+        )
+        units = tuple(
+            InputRunUnit(
+                run=run,
+                batch=batch,
+                n_batches=n_batches,
+                refuse_population_aggregates=plan.refuse_population_aggregates,
+            )
+            for batch in range(n_batches)
+        )
+        report = _run_input_batches_in_pool(
+            files,
+            units,
+            place,
+            run=run,
+            settings=worker_plan.pool_settings(),
+            worker_setup=input_run_workers.worker_setup,
+            arguments=arguments,
+        )
+    finally:
+        remove_batch_files()
     record = {"plan": worker_plan.record(), "pool": pool_report_record(report)}
     input_run_workers.records[record_name] = record
     if input_run_workers.report is not None:
@@ -10461,7 +10505,7 @@ def _print_pool_hold(work: str, hold: MemoryHold) -> None:
     """One line, naming ``work``, when a pool starts holding new units for
     lack of free memory, and one when it stops: post-export scoring's, target
     compilation's and each input run's pool, and the local-area release's
-    materialize pool and SSI and Medicaid take-up runs
+    materialize pool and SSI, Medicaid and SNAP take-up runs
     (``tools/build_us_acs_local_release.py``), through ``report_hold``."""
 
     def gibibytes(count: int) -> str:
