@@ -3912,7 +3912,7 @@ def test_nullable_h5_writer_refuses_a_frame_whose_shared_column_changed(
     # only a check of the frame itself can see this column.
     source = _pool_frame_with_object_strings_on_every_entity()
     shared = source.replace_tables()
-    np.asarray(source.table("person")["PERIDNUM"].array)[0] = "changed"
+    np.asarray(source._tables["person"]["PERIDNUM"].array)[0] = "changed"
 
     with pytest.raises(SharedColumnChangedError) as raised:
         write_nullable_us_h5(

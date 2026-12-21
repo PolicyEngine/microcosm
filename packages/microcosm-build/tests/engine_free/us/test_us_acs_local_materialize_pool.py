@@ -40,6 +40,7 @@ from microcosm.build.us_runtime.local_materialize_pool import (
 )
 from microcosm.build.worker_pool import WorkerPoolUnitError
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from microcosm.frame.shared_columns import memory_owner
 from test_support.microcosm_build.us_local_materialize_chunks import (
     assert_same_surface,
 )
@@ -852,14 +853,6 @@ def test_the_frame_kept_after_the_chunks_gives_the_later_steps_the_same_inputs()
         assert canonical_result_bytes(kept_struct) == canonical_result_bytes(struct)
 
 
-def _memory_owner(array: np.ndarray) -> np.ndarray:
-    """The array whose memory ``array`` views: what keeps that memory alive."""
-
-    while isinstance(array.base, np.ndarray):
-        array = array.base
-    return array
-
-
 def test_the_frame_kept_after_the_chunks_holds_no_array_of_a_dropped_column() -> None:
     """No array of the kept frame also holds a column it drops, so dropping
     the full frame frees those columns.
@@ -886,7 +879,7 @@ def test_the_frame_kept_after_the_chunks_holds_no_array_of_a_dropped_column() ->
             and table[column].dtype != object
         ]
         for column in kept_table.columns:
-            owner = _memory_owner(kept_table[column].to_numpy())
+            owner = memory_owner(kept_table[column].to_numpy())
             for dropped_values in dropped:
                 assert not np.shares_memory(owner, dropped_values), (entity, column)
                 compared += 1

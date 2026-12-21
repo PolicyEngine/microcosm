@@ -58,6 +58,7 @@ from microcosm.build.outer_stage_runtime import (
 )
 from microcosm.build.stage_profile import STAGE_PROFILE_FILENAME
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from microcosm.frame.shared_columns import memory_owner
 from test_support.microcosm_build.us_base_step_processes import (
     replace_step_processes,
     report_steps,
@@ -850,9 +851,9 @@ def _stored_objects(frame: Frame) -> list[object]:
     the frame."""
 
     return [
-        *(frame.table(entity) for entity in frame.entities),
-        *(frame.link(name) for name in frame.links),
-        frame.strata,
+        *frame._tables.values(),
+        *frame._link_tables.values(),
+        frame._strata,
     ]
 
 
@@ -860,18 +861,12 @@ def _column_buffers(frame: Frame) -> list[np.ndarray]:
     """The NumPy arrays that own the memory of ``frame``'s NumPy-typed columns."""
 
     buffers: list[np.ndarray] = []
-    for table in (
-        *(frame.table(entity) for entity in frame.entities),
-        *(frame.link(name) for name in frame.links),
-    ):
+    for table in (*frame._tables.values(), *frame._link_tables.values()):
         for column in table.columns:
             series = table[column]
             if not isinstance(series.dtype, np.dtype):
                 continue
-            owner = series.to_numpy()
-            while isinstance(owner.base, np.ndarray):
-                owner = owner.base
-            buffers.append(owner)
+            buffers.append(memory_owner(series.to_numpy()))
     return buffers
 
 

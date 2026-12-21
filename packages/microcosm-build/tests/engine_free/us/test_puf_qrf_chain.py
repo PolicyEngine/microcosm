@@ -507,7 +507,6 @@ def test_target_subprocess_chain_matches_monolith_raw_bits_and_final_frame(
     frame = frame.replace_tables(tax_unit=tax_unit)
     with pytest.raises(ValueError, match="changed PUF recipient identity"):
         finalize_primary_puf_qrf_chain(frame, checkpoint_dir, tail_bound_diagnostics=[])
-    tax_unit.loc[first_puf_row, "tax_unit_source_id"] = original_source_id
 
     # Finalization must not rewrite raw target checkpoints. A second supervisor
     # pass validates and skips the complete contiguous prefix.

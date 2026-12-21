@@ -25,6 +25,7 @@ from microcosm.frame import (
     WeightKind,
     Weights,
 )
+from microcosm.frame.shared_columns import memory_owner
 
 
 def _pipeline() -> StagePipeline:
@@ -494,10 +495,7 @@ def test_complete_names_a_shared_column_written_raw_before_the_identity_check(
     result = loaded.frame.with_columns(
         "person", income=np.array([7.0, 8.0, 9.0], dtype=np.float64)
     )
-    input_ids = loaded.frame.table("person")["person_id"].to_numpy()
-    owner = input_ids
-    while isinstance(owner.base, np.ndarray):
-        owner = owner.base
+    owner = memory_owner(loaded.frame.table("person")["person_id"].to_numpy())
     assert np.shares_memory(owner, result.table("person")["person_id"].to_numpy())
     assert owner.flags.writeable
     owner += 1_000

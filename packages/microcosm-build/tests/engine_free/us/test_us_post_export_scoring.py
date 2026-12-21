@@ -11,6 +11,7 @@ from microcosm.build.us_runtime.post_export_requests import (
     build_post_export_reform,
 )
 from microcosm.calibrate import DroppedConstraintMatrix
+from microcosm.frame.shared_columns import memory_owner
 from test_support.microcosm_build.us_post_export_scoring import *
 
 
@@ -1424,11 +1425,10 @@ def test_calibration_leaves_its_input_frame_unchanged_and_unreferenced(
     assert frameless.frame is None
     np.testing.assert_array_equal(frameless.weights, result.weights)
     # Follow the input's income column to the array that owns its memory.
-    income_values = frame.table("person")["income"].to_numpy()
-    while isinstance(income_values.base, np.ndarray):
-        income_values = income_values.base
-    input_income_memory = weakref.ref(income_values)
-    del income_values, frame
+    input_income_memory = weakref.ref(
+        memory_owner(frame._tables["person"]["income"].to_numpy())
+    )
+    del frame
     gc.collect()
     # The calibrated frame alone keeps the input's column memory alive...
     assert input_income_memory() is not None
