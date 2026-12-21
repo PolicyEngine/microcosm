@@ -5204,7 +5204,7 @@ def _stub_ssi_medicaid_engine(module, monkeypatch, fixtures, calls, *, eligible=
 def test_ssi_medicaid_stage_runs_both_engine_passes_in_household_chunks(
     tmp_path, monkeypatch
 ) -> None:
-    """SSI candidates, then Medicaid eligibility, each over the projected and
+    """SSI candidates, then Medicaid eligibility, both over one projected and
     reviewed-null-filled view in --hh-chunk household batches: the donor
     households first (their pooled contribution sets the ACS residual
     targets), then the ACS households. The tool's stage matches the runtime
@@ -5238,14 +5238,10 @@ def test_ssi_medicaid_stage_runs_both_engine_passes_in_household_chunks(
         # The donor and ACS views are each part of the population, so the
         # population-aggregate refusal is on even for a view in one chunk.
         ("uncapped", 40, 100, True),
-        ("project",),
-        ("fill", summary),
         ("eligible", 40, 100, True),
         ("project",),
         ("fill", summary),
         ("uncapped", 600, 100, True),
-        ("project",),
-        ("fill", summary),
         ("eligible", 600, 100, True),
     ]
     assert receipt["gate"] == {
@@ -5254,7 +5250,7 @@ def test_ssi_medicaid_stage_runs_both_engine_passes_in_household_chunks(
         "failures": [],
     }
     assert receipt["engine_prepass"]["hh_chunk"] == 100
-    # The view is projected in place; the caller's frame keeps its columns.
+    # Only the view is projected; the caller's frame keeps its columns.
     assert "invented_formula_output" in result.table("person")
     _, direct = fixtures._assign(frame)
     assert receipt["assigned_sha256"] == direct["assigned_sha256"]

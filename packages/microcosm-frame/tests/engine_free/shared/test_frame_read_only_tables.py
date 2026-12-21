@@ -493,6 +493,76 @@ def test_taking_a_table_copies_no_numpy_memory(accessor: str) -> None:
             assert np.shares_memory(taken[name].to_numpy(), stored[name].to_numpy())
 
 
+class _LabelledTable(pd.DataFrame):
+    """A pandas subclass that stores a label and refuses to read ``unloaded``."""
+
+    _metadata = ["table_label"]
+
+    @property
+    def _constructor(self) -> type[_LabelledTable]:
+        return _LabelledTable
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, str) and key == "unloaded":
+            raise KeyError("unloaded was not loaded")
+        return super().__getitem__(key)
+
+
+def _frame_of_labelled_tables() -> Frame:
+    """The frame of ``_frame``, storing its household table as a subclass."""
+
+    frame = _frame()
+    household = _LabelledTable(frame._tables["household"], copy=False)
+    household.table_label = "invented"
+    return frame.replace_tables(household=household)
+
+
+def test_taking_a_table_of_a_pandas_subclass_copies_no_numpy_memory() -> None:
+    """A table loaded with only some of its columns is such a subclass."""
+
+    frame = _frame_of_labelled_tables()
+    stored = frame._tables["household"]
+    assert type(stored) is _LabelledTable
+    taken = frame.table("household")
+
+    assert type(taken) is _LabelledTable
+    assert taken.table_label == "invented"
+    with pytest.raises(KeyError, match="unloaded was not loaded"):
+        taken["unloaded"]
+    pd.testing.assert_frame_equal(taken, stored)
+    for name in stored:
+        if isinstance(stored[name].dtype, np.dtype) and stored[name].dtype.kind != "M":
+            assert np.shares_memory(taken[name].to_numpy(), stored[name].to_numpy())
+
+
+@pytest.mark.parametrize("column_array", tuple(_COLUMN_ARRAYS))
+@pytest.mark.parametrize("column_type", tuple(_COLUMN_TYPES))
+def test_an_item_write_into_a_pandas_subclass_leaves_the_frame_unchanged(
+    column_type: str, column_array: str
+) -> None:
+    frame = _frame_of_labelled_tables()
+    before = _FrameContents(frame)
+    column = frame.table("household")[f"household_{column_type}"]
+    _write_item(
+        _COLUMN_ARRAYS[column_array](column),
+        _COLUMN_TYPES[column_type][1],
+    )
+
+    before.assert_unchanged(frame)
+
+
+def test_a_pandas_write_into_a_pandas_subclass_leaves_the_frame_unchanged() -> None:
+    frame = _frame_of_labelled_tables()
+    before = _FrameContents(frame)
+    taken = frame.table("household")
+
+    taken.loc[0, "household_float64"] = 99.0
+    taken["household_Int64"] = 99
+
+    assert taken.loc[0, "household_float64"] == 99.0
+    before.assert_unchanged(frame)
+
+
 def test_a_deep_copy_of_a_taken_table_can_be_written_into() -> None:
     frame = _frame()
     before = _FrameContents(frame)
@@ -514,6 +584,23 @@ def test_taking_tables_does_not_change_the_size_of_a_pickled_frame() -> None:
         take(frame)
 
     assert len(pickle.dumps(frame)) == size_before
+
+
+def test_an_unpickled_taken_table_refuses_a_write_until_it_is_copied() -> None:
+    """NumPy restores a read-only array as read-only, and pandas then writes
+    into it in place, because the reference that made it copy first is not
+    pickled. The write raises; it never reaches a frame."""
+
+    frame = _frame()
+    unpickled = pickle.loads(pickle.dumps(frame.person, protocol=5))
+
+    with pytest.raises(ValueError, match="read-only"):
+        unpickled.loc[0, "person_float64"] = 99.0
+    copied = unpickled.copy()
+    copied.loc[0, "person_float64"] = 99.0
+
+    assert copied.loc[0, "person_float64"] == 99.0
+    assert frame.person.loc[0, "person_float64"] == 1.5
 
 
 @pytest.mark.parametrize(

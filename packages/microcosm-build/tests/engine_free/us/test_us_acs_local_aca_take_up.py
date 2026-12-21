@@ -38,6 +38,7 @@ from test_support.microcosm_build.frame_contents import (
     with_platform_independent_floats,
     with_receipts,
 )
+from test_support.microcosm_build.prepared_engine_views import EngineViewPreparations
 from test_support.microcosm_build.us_local_gate_thresholds import (
     with_declared_thresholds,
 )
@@ -370,6 +371,28 @@ def _assign(frame: Frame, tables=None, *, seed: int = 7, calls=None, **kwargs):
         target_tables=_targets(frame, **kwargs) if tables is None else tables,
         aca_tax_units=_stub(calls),
     )
+
+
+def test_each_engine_view_is_prepared_once_and_replaced() -> None:
+    """The stage keeps only the view the preparation returns, so a column the
+    preparation drops or replaces takes no memory while the engine runs."""
+
+    frame = _frame()
+    tables = _targets(frame)
+    preparations = EngineViewPreparations()
+    result, receipt = with_acs_local_aca_take_up(
+        frame,
+        seed=7,
+        target_tables=tables,
+        aca_tax_units=preparations.checked(_stub(None)),
+        prepare_engine_view=preparations.prepare,
+    )
+
+    assert len(preparations.households) == preparations.engine_runs == 2
+    assert sum(preparations.households) == frame.n("household")
+    unprepared_result, unprepared_receipt = _assign(frame, tables)
+    assert receipt == unprepared_receipt
+    assert frame_contents_sha256(result) == frame_contents_sha256(unprepared_result)
 
 
 @pytest.fixture(scope="module")

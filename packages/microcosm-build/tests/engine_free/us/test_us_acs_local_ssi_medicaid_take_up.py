@@ -28,6 +28,7 @@ from test_support.microcosm_build.frame_contents import (
     with_platform_independent_floats,
     with_receipts,
 )
+from test_support.microcosm_build.prepared_engine_views import EngineViewPreparations
 from test_support.microcosm_build.us_local_gate_thresholds import (
     declared_thresholds,
     with_declared_thresholds,
@@ -234,6 +235,31 @@ def _assign_to(
         uncapped_ssi=uncapped,
         medicaid_eligibility=eligible,
     )
+
+
+def test_each_engine_view_is_prepared_once_and_replaced() -> None:
+    """The stage keeps only the view the preparation returns, so a column the
+    preparation drops or replaces takes no memory while the engine runs."""
+
+    frame = _frame(n_donor=40, n_acs_households=60)
+    ssi, medicaid = _targets(frame)
+    uncapped, eligible = _stubs()
+    preparations = EngineViewPreparations()
+    result, receipt = with_acs_local_ssi_medicaid_take_up(
+        frame,
+        seed=5,
+        ssi_band_targets=ssi,
+        medicaid_state_targets=medicaid,
+        uncapped_ssi=preparations.checked(uncapped),
+        medicaid_eligibility=preparations.checked(eligible),
+        prepare_engine_view=preparations.prepare,
+    )
+
+    assert preparations.households == [40, 60]
+    assert preparations.engine_runs == 4
+    unprepared_result, unprepared_receipt = _assign_to(frame, ssi, medicaid)
+    assert receipt == unprepared_receipt
+    assert frame_contents_sha256(result) == frame_contents_sha256(unprepared_result)
 
 
 def _rebuilt(

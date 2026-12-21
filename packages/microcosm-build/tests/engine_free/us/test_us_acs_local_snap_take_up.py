@@ -39,6 +39,8 @@ from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     us_snap_unit_fill_propensity,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.frame_contents import frame_contents_sha256
+from test_support.microcosm_build.prepared_engine_views import EngineViewPreparations
 from test_support.microcosm_build.us_local_gate_thresholds import (
     with_declared_thresholds,
 )
@@ -327,6 +329,30 @@ def _assign(
         fill_propensity=_propensity() if propensity is None else propensity,
         fill_propensity_source=SOURCE,
     )
+
+
+def test_each_engine_view_is_prepared_once_and_replaced() -> None:
+    """The stage keeps only the view the preparation returns, so a column the
+    preparation drops or replaces takes no memory while the engine runs."""
+
+    frame = _frame()
+    targets = _targets(frame)
+    preparations = EngineViewPreparations()
+    result, receipt = with_acs_local_snap_take_up(
+        frame,
+        seed=5,
+        state_targets=targets,
+        benefit_month_share=preparations.checked(_stub(None)),
+        fill_propensity=_propensity(),
+        fill_propensity_source=SOURCE,
+        prepare_engine_view=preparations.prepare,
+    )
+
+    assert len(preparations.households) == preparations.engine_runs == 2
+    assert sum(preparations.households) == frame.n("household")
+    unprepared_result, unprepared_receipt = _assign(frame, targets=targets)
+    assert receipt == unprepared_receipt
+    assert frame_contents_sha256(result) == frame_contents_sha256(unprepared_result)
 
 
 def _fill_draws(frame: Frame, *, seed: int = 5, propensity=None) -> np.ndarray:
