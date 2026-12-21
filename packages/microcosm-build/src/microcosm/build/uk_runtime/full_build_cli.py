@@ -68,7 +68,9 @@ from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
+from microcosm.build import host_resources
 from microcosm.build.artifact_files import file_artifact, materialize_bytes
+from microcosm.build.resource_plan import HouseholdRecipe, SampleSize, resource_plan
 from microcosm.build.run_outcome import (
     BuildRefusedError,
     Classified,
@@ -208,6 +210,10 @@ from .national_frame import (
 )
 from .national_sampling import UK_SAMPLE_RUNG_TOKENS
 from .orrery_contract import persist_uk_run_evidence, save_uk_graph_schema
+from .purchase_report_leaf import (
+    add_uk_purchase_report_leaf,
+    register_uk_purchase_report_kernel,
+)
 from .rowwise_cli import (
     MANIFEST_FILENAME,
     REPOSITORY,
@@ -234,6 +240,7 @@ from .rowwise_posture import (
     uk_rowwise_posture,
 )
 from .rowwise_staging import (
+    STAGE_RESOURCE_USE_DIRECTORY,
     STAGED_DATASET_PHASES,
     block_staging_run_bundle,
     create_staging_run_bundle,
@@ -242,10 +249,12 @@ from .rowwise_staging import (
     finalize_staging_run_bundle,
     gate_statuses,
     graph_progress,
+    keep_stage_resource_file,
     preflight_staged_dataset,
     replace_manifest,
     stage,
     stage_dataset,
+    stage_resource_use,
     stage_sample,
     staging_delivery,
     staging_epoch_every,
@@ -714,11 +723,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "Dense only: build a population that lacks the area home values' "
             "keyed point (household.main_residence_value_slice_point, which "
-            "the WAS stage writes) without the household land leaf "
-            "(microcosm#1521). Without it the dense line refuses such a "
-            "population before any node runs, so no dense build exports "
-            "without its land columns unnoticed. A population with the point "
-            "composes the leaf either way. The request records the leave."
+            "the WAS stage writes) without the household land leaf, and one "
+            "that lacks a column the main-home purchase report reads (the "
+            "home's value, or a purchase rate or flag of the property "
+            "purchases stage) without that report (microcosm#1521). Without "
+            "it the dense line refuses such a population before any node "
+            "runs, so no dense build exports without its land columns or its "
+            "purchase report unnoticed. A population that carries a leaf's "
+            "inputs composes that leaf either way. The request records the "
+            "leave."
         ),
     )
     parser.add_argument(
@@ -1070,7 +1083,14 @@ def _spine_rung_token(args: argparse.Namespace) -> str:
                 fraction = float(
                     parse_uk_spine_args(_spine_request_arguments(args)).sample_fraction
                 )
-    except (OSError, TypeError, ValueError, SystemExit):
+    except (
+        OSError,
+        OverflowError,
+        RecursionError,
+        TypeError,
+        ValueError,
+        SystemExit,
+    ):
         fraction = 1.0
     return UK_SAMPLE_RUNG_TOKENS.get(fraction, UK_SAMPLE_RUNG_TOKENS[1.0])
 
@@ -1128,6 +1148,65 @@ def _bound_spine_binding(sidecar: Mapping[str, object]) -> dict[str, object]:
             "geographic_clone_count": clones,
         },
     }
+
+
+def _early_spine_binding(args: argparse.Namespace) -> dict[str, object] | None:
+    """What ``--input-h5``'s build record binds, read before the run starts.
+
+    For the run's resource plan only: its survey years, copies and sample.
+    A calibration from ``--spine-request`` builds its own households, and a
+    record that cannot be read here gives ``None``; the build goes on, and
+    :func:`~microcosm.build.uk_runtime.calibration_run.load_bound_spine_checkpoint`
+    refuses such a record later, as before.
+    """
+    if getattr(args, "input_h5", None) is None:
+        return None
+    try:
+        return _bound_spine_binding(
+            _read_spine_sidecar(
+                Path(args.input_sidecar or args.input_h5.with_suffix(".build.json"))
+            )
+        )
+    except (
+        AttributeError,
+        OSError,
+        OverflowError,
+        RecursionError,
+        TypeError,
+        ValueError,
+    ):
+        return None
+
+
+def _calibration_resource_plan(
+    args: argparse.Namespace, budget: host_resources.ResourceBudget
+) -> dict[str, object]:
+    """The resource plan the calibration's first telemetry event carries.
+
+    With ``--input-h5``, the survey years and copies its spine's record
+    names, which the per-stage cost model keeps builds apart by, and the
+    sample of a sampled spine; a record read early that names none it can
+    take plans neither. A calibration resumed from a stored size search
+    (``--resume-size-checkpoint``) skips the dense solve and the search, so
+    its figures are not a whole build's: it plans no recipe, and the cost
+    model's readings skip it for that.
+    """
+    binding = _early_spine_binding(args)
+    recipe: HouseholdRecipe | None = None
+    sample: SampleSize | None = None
+    if binding is not None:
+        if getattr(args, "resume_size_checkpoint", None) is None:
+            try:
+                recipe = HouseholdRecipe(
+                    survey_years=len(binding["frs_vintages"]),
+                    household_copies=binding["geographic_clone_count"],
+                )
+            except ValueError:
+                recipe = None
+        fraction = binding["sampling"]["fraction"]
+        if fraction < 1:
+            sample = SampleSize(fraction)
+    return resource_plan(budget, options=args, sample=sample, household_recipe=recipe)
 
 
 def _requested_spine_binding(
@@ -1674,6 +1753,20 @@ def prepare_full_build(
     graph = add_uk_household_land_leaf(
         graph, population=full.population, required=not allow_no_household_land
     )
+    # The main-home purchase report (microcosm#1521, workstream 6), beside
+    # the land leaf and under the same rules: after the solve and its gates,
+    # and refused here where the population lacks a column it reads, unless
+    # the same leave allows a build without it. It writes no column; its
+    # receipts checks charge at this engine's main-home SDLT schedule, and
+    # its check of the first purchase share at the calibration year's, the
+    # one the solve's SDLT target is charged at.
+    graph = add_uk_purchase_report_leaf(
+        graph,
+        population=full.population,
+        engine_identity=engine_identity,
+        calibration_year=int(config.calibration_year),
+        required=not allow_no_household_land,
+    )
     bindings = {
         "schema": "microcosm.uk.full-build-request.v1",
         "release_role": posture.role,
@@ -1759,6 +1852,7 @@ def prepare_full_build(
     )
     register_uk_terminal_kernels(kernels)
     register_uk_household_land_kernel(kernels)
+    register_uk_purchase_report_kernel(kernels)
     register_uk_full_certification_kernel(kernels)
     full = replace(full, graph=graph)
     compile_graph(graph)
@@ -2225,6 +2319,8 @@ def execute_full_build(
         telemetry, sample_fraction=prepared.full.config.effective_sample_fraction
     )
     output, graph_store = _output_locations(prepared, args)
+    if attempt is not None:
+        _keep_stage_resource_file(args, attempt, prepared=prepared)
     output.parent.mkdir(parents=True, exist_ok=True)
     # Operational attempt identity never enters a scientific node/cache key.
     args.attempt_evidence = graph_store / "uk-full-attempts" / uuid.uuid4().hex
@@ -2378,6 +2474,7 @@ def _close_attempt(
             # Only files the emitter copied, or that are not in the bundle,
             # may change now.
             if not _kept_for_emitter(staged, manifest_path):
+                _with_stage_resources(args, manifest)
                 replace_manifest(manifest_path, manifest)
                 if sums_path.is_file() and not _kept_for_emitter(staged, sums_path):
                     refresh_sha256sums_entry(output, MANIFEST_FILENAME)
@@ -3045,6 +3142,7 @@ def _execute_full_build(
     rowwise_manifest["execution"] = _graph_execution(
         args, execution, bindings=prepared.bindings
     )
+    _with_stage_resources(args, rowwise_manifest)
     materialize_bytes(
         json_text(rowwise_manifest).encode(), args.out / MANIFEST_FILENAME
     )
@@ -3776,6 +3874,7 @@ def _execute_national_build(
         certification_path=_build_files(args, published=True)
         / f"{paths['dataset'].stem}.release_certification.json",
     )
+    _with_stage_resources(args, build_record)
     _write_json(paths["build_record"], build_record)
     if state is not None:
         append_phase(state, "build_record_written")
@@ -3907,6 +4006,7 @@ def _close_national_attempt(
                     build_record["staging_delivery"] = validate_staging_delivery(
                         delivery
                     )
+                    _with_stage_resources(args, build_record)
                     _write_json(paths["build_record"], build_record)
                     manifest["outputs"]["build_record"] = national_role.artifact_info(
                         paths["build_record"]
@@ -3966,11 +4066,23 @@ def _close_national_attempt(
 def _run_with_telemetry(
     args: argparse.Namespace, *, build_id: str, operation: Callable[[], int]
 ) -> int:
-    """Report the command's actual outcome, then release its telemetry handle."""
+    """Report the command's actual outcome, then release its telemetry handle.
+
+    The run's first event carries its resource plan, which its records keep
+    too (``args._resource_plan``). A ``MICROCOSM_MEMORY_BUDGET`` or
+    ``MICROCOSM_MAX_CORES`` that :mod:`~microcosm.build.host_resources`
+    refuses stops the command before its telemetry starts. Each outcome
+    reaches the adapter whether or not its emitter runs, so the step open
+    when the build ends gets its figures.
+    """
+    plan = _calibration_resource_plan(args, host_resources.report_resource_budget(args))
+    args._resource_plan = plan
     emitter = start_telemetry_emitter(
         args,
         build_id=build_id,
+        pipeline=posture_of(args).pipeline,
         run_kind="dry_run" if args.dry_run else "calibration",
+        resource_plan=plan,
         close_service_on_finish=False,
     )
     emitter.transition_stage(
@@ -3983,34 +4095,32 @@ def _run_with_telemetry(
         # The attempt's own close-out has normally closed the emitter with its
         # classification already; an error raised before the attempt took over
         # (its preflight digest, say) is classified the same way here.
-        if emitter.available:
-            classified = classify_failure(error)
-            if classified.block is not None:
-                emitter.block(
-                    phase=classified.block.phase,
-                    blocking_gate_ids=list(classified.block.blocking_gate_ids),
-                    blocking_failure_count=classified.block.blocking_failure_count,
-                    gate_statuses=classified.block.gate_statuses,
-                )
-            else:
-                emitter.fail(
-                    error,
-                    failure_class=classified.failure_class or "build_failure",
-                    error_code=classified.error_code,
-                )
+        classified = classify_failure(error)
+        if classified.block is not None:
+            emitter.block(
+                phase=classified.block.phase,
+                blocking_gate_ids=list(classified.block.blocking_gate_ids),
+                blocking_failure_count=classified.block.blocking_failure_count,
+                gate_statuses=classified.block.gate_statuses,
+            )
+        else:
+            emitter.fail(
+                error,
+                failure_class=classified.failure_class or "build_failure",
+                error_code=classified.error_code,
+            )
         raise
     else:
-        if emitter.available:
-            if status == 0:
-                emitter.complete()
-            else:
-                # The same vocabulary as the attempt's own close-outs.
-                refused = classify_return(status, None)
-                emitter.fail(
-                    RuntimeError(f"UK build returned exit status {status}."),
-                    failure_class=refused.failure_class,
-                    error_code=refused.error_code,
-                )
+        if status == 0:
+            emitter.complete()
+        else:
+            # The same vocabulary as the attempt's own close-outs.
+            refused = classify_return(status, None)
+            emitter.fail(
+                RuntimeError(f"UK build returned exit status {status}."),
+                failure_class=refused.failure_class,
+                error_code=refused.error_code,
+            )
         return status
     finally:
         emitter.close()
@@ -4082,6 +4192,9 @@ def _national_attempt(
         "predecessor": predecessor,
     }
     try:
+        # Before the input is loaded: this role's output check reads the
+        # arguments alone.
+        _keep_stage_resource_file(args, attempt)
         prepared = prepare_national_build(args, telemetry=telemetry, attempt=attempt)
         return execute_national_build(
             prepared, args, telemetry=telemetry, attempt=attempt
@@ -4114,6 +4227,47 @@ def _national_attempt(
         return 1
 
 
+def _keep_stage_resource_file(
+    args: argparse.Namespace,
+    attempt: dict,
+    *,
+    prepared: PreparedUKFullBuild | None = None,
+) -> None:
+    """Keep each step's figures in ``stage-resource-use/<build ID>.json`` in
+    the files folder of the real ``--out``, not the temporary folder the
+    build runs in, as each step ends: a build stopped for lack of memory
+    writes no record, but leaves this file. The published bundle does not
+    hold it.
+
+    The attempt opens it once, after every check that can refuse to write
+    into ``--out``, and it takes the steps that ended before. An ``--out``
+    that :func:`_output_locations` refuses gets no file: one inside a
+    declared source folder would change that folder's content key.
+    """
+    if attempt.get("stage_resource_file") is not None:
+        return
+    try:
+        output, _ = _output_locations(prepared, args)
+    except ValueError:
+        return
+    files = build_files_directory(output, posture=posture_of(args))
+    attempt["stage_resource_file"] = keep_stage_resource_file(
+        files / STAGE_RESOURCE_USE_DIRECTORY / f"{attempt['state'].build_id}.json"
+    )
+
+
+def _with_stage_resources(args: argparse.Namespace, record: dict) -> dict:
+    """``record`` with the run's plan and the figures of each step that has
+    ended so far: run metadata, which no output depends on."""
+    plan = getattr(args, "_resource_plan", None)
+    if plan is not None:
+        record["resource_plan"] = plan
+    figures = stage_resource_use()
+    if figures is not None:
+        record["stage_resource_use"] = figures
+    return record
+
+
 def _record_failure(
     args: argparse.Namespace,
     error: BaseException,
@@ -4134,6 +4288,9 @@ def _record_failure(
         _output_locations(prepared, args)
     except ValueError:
         return
+    # A build that failed while it prepared: the step open now ends after
+    # this.
+    _keep_stage_resource_file(args, attempt, prepared=prepared)
     # The national role's failure files are in its build folder's build/.
     files = _build_files(args)
     materialize_bytes(

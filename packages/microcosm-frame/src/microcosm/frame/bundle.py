@@ -38,7 +38,7 @@ into memory the checked frame still holds (see
 
 import re
 import warnings
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -1116,6 +1116,8 @@ class Frame:
         self,
         /,
         *,
+        weights: Mapping[str, Weights] | None = None,
+        mass_log: Sequence[MassChangeRecord] | None = None,
         metadata: Mapping[str, Any] | None = None,
         **changed_tables: pd.DataFrame,
     ) -> "Frame":
@@ -1131,19 +1133,32 @@ class Frame:
         for :meth:`check_shared_columns` only once a later operation shares
         them. Each recorded column of a replaced table that the replacement
         drops or replaces is compared first, because the new frame no longer
-        holds it for a later check to see. Weights, strata and the mass log
-        are carried unchanged, as is the metadata unless ``metadata`` is
-        given, and the weights are recorded too. When copy-on-write is off,
-        every table is deep-copied instead.
+        holds it for a later check to see. The strata are carried unchanged,
+        and so are the weights, the mass log and the metadata unless given;
+        the weights are recorded too. When copy-on-write is off, every table
+        is deep-copied instead.
+
+        ``weights`` and ``mass_log`` rebuild a frame under weights or a log
+        read from elsewhere, such as a saved result. Neither is checked as
+        :meth:`with_weights` checks a change of weights: the kind may go from
+        calibrated back to design, the total may change, and no mass change
+        is recorded. A step that reweights a frame uses :meth:`with_weights`.
+
+        Because their names are taken, no entity or link named ``weights``,
+        ``mass_log`` or ``metadata`` can be replaced here.
 
         Args:
+            weights: Typed weight vectors that replace those of the entities
+                they name; the other entities keep theirs. ``None`` carries
+                this frame's weights.
+            mass_log: The new frame's mass changes, in place of this frame's.
+                ``None`` carries this frame's log.
             metadata: The new frame's metadata, in place of this frame's; it
                 is validated and frozen as the constructor does. ``None``
-                carries this frame's metadata. Because this name is taken,
-                no entity or link named ``metadata`` can be replaced here.
+                carries this frame's metadata.
             **changed_tables: Replacement tables, or declared link tables to
                 add, keyed by entity or link name. None is needed when only
-                ``metadata`` changes.
+                the weights, the mass log or the metadata change.
 
         Returns:
             A new validated frame.
@@ -1152,8 +1167,9 @@ class Frame:
             TypeError: If a replacement is not a :class:`pandas.DataFrame`, or
                 as construction would.
             ValueError: If a name is neither a declared entity nor a declared
-                link, or the new tables break any constructor invariant (for
-                example, the weights or strata no longer align with them).
+                link, or the new tables and weights break any constructor
+                invariant (for example, a weight vector or the strata do not
+                align with their table).
             SharedColumnChangedError: If a raw write changed a shared column
                 that the replacements drop or replace.
         """
@@ -1168,9 +1184,9 @@ class Frame:
         frame = Frame.adopt(
             tables,
             self._schema,
-            self._weights,
+            self._weights if weights is None else {**self._weights, **weights},
             self._strata,
-            mass_log=self._mass_log,
+            mass_log=self._mass_log if mass_log is None else tuple(mass_log),
             metadata=self._metadata if metadata is None else metadata,
         )
         frame._keep_views_of(self, (*kept_tables, None))

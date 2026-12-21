@@ -1169,9 +1169,9 @@ def test_canonical_metric_registry_covers_the_declared_target_split() -> None:
         for target in targets
     }
 
-    assert len(surface_targets) == 143
+    assert len(surface_targets) == 144
     assert Counter(entity for entity, _family, _target, _clone in surface_targets) == {
-        "person": 122,
+        "person": 123,
         "tax_unit": 12,
         "spm_unit": 9,
     }
@@ -1187,7 +1187,7 @@ def test_canonical_metric_registry_covers_the_declared_target_split() -> None:
     )
     assert set(registry) == surface_targets
     assert Counter(registry.values()) == {
-        "monetary_sign_separated": 83,
+        "monetary_sign_separated": 84,
         "boolean_incidence": 56,
         "categorical_tvd": 4,
     }
@@ -1227,14 +1227,14 @@ def test_canonical_metric_registry_covers_the_declared_target_split() -> None:
         for family, targets in families.items()
         for target in targets
     }
-    assert len(gap_targets) == 50
+    assert len(gap_targets) == 51
     assert len(post_puf_targets) == 72
     assert len(puf_producer_targets) == 44
     assert len(source_producer_targets) == 30
     assert len(puf_producer_targets & source_producer_targets) == 2
     assert puf_producer_targets | source_producer_targets == post_puf_targets
     assert gap_targets.isdisjoint(post_puf_targets)
-    assert len(gap_targets | post_puf_targets) == 122
+    assert len(gap_targets | post_puf_targets) == 123
     assert gap_targets | post_puf_targets < surface_targets
     assert not {
         "bank_account_assets",
@@ -1258,7 +1258,7 @@ def test_canonical_metric_registry_drives_checkpoint_round_trip(
     registry = stacked_spine_module.CANONICAL_ORIGIN_BATTERY_METRIC_REGISTRY
     nullable_booleans = _transferred_registry_boolean_targets()
     assert Counter(registry.values()) == {
-        "monetary_sign_separated": 83,
+        "monetary_sign_separated": 84,
         "boolean_incidence": 56,
         "categorical_tvd": 4,
     }
@@ -1431,7 +1431,7 @@ def test_registry_drives_every_late_callback_dtype_family_check() -> None:
         (entity, column): metric
         for (entity, _family, column, _clone_index), metric in registry.items()
     }
-    assert len(by_column) == len(registry) == 143
+    assert len(by_column) == len(registry) == 144
 
     representative = {
         "monetary_sign_separated": pd.Series([1.0, pd.NA], dtype="Float64"),
@@ -1473,11 +1473,11 @@ def test_registry_drives_every_late_callback_dtype_family_check() -> None:
         for output in contract.outputs
         if (key := (output.entity, output.column)) in by_column
     ]
-    assert len(registered_occurrences) == 168
+    assert len(registered_occurrences) == 169
     assert Counter(
         metric for _producer, _entity, _column, metric in registered_occurrences
     ) == {
-        "monetary_sign_separated": 125,
+        "monetary_sign_separated": 126,
         "boolean_incidence": 37,
         "categorical_tvd": 6,
     }
@@ -1485,9 +1485,9 @@ def test_registry_drives_every_late_callback_dtype_family_check() -> None:
         (entity, column): metric
         for _producer, entity, column, metric in registered_occurrences
     }
-    assert len(unique_late_targets) == 93
+    assert len(unique_late_targets) == 94
     assert Counter(unique_late_targets.values()) == {
-        "monetary_sign_separated": 70,
+        "monetary_sign_separated": 71,
         "boolean_incidence": 20,
         "categorical_tvd": 3,
     }
@@ -1801,6 +1801,28 @@ def test_gap_fill_plan_covers_declared_families_exactly() -> None:
     assert early_keys | late_keys == full_keys
 
 
+def test_immigration_pattern_authority_requires_harmonized_evidence() -> None:
+    required, optional = stacked_spine_module._acs_pattern_predictor_authority(
+        entity="person",
+        family_targets=(
+            "ssn_card_type",
+            "immigration_status_str",
+            "years_since_us_entry",
+        ),
+    )
+    immigration = (
+        "__acs_transfer_is_us_citizen",
+        "__acs_transfer_birth_country_code",
+        "__acs_transfer_arrival_year",
+    )
+
+    assert required == (
+        *acs_transfer_module.ACS_PERSON_TRANSFER_PREDICTORS,
+        *immigration,
+    )
+    assert not set(immigration).intersection(optional)
+
+
 def test_gap_fill_validator_accepts_canonical_calibration_evidence() -> None:
     stacked_spine_module.validate_stacked_gap_fill_receipt(
         _canonical_gap_fill_calibration_receipt(),
@@ -2075,9 +2097,9 @@ def test_every_declared_direction_producer_precedes_its_activation_check() -> No
     receipt = stacked_gap_fill_producer_schedule_receipt()
     assert receipt["status"] == "all_producers_precede_activation"
     assert receipt["direction_count"] == 2
-    assert receipt["target_count"] == 50
+    assert receipt["target_count"] == 51
     assert [direction["target_count"] for direction in receipt["directions"]] == [
-        49,
+        50,
         1,
     ]
 
@@ -2680,6 +2702,59 @@ def test_late_readiness_rejects_object_typed_nonfinite_numeric_input() -> None:
             invalid_rows=invalid,
             absence_receipts={},
         )
+
+
+def test_immigration_arrival_readiness_accepts_native_acs_yoep_blanks() -> None:
+    producer = next(
+        group.name
+        for group in stacked_spine_module.CANONICAL_US_LATE_TRANSFER_GROUPS
+        if group.family == "source_operator_immigration"
+    )
+    full_contract = stacked_spine_module.CANONICAL_US_LATE_PRODUCER_REGISTRY[producer]
+    requirement = next(
+        item
+        for item in full_contract.inputs
+        if item.column == "@effective:immigration_acs_arrival"
+    )
+    contract = replace(full_contract, inputs=(requirement,), outputs=())
+    frame = _post_puf_transfer_fixture()
+    person = frame.table("person").copy()
+    acs_rows = person[support_channel_column("person")].astype(str).eq("acs")
+    assert acs_rows.any()
+    person["CIT"] = np.where(acs_rows, 1.0, np.nan)
+    person["YOEP"] = np.nan
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["person"] = person
+    native_blank = Frame(
+        tables,
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+        frame.strata,
+        mass_log=frame.mass_log,
+        metadata=frame.metadata,
+    )
+
+    unfilled, invalid = stacked_spine_module._late_input_readiness_rows(
+        native_blank,
+        contract,
+    )
+
+    assert requirement.required_scope == "acs_source"
+    assert requirement.alternatives == (
+        (ProducerInputColumn("person", "YOEP", "column_present"),),
+    )
+    assert unfilled == {requirement: 0}
+    assert invalid == {requirement: 0}
+    assert (
+        stacked_spine_module.run_producer_when_ready(
+            contract,
+            lambda: "ran",
+            unfilled_rows=unfilled,
+            invalid_rows=invalid,
+            absence_receipts={},
+        )
+        == "ran"
+    )
 
 
 def test_typehugq_accepts_exact_1688_asec_structural_null_rows() -> None:
@@ -5460,12 +5535,513 @@ def test_real_late_executor_follows_canonical_order_and_finalizes_sources_once(
             stacked_spine_module.US_LATE_PRODUCER_TRANSITION_AUTHORITY_KEY
         ]["sha256"]
     )
+    immigration_group = result.receipt["post_puf_transfer"]["groups"][
+        "transfer:person/source_operator_immigration"
+    ]
+    immigration_targets = immigration_group["targets"]
+    clock = immigration_targets["person/source_operator_immigration/years_since_us_entry"]
+    assert "post_transfer_reconciliation" not in clock
+    assert "qrf_pattern_evidence" not in clock
+    pair_receipts = [
+        immigration_targets[f"person/source_operator_immigration/{target}"]
+        for target in ("ssn_card_type", "immigration_status_str")
+    ]
+    assert (
+        pair_receipts[0]["post_transfer_reconciliation"]
+        == pair_receipts[1]["post_transfer_reconciliation"]
+    )
+    assert pair_receipts[0]["post_transfer_reconciliation"]["kind"] == (
+        "deterministic_humanitarian_residual_target"
+    )
+    expected_required, _optional = (
+        stacked_spine_module._acs_pattern_predictor_authority(
+            entity="person",
+            family_targets=(
+                "ssn_card_type",
+                "immigration_status_str",
+                "years_since_us_entry",
+            ),
+        )
+    )
+    assert all(
+        tuple(receipt["qrf_pattern_evidence"]["patterns"][0]["predictors"])
+        == expected_required
+        for receipt in pair_receipts
+    )
     stacked_spine_module.validate_stacked_late_producer_receipt(
         result.receipt,
         boundary="executor regression",
         frame=result.frame,
         expected_transition_authority_sha256=result.transition_authority_sha256,
     )
+
+
+def test_immigration_group_receipt_rejects_reordered_harmonized_predictors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, _events, _finalizer_calls = _run_real_late_executor_fixture(monkeypatch)
+    transfer = deepcopy(dict(result.receipt["post_puf_transfer"]))
+    target = transfer["groups"]["transfer:person/source_operator_immigration"][
+        "targets"
+    ]["person/source_operator_immigration/immigration_status_str"]
+    evidence = target["qrf_pattern_evidence"]
+    predictors = evidence["patterns"][0]["predictors"]
+    predictors[-1], predictors[-2] = predictors[-2], predictors[-1]
+    unsigned = dict(evidence)
+    unsigned.pop("sha256")
+    evidence["sha256"] = stacked_spine_module._canonical_sha256(unsigned)
+
+    with pytest.raises(ValueError, match="predictor order is outside canonical"):
+        stacked_spine_module.validate_stacked_post_puf_transfer_receipt(
+            transfer,
+            boundary="reordered immigration predictor regression",
+        )
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    (
+        ("remove", "immigration post-transfer reconciliation is absent"),
+        ("diverge", "paired immigration reconciliation evidence is incomplete"),
+        ("inflated_tolerance", "reconciliation tolerance is non-canonical"),
+        ("zero_target_immutable", "mass against an explicit-zero target"),
+    ),
+)
+def test_immigration_group_receipt_rejects_missing_or_divergent_reconciliation(
+    monkeypatch: pytest.MonkeyPatch,
+    mutation: str,
+    message: str,
+) -> None:
+    result, _events, _finalizer_calls = _run_real_late_executor_fixture(monkeypatch)
+    transfer = deepcopy(dict(result.receipt["post_puf_transfer"]))
+    targets = transfer["groups"]["transfer:person/source_operator_immigration"][
+        "targets"
+    ]
+    status = targets["person/source_operator_immigration/immigration_status_str"]
+    reconciliation = status["post_transfer_reconciliation"]
+    if mutation == "remove":
+        status.pop("post_transfer_reconciliation")
+    elif mutation == "diverge":
+        reconciliation["seed"] += 1
+    elif mutation == "inflated_tolerance":
+        reconciliation["floating_tolerance"] *= 1_000_000
+    else:
+        zero_draw = next(
+            draw for draw in reconciliation["draws"].values() if draw["target"] == 0
+        )
+        zero_draw.update(
+            {
+                "immutable_population": 1.0,
+                "achieved_population": 1.0,
+                "absolute_error": 1.0,
+                "immutable_overshoot": 1.0,
+            }
+        )
+
+    with pytest.raises(ValueError, match=message):
+        stacked_spine_module.validate_stacked_post_puf_transfer_receipt(
+            transfer,
+            boundary=f"{mutation} immigration reconciliation regression",
+        )
+
+
+def test_immigration_reconciliation_replays_receipt_and_downstream_live_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, _events, _finalizer_calls = _run_real_late_executor_fixture(monkeypatch)
+    transfer = deepcopy(dict(result.receipt["post_puf_transfer"]))
+    immigration_group = transfer["groups"][
+        "transfer:person/source_operator_immigration"
+    ]
+    immigration_targets = immigration_group["targets"]
+    source_receipt = immigration_targets[
+        "person/source_operator_immigration/ssn_card_type"
+    ]["post_transfer_reconciliation"]
+    fabricated_reconciliation = deepcopy(source_receipt)
+    draw = next(
+        item
+        for item in fabricated_reconciliation["draws"].values()
+        if item["target"] > 0
+    )
+    draw["eligible_recipient_population"] += 1.0
+    draw["selected_recipient_population"] += 1.0
+    draw["achieved_population"] += 1.0
+    draw["residual_selection_error"] = 1.0
+    draw["absolute_error"] = 1.0
+    for target in ("ssn_card_type", "immigration_status_str"):
+        key = f"person/source_operator_immigration/{target}"
+        immigration_targets[key]["post_transfer_reconciliation"] = deepcopy(
+            fabricated_reconciliation
+        )
+        transfer["targets"][key] = deepcopy(immigration_targets[key])
+
+    # The forged values remain internally self-consistent; only live replay can
+    # distinguish them from the actually emitted weighted population.
+    stacked_spine_module.validate_stacked_post_puf_transfer_receipt(
+        transfer,
+        boundary="fabricated immigration mass receipt-only control",
+    )
+    with pytest.raises(
+        ValueError,
+        match="differs from the live ASEC/ACS weighted population",
+    ):
+        stacked_spine_module.validate_stacked_post_puf_transfer_receipt(
+            transfer,
+            boundary="fabricated immigration mass live replay",
+            frame=result.frame,
+        )
+
+    tables = {entity: result.frame.table(entity) for entity in result.frame.entities}
+    person = tables["person"].copy()
+    first_positive_draw = next(
+        draw
+        for draw in immigration_module.us_immigration_controls().humanitarian
+        if draw.target > 0
+    )
+    emitted = immigration_module.us_immigration_humanitarian_draw_mask(
+        result.frame,
+        first_positive_draw,
+        time_period=2024,
+    )
+    person.loc[person.index[np.flatnonzero(emitted)[0]], "immigration_status_str"] = (
+        "LEGAL_PERMANENT_RESIDENT"
+    )
+    tables["person"] = person
+    drifted = Frame(
+        tables,
+        result.frame.schema,
+        {
+            entity: result.frame.weights_for(entity)
+            for entity in result.frame.weighted_entities
+        },
+        result.frame.strata,
+        mass_log=result.frame.mass_log,
+        metadata=result.frame.metadata,
+    )
+    with pytest.raises(
+        ValueError,
+        match="differs from the live ASEC/ACS weighted population",
+    ):
+        stacked_spine_module.validate_stacked_late_producer_transition_authority(
+            drifted,
+            result.receipt,
+            boundary="downstream immigration label live replay",
+            expected_transition_authority_sha256=(result.transition_authority_sha256),
+        )
+
+
+def _ukrainian_parole_stack() -> tuple[
+    Frame, pd.DataFrame, np.ndarray, np.ndarray, float
+]:
+    """One ASEC citizen household stacked on two equal-weight ACS U4U candidates."""
+
+    asec = _source_frame(
+        household_ids=[11],
+        weights=[2.0],
+        stratum="asec_2024",
+    )
+    acs = _source_frame(
+        household_ids=[101, 102],
+        weights=[1.0, 1.0],
+        extra_household_columns={"TYPEHUGQ": 1},
+        stratum="acs_2024_1yr",
+    )
+    base = assemble_stacked_spine(
+        asec,
+        acs,
+        acs_sample_fraction=1.0,
+        acs_sample_seed=578,
+    ).frame
+    person = base.table("person").copy()
+    channel = person[support_channel_column("person")].astype(str)
+    immutable = channel.eq("asec").to_numpy(dtype=bool)
+    mutable = channel.eq("acs").to_numpy(dtype=bool)
+    person["PRCITSHP"] = np.where(immutable, 1.0, np.nan)
+    person["PENATVTY"] = np.where(immutable, 57.0, np.nan)
+    person["PEINUSYR"] = np.where(immutable, 0.0, np.nan)
+    person["CIT"] = np.where(mutable, 5.0, np.nan)
+    person["POBP"] = np.where(mutable, 164.0, np.nan)
+    person["YOEP"] = np.where(mutable, 2022.0, np.nan)
+    person["source_year"] = 2024
+    person["source_household_id"] = person["person_household_id"]
+    person["source_person_id"] = person["person_id"]
+    person["ssn_card_type"] = np.where(
+        immutable,
+        "CITIZEN",
+        "OTHER_NON_CITIZEN",
+    )
+    person["immigration_status_str"] = np.where(
+        immutable,
+        "CITIZEN",
+        "LEGAL_PERMANENT_RESIDENT",
+    )
+    weights = np.asarray(base.resolve_weights("person").values, dtype=np.float64)
+    mutable_weight = float(weights[mutable][0])
+    assert weights[mutable].tolist() == [mutable_weight, mutable_weight]
+    return base, person, weights, mutable, mutable_weight
+
+
+def _ukrainian_parole_controls(target: float) -> immigration_module.ImmigrationControls:
+    return immigration_module.ImmigrationControls(
+        undocumented=immigration_module.UndocumentedControls(
+            workers=1.0,
+            students=1.0,
+            population_anchor=1.0,
+            sources={
+                "undocumented_workers": "https://example.com/workers",
+                "undocumented_students": "https://example.com/students",
+                "undocumented_population_anchor": "https://example.com/population",
+            },
+        ),
+        humanitarian=(
+            immigration_module.HumanitarianDraw(
+                category="paroled_one_year",
+                origin="ukraine",
+                status="PAROLED_ONE_YEAR",
+                target=target,
+                source="https://example.com/u4u",
+            ),
+        ),
+    )
+
+
+def _with_person(frame: Frame, replacement: pd.DataFrame) -> Frame:
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["person"] = replacement
+    return Frame(
+        tables,
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+        frame.strata,
+        mass_log=frame.mass_log,
+        metadata=frame.metadata,
+    )
+
+
+def test_immigration_live_replay_rejects_equal_weight_selection_identity_swap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base, person, weights, mutable, mutable_weight = _ukrainian_parole_stack()
+    immutable = ~mutable
+    controls = _ukrainian_parole_controls(mutable_weight)
+    reconciled_person, reconciliation = (
+        immigration_module.reconcile_us_immigration_humanitarian_transfer(
+            person,
+            weights=weights,
+            mutable_rows=mutable,
+            seed=0,
+            time_period=2024,
+            controls=controls,
+        )
+    )
+
+    reconciled = _with_person(base, reconciled_person)
+    target_receipt = {
+        "producer_rows": int(immutable.sum()),
+        "authorized_null_rows": int(mutable.sum()),
+        "imputed_rows": int(mutable.sum()),
+        "unmodeled_rows": 0,
+        "residual_null_rows": 0,
+        "post_transfer_reconciliation": reconciliation,
+    }
+    monkeypatch.setattr(
+        stacked_spine_module,
+        "us_immigration_controls",
+        lambda: controls,
+    )
+    stacked_spine_module._validate_immigration_post_transfer_reconciliation(
+        target_receipt,
+        boundary="canonical equal-weight selection",
+        frame=reconciled,
+    )
+
+    swapped_person = reconciled_person.copy()
+    selected_index = swapped_person.index[
+        mutable
+        & swapped_person["immigration_status_str"].eq("PAROLED_ONE_YEAR").to_numpy()
+    ][0]
+    unselected_index = swapped_person.index[
+        mutable
+        & swapped_person["immigration_status_str"]
+        .eq("LEGAL_PERMANENT_RESIDENT")
+        .to_numpy()
+    ][0]
+    swapped_person.loc[selected_index, "immigration_status_str"] = (
+        "LEGAL_PERMANENT_RESIDENT"
+    )
+    swapped_person.loc[unselected_index, "immigration_status_str"] = "PAROLED_ONE_YEAR"
+    swapped = _with_person(reconciled, swapped_person)
+    assert float(
+        swapped.resolve_weights("person")
+        .values[
+            swapped_person["immigration_status_str"]
+            .eq("PAROLED_ONE_YEAR")
+            .to_numpy(dtype=bool)
+        ]
+        .sum()
+    ) == pytest.approx(mutable_weight)
+
+    with pytest.raises(
+        ValueError,
+        match="selected mutable-row identities differ from the canonical seeded selection",
+    ):
+        stacked_spine_module._validate_immigration_post_transfer_reconciliation(
+            target_receipt,
+            boundary="equal-weight selection identity swap",
+            frame=swapped,
+        )
+
+
+def _exhausted_ukrainian_parole(
+    monkeypatch: pytest.MonkeyPatch,
+    target_multiple: float,
+) -> tuple[Frame, dict[str, object], float]:
+    """Reconcile the two-candidate stack to ``target_multiple`` candidate weights."""
+
+    base, person, weights, mutable, mutable_weight = _ukrainian_parole_stack()
+    controls = _ukrainian_parole_controls(target_multiple * mutable_weight)
+    reconciled_person, reconciliation = (
+        immigration_module.reconcile_us_immigration_humanitarian_transfer(
+            person,
+            weights=weights,
+            mutable_rows=mutable,
+            seed=0,
+            time_period=2024,
+            controls=controls,
+        )
+    )
+    monkeypatch.setattr(
+        stacked_spine_module,
+        "us_immigration_controls",
+        lambda: controls,
+    )
+    target_receipt = {
+        "producer_rows": int((~mutable).sum()),
+        "authorized_null_rows": int(mutable.sum()),
+        "imputed_rows": int(mutable.sum()),
+        "unmodeled_rows": 0,
+        "residual_null_rows": 0,
+        "post_transfer_reconciliation": reconciliation,
+    }
+    return _with_person(base, reconciled_person), target_receipt, mutable_weight
+
+
+def test_immigration_reconciliation_takes_every_candidate_of_an_exhausted_draw(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    frame, target_receipt, weight = _exhausted_ukrainian_parole(monkeypatch, 2.5)
+    draw = target_receipt["post_transfer_reconciliation"]["draws"][
+        "paroled_one_year:ukraine"
+    ]
+    assert draw["candidates_exhausted"] is True
+    assert draw["within_residual_discrete_weight_bound"] is False
+    assert draw["within_discrete_weight_bound"] is False
+    assert draw["eligible_recipient_population"] == pytest.approx(2 * weight)
+    assert draw["selected_recipient_population"] == pytest.approx(2 * weight)
+    assert draw["selection_threshold_tie_population"] == 0.0
+    assert draw["candidate_shortfall_population"] == pytest.approx(0.5 * weight)
+    person = frame.table("person")
+    channel = person[support_channel_column("person")].astype(str)
+    assert person.loc[channel.eq("acs"), "immigration_status_str"].tolist() == [
+        "PAROLED_ONE_YEAR",
+        "PAROLED_ONE_YEAR",
+    ]
+    for live in (frame, None):
+        stacked_spine_module._validate_immigration_post_transfer_reconciliation(
+            target_receipt,
+            boundary="exhausted draw",
+            frame=live,
+        )
+
+
+def _forged(target_receipt: dict[str, object], **fields: object) -> dict[str, object]:
+    forged = deepcopy(target_receipt)
+    forged["post_transfer_reconciliation"]["draws"]["paroled_one_year:ukraine"].update(
+        fields
+    )
+    return forged
+
+
+def test_immigration_reconciliation_rejects_forged_candidate_shortfalls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    frame, target_receipt, weight = _exhausted_ukrainian_parole(monkeypatch, 2.5)
+    validate = stacked_spine_module._validate_immigration_post_transfer_reconciliation
+
+    concealed = _forged(
+        target_receipt,
+        candidates_exhausted=False,
+        within_residual_discrete_weight_bound=True,
+        within_discrete_weight_bound=True,
+    )
+    with pytest.raises(ValueError, match="conceals a recipient candidate shortfall"):
+        validate(concealed, boundary="concealed shortfall", frame=None)
+
+    covered = _forged(target_receipt, eligible_recipient_population=2.5 * weight)
+    with pytest.raises(
+        ValueError,
+        match="claims a candidate shortfall its eligible population covers",
+    ):
+        validate(covered, boundary="covered shortfall", frame=None)
+
+    inconsistent = _forged(target_receipt, within_discrete_weight_bound=True)
+    with pytest.raises(ValueError, match="values are invalid"):
+        validate(inconsistent, boundary="inconsistent bound flag", frame=None)
+
+    unselected = _forged(target_receipt, selected_recipient_population=weight)
+    with pytest.raises(ValueError, match="leaves candidates unselected"):
+        validate(unselected, boundary="unselected candidate", frame=None)
+
+    person = frame.table("person").copy()
+    channel = person[support_channel_column("person")].astype(str)
+    dropped = person.index[channel.eq("acs").to_numpy()][0]
+    person.loc[dropped, "immigration_status_str"] = "LEGAL_PERMANENT_RESIDENT"
+    with pytest.raises(
+        ValueError,
+        match="differs from the live ASEC/ACS weighted population",
+    ):
+        validate(
+            target_receipt,
+            boundary="live candidate left unselected",
+            frame=_with_person(frame, person),
+        )
+
+
+def test_immigration_reconciliation_rejects_exhaustion_below_the_band_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Two candidates reach 0.2 of a ten-candidate target, under the
+    # composition gate's floor of 0.35: the reconciliation refuses it.
+    with pytest.raises(
+        ValueError,
+        match=r"leaves it below 0\.35 of its target",
+    ):
+        _exhausted_ukrainian_parole(monkeypatch, 10.0)
+
+    # A receipt that claims such a draw is refused too.
+    _frame, target_receipt, weight = _exhausted_ukrainian_parole(monkeypatch, 2.5)
+    monkeypatch.setattr(
+        stacked_spine_module,
+        "us_immigration_controls",
+        lambda: _ukrainian_parole_controls(10 * weight),
+    )
+    below_floor = _forged(
+        target_receipt,
+        target=10 * weight,
+        residual_target=10 * weight,
+        residual_selection_error=8 * weight,
+        absolute_error=8 * weight,
+        candidate_shortfall_population=8 * weight,
+    )
+    with pytest.raises(
+        ValueError,
+        match="falls below the floor of the composition gate's band",
+    ):
+        stacked_spine_module._validate_immigration_post_transfer_reconciliation(
+            below_floor,
+            boundary="exhausted below the band floor",
+            frame=None,
+        )
 
 
 def test_late_executor_signature_rejects_qrf_regime_evidence_tampering(
@@ -6456,6 +7032,9 @@ def test_gap_fill_scopes_qrf_evidence_off_wide_unassigned_family(
         values = pd.Series(np.nan, index=person.index, dtype=np.float64)
         values.loc[donor_rows] = np.arange(1, int(donor_rows.sum()) + 1) + position
         person[target] = values
+    person["taxable_federal_pension_income"] = (
+        person["taxable_public_pension_income"] / 2
+    )
     tables = {entity: stacked.table(entity) for entity in stacked.entities}
     tables["person"] = person
     frame = Frame(
@@ -6496,6 +7075,11 @@ def test_gap_fill_scopes_qrf_evidence_off_wide_unassigned_family(
         target_banks=target_banks,
     )
 
+    filled = result.frame.table("person")
+    np.testing.assert_array_equal(
+        filled["taxable_federal_pension_income"],
+        filled["taxable_public_pension_income"] / 2,
+    )
     receipts = result.receipt["directions"][direction.name]["targets"]
     taxable_key = "person/puf_tax_itemization/taxable_interest_income"
     canonical_receipt = _canonical_gap_fill_calibration_receipt()
@@ -7776,7 +8360,7 @@ def test_completeness_receipts_bind_live_authority_per_target() -> None:
     )
     canonical = stacked_completeness_gate(frame)
     assert canonical.passed, canonical.failures
-    assert canonical.details["declared_targets"] == 143
+    assert canonical.details["declared_targets"] == 144
     authority = canonical.details["authority"]
     assert authority["authority_form"] == "CANONICAL"
     assert authority["canonical"] is True
@@ -8264,7 +8848,7 @@ def test_fresh_gate_result_cannot_graft_canonical_authority_onto_test_surface() 
 
     with pytest.raises(
         ValueError,
-        match="must declare exactly 143 targets.*manifest emission is forbidden",
+        match="must declare exactly 144 targets.*manifest emission is forbidden",
     ):
         GateReport((grafted,)).to_manifest()
 
@@ -8399,7 +8983,7 @@ def test_fresh_battery_result_cannot_forge_canonical_coverage_receipts() -> None
 
     with pytest.raises(
         ValueError,
-        match="coverage receipt must bind all 143 targets.*emission is forbidden",
+        match="coverage receipt must bind all 144 targets.*emission is forbidden",
     ):
         GateReport((forged,)).to_manifest()
 
@@ -8813,7 +9397,7 @@ def test_battery_taxable_interest_metric_cannot_be_relabelled_rare_incidence() -
     assert not result.passed
     assert result.details["tested_comparisons"] == 0
     metric_receipt = result.details["authority"]["components"]["metric_registry"]
-    assert metric_receipt["target_count"] == 143
+    assert metric_receipt["target_count"] == 144
     assert any(
         "person/puf_tax_itemization/taxable_interest_income[clone_0]" in failure
         and "authoritative metric 'monetary_sign_separated'" in failure

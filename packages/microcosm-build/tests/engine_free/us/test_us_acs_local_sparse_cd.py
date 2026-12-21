@@ -34,7 +34,7 @@ from microcosm.frame import (
     WeightKind,
     Weights,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
+from test_support.microcosm_build.us_pool_stand_ins import (
     with_fractional_fake_values,
 )
 from test_support.paths import paths_for

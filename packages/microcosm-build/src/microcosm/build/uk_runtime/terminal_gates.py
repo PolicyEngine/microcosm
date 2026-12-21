@@ -246,6 +246,16 @@ UK_ALLOWED_EXTRA_EXPORT_COLUMNS: tuple[str, ...] = (
     # policyengine-uk#3099 adds them.
     "household.main_residence_land_value",
     "household.main_residence_land_value_supplied",
+    # microcosm#1521, workstream 6: the yearly chance that an owner household
+    # buys its main home, and the share of such purchases that are first
+    # purchases, which the property purchases spine stage fits to HMRC's
+    # Stamp Tax tables and draws the engine's two purchase flags from
+    # (purchase_probability; 0 for a renter and below HMRC's GBP 40,000
+    # floor). Neither is an engine input: expected SDLT on the home is the
+    # probability times the charge, outside the engine, beside the SDLT of
+    # the year's drawn buyers that the engine computes.
+    "household.main_residence_purchase_probability",
+    "household.main_residence_first_purchase_share",
     # microcosm#1095 (PolicyEngine/microcosm#1687): the UK totals of the
     # components of policyengine-uk's two share keys (2.178.0,
     # pe-uk#2901), which the release boundary writes at the file's weights

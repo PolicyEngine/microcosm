@@ -130,7 +130,7 @@ LEGACY_COMPATIBILITY_PROJECTIONS = {
 # frozen files, is the forward YAML -> legacy-payload path.
 FROZEN_LEGACY_RESOURCE_SHA256 = {
     "source_stages.json": (
-        '37aa9e92003c3f5ba12fe34cd05628296bc5f45da53762462fbe3c36f40e2528'
+        'ff8afa6dd8a0d33234280ea8715a73a854d4abdd7fd9379200891e338d94a710'
     ),
     "support_spine.json": (
         "68f37dc6ae6e0cde7ebccb53f88dd4a800e63456f838fa214ff98d1db8d815be"
@@ -163,6 +163,7 @@ LEGACY_RESOURCE_PATHS = (
     # The reviewed receipts of the national export input-mass check, keyed to
     # the current build it compares with (microcosm#2088).
     "input_mass_reviewed_exclusions.json",
+    "legacy_schema16_late_producer_schedule.json",
     # The ACS local release's declared target construction (microcosm#1728).
     "local_target_construction.json",
     "obbba_reforms.json",

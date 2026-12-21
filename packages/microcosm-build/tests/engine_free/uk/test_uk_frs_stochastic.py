@@ -133,9 +133,7 @@ def test_person_draws_pin_scp_age_six_boundary_and_uniform_draw() -> None:
 def test_person_and_household_stage_families_are_deterministic() -> None:
     frame = _frame()
     person_stage = UKFRSPersonDrawsStageTransform(contract=_Contract(), stage=None)
-    household_stage = UKFRSHouseholdDrawsStageTransform(
-        contract=_Contract(), stage=None
-    )
+    household_stage = UKFRSHouseholdDrawsStageTransform(stage=None)
 
     person_a = person_stage(frame).table("person")
     person_b = person_stage(frame).table("person")
@@ -158,16 +156,10 @@ def test_person_and_household_stage_families_are_deterministic() -> None:
         "person.would_claim_marriage_allowance",
         "person.would_claim_scp",
     ]
-    household_evidence = household_stage.checkpoint_metadata()["evidence"]
-    # The signal gate reads the four flags; the stored uniform is no flag
-    # (microcosm#1815).
-    assert [row["output"] for row in household_evidence["take_up_signal"]["flags"]] == [
-        f"household.{column}" for column in FRS_HOUSEHOLD_FLAG_OUTPUT_COLUMNS
-    ]
-    assert FRS_HOUSEHOLD_DRAW_OUTPUT_COLUMNS == (
-        *FRS_HOUSEHOLD_FLAG_OUTPUT_COLUMNS,
-        WARM_HOME_DISCOUNT_DRAW_COLUMN,
-    )
+    # The household stage writes one stored uniform, which is no flag
+    # (microcosm#1815): the two purchase flags are the property purchases
+    # stage's, with their receipt (microcosm#1521).
+    assert FRS_HOUSEHOLD_DRAW_OUTPUT_COLUMNS == (WARM_HOME_DISCOUNT_DRAW_COLUMN,)
 
 
 def test_brma_cell_membership_and_household_collapse() -> None:
@@ -784,7 +776,7 @@ def test_the_warm_home_discount_draw_is_a_uniform_keyed_on_the_households_own_id
     )
 
     household = _frame().table("household")
-    derived = derive_frs_household_draws(household, contract=_Contract())
+    derived = derive_frs_household_draws(household)
     draw = derived[WARM_HOME_DISCOUNT_DRAW_COLUMN].to_numpy()
     assert draw.dtype == np.float64
     assert ((draw >= 0) & (draw < 1)).all()
@@ -808,9 +800,7 @@ def test_the_warm_home_discount_draw_is_a_uniform_keyed_on_the_households_own_id
         "output": WARM_HOME_DISCOUNT_DRAW_COLUMN,
         "seed": 0,
     }
-    written = UKFRSHouseholdDrawsStageTransform(contract=_Contract(), stage=None)(
-        _frame()
-    ).table("household")
+    written = UKFRSHouseholdDrawsStageTransform(stage=None)(_frame()).table("household")
     np.testing.assert_array_equal(
         written[WARM_HOME_DISCOUNT_DRAW_COLUMN].to_numpy(), draw
     )
@@ -830,11 +820,11 @@ def test_a_households_warm_home_discount_draw_reads_its_own_id_alone(ids, data) 
     frame's id, keeps that frame's draw at any clone count."""
 
     table = pd.DataFrame({"household_id": np.array(ids, dtype=np.int64)})
-    whole = derive_frs_household_draws(table, contract=_Contract()).set_axis(ids)
+    whole = derive_frs_household_draws(table).set_axis(ids)
     order = data.draw(st.permutations(ids))
     kept = order[: data.draw(st.integers(min_value=1, max_value=len(order)))]
     part_table = pd.DataFrame({"household_id": np.array(kept, dtype=np.int64)})
-    part = derive_frs_household_draws(part_table, contract=_Contract()).set_axis(kept)
+    part = derive_frs_household_draws(part_table).set_axis(kept)
     np.testing.assert_array_equal(
         part[WARM_HOME_DISCOUNT_DRAW_COLUMN].to_numpy(),
         whole.loc[kept, WARM_HOME_DISCOUNT_DRAW_COLUMN].to_numpy(),

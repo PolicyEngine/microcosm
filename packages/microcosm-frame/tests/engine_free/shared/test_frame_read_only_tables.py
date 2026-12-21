@@ -928,16 +928,32 @@ def test_a_ufunc_write_into_weights_that_frames_share_is_found(
         assert raised.value.changed_columns == (("weights", "household"),)
 
 
-def test_replacing_a_weight_vector_that_a_ufunc_changed_is_refused() -> None:
+def _reweighted(frame: Frame) -> Frame:
+    return frame.with_weights(
+        "household",
+        Weights(np.array([1.0, 1.0, 1.0]), WeightKind.CALIBRATED),
+        mass=MassChange(factor=None, reason="test"),
+    )
+
+
+def _rebuilt_under_other_weights(frame: Frame) -> Frame:
+    return frame.replace_tables(
+        weights={"household": Weights(np.array([1.0, 1.0, 1.0]), WeightKind.DESIGN)}
+    )
+
+
+@pytest.mark.parametrize("replace", [_reweighted, _rebuilt_under_other_weights])
+def test_replacing_a_weight_vector_that_a_ufunc_changed_is_refused(
+    replace: Callable[[Frame], Frame],
+) -> None:
+    """The new frame no longer holds the vector, so no later check would see
+    the write."""
+
     frame = _frame()
     frame.with_columns("person", added=np.array([1.0, 2.0, 3.0]))
     _add_to_weights(frame)
 
     with pytest.raises(SharedColumnChangedError) as raised:
-        frame.with_weights(
-            "household",
-            Weights(np.array([1.0, 1.0, 1.0]), WeightKind.CALIBRATED),
-            mass=MassChange(factor=None, reason="test"),
-        )
+        replace(frame)
 
     assert raised.value.changed_columns == (("weights", "household"),)

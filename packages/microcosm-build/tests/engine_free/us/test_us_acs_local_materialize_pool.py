@@ -12,10 +12,11 @@ chunks. These tests cover:
   materialize process;
 - the chunk files: a round trip, and the refusal of a file whose bytes changed;
 - the target matrix and the district split counts of a pooled run against a
-  serial run, at one and three workers, byte for byte, with the fake engine of
-  ``test_us_acs_local_sparse_cd.py`` installed in each worker;
-- that each worker's engines run over the households of its own chunks only,
-  and the materialize process's over none;
+  serial run, at one and three workers, byte for byte, with the chunk engine
+  of :mod:`test_support.microcosm_build.us_pool_stand_ins` installed in each
+  worker, whose values come from a digest of each chunk it is handed;
+- that each worker's chunk engine runs over the households of its own chunks
+  only, and the materialize process's over none;
 - a chunk that fails in a worker, and what the run leaves behind;
 - the frame the materialize stage keeps for its later steps.
 """
@@ -44,13 +45,13 @@ from microcosm.frame.shared_columns import memory_owner
 from test_support.microcosm_build.us_local_materialize_chunks import (
     assert_same_surface,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
-    ENGINE_LOG,
+from test_support.microcosm_build.us_pool_stand_ins import (
+    CALL_LOG,
     FAIL_ON_HOUSEHOLD,
     FRACTIONAL_VALUES,
-    engine_log,
-    install_fake_engine,
-    with_fractional_fake_values,
+    call_log,
+    install_stand_ins,
+    install_stand_ins_in_worker,
 )
 from test_support.microcosm_build.worker_pool_identity import (
     assert_identical_across_worker_counts,
@@ -91,7 +92,7 @@ def _plenty_of_free_memory(monkeypatch):
 
 
 def _load_sparse_cd_tests():
-    """The sparse-matrix tests, for their fake engine, frame and surface."""
+    """The sparse-matrix tests, for their frame and surface."""
 
     spec = importlib.util.spec_from_file_location(
         "acs_local_sparse_cd_tests",
@@ -257,7 +258,7 @@ def _surface_result(materialized) -> dict:
 
 
 class _PooledRuns:
-    """The fake-engine setting shared by a serial run and pooled runs."""
+    """The stand-in setting shared by a serial run and pooled runs."""
 
     def __init__(self, monkeypatch, tmp_path) -> None:
         self.sparse_tests = _load_sparse_cd_tests()
@@ -267,12 +268,18 @@ class _PooledRuns:
         self.fixtures = self.sparse_tests._load_fixtures()
         self.monkeypatch = monkeypatch
         self.tmp_path = tmp_path
-        with_fractional_fake_values(monkeypatch)
+        # Sevenths, so the conversion of the chunk engine's values to
+        # float32 rounds.
         monkeypatch.setenv(FRACTIONAL_VALUES, "1")
-        # The engine of this process: the serial run's, and none of a pooled
-        # run's.
-        self.ledger = self.sparse_tests._install_fake_materialization(
-            self.module, self.fixtures, release, monkeypatch
+        # The chunk engine of this process: the serial run's, and none of a
+        # pooled run's. The projection and the null fill have nothing to do
+        # on the fixture frame.
+        install_stand_ins(release, monkeypatch)
+        monkeypatch.setattr(
+            self.module, "project_input_only", lambda frame, **options: (frame, {})
+        )
+        monkeypatch.setattr(
+            self.module, "fill_reviewed_nulls", lambda *args, **options: None
         )
         self.specs = _layout_specs(self.sparse_tests, self.fixtures)
         self.household_ids = (
@@ -290,10 +297,20 @@ class _PooledRuns:
             summary_path=self.tmp_path / "summary.json",
         )
 
+    def serial_with_calls(self):
+        """The serial run, with the chunk engine's calls in each process."""
+
+        log_directory = self.tmp_path / "engine-log-serial"
+        log_directory.mkdir()
+        self.monkeypatch.setenv(CALL_LOG, str(log_directory))
+        materialized = self.serial()
+        self.monkeypatch.delenv(CALL_LOG)
+        return materialized, call_log(log_directory)
+
     def pooled(self, workers: int, *, label: str):
         log_directory = self.tmp_path / f"engine-log-{label}"
         log_directory.mkdir()
-        self.monkeypatch.setenv(ENGINE_LOG, str(log_directory))
+        self.monkeypatch.setenv(CALL_LOG, str(log_directory))
         chunk_directory = self.tmp_path / f"chunks-{label}"
         materialized = self.module.materialize_chunked(
             self.sparse_tests._copied_frame(self.fixtures),
@@ -303,10 +320,11 @@ class _PooledRuns:
             summary_path=self.tmp_path / "summary.json",
             workers=_planning(self.module, str(workers)),
             chunk_directory=chunk_directory,
-            worker_setup=install_fake_engine,
+            worker_setup=install_stand_ins_in_worker,
         )
+        self.monkeypatch.delenv(CALL_LOG)
         assert not chunk_directory.exists(), label
-        return materialized, engine_log(log_directory)
+        return materialized, call_log(log_directory)
 
     def chunk_households(self, chunk: int) -> tuple[int, ...]:
         low = sum(_CHUNK_SIZES[:chunk])
@@ -321,16 +339,17 @@ def test_pooled_chunks_give_the_serial_target_matrix_at_any_worker_count(
     """One and three workers give the serial run's compiled target names, CSR
     matrix and district split counts, byte for byte.
 
-    The fake engine's values are fractional, so float32 rounding is compared,
-    and the surface is ``test_us_acs_local_sparse_cd.py``'s: district rows
-    split from their state parents after the engine pass, a district row
-    without a state, a target that does not compile, and chunk 0's direct check
-    of one district row of each concept (microcosm#1760).
+    The chunk engine's values are fractional, so float32 rounding is
+    compared, and the surface is ``test_us_acs_local_sparse_cd.py``'s:
+    district rows split from their state parents after the engine pass, a
+    district row without a state, and chunk 0's direct check of one district
+    row of each concept (microcosm#1760).
     """
 
     runs = _PooledRuns(monkeypatch, tmp_path)
-    serial = runs.serial()
-    serial_engines = len(runs.ledger.constructions)
+    serial, serial_calls = runs.serial_with_calls()
+    assert set(serial_calls) == {os.getpid()}
+    assert len(serial_calls[os.getpid()]) == len(_CHUNK_SIZES)
     assert [stat["households"] for stat in serial.chunk_stats] == list(_CHUNK_SIZES)
     assert serial.district_split_check["all_equal"] is True
     assert (
@@ -342,7 +361,9 @@ def test_pooled_chunks_give_the_serial_target_matrix_at_any_worker_count(
     pooled = {}
 
     def run(workers: int) -> dict:
-        materialized, _log = runs.pooled(workers, label=str(workers))
+        materialized, calls = runs.pooled(workers, label=str(workers))
+        # No chunk ran in this process.
+        assert os.getpid() not in calls
         pooled[workers] = materialized
         assert_same_surface(serial, materialized, label=f"{workers} pool worker(s)")
         return _surface_result(materialized)
@@ -351,8 +372,6 @@ def test_pooled_chunks_give_the_serial_target_matrix_at_any_worker_count(
     assert canonical_result_bytes(_surface_result(serial)) == canonical_result_bytes(
         _surface_result(pooled[1])
     )
-    # No engine was built in this process for a pooled run.
-    assert len(runs.ledger.constructions) == serial_engines
 
     for workers, materialized in pooled.items():
         stats = materialized.chunk_stats
@@ -438,9 +457,9 @@ def test_a_run_held_for_free_memory_gives_the_serial_target_matrix(
 def test_each_worker_runs_the_engine_on_its_own_chunks_households_only(
     monkeypatch, tmp_path
 ) -> None:
-    """Each worker's engines, in order, are those of the chunks the run says
-    it ran: the base pass and then the reform pass, over consecutive batches
-    of the chunk's households, and over no other household."""
+    """Each worker's chunk engine calls, in order, are those of the chunks
+    the run says it ran, each over its chunk's households, and over no other
+    household."""
 
     runs = _PooledRuns(monkeypatch, tmp_path)
     materialized, engines = runs.pooled(3, label="three")
@@ -451,13 +470,9 @@ def test_each_worker_runs_the_engine_on_its_own_chunks_households_only(
     assert set(engines) == set(chunks_by_worker)
     assert os.getpid() not in engines
     for pid, chunks in chunks_by_worker.items():
-        expected = []
-        for chunk in chunks:
-            households = runs.chunk_households(chunk)
-            expected += runs.sparse_tests._engine_runs(
-                households, (len(households),), _BATCH
-            )
-        assert engines[pid] == expected, pid
+        assert [tuple(event["households"]) for event in engines[pid]] == [
+            runs.chunk_households(chunk) for chunk in chunks
+        ], pid
 
 
 def test_a_chunk_that_fails_in_a_worker_stops_the_run_and_its_files_are_removed(
@@ -470,7 +485,7 @@ def test_a_chunk_that_fails_in_a_worker_stops_the_run_and_its_files_are_removed(
     with pytest.raises(
         WorkerPoolUnitError,
         match=(
-            r"materialize chunk 3/4 failed in worker \d+: .*the fake engine "
+            r"materialize chunk 3/4 failed in worker \d+: .*the stand-in engine "
             f"refuses household {failing}"
         ),
     ):
@@ -509,7 +524,7 @@ def test_no_chunk_file_is_written_before_the_chunks_are_entered(
         summary_path=tmp_path / "summary.json",
         workers=_planning(runs.module, "2"),
         chunk_directory=chunk_directory,
-        worker_setup=install_fake_engine,
+        worker_setup=install_stand_ins_in_worker,
     )
     assert not chunk_directory.exists()
     with chunks:
@@ -551,7 +566,9 @@ def test_chunks_with_no_room_for_one_worker_run_in_this_process(
     serial run's."""
     runs = _PooledRuns(monkeypatch, tmp_path)
     serial = runs.serial()
-    engines_before = len(runs.ledger.constructions)
+    log_directory = tmp_path / "engine-log-small"
+    log_directory.mkdir()
+    monkeypatch.setenv(CALL_LOG, str(log_directory))
     chunk_directory = tmp_path / "chunks-small"
     small = runs.module.materialize_chunked(
         runs.sparse_tests._copied_frame(runs.fixtures),
@@ -561,13 +578,15 @@ def test_chunks_with_no_room_for_one_worker_run_in_this_process(
         summary_path=tmp_path / "summary.json",
         workers=_planning(runs.module, memory_gib=4),
         chunk_directory=chunk_directory,
-        worker_setup=install_fake_engine,
+        worker_setup=install_stand_ins_in_worker,
     )
     assert small.workers["mode"] == "serial"
     assert small.workers["chosen_by"] == "planner"
     assert "no room for one pool worker of 6.00 GiB" in small.workers["reason"]
     assert not chunk_directory.exists()
-    assert len(runs.ledger.constructions) > engines_before
+    calls = call_log(log_directory)
+    assert set(calls) == {os.getpid()}
+    assert len(calls[os.getpid()]) == len(_CHUNK_SIZES)
     assert canonical_result_bytes(_surface_result(small)) == canonical_result_bytes(
         _surface_result(serial)
     )
@@ -637,7 +656,7 @@ def test_one_chunk_runs_in_this_process(monkeypatch, tmp_path) -> None:
         summary_path=tmp_path / "summary.json",
         workers=_planning(runs.module, "3"),
         chunk_directory=tmp_path / "chunks-one",
-        worker_setup=install_fake_engine,
+        worker_setup=install_stand_ins_in_worker,
     )
     assert [stat["households"] for stat in one.chunk_stats] == [sum(_CHUNK_SIZES)]
     assert one.workers["mode"] == "serial"
@@ -668,7 +687,7 @@ def test_the_chunks_report_their_plan_then_their_pool(monkeypatch, tmp_path) -> 
         summary_path=tmp_path / "summary.json",
         workers=_planning(runs.module, "2"),
         chunk_directory=chunk_directory,
-        worker_setup=install_fake_engine,
+        worker_setup=install_stand_ins_in_worker,
         report_pool=report_pool,
     ) as chunks:
         materialized = chunks.materialize()

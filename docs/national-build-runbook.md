@@ -351,6 +351,16 @@ for each step. [tools/route_a/README.md](../tools/route_a/README.md)
 describes every stage, setting and record; this section is the order to run
 them in.
 
+The sparse cut of a dense build (microcosm#1928) is one command, with none of
+the steps below between: `bash tools/route_a/sparse_cut.sh`, with
+`SPARSE_CUT_FROM_RUN` set to the dense run's directory and
+`SPARSE_CUT_HOUSEHOLDS` to the household count, from a checkout of the
+build's commit on the machine that holds the dense run. It builds on that
+run's base and compiled targets, cuts the L0+refit arm to that count,
+certifies the build and runs both preflights, then packs the evidence. See
+"The sparse cut of a dense build" in
+[tools/route_a/README.md](../tools/route_a/README.md).
+
 #### US host
 
 | Need | Value | Set in |
@@ -869,12 +879,16 @@ candidate at the local recipe, three FRS years at 5 copies, and writes:
 
 | Path | Contents |
 | --- | --- |
-| `cuts/<label>-<sha9>/dense-spine/` | the spine H5 with its `.sha256`, `.build.json`, `.spine_gates.json` and `.hmrc_replay.json` side files, and the checkpoint store a resumed build reads |
-| `cuts/<label>-<sha9>/dense-spine-profile/stage_profile.json` | each graph node's peak memory and wall-clock time, and the failure message of a node that fails |
-| `cuts/<label>-<sha9>/dense-spine-handoff/` | hard links to the files a local-area build binds, and to the profile |
+| `cuts/<label>-<sha9>/dense-spine/` | the spine H5 with its `.sha256`, `.build.json`, `.spine_gates.json` and `.hmrc_replay.json` side files, and the checkpoint folder a resumed build reads |
+| `cuts/<label>-<sha9>/dense-spine/.uk_frs_spine_2024_25.checkpoints/stage-resource-use/<build ID>.json` | each step's peak memory footprint of the build's processes and its CPU and wall-clock time, written as each step ends, with the running step's figures so far every minute; each build attempt has its own file, in which a step loaded from the checkpoints shows only the cost of loading it |
+| `cuts/<label>-<sha9>/dense-spine-handoff/` | hard links to the files a local-area build binds, and to the step figures, as `uk_frs_spine_2024_25.stage_resource_use.json` |
 
-The command resumes: a finished spine is not built again, and an unfinished
-attempt stays until `--retry-spine` moves it and its profile aside. Once the
+The spine's `.build.json` holds the same step figures in its
+`stage_resource_use` block, with the whole build's peak footprint
+(`run_tree_peak_footprint_bytes`), which also covers the work between steps,
+and its `resource_plan`. The command resumes: a finished spine is not built
+again, and an unfinished attempt stays until `--retry-spine` moves it, with
+its step figures, aside. Once the
 spine is finished, the command prints its upload, a separate call that needs
 `HF_TOKEN` to write to `policyengine/microcosm-uk-build-inputs`:
 
@@ -900,8 +914,8 @@ spine at 5 copies measures its own, and the memory floor stays 72 GiB until
 it does. The first full-sample spine at 15 copies (24 November 2026) peaked at 68.4
 GiB of memory, its stage nodes took 2.7 hours in all, and its H5 is 6.9 GB:
 build it on a machine with more than 64 GiB of memory, and 96 GiB or more
-leaves room for the rest of the system. The profile records each build's own
-figures.
+leaves room for the rest of the system. The step figures record each
+build's own.
 
 ### When the national build moves to a newer policyengine-uk first
 

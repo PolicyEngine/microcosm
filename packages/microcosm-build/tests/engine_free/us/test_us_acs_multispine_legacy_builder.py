@@ -532,8 +532,10 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         order.append("immigration")
         return labelled, immigration_receipt
 
-    def fake_immigration_gate(frame):
+    def fake_immigration_gate(frame, *, time_period):
         assert frame is labelled
+        # The gate re-derives the cohort evidence at the stage's own period.
+        assert time_period == captured["immigration"][1]
         return GateResult(
             name="acs_local_immigration_signal",
             passed=True,
@@ -1462,7 +1464,7 @@ def test_immigration_stage_failures_abort_staging(monkeypatch) -> None:
     monkeypatch.setattr(
         builder,
         "acs_local_immigration_signal_gate",
-        lambda frame: GateResult(
+        lambda frame, *, time_period: GateResult(
             name="acs_local_immigration_signal",
             passed=False,
             failures=("acs_2024_1yr: ssn_card_type is constant 'CITIZEN'",),
@@ -1476,7 +1478,7 @@ def test_immigration_stage_failures_abort_staging(monkeypatch) -> None:
     monkeypatch.setattr(
         builder,
         "acs_local_immigration_signal_gate",
-        lambda frame: GateResult(
+        lambda frame, *, time_period: GateResult(
             name="acs_local_immigration_signal", passed=True, failures=()
         ),
     )
@@ -3602,15 +3604,17 @@ def test_the_loaded_base_frame_and_its_rewrite_are_unchanged(tmp_path) -> None:
 #: a time and the steps stopped selecting whole rows. microcosm#2180 changes
 #: the values the shared QRF imputes, which moves the last two through the
 #: voluntary filing step; main's code, which copies whole rows, gives the
-#: same values.
+#: same values. microcosm#767 adds donor birth-country evidence (``PENATVTY``)
+#: and humanitarian immigration reconciliation to the staging fixture and
+#: immigration step, moving all three digests.
 _POOLED_STAGING_FRAME_SHA256 = (
-    "5d06f62611043c1e0f45e02612112f944d40f8b1ccde14298d43ee07b80dcb75"
+    "7b1b894611a8c55f2f3b5a92592883016f110e9a9a97164e2c044fc27a87f179"
 )
 _STAGED_FRAME_SHA256 = (
-    "4eac21eba8e81218b0f8629291c13dd2db398a5f10c4a308bd9b95ff880050f4"
+    "30e46fccc819186fd9039a36a2d6567d361e5008f88051960c19b58334643846"
 )
 _STAGING_FILE_SHA256 = (
-    "36aa49ca26cf74090e76e117c99ca4055e10cc6933638be938d1a86ac8f4d0d4"
+    "222f4ea39f927ffc6630b697ad8e14df99defb5ca24119727d66c53c199b41f2"
 )
 
 #: A step may hold at most this share of the bytes of columns it never reads.
