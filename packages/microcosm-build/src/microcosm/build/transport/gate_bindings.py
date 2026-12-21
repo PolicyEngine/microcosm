@@ -20,7 +20,7 @@ Everything a binding reads arrives one of three ways, because the gate
 kernel offers no spec object and binds no data a module reads from disk:
 
 - **Thresholds and declared surfaces** come only from the entry's
-  ``parameters`` in the country's ``gates.json``. No tunable threshold has a
+  ``parameters`` in the country's ``checks.json``. No tunable threshold has a
   default here: an entry that omits one fails closed when the gate runs, and
   a composer that calls :func:`validate_required_gate_parameters` refuses
   such a manifest before any gate runs (the kernel itself runs only the
@@ -43,10 +43,10 @@ The evidence each bound gate reads:
 - ``calibration_reference_coverage``: ``surface`` and ``problem``
   (``targets.problem@1``).
 - ``target_profile_coverage``: ``problem``.
-- ``nonnegative_columns``: the frame; ``columns`` from ``gates.json``.
+- ``nonnegative_columns``: the frame; ``columns`` from ``checks.json``.
 - ``exported_nonzero``: the frame.
 - ``formula_owned_export``: the frame; ``formula_owned_columns`` from
-  ``gates.json``.
+  ``checks.json``.
 - ``weight_ess`` and ``weight_ratio``: the frame's one weighted entity.
 
 ``measurement_prefit`` reads ``problem`` and the battery's reserved
@@ -57,7 +57,7 @@ per-band support, and its matrix at the weights entering calibration.
 (``transport.donor_receipt@1``) and ``axiom_input_closure``
 (``transport.input_closure@1``) with the battery's reserved
 ``graph_evidence`` map and the frame, and requires
-``allow_engine_optional`` from ``gates.json``. Each artifact's identity
+``allow_engine_optional`` from ``checks.json``. Each artifact's identity
 header must name the producer node the battery's own edge names, the
 producer kernel and its implementation hash, and the digests of the bytes
 and frame columns the battery also holds
@@ -65,7 +65,7 @@ and frame columns the battery also holds
 gate then reports every bound module, never stopping at the first failure.
 ``support`` reads ``donor_support_bounds`` (``transport.support_bounds@1``,
 which reads ``donor_ranges``) with ``graph_evidence`` and the frame, and
-requires ``structural_columns`` from ``gates.json``; it reports every roster
+requires ``structural_columns`` from ``checks.json``; it reports every roster
 column by its producer class. Missing artifacts resolve to registered
 ``evidence_absent``. Only ``macro_realism`` has no transport binding and
 remains ``not_applicable`` pending national-accounts evidence and reviewed
@@ -658,7 +658,7 @@ def _aggregate_admin(
     record this surface (``build.surface_sha256``, which
     ``diagnostics.calibration@1`` writes), so another calibration's
     estimates cannot be graded against it. Every anchor uses ``default_rtol``
-    from ``gates.json``; surface tolerances cannot change it.
+    from ``checks.json``; surface tolerances cannot change it.
     ``families`` and ``geography_levels``
     restrict the anchors; each declared value must select at least one.
     """
@@ -1298,7 +1298,7 @@ def _support(
     }
     for entity, column in sorted(recorded - set(declared)):
         failures.append(
-            f"{entity}.{column}: classed structural, but gates.json's "
+            f"{entity}.{column}: classed structural, but checks.json's "
             "structural_columns does not declare it."
         )
     # A declared row excuses a column only when the roster reaches it (H46);
@@ -1449,7 +1449,7 @@ def _closure_rows(
         ]
         if not allow_engine_optional:
             failures += [
-                f"{label}: {name} is engine-optional, and gates.json sets "
+                f"{label}: {name} is engine-optional, and checks.json sets "
                 "allow_engine_optional false."
                 for name in row["engine_optional"]
             ]
@@ -1704,7 +1704,7 @@ def _measurement_prefit(
       table, a band whose references did not enter the matrix, or a
       ``required_evidence`` alias the battery node does not wire.
 
-    Every threshold comes from ``gates.json``; none has a default.
+    Every threshold comes from ``checks.json``; none has a default.
     """
 
     declared_tables = _strings("tables", tables)
@@ -1960,7 +1960,7 @@ def _input_mass_evidence(
 
 
 #: The bindings of the checks the four transport countries share, under the
-#: check names their ``gates.json`` entries declare.
+#: check names their ``checks.json`` entries declare.
 #: :func:`microcosm.build.check_registry.shared_check_bindings` maps them by
 #: name; ``transport/registry.py`` registers the battery kernel with that
 #: mapping of these same objects.
@@ -2135,7 +2135,7 @@ SHARED_CHECK_BINDINGS: tuple[GateBinding, ...] = (
 
 
 def required_gate_parameters(binding: GateBinding) -> frozenset[str]:
-    """The ``gates.json`` parameters a binding cannot evaluate without.
+    """The ``checks.json`` parameters a binding cannot evaluate without.
 
     For a :class:`~microcosm.build.gate_battery.FunctionBinding`, these are
     its gate function's parameters that have no default and that neither an
@@ -2189,5 +2189,5 @@ def validate_required_gate_parameters(
             raise ValueError(
                 f"gate entry {entry.id!r} omits parameters {missing} that the "
                 f"{entry.gate!r} binding requires; thresholds come only from "
-                "gates.json."
+                "checks.json."
             )

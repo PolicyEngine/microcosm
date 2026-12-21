@@ -1,7 +1,7 @@
 """The ACS local release tool: the gate battery decides its gates (#1585 item 11).
 
-``tools/build_us_acs_local_release.py`` evaluates each entry of its scope of
-``us/gates.json`` (``us_local``) through the shared gate battery, which stops
+``tools/build_us_acs_local_release.py`` evaluates each entry of its part of
+``us/checks.json`` (``local``) through the shared gate battery, which stops
 a stage only where its rule blocks under the run's posture, condition and
 waivers. A full build is a release candidate and a sample build is not; the
 block location applies on block_v1 staging; and ``--allow-esi-premium-gaps``
@@ -23,21 +23,23 @@ import pytest
 
 from microcosm.build.gate_battery import EvidenceContext, GateStatus
 from microcosm.build.gates import GateResult
-from microcosm.build.us_runtime.gate_enforcement import current_gate_enforcement
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+from microcosm.build.us_runtime.gate_enforcement import (
+    current_gate_enforcement,
+    us_part_manifest,
+)
 from test_support.microcosm_build.us_acs_local_release_tool import (
     US_LOCAL_STAGE_ENTRIES,
 )
 from test_support.microcosm_build.us_gate_shadow import (
     gate_namespace,
     load_us_gate_tool,
-    scope_check_specs,
+    part_check_specs,
     stand_in_gates,
 )
 
-_MANIFEST = us_scoped_gate_manifest("us_local")
+_MANIFEST = us_part_manifest("local")
 _ENTRIES = {entry.id: entry for entry in _MANIFEST.gates}
-_SPECS = scope_check_specs("us_local")
+_SPECS = part_check_specs("local")
 _STAGES = ("materialize", "calibrate", "finalize", "package")
 _ALLOW = "--allow-esi-premium-gaps"
 _ESI = ("us_local_esi_premiums_signal", "us_local_esi_premiums_anchor")
@@ -46,7 +48,7 @@ _LOCATION = "us_local_block_location"
 
 @pytest.fixture
 def acs():
-    return load_us_gate_tool("us_local")
+    return load_us_gate_tool("local")
 
 
 def _args(
@@ -130,15 +132,15 @@ def _run_stage(acs, args, stage: str) -> None:
             save()
 
 
-def test_the_stage_map_covers_the_scope_in_phase_order() -> None:
+def test_the_stage_map_covers_the_part_in_stage_order() -> None:
     staged = [entry_id for ids in US_LOCAL_STAGE_ENTRIES.values() for entry_id in ids]
     assert sorted(staged) == sorted(_ENTRIES)
     assert len(staged) == len(set(staged))
     phases = {
-        "materialize": "assembled",
-        "calibrate": "assembled",
-        "finalize": "terminal",
-        "package": "terminal",
+        "materialize": "local.assembled",
+        "calibrate": "local.assembled",
+        "finalize": "local.end",
+        "package": "local.end",
     }
     for stage, ids in US_LOCAL_STAGE_ENTRIES.items():
         assert {_ENTRIES[entry_id].phase for entry_id in ids} == {phases[stage]}
@@ -176,7 +178,7 @@ def test_the_finalize_summary_names_each_entry_the_battery_decides(acs) -> None:
 
 
 def test_a_gate_site_outside_an_armed_run_raises(acs) -> None:
-    with pytest.raises(RuntimeError, match="no 'us_local' gate battery is armed"):
+    with pytest.raises(RuntimeError, match="no 'local' gate battery is armed"):
         acs._battery_frame_gate("us_local_take_up", object())
 
 
@@ -200,7 +202,7 @@ def test_each_stage_runs_under_its_own_battery(acs, function, stage) -> None:
 def test_a_stage_saves_its_outcomes_only_when_it_returns(
     tmp_path, monkeypatch, acs
 ) -> None:
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     args = _args(tmp_path)
 
     def materialize(args):
@@ -223,8 +225,8 @@ def test_a_stage_saves_its_outcomes_only_when_it_returns(
     with pytest.raises(SystemExit, match="calibrate: refused"):
         acs._local_gate_stage("calibrate")(calibrate)(args)
     assert not acs._local_stage_outcomes_path(args, "calibrate").exists()
-    with pytest.raises(RuntimeError, match="no 'us_local' gate battery is armed"):
-        current_gate_enforcement("us_local")
+    with pytest.raises(RuntimeError, match="no 'local' gate battery is armed"):
+        current_gate_enforcement("local")
 
 
 def test_a_rerun_stage_that_stops_leaves_no_earlier_runs_outcomes(
@@ -233,7 +235,7 @@ def test_a_rerun_stage_that_stops_leaves_no_earlier_runs_outcomes(
     # A stage first discards what an earlier run saved for it and every later
     # stage: run 2's finalize, stopped, leaves none of run 1's for package to
     # take as this run's (review of #2041).
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     args = _args(tmp_path)
     for stage in ("materialize", "calibrate", "finalize"):
         _run_stage(acs, args, stage)
@@ -269,7 +271,7 @@ def test_a_rerun_stage_that_stops_leaves_no_earlier_runs_outcomes(
 def test_a_passing_build_writes_a_shippable_report(
     tmp_path, monkeypatch, acs, location
 ) -> None:
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     args = _args(tmp_path, location=location)
     for stage in _STAGES:
         _run_stage(acs, args, stage)
@@ -283,7 +285,7 @@ def test_a_passing_build_writes_a_shippable_report(
     assert report["release_candidate"] is True
     assert report["blocked_at_phase"] is None
     assert report["shippable"] is True
-    assert report["phases_evaluated"] == ["assembled", "terminal"]
+    assert report["phases_evaluated"] == ["local.assembled", "local.end"]
     assert report["conditions"] == {
         "staging_location_rule_block_v1": location == "block_v1"
     }
@@ -306,7 +308,7 @@ def test_an_injected_fault_is_decided_by_the_entrys_criticality(
     tmp_path, monkeypatch, acs, entry_id, fault
 ) -> None:
     # block_v1 staging, where every entry applies.
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     args = _args(tmp_path, location="block_v1")
     entry = _ENTRIES[entry_id]
     stage = _stage_of(entry_id)
@@ -398,7 +400,7 @@ def test_the_allow_flag_waives_an_esi_failure_the_gate_measured(
 ) -> None:
     stand_in_gates(
         monkeypatch,
-        "us_local",
+        "local",
         acs,
         failing={"us_local_esi_premiums_signal", "us_local_esi_premiums_anchor"},
     )
@@ -410,7 +412,7 @@ def test_the_allow_flag_waives_an_esi_failure_the_gate_measured(
         with pytest.raises(SystemExit, match=r"\[us_local_esi_premiums_signal\]"):
             _run_stage(acs, args, "finalize")
         report = _report(acs, args)
-        assert report["blocked_at_phase"] == "terminal"
+        assert report["blocked_at_phase"] == "local.end"
         assert {report["gates"][entry_id]["status"] for entry_id in _ESI} == {"failed"}
         return
     for stage in ("finalize", "package"):
@@ -427,21 +429,19 @@ def test_each_stage_applies_the_waivers_its_own_flags_give(
     # Finalize ran with the flag and went on past the red ESI gates; a
     # package run without it stops on the outcomes finalize saved, as its own
     # check of the gate summary does.
-    stand_in_gates(
-        monkeypatch, "us_local", acs, failing={"us_local_esi_premiums_signal"}
-    )
+    stand_in_gates(monkeypatch, "local", acs, failing={"us_local_esi_premiums_signal"})
     allowed = _args(tmp_path, allow_esi_premium_gaps=True)
     for stage in ("materialize", "calibrate", "finalize"):
         _run_stage(acs, allowed, stage)
     with pytest.raises(SystemExit, match=r"\[us_local_esi_premiums_signal\]"):
         _run_stage(acs, _args(tmp_path), "package")
-    assert _report(acs, allowed)["blocked_at_phase"] == "terminal"
+    assert _report(acs, allowed)["blocked_at_phase"] == "local.end"
 
 
 def test_the_allow_flag_does_not_excuse_an_esi_gate_that_could_not_measure(
     tmp_path, monkeypatch, acs
 ) -> None:
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
 
     def crashes(*args, **kwargs):
         raise KeyError("employer_sponsored_insurance_premiums")
@@ -487,7 +487,7 @@ def test_a_full_build_is_a_release_candidate_and_a_sample_build_is_not(
 def test_only_a_full_build_cannot_go_on_without_an_entrys_outcome(
     tmp_path, monkeypatch, acs, sample
 ) -> None:
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     args = _args(tmp_path, sample_fraction=0.1 if sample else 1.0)
     # Materialize never saved its outcomes, as on a checkpoint materialized
     # before the stages saved them.
@@ -509,15 +509,15 @@ def test_only_a_full_build_cannot_go_on_without_an_entrys_outcome(
 def test_a_stage_that_blocks_records_the_earlier_stages_outcomes(
     tmp_path, monkeypatch, acs
 ) -> None:
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     args = _args(tmp_path)
     _run_stage(acs, args, "materialize")
-    stand_in_gates(monkeypatch, "us_local", acs, failing={"us_local_hours_staging"})
+    stand_in_gates(monkeypatch, "local", acs, failing={"us_local_hours_staging"})
     with pytest.raises(SystemExit, match=r"\[us_local_hours_calibrate\]"):
         _run_stage(acs, args, "calibrate")
     report = _report(acs, args)
-    assert report["phases_evaluated"] == ["assembled"]
-    assert report["blocked_at_phase"] == "assembled"
+    assert report["phases_evaluated"] == ["local.assembled"]
+    assert report["blocked_at_phase"] == "local.assembled"
     statuses = {entry_id: row["status"] for entry_id, row in report["gates"].items()}
     for entry_id in US_LOCAL_STAGE_ENTRIES["materialize"]:
         assert statuses[entry_id] == "passed"
@@ -530,7 +530,7 @@ def test_a_stage_that_blocks_records_the_earlier_stages_outcomes(
 def test_a_completed_stage_without_readable_outcomes_stops_a_full_build(
     tmp_path, monkeypatch, acs
 ) -> None:
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     args = _args(tmp_path)
     for stage in ("materialize", "calibrate", "finalize"):
         _run_stage(acs, args, stage)
@@ -592,7 +592,7 @@ def test_the_report_lives_beside_the_checkpoint_and_a_stage_clears_an_old_one(
 def test_a_hint_follows_the_batterys_message(tmp_path, monkeypatch, acs) -> None:
     stand_in_gates(
         monkeypatch,
-        "us_local",
+        "local",
         acs,
         failing={"us_local_take_up_signal", "us_work_experience_inputs"},
     )

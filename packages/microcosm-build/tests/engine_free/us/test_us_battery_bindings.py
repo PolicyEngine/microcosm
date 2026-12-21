@@ -1,18 +1,19 @@
-"""US gate scopes and bindings over today's gates (microcosm#1585 item 11).
+"""US check-file parts and bindings over today's gates (microcosm#1585 item 11).
 
-``us/gates.json`` declares every US gate the four build tools evaluate; the
+``us/checks.json`` declares every US gate the four build tools evaluate; the
 battery decides the base builder's (PR 3b), the national release's (PR 3d)
 and the ACS local release tool's (PR 3c), and runs beside the pool tool's
 own gates in shadow (PR 2). These tests hold the spec to today's code. Each
-scope is a closed-world share of the spec with pinned digests; every
-declared threshold equals the constant or keyword default today's gate
-uses, but for the thresholds whose constant went once their tool decided
-(PR 3c, PR 3d), which only the spec holds and the gate takes from its entry;
-every declared entry is wired at a site in its tool, a shadow site calling
-the gate its binding calls; and a fault injected into a shadowed gate fails
-it identically in today's code and in the battery, in the entry's own
-phase. The fault injection of the tools whose gates the battery decides,
-where it blocks, is in ``test_us_puf_support_base_gate_battery.py``,
+part (base, pool, national, local) holds the entries of its stages, with
+pinned digests; every declared threshold equals the constant or keyword
+default today's gate uses, but for the thresholds whose constant went once
+their tool decided (PR 3c, PR 3d), which only the spec holds and the gate
+takes from its entry; every declared entry is wired at a site in its tool, a
+shadow site calling the gate its binding calls; and a fault injected into a
+shadowed gate fails it identically in today's code and in the battery, in
+the entry's own stage. The fault injection of the tools whose gates the
+battery decides, where it blocks, is in
+``test_us_puf_support_base_gate_battery.py``,
 ``test_us_fiscal_refresh_gate_battery.py`` and
 ``test_us_acs_local_gate_battery.py``.
 """
@@ -45,13 +46,10 @@ from microcosm.build.us_runtime.battery_bindings import (
     resolve_reference,
     us_declared_thresholds,
 )
-from microcosm.build.us_runtime.gate_enforcement import USGateEnforcement
-from microcosm.build.us_runtime.gate_scopes import (
-    US_GATE_SCOPES,
-    check_us_gate_scopes,
-    us_gate_scope_digests,
-    us_scope_entry_ids,
-    us_scoped_gate_manifest,
+from microcosm.build.us_runtime.gate_enforcement import (
+    USGateEnforcement,
+    us_part_digests,
+    us_part_manifest,
 )
 from microcosm.build.us_runtime.gate_shadow import (
     GateBatteryShadow,
@@ -69,19 +67,22 @@ from test_support.microcosm_build.us_gate_shadow import (
     shadow_wiring,
 )
 
-#: The scopes PR 2 has declared so far, each wired in its tool.
-WIRED_SCOPES = ("us_base", "us_pool", "us_national", "us_local")
-#: The scope its tool still runs in shadow; the battery decides us_base's,
-#: us_national's and us_local's.
-SHADOW_SCOPES = ("us_pool",)
+#: The parts of us/checks.json, each wired in its tool.
+WIRED_PARTS = ("base", "pool", "national", "local")
+#: The part its tool still runs in shadow; the battery decides base's,
+#: national's and local's.
+SHADOW_PARTS = ("pool",)
 
-#: Each scope's pinned digests. They move only when the scope's entries,
-#: parameters, phases or the manifest's policy line do. The policy line's
-#: shadow sentence moved every scope's manifest digest and fingerprint
-#: (review of #1635, round 3). The pool's immigration gate and the national
-#: and local gates' humanitarian bands move those three scopes (#779).
-SCOPE_PINS: dict[str, dict[str, str]] = {
-    "us_base": {
+#: Each part's pinned digests. They move only when the part's entries,
+#: parameters, stages or the manifest's policy line do. The policy line's
+#: shadow sentence moved every part's manifest digest and fingerprint
+#: (review of #1635, round 3). One check file per country (1.1 · 4) moved
+#: them all: a part's stages are named part.step, its entries' keys are
+#: check and stage, and its policy line names the part. The pool's
+#: immigration check and the national and local parts' humanitarian bands
+#: moved those three parts (#779).
+PART_PINS: dict[str, dict[str, str]] = {
+    "base": {
         # Moved by the child-support channel floor (0.002 to 0.001, #1676),
         # by the relationship gate's unmarried-partner share band (#38), and
         # by the two location entries' run conditions, waivability and notes
@@ -89,29 +90,29 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # Moved by the policy text's rewrite (review of #2023).
         # Moved by each entry naming its own check, with no check parameter.
         "gates_manifest_sha256": (
-            "e4c14fd6f0178ebf87bfa60094b7b6624121b39aee54c8fc8c33fb8e55382574"
+            "fdcf04ab1e47fb33f6853f3c9866f61d393e1887b3516a85624a7187c3ac56e7"
         ),
         "policy_sha256": (
-            "3dcabc48fb18c6748baaff06f8ed0d0ad5f734ac2bbe2f52dfa9a087d293fa43"
+            "b8b8013f43c96e577021743b69832a11b65e95bae8989f5e15f2a7cb5c21c869"
         ),
         "spec_fingerprint": (
-            "44b0564b94e0337dc1d8715c80862904d86f4526c1a77c25ddd21ec534fb0619"
+            "46aa4e3216b2f83194eecfa886abd4492756962ab663c188ac88b968befec59d"
         ),
     },
-    "us_pool": {
+    "pool": {
         # Moved by the policy text's rewrite (review of #2023).
         # Moved by each entry naming its own check, with no check parameter.
         "gates_manifest_sha256": (
-            "e81bb0f146f4d88febd82c07ebf462a1f35289858fe77db7c759a57b5adae0cb"
+            "cfe7c8431eda5c2cabd88e4e7c5e39c7f38df981954eedacab20be7b1c5442f7"
         ),
         "policy_sha256": (
-            "166c22956c509ed29be6bb4ce54e13745affcfbfb4d4dd289a8e70606b5287be"
+            "58a0ac02fe9f3dce7243c222c9a122b4d04efef16a14b212f80fd8b5ad4289a3"
         ),
         "spec_fingerprint": (
-            "c78214e6a6f75fefe9b01fd515d140d56f04c107e153f3e9eda8aadf95f9af1f"
+            "a62760a0ed68d8afa79f41f3d42f2c0f3894ec73cd8855e14ea1459123007a31"
         ),
     },
-    "us_national": {
+    "national": {
         # Moved by the SSI take-up and release-gate entries that pin the
         # thresholds they compare against (review of #1635, round 2), and by
         # the QRF tail gate's notes, which now say it grades base weights, by
@@ -131,18 +132,21 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # us_national_immigration_composition and the delivered-weight
         # terminal entry us_national_immigration_composition_export
         # (microcosm#767).
+        # Moved by 1.1 · 4's second part: the entries a sample build may fail
+        # are declared size-dependent, and the release checks' three target
+        # fits are entries of their own.
         # Moved by each entry naming its own check, with no check parameter.
         "gates_manifest_sha256": (
-            "5fc58e48600335a37e8e36903e7e669c69c569970a5d1fd55817224260bb2a20"
+            "3e7dc44d5b387a021cb7810182ed1db0d2de1a3aae15578e661f79608230b12d"
         ),
         "policy_sha256": (
-            "125443a7326ea4ce1299f518f38e04ad7061ad8eeeb24d0cc97e2ec0f56737eb"
+            "694c0ce226f3d706e4f8b3733a21d4363e58586d58abdc7a4f053287e995224d"
         ),
         "spec_fingerprint": (
-            "94113c0bc0cd588a039d596c10985ed1e6cd9a7a30970664a2d59e6a266e03cc"
+            "ae6811f15cc33a51a908825ff59f581b641748543fefcdfbff5b8bbd8bb95ba1"
         ),
     },
-    "us_local": {
+    "local": {
         # Moved by the entries that pin the thresholds they compare against
         # (review of #1635, rounds 1 and 2), then by the lane's two ESI
         # premium entries (microcosm#454, d2283 PR 0), then by the ACA
@@ -156,13 +160,13 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # share band leaving it (review of #2135).
         # Moved by each entry naming its own check, with no check parameter.
         "gates_manifest_sha256": (
-            "e21950221cfd1a0ec27a893f94c63369f092d169113d7a14b6394d59ead958e1"
+            "c90daf39e8ee14ed1062d0995a12bbfe9e0b6731d145a827117c3ff11079505b"
         ),
         "policy_sha256": (
-            "ac0ab3747ba00b2dd2680131aa210ca4eb8536e4ecd9ae9c954e5053c432e205"
+            "00a904d5ca9dbfda713a1029719ead275955c9f4f8ebd74d6971c56b312406a5"
         ),
         "spec_fingerprint": (
-            "d0f699582b94f2cb1339e7c232fc5f985d10f6392ab9263cbd54cda18cb4a00a"
+            "a866cf99de8d6b86709e45d0927b129a413fa225909735e0a317ee6679f71f56"
         ),
     },
 }
@@ -198,8 +202,8 @@ CHECK_FILE_ONLY_THRESHOLDS: dict[str, frozenset[str]] = {
 
 #: The arguments each tool's parser needs to report its defaults.
 MINIMAL_ARGV = {
-    "us_national": ["--ledger-facts", "facts.jsonl", "--out", "out"],
-    "us_local": [
+    "national": ["--ledger-facts", "facts.jsonl", "--out", "out"],
+    "local": [
         "--staging-h5",
         "staging.h5",
         "--checkpoint-dir",
@@ -218,24 +222,24 @@ MINIMAL_ARGV = {
 SHARED_AUDIT_CHECK = "us_weights_audit"
 
 
-def _entries(scope: str):
-    return us_scoped_gate_manifest(scope).gates
+def _entries(part: str):
+    return us_part_manifest(part).gates
 
 
-def _registry(scope: str):
-    """The scope's bindings, made as its tool makes them."""
+def _registry(part: str):
+    """The part's bindings, made as its tool makes them."""
 
     return check_bindings(
         "us",
-        checks={entry.gate for entry in _entries(scope)},
-        tool=vars(load_us_gate_tool(scope)),
+        checks={entry.gate for entry in _entries(part)},
+        tool=vars(load_us_gate_tool(part)),
     )
 
 
-def _check_entries(scope: str):
-    """The scope's entries whose check calls a gate written before the battery."""
+def _check_entries(part: str):
+    """The part's entries whose check calls a gate written before the battery."""
 
-    return [entry for entry in _entries(scope) if entry.gate != SHARED_AUDIT_CHECK]
+    return [entry for entry in _entries(part) if entry.gate != SHARED_AUDIT_CHECK]
 
 
 def _same(left: object, right: object) -> bool:
@@ -245,45 +249,31 @@ def _same(left: object, right: object) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Scopes
+# Parts
 # ---------------------------------------------------------------------------
 
 
-def test_the_scopes_partition_the_spec() -> None:
+def test_the_parts_partition_the_spec() -> None:
     gates = load_gates_manifest("us")
-    check_us_gate_scopes(gates)
-    owned = [
-        entry_id for scope in US_GATE_SCOPES for entry_id in us_scope_entry_ids(scope)
-    ]
+    assert gates.parts == WIRED_PARTS
+    owned = [entry.id for part in gates.parts for entry in us_part_manifest(part).gates]
     assert sorted(owned) == sorted(entry.id for entry in gates.gates)
     assert len(owned) == len(set(owned))
 
 
-def test_a_manifest_the_scopes_do_not_partition_is_refused() -> None:
-    gates = load_gates_manifest("us")
-    first = gates.gates[0]
-
-    def with_entries(*entries):
-        return replace(gates, gates=(*entries, *gates.gates[1:]))
-
-    with pytest.raises(
-        RuntimeError, match="owned by no scope \\['us_elsewhere_gate'\\]"
-    ):
-        check_us_gate_scopes(with_entries(replace(first, id="us_elsewhere_gate")))
-    with pytest.raises(RuntimeError, match="does not evaluate"):
-        check_us_gate_scopes(with_entries(replace(first, phase="simulated")))
-    with pytest.raises(ValueError, match="unknown US gate scope"):
-        us_scoped_gate_manifest("us_elsewhere")
+def test_an_undeclared_part_is_refused() -> None:
+    with pytest.raises(ValueError, match="declares no part 'elsewhere'"):
+        us_part_manifest("elsewhere")
 
 
-@pytest.mark.parametrize("scope", WIRED_SCOPES)
-def test_each_scope_has_its_own_pinned_digests(scope) -> None:
-    digests = us_gate_scope_digests(scope, _registry(scope))
-    assert digests == SCOPE_PINS[scope]
+@pytest.mark.parametrize("part", WIRED_PARTS)
+def test_each_part_has_its_own_pinned_digests(part) -> None:
+    digests = us_part_digests(part, _registry(part))
+    assert digests == PART_PINS[part]
     others = {
-        other: us_gate_scope_digests(other, _registry(other))
-        for other in WIRED_SCOPES
-        if other != scope
+        other: us_part_digests(other, _registry(other))
+        for other in WIRED_PARTS
+        if other != part
     }
     assert all(
         pins["gates_manifest_sha256"] != digests["gates_manifest_sha256"]
@@ -296,28 +286,26 @@ def test_each_scope_has_its_own_pinned_digests(scope) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("scope", WIRED_SCOPES)
-def test_every_pinned_threshold_equals_todays_constant(scope) -> None:
-    registry = _registry(scope)
-    for entry in _check_entries(scope):
+@pytest.mark.parametrize("part", WIRED_PARTS)
+def test_every_pinned_threshold_equals_todays_constant(part) -> None:
+    registry = _registry(part)
+    for entry in _check_entries(part):
         today = registry[entry.gate].pinned_values()
         declared = {key: entry.parameters[key] for key in today}
         assert _same(declared, today), (entry.id, declared, today)
 
 
-@pytest.mark.parametrize("scope", WIRED_SCOPES)
-def test_every_routed_threshold_equals_todays_default(scope) -> None:
-    registry = _registry(scope)
-    for entry in _check_entries(scope):
+@pytest.mark.parametrize("part", WIRED_PARTS)
+def test_every_routed_threshold_equals_todays_default(part) -> None:
+    registry = _registry(part)
+    for entry in _check_entries(part):
         binding = registry[entry.gate]
         spec = binding.spec
         if not spec.parameters:
             continue
         gate = resolve_reference(spec.gate, tool=binding.tool)
         defaults = inspect.signature(gate).parameters
-        parsed = (
-            binding.tool["_parse_args"](MINIMAL_ARGV[scope]) if spec.flags else None
-        )
+        parsed = binding.tool["_parse_args"](MINIMAL_ARGV[part]) if spec.flags else None
         for key in spec.parameters:
             if key in spec.flags:
                 today = getattr(parsed, spec.flags[key])
@@ -326,7 +314,7 @@ def test_every_routed_threshold_equals_todays_default(scope) -> None:
                 # local's are listed in CHECK_FILE_ONLY_THRESHOLDS; the
                 # national release's went once it decided (PR 3d).
                 local_only = CHECK_FILE_ONLY_THRESHOLDS.get(spec.check, frozenset())
-                assert scope != "us_local" or key in local_only, (entry.id, key)
+                assert part != "local" or key in local_only, (entry.id, key)
                 continue
             else:
                 today = defaults[key].default
@@ -334,7 +322,7 @@ def test_every_routed_threshold_equals_todays_default(scope) -> None:
 
 
 def test_the_local_releases_own_thresholds_have_no_value_in_code() -> None:
-    registry = _registry("us_local")
+    registry = _registry("local")
     for check, keys in CHECK_FILE_ONLY_THRESHOLDS.items():
         binding = registry[check]
         spec = binding.spec
@@ -352,7 +340,7 @@ def test_a_declared_local_threshold_is_the_one_its_gate_grades_with(
 ) -> None:
     # Where a pinned threshold off today's constant fails its entry closed
     # (below), the lane's own thresholds reach the gate as declared.
-    tool = load_us_gate_tool("us_local")
+    tool = load_us_gate_tool("local")
     received: dict[str, object] = {}
 
     def gate(frame, **thresholds):
@@ -360,9 +348,9 @@ def test_a_declared_local_threshold_is_the_one_its_gate_grades_with(
         return GateResult(name="acs_local_take_up_signal", passed=True)
 
     monkeypatch.setattr(tool, "acs_local_take_up_signal_gate", gate)
-    scoped = us_scoped_gate_manifest("us_local")
+    part_gates = us_part_manifest("local")
     altered = replace(
-        scoped,
+        part_gates,
         gates=tuple(
             replace(
                 entry,
@@ -370,15 +358,15 @@ def test_a_declared_local_threshold_is_the_one_its_gate_grades_with(
             )
             if entry.id == "us_local_take_up"
             else entry
-            for entry in scoped.gates
+            for entry in part_gates.gates
         ),
     )
     battery = USGateEnforcement(
         altered,
-        scope="us_local",
+        part="local",
         release_id="us_local-declared-threshold",
         report_path=tmp_path / "us_local.gate_battery_report.json",
-        registry=_registry("us_local"),
+        registry=_registry("local"),
         release_candidate=True,
         conditions={"staging_location_rule_block_v1": False},
     )
@@ -406,12 +394,12 @@ def test_the_local_take_up_share_bands_are_pinned_to_the_shared_bands() -> None:
         assert band is US_TAKE_UP_SHARE_BAND[column], column
 
 
-@pytest.mark.parametrize("scope", WIRED_SCOPES)
-def test_the_battery_gives_every_gate_each_keyword_it_requires(scope) -> None:
+@pytest.mark.parametrize("part", WIRED_PARTS)
+def test_the_battery_gives_every_gate_each_keyword_it_requires(part) -> None:
     # A gate whose constant went takes the threshold as a keyword with no
     # default, so its binding must route it, and every entry declare it.
-    tool = vars(load_us_gate_tool(scope))
-    for check in sorted({entry.gate for entry in _check_entries(scope)}):
+    tool = vars(load_us_gate_tool(part))
+    for check in sorted({entry.gate for entry in _check_entries(part)}):
         spec = US_CHECK_SPECS[check]
         gate = resolve_reference(spec.gate, tool=tool)
         required = {
@@ -426,9 +414,9 @@ def test_the_battery_gives_every_gate_each_keyword_it_requires(scope) -> None:
         )
 
 
-@pytest.mark.parametrize("scope", WIRED_SCOPES)
-def test_declared_thresholds_are_what_the_battery_routes(scope) -> None:
-    for entry in _entries(scope):
+@pytest.mark.parametrize("part", WIRED_PARTS)
+def test_declared_thresholds_are_what_the_battery_routes(part) -> None:
+    for entry in _entries(part):
         spec = US_CHECK_SPECS[entry.gate]
         declared = us_declared_thresholds(entry.id)
         # A pinned threshold is left out: the check reads its constant.
@@ -436,22 +424,20 @@ def test_declared_thresholds_are_what_the_battery_routes(scope) -> None:
         assert _same(declared, {key: entry.parameters[key] for key in declared})
         assert not any(isinstance(value, list) for value in declared.values())
     with pytest.raises(ValueError, match="declares no entry"):
-        us_declared_thresholds(f"{scope}_no_such_entry")
+        us_declared_thresholds(f"us_{part}_no_such_entry")
 
 
-@pytest.mark.parametrize("scope", WIRED_SCOPES)
-def test_entries_declare_exactly_their_gates_thresholds(scope) -> None:
-    registry = _registry(scope)
-    for entry in _check_entries(scope):
+@pytest.mark.parametrize("part", WIRED_PARTS)
+def test_entries_declare_exactly_their_gates_thresholds(part) -> None:
+    registry = _registry(part)
+    for entry in _check_entries(part):
         assert entry.gate in US_CHECK_SPECS, entry.id
         assert registry[entry.gate].name == entry.gate, entry.id
         assert set(entry.parameters) == registry[entry.gate].parameter_keys, entry.id
-    # No spec is dead weight in its scope: the checks declared with the
-    # scope's tool are exactly the checks its entries name.
-    declared = getattr(battery_bindings, f"_{scope}_specs")()
-    assert {spec.check for spec in declared} == {
-        entry.gate for entry in _entries(scope)
-    }
+    # No spec is dead weight in its part: the checks declared with the
+    # part's tool are exactly the checks its entries name.
+    declared = getattr(battery_bindings, f"_us_{part}_specs")()
+    assert {spec.check for spec in declared} == {entry.gate for entry in _entries(part)}
 
 
 def test_every_us_check_is_named_by_an_entry() -> None:
@@ -481,14 +467,14 @@ def test_one_check_name_has_one_spec(monkeypatch) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("scope", WIRED_SCOPES)
-def test_every_entry_is_wired_at_a_site_calling_its_gate(scope) -> None:
-    declared = {entry.id: entry for entry in _entries(scope)}
-    sites = shadow_wiring(scope)
+@pytest.mark.parametrize("part", WIRED_PARTS)
+def test_every_entry_is_wired_at_a_site_calling_its_gate(part) -> None:
+    declared = {entry.id: entry for entry in _entries(part)}
+    sites = shadow_wiring(part)
     unknown = sorted({entry_id for entry_id, _, _ in sites} - set(declared))
     assert not unknown, unknown
     assert {entry_id for entry_id, _, _ in sites} == set(declared)
-    tool = vars(load_us_gate_tool(scope))
+    tool = vars(load_us_gate_tool(part))
     for entry_id, reference, where in sites:
         entry = declared[entry_id]
         if reference is None or entry.gate == SHARED_AUDIT_CHECK:
@@ -523,15 +509,15 @@ def test_every_entry_is_wired_at_a_site_calling_its_gate(scope) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _shadow(tmp_path, scope: str) -> GateBatteryShadow:
-    report, comparison = shadow_file_paths(tmp_path, scope)
+def _shadow(tmp_path, part: str) -> GateBatteryShadow:
+    report, comparison = shadow_file_paths(tmp_path, part)
     return GateBatteryShadow(
-        us_scoped_gate_manifest(scope),
-        scope=scope,
-        release_id=f"{scope}-fault-injection",
+        us_part_manifest(part),
+        part=part,
+        release_id=f"{part}-fault-injection",
         report_path=report,
         comparison_path=comparison,
-        registry=_registry(scope),
+        registry=_registry(part),
     )
 
 
@@ -544,22 +530,20 @@ def _evidence(spec) -> EvidenceContext:
     )
 
 
-def _fault_cases(scope: str):
-    return [
-        pytest.param(scope, entry.id, id=entry.id) for entry in _check_entries(scope)
-    ]
+def _fault_cases(part: str):
+    return [pytest.param(part, entry.id, id=entry.id) for entry in _check_entries(part)]
 
 
 @pytest.mark.parametrize(
-    ("scope", "entry_id"),
-    [case for scope in SHADOW_SCOPES for case in _fault_cases(scope)],
+    ("part", "entry_id"),
+    [case for part in SHADOW_PARTS for case in _fault_cases(part)],
 )
 @pytest.mark.parametrize("fault", ["fails", "crashes"])
 def test_an_injected_fault_fails_both_verdicts_alike(
-    tmp_path, monkeypatch, scope, entry_id, fault
+    tmp_path, monkeypatch, part, entry_id, fault
 ) -> None:
-    tool = vars(load_us_gate_tool(scope))
-    shadow = _shadow(tmp_path, scope)
+    tool = vars(load_us_gate_tool(part))
+    shadow = _shadow(tmp_path, part)
     entry = next(entry for entry in shadow.gates.gates if entry.id == entry_id)
     spec = US_CHECK_SPECS[entry.gate]
     namespace, _, gate_name = spec.gate.partition(":")
@@ -630,44 +614,44 @@ def test_an_injected_fault_fails_both_verdicts_alike(
     assert shadow.differences() == ()
 
 
-@pytest.mark.parametrize("scope", ["us_pool"])
-def test_the_shared_weights_audit_fails_both_verdicts_alike(tmp_path, scope) -> None:
-    shadow = _shadow(tmp_path, scope)
-    tool = vars(load_us_gate_tool(scope))
+@pytest.mark.parametrize("part", ["pool"])
+def test_the_shared_weights_audit_fails_both_verdicts_alike(tmp_path, part) -> None:
+    shadow = _shadow(tmp_path, part)
+    tool = vars(load_us_gate_tool(part))
     records = [FitWeightRecord("us_puf_tax_detail_support", UNWEIGHTED_KIND)]
     with active_gate_shadow(shadow):
         result = shadow_gate(
-            f"{scope}_weights_audit",
+            f"us_{part}_weights_audit",
             lambda: tool["weights_audit_gate"](records),
             EvidenceContext(artifacts={"fit_weight_records": records}),
         )
     assert not result.passed
-    outcome = shadow.outcome(f"{scope}_weights_audit")
+    outcome = shadow.outcome(f"us_{part}_weights_audit")
     assert outcome.status is GateStatus.FAILED
     assert outcome.result.failures == result.failures
     assert shadow.differences() == ()
 
 
-@pytest.mark.parametrize("scope", ["us_pool"])
-def test_the_audit_site_calls_the_shared_bindings_own_gate(scope) -> None:
+@pytest.mark.parametrize("part", ["pool"])
+def test_the_audit_site_calls_the_shared_bindings_own_gate(part) -> None:
     # The us_weights_audit check calls the shared fit weight audit on its
     # own module, never a tool global, so the tool must call that same
     # object. The base builder's audit site calls no gate: its battery does.
-    tool = load_us_gate_tool(scope)
+    tool = load_us_gate_tool(part)
     reference = US_CHECK_SPECS[SHARED_AUDIT_CHECK].gate
     assert reference == "microcosm.build.gates:weights_audit_gate"
     assert tool.weights_audit_gate is resolve_reference(reference, tool=None)
 
 
 def _altered_base_manifest(entry_id: str, **parameters):
-    scoped = us_scoped_gate_manifest("us_base")
+    base_part = us_part_manifest("base")
     return replace(
-        scoped,
+        base_part,
         gates=tuple(
             replace(entry, parameters={**entry.parameters, **parameters})
             if entry.id == entry_id
             else entry
-            for entry in scoped.gates
+            for entry in base_part.gates
         ),
     )
 
@@ -683,10 +667,10 @@ def test_a_declared_threshold_off_todays_constant_fails_closed_and_blocks(
     altered = _altered_base_manifest(entry_id, rent_share_band=[0.0, 1.0])
     battery = USGateEnforcement(
         altered,
-        scope="us_base",
+        part="base",
         release_id="us-base-altered",
         report_path=tmp_path / "us_base.gate_battery_report.json",
-        registry=_registry("us_base"),
+        registry=_registry("base"),
         release_candidate=True,
         conditions={"block_ladder_artifact": True, "location_rule_block_v1": False},
     )
@@ -706,7 +690,7 @@ def test_a_routed_threshold_reaches_its_gate_from_the_entry(
     altered = _altered_base_manifest(
         "us_base_pregnancy", pregnant_share_band=[0.0, 1.0]
     )
-    tool = vars(load_us_gate_tool("us_base"))
+    tool = vars(load_us_gate_tool("base"))
     seen = []
 
     def gate(frame, **thresholds):
@@ -716,7 +700,7 @@ def test_a_routed_threshold_reaches_its_gate_from_the_entry(
     monkeypatch.setitem(tool, "us_pregnancy_signal_gate", gate)
     battery = USGateEnforcement(
         altered,
-        scope="us_base",
+        part="base",
         release_id="us-base-altered",
         report_path=tmp_path / "us_base.gate_battery_report.json",
         registry=check_bindings("us", checks=("us_pregnancy_signal",), tool=tool),
@@ -730,11 +714,11 @@ def test_a_routed_threshold_reaches_its_gate_from_the_entry(
 
 def _local_battery(tmp_path, *, release_candidate: bool = True) -> USGateEnforcement:
     return USGateEnforcement(
-        us_scoped_gate_manifest("us_local"),
-        scope="us_local",
+        us_part_manifest("local"),
+        part="local",
         release_id="us_local-district-ess",
         report_path=tmp_path / "us_local.gate_battery_report.json",
-        registry=_registry("us_local"),
+        registry=_registry("local"),
         release_candidate=release_candidate,
         conditions={"staging_location_rule_block_v1": False},
     )
@@ -748,7 +732,7 @@ def test_a_blocking_district_collapse_fails_on_one_line_and_does_not_block(
     # the line district_ess_collapse_failures makes from the counts. The
     # entry is diagnostic, so the battery records the failure and does not
     # stop; under --district-ess-gate-blocking the tool's own code does.
-    tool = vars(load_us_gate_tool("us_local"))
+    tool = vars(load_us_gate_tool("local"))
     battery = _local_battery(tmp_path)
     origin = {
         "design": {"effective_sample_size_by_district": {"0601": 100.0, "0602": 80.0}},
@@ -803,7 +787,7 @@ def test_a_report_only_district_entry_it_cannot_evaluate_passes(
     # nothing, so the binding reads district_ess_collapse_failures, which
     # gives no line for a passing entry; before, the binding kept the entry's
     # line and GateResult refused it (review of #1635).
-    tool = vars(load_us_gate_tool("us_local"))
+    tool = vars(load_us_gate_tool("local"))
     battery = _local_battery(tmp_path)
     # The tool's own entry is written as before: passing, with its reason.
     entry = tool["district_ess_collapse_gate"](
@@ -880,10 +864,10 @@ def test_the_infant_support_binding_passes_every_argument(tmp_path, period) -> N
     # gate. A mixed-year registry needs the period, and the starting ESS
     # comes from the base frame, so the battery's verdict and details match a
     # direct call only when every argument arrives (review of #1892, round 2).
-    tool = vars(load_us_gate_tool("us_national"))
+    tool = vars(load_us_gate_tool("national"))
     battery = USGateEnforcement(
-        us_scoped_gate_manifest("us_national"),
-        scope="us_national",
+        us_part_manifest("national"),
+        part="national",
         release_id="us-national-infant-support",
         report_path=tmp_path / "us_national.gate_battery_report.json",
         registry=check_bindings("us", checks=("us_infant_support_signal",), tool=tool),

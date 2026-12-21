@@ -191,12 +191,13 @@ def test_actual_acs_stage_keeps_fixed_donor_evidence_separate(target):
     from microcosm.build.us_runtime.acs_local_ssi_medicaid_take_up import (
         with_acs_local_ssi_medicaid_take_up,
     )
+    from microcosm.build.us_runtime.take_up_engine_view import take_up_engine_view
     from test_support.microcosm_build.us_local_gate_thresholds import (
         with_declared_thresholds,
     )
 
     # The stage reads its SSI band tolerance from the materialize entry of
-    # us/gates.json, its only source (microcosm#1585 item 11).
+    # us/checks.json, its only source (microcosm#1585 item 11).
     stage = with_declared_thresholds(
         with_acs_local_ssi_medicaid_take_up,
         "us_local_ssi_medicaid_take_up_materialize",
@@ -212,14 +213,20 @@ def test_actual_acs_stage_keeps_fixed_donor_evidence_separate(target):
     frame.table("household")["SERIALNO"] = ["mock-a", "mock-b", "mock-donor"]
     passes = []
 
-    def prepass(view):
-        # Only missing flags default to True in the pre-pass.
+    def prepass(mask, columns):
+        # The step hands a person mask and the columns to set; the view is
+        # built from them as the release tool builds it. Only missing flags
+        # default to True in the pre-pass.
+        view = take_up_engine_view(frame, mask, columns, entity="person")
         expected = {83001: True, 83002: True, 83003: True, 83004: False, 83005: True}
         rows = view.table("person")
         assert rows[FLAG].tolist() == rows["person_id"].map(expected).tolist()
         values = np.ones(len(view.table("person")), dtype=bool)
         passes.append(medicaid_pass(view, values))
-        return values
+        return pd.Series(values, index=rows["person_id"].to_numpy())
+
+    def no_ssi(mask, _columns):
+        return pd.Series(0.0, index=frame.table("person")["person_id"][mask].to_numpy())
 
     targets = _targets(target)
     assigned, receipt = stage(
@@ -227,7 +234,7 @@ def test_actual_acs_stage_keeps_fixed_donor_evidence_separate(target):
         seed=14,
         ssi_band_targets={"under_18": 1, "18_64": 1, "65_plus": 1},
         medicaid_state_targets=targets,
-        uncapped_ssi=lambda view: np.zeros(len(view.table("person"))),
+        uncapped_ssi=no_ssi,
         medicaid_eligibility=prepass,
     )
     assert len(passes) == 2

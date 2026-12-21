@@ -443,39 +443,40 @@ def toy_gates(
     max_abs_relative_error: float = 0.5,
     extra: Sequence[Mapping[str, object]] = (),
 ) -> dict[str, object]:
-    """A ``gates.json``-shaped document with one ``terminal`` phase."""
+    """A ``checks.json``-shaped document with stages ``build.preflight`` and
+    ``build.end``."""
 
     return {
         "country": COUNTRY,
         "version": 1,
         "policy": "Toy gates for the shared transport kernels (test only).",
-        "phases": ["preflight", "terminal"],
-        "gates": [
+        "stages": [{"name": "build.preflight"}, {"name": "build.end"}],
+        "checks": [
             {
                 "id": "toy_weight_ratio",
-                "gate": "weight_ratio",
-                "phase": "terminal",
+                "check": "weight_ratio",
+                "stage": "build.end",
                 "criticality": "release_blocking",
                 "parameters": {"max_ratio": max_ratio},
             },
             {
                 "id": "toy_fit",
-                "gate": "per_family_fit",
-                "phase": "terminal",
+                "check": "per_family_fit",
+                "stage": "build.end",
                 "criticality": "release_blocking",
                 "parameters": {"max_abs_relative_error": max_abs_relative_error},
             },
             {
                 "id": "toy_nonnegative",
-                "gate": "nonnegative_columns",
-                "phase": "terminal",
+                "check": "nonnegative_columns",
+                "stage": "build.end",
                 "criticality": "diagnostic",
                 "parameters": {"columns": ["employment_income"]},
             },
             {
                 "id": "toy_preflight_mass",
-                "gate": "input_mass_parity",
-                "phase": "preflight",
+                "check": "input_mass_parity",
+                "stage": "build.preflight",
                 "criticality": "diagnostic",
                 "not_applicable": "The toy has no reference input mass.",
             },
@@ -706,7 +707,7 @@ def toy_graph(
             "gates.battery@1",
             population=branch.id,
             inputs=ALL_SLICES,
-            params={**gate_params, "phase": "preflight"},
+            params={**gate_params, "phase": "build.preflight"},
             artifact_outputs=outputs("gates.battery@1"),
         )
         preflight_nodes = [branch, preflight]
@@ -717,7 +718,7 @@ def toy_graph(
         "gates.battery@1",
         population=terminal.id,
         inputs=ALL_SLICES,
-        params={**gate_params, "phase": "terminal"},
+        params={**gate_params, "phase": "build.end"},
         artifact_inputs=(
             edge("problem", problem),
             edge("solution", calibrate),

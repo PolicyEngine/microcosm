@@ -1,4 +1,5 @@
 import json
+import weakref
 
 import numpy as np
 import pandas as pd
@@ -343,6 +344,42 @@ def test_resolve_target_measures_converges_over_multiple_rounds_without_frame_mu
     }
     for entity, table in source.items():
         pd.testing.assert_frame_equal(table, before[entity])
+
+
+def test_resolve_target_measures_frees_each_rounds_probe_before_computing():
+    """A probe adapter holds a copy of every entity table. Once a round's
+    missing measures are known, its probe is freed, so the provider computes
+    the next measures without it."""
+
+    source = _resolution_source()
+    probes: list[weakref.ref] = []
+
+    def adapter_factory():
+        adapter = ResolutionAdapter(source)
+        probes.append(weakref.ref(adapter))
+        return adapter
+
+    class CountingProvider(StubMeasureProvider):
+        def __init__(self):
+            super().__init__()
+            self.probes_alive_when_computing = []
+
+        def compute(self, entity, variable):
+            self.probes_alive_when_computing.append(
+                sum(probe() is not None for probe in probes)
+            )
+            return super().compute(entity, variable)
+
+    provider = CountingProvider()
+    resolve_target_measures(
+        adapter_factory,
+        _resolution_registry("needs_input_a_and_b"),
+        provider,
+        period=2025,
+    )
+
+    assert provider.calls == [("person", "input_a"), ("person", "input_b")]
+    assert provider.probes_alive_when_computing == [0, 0]
 
 
 def test_resolve_target_measures_computes_shared_missing_key_once_per_round():

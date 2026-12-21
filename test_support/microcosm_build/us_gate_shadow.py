@@ -1,6 +1,6 @@
 """Shared helpers for the US gate battery's tests (microcosm#1585 item 11).
 
-Each US scope is evaluated by one build tool whose gate functions the
+Each part of us/checks.json is evaluated by one build tool whose gate functions the
 bindings call through the tool's own globals, so the tests load the tools
 the way their own tests do: by path, without engines. The base
 builder's, the national release's and the ACS local tool's gates are the
@@ -32,29 +32,29 @@ def arm_us_tool_gate_shadows(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(US_GATE_SHADOW_SWITCH, raising=False)
 
 
-#: Scope to the build tool that evaluates it.
-US_GATE_SCOPE_TOOLS = {
-    "us_base": "build_us_puf_support_base",
-    "us_pool": "build_us_multispine_pool",
-    "us_national": "build_us_fiscal_refresh_release",
-    "us_local": "build_us_acs_local_release",
+#: Each part of us/checks.json and the build tool that evaluates it.
+US_GATE_PART_TOOLS = {
+    "base": "build_us_puf_support_base",
+    "pool": "build_us_multispine_pool",
+    "national": "build_us_fiscal_refresh_release",
+    "local": "build_us_acs_local_release",
 }
 
 
-def us_gate_tool_path(scope: str) -> Path:
+def us_gate_tool_path(part: str) -> Path:
     return (
         paths_for("microcosm-build").repository
         / "tools"
-        / f"{US_GATE_SCOPE_TOOLS[scope]}.py"
+        / f"{US_GATE_PART_TOOLS[part]}.py"
     )
 
 
 @cache
-def load_us_gate_tool(scope: str) -> ModuleType:
-    """The scope's build tool, loaded once per process."""
+def load_us_gate_tool(part: str) -> ModuleType:
+    """The part's build tool, loaded once per process."""
 
-    path = us_gate_tool_path(scope)
-    name = f"us_gate_shadow_{US_GATE_SCOPE_TOOLS[scope]}"
+    path = us_gate_tool_path(part)
+    name = f"us_gate_shadow_{US_GATE_PART_TOOLS[part]}"
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
@@ -79,10 +79,10 @@ def _lambda_call_name(node: ast.AST) -> str | None:
     return None
 
 
-#: Package modules where a scope observes a gate inside a runtime function
+#: Package modules where a part observes a gate inside a runtime function
 #: rather than in its tool.
-US_GATE_SCOPE_RUNTIME_SITES = {
-    "us_pool": ("microcosm.build.us_runtime.multispine_pool",),
+US_GATE_PART_RUNTIME_SITES = {
+    "pool": ("microcosm.build.us_runtime.multispine_pool",),
 }
 
 _HELPERS = frozenset(
@@ -147,10 +147,10 @@ def _sites(path: Path, namespace: str) -> list[tuple[str, str | None, str]]:
     return sites
 
 
-def shadow_wiring(scope: str) -> list[tuple[str, str | None, str]]:
-    """Every gate site of a scope: (entry id, gate reference, where).
+def shadow_wiring(part: str) -> list[tuple[str, str | None, str]]:
+    """Every gate site of a part: (entry id, gate reference, where).
 
-    Reads the scope's tool and the runtime modules it observes gates in: a
+    Reads the part's tool and the runtime modules it observes gates in: a
     call to one of the shadow helpers, or to one of the battery helpers of a
     tool whose gates the battery decides, whose first argument is an entry
     id literal or a tuple of them. The gate reference names the function
@@ -160,14 +160,14 @@ def shadow_wiring(scope: str) -> list[tuple[str, str | None, str]]:
     binding calls the gate.
     """
 
-    sites = _sites(us_gate_tool_path(scope), "tool")
-    for module in US_GATE_SCOPE_RUNTIME_SITES.get(scope, ()):
+    sites = _sites(us_gate_tool_path(part), "tool")
+    for module in US_GATE_PART_RUNTIME_SITES.get(part, ()):
         sites.extend(_sites(_module_path(module), module))
     return sites
 
 
 # ---------------------------------------------------------------------------
-# Stand-in gates: every gate a scope's bindings call, answering a verdict
+# Stand-in gates: every gate a part's bindings call, answering a verdict
 # ---------------------------------------------------------------------------
 
 
@@ -180,17 +180,17 @@ def gate_namespace(tool: ModuleType, reference: str) -> tuple[dict, str]:
     return vars(importlib.import_module(namespace)), name
 
 
-def scope_check_specs(scope: str) -> dict:
-    """The spec of each check the scope's entries name, by check name.
+def part_check_specs(part: str) -> dict:
+    """The spec of each check the part's entries name, by check name.
 
     ``us_weights_audit`` is left out: it calls the shared fit weight audit
     over the fits' real records, which no stand-in replaces.
     """
 
     from microcosm.build.us_runtime.battery_bindings import US_CHECK_SPECS
-    from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 
-    names = {entry.gate for entry in us_scoped_gate_manifest(scope).gates}
+    names = {entry.gate for entry in us_part_manifest(part).gates}
     return {
         name: US_CHECK_SPECS[name]
         for name in sorted(names)
@@ -198,27 +198,27 @@ def scope_check_specs(scope: str) -> dict:
     }
 
 
-def require_scope_checks(scope: str, checks) -> None:
-    """Refuse a check name that no entry of the scope names, such as an old
+def require_part_checks(part: str, checks) -> None:
+    """Refuse a check name that no entry of the part names, such as an old
     one: no stand-in would fail, and the test would not notice."""
 
-    unknown = sorted(set(checks) - set(scope_check_specs(scope)))
+    unknown = sorted(set(checks) - set(part_check_specs(part)))
     if unknown:
-        raise ValueError(f"no {scope} entry names the check(s) {unknown}.")
+        raise ValueError(f"no {part} entry names the check(s) {unknown}.")
 
 
-def stand_in_gates(monkeypatch, scope: str, tool: ModuleType, *, failing=()) -> None:
-    """Replace every gate the scope's checks call with a stand-in verdict.
+def stand_in_gates(monkeypatch, part: str, tool: ModuleType, *, failing=()) -> None:
+    """Replace every gate the part's checks call with a stand-in verdict.
 
     A check in ``failing`` fails with one line; a refusal-style check
     raises its refusal instead. A name in ``failing`` that no entry of the
-    scope names is refused.
+    part names is refused.
     """
 
     from microcosm.build.gates import GateResult
 
-    specs = scope_check_specs(scope)
-    require_scope_checks(scope, failing)
+    specs = part_check_specs(part)
+    require_part_checks(part, failing)
     for spec in specs.values():
         target, name = gate_namespace(tool, spec.gate)
         failed = spec.check in failing

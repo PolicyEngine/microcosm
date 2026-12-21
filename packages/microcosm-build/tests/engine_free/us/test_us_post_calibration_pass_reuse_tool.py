@@ -19,8 +19,8 @@ from microcosm.build.household_pass_reuse import (
     PassInputColumn,
     record_household_pass,
 )
-from microcosm.build.us_runtime import household_batches
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from microcosm.frame.adapters import engine_release
 from test_support.microcosm_build.us_batched_target_materialization import (
     _load_builder_module,
 )
@@ -192,23 +192,23 @@ def test_a_refused_reuse_runs_the_whole_export_frame(builder, capsys) -> None:
 def test_one_pass_garbage_collection_collects_once_and_restores(monkeypatch) -> None:
     collections: list[int] = []
     monkeypatch.setattr(
-        household_batches.gc, "collect", lambda *args: collections.append(1)
+        engine_release.gc, "collect", lambda *args: collections.append(1)
     )
 
-    with household_batches.one_pass_garbage_collection():
-        household_batches.collect_pass_garbage()
-        with household_batches.one_pass_garbage_collection():
-            household_batches.collect_pass_garbage()
+    with engine_release.one_pass_garbage_collection():
+        engine_release.collect_pass_garbage()
+        with engine_release.one_pass_garbage_collection():
+            engine_release.collect_pass_garbage()
         assert collections == []
     assert collections == [1]
-    assert household_batches._PASS_GARBAGE_DEFERRED is False
+    assert engine_release._PASS_GARBAGE_DEFERRED is False
 
     with pytest.raises(RuntimeError):
-        with household_batches.one_pass_garbage_collection():
+        with engine_release.one_pass_garbage_collection():
             raise RuntimeError("pass failed")
     assert collections == [1, 1]
-    assert household_batches._PASS_GARBAGE_DEFERRED is False
-    household_batches.collect_pass_garbage()
+    assert engine_release._PASS_GARBAGE_DEFERRED is False
+    engine_release.collect_pass_garbage()
     assert collections == [1, 1, 1]
 
 
@@ -220,7 +220,7 @@ def test_a_reuse_runs_one_full_collection_for_all_its_batches(
 
     collections: list[int] = []
     monkeypatch.setattr(
-        household_batches.gc, "collect", lambda *args: collections.append(1)
+        engine_release.gc, "collect", lambda *args: collections.append(1)
     )
     frame = _frame()
     stand_in = _StandInPass()

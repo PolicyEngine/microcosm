@@ -220,7 +220,7 @@ def uk_terminal_only_code_hash() -> str:
 
     The source preflight runs the gate kernel's code and the dense solve keys
     on the preflight, so the code only the terminal phase computes through
-    keys the calibrated node through its ``terminal_code`` parameter, not the
+    keys the calibrated node through its ``end_code`` parameter, not the
     kernel's hash (microcosm#1306 review; microcosm#931 ruling 6), and the
     preflight's own key, and with it the solve's, carries none of it. An edit
     to one of these modules re-keys the calibrated gates and what follows
@@ -445,7 +445,7 @@ def uk_preflight_only_code_hash() -> str:
 UK_FULL_GATE_PHASE_CODE: Mapping[str, Callable[[], str]] = MappingProxyType(
     {
         "preflight": uk_preflight_only_code_hash,
-        "terminal": uk_terminal_only_code_hash,
+        "end": uk_terminal_only_code_hash,
     }
 )
 

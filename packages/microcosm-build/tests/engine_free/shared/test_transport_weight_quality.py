@@ -68,12 +68,12 @@ def _report(gate, parameters, *, frame=None, artifacts=None):
             "country": "xx",
             "version": 1,
             "policy": "Synthetic weight-quality gate fixtures.",
-            "phases": ["terminal"],
-            "gates": [
+            "stages": [{"name": "build.end"}],
+            "checks": [
                 {
                     "id": "quality",
-                    "gate": gate,
-                    "phase": "terminal",
+                    "check": gate,
+                    "stage": "build.end",
                     "criticality": "release_blocking",
                     "parameters": parameters,
                     "evidence_absent_blocks": True,
@@ -83,7 +83,7 @@ def _report(gate, parameters, *, frame=None, artifacts=None):
     )
     return evaluate_phase(
         manifest,
-        "terminal",
+        "build.end",
         EvidenceContext(frame=frame, artifacts=artifacts or {}),
         registry=SHARED_BINDINGS,
     )
@@ -461,7 +461,7 @@ def test_adopted_global_target_is_recorded_and_never_blocks():
     )
     report = evaluate_phase(
         replace(gates, gates=(entry,)),
-        "terminal",
+        "build.end",
         EvidenceContext(frame=_frame([1] * 5, list(range(5)))),
         registry=SHARED_BINDINGS,
     )
@@ -492,7 +492,7 @@ def test_adopted_cell_targets_are_flagged_and_never_block():
         ]
     report = evaluate_phase(
         replace(gates, gates=(entry,)),
-        "terminal",
+        "build.end",
         EvidenceContext(artifacts={"cell_diagnostics": artifact}),
         registry=SHARED_BINDINGS,
     )
@@ -511,7 +511,7 @@ def test_adopted_four_thousand_floor_rejects_cloned_row_support():
     assert weight_ess_gate(weights, minimum_effective_sample_size=4000).passed
     report = evaluate_phase(
         replace(gates, gates=(entry,)),
-        "terminal",
+        "build.end",
         EvidenceContext(frame=_frame(weights, np.tile(np.arange(3000), 2))),
         registry=SHARED_BINDINGS,
     )

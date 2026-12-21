@@ -1,17 +1,14 @@
-"""Contract tests for the candidate-time UK local gate scope."""
+"""Contract tests for the UK local-area battery: the ``local`` part."""
 
 from microcosm.build import load_country_spec
-from microcosm.build.uk_runtime.calibration_run import (
-    UK_LOCAL_GATE_SCOPE,
-    uk_local_gate_scope_exclusions,
-    uk_scoped_gate_manifest,
-)
+from microcosm.build.gate_battery import part_manifest
 
 
-def test_local_scope_is_the_declared_six_gate_terminal_battery() -> None:
+def test_the_local_part_is_the_declared_six_entry_end_battery() -> None:
     # The local BRMA domain recheck retired when the dense line took its areas
     # from the spine, whose transferred gate checks the column (microcosm#931).
-    assert UK_LOCAL_GATE_SCOPE == (
+    manifest = part_manifest(load_country_spec("uk").gates, "local")
+    assert tuple(entry.id for entry in manifest.gates) == (
         "uk_local_geography_ladder_post_calibration",
         "uk_local_area_support",
         "uk_local_target_fit",
@@ -19,13 +16,8 @@ def test_local_scope_is_the_declared_six_gate_terminal_battery() -> None:
         "uk_local_weight_ratio",
         "uk_local_weight_ess",
     )
-    manifest = uk_scoped_gate_manifest(
-        UK_LOCAL_GATE_SCOPE,
-        phases=("terminal",),
-        policy_suffix="local_candidate",
-    )
-    assert tuple(entry.id for entry in manifest.gates) == UK_LOCAL_GATE_SCOPE
-    assert {entry.phase for entry in manifest.gates} == {"terminal"}
+    assert manifest.phases == ("local.end",)
+    assert {entry.phase for entry in manifest.gates} == {"local.end"}
     # PR #870 review: every local gate is release-blocking; the fit and weight
     # gates no longer report without vetoing.
     assert {entry.criticality for entry in manifest.gates} == {"release_blocking"}
@@ -56,11 +48,3 @@ def test_local_target_fit_parameters_pin_the_bound_and_its_own_register() -> Non
         "max_abs_relative_error": 0.25,
         "reviewed_exclusions_resource": "local_target_fit_reviewed_exclusions.json",
     }
-
-
-def test_local_scope_exclusions_classify_every_other_uk_gate() -> None:
-    declared = {entry.id for entry in load_country_spec("uk").gates.gates}
-    exclusions = uk_local_gate_scope_exclusions()
-    assert set(exclusions) | set(UK_LOCAL_GATE_SCOPE) == declared
-    assert not set(exclusions) & set(UK_LOCAL_GATE_SCOPE)
-    assert all(exclusions.values())

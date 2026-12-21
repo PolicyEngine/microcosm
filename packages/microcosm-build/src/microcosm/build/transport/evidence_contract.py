@@ -125,7 +125,7 @@ __all__ = [
 
 #: The battery's reserved alias: one row per declared artifact edge.
 GRAPH_EVIDENCE = "graph_evidence"
-#: Aliases a battery binding reads; none may be a ``gates.json`` parameter.
+#: Aliases a battery binding reads; none may be a ``checks.json`` parameter.
 DONOR_ARTIFACT_RECEIPT = "donor_artifact_receipt"
 AXIOM_INPUT_CLOSURE = "axiom_input_closure"
 

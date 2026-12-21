@@ -452,14 +452,20 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # again.
             # microcosm#2125's joint SNAP fill note in the stage assets moves
             # it again.
-            # Taking the national gates' thresholds from us/gates.json alone
+            # Taking the national gates' thresholds from us/checks.json alone
             # (microcosm#1585 item 11) moves it again through the seed protocol.
             # microcosm#2040's regularised sign gate moves it again.
             # microcosm#453's child-disability stage moves it again.
             # microcosm#2173's federal pension leaf moves it again.
             # microcosm#767's humanitarian immigration controls, its attested
             # immigration kernel and its frozen legacy schedule move it again.
-            "spec_sha256": '8f37e60f604172adee1179928fdfe560641c38892692cd6b17c9005c4800f6c7',
+            # microcosm#1928's adult-band fence for the L0+refit arm, in
+            # ssi_take_up's docstring, moves it again through the seed protocol.
+            # The capital-gains tail reading its input tables without copying
+            # them moves it again through the seed protocol; no draw changes.
+            # One check file per country (microcosm#2174) moves it again: the
+            # package declares us/checks.json, and attested modules name it.
+            "spec_sha256": '0438891cf60393f9e420aac1ecd277f864e78fee54ca3832653dbc207e3afc4f',
         },
     }
 

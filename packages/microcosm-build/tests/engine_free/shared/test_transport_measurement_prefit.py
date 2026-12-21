@@ -2,7 +2,7 @@
 
 The gate reads the problem's interval diagnostics with their per-band
 support and the problem's matrix at the weights entering calibration. Every
-threshold comes from the ``gates.json`` entry. These tests drive each of the
+threshold comes from the ``checks.json`` entry. These tests drive each of the
 four checks to just inside and just outside its threshold, on each side.
 """
 
@@ -36,7 +36,7 @@ _MANIFEST_HEADER = {
     "version": 2,
     "country": "toy",
     "policy": "Toy gates for the pre-fit rule.",
-    "phases": ["terminal"],
+    "stages": [{"name": "build.end"}],
 }
 
 
@@ -268,11 +268,11 @@ def test_a_country_without_the_entry_gets_no_gate():
     manifest = GatesManifest.from_mapping(
         {
             **_MANIFEST_HEADER,
-            "gates": [
+            "checks": [
                 {
                     "id": "coverage",
-                    "gate": "target_profile_coverage",
-                    "phase": "terminal",
+                    "check": "target_profile_coverage",
+                    "stage": "build.end",
                     "criticality": "release_blocking",
                     "parameters": {"required_families": ["toy"]},
                 }
@@ -289,7 +289,7 @@ def test_a_gates_json_entry_naming_the_gate_loads():
     assert "measurement_prefit" in SHARED_BINDINGS
     entry = prefit_gate_entry()
     manifest = GatesManifest.from_mapping(
-        {**_MANIFEST_HEADER, "gates": [entry]}, country="toy"
+        {**_MANIFEST_HEADER, "checks": [entry]}, country="toy"
     )
     (loaded,) = manifest.gates
     assert loaded.gate == "measurement_prefit"

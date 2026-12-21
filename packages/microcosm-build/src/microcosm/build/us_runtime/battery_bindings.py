@@ -47,9 +47,11 @@ import importlib
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import cache
 from types import MappingProxyType, ModuleType
 from typing import Any
 
+from microcosm.build.country_spec import GatesManifest, load_gates_manifest
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.gates import GateResult
 
@@ -91,7 +93,7 @@ _TOOL = "tool"
 
 
 def declared_value(value: object) -> object:
-    """``value`` as a ``gates.json`` entry declares it (JSON's data model)."""
+    """``value`` as a ``checks.json`` entry declares it (JSON's data model)."""
 
     if isinstance(value, Mapping):
         return {str(key): declared_value(item) for key, item in value.items()}
@@ -1249,7 +1251,6 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
                     "target_profile_gate",
                     "health_input_gate",
                     "base_population_gate",
-                    "incumbent_diagnostics",
                     "immigration_gate",
                     "degenerate_input_gate",
                     "ecps_parity_gate",
@@ -1259,16 +1260,38 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
                     "pregnancy_gate",
                     "reported_coverage_vintage_gate",
                     "snap_discretionary_exemption_gate",
-                    "target_registry",
-                    # A sample build's record of the checks it reports as
-                    # information, which takes the target-fit parts; None on
-                    # a full build.
-                    "sample_checks",
                 )
+            },
+            returns="failures",
+        ),
+        USGateSpec(
+            check="us_release_zero_support_targets",
+            legacy_name="release_zero_support_targets",
+            gate="tool:_release_zero_support_target_failures",
+            positional=("calibration_result", "target_compilation"),
+            arguments={"target_registry": "release_gates_target_registry"},
+            returns="failures",
+        ),
+        USGateSpec(
+            check="us_release_critical_target_fit",
+            legacy_name="release_critical_target_fit",
+            gate="tool:_release_critical_target_fit_failures",
+            positional=("calibration_result",),
+            arguments={
+                "incumbent_diagnostics": "release_gates_incumbent_diagnostics",
+                "target_registry": "release_gates_target_registry",
             },
             # The cap on a critical target that improves on the incumbent. Each
             # target's own tolerance sits in the critical-target register.
             pinned=_tool_pins("US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR"),
+            returns="failures",
+        ),
+        USGateSpec(
+            check="us_release_soi_table_1_4_national_dollar_fit",
+            legacy_name="release_soi_table_1_4_national_dollar_fit",
+            gate="tool:_release_soi_table_1_4_national_dollar_fit_failures",
+            positional=("calibration_result",),
+            arguments={"target_registry": "release_gates_target_registry"},
             returns="failures",
         ),
         USGateSpec(
@@ -1663,8 +1686,15 @@ def _check_specs() -> Mapping[str, USGateSpec]:
 US_CHECK_SPECS: Mapping[str, USGateSpec] = _check_specs()
 
 
+@cache
+def _us_gates() -> GatesManifest:
+    """The committed ``us/checks.json``, read once per process."""
+
+    return load_gates_manifest("us")
+
+
 def us_declared_thresholds(entry_id: str) -> dict[str, object]:
-    """An entry's thresholds in ``us/gates.json``, as its check takes them.
+    """An entry's thresholds in ``us/checks.json``, as its check takes them.
 
     The battery routes each threshold a check takes as a keyword from the
     entry's parameter of the same name. A caller outside the battery, such
@@ -1677,13 +1707,9 @@ def us_declared_thresholds(entry_id: str) -> dict[str, object]:
         ValueError: No entry has ``entry_id``, or its check has no spec.
     """
 
-    from microcosm.build.us_runtime.gate_scopes import us_gates_manifest
-
-    entry = next(
-        (entry for entry in us_gates_manifest().gates if entry.id == entry_id), None
-    )
+    entry = next((gate for gate in _us_gates().gates if gate.id == entry_id), None)
     if entry is None:
-        raise ValueError(f"us/gates.json declares no entry {entry_id!r}.")
+        raise ValueError(f"us/checks.json declares no entry {entry_id!r}.")
     spec = US_CHECK_SPECS.get(entry.gate)
     if spec is None:
         raise ValueError(f"{entry_id}: no US check is named {entry.gate!r}.")

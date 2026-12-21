@@ -1,6 +1,6 @@
 """Naming each US and UK check changes no entry's outcome.
 
-Each US scope runs through the battery with its tool's gates replaced by
+Each US part runs through the battery with its tool's gates replaced by
 fixed stand-in verdicts, and the UK file runs with its real checks on nearly
 empty evidence and no frame. Every entry's status, failure lines, details,
 reason, evidence digest, and whether it blocks or is waived must equal the
@@ -26,7 +26,7 @@ import pytest
 
 from microcosm.build.check_registry import check_bindings
 from microcosm.build.country_spec import load_country_spec
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 from test_support.microcosm_build.check_outcomes import (
     comparison_outcomes,
     install_stand_in_gates,
@@ -35,7 +35,7 @@ from test_support.microcosm_build.check_outcomes import (
 )
 from test_support.microcosm_build.us_gate_shadow import (
     load_us_gate_tool,
-    scope_check_specs,
+    part_check_specs,
 )
 
 _RECORDED = json.loads(
@@ -52,18 +52,18 @@ def _assert_recorded_outcomes(outcomes: dict[str, dict], part: str) -> None:
     assert {entry_id: outcomes.get(entry_id) for entry_id in recorded} == recorded
 
 
-@pytest.mark.parametrize("scope", ["us_base", "us_pool", "us_national", "us_local"])
-def test_each_us_scope_keeps_every_outcome(scope, monkeypatch) -> None:
-    tool = load_us_gate_tool(scope)
-    install_stand_in_gates(scope_check_specs(scope).values(), tool, monkeypatch.setitem)
-    gates = us_scoped_gate_manifest(scope)
+@pytest.mark.parametrize("part", ["base", "pool", "national", "local"])
+def test_each_us_part_keeps_every_outcome(part, monkeypatch) -> None:
+    tool = load_us_gate_tool(part)
+    install_stand_in_gates(part_check_specs(part).values(), tool, monkeypatch.setitem)
+    gates = us_part_manifest(part)
     registry = check_bindings(
         "us", checks={entry.gate for entry in gates.gates}, tool=tool
     )
     outcomes = comparison_outcomes(
         gates, registry, us_comparison_context(gates, registry)
     )
-    _assert_recorded_outcomes(outcomes, scope)
+    _assert_recorded_outcomes(outcomes, part)
 
 
 def test_the_uk_file_keeps_every_outcome() -> None:

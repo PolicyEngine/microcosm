@@ -1,6 +1,6 @@
 """Every entry's outcome on fixed evidence, to compare two check registries.
 
-The comparison tests run each US scope and the UK file through the battery
+The comparison tests run each US part and the UK file through the battery
 with the same evidence and stand-in gates, and compare every entry's status,
 failure lines, details, reason, evidence digest, and whether it blocks or is
 waived, leaving out the check name the entry declares. A file recorded with
