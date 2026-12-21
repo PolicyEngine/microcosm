@@ -130,6 +130,7 @@ if [ "$MODE" = sample ]; then
   [[ $SAMPLE_FRACTION =~ ^(0?\.[0-9]*[1-9][0-9]*|1(\.0+)?)$ ]] || { echo "SAMPLE_FRACTION must be a decimal above 0 and at most 1, such as 0.05" >&2; exit 64; }
   [[ $SAMPLE_SEED =~ ^[0-9]+$ ]] || { echo "SAMPLE_SEED must be a whole number" >&2; exit 64; }
   [ "$ROUTE_A_CERTIFY" = 0 ] || { echo "--sample stops at the build record and certifies nothing: set ROUTE_A_CERTIFY=0" >&2; exit 64; }
+  [ -z "${BASE_FROM_RUN:-}" ] || { echo "BASE_FROM_RUN does not combine with --sample, which draws its base from SAMPLE_BASE_H5" >&2; exit 64; }
   ROUTE_A_STAGING=0
 fi
 mkdir -p "$RUN_ROOT"
@@ -152,6 +153,18 @@ EXPORT_MASS_REF_SHA=
 REFERENCE_RESOLVER=tools/resolve_us_reference.py
 REFERENCE_RESOLVER_FLAGS="--output-dir${REFERENCE_BUILD:+ --build}"
 : "${RESOURCE_WAIT_HOURS:=12}"
+# The run directory (run-<12-character commit>) of an earlier run whose
+# accepted base this run's release builds on. This run then builds no base
+# and hashes none of the base's raw inputs, and its release starts from that
+# run's compiled target frame when that run left one, so it compiles its
+# targets again only when the frame's identity no longer matches (README,
+# "Building on another run's base").
+: "${BASE_FROM_RUN:=}"
+if [ -n "${BASE_FROM_RUN:-}" ]; then
+  case "$BASE_FROM_RUN" in /*) ;; *) echo "BASE_FROM_RUN must be an absolute path" >&2; exit 64 ;; esac
+  [ -f "$BASE_FROM_RUN/base-sup/ACCEPTED" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no accepted base (base-sup/ACCEPTED)" >&2; exit 64; }
+  [ -f "$BASE_FROM_RUN/base.sha256" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no base.sha256" >&2; exit 64; }
+fi
 # 1 stops after the base, the base preflight and the release config, before
 # the multi-day release, so the operator can dry-run the release's gates on
 # this base (tools/dry_run_us_release_gates.py, microcosm#1042; ruled for the
@@ -212,13 +225,17 @@ esac
 # per-block PUMA array (#1047).
 : "${LADDER_SHA:=6840b990acdfa2003d7723da5595e3cfff7205a4fa3d8d6206ed835c85c3f233}"
 : "${LADDER_BYTES:=18991218}"
-# The base stage reads the feed only for the SOI congressional-district return
-# counts. On 2026-09-23 the pinned feed and the 2026-09-16 base feed
-# (consumer_facts_builde_aging_v5.jsonl, a5d34d4a...) gave the same 436-row
-# distribution through main's congressional_district_distribution_from_ledger_facts;
-# after the vintage crosswalk, 73 weights differ by at most 2.2e-16 relative.
-# Both stages default to this feed. Explicit BASE_LEDGER_FACTS and its SHA can
-# retain a different base feed while the release follows its committed pin.
+# The base stage reads the feed to age the PUF donor to the target year
+# (us/puf_donor_aging.json, microcosm#1248) and, under the legacy location
+# rule, for the SOI congressional-district return counts. On 2026-09-23 the
+# pinned feed and the 2026-09-16 base feed (consumer_facts_builde_aging_v5.jsonl,
+# a5d34d4a...) gave the same 436-row distribution through main's
+# congressional_district_distribution_from_ledger_facts; after the vintage
+# crosswalk, 73 weights differ by at most 2.2e-16 relative.
+# Both stages default to this feed, so the donor's anchors and the release's
+# targets come from one feed. Explicit BASE_LEDGER_FACTS and its SHA can
+# retain a different base feed while the release follows its committed pin;
+# the donor then ages from that feed.
 BASE_LEDGER_FACTS=${BASE_LEDGER_FACTS:-$FEED}
 BASE_LEDGER_FACTS_SHA=${BASE_LEDGER_FACTS_SHA:-$FEED_SHA}
 # d713 (Max 2026-10-03): the next certified build uses the Connecticut-fixed ladder from microcosm#1072
@@ -278,7 +295,15 @@ fi
 # evidence-tier certification rather than built again.
 BUILT_FAILED_GATES_RC=3
 
+# The base's raw inputs, then the release's own. A run that builds on another
+# run's accepted base (BASE_FROM_RUN) builds no base, so it reads and hashes
+# only the release's.
 input_rows() {
+  [ -n "${BASE_FROM_RUN:-}" ] || base_input_rows
+  release_input_rows
+}
+
+base_input_rows() {
   cat <<EOF
 asec_2025_h5|$STORAGE/census_cps_2025.h5|$ASEC_2025_SHA|304753967|us_runtime/asec_sources.py ASEC_SOURCE_ARTIFACTS
 asec_2024_h5|$STORAGE/census_cps_2024.h5|$ASEC_2024_SHA|323994739|us_runtime/asec_sources.py ASEC_SOURCE_ARTIFACTS
@@ -291,6 +316,11 @@ asec_education_2024_zip|$EDU/asecpub25csv.zip|$ASEC_EDU_2024_SHA|147271429|us_ru
 asec_education_2025_zip|$EDU/asecpub26csv.zip|$ASEC_EDU_2025_SHA|139103894|us_runtime/education_assistance_source.py ASEC_EDUCATION_ASSISTANCE_ARCHIVES
 base_ledger_facts|$BASE_LEDGER_FACTS|$BASE_LEDGER_FACTS_SHA|-|us/chronicle_feed.json when it is the pinned feed
 block_ladder_npz|$LADDER|$LADDER_SHA|$LADDER_BYTES|LADDER_SHA; default d713: Connecticut-fixed ladder rebuilt at microcosm#1072 (af98853e); _build_artifacts/us-ct-cbsa/verify_vs_route_a.json
+EOF
+}
+
+release_input_rows() {
+  cat <<EOF
 release_ledger_facts|$FEED|$FEED_SHA|$FEED_BYTES|us/chronicle_feed.json facts_sha256
 ${TAIL:+qrf_tail_exclusions|$TAIL|${QRF_TAIL_EXCLUSIONS_SHA:-9bd497dc0d03dd793b53a228979e99408e62fdd2430bdd0d04df5fc7576e6229}|-|operator-supplied register; the release records its sha in diagnostics}
 ssi_take_up_prior_basis|$SSI|$SSI_SHA|4782|--ssi-take-up-prior-weight-basis-sha256
@@ -355,7 +385,9 @@ verify_inputs() {  # fills INPUT_PROBLEMS; writes $RUN_ROOT/inputs.resolved.json
   done < <(if [ "$MODE" = sample ]; then sample_input_rows; else input_rows; fi)
   printf '\n ]\n}\n' >> "$json"
   mv "$json" "$RUN_ROOT/inputs.resolved.json"
-  if [ "$MODE" != sample ] && [ "$LOCATION_RULE" = block_v1 ] && [ -f "$LADDER" ]; then
+  # The ladder is the base's input: a sample, or a run on another run's
+  # base, reads none.
+  if [ "$MODE" != sample ] && [ -z "${BASE_FROM_RUN:-}" ] && [ "$LOCATION_RULE" = block_v1 ] && [ -f "$LADDER" ]; then
     ladder_has_puma "$LADDER"
     case $? in
       0) ;;
@@ -703,13 +735,14 @@ report_resolution() {  # $1 = label of the ref checked
 
 # The base's location arguments for LOCATION_RULE, into BASE_LOCATION_ARGS.
 # Call it once W is set. legacy keeps the published run's flags and order.
-# block_v1 drops the SOI district draw (--ledger-facts,
-# --assign-congressional-districts and its seed), because the base refuses
-# them beside --location-rule block_v1. It keeps the vintage crosswalk, which
-# the release checks, and the block ladder, which the draw samples.
+# block_v1 drops the SOI district draw (--assign-congressional-districts and
+# its seed), because the base refuses them beside --location-rule block_v1. It
+# keeps the feed, which ages the PUF donor, the vintage crosswalk, which the
+# release checks, and the block ladder, which the draw samples.
 base_location_args() {
   if [ "$LOCATION_RULE" = block_v1 ]; then
-    BASE_LOCATION_ARGS=(--congressional-district-vintage-crosswalk "$W/$CROSSWALK_REL"
+    BASE_LOCATION_ARGS=(--ledger-facts "$BASE_LEDGER_FACTS"
+      --congressional-district-vintage-crosswalk "$W/$CROSSWALK_REL"
       --location-rule block_v1 --location-seed 0 --block-ladder-artifact "$LADDER")
   else
     BASE_LOCATION_ARGS=(--ledger-facts "$BASE_LEDGER_FACTS"
@@ -1360,7 +1393,14 @@ fi
 BASE_CKPT=$RUN/base-checkpoints
 BASE_OUT=$RUN/base-out
 BASE_H5=$BASE_OUT/base_populace_us_2024_puf_support.h5
-if [ "$MODE" = sample ] && [ -n "${SAMPLE_DRAWN_RECEIPT:-}" ]; then
+if [ -n "${BASE_FROM_RUN:-}" ]; then
+  # No base stage: the release builds on BASE_FROM_RUN's accepted base, which
+  # must still hash to the digest that run recorded (checked below).
+  [ "$(cd "$BASE_FROM_RUN" && pwd -P)" != "$(cd "$RUN" && pwd -P)" ] \
+    || fail "BASE_FROM_RUN is this run's own directory ($RUN): unset it to build the base here"
+  BASE_H5=$BASE_FROM_RUN/base-out/base_populace_us_2024_puf_support.h5
+  log "base: none built; the release builds on the accepted base of $BASE_FROM_RUN"
+elif [ "$MODE" = sample ] && [ -n "${SAMPLE_DRAWN_RECEIPT:-}" ]; then
   # --- 4s, on a drawn sample. --sample with SAMPLE_DRAWN_RECEIPT: no base
   # stage and no sampler. The release reads the sample another run drew, once
   # its receipt matches SAMPLE_BASE_SHA, SAMPLE_FRACTION, SAMPLE_SEED and
@@ -1464,8 +1504,14 @@ if [ ! -f "$RUN/base.sha256" ] || [ "$BASE_H5" -nt "$RUN/base.sha256" ]; then
 fi
 BASE_SHA=$(cut -c1-64 "$RUN/base.sha256")
 [[ $BASE_SHA =~ ^[0-9a-f]{64}$ ]] || fail "$RUN/base.sha256 holds no sha256; delete it and rerun"
+if [ -n "${BASE_FROM_RUN:-}" ]; then
+  FROM_BASE_SHA=$(cut -c1-64 "$BASE_FROM_RUN/base.sha256")
+  [ "$BASE_SHA" = "$FROM_BASE_SHA" ] \
+    || fail "$BASE_H5 hashes to $BASE_SHA, not the $FROM_BASE_SHA that $BASE_FROM_RUN/base.sha256 recorded"
+fi
 log "base H5 $BASE_H5 sha256 $BASE_SHA ($(file_bytes "$BASE_H5") bytes)"
-if [ "$PRUNE_BASE_CHECKPOINTS" = 1 ] && ls "$BASE_CKPT"/*.frame.h5 >/dev/null 2>&1; then
+# A run on another run's base built none, so it has no base checkpoints to prune.
+if [ -z "${BASE_FROM_RUN:-}" ] && [ "$PRUNE_BASE_CHECKPOINTS" = 1 ] && ls "$BASE_CKPT"/*.frame.h5 >/dev/null 2>&1; then
   log "PRUNE_BASE_CHECKPOINTS=1: removing base frame checkpoints ($(du -sh "$BASE_CKPT" | cut -f1)) after the base H5 was hashed"
   rm -f "$BASE_CKPT"/*.frame.h5
 fi
@@ -1514,6 +1560,30 @@ if ! release_accepted; then
   write_config release 45 "${RELEASE_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- "${RELEASE_ARGV[@]}"
   INPUTS_KEY=$(release_inputs_key) || fail "cannot digest the release's inputs"
   echo "$INPUTS_KEY" > "$RUN/release-inputs.key"
+fi
+# A release on BASE_FROM_RUN's base starts from the target frame that run's
+# release compiled and saved. The frame's identity is the base H5, the
+# staged frame, the engine version, the feed and the SSI inputs, never the
+# commit, so the release reuses it only when they all match, and otherwise
+# compiles its targets again and writes its own. The file is linked (or
+# copied across filesystems) into this run's checkpoint root, so a new
+# frame replaces only this run's link and the other run's file stays.
+if [ "$RELEASE_PENDING" = 1 ] && [ -n "${BASE_FROM_RUN:-}" ] && [ ! -e "$REL_CKPT/target_frame_checkpoint.h5" ]; then
+  FROM_FRAME=$BASE_FROM_RUN/release-checkpoints/target_frame_checkpoint.h5
+  if [ -f "$FROM_FRAME" ]; then
+    mkdir -p "$REL_CKPT"
+    if ln "$FROM_FRAME" "$REL_CKPT/target_frame_checkpoint.h5" 2>/dev/null; then
+      log "release checkpoint: linked the target frame $FROM_FRAME"
+    else
+      cp "$FROM_FRAME" "$REL_CKPT/target_frame_checkpoint.h5.tmp" \
+        || fail "could not copy the target frame $FROM_FRAME into $REL_CKPT"
+      mv "$REL_CKPT/target_frame_checkpoint.h5.tmp" "$REL_CKPT/target_frame_checkpoint.h5" \
+        || fail "could not copy the target frame $FROM_FRAME into $REL_CKPT"
+      log "release checkpoint: copied the target frame $FROM_FRAME"
+    fi
+  else
+    log "release checkpoint: $BASE_FROM_RUN left no target frame ($FROM_FRAME); the release compiles its targets"
+  fi
 fi
 # --- 6a. The release's gates, dry-run on this base before the release starts
 # (ROUTE_A_DRY_RUN=1; ruled for the next national build on 17 Nov 2026): its
@@ -1695,9 +1765,9 @@ fi
 if [ "$ROUTE_A_CERTIFY" != 1 ]; then
   "$PY" - "$RUN_ROOT/ROUTE_A_BUILT.json" "$C" "$PEUS" "$BASE_H5" "$BASE_SHA" "$RID" "$REL_OUT" \
     "$(cat "$RUN/preflight-base-sup/ACCEPTED" 2>/dev/null || echo BLOCKED)" "$BUILD_FAILED_GATES" \
-    "$(cat "$RUN/release-dry-run-sup/ACCEPTED" 2>/dev/null || echo "not run")" <<'EOF'
+    "$(cat "$RUN/release-dry-run-sup/ACCEPTED" 2>/dev/null || echo "not run")" "${BASE_FROM_RUN:-}" <<'EOF'
 import json, sys
-(out, commit, peus, base_h5, base_sha, rid, rel_out, pfb, failed, dry) = sys.argv[1:]
+(out, commit, peus, base_h5, base_sha, rid, rel_out, pfb, failed, dry, base_from_run) = sys.argv[1:]
 failed = failed == "1"
 json.dump({
     "state": "built",
@@ -1707,6 +1777,7 @@ json.dump({
     "policyengine_us": peus,
     "base_h5": base_h5,
     "base_sha256": base_sha,
+    "base_from_run": base_from_run or None,
     "release_id": rid,
     "build_dir": rel_out,
     "build_record": rel_out + "/build_record.json",
@@ -1805,9 +1876,9 @@ if [ "$PF_BLOCKED" = 0 ]; then
   PFB=$(cat "$RUN/preflight-base-sup/ACCEPTED"); PFR=$(cat "$RUN/preflight-release-sup/ACCEPTED")
 fi
 "$PY" - "$OUTF" "$STATE" "$C" "$PC" "$PEUS" "$BASE_H5" "$BASE_SHA" "$RID" "$REL_DIR" "$REL_OUT/artifacts" \
-  "$PFB" "$PFR" "$PUB_VERDICT" "$ROUTE_A_CERTIFY_TIER" <<'EOF'
+  "$PFB" "$PFR" "$PUB_VERDICT" "$ROUTE_A_CERTIFY_TIER" "${BASE_FROM_RUN:-}" <<'EOF'
 import json, os, shlex, sys
-(out, state, commit, pcommit, peus, base_h5, base_sha, rid, rel_dir, art, pfb, pfr, pub, tier) = sys.argv[1:]
+(out, state, commit, pcommit, peus, base_h5, base_sha, rid, rel_dir, art, pfb, pfr, pub, tier, base_from_run) = sys.argv[1:]
 # The build certification published: the build ID, with an -evidence- segment
 # at the evidence tier (microcosm#1585 item 11).
 published = json.load(open(os.path.join(rel_dir, "release_manifest.json"))).get("build")
@@ -1820,6 +1891,7 @@ json.dump({
     "policyengine_us": peus,
     "base_h5": base_h5,
     "base_sha256": base_sha,
+    "base_from_run": base_from_run or None,
     "release_id": rid,
     "tier": tier,
     "release": release,

@@ -162,6 +162,7 @@ class _Step:
             ),
         )
         self.values: list[np.ndarray] = []
+        self.frame = _frame()
         own = self.module.with_acs_local_ssi_medicaid_take_up
 
         def recording(frame, **options):
@@ -174,18 +175,24 @@ class _Step:
         )
 
     def _recorded(self, function):
-        def call(view):
-            values = function(view)
-            self.values.append(np.array(values, copy=True))
+        """``function``, recording the values it returns in the step's
+        person order: the step hands each callable a person mask and the
+        columns to set, and places the values it returns by person ID."""
+
+        def call(mask, columns):
+            values = function(mask, columns)
+            person_ids = self.frame.table("person")["person_id"].to_numpy()[mask]
+            self.values.append(values.reindex(person_ids).to_numpy(copy=True))
             return values
 
         return call
 
     def run(self, *, label: str, workers=None) -> tuple[dict, dict]:
         self.values = []
+        self.frame = _frame()
         batch_parent = self.tmp_path / f"batches-{label}"
         result, receipt = self.module._with_local_ssi_medicaid_take_up(
-            _frame(),
+            self.frame,
             seed=5,
             targets=_targets(),
             summary_path=self.summary,

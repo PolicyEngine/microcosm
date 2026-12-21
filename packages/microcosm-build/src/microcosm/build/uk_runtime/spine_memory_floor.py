@@ -8,8 +8,9 @@ build itself, which ``tools/build_uk_frs_spine.py`` and a dense build's
 spine request run, held none. This module is the one floor both read, and
 the one refusal.
 
-The figure is one build's: it is measured again from the next spine's stage
-profile, with its clone count and its FRS years. A smaller spine needs less,
+The figure is one build's: it is measured again from the next spine's step
+figures (``stage_resource_use`` in its build record), with its clone count
+and its FRS years. A smaller spine needs less,
 and ``--min-memory-gib`` lowers the floor or, at 0, removes it.
 """
 

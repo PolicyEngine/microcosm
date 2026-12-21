@@ -98,6 +98,9 @@ def _finalize(
     diagnostics: list[dict[str, object]] | None = None,
     **kwargs: object,
 ) -> Frame:
+    # The bound holds at the raw-draw seam; the donor-level pin that runs
+    # last scales whole legs and has its own tests (test_us_puf_donor_level_pin).
+    kwargs.setdefault("donor_level_pin_outputs", ())
     return puf_support_module.finalize_us_puf_tax_detail_predictions(
         frame,
         donor,
@@ -207,21 +210,17 @@ def test_active_tail_bound_requires_diagnostics_sink() -> None:
         )
 
 
-def test_tail_bound_rejects_signed_mass_calibrated_outputs(
+def test_tail_bound_rejects_boolean_outputs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
         puf_support_module,
-        "_PUF_TAX_DETAIL_SIGNED_MASS_CALIBRATED_PERSON_OUTPUTS",
-        puf_support_module._PUF_TAX_DETAIL_SIGNED_MASS_CALIBRATED_PERSON_OUTPUTS
-        | {_TARGET},
+        "_PUF_TAX_DETAIL_BOOLEAN_PERSON_OUTPUTS",
+        puf_support_module._PUF_TAX_DETAIL_BOOLEAN_PERSON_OUTPUTS | {_TARGET},
     )
     frame = _expanded_recipient_frame()
 
-    with pytest.raises(
-        ValueError,
-        match="passthrough and sparse snapped amount outputs only",
-    ):
+    with pytest.raises(ValueError, match="amount outputs only"):
         _finalize(
             frame,
             _tail_donor(),

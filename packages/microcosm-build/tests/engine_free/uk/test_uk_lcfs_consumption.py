@@ -9,6 +9,7 @@ from microcosm.build.uk_runtime.lcfs_consumption import (
     LCFS_ACCOMM_MAP,
     LCFS_REGIONS,
     LCFS_TENURE_MAP,
+    UK_LCFS_AGED_DONOR_COLUMNS,
     UK_LCFS_CONSUMPTION_PREDICTORS,
     UK_LCFS_CONSUMPTION_TARGET_COLUMNS,
     UKLCFSConsumptionResult,
@@ -21,6 +22,7 @@ from microcosm.build.uk_runtime.lcfs_consumption import (
     support_clip_to_donor,
 )
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
+from test_support.microcosm_build.uk_donor_aging import column_factor_plan
 
 #: About the UK's households, for synthetic frames the DESNZ energy level reads.
 UK_HOUSEHOLDS = 28_500_000.0
@@ -280,15 +282,18 @@ def test_donor_excise_shares_read_the_diary_lines() -> None:
     assert donor[GAMBLING_SHARE].tolist() == [1.0, 0.75, 0.0, 0.25]
     assert donor[LOTTERY_SHARE].tolist() == [0.75, 0.0, 0.0, 0.0]
     assert donor[BETTING_SHARE].tolist() == pytest.approx([1.0, 2.0 / 3.0, 0.0, 0.0])
-    # A ratio carries no price: uprating the totals leaves the shares alone.
+    # A ratio carries no price: aging the totals leaves the shares alone.
     uprated = clean_lcfs_consumption_table(
         _person(),
         _excise_household(),
         shares=UK_LCFS_EXCISE_SHARES,
-        uprating={
-            "alcohol_and_tobacco_consumption": 1.5,
-            "restaurants_and_hotels_consumption": 0.5,
-        },
+        aging=column_factor_plan(
+            UK_LCFS_AGED_DONOR_COLUMNS,
+            {
+                "alcohol_and_tobacco_consumption": 1.5,
+                "restaurants_and_hotels_consumption": 0.5,
+            },
+        ),
     )
     shares = list(UK_LCFS_EXCISE_SHARES)
     pd.testing.assert_frame_equal(uprated[shares], donor[shares])
@@ -2144,13 +2149,13 @@ def _synthetic_lcfs_donor(
 def _synthetic_lcfs_stage(household_columns=None, *, excise=True, gambling=True):
     """The committed lcfs_consumption stage on synthetic inputs, minus the engine.
 
-    The uprating step needs the installed engine and is dropped; the QRF and
+    The aging step needs the installed engine and is dropped; the QRF and
     the gambling top-up's stake forest are shrunk to four trees.
     ``household_columns(n)`` adds frame columns; with ``excise=False`` the
     excise step is dropped, and with it the top-up that re-keys it; with
     ``gambling=False`` the top-up alone. The fuel flag's income gradient reads
     synthetic NTS cars (microcosm#1095 B3, J2); the road-fuel level keeps one
-    factor, since K's household mix reads the dropped uprating's litre-proxy
+    factor, since K's household mix reads the dropped aging's litre-proxy
     rows (its own tests cover it).
     """
 
@@ -2163,7 +2168,7 @@ def _synthetic_lcfs_stage(household_columns=None, *, excise=True, gambling=True)
     committed = load_country_spec("uk").sources.stage_map()["lcfs_consumption"]
     operations = []
     for operation in committed.operations:
-        if operation.kind == "uprate_donor_columns":
+        if operation.kind == "age_donor_columns":
             continue
         if not excise and operation.kind == "level_excise_quantities":
             continue
@@ -2338,7 +2343,7 @@ def test_the_support_clip_receipt_gives_the_frames_clone_count() -> None:
 def test_stage_transform_prices_bus_fares_from_journeys() -> None:
     """End to end on synthetic inputs: the committed declaration minus the engine.
 
-    The uprating step needs the installed engine and is dropped; the QRF is
+    The aging step needs the installed engine and is dropped; the QRF is
     shrunk to four trees. Everything else is the committed lcfs_consumption
     stage (#890 A, E2; #930 pricing).
     """
@@ -2479,11 +2484,11 @@ def test_stage_transform_prices_bus_fares_from_journeys() -> None:
     assert evidence["energy_rake"]["margins_period_value"] == 2024
     assert evidence["energy_rake"]["level"]["gas_kwh"]["factor"] > 0
     assert evidence["energy_rake"]["gas_connection"]["rule"] == "published_meter_share"
-    # The uprating step is dropped in this engine-free run, so no litres audit
-    # and no division capture (both read the uprating's target year).
+    # The aging step is dropped in this engine-free run, so no litres audit
+    # and no division capture (both read the aging's target year).
     assert "fuel_litres_audit" not in evidence
     assert "division_capture" not in evidence
-    assert "donor_uprating" not in evidence
+    assert "donor_aging" not in evidence
     # Fuel: no vehicles means no fuel; the fuel-buyer share came from VEH1103.
     no_vehicle = household["num_vehicles"].to_numpy() == 0
     assert (out.loc[no_vehicle, "petrol_spending"] == 0.0).all()
@@ -2545,7 +2550,7 @@ def test_stage_transform_prices_bus_fares_from_journeys() -> None:
         }
     ]
     assert len(gates) == 3
-    # Every spend level is on calendar 2024; this run drops the uprating step,
+    # Every spend level is on calendar 2024; this run drops the aging step,
     # so the basis gate fails on exactly that receipt.
     basis = uk_stage_health_gate(
         evidence=evidence,
@@ -2560,14 +2565,14 @@ def test_stage_transform_prices_bus_fares_from_journeys() -> None:
     )
     assert not basis.passed
     assert list(basis.failures) == [
-        "lcfs_consumption: the stage recorded no donor_uprating receipt."
+        "lcfs_consumption: the stage recorded no donor_aging receipt."
     ], basis.failures
     assert evidence["energy_pricing"]["level"]["period_type"] == "calendar_year"
     assert evidence["bus_pricing"]["price_year"] == 2024
     for gate in gates:
         if gate.parameters["check"] == "road_fuel_level":
             # The committed level declares K's household mix (microcosm#1095
-            # B3), which reads the dropped uprating's litre-proxy rows: this
+            # B3), which reads the dropped aging's litre-proxy rows: this
             # run levels by one factor, so the gate refuses on exactly that.
             with pytest.raises(ValueError, match="road_fuel_level.mix must be"):
                 uk_stage_health_gate(
@@ -2967,11 +2972,13 @@ def test_stage_transform_counts_source_households_in_its_receipts(
         seen["division_capture"] = kwargs["sources"]
         return {"available": False, "gated": False}
 
-    # The capture runs only with the uprating step, which needs the engine:
-    # skip the donor uprating and hand the capture its year directly.
+    # The capture runs only with the aging step, which needs the engine:
+    # skip the donor aging and hand the capture its year directly.
     monkeypatch.setattr(module, "fuel_flag_evidence", flag)
-    monkeypatch.setattr(module, "lcfs_donor_uprating", lambda stage: ({}, None))
-    monkeypatch.setattr(module, "uprating_operation", lambda stage: {"to_period": 2024})
+    monkeypatch.setattr(module, "lcfs_donor_aging_plan", lambda stage: None)
+    monkeypatch.setattr(
+        module, "donor_aging_columns_view", lambda stage: {"to_period": 2024}
+    )
     monkeypatch.setattr(module, "fuel_litres_audit", lambda *args, **kwargs: None)
     monkeypatch.setattr(module, "division_capture_or_reason", capture)
     synthetic.transform(synthetic.frame)
@@ -3583,12 +3590,12 @@ def test_road_fuel_household_mix_weights_cars_litres_by_paid_share_and_price() -
     from microcosm.build.uk_runtime.lcfs_consumption import (
         _road_fuel_prices_and_litres,
         desnz_cars_share_by_fuel,
+        donor_aging_columns_view,
         road_fuel_household_mix,
-        uprating_operation,
     )
 
     stage = load_country_spec("uk").sources.stage_map()["lcfs_consumption"]
-    uprating = uprating_operation(stage)
+    uprating = donor_aging_columns_view(stage)
     terms = _road_fuel_prices_and_litres(
         uprating, columns=("petrol_spending", "diesel_spending")
     )

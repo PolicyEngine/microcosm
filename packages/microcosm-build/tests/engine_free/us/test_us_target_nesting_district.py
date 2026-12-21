@@ -631,10 +631,11 @@ def test_the_pinned_feed_surface_follows_the_rule(tool) -> None:
         for spec in soi
         if spec.metadata["ledger_geography_level"] == "congressional_district"
     )
-    # A state row of the thirty-two quantities of the national-to-state tier
-    # (twenty-six until the re-pin to Chronicle 00151520, and thirty-one until
-    # the returns with itemized deductions, microcosm#1731) names a parent
-    # too: its national control, a country row. A state AGI band names its
+    # A state row of the thirty-four quantities of the national-to-state tier
+    # (twenty-six until the re-pin to Chronicle 00151520, thirty-one until the
+    # returns with itemized deductions, microcosm#1731, and thirty-two until
+    # tax-exempt interest, microcosm#2147) names a parent too: its national
+    # control, a country row. A state AGI band names its
     # state's all-returns row, the parent of its partition.
     parents: dict[bool, set[str]] = {True: set(), False: set()}
     for spec in soi:
@@ -647,7 +648,7 @@ def test_the_pinned_feed_surface_follows_the_rule(tool) -> None:
             )
             parents[band].add(spec.metadata[PARENT_KEY])
     national, band_parents = parents[False], parents[True]
-    assert len(national) == 32
+    assert len(national) == 34
     assert {by_name[name].metadata["ledger_geography_level"] for name in national} == {
         "country"
     }

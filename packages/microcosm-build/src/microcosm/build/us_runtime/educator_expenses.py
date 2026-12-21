@@ -68,8 +68,6 @@ US_EDUCATOR_EXPENSE_OUTPUT_COLUMNS: tuple[str, ...] = ("educator_expense",)
 US_EDUCATOR_EXPENSE_NONCONSTANT_PERSON_COLUMNS = US_EDUCATOR_EXPENSE_OUTPUT_COLUMNS
 
 _OUTPUT = US_EDUCATOR_EXPENSE_OUTPUT_COLUMNS[0]
-_OVERALL_POSITIVE_SHARE_BAND = (0.002, 0.04)
-_PUF_POSITIVE_SHARE_BAND = (0.005, 0.08)
 
 
 def us_educator_expense_stage_spec() -> SourceStageSpec:
@@ -121,7 +119,9 @@ def derive_us_educator_expense_from_puf(
     return result
 
 
-def us_educator_expense_summary(frame: Frame) -> dict[str, object]:
+def us_educator_expense_summary(
+    frame: Frame, *, overall_positive_share_band: tuple[float, float]
+) -> dict[str, object]:
     """Return weighted signal, channel, and validity diagnostics."""
 
     person = frame.table("person")
@@ -134,7 +134,7 @@ def us_educator_expense_summary(frame: Frame) -> dict[str, object]:
         "positive_share": (
             float(weights[positive].sum()) / total_weight if total_weight > 0.0 else 0.0
         ),
-        "positive_share_band": list(_OVERALL_POSITIVE_SHARE_BAND),
+        "positive_share_band": list(overall_positive_share_band),
         "weighted_total": float((np.nan_to_num(values) * weights).sum()),
         "nonfinite": int(np.count_nonzero(~finite)),
         "negative": int(np.count_nonzero(finite & (values < 0.0))),
@@ -163,7 +163,12 @@ def us_educator_expense_summary(frame: Frame) -> dict[str, object]:
     return summary
 
 
-def us_educator_expense_signal_gate(frame: Frame) -> GateResult:
+def us_educator_expense_signal_gate(
+    frame: Frame,
+    *,
+    overall_positive_share_band: tuple[float, float],
+    puf_positive_share_band: tuple[float, float],
+) -> GateResult:
     """Require source-backed, sparse PUF signal and a zero ASEC channel."""
 
     person = frame.table("person")
@@ -175,7 +180,9 @@ def us_educator_expense_signal_gate(frame: Frame) -> GateResult:
             details={"missing": [_OUTPUT]},
         )
 
-    summary = us_educator_expense_summary(frame)
+    summary = us_educator_expense_summary(
+        frame, overall_positive_share_band=overall_positive_share_band
+    )
     failures: list[str] = []
     if summary["nonfinite"]:
         failures.append(f"{_OUTPUT}: {int(summary['nonfinite'])} nonfinite values.")
@@ -203,7 +210,7 @@ def us_educator_expense_signal_gate(frame: Frame) -> GateResult:
                     f"positive share is {asec_share:.4f}."
                 )
             puf_share = float(puf["positive_share"])
-            puf_low, puf_high = _PUF_POSITIVE_SHARE_BAND
+            puf_low, puf_high = puf_positive_share_band
             if not (puf_low <= puf_share <= puf_high):
                 failures.append(
                     f"{_OUTPUT}: PUF support-channel positive share "

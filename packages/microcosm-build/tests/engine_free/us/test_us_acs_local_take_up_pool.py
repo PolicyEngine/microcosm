@@ -31,11 +31,16 @@ the same way, twice, with a value per SPM unit. These tests cover:
 - that new batches and worker starts wait for free memory, and a run held
   for it still gives the serial step's assignment;
 - that the national release tool's batch loops compute each batch with the
-  per-batch functions the workers run.
+  per-batch functions the workers run;
+- the SNAP take-up step's runs (``_with_local_snap_take_up``, microcosm#1712
+  part B), whose values are placed by SPM unit.
 
-A stand-in engine (:mod:`test_support.microcosm_build.us_local_take_up_pool`)
-replaces the per-batch functions in each worker and the batch loops in this
-process, so no test here needs policyengine-us.
+Stand-ins (:mod:`test_support.microcosm_build.us_pool_stand_ins`) replace the
+per-batch functions in each worker and in this process, so no test here needs
+policyengine-us. Their values come from a digest of each batch they are
+handed, so a pooled step gives the serial step's assignment only when each
+worker is handed the batch the serial step's batch loop hands its own
+per-batch function.
 """
 
 from __future__ import annotations
@@ -52,6 +57,7 @@ import pytest
 from microcosm.build import stage_cost_model
 from microcosm.build.stage_cost_model import read_stage_cost_model_document
 from microcosm.build.us_runtime.household_batch_files import HouseholdBatchFiles
+from microcosm.build.us_runtime.input_run_pool import SNAP_ELIGIBILITY_RUN
 from microcosm.build.us_runtime.target_compilation_pool import (
     run_release_tool_unit,
     start_release_tool_worker,
@@ -61,15 +67,13 @@ from test_support.microcosm_build.us_acs_local_release_tool import (
     armed_local_gate_battery,
 )
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import load_tool_module
-from test_support.microcosm_build.us_local_take_up_pool import (
-    ENGINE_LOG,
+from test_support.microcosm_build.us_pool_stand_ins import (
+    CALL_LOG,
     FAIL_ON_HOUSEHOLD,
     REFUSE_ON_HOUSEHOLD,
-    SSI,
-    engine_log,
-    install_take_up_stand_in,
-    stand_in_medicaid_person_eligibility,
-    stand_in_ssi_person_uncapped_amount,
+    call_log,
+    install_stand_ins,
+    install_stand_ins_in_worker,
 )
 from test_support.microcosm_build.worker_pool_identity import (
     assert_identical_across_worker_counts,
@@ -78,6 +82,7 @@ from test_support.microcosm_build.worker_pool_identity import (
 
 _GIB = 2**30
 _PLENTY_OF_FREE_MEMORY = 1024 * _GIB
+_SSI = "takes_up_ssi_if_eligible"
 #: The setting the materialize stage's pools read (``workers_setting`` of
 #: ``pool_planner.LOCAL_AREA_STAGES``).
 SETTING = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
@@ -200,6 +205,8 @@ _RUNS = {
     "uncapped_ssi": "december_ssi_amounts",
     "is_medicaid_eligible": "medicaid_eligibility",
 }
+#: The engine variable each stand-in run computes, by the run's name.
+_VARIABLE_OF_RUN = {run: variable for variable, run in _RUNS.items()}
 _RUN_LABELS = {
     "uncapped_ssi": "December SSI",
     "is_medicaid_eligible": "Medicaid eligibility",
@@ -273,6 +280,11 @@ class _TakeUpRuns:
             n_donor=_DONOR_HOUSEHOLDS, n_acs_households=_ACS_HOUSEHOLDS
         )
         ssi, medicaid = self.fixtures._targets(frame)
+        # The fixture's counts come from its stub columns, which the stand-ins
+        # do not read, so each SSI band is set far above any capacity: every
+        # candidate takes SSI up and the band's delivery check holds whatever
+        # the stand-ins return. The other ACS persons still draw.
+        ssi = dict.fromkeys(ssi, 1.0e12)
         self.targets = {
             "ssi_band_targets": ssi,
             "medicaid_state_targets": medicaid,
@@ -284,15 +296,9 @@ class _TakeUpRuns:
         monkeypatch.setattr(
             self.module, "fill_reviewed_nulls", lambda frame, path, **options: None
         )
-        # This process's engine: the batch loops' stand-ins, for a serial step.
-        monkeypatch.setattr(
-            release, "_ssi_person_uncapped_amount", stand_in_ssi_person_uncapped_amount
-        )
-        monkeypatch.setattr(
-            release,
-            "_medicaid_person_eligibility",
-            stand_in_medicaid_person_eligibility,
-        )
+        # This process's per-batch functions, which a serial step's batch
+        # loops call.
+        install_stand_ins(release, monkeypatch)
 
     def frame(self) -> Frame:
         return self.fixtures._frame(
@@ -308,11 +314,12 @@ class _TakeUpRuns:
         hh_chunk: int = _HH_CHUNK,
         report_pool=None,
     ):
-        """The step, with each process's stand-in engine log."""
+        """The step, with each process's stand-in calls, each with the engine
+        variable it computed."""
 
         log_directory = self.tmp_path / f"engine-log-{label}"
         log_directory.mkdir()
-        self.monkeypatch.setenv(ENGINE_LOG, str(log_directory))
+        self.monkeypatch.setenv(CALL_LOG, str(log_directory))
         # Materialize arms the gate battery the step's signal check goes
         # through (microcosm#1585 item 11); each run here arms its own.
         with armed_local_gate_battery(self.module, self.tmp_path / f"gates-{label}"):
@@ -324,10 +331,15 @@ class _TakeUpRuns:
                 hh_chunk=hh_chunk,
                 workers=workers,
                 batch_parent=batch_parent,
-                worker_setup=install_take_up_stand_in,
+                worker_setup=install_stand_ins_in_worker,
                 **({} if report_pool is None else {"report_pool": report_pool}),
             )
-        return result, receipt, engine_log(log_directory)
+        engines = call_log(log_directory)
+        for events in engines.values():
+            for event in events:
+                event["variable"] = _VARIABLE_OF_RUN[event["run"]]
+                event["ssi_dtype"] = event["dtypes"].get(f"person.{_SSI}")
+        return result, receipt, engines
 
     def pooled(
         self,
@@ -558,7 +570,7 @@ def test_each_run_s_batches_run_in_the_national_runner_and_its_workers(
         assert options["initializer"] is start_release_tool_worker
         assert options["unit_function"] is run_release_tool_unit
         assert options["initargs"][0] == release.__name__
-        assert options["initargs"][3] is install_take_up_stand_in
+        assert options["initargs"][3] is install_stand_ins_in_worker
         assert options["initargs"][4] == "_InputRunWorker"
     assert [options["initargs"][6] for options in pools] == [
         _RUNS[variable] for variable in variables
@@ -579,7 +591,7 @@ def test_each_run_s_batches_run_in_the_national_runner_and_its_workers(
     assigned = dict(
         zip(
             person["person_id"].to_numpy().tolist(),
-            [bool(value) for value in person[SSI]],
+            [bool(value) for value in person[_SSI]],
             strict=True,
         )
     )
@@ -596,17 +608,17 @@ def test_each_run_s_batches_run_in_the_national_runner_and_its_workers(
         batch_size = min(_HH_CHUNK, len(view))
         for batch, cells in enumerate(columns):
             assert set(cells) == {"person"}
-            assert list(cells["person"]) == [SSI]
+            assert list(cells["person"]) == [_SSI]
             households = view[batch * batch_size : (batch + 1) * batch_size]
             persons = [
                 person_id
                 for household in households
                 for person_id in household_persons[household]
             ]
-            assert len(cells["person"][SSI]) == len(persons), (position, batch)
+            assert len(cells["person"][_SSI]) == len(persons), (position, batch)
             if position == 3:
                 # The ACS Medicaid run: the SSI take-up the step assigned.
-                assert [bool(value) for value in cells["person"][SSI]] == [
+                assert [bool(value) for value in cells["person"][_SSI]] == [
                     assigned[person_id] for person_id in persons
                 ], batch
 
@@ -638,7 +650,7 @@ def test_the_acs_medicaid_run_sees_the_ssi_take_up_the_step_assigned(
     assigned = dict(
         zip(
             person["person_id"].to_numpy().tolist(),
-            [bool(value) for value in person[SSI]],
+            [bool(value) for value in person[_SSI]],
             strict=True,
         )
     )
@@ -997,7 +1009,7 @@ def test_the_step_removes_its_batch_directories_and_nothing_else(
 
 
 # ---------------------------------------------------------------------------
-# The national release tool's batch loops and per-batch functions
+# microcosm#1712 part B: the SNAP take-up step
 # ---------------------------------------------------------------------------
 
 
@@ -1036,7 +1048,7 @@ class _SnapTakeUpRuns:
         )
         # This process's engine, for a serial step: the national batch loop
         # calls the per-batch function the workers run.
-        install_take_up_stand_in(release, monkeypatch)
+        install_stand_ins(release, monkeypatch)
         self.release = release
 
     def frame(self) -> Frame:
@@ -1047,7 +1059,7 @@ class _SnapTakeUpRuns:
     def run(self, *, label: str, workers=None, batch_parent=None, report_pool=None):
         log_directory = self.tmp_path / f"snap-engine-log-{label}"
         log_directory.mkdir()
-        self.monkeypatch.setenv(ENGINE_LOG, str(log_directory))
+        self.monkeypatch.setenv(CALL_LOG, str(log_directory))
         # Materialize arms the gate battery the step's signal check goes
         # through (microcosm#1585 item 11); each run here arms its own.
         with armed_local_gate_battery(
@@ -1061,10 +1073,10 @@ class _SnapTakeUpRuns:
                 hh_chunk=_HH_CHUNK,
                 workers=workers,
                 batch_parent=batch_parent,
-                worker_setup=install_take_up_stand_in,
+                worker_setup=install_stand_ins_in_worker,
                 **({} if report_pool is None else {"report_pool": report_pool}),
             )
-        return result, receipt, engine_log(log_directory)
+        return result, receipt, call_log(log_directory)
 
     def pooled(self, workers: int, *, label: str, report_pool=None):
         # The step makes this parent for its batch directories, and removes
@@ -1140,7 +1152,7 @@ def test_the_snap_runs_batches_run_in_the_national_runner_and_its_workers(
         assert options["initializer"] is start_release_tool_worker
         assert options["unit_function"] is run_release_tool_unit
         assert options["initargs"][0] == runs.release.__name__
-        assert options["initargs"][3] is install_take_up_stand_in
+        assert options["initargs"][3] is install_stand_ins_in_worker
         assert options["initargs"][4] == "_InputRunWorker"
         assert options["initargs"][6:] == (
             "snap_eligibility",
@@ -1182,7 +1194,8 @@ def test_the_snap_runs_record_their_spm_units(monkeypatch, tmp_path) -> None:
     # Every worker batch read the month share, with the option the national
     # tool's SNAP stage passes.
     events = [event for batches in engines.values() for event in batches]
-    assert {event["variable"] for event in events} == {"snap_benefit_month_share"}
+    assert {event["run"] for event in events} == {SNAP_ELIGIBILITY_RUN}
+    assert {event["benefit_month_share"] for event in events} == {True}
     assert len(events) == 8
 
 
@@ -1268,6 +1281,11 @@ def test_a_step_s_batch_directory_prefix_must_be_one_materialize_removes(
             hh_chunk=_HH_CHUNK,
             batch_directory_prefix="aca_take_up_batches",
         )
+
+
+# ---------------------------------------------------------------------------
+# The national release tool's batch loops and per-batch functions
+# ---------------------------------------------------------------------------
 
 
 def test_the_snap_batch_loop_places_each_batch_by_spm_unit(monkeypatch) -> None:

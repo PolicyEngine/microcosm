@@ -77,6 +77,7 @@ from microcosm.frame import (
     copy_for_pandas_writes,
     fragmentation_warnings_silenced,
 )
+from microcosm.frame.table_rows import selected_rows
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -574,6 +575,26 @@ def _weeks_failures(
     return failures
 
 
+def _checked_columns(
+    *, graded: bool, require_weeks_worked: bool, age_missing: bool
+) -> tuple[str, ...]:
+    """The person columns the check reads on one spine.
+
+    The stored flags and age on every spine (``AGEP`` where ``age`` is
+    absent); on the graded spine also the native items, and the weeks
+    columns only when weeks are graded, since the release tool doesn't load
+    ``WKWN``, ``WKHP`` or ``WKL``; on the donor spine ``weeks_worked``.
+    """
+
+    columns = [*ACS_LOCAL_DISABILITY_COLUMNS, _AGE, *(("AGEP",) if age_missing else ())]
+    if not graded:
+        return (*columns, WEEKS_WORKED_COLUMN)
+    columns += [*ACS_DISABILITY_ITEMS, "AGEP", _SSI_AMOUNT]
+    if require_weeks_worked:
+        columns += [WEEKS_WORKED_COLUMN, *_WEEKS_SOURCE_COLUMNS, _USUAL_HOURS]
+    return tuple(columns)
+
+
 def _receipt_failures(
     receipt: object, acs_rows: int, details: dict[str, object]
 ) -> list[str]:
@@ -675,7 +696,15 @@ def acs_local_work_disability_signal_gate(
         if not selected.any():
             failures.append(f"{spine}: no person rows.")
             continue
-        rows = person.loc[selected]
+        rows = selected_rows(
+            person,
+            selected,
+            _checked_columns(
+                graded=graded,
+                require_weeks_worked=require_weeks_worked,
+                age_missing=_AGE not in person,
+            ),
+        )
         spine_failures = _flag_failures(spine, rows, columns)
         failures += spine_failures
         if "is_disabled" in rows and not spine_failures:

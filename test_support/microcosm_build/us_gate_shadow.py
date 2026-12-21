@@ -2,9 +2,9 @@
 
 Each US scope is evaluated by one build tool whose gate functions the
 bindings call through the tool's own globals, so the tests load the tools
-the way their own tests do: by path, without engines. The base builder's
-and the ACS local tool's gates are the battery's; the other tools still run
-it in shadow.
+the way their own tests do: by path, without engines. The base
+builder's, the national release's and the ACS local tool's gates are the
+battery's; the pool tool still runs it in shadow.
 """
 
 from __future__ import annotations
@@ -91,6 +91,12 @@ _HELPERS = frozenset(
         "_battery_gate",
         "_battery_gates",
         "_battery_frame_gate",
+        # The national release's sites, where the battery decides.
+        "_national_gate",
+        "_national_gates",
+        "_national_frame_gate",
+        "_national_batched_gate",
+        "_national_tail_survival",
         # The ACS local tool's batched sites, where the battery decides.
         "_battery_evaluate",
         # The shadow sites.
@@ -99,9 +105,6 @@ _HELPERS = frozenset(
         "shadow_check",
         "shadow_not_run",
         "shadow_value",
-        "_shadow_frame_gate",
-        "_observe_frame_gate",
-        "_shadow_tail_survival",
     }
 )
 

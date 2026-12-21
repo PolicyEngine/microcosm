@@ -490,6 +490,9 @@ def _imputed_puf_wages(
         n_estimators=8,
         seed=0,
         tail_bound_diagnostics=[],
+        # These tests compare predictor designs on the draws; the donor-level
+        # pin that rescales the leg has its own tests.
+        donor_level_pin_outputs=(),
     )
     person = imputed.table("person")
     detail = person[support_channel_column("person")].eq(PUF_TAX_DETAIL_SUPPORT_CHANNEL)

@@ -26,6 +26,12 @@ from microcosm.build.us_runtime.puf_aggregate_records import (
 from microcosm.build.us_runtime.release_input_coverage import (
     us_release_reform_coverage_probes,
 )
+from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
+
+# The battery calls these at the thresholds us/gates.json declares.
+us_domestic_production_ald_signal_gate = at_declared_thresholds(
+    us_domestic_production_ald_signal_gate, "us_national_domestic_production_ald"
+)
 
 
 class _ResolvedWeights:
