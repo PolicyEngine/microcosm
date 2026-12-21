@@ -10,14 +10,19 @@ dependencies = [
     # fail only at import.
     "microcosm-frame>=0.1,<0.2",
     "microcosm-graph>=0.1,<0.2",
-    # 1.9 or later: the lock holds 1.9.1, and the recorded QRF output digests
-    # and parity pins hold its values. 1.9 bins the sign classifier's
-    # (HistGradientBoostingClassifier's) inputs at new edges (scikit-learn
-    # PR 29641), so 1.8 imputes other values for the same seed (microcosm#1893).
+    # 1.10 or later: the lock holds 1.10.0, which computes a weighted fit's
+    # bin edges with one call per column (scikit-learn PR 34248) where 1.9
+    # made one call per edge, so the sign classifier's
+    # (HistGradientBoostingClassifier's) weighted fits bin their inputs much
+    # faster, at the same edges (microcosm#2239). On the same code 1.10.0
+    # imputes the same values as 1.9.1, so the recorded QRF output digests
+    # were not recorded again. 1.9 bins the sign classifier's inputs at new
+    # edges (scikit-learn PR 29641), so 1.8 imputes other values for the same
+    # seed (microcosm#1893).
     # No upper bound: the lock fixes the version, and a lock change fails the
     # tests that compare recorded versions with uv.lock until their values are
     # recorded again.
-    "scikit-learn>=1.9",
+    "scikit-learn>=1.10",
     # 1.5 stores each leaf's training rows without padding them to the longest
     # leaf's (zillow/quantile-forest#201) and requires scikit-learn 1.9.
     # microcosm.fit.qrf uses only its public interface and passes

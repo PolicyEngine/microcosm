@@ -51,12 +51,17 @@ The heavy dependencies (`scikit-learn`, `quantile-forest`) live here, never in
 `microcosm-frame`: an analyst doing imputation installs this shard; an analyst
 doing only calibration never pulls them.
 
-`scikit-learn` needs 1.9 or later (`>=1.9`) and has no upper bound; the
-workspace lock holds 1.9.1. 1.9 bins the inputs of the sign classifier (the
+`scikit-learn` needs 1.10 or later (`>=1.10`) and has no upper bound; the
+workspace lock holds 1.10.0. The sign classifier (the
 `HistGradientBoostingClassifier` that decides whether an imputed value is
-zero, positive or negative) at new edges (scikit-learn PR 29641), and some
-tree splits moved, so 1.8 imputes other values for the same seed
-(microcosm#1893).
+zero, positive or negative) is fitted with sample weights. 1.10 computes a
+weighted fit's bin edges with one call per input column (scikit-learn
+PR 34248), where 1.9 made one call per edge and sorted the column each time:
+a weighted fit on 55 columns of 207,692 rows bins them in 0.4 seconds of CPU
+time instead of 40, at the same edges, and imputes the same values as 1.9.1
+(microcosm#2239). 1.9 bins the classifier's inputs at new edges
+(scikit-learn PR 29641), and some tree splits moved, so 1.8 imputes other
+values for the same seed (microcosm#1893).
 
 `quantile-forest` needs 1.5 (`>=1.5,<1.6`); the workspace lock holds 1.5.0,
 which requires scikit-learn 1.9. 1.5 stores each tree's leaf training rows one
