@@ -1,9 +1,17 @@
 """ACS-row SSI and Medicaid take-up for the retained ACS local lane
-(microcosm#1022), with stubbed engine pre-pass values."""
+(microcosm#1022), with stubbed engine pre-pass values.
+
+The step hands its engine callables a person mask and the columns to set,
+and places what they return by person ID (tracker task 3.1 · 4). The stubs
+build their view from the frame, the mask and the columns as the release
+tool does, and return their values in reverse person order.
+"""
 
 from __future__ import annotations
 
 import copy
+import gc
+import tracemalloc
 
 import numpy as np
 import pandas as pd
@@ -15,12 +23,14 @@ from microcosm.build.us_runtime import (
 from microcosm.build.us_runtime.acs_local_ssi_medicaid_take_up import (
     ACS_LOCAL_SSI_MEDICAID_TAKE_UP_GATE_NAME,
     ACS_LOCAL_SSI_MEDICAID_TAKE_UP_ISSUE,
+    ACS_LOCAL_SSI_MEDICAID_TAKE_UP_READS,
     acs_local_ssi_medicaid_take_up_assignment,
     with_recorded_acs_local_ssi_medicaid_take_up,
 )
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
+from microcosm.build.us_runtime.take_up_engine_view import take_up_engine_view
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.frame_contents import (
     frame_columns_in_other_memory,
@@ -198,18 +208,32 @@ def _targets(
     return ssi, pd.DataFrame(rows)
 
 
-def _stubs(calls: list | None = None):
-    def uncapped(view: Frame) -> np.ndarray:
-        if calls is not None:
-            calls.append(("uncapped_ssi", view.table("person").copy()))
-        return view.table("person")[UNCAPPED].to_numpy()
+def _by_person_id(person: pd.DataFrame, column: str) -> pd.Series:
+    """``column`` of ``person`` by person ID, in reverse person order: the
+    step must place engine values by ID, not by position."""
 
-    def eligible(view: Frame) -> np.ndarray:
-        if calls is not None:
-            calls.append(("is_medicaid_eligible", view.table("person").copy()))
-        return view.table("person")[ELIGIBLE].to_numpy()
+    return pd.Series(
+        person[column].to_numpy(), index=person["person_id"].to_numpy()
+    ).iloc[::-1]
 
-    return uncapped, eligible
+
+def _stubs(frame: Frame, calls: list | None = None):
+    """The step's engine callables over ``frame``: each builds the view of
+    the persons it is handed, as the release tool does, and returns its stub
+    column by person ID."""
+
+    def stub(variable: str, column: str):
+        def call(mask: np.ndarray, columns) -> pd.Series:
+            person = take_up_engine_view(frame, mask, columns, entity="person").table(
+                "person"
+            )
+            if calls is not None:
+                calls.append((variable, person.copy()))
+            return _by_person_id(person, column)
+
+        return call
+
+    return stub("uncapped_ssi", UNCAPPED), stub("is_medicaid_eligible", ELIGIBLE)
 
 
 def _assign(frame: Frame, *, seed: int = 5, calls: list | None = None, **targets):
@@ -225,7 +249,7 @@ def _assign_to(
     seed: int = 5,
     calls: list | None = None,
 ):
-    uncapped, eligible = _stubs(calls)
+    uncapped, eligible = _stubs(frame, calls)
     return with_acs_local_ssi_medicaid_take_up(
         frame,
         seed=seed,
@@ -673,27 +697,36 @@ def test_engine_prepass_reads_donor_then_acs_households() -> None:
     assert not final_ssi.all()
 
 
-def test_each_views_second_engine_call_sees_its_first_but_for_ssi_take_up() -> None:
-    """Both engine callables get the same view object for each view, and
-    between its two calls the stage changes only the ACS view's SSI take-up
-    cells. Pooled take-up runs (tracker task 2.5 · 2) rely on this: the
-    Medicaid run reuses the batch files its view's SSI run wrote, with the
-    SSI take-up cells as the view holds them when the Medicaid run starts."""
+def test_each_views_second_engine_call_is_handed_its_first_but_for_ssi_take_up() -> (
+    None
+):
+    """Both engine callables are handed the same person mask for each view,
+    and the same columns but for the ACS view's SSI take-up, which the step
+    assigned between its two calls. Pooled take-up runs (tracker task
+    2.5 · 2) rely on this: the Medicaid run reuses the batch files its view's
+    SSI run wrote, with the SSI take-up cells it is handed."""
 
     frame = _frame(n_donor=40, n_acs_households=600)
-    seen: list = []
+    person = frame.table("person")
+    acs = person[TAG].eq(ACS_2024_1YR_SPINE).to_numpy()
+    acs_ids = person.loc[acs, "person_id"].to_numpy()
+    handed: list = []
 
     def record(column: str):
-        def call(view: Frame) -> np.ndarray:
-            seen.append(
-                (view, {entity: view.table(entity).copy() for entity in view.entities})
+        def call(mask: np.ndarray, columns) -> pd.Series:
+            handed.append(
+                (
+                    np.array(mask, copy=True),
+                    {name: values.copy() for name, values in columns.items()},
+                )
             )
-            return view.table("person")[column].to_numpy()
+            view = take_up_engine_view(frame, mask, columns, entity="person")
+            return _by_person_id(view.table("person"), column)
 
         return call
 
     ssi, medicaid = _targets(frame)
-    with_acs_local_ssi_medicaid_take_up(
+    result, _ = with_acs_local_ssi_medicaid_take_up(
         frame,
         seed=5,
         ssi_band_targets=ssi,
@@ -701,23 +734,181 @@ def test_each_views_second_engine_call_sees_its_first_but_for_ssi_take_up() -> N
         uncapped_ssi=record(UNCAPPED),
         medicaid_eligibility=record(ELIGIBLE),
     )
-    assert len(seen) == 4
-    for first, second, changed in ((0, 1, ()), (2, 3, (SSI,))):
-        first_view, first_tables = seen[first]
-        second_view, second_tables = seen[second]
-        assert second_view is first_view
-        assert set(second_tables) == set(first_tables)
-        for entity, table in first_tables.items():
-            pd.testing.assert_frame_equal(
-                second_tables[entity].drop(
-                    columns=list(changed) if entity == "person" else []
-                ),
-                table.drop(columns=list(changed) if entity == "person" else []),
-            )
-            assert list(second_tables[entity].columns) == list(table.columns)
-            assert second_tables[entity].dtypes.equals(table.dtypes)
-    # The ACS view's SSI take-up cells are what changed.
-    assert not seen[3][1]["person"][SSI].equals(seen[2][1]["person"][SSI])
+    assert len(handed) == 4
+    (
+        (donor_ssi_mask, donor_ssi_columns),
+        (donor_medicaid_mask, donor_medicaid_columns),
+    ) = handed[:2]
+    assert donor_ssi_mask.dtype == np.bool_
+    assert np.array_equal(donor_ssi_mask, ~acs)
+    assert np.array_equal(donor_medicaid_mask, ~acs)
+    # The donor households are evaluated with their stored cells.
+    assert donor_ssi_columns == {} and donor_medicaid_columns == {}
+    (acs_ssi_mask, acs_ssi_columns), (acs_medicaid_mask, acs_medicaid_columns) = handed[
+        2:
+    ]
+    assert np.array_equal(acs_ssi_mask, acs)
+    assert np.array_equal(acs_medicaid_mask, acs)
+    assert sorted(acs_ssi_columns) == sorted(acs_medicaid_columns) == [MEDICAID, SSI]
+    for columns in (acs_ssi_columns, acs_medicaid_columns):
+        for values in columns.values():
+            assert np.array_equal(values.index.to_numpy(), acs_ids)
+            assert values.dtype == np.bool_
+    pd.testing.assert_series_equal(
+        acs_medicaid_columns[MEDICAID], acs_ssi_columns[MEDICAID]
+    )
+    # Missing take-up reads True for the SSI run; the Medicaid run is handed
+    # the SSI take-up the step assigned.
+    assert acs_ssi_columns[SSI].all() and acs_ssi_columns[MEDICAID].all()
+    final_ssi = result.table("person").loc[acs, SSI].to_numpy(dtype=bool)
+    assert np.array_equal(acs_medicaid_columns[SSI].to_numpy(), final_ssi)
+    assert not final_ssi.all()
+
+
+def test_the_step_reads_only_the_columns_it_names() -> None:
+    """A frame of only the columns the module names, besides each table's
+    ID, the person memberships and the person origin tag, gives the same
+    assignment and receipt: the step reads nothing else of the frame. The
+    engine stubs read the whole frame, as the release tool's callables build
+    their views from the frame it holds."""
+
+    frame = _frame(n_donor=40, n_acs_households=600)
+    ssi, medicaid = _targets(frame)
+    uncapped, eligible = _stubs(frame)
+    memberships = {
+        US_SCHEMA.membership_column(group) for group in US_SCHEMA.group_entities
+    }
+
+    def read(entity: str, column: str) -> bool:
+        if column == f"{entity}_id":
+            return True
+        if entity == "person" and (column in memberships or column == TAG):
+            return True
+        return column in ACS_LOCAL_SSI_MEDICAID_TAKE_UP_READS.get(entity, ())
+
+    kept = {
+        entity: [
+            column for column in frame.table(entity).columns if read(entity, column)
+        ]
+        for entity in frame.entities
+    }
+    # The frame holds more than the step reads, so the check removes columns.
+    assert any(len(kept[entity]) < len(frame.table(entity).columns) for entity in kept)
+    narrow = Frame(
+        {entity: frame.table(entity)[kept[entity]] for entity in frame.entities},
+        frame.schema,
+        {"household": frame.weights_for("household")},
+    )
+    results = [
+        with_acs_local_ssi_medicaid_take_up(
+            given,
+            seed=5,
+            ssi_band_targets=ssi,
+            medicaid_state_targets=medicaid,
+            uncapped_ssi=uncapped,
+            medicaid_eligibility=eligible,
+        )
+        for given in (frame, narrow)
+    ]
+    (whole, whole_receipt), (reduced, reduced_receipt) = results
+    pd.testing.assert_frame_equal(
+        acs_local_ssi_medicaid_take_up_assignment(reduced),
+        acs_local_ssi_medicaid_take_up_assignment(whole),
+    )
+    assert reduced_receipt == whole_receipt
+
+
+#: Person columns the step never reads, added to measure what it copies.
+_UNREAD_COLUMNS = 300
+
+
+def _with_unread_person_columns(frame: Frame, count: int) -> Frame:
+    person = frame.table("person")
+    unread = pd.DataFrame(
+        np.random.default_rng(3).random((len(person), count)),
+        columns=[f"unread_{position}" for position in range(count)],
+        index=person.index,
+    )
+    return _with_person(frame, pd.concat([person, unread], axis=1))
+
+
+def _stored_engine_values(frame: Frame):
+    """Engine callables that return the stub columns by person ID and build
+    no view, so a measurement of the step counts only the step's copies."""
+
+    person = frame.table("person")
+    person_ids = person["person_id"].to_numpy()
+
+    def stub(column: str):
+        stored = person[column].to_numpy()
+
+        def call(mask: np.ndarray, _columns) -> pd.Series:
+            return pd.Series(stored[mask], index=person_ids[mask])
+
+        return call
+
+    return stub(UNCAPPED), stub(ELIGIBLE)
+
+
+def _peak_allocation(run) -> int:
+    """Bytes ``run()`` allocates at its peak, by ``tracemalloc``, after one
+    run outside the measurement."""
+
+    run()
+    gc.collect()
+    tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        baseline, _ = tracemalloc.get_traced_memory()
+        run()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    return peak - baseline
+
+
+def test_the_step_copies_no_whole_person_rows() -> None:
+    """Person columns the step does not read add nothing to what it
+    allocates: it reads each column it needs, not the donor's or the ACS
+    persons' whole rows (tracker task 3.1 · 4). Half the persons are ACS
+    persons and half donors, so a whole-row copy of either group, or of the
+    ACS rows after the assignment, would allocate about half the unread
+    columns' bytes. The same holds for the assignment table the release tool
+    records."""
+
+    narrow = _frame(n_donor=6000, n_acs_households=3000)
+    wide = _with_unread_person_columns(narrow, _UNREAD_COLUMNS)
+    ssi, medicaid = _targets(narrow)
+    unread_bytes = int(
+        wide.table("person")[
+            [f"unread_{position}" for position in range(_UNREAD_COLUMNS)]
+        ]
+        .memory_usage(index=False)
+        .sum()
+    )
+
+    def step(frame: Frame):
+        uncapped, eligible = _stored_engine_values(frame)
+        return lambda: with_acs_local_ssi_medicaid_take_up(
+            frame,
+            seed=5,
+            ssi_band_targets=ssi,
+            medicaid_state_targets=medicaid,
+            uncapped_ssi=uncapped,
+            medicaid_eligibility=eligible,
+        )
+
+    step_growth = _peak_allocation(step(wide)) - _peak_allocation(step(narrow))
+    assigned_wide, _ = step(wide)()
+    assigned_narrow, _ = step(narrow)()
+    assignment_growth = _peak_allocation(
+        lambda: acs_local_ssi_medicaid_take_up_assignment(assigned_wide)
+    ) - _peak_allocation(
+        lambda: acs_local_ssi_medicaid_take_up_assignment(assigned_narrow)
+    )
+
+    assert step_growth < 0.05 * unread_bytes, (step_growth, unread_bytes)
+    assert assignment_growth < 0.05 * unread_bytes, (assignment_growth, unread_bytes)
 
 
 def test_refuses_incomplete_donor_take_up_cells() -> None:
@@ -939,23 +1130,46 @@ def test_refuses_inputs_it_cannot_assign_from(how, match) -> None:
 def test_refuses_misaligned_engine_values() -> None:
     frame = _frame(n_donor=40, n_acs_households=300)
     ssi, medicaid = _targets(frame)
-    with pytest.raises(ValueError, match="uncapped_ssi value"):
-        with_acs_local_ssi_medicaid_take_up(
-            frame,
-            seed=1,
-            ssi_band_targets=ssi,
-            medicaid_state_targets=medicaid,
-            uncapped_ssi=lambda view: np.ones(3),
-            medicaid_eligibility=lambda view: np.ones(view.n("person"), dtype=bool),
-        )
+    person_ids = frame.table("person")["person_id"].to_numpy()
+
+    def every_person(mask: np.ndarray, value) -> pd.Series:
+        return pd.Series(value, index=person_ids[mask])
+
+    def eligible(mask: np.ndarray, _columns) -> pd.Series:
+        return every_person(mask, True)
+
+    def unknown_person(mask: np.ndarray, _columns) -> pd.Series:
+        values = every_person(mask, 1.0)
+        return values.set_axis([*values.index[:-1], -1])
+
+    def repeated_person(mask: np.ndarray, _columns) -> pd.Series:
+        values = every_person(mask, 1.0)
+        return values.set_axis([*values.index[:-1], values.index[0]])
+
+    misaligned = (
+        lambda _mask, _columns: pd.Series(np.ones(3)),
+        lambda mask, _columns: every_person(mask, 1.0).to_numpy(),
+        unknown_person,
+        repeated_person,
+    )
+    for uncapped in misaligned:
+        with pytest.raises(ValueError, match="uncapped_ssi value"):
+            with_acs_local_ssi_medicaid_take_up(
+                frame,
+                seed=1,
+                ssi_band_targets=ssi,
+                medicaid_state_targets=medicaid,
+                uncapped_ssi=uncapped,
+                medicaid_eligibility=eligible,
+            )
     with pytest.raises(ValueError, match="state enrollment targets"):
         with_acs_local_ssi_medicaid_take_up(
             frame,
             seed=1,
             ssi_band_targets=ssi,
             medicaid_state_targets=medicaid.iloc[:0],
-            uncapped_ssi=lambda view: np.zeros(view.n("person")),
-            medicaid_eligibility=lambda view: np.ones(view.n("person"), dtype=bool),
+            uncapped_ssi=lambda mask, _columns: every_person(mask, 0.0),
+            medicaid_eligibility=eligible,
         )
 
 

@@ -545,10 +545,12 @@ EXPECTED_HASHES = {
     # draws and the immigration stage gains cited humanitarian stock targets.
     # microcosm#1928's adult-band fence for the L0+refit arm, in ssi_take_up's
     # docstring, moves both again through its attested bytes; no draw changes.
+    # The capital-gains tail reads its input tables without copying them, which
+    # moves both seed digests again: its attested bytes change; no draw does.
     # One check file per country (microcosm#2174) moves both again: attested
     # modules name us/checks.json.
-    "seed_map": 'a39b549171ef11871e339ec866865b054dea84f1ae06752da59f8643452df666',
-    "seed_protocol": '7d2a100f4fb619e835bffb081778ee5ded8acfc5dc7b2ce5a6d5d7946124e3bc',
+    "seed_map": '74d381402d11d85a3f8737e09e655111a979cc968c0153d5fa48fc47cceee692',
+    "seed_protocol": 'c51c800846add930394149df49bc41457bf8fa6fadaa617c9cb86090d6ee62d8',
     "source_manifest": 'cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e',
     "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

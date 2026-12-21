@@ -626,11 +626,13 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # floor in ssi_take_up move it again.
     # microcosm#1928's adult-band fence for the L0+refit arm, in ssi_take_up's
     # docstring, moves it again.
+    # The capital-gains tail reading its input tables without copying them
+    # moves it again: its bytes change, and no draw does.
     # One check file per country (microcosm#2174) moves it again: attested
     # modules name us/checks.json.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '0820c54106cc0beeb83c2c98f325e43fce703385c199635b75f36aa691c8d0df'
+        == 'efeb7c7d96da9aa11a4aa8cb7ee82f8395f62770f8629834d6d5952f91425321'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

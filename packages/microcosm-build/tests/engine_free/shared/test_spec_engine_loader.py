@@ -83,10 +83,12 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # now attested, moves it again through the seed protocol.
     # microcosm#1928's adult-band fence for the L0+refit arm, in ssi_take_up's
     # docstring, moves it again through the seed protocol.
+    # The capital-gains tail reading its input tables without copying them moves
+    # it again through the seed protocol; no draw changes.
     # One check file per country (microcosm#2174) moves it again: the package
     # declares us/checks.json, and attested modules name it.
     assert first.spec_sha256 == (
-        '4f59202a20cd20858aa0535828a9e98564e99ceef5d9864a34bf6706047616ad'
+        'e85c7760ebe9ffaab1069ac38a466f851d249561f91ef3e79ad16a99bf448c2d'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

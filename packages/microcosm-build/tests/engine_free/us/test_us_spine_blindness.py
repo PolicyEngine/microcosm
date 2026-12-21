@@ -677,6 +677,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "support_provenance.py",
         "take_up.py",
         "take_up_contract.py",
+        # The view an ACS local take-up step's engine callable runs on: the
+        # masked persons' households with the handed columns set by ID.
+        # Reads no provenance tag and treats no population.
+        "take_up_engine_view.py",
         "target_aging.py",
         # The units, worker plan and worker entry points of the release's
         # target compilation in the shared worker pool; reads no frame and

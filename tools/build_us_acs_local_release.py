@@ -426,6 +426,7 @@ from microcosm.build.us_runtime.snap_fill_asset_propensity import (
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
 )
+from microcosm.build.us_runtime.take_up_engine_view import take_up_engine_view
 from microcosm.calibrate import StoredTargetRows
 from microcosm.calibrate.target_rows import household_values
 from microcosm.data import build_checks
@@ -2408,23 +2409,73 @@ def _needs_county_soi_support(args, geographies) -> bool:
     )
 
 
-def _soi_agi_by_household(frame, simulation, period: int) -> np.ndarray:
-    """Mask each tax unit before the same household sum as the state SOI row."""
+def _soi_filed_agi(simulation, period: int) -> tuple[np.ndarray, np.ndarray]:
+    """Each tax unit's ID and its AGI where it files a return, 0 where it does
+    not, as the state SOI row masks it."""
 
-    import build_us_fiscal_refresh_release as fiscal
-
-    ids = np.asarray(simulation.calculate("tax_unit_id", period))
-    if not np.array_equal(ids, frame.table("tax_unit")["tax_unit_id"].to_numpy()):
-        raise RuntimeError("The AGI pass's tax_unit_id order differs from the frame.")
+    tax_unit_ids = np.asarray(simulation.calculate("tax_unit_id", period))
     filers = np.asarray(simulation.calculate(SOI_FILER_VARIABLE, period), dtype=bool)
     agi = np.asarray(
         simulation.calculate("adjusted_gross_income", period), dtype=np.float64
     )
+    return tax_unit_ids, agi * filers
+
+
+def _household_soi_agi(
+    frame, tax_unit_ids: np.ndarray, filed_agi: np.ndarray
+) -> np.ndarray:
+    """Sum each tax unit's filed AGI into its household, as the state SOI row
+    does; refuse tax units in another order than the frame's."""
+
+    import build_us_fiscal_refresh_release as fiscal
+
+    if not np.array_equal(
+        tax_unit_ids, frame.table("tax_unit")["tax_unit_id"].to_numpy()
+    ):
+        raise RuntimeError("The AGI pass's tax_unit_id order differs from the frame.")
     return fiscal._collapse_tax_unit(
-        agi * filers,
+        filed_agi,
         fiscal._tax_unit_to_household_positions(frame),
         frame.n("household"),
     )
+
+
+def _soi_agi_by_household(frame, simulation, period: int) -> np.ndarray:
+    """Mask each tax unit before the same household sum as the state SOI row."""
+
+    return _household_soi_agi(frame, *_soi_filed_agi(simulation, period))
+
+
+def _soi_agi_batch(
+    part, *, period: int, batch: int, batches: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """One household batch of the county AGI pass on policyengine-us.
+
+    Returns the household IDs and tax-unit IDs the engine read, in its order,
+    and each tax unit's filed AGI (:func:`_soi_filed_agi`). The engine is
+    checked for population aggregates and released before this returns.
+    :func:`_chunked_soi_agi` checks both ID orders against the batch frame.
+    """
+
+    import build_us_fiscal_refresh_release as fiscal
+    from policyengine_us import Microsimulation
+
+    simulation = Microsimulation(
+        dataset=fiscal._dataset_from_frame(
+            part, assert_no_formula_owned_columns=False, period_only=True
+        )
+    )
+    with checked_batch_engine(
+        simulation,
+        refuse_population_aggregates=True,
+        batch=batch,
+        batches=batches,
+        work="county SOI AGI",
+        remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    ):
+        household_ids = np.asarray(simulation.calculate("household_id", period))
+        tax_unit_ids, filed_agi = _soi_filed_agi(simulation, period)
+    return household_ids, tax_unit_ids, filed_agi
 
 
 def _household_agi(
@@ -2483,9 +2534,12 @@ def _household_agi(
 
 
 def _chunked_soi_agi(frame, *, period, hh_chunk, batch, prepare_chunk=None):
-    """Run bounded simulations for R2 or the pre-check's already filled frame."""
-    import build_us_fiscal_refresh_release as fiscal
-    from policyengine_us import Microsimulation
+    """Run bounded simulations for R2 or the pre-check's already filled frame.
+
+    Each batch runs in :func:`_soi_agi_batch`; this checks that the engine
+    read the batch's households and tax units in the frame's order before
+    summing each tax unit's filed AGI into its household.
+    """
 
     if min(hh_chunk, batch) <= 0:
         raise ValueError("--hh-chunk and --batch must be positive for county SOI AGI.")
@@ -2518,26 +2572,15 @@ def _chunked_soi_agi(frame, *, period, hh_chunk, batch, prepare_chunk=None):
                 if len(batches) == 1
                 else select_households_by_position(chunk, rows)
             )
-            simulation = Microsimulation(
-                dataset=fiscal._dataset_from_frame(
-                    part, assert_no_formula_owned_columns=False, period_only=True
-                )
+            batch_household_ids, tax_unit_ids, filed_agi = _soi_agi_batch(
+                part, period=period, batch=number, batches=len(batches)
             )
-            with checked_batch_engine(
-                simulation,
-                refuse_population_aggregates=True,
-                batch=number,
-                batches=len(batches),
-                work="county SOI AGI",
-                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
-            ):
-                got = np.asarray(simulation.calculate("household_id", period))
-                if not np.array_equal(got, household_ids[low + rows]):
-                    raise RuntimeError(
-                        "The AGI pass's household_id order differs from the frame."
-                    )
-                agi[low + rows] = _soi_agi_by_household(part, simulation, period)
-            del simulation, part
+            if not np.array_equal(batch_household_ids, household_ids[low + rows]):
+                raise RuntimeError(
+                    "The AGI pass's household_id order differs from the frame."
+                )
+            agi[low + rows] = _household_soi_agi(part, tax_unit_ids, filed_agi)
+            del batch_household_ids, tax_unit_ids, filed_agi, part
             collect_batch_garbage()
         del chunk
         collect_pass_garbage()
@@ -4769,10 +4812,12 @@ def _acs_engine_values(
     (input-schema projection plus reviewed-null fill), then the fiscal lane's
     batched helper evaluates ``variable`` in chunks of ``hh_chunk``
     households, so the pre-pass holds one chunk's simulation at a time. The
-    view is the stage's own copy of those households, so both contract steps
-    edit it in place (the classifier of :func:`project_input_only`, without
-    its copy): the pre-pass never holds a second copy of the rows, and the
-    donor view (about 5% of persons) is freed before the ACS view is built.
+    view is the callable's own copy of those households, built for this call
+    by :func:`_take_up_engine_values`, so both contract steps edit it in
+    place (the classifier of :func:`project_input_only`, without its copy):
+    the pre-pass never holds a second copy of the rows, and each view is
+    freed when its call returns, so the donor views (about 5% of persons)
+    are gone before an ACS view is built.
     """
 
     import build_us_fiscal_refresh_release as release_tool
@@ -4964,10 +5009,13 @@ class _TakeUpEngineRuns:
     """The engine runs of a take-up step (tracker task 2.5 · 2): the SSI and
     Medicaid step's, and the SNAP step's (microcosm#1712 part B).
 
-    ``values(view, variable=...)`` is what a step's engine callables call.
-    Each call prepares the view in place, as a serial run does, and computes
-    ``variable`` for each of its persons, or for each of its SPM units for
-    the SNAP month share (:data:`_TAKE_UP_ENGINE_FUNCTIONS`):
+    ``values(view, variable=...)`` is what a step's engine callables call:
+    the SSI and Medicaid step's on the view each builds from the frame, the
+    person mask and the columns the step hands it
+    (:func:`_take_up_engine_values`), the SNAP step's on the view the step
+    builds. Each call prepares the view in place, as a serial run does, and
+    computes ``variable`` for each of its persons, or for each of its SPM
+    units for the SNAP month share (:data:`_TAKE_UP_ENGINE_FUNCTIONS`):
 
     - with no ``workers`` request (as in tests of the step), the national
       release tool's batch loop runs in this process
@@ -4985,8 +5033,9 @@ class _TakeUpEngineRuns:
       writes each household batch of the view to a file of its own in
       ``batch_directory`` (``MaterializeChunkFiles``), unless the files of the
       last view written hold the same view, divided the same way: the
-      Medicaid run reuses the files its view's SSI run wrote, and its jobs
-      carry each batch's SSI take-up cells as the view holds them now. The
+      Medicaid run's view differs from its SSI run's only in the SSI take-up
+      cells, so it reuses the files the SSI run wrote, and its jobs carry
+      each batch's SSI take-up cells as the view holds them now. The
       batches run in the shared worker pool; their values are placed by
       person, or by SPM unit, as the batch loop places them.
 
@@ -5459,9 +5508,10 @@ def _prepass_view_contract(view, *, summary_path: Path, system=None) -> None:
     """Materialize's engine-pass contract on a pre-pass view, in place.
 
     The classifier of :func:`project_input_only`, without its copy, then the
-    reviewed-null fill. The view is the stage's own copy of its households,
-    so both steps edit it in place: a pre-pass never holds a second copy of
-    the rows. A column a later materialize stage assigns reads its engine
+    reviewed-null fill. The caller hands a view that is its own copy of
+    its households (a take-up callable's :func:`take_up_engine_view`), so
+    both steps edit it in place: a pre-pass never holds a second copy of the
+    rows. A column a later materialize stage assigns reads its engine
     default where it is still null (:func:`_with_prepass_pending_defaults`).
     Only such a cell needs the policyengine-us tax-benefit system here, so
     ``system`` is built for it alone when not given; otherwise the
@@ -5521,6 +5571,24 @@ def _acs_engine_aca_tax_units(
     return table
 
 
+def _take_up_engine_values(frame, engine: _TakeUpEngineRuns, *, variable: str):
+    """The SSI and Medicaid step's engine callable for ``variable``.
+
+    Given a person mask and the person columns to set, it builds the view of
+    the masked persons' households from ``frame`` with those columns
+    (:func:`take_up_engine_view`), has ``engine`` compute ``variable`` for
+    each of the view's persons, and returns the values by person ID. The view
+    is freed when it returns.
+    """
+
+    def values(mask, columns) -> pd.Series:
+        view = take_up_engine_view(frame, mask, columns, entity="person")
+        person_ids = np.array(view.table("person")["person_id"].to_numpy(), copy=True)
+        return pd.Series(engine.values(view, variable=variable), index=person_ids)
+
+    return values
+
+
 def _with_local_ssi_medicaid_take_up(
     frame,
     *,
@@ -5541,6 +5609,10 @@ def _with_local_ssi_medicaid_take_up(
     materialization. The ACS targets are what the donor rows leave of the SSA
     and CMS counts on the pooled weights, measured with the same two engine
     passes over the donor households (microcosm#1060 review).
+
+    The step hands each engine callable a person mask and the columns to
+    set; the callable builds its view from ``frame`` with them
+    (:func:`_take_up_engine_values`).
 
     With ``workers``, the materialize stage's request to plan its pools
     (:class:`_LocalPoolPlanning`), each engine run's pool is planned when the
@@ -5575,9 +5647,11 @@ def _with_local_ssi_medicaid_take_up(
                 ssi_band_targets=targets["ssi_band_targets"],
                 medicaid_state_targets=targets["medicaid_state_targets"],
                 medicaid_substitutions=targets["medicaid_substitutions"],
-                uncapped_ssi=lambda view: engine.values(view, variable="uncapped_ssi"),
-                medicaid_eligibility=lambda view: engine.values(
-                    view, variable="is_medicaid_eligible"
+                uncapped_ssi=_take_up_engine_values(
+                    frame, engine, variable="uncapped_ssi"
+                ),
+                medicaid_eligibility=_take_up_engine_values(
+                    frame, engine, variable="is_medicaid_eligible"
                 ),
             )
         except ValueError as exc:
@@ -5689,6 +5763,27 @@ def _with_recorded_ssi_medicaid_take_up(frame, receipt: dict, path: Path):
         ) from exc
 
 
+def _take_up_aca_tax_units(frame, *, summary_path: Path, hh_chunk: int):
+    """The ACA step's engine callable.
+
+    Given a person mask, the tax-unit columns to set and the target tables,
+    it builds the view of the masked persons' households from ``frame`` with
+    those columns (:func:`take_up_engine_view`) and returns the fiscal lane's
+    ACA tax-unit table over it, with each row's ``tax_unit_id``
+    (:func:`_acs_engine_aca_tax_units`). The view is freed when it returns.
+    """
+
+    def table(mask, columns, tables) -> pd.DataFrame:
+        return _acs_engine_aca_tax_units(
+            take_up_engine_view(frame, mask, columns, entity="tax_unit"),
+            tables,
+            summary_path=summary_path,
+            hh_chunk=hh_chunk,
+        )
+
+    return table
+
+
 def _with_local_aca_take_up(
     frame, *, seed: int, targets: dict, summary_path: Path, hh_chunk: int
 ):
@@ -5708,6 +5803,10 @@ def _with_local_aca_take_up(
     into the receipt, a failure is logged, and the stage goes on; a grade
     that cannot run is recorded as a failure, with the battery's line. Only
     an input the stage cannot run on stops it.
+
+    The step hands its engine callable a person mask and the tax-unit columns
+    to set; the callable builds its view from ``frame`` with them
+    (:func:`_take_up_aca_tax_units`).
     """
 
     started = time.time()
@@ -5716,8 +5815,8 @@ def _with_local_aca_take_up(
             frame,
             seed=seed,
             target_tables=targets["target_tables"],
-            aca_tax_units=lambda view, tables: _acs_engine_aca_tax_units(
-                view, tables, summary_path=summary_path, hh_chunk=hh_chunk
+            aca_tax_units=_take_up_aca_tax_units(
+                frame, summary_path=summary_path, hh_chunk=hh_chunk
             ),
             period=PERIOD,
         )
@@ -6298,11 +6397,23 @@ def _local_materialize_workers(args) -> _LocalPoolPlanning:
 
 @_local_gate_stage("materialize")
 def do_materialize(
-    args, *, report_pool: Callable[[str, dict[str, object]], None] | None = None
+    args,
+    *,
+    worker_setup: Callable[[ModuleType], None] | None = None,
+    report_pool: Callable[[str, dict[str, object]], None] | None = None,
 ) -> None:
-    """The ``materialize`` stage. ``report_pool``, when given, receives each
-    of the stage's pools' plan and, once the pool has closed, its report
-    (``main`` sends them to telemetry, tracker task 3.1 · 2)."""
+    """Run the ``materialize`` stage for ``args``.
+
+    ``worker_setup``, a module-level function, goes to the SSI and Medicaid
+    and the SNAP take-up steps and to the engine pass's chunks: each pool
+    worker calls it with the national release tool before its first batch or
+    chunk. A build passes none; tests install stand-in engines with it.
+
+    ``report_pool``, when given, receives each of the stage's pools' plan
+    and, once the pool has closed, its report (``main`` sends them to
+    telemetry, tracker task 3.1 · 2).
+    """
+
     from scipy import sparse
 
     from microcosm.build.us_runtime import target_nesting
@@ -6439,6 +6550,7 @@ def do_materialize(
         hh_chunk=args.hh_chunk,
         workers=materialize_workers,
         batch_directory=args.checkpoint_dir / TAKE_UP_BATCH_DIRECTORY,
+        worker_setup=worker_setup,
         report_pool=report_pool,
     )
     del ssi_medicaid_targets
@@ -6480,6 +6592,7 @@ def do_materialize(
         hh_chunk=args.hh_chunk,
         workers=materialize_workers,
         batch_directory=args.checkpoint_dir / SNAP_TAKE_UP_BATCH_DIRECTORY,
+        worker_setup=worker_setup,
         report_pool=report_pool,
     )
     del snap_targets
@@ -6529,6 +6642,7 @@ def do_materialize(
         fills_manifest_path=args.checkpoint_dir / "reviewed_null_fills.json",
         workers=materialize_workers,
         chunk_directory=args.checkpoint_dir / "materialize_chunks",
+        worker_setup=worker_setup,
         report_pool=report_pool,
     ) as chunks:
         frame = chunks.frame_after_chunks(frame)

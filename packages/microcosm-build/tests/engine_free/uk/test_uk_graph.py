@@ -1325,6 +1325,7 @@ _KERNEL_CORE_NAMES: dict[tuple[str, str], str] = {
         item: GRAPH_RECORD_REASONS[item]
         for item in (
             ("microcosm.graph.decl", "ArtifactType"),
+            ("microcosm.graph.decl", "Owned"),
             ("microcosm.graph.decl", "StructuralDelta"),
             ("microcosm.graph.kernel", "KernelRole"),
             ("microcosm.graph.kernel", "Capabilities"),

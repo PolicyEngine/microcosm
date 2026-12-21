@@ -342,3 +342,74 @@ def test_a_declared_licence_is_validated_and_copied_into_the_header() -> None:
         broken["resources"].append(_licence_entry(**bad))
         with pytest.raises(ValueError, match="licence must carry"):
             validate_vendor_selections(broken)
+
+
+def _probe_fact(name: str, concept: str) -> dict:
+    return {
+        "aggregate_fact_key": f"ledger.aggregate_fact.v2:{name}",
+        "semantic_fact_key": f"ledger.semantic_fact.v2:{name}",
+        "observed_measure": {"source_concept": concept, "source_name": "x"},
+        "geography": {"id": "K02000001", "level": "country"},
+        "period": {"type": "calendar_year", "value": 2024},
+        "layout": {},
+        "value": 1.0,
+    }
+
+
+def _probe_entry(resource: str, *concepts: str) -> dict:
+    return {
+        "resource": resource,
+        "purpose": "p",
+        "consumers": [],
+        "planned_consumers": ["c"],
+        "selections": [
+            {
+                "label": concept,
+                "selector": {"source_concept": concept},
+                "expected_row_count": 1,
+            }
+            for concept in concepts
+        ],
+    }
+
+
+def test_vendor_resource_reads_an_index_as_it_reads_the_rows() -> None:
+    from microcosm.build.ledger_targets import LedgerFactIndex
+
+    facts = [_probe_fact("one", "x.y"), _probe_fact("two", "x.z")]
+    entry = _probe_entry("probe.json", "x.z", "x.y")
+    pin = load_uk_chronicle_feed()
+
+    from_index = vendor_resource(entry, LedgerFactIndex.build(facts), pin=pin)
+
+    assert from_index.payload == vendor_resource(entry, facts, pin=pin).payload
+
+
+def test_vendor_all_reads_every_resource_through_one_index(monkeypatch) -> None:
+    from microcosm.build.ledger_targets import LedgerFactIndex
+    from microcosm.build.uk_runtime import ledger_fact_vendoring
+
+    facts = [_probe_fact("one", "x.y"), _probe_fact("two", "x.z")]
+    register = {
+        "resources": [
+            _probe_entry("first.json", "x.y"),
+            _probe_entry("second.json", "x.z"),
+        ]
+    }
+    handed: list[object] = []
+    original = ledger_fact_vendoring.vendor_resource
+
+    def recording(entry, facts, **kwargs):
+        handed.append(facts)
+        return original(entry, facts, **kwargs)
+
+    monkeypatch.setattr(ledger_fact_vendoring, "vendor_resource", recording)
+
+    results = ledger_fact_vendoring.vendor_all(
+        register, facts, pin=load_uk_chronicle_feed()
+    )
+
+    assert [result.resource for result in results] == ["first.json", "second.json"]
+    assert len(handed) == 2
+    assert isinstance(handed[0], LedgerFactIndex)
+    assert handed[1] is handed[0]

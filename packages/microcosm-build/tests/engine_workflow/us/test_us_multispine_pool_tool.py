@@ -461,9 +461,11 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # immigration kernel and its frozen legacy schedule move it again.
             # microcosm#1928's adult-band fence for the L0+refit arm, in
             # ssi_take_up's docstring, moves it again through the seed protocol.
+            # The capital-gains tail reading its input tables without copying
+            # them moves it again through the seed protocol; no draw changes.
             # One check file per country (microcosm#2174) moves it again: the
             # package declares us/checks.json, and attested modules name it.
-            "spec_sha256": '4a47858b2bc19477cadbba00f615f7c62952dbe1a9791d88f3530fc99c35c3c4',
+            "spec_sha256": '21f544ff307c7f667536ea954f04e2304d228e1976829c49c1c720f8b9484d34',
         },
     }
 
