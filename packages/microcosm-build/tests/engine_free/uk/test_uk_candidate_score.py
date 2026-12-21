@@ -951,6 +951,48 @@ class _ResolverHoldingAStandIn:
         self.simulation = None
 
 
+@pytest.mark.parametrize("prune", [True, False])
+def test_each_file_s_measures_and_columns_take_the_caller_s_band_edges(
+    monkeypatch, tmp_path, prune
+):
+    """Inside each preparation, the measures are resolved and the scored
+    columns prepared on the caller's band edges (#803): the new file's, each
+    probe of the published file, and the published file's last preparation."""
+
+    pytest.importorskip("tables")
+    candidate, reference = _twins(tmp_path) if prune else _both_measures(tmp_path)
+    contract = _registry()
+    resolved: list[object] = []
+    prepared: list[object] = []
+    resolve = candidate_score.resolve_target_measures
+    prepare = candidate_score.prepare_uk_target_frame
+
+    def resolving(*args, **kwargs):
+        resolved.append(kwargs.get("band_edge_registry"))
+        return resolve(*args, **kwargs)
+
+    def preparing(*args, **kwargs):
+        prepared.append(kwargs.get("band_edge_registry"))
+        return prepare(*args, **kwargs)
+
+    monkeypatch.setattr(candidate_score, "resolve_target_measures", resolving)
+    monkeypatch.setattr(candidate_score, "prepare_uk_target_frame", preparing)
+    _evaluate(
+        candidate,
+        reference,
+        measure_resolver_factory=lambda path, frame: _ResolverHoldingAStandIn(
+            [], [], []
+        ),
+        band_edge_registry=contract,
+        prune_reference_unresolvable_measures=prune,
+    )
+
+    # The published file's first probe raises before its columns are prepared.
+    assert len(resolved) == (3 if prune else 2)
+    assert len(prepared) == 2
+    assert all(edges is contract for edges in resolved + prepared)
+
+
 def test_no_stand_in_simulation_is_alive_when_a_file_s_columns_are_prepared(
     monkeypatch, tmp_path
 ):
