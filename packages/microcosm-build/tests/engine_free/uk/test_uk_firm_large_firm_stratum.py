@@ -149,6 +149,8 @@ def _build(paths: dict[str, Path], output: Path, *, on: bool, seed: int = 42):
             sut_input_ratio=True,
             legal_status_counts=True,
             public_headcount_by_industry_dir=paths["public_industry"],
+            bpe_mid_headcount=True,
+            out_of_frame_no_employees=True,
             **options,
         )
     built["stderr"] = stderr.getvalue()
