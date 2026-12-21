@@ -563,6 +563,55 @@ def test_a_pandas_write_into_a_pandas_subclass_leaves_the_frame_unchanged() -> N
     before.assert_unchanged(frame)
 
 
+#: Interval columns, with an interval to write over their first one. pandas
+#: keeps an interval column's bounds in two arrays of their own, of numbers or
+#: of dates, and has no view of such a column.
+_INTERVAL_COLUMNS: dict[str, tuple[Callable[[], pd.Series], pd.Interval]] = {
+    "numbers": (
+        lambda: pd.Series(pd.arrays.IntervalArray.from_breaks([0, 1, 2, 3])),
+        pd.Interval(5, 6),
+    ),
+    "dates": (
+        lambda: pd.Series(
+            pd.arrays.IntervalArray.from_breaks(pd.date_range("2023-01-01", periods=4))
+        ),
+        pd.Interval(pd.Timestamp("1999-01-01"), pd.Timestamp("1999-01-02")),
+    ),
+}
+
+
+@pytest.mark.parametrize("column_array", tuple(_COLUMN_ARRAYS))
+@pytest.mark.parametrize("bounds", tuple(_INTERVAL_COLUMNS))
+@pytest.mark.parametrize("accessor", tuple(_ACCESSORS))
+def test_an_item_write_into_a_taken_interval_column_leaves_the_frame_unchanged(
+    accessor: str, bounds: str, column_array: str
+) -> None:
+    """Review round 2: an item write into an interval column's bounds reached
+    every later table the frame returned."""
+
+    build_column, replacement = _INTERVAL_COLUMNS[bounds]
+    frame = _frame(build_column())
+    stored_tables = {
+        name: frame._tables[name].assign(**{f"{name}_interval": build_column()})
+        for name in ("person", "household")
+    }
+    frame = frame.replace_tables(
+        **stored_tables,
+        jobs=frame._link_tables["jobs"].assign(jobs_interval=build_column()),
+    )
+    before = _FrameContents(frame)
+    taken = _ACCESSORS[accessor](frame)
+    column = (
+        taken
+        if isinstance(taken, pd.Series)
+        else taken[next(name for name in taken if name.endswith("_interval"))]
+    )
+
+    _write_item(_COLUMN_ARRAYS[column_array](column), replacement)
+
+    before.assert_unchanged(frame)
+
+
 def test_a_deep_copy_of_a_taken_table_can_be_written_into() -> None:
     frame = _frame()
     before = _FrameContents(frame)
