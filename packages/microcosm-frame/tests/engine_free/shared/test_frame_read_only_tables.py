@@ -710,6 +710,41 @@ def test_taking_tables_does_not_change_the_size_of_a_pickled_frame() -> None:
     assert len(pickle.dumps(frame)) == size_before
 
 
+def test_a_frame_pickled_again_after_unpickling_gives_the_same_bytes() -> None:
+    """Its float64 columns and its weights share one dtype object.
+
+    Unpickling gives them one new dtype object between them. ``Weights``
+    rebuilt its vector with numpy's own float64 dtype object instead, so
+    pickle wrote that dtype out a second time and a household batch file read
+    back from its bytes pickled to other bytes (CI's engine-free shard 4).
+    """
+
+    pickled = pickle.dumps(_frame(), protocol=pickle.HIGHEST_PROTOCOL)
+    unpickled = pickle.loads(pickled)
+    for take in _ACCESSORS.values():
+        take(unpickled)
+
+    assert pickle.dumps(unpickled, protocol=pickle.HIGHEST_PROTOCOL) == pickled
+
+
+@pytest.mark.parametrize("accessor", _TABLE_ACCESSORS)
+def test_taken_columns_and_weights_keep_the_stored_dtype_object(accessor: str) -> None:
+    """Before this change a frame returned its stored arrays themselves."""
+
+    frame = pickle.loads(pickle.dumps(_frame()))
+    taken = _ACCESSORS[accessor](frame)
+    stored = {**frame._tables, **frame._link_tables}
+    stored_table = next(
+        table for table in stored.values() if table.columns.equals(taken.columns)
+    )
+    float64_column = next(name for name in taken if name.endswith("_float64"))
+    stored_dtype = stored_table[float64_column].to_numpy().dtype
+    assert stored_dtype is not np.dtype("float64")  # unpickled, not numpy's own
+
+    assert taken[float64_column].to_numpy().dtype is stored_dtype
+    assert frame.weights_for("household").values.dtype is stored_dtype
+
+
 def test_an_unpickled_taken_table_refuses_a_write_until_it_is_copied() -> None:
     """NumPy restores a read-only array as read-only, and pandas then writes
     into it in place, because the reference that made it copy first is not
