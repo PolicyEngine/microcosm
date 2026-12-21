@@ -935,6 +935,7 @@ class UKFullGateKernel(KernelBase):
         import microcosm.calibrate.target as calibrate_target
         import microcosm.frame.materialize as frame_materialize
         import microcosm.graph.canonical as canonical_encoder
+        from microcosm.diagnostics import check_constants
         from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
 
         from .. import gate_battery, gates, input_mass, stage_evidence
@@ -965,6 +966,7 @@ class UKFullGateKernel(KernelBase):
                     "code": source_hash(
                         sys.modules[__name__],
                         gate_battery,
+                        check_constants,
                         gates,
                         input_mass,
                         battery_bindings,
@@ -1537,6 +1539,7 @@ class UKFullHoldoutKernel(KernelBase):
         import microcosm.calibrate.target as calibrate_target
         import microcosm.calibrate.target_loss_rules as calibrate_target_loss_rules
         import microcosm.calibrate.target_sets as calibrate_target_sets
+        from microcosm.diagnostics import check_constants
         from microcosm.frame import table_copies as frame_table_copies
         from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
 
@@ -1644,6 +1647,7 @@ class UKFullHoldoutKernel(KernelBase):
                         geography_constants,
                         calibrate_artifacts,
                         gate_battery,
+                        check_constants,
                         stage_evidence,
                         canonical_json,
                         # The holdout rebuilds the problem inputs

@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
+from microcosm.diagnostics import check_constants
 from microcosm.graph import (
     ArtifactInput,
     ArtifactOutput,
@@ -518,6 +519,7 @@ class UKSpineGateKernel(KernelBase):
                     "code": source_hash(
                         type(self),
                         gate_battery,
+                        check_constants,
                         battery_bindings,
                         stage_health,
                         gates,

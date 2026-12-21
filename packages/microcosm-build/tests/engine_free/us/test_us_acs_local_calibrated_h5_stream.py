@@ -470,7 +470,7 @@ def _whole_frame_reference(module, args, weights, out_path: Path, manifest: Path
         frame, identity, args.checkpoint_dir
     )
     projected, dropped = module.project_input_only(frame, period=module.PERIOD)
-    fills, _ = module.fill_reviewed_nulls(
+    projected, fills, _ = module.fill_reviewed_nulls(
         projected,
         module._staging_summary_path(args),
         manifest_path=manifest,

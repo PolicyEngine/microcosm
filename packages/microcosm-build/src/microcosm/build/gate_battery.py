@@ -90,6 +90,7 @@ from microcosm.build.gates import (
     weights_audit_gate,
 )
 from microcosm.build.trace import compute_composition_fingerprint
+from microcosm.diagnostics.check_constants import CHECK_FAIL_CLOSED_DETAIL_KEY_SET
 from microcosm.frame import Frame
 
 __all__ = [
@@ -542,7 +543,11 @@ DEFAULT_REGISTRY: Mapping[str, GateBinding] = {
 
 
 class GateStatus(enum.Enum):
-    """Exactly one per declared gate entry, in every report."""
+    """Exactly one per declared gate entry, in every report.
+
+    The values are ``CHECK_OUTCOME_STATUSES`` of ``microcosm.diagnostics``, in
+    order; ``test_check_constants_consistency.py`` holds them equal.
+    """
 
     PASSED = "passed"
     FAILED = "failed"
@@ -635,27 +640,20 @@ class GateOutcome:
         }
 
 
-#: Detail keys only the battery's fail-closed paths write on a failed result:
-#: the evaluator raised (:func:`_evaluate_gate`), returned something other
-#: than a ``GateResult`` or a result under another name, or the gate's
-#: evidence could not be attested, whether the gate passed or failed
-#: (:func:`_resolve_entry`). A result carrying one is a gate that could not
-#: measure, or whose measurement cannot be attested, not a measured failure.
-#: The UK release contract, which does not import this shard, mirrors the set
-#: as ``microcosm.data.contract._UK_GATE_BATTERY_FAIL_CLOSED_DETAIL_KEYS``.
-_FAIL_CLOSED_DETAIL_KEYS = frozenset(
-    {"evaluation_error", "evidence_error", "returned_type", "returned_gate"}
-)
-
-
 def _measured_failure(outcome: GateOutcome) -> bool:
     """Whether ``outcome`` is a failure its gate measured: what a waiver may
-    excuse. A failure the battery failed closed is not one."""
+    excuse. A failure the battery failed closed is not one: its details carry
+    one of the keys only the battery's fail-closed paths write
+    (``CHECK_FAIL_CLOSED_DETAIL_KEYS`` in ``microcosm.diagnostics``), because
+    the evaluator raised (:func:`_evaluate_gate`), returned something other
+    than a ``GateResult`` or a result under another name, or the gate's
+    evidence could not be attested, whether the gate passed or failed
+    (:func:`_resolve_entry`)."""
 
     return (
         outcome.status is GateStatus.FAILED
         and outcome.result is not None
-        and not (_FAIL_CLOSED_DETAIL_KEYS & set(outcome.result.details))
+        and CHECK_FAIL_CLOSED_DETAIL_KEY_SET.isdisjoint(outcome.result.details)
     )
 
 

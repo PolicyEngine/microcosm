@@ -1250,18 +1250,19 @@ The new provenance contract is:
   assembled source record; the PUF-detail clone is identified by its clone
   index rather than by changing the source channel.
 
-`Frame.table()` exposes mutable pandas tables, so the provenance columns are
-not made read-only by the dataframe API. Enforcement instead uses a private,
-deeply frozen frame-metadata receipt. At assembly it records the declared
-channel set and the native row count for every entity/channel pair. Assembly
-output, PUF clone entry/output, the completeness gate, and the by-origin
-battery validate live channels and clone-index-zero row counts against that
-receipt. They also require every person's channel to agree with each linked
-group row, including its household. An unknown or forged channel, a drifted
-native count, a missing receipt on an assembled frame, or a cross-grain
-mismatch raises `ValueError` that names the assembly manifest. US runtime
-frame rebuilds carry the receipt whenever they carry the source frame's mass
-log, and a structural test rejects a mass-log-preserving rebuild that drops it.
+`Frame.table()` returns read-only tables, but an operator can still build a
+frame with other provenance columns, so the dataframe API does not protect
+them. Enforcement instead uses a private, deeply frozen frame-metadata receipt.
+At assembly it records the declared channel set and the native row count for
+every entity/channel pair. Assembly output, PUF clone entry/output, the
+completeness gate, and the by-origin battery validate live channels and
+clone-index-zero row counts against that receipt. They also require every
+person's channel to agree with each linked group row, including its household.
+An unknown or forged channel, a drifted native count, a missing receipt on an
+assembled frame, or a cross-grain mismatch raises `ValueError` that names the
+assembly manifest. US runtime frame rebuilds carry the receipt whenever they
+carry the source frame's mass log, and a structural test rejects a
+mass-log-preserving rebuild that drops it.
 
 Assembly, provenance reporting, gap-fill routing, completeness, and the
 by-origin battery may read source channels. Population operators must not. In

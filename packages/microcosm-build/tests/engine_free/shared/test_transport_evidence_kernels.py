@@ -140,6 +140,12 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # calibrate calls for target rows stored before calibration.
         "microcosm.calibrate.stored_rows",
         "microcosm.diagnostics.catalogs",
+        # microcosm#2156: the microcosm.diagnostics package imports the check
+        # values (check_constants, which gate_battery also imports) and the
+        # check results and verification report models.
+        "microcosm.diagnostics.check_constants",
+        "microcosm.diagnostics.check_results",
+        "microcosm.diagnostics.verification_report",
         # microcosm#1490: microcosm.fit exports its categorical classifier,
         # held-out scores and keyed donors, so a binding that imports the
         # package reaches them.
@@ -239,6 +245,10 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1683: microcosm.frame.bundle imports the shared-column
         # check, so a binding that reaches the frame bundle reaches it.
         "microcosm.frame.shared_columns",
+        # microcosm#2198: microcosm.frame.bundle and weights import the
+        # read-only views that a frame returns, which import table_copies.
+        "microcosm.frame.read_only",
+        "microcosm.frame.table_copies",
         # microcosm#2139: us_runtime.acs_inputs selects rows of a pooled
         # table's named columns with this module's selected_rows.
         "microcosm.frame.table_rows",
@@ -619,6 +629,9 @@ class TestImplementationHashes:
                 "microcosm.calibrate.hierarchy",
                 "microcosm.frame.schema",
                 "microcosm.frame.weights",
+                # microcosm#2198: Weights hands out read-only values.
+                "microcosm.frame.read_only",
+                "microcosm.frame.shared_columns",
                 "microcosm.graph.canonical",
                 "microcosm.build.transport.evidence_contract",
             ),

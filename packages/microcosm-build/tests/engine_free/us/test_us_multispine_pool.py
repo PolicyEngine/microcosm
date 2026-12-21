@@ -1928,7 +1928,7 @@ def test_source_finalizer_rejects_formula_owned_outputs_before_deferred_inputs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     frame = _source_frame()
-    frame.table("person")["weeks_worked"] = 52.0
+    frame = frame.with_columns("person", weeks_worked=52.0)
     receipts = {
         operator: _single_post_clone_source_receipt(operator)
         for operator in POOL_POST_CLONE_SOURCE_OPERATOR_ORDER
@@ -2397,7 +2397,8 @@ def test_pool_bedroom_cohort_requires_housing_and_classifier_eligibility(
             ] = False
         else:
             household.loc[household.household_id.eq(excluded_id), "TYPEHUGQ"] = 2
-        return produced
+        produced = produced.replace_tables(household=household)
+        return produced.replace_tables(person=person)
 
     def bedrooms(frame, donor, *, seed, household_mask):
         observed.append(household_mask.copy())
@@ -2518,8 +2519,7 @@ def test_pool_bedrooms_with_no_eligible_cps_households_preserve_nulls(
 
     def housing(frame, **kwargs):
         produced = real_housing(frame, **kwargs)
-        produced.table("household")["state_fips"] = np.nan
-        return produced
+        return produced.with_columns("household", state_fips=np.nan)
 
     def unexpected_classifier(*args, **kwargs):
         raise AssertionError("an empty recipient cohort must not fit a classifier")
@@ -2558,6 +2558,7 @@ def test_terminal_guard_rejects_stale_weeks_after_real_hours_projection() -> Non
     asec = _real_pre_clone_source_frame()
     asec_person = asec.table("person")
     asec_person["weeks_worked"] = asec_person["WKSWORK"].astype(np.float64)
+    asec = asec.replace_tables(person=asec_person)
     assembled = assemble_spines(
         {"asec": asec, "acs": _source_frame(offset=100.0)},
         household_mass_shares={"asec": 0.5, "acs": 0.5},
@@ -2619,6 +2620,7 @@ def test_preclone_hours_signal_gate_rejects_implausible_producer_surface() -> No
     person["weekly_hours_worked_before_lsr"] = [60.0, 65.0, 70.0, 75.0]
     person["hours_worked_last_week"] = [55.0, 60.0, 65.0, 70.0]
     person["weeks_worked"] = [40.0, 44.0, 48.0, 52.0]
+    asec = asec.replace_tables(person=person)
     assembled = assemble_spines(
         {"asec": asec, "acs": _source_frame(offset=100.0)},
         household_mass_shares={"asec": 0.5, "acs": 0.5},

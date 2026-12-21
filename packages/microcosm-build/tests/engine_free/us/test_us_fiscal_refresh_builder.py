@@ -18770,7 +18770,7 @@ def test_export_frame_rejects_generated_formula_owned_columns(
 
     generated = ("AK", "ar_agi", "mi_surtax")
     for column in generated:
-        small_frame.table("person")[column] = 0.0
+        small_frame = small_frame.with_columns("person", **{column: 0.0})
     monkeypatch.setattr(builder, "_FORMULA_OWNED_GATE_ADAPTER", index)
 
     with pytest.raises(

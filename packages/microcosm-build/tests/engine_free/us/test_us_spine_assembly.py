@@ -226,7 +226,9 @@ def test_assembly_manifest_is_immutable_and_detects_channel_forgery() -> None:
     with pytest.raises(TypeError):
         manifest["channels"] = ("forged_source",)
 
-    assembled.table("person").loc[0, "person_support_channel"] = "forged_source"
+    person = assembled.table("person")
+    person.loc[0, "person_support_channel"] = "forged_source"
+    assembled = assembled.replace_tables(person=person)
     with pytest.raises(ValueError, match="assembly manifest.*unknown channel"):
         validate_assembly_provenance(
             assembled,
@@ -241,6 +243,7 @@ def test_assembly_manifest_detects_declared_channel_count_drift() -> None:
     )
     person = assembled.table("person")
     person.loc[0, "person_support_channel"] = "acs"
+    assembled = assembled.replace_tables(person=person)
 
     with pytest.raises(
         ValueError,
@@ -261,6 +264,7 @@ def test_assembly_manifest_detects_cross_grain_channel_disagreement() -> None:
     # Preserve every per-channel count while assigning two people to the
     # opposite source from their linked households.
     person.loc[[0, 2], "person_support_channel"] = ["acs", "asec"]
+    assembled = assembled.replace_tables(person=person)
 
     with pytest.raises(ValueError, match="cross-grain.*person/household"):
         validate_assembly_provenance(
@@ -312,6 +316,7 @@ def test_assembly_provenance_rejects_malformed_clone_indices_before_casting(
     copy_row = person.index[person[column].eq(PUF_TAX_DETAIL_CLONE_INDEX)][0]
     person[column] = person[column].astype(np.float64)
     person.loc[copy_row, column] = bad_index
+    cloned = cloned.replace_tables(person=person)
 
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
@@ -336,6 +341,7 @@ def test_assembly_provenance_readers_accept_integral_float_clone_indices() -> No
         table = cloned.table(entity)
         column = support_clone_index_column(entity)
         table[column] = table[column].astype(np.float64)
+        cloned = cloned.replace_tables(**{entity: table})
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
         assert validate_assembly_provenance(
@@ -555,6 +561,7 @@ def test_clone_rejects_fractional_assembled_source_ids_without_truncation() -> N
     person = assembled.table("person")
     person["person_source_id"] = person["person_source_id"].astype(np.float64)
     person.loc[0, "person_source_id"] = 1.5
+    assembled = assembled.replace_tables(person=person)
 
     with pytest.raises(
         ValueError,

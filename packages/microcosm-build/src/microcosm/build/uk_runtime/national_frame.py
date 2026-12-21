@@ -1450,9 +1450,10 @@ def _uk_gate_surface(frame: Frame) -> _UKGateSurface:
 def validate_uk_national_frame(frame: Frame) -> None:
     """Structural revalidation plus the UK residue, at every seam.
 
-    ``Frame.table`` returns the stored tables, not copies, so a stage that
-    mutates them in place can break the invariants construction proved —
-    the retired shadow-carrier validator rechecked structure at every seam,
+    ``Frame.table`` returns a new table that cannot change the stored one,
+    but a write into ``Frame._tables``, or by ``ufunc.at``, can still break
+    the invariants construction proved — the retired shadow-carrier
+    validator rechecked structure at every seam,
     and this validator must be no weaker: it re-runs every constructor
     invariant via :meth:`Frame.revalidate`, then checks what only the UK
     contract knows — the exact export schema (person/benunit/household,

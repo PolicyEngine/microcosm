@@ -279,6 +279,7 @@ class UKBoundSpineKernel(KernelBase):
     )
 
     def implementation_hash(self) -> str:
+        from microcosm.diagnostics import check_constants
         from microcosm.frame import materialize as frame_materialize
         from microcosm.frame import table_copies as frame_table_copies
         from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
@@ -313,6 +314,7 @@ class UKBoundSpineKernel(KernelBase):
             content_identity,
             hmrc_uprating,
             gate_battery,
+            check_constants,
             gates,
             input_mass,
             trace,

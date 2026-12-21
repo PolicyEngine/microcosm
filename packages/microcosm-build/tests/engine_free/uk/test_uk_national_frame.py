@@ -322,17 +322,31 @@ def test_validate_rejects_mass_log_total_disagreement() -> None:
         validate_uk_national_frame(frame)
 
 
+def _set_stored_column(table_name: str, column: str, value: object):
+    """A write of ``value`` into ``column`` of a table the frame stores."""
+
+    def corrupt(stored: dict) -> None:
+        # Through a name, which pandas does not mistake for a write into a
+        # temporary copy.
+        table = stored[table_name]
+        table[column] = value
+
+    return corrupt
+
+
 @pytest.mark.parametrize(
     "corrupt",
     [
-        lambda f: f.table("person").__setitem__("person_household_id", 999),
-        lambda f: f.table("person").loc.__setitem__((0, "person_id"), 2),
-        lambda f: f.table("benunit").loc.__setitem__((0, "benunit_id"), 201),
-        lambda f: f.table("household").sort_values(
+        _set_stored_column("person", "person_household_id", 999),
+        lambda stored: stored["person"].loc.__setitem__((0, "person_id"), 2),
+        lambda stored: stored["benunit"].loc.__setitem__((0, "benunit_id"), 201),
+        lambda stored: stored["household"].sort_values(
             "household_id", ascending=False, inplace=True, ignore_index=True
         ),
-        lambda f: f.table("person").__setitem__("region", "LONDON"),
-        lambda f: f.table("person").drop(columns=["person_benunit_id"], inplace=True),
+        _set_stored_column("person", "region", "LONDON"),
+        lambda stored: stored["person"].drop(
+            columns=["person_benunit_id"], inplace=True
+        ),
     ],
     ids=[
         "dangling_household_membership",
@@ -344,12 +358,13 @@ def test_validate_rejects_mass_log_total_disagreement() -> None:
     ],
 )
 def test_validate_fails_closed_on_post_construction_corruption(corrupt) -> None:
-    """Frame.table returns stored internals; a stage mutating them in place
-    must be caught at the next seam, exactly as the retired shadow-carrier
-    validator caught it — never validated through and shipped."""
+    """A write into the tables a frame stores, which only a private attribute
+    reaches, must be caught at the next seam, exactly as the retired
+    shadow-carrier validator caught it — never validated through and
+    shipped."""
 
     frame = _frame()
-    corrupt(frame)
+    corrupt(frame._tables)
     with pytest.raises((ValueError, KeyError)):
         validate_uk_national_frame(frame)
 

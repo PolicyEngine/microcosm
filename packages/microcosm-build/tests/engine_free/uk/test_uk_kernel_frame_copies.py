@@ -282,11 +282,11 @@ def test_the_kernel_frame_shares_no_memory_with_its_context(builder):
 
 @pytest.mark.parametrize("builder", BUILDERS)
 def test_a_pandas_write_into_the_kernel_frame_is_made_in_place(builder):
-    # Nothing else refers to the Frame's tables and strata, so pandas writes
-    # into their memory rather than copying first, as into the old Frame.
+    # Nothing else refers to the tables and strata the Frame stores, so pandas
+    # writes into their memory rather than copying first, as into the old Frame.
     build, _ = BUILDERS[builder]
     frame = build(_context(_population("int64")))
-    targets = {entity: frame.table(entity) for entity in UK_NATIONAL_SCHEMA.entities}
+    targets = {entity: frame._tables[entity] for entity in UK_NATIONAL_SCHEMA.entities}
 
     def addresses():
         located = {
@@ -298,7 +298,7 @@ def test_a_pandas_write_into_the_kernel_frame_is_made_in_place(builder):
         }
         located["strata"] = [
             array.__array_interface__["data"][0]
-            for array in column_arrays(frame.strata)
+            for array in column_arrays(frame._strata)
         ]
         return located
 
@@ -309,7 +309,7 @@ def test_a_pandas_write_into_the_kernel_frame_is_made_in_place(builder):
         for name, dtype in table.dtypes.items():
             if not isinstance(dtype, pd.CategoricalDtype):
                 _write_with_loc(table, name)
-    _write_with_loc(frame.strata, None)
+    _write_with_loc(frame._strata, None)
 
     assert addresses() == before
 
@@ -359,7 +359,7 @@ def _write_into_categories_array(values, name):
     categories[0] = categories[1]
 
 
-#: Writes a kernel might make into a column of its own Frame. Some raise for
+#: Writes into a column of a table the kernel's Frame stores. Some raise for
 #: some column types (a read-only array, a ufunc a type lacks), and
 #: ``to_numpy()`` and ``np.asarray`` can return a separate converted array, so
 #: those two writes may land nowhere; every other write that does not raise
@@ -441,7 +441,7 @@ def test_a_write_into_a_person_column_changes_neither_context_nor_population(
     context_before = _context_digests(context)
     frame = build(context)
 
-    _write_and_check_it_landed(write, frame.table("person"), name)
+    _write_and_check_it_landed(write, frame._tables["person"], name)
 
     assert _context_digests(context) == context_before
     assert _population_digests(population) == population_before
@@ -477,7 +477,7 @@ def test_a_write_into_a_table_index_stays_in_the_frame_or_is_rejected(
     population_before = _population_digests(population)
     context_before = _context_digests(context)
     frame = build(context)
-    table = frame.table(entity)
+    table = frame._tables[entity]
     index_before = np.asarray(table.index).tolist()
 
     if not np.asarray(table.index).flags.writeable:
@@ -524,7 +524,7 @@ def test_a_write_into_the_strata_changes_neither_context_nor_population(
     context_before = _context_digests(context)
     frame = build(context)
 
-    _write_and_check_it_landed(write, frame.strata, None)
+    _write_and_check_it_landed(write, frame._strata, None)
 
     assert _context_digests(context) == context_before
     assert _population_digests(population) == population_before
