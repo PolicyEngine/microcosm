@@ -5376,6 +5376,35 @@ def test_a_selective_read_converts_long_integer_text_as_a_whole_read_does(
     assert chosen["beyond"].iloc[0] == float(2**70)
 
 
+def test_long_integer_text_beside_quoted_tabs_and_line_breaks_converts_as_before(
+    tmp_path: Path,
+) -> None:
+    """A quoted field holding a tab, a line break or a quote keeps its text
+    when a column of long integer text is read again, so pandas converts it
+    as in the whole read: a tab or line break around digits still reads as
+    that number."""
+
+    from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
+
+    tab = tmp_path / "survey.tab"
+    pins = _pinned_tab_file(
+        tab,
+        [
+            "SERNUM\tTABBED\tBROKEN\tQUOTED",
+            '1\t"\t5"\t"5\n"\t"5""x"',
+            "2\t92532813112654177\t92532813112654177\t92532813112654177",
+            "3\t\t7\t",
+        ],
+    )
+
+    chosen = read_pinned_tab(tab, pins, columns=("tabbed", "broken", "quoted"))
+    whole = read_pinned_tab(tab, pins)
+
+    pd.testing.assert_frame_equal(chosen, whole[list(chosen.columns)], check_exact=True)
+    assert chosen["tabbed"].tolist()[:2] == [5.0, float(92532813112654177)]
+    assert chosen["broken"].dtype == np.int64
+
+
 def test_a_selective_read_keeps_the_text_of_salsac_and_ucstart(
     tmp_path: Path,
 ) -> None:

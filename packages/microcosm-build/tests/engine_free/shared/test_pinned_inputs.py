@@ -257,6 +257,8 @@ def test_read_pinned_columns_refuses_missing_and_repeated_names(
         pinned_inputs.read_pinned_columns(tab, entry, ["SEX"])
     with pytest.raises(ValueError, match=r"missing required column\(s\): \['income'\]"):
         pinned_inputs.read_pinned_columns(tab, entry, ["weight", "income"])
+    with pytest.raises(ValueError, match="needs at least one column name"):
+        pinned_inputs.read_pinned_columns(tab, entry, [])
 
 
 def test_read_pinned_columns_checks_the_pin_first(tmp_path: Path) -> None:
