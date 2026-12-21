@@ -33,10 +33,6 @@ from microcosm.build.uk_runtime import (
     national_role,
     spine_build,
 )
-from microcosm.build.uk_runtime.calibration_run import (
-    UK_CALIBRATION_GATE_SCOPE,
-    UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS,
-)
 from microcosm.build.uk_runtime.chronicle_feed import (
     load_uk_chronicle_feed,
     require_committed_uk_chronicle_feed_pin,
@@ -77,6 +73,7 @@ from test_support.microcosm_build.telemetry import (
 from test_support.microcosm_build.uk_calibration_run import (  # noqa: F401
     _cgt_projection,
 )
+from test_support.microcosm_build.uk_check_parts import uk_part_ids
 from test_support.microcosm_build.uk_clone_first_frames import clone_first_frame
 from test_support.microcosm_build.uk_full_build_cli import (
     committed_registers_review_date,
@@ -110,7 +107,7 @@ def _bound_spine(tmp_path: Path, frame) -> Path:
         "gates": {
             entry.id: {"status": "passed", "criticality": entry.criticality}
             for entry in load_country_spec("uk").gates.gates
-            if entry.id in calibration_run.UK_SPINE_GATE_SCOPE
+            if entry.id in uk_part_ids("spine")
         },
     }
     report_path = input_h5.with_suffix(".spine_gates.json")
@@ -439,7 +436,7 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     assert calibration["weights"]["household_weight_kind"] == "calibrated"
     assert calibration["parameters"]["doctrine"]["epochs"] == 5
     assert record["gate_summary"] == {
-        gate_id: "passed" for gate_id in UK_CALIBRATION_GATE_SCOPE
+        gate_id: "passed" for gate_id in uk_part_ids("calibration")
     }
     assert record["staging_delivery"]["mode"] == "local_only"
     assert set(record["graph"]["artifacts"]) >= {
@@ -468,8 +465,9 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     # The calibration-seam gate report.
     report = json.loads(gates.read_text())
     assert report["posture"] == "calibration_seam"
-    assert set(report["scope_exclusions"]) == set(UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS)
-    assert set(report["gates"]) == set(UK_CALIBRATION_GATE_SCOPE)
+    assert "scope_exclusions" not in report
+    assert set(report["gates"]) == set(uk_part_ids("calibration"))
+    assert report["phases"] == ["calibration.end"]
     assert report["blocked_at_phase"] is None
     assert report["release_candidate"] is False
     assert report["release_evidence"] == {
@@ -543,9 +541,9 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
         manifest["parameters"]["doctrine"]["target_weight_rule"] == "loss_family_sized"
     )
     assert manifest["fit"]["national_by_family"][0]["family"] == "dwp_universal_credit"
-    assert manifest["gate"]["scope"] == list(UK_CALIBRATION_GATE_SCOPE)
+    assert manifest["gate"]["scope"] == list(uk_part_ids("calibration"))
     assert manifest["gate"]["posture"] == "calibration_seam"
-    assert set(manifest["gate"]["statuses"]) == set(UK_CALIBRATION_GATE_SCOPE)
+    assert set(manifest["gate"]["statuses"]) == set(uk_part_ids("calibration"))
     assert manifest["failing_gate_ids"] == []
     assert manifest["releasable"] is False
     assert manifest["release_posture"]["calibration_seam_gates_passed"] is True
@@ -1509,8 +1507,8 @@ def test_uk_national_role_blocks_on_a_failed_seam_gate(monkeypatch, tmp_path):
     gates = json.loads(
         (out / "build" / "microcosm_uk_2024_25.terminal_gates.json").read_text()
     )
-    assert gates["blocked_at_phase"] == "terminal"
-    assert gates["gates"]["uk_aggregate_admin"]["status"] == "failed"
+    assert gates["blocked_at_phase"] == "calibration.end"
+    assert gates["gates"]["uk_calibration_aggregate_admin"]["status"] == "failed"
     assert not (out / "artifacts" / "microcosm_uk_2024_25.h5").exists()
     assert not (out / "build_record.json").exists()
     assert (out / "build" / "calibration_diagnostics.json").is_file()
@@ -1520,7 +1518,9 @@ def test_uk_national_role_blocks_on_a_failed_seam_gate(monkeypatch, tmp_path):
     rows = load_spool_rows(out / "build" / "logbook-spool")
     assert rows[0].disposition == "failed"
     assert "candidate_blocked" in rows[0].phases_reached
-    assert rows[0].gate_verdicts["uk_aggregate_admin"]["verdict"] == "failed"
+    assert (
+        rows[0].gate_verdicts["uk_calibration_aggregate_admin"]["verdict"] == "failed"
+    )
 
 
 def test_uk_national_role_closes_a_seam_block_as_a_blocked_run(monkeypatch, tmp_path):
@@ -1546,12 +1546,16 @@ def test_uk_national_role_closes_a_seam_block_as_a_blocked_run(monkeypatch, tmp_
     runs = sorted(path.name for path in (out / "build" / "staging" / "runs").iterdir())
     bundle = validate_v2_bundle(out / "build" / "staging", runs[0])
     assert bundle["progress"]["status"] == "blocked"
-    assert bundle["progress"]["block"]["phase"] == "terminal"
-    assert "uk_aggregate_admin" in bundle["progress"]["block"]["blocking_gate_ids"]
+    assert bundle["progress"]["block"]["phase"] == "calibration.end"
+    assert (
+        "uk_calibration_aggregate_admin"
+        in bundle["progress"]["block"]["blocking_gate_ids"]
+    )
     checks = [
         e for e in bundle["events"] if e["stage_id"] == "release_check_evaluation"
     ]
-    assert checks[-1]["details"]["gate_statuses"]["uk_aggregate_admin"] == "failed"
+    statuses = checks[-1]["details"]["gate_statuses"]
+    assert statuses["uk_calibration_aggregate_admin"] == "failed"
     assert load_spool_rows(out / "build" / "logbook-spool")[0].disposition == "failed"
 
 

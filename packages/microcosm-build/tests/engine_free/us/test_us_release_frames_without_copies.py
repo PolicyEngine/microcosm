@@ -316,7 +316,7 @@ def _assert_target_frame_shares_the_base_tables(
         # tables are left as they were.
         pd.testing.assert_frame_equal(target_frame.table(entity), base_table)
         pd.testing.assert_frame_equal(base_frame.table(entity), base_table)
-        assert target_frame.table(entity) is not base_frame.table(entity)
+        assert target_frame._tables[entity] is not base_frame._tables[entity]
     # As before: the household weights and the strata, no mass log and no
     # metadata.
     assert target_frame.weighted_entities == ("household",)
@@ -396,7 +396,7 @@ def test_target_cache_load_shares_the_staged_tables(builder, tmp_path) -> None:
     # Each frame holds its own DataFrame objects, so a pandas write to one
     # does not reach the other, and the staged frame is left as it was.
     for entity in staged_frame.entities:
-        assert loaded_frame.table(entity) is not staged_frame.table(entity)
+        assert loaded_frame._tables[entity] is not staged_frame._tables[entity]
         pd.testing.assert_frame_equal(staged_frame.table(entity), staged_before[entity])
     # As before: the household weights and the strata, no mass log and no
     # metadata.

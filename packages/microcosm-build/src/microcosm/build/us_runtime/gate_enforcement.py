@@ -1,14 +1,15 @@
 """The shared gate battery deciding a US build tool's gates (microcosm#1585 item 11).
 
-PR 2 ran ``us/gates.json`` in shadow beside each US tool's own gates
+PR 2 ran ``us/checks.json`` in shadow beside each US tool's own gates
 (:mod:`microcosm.build.us_runtime.gate_shadow`). PR 3 makes the battery decide:
 each gate site evaluates its declared entry through one
-:class:`~microcosm.build.gate_battery.GateBatteryRun` per tool scope, and
+:class:`~microcosm.build.gate_battery.GateBatteryRun` per part of the check
+file (one per tool: ``base``, ``pool``, ``national``, ``local``), and
 stops the build only when the battery's rule blocks, under the run's posture,
 conditions and waivers. Moving an entry between ``release_blocking`` and
 ``diagnostic`` in the check file is then the whole switch.
 
-:class:`USGateEnforcement` holds one scope's run and offers three things:
+:class:`USGateEnforcement` holds one part's run and offers three things:
 
 - **A stage gate** (:meth:`USGateEnforcement.gate`). It evaluates entries
   where today's gate ran. When an outcome blocks, it records every earlier
@@ -55,9 +56,15 @@ import os
 import threading
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from functools import cache
 from pathlib import Path
 
-from microcosm.build.country_spec import GateSelectionSpec, GatesManifest
+from microcosm.build.country_spec import (
+    GateSelectionSpec,
+    GatesManifest,
+    SizeDependence,
+    load_gates_manifest,
+)
 
 # The battery's private rules for an entry a run's conditions exempt and for
 # a phase payload's outcome row are used as they are, so the carry between
@@ -74,6 +81,7 @@ from microcosm.build.gate_battery import (
     _exemption,
     _outcome_record,
     assemble_phase_report,
+    part_manifest,
 )
 from microcosm.build.gates import GateResult
 
@@ -86,15 +94,18 @@ __all__ = [
     "USGateEnforcement",
     "active_gate_enforcement",
     "current_gate_enforcement",
+    "gate_battery_report_name",
     "gate_battery_report_path",
     "stage_outcomes_path",
+    "us_part_digests",
+    "us_part_manifest",
 ]
 
 GATE_BATTERY_ENFORCEMENT_PRODUCER = "microcosm.build.us_runtime.gate_enforcement"
 #: The directory a tool writes its battery report into, beside its outputs,
 #: and its stage processes' saved outcomes into, beside their checkpoints.
 GATE_BATTERY_DIRECTORY = "gate_battery"
-#: ``<scope><suffix>``: the scope's schema-4 battery report.
+#: ``us_<part><suffix>``: the part's battery report.
 GATE_BATTERY_REPORT_SUFFIX = ".gate_battery_report.json"
 #: ``<stage><suffix>``: the outcomes one stage process evaluated.
 GATE_BATTERY_OUTCOMES_SUFFIX = ".outcomes.json"
@@ -111,15 +122,58 @@ def _plain_name(value: str, what: str) -> str:
     return value
 
 
-def gate_battery_report_path(directory: Path | str, scope: str) -> Path:
-    """The scope's battery report under ``directory``:
-    ``<directory>/gate_battery/<scope>.gate_battery_report.json``."""
+@cache
+def us_part_manifest(part: str) -> GatesManifest:
+    """One part of ``us/checks.json`` (``base``, ``pool``, ``national`` or
+    ``local``): its stages and entries
+    (:func:`~microcosm.build.gate_battery.part_manifest`).
 
-    return (
-        Path(directory)
-        / GATE_BATTERY_DIRECTORY
-        / f"{_plain_name(scope, 'scope')}{GATE_BATTERY_REPORT_SUFFIX}"
+    Raises:
+        ValueError: If the file declares no such part.
+    """
+
+    return part_manifest(load_gates_manifest("us"), part)
+
+
+def us_part_digests(part: str, registry: Mapping[str, GateBinding]) -> dict[str, str]:
+    """The part's three pinned digests, as its run would attest them.
+
+    The digests do not depend on a run's conditions, so the run states each
+    condition the part's entries apply under as true.
+    """
+
+    gates = us_part_manifest(part)
+    run = GateBatteryRun(
+        gates,
+        release_id="us-gate-part-digest-derivation",
+        report_path=Path(os.devnull),
+        release_candidate=False,
+        registry=registry,
+        conditions={
+            entry.applies_when.condition: True
+            for entry in gates.gates
+            if entry.applies_when is not None
+        },
     )
+    return {
+        "gates_manifest_sha256": run.gates_manifest_sha256,
+        "policy_sha256": run.policy_sha256,
+        "spec_fingerprint": run.spec_fingerprint,
+    }
+
+
+def gate_battery_report_name(part: str) -> str:
+    """The file name of ``part``'s battery report:
+    ``us_<part>.gate_battery_report.json``."""
+
+    return f"us_{_plain_name(part, 'part')}{GATE_BATTERY_REPORT_SUFFIX}"
+
+
+def gate_battery_report_path(directory: Path | str, part: str) -> Path:
+    """The part's battery report under ``directory``:
+    ``<directory>/gate_battery/us_<part>.gate_battery_report.json``."""
+
+    return Path(directory) / GATE_BATTERY_DIRECTORY / gate_battery_report_name(part)
 
 
 def stage_outcomes_path(directory: Path | str, stage: str) -> Path:
@@ -148,7 +202,7 @@ def _canonical(value: object) -> str:
 
 
 class USGateEnforcement:
-    """One US tool scope's battery, deciding the scope's gates.
+    """One part's battery, deciding the part's gates.
 
     Build it with the run's posture, conditions and waivers, arm it for the
     gate sites (:func:`active_gate_enforcement`), evaluate each site's entries
@@ -158,20 +212,21 @@ class USGateEnforcement:
     guard is written.
 
     Each entry is evaluated once on a run: here, or in an earlier stage
-    process whose outcomes this one loaded. The scope's
+    process whose outcomes this one loaded. The part's
     :class:`~microcosm.build.gate_battery.GateBatteryRun` holds both kinds
     (``run.stage_outcomes``), and the phases are assembled from what it
     holds.
 
     Args:
-        gates: The scope's manifest (``us_scoped_gate_manifest``).
-        scope: The scope's name, written into saved outcomes.
+        gates: The part's manifest (:func:`us_part_manifest`).
+        part: The part's name (``base``, ``pool``, ``national`` or
+            ``local``), written into saved outcomes.
         release_id: The build the report describes.
-        report_path: Where the battery writes its schema-4 report.
-        registry: The scope's bindings.
+        report_path: Where the battery writes its report.
+        registry: The part's bindings.
         release_candidate: Whether the build may ship. A release candidate
             cannot excuse absent evidence.
-        conditions: The run's value of each condition the scope's entries
+        conditions: The run's value of each condition the part's entries
             apply under (``applies_when``), exactly those.
         waivers: The entries the run waives, each with the flags that waive
             it; each must be declared ``waivable``. A waived entry's measured
@@ -189,7 +244,7 @@ class USGateEnforcement:
         self,
         gates: GatesManifest,
         *,
-        scope: str,
+        part: str,
         release_id: str,
         report_path: Path | str,
         registry: Mapping[str, GateBinding],
@@ -200,7 +255,7 @@ class USGateEnforcement:
         enforcing: bool = True,
         reduced_build: ReducedBuild | None = None,
     ) -> None:
-        self._scope = _plain_name(scope, "scope")
+        self._part = _plain_name(part, "part")
         self._gates = gates
         self._declared: dict[str, GateSelectionSpec] = {
             entry.id: entry for entry in gates.gates
@@ -231,8 +286,8 @@ class USGateEnforcement:
     # -- what the run is ----------------------------------------------------
 
     @property
-    def scope(self) -> str:
-        return self._scope
+    def part(self) -> str:
+        return self._part
 
     @property
     def gates(self) -> GatesManifest:
@@ -255,6 +310,12 @@ class USGateEnforcement:
         """The run's reduction, or ``None`` for a full-size run."""
 
         return self._run.reduced_build
+
+    def size_dependence(self, entry_id: str) -> SizeDependence | None:
+        """Why this run lets a failure of ``entry_id`` through, or ``None``
+        where it blocks (:meth:`GateBatteryRun.size_dependence`)."""
+
+        return self._run.size_dependence(entry_id)
 
     @property
     def enforcing(self) -> bool:
@@ -354,8 +415,7 @@ class USGateEnforcement:
         with self._lock:
             if self._finished:
                 raise RuntimeError(
-                    f"the {self._scope!r} gate battery has finished; no stage "
-                    "may block."
+                    f"the {self._part!r} gate battery has finished; no stage may block."
                 )
             outcomes = tuple(outcomes)
             held = self._run.stage_outcomes
@@ -366,7 +426,7 @@ class USGateEnforcement:
             )
             if foreign:
                 raise ValueError(
-                    f"{foreign} are not the outcomes this {self._scope!r} run "
+                    f"{foreign} are not the outcomes this {self._part!r} run "
                     "holds for those entries."
                 )
             self._enforce_stage(outcomes)
@@ -382,7 +442,7 @@ class USGateEnforcement:
     ) -> tuple[GateOutcome, ...]:
         if self._finished:
             raise RuntimeError(
-                f"the {self._scope!r} gate battery has finished; no gate may run."
+                f"the {self._part!r} gate battery has finished; no gate may run."
             )
         if isinstance(entry_ids, str):
             raise TypeError(
@@ -392,7 +452,7 @@ class USGateEnforcement:
         known = sorted(set(requested) & set(self._run.stage_outcomes))
         if known:
             raise ValueError(
-                f"{known} already have an outcome on this {self._scope!r} run, "
+                f"{known} already have an outcome on this {self._part!r} run, "
                 "evaluated here or loaded from an earlier stage process; each "
                 "entry is evaluated once."
             )
@@ -490,7 +550,7 @@ class USGateEnforcement:
 
         Raises:
             GateBatteryBlockedError: A recorded phase blocks.
-            ValueError: ``phase`` is not one of the scope's phases.
+            ValueError: ``phase`` is not one of the part's stages.
         """
 
         with self._lock:
@@ -507,7 +567,7 @@ class USGateEnforcement:
     def finish(self) -> dict[str, object]:
         """Record every phase not yet recorded, write the report, and return it.
 
-        Call it once, after the scope's last gate and before the build writes
+        Call it once, after the part's last gate and before the build writes
         what its gates guard.
 
         Raises:
@@ -517,7 +577,7 @@ class USGateEnforcement:
         with self._lock:
             if self._finished:
                 raise RuntimeError(
-                    f"the {self._scope!r} gate battery has already finished."
+                    f"the {self._part!r} gate battery has already finished."
                 )
             self._finished = True
             self.close_phase(self._gates.phases[-1])
@@ -530,9 +590,10 @@ class USGateEnforcement:
 
         A stage process saves before it marks its stage complete, so every
         completed stage has its outcomes on disk. The file is bound to the
-        scope, its manifest digest and the run's ``release_candidate`` and
-        ``reduced_build``, which decide whether an outcome blocks; each
-        outcome is a phase payload's row (``gate_phase_report_payload``).
+        part (its ``scope`` field), its manifest digest and the run's
+        ``release_candidate`` and ``reduced_build``, which decide whether an
+        outcome blocks; each outcome is a phase payload's row
+        (``gate_phase_report_payload``).
         """
 
         with self._lock:
@@ -540,7 +601,7 @@ class USGateEnforcement:
                 "kind": _OUTCOMES_KIND,
                 "schema_version": GATE_BATTERY_OUTCOMES_SCHEMA_VERSION,
                 "producer": GATE_BATTERY_ENFORCEMENT_PRODUCER,
-                "scope": self._scope,
+                "scope": self._part,
                 "gates_manifest_sha256": self._run.gates_manifest_sha256,
                 **self._saved_settings(),
                 "outcomes": [
@@ -564,7 +625,7 @@ class USGateEnforcement:
     def load_outcomes(self, path: Path | str) -> tuple[GateOutcome, ...]:
         """Add the outcomes an earlier stage process saved.
 
-        The file's form is checked here: its kind and schema, its scope and
+        The file's form is checked here: its kind and schema, its part and
         manifest digest, the release-candidate and reduction settings of the
         run that saved it, each row rebuilding exactly, and no entry twice. The
         run then holds the outcomes as its own stage's
@@ -574,7 +635,7 @@ class USGateEnforcement:
         earlier phase. The whole file is checked before any outcome is added.
 
         Raises:
-            ValueError: The file cannot be read, is not this scope's saved
+            ValueError: The file cannot be read, is not this part's saved
                 outcomes of schema 2 under this manifest, was saved by a run
                 with other release-candidate or reduction settings, holds an
                 outcome that does not rebuild exactly, an unreached one or one
@@ -598,14 +659,14 @@ class USGateEnforcement:
                 f"{GATE_BATTERY_OUTCOMES_SCHEMA_VERSION}; start a new checkpoint "
                 "directory."
             )
-        if payload.get("scope") != self._scope:
+        if payload.get("scope") != self._part:
             raise ValueError(
-                f"{source} holds outcomes of scope {payload.get('scope')!r}, "
-                f"not {self._scope!r}."
+                f"{source} holds outcomes of part {payload.get('scope')!r}, "
+                f"not {self._part!r}."
             )
         if payload.get("gates_manifest_sha256") != self._run.gates_manifest_sha256:
             raise ValueError(
-                f"{source} was saved under another {self._scope!r} gate "
+                f"{source} was saved under another {self._part!r} gate "
                 "manifest; start a new checkpoint directory."
             )
         expected = self._saved_settings()
@@ -639,7 +700,7 @@ class USGateEnforcement:
         if entry is None:
             raise ValueError(
                 f"{source}: an outcome names {row.get('id')!r}, which the "
-                f"{self._scope!r} manifest does not declare."
+                f"{self._part!r} manifest does not declare."
             )
         if any(
             row.get(key) != getattr(entry, key)
@@ -711,7 +772,7 @@ _ACTIVE: list[USGateEnforcement] = []
 def active_gate_enforcement(
     enforcement: USGateEnforcement,
 ) -> Iterator[USGateEnforcement]:
-    """Arm ``enforcement`` for its scope's gate sites while the block runs."""
+    """Arm ``enforcement`` for its part's gate sites while the block runs."""
 
     with _ACTIVE_LOCK:
         _ACTIVE.append(enforcement)
@@ -722,20 +783,20 @@ def active_gate_enforcement(
             _ACTIVE.remove(enforcement)
 
 
-def current_gate_enforcement(scope: str) -> USGateEnforcement:
-    """The innermost armed run of ``scope``.
+def current_gate_enforcement(part: str) -> USGateEnforcement:
+    """The innermost armed run of ``part``.
 
     Raises:
-        RuntimeError: No run of ``scope`` is armed. A gate site runs only
+        RuntimeError: No run of ``part`` is armed. A gate site runs only
             inside its tool's armed run, so the gate cannot be skipped.
     """
 
     with _ACTIVE_LOCK:
         armed = list(_ACTIVE)
     for enforcement in reversed(armed):
-        if enforcement.scope == scope:
+        if enforcement.part == part:
             return enforcement
     raise RuntimeError(
-        f"no {scope!r} gate battery is armed: its gate sites run only inside "
+        f"no {part!r} gate battery is armed: its gate sites run only inside "
         "their tool's armed run (active_gate_enforcement)."
     )

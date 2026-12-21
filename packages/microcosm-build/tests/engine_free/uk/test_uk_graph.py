@@ -1012,11 +1012,12 @@ def _engine_stages() -> frozenset[str]:
 
 def test_every_stage_that_calls_the_engine_binds_the_engine_modules() -> None:
     """How an engine call runs, and clone by clone once a frame carries more
-    than one clone, is the adapter's, the shared engine-block machinery's and
-    the UK declaration's (microcosm#931). ``source_hash`` does not follow
-    imports, so every stage whose module calls the engine, or whose transform
-    takes one, binds all three, and no other stage binds any of them in the
-    stage table. Each such stage also binds what else the injected engine
+    than one clone, is the adapter's, the shared engine-block machinery's,
+    the shared release functions' and the UK declaration's (microcosm#931).
+    ``source_hash`` does not follow imports, so every stage whose module calls
+    the engine, or whose transform takes one, binds each of them
+    (``_ENGINE_MODULES``), and no other stage binds any of them in the stage
+    table. Each such stage also binds what else the injected engine
     computes through for it (``_ENGINE_COMPUTE_MODULES``, which the next test
     derives); another stage binds a module of that group only where its own
     transform computes through it. The one exception takes the engine only to
@@ -1097,7 +1098,7 @@ def test_the_engine_stages_bind_what_the_injected_engine_computes_through() -> N
     adds it to the walk from the transform, so the rule's tests hold what it
     reaches like any other module the stage computes through. Every engine
     stage names ``materialize``, the RulesEngine protocol's call. Together the
-    walks reach exactly the three engine modules and
+    walks reach exactly ``_ENGINE_MODULES`` and
     ``_ENGINE_COMPUTE_MODULES``: a module an engine method newly computes
     through fails here until it joins the group, which every engine stage
     binds (the test above), and so does one that leaves the group."""
@@ -1166,6 +1167,8 @@ def test_the_engine_call_scan_sees_any_receiver(tmp_path) -> None:
         # contract and savings income projection, so every stage hashes it.
         ("microcosm.frame.adapters.policyengine_uk", True),
         ("microcosm.frame.adapters.engine_population", False),
+        # Each batch's engine is released through it.
+        ("microcosm.frame.adapters.engine_release", False),
         ("microcosm.frame.adapters.policyengine_uk_population", False),
         # The adapter builds each simulation's dataset through it.
         ("microcosm.frame.materialize", False),
@@ -1594,8 +1597,9 @@ _GATE_BATTERY_KERNELS: dict[str, str] = {
 #: its bindings compute through (microcosm#931 ruling 6).
 _WHOLE_REGISTRY_KERNELS: dict[str, str] = {
     "uk.full.national-gates@1": (
-        "evaluates one phase, whose gates its node's gate_scope parameter "
-        "names, so no phase of its can be keyed on another's code; it hashes "
+        "evaluates one part of the check file, which its node's gate_part "
+        "parameter names, so no phase of its can be keyed on another's code; "
+        "it hashes "
         "every module the registry's bindings compute through "
         "(battery_bindings.UK_GATE_REGISTRY_MODULES)"
     ),
@@ -2308,8 +2312,10 @@ def _battery_phase_walk(
     """What one phase of a gate battery computes through (microcosm#931
     ruling 6): the kernel rule's walk from what the kernel runs, each ``if
     phase == ...`` taking the branch ``phase`` takes (``_phase_branch``), and
-    from the binding of each gate the manifest ``gates`` declares for
-    ``phase`` (``_registry_bindings``), the registry's stop aside. An entry
+    from the binding of each gate the manifest ``gates`` declares at a stage
+    whose step is ``phase`` (``spine.transferred`` and ``national.end`` are
+    the ``transferred`` and ``end`` steps; ``_registry_bindings``), the
+    registry's stop aside. An entry
     the manifest excuses as not applicable, or whose gate has no binding,
     evaluates nothing. The stage-health
     dispatcher is followed only into the branches of the checks the phase
@@ -2325,7 +2331,7 @@ def _battery_phase_walk(
     entries = [
         entry
         for entry in gates.gates
-        if entry.phase == phase and entry.not_applicable is None
+        if entry.phase.rpartition(".")[2] == phase and entry.not_applicable is None
     ]
     roots = {(cls.__module__, cls.__name__) for cls in _kernel_classes(kernel_class)}
     seeds = [
@@ -2441,10 +2447,11 @@ class _Battery(NamedTuple):
 
 @functools.cache
 def _gate_batteries() -> MappingProxyType:
-    """The UK gate batteries (``_GATE_BATTERY_KERNELS``): the spine gates,
-    whose one kernel runs both spine phases of the manifest it is bound to,
-    and the full build's preflight and calibrated gates, each running the one
-    phase it declares of the full build's manifest."""
+    """The UK gate batteries (``_GATE_BATTERY_KERNELS``), each by step: the
+    spine gates, whose one kernel runs both steps of the spine part it is
+    bound to, and the full build's preflight and calibrated gates, each
+    running every stage of the one step it declares of the full build's
+    manifest."""
     from microcosm.build.uk_runtime import gate_phase_codes
     from microcosm.build.uk_runtime.full_gates import uk_full_gate_manifest
 
@@ -2455,7 +2462,9 @@ def _gate_batteries() -> MappingProxyType:
         {
             "spine": _Battery(
                 spine.gates,
-                MappingProxyType({phase: spine.ref for phase in spine.gates.phases}),
+                MappingProxyType(
+                    {stage.partition(".")[2]: spine.ref for stage in spine.gates.phases}
+                ),
                 gate_phase_codes.UK_SPINE_GATE_PHASE_CODE,
             ),
             "full": _Battery(
@@ -2756,8 +2765,8 @@ def test_each_gate_kernel_checks_its_phase_code_first() -> None:
     parameters (the node's artifacts, sources and population), returns or
     yields, so every path through the run reaches the check or refuses
     before it. The run binds ``phase`` once, from its node's parameter,
-    before the check, and never again, so the phase it evaluates is the phase
-    it checked. So the spine gates refuse a stale code as the full gates do.
+    before the check, and never again, and it names each stage it evaluates
+    from ``phase``, so the stages it evaluates are the checked phase's. So the spine gates refuse a stale code as the full gates do.
     A kernel that read a phase-code table outside the check would compute
     through gate_phase_codes, which the kernel rule's test would find
     unhashed, since the rule does not follow the listed check."""
@@ -2849,14 +2858,37 @@ def test_each_gate_kernel_checks_its_phase_code_first() -> None:
             if isinstance(sub, ast.Call)
             and getattr(sub.func, "id", None) == "evaluate_phase"
         ]
-        assert evaluated and all(
-            "phase" in {getattr(arg, "id", None) for arg in sub.args}
-            or any(
-                keyword.arg == "phase" and getattr(keyword.value, "id", None) == "phase"
-                for keyword in sub.keywords
-            )
+        # Each stage it evaluates is named by that phase: every place the run
+        # binds the name it passes reads ``phase`` (``spine_stage``, and each
+        # ``stage`` of the full gates' ``full_gate_step_stages(gates, phase)``).
+        bindings: dict[str, list[bool]] = {}
+        for item in run.body:
+            for sub in ast.walk(item):
+                if isinstance(sub, ast.Assign):
+                    targets, value = sub.targets, sub.value
+                elif isinstance(sub, ast.comprehension | ast.For):
+                    targets, value = [sub.target], sub.iter
+                else:
+                    continue
+                reads_phase = any(
+                    isinstance(name, ast.Name) and name.id == "phase"
+                    for name in ast.walk(value)
+                )
+                for target in targets:
+                    for name in ast.walk(target):
+                        if isinstance(name, ast.Name):
+                            bindings.setdefault(name.id, []).append(reads_phase)
+        stages = [
+            getattr(stage, "id", None)
             for sub in evaluated
-        ), ref
+            for stage in (
+                *sub.args[1:2],
+                *(word.value for word in sub.keywords if word.arg == "phase"),
+            )
+        ]
+        assert evaluated and len(stages) == len(evaluated), ref
+        for stage in stages:
+            assert stage in bindings and all(bindings[stage]), (ref, stage)
 
 
 def test_the_phase_code_check_refuses_what_its_tables_leave_out() -> None:
@@ -3339,7 +3371,7 @@ def test_the_battery_model_reads_the_declared_dispatch() -> None:
     }
     assert dict(batteries["full"].phases) == {
         "preflight": "uk.full-gates.preflight@1",
-        "terminal": "uk.full-gates@1",
+        "end": "uk.full-gates@1",
     }
 
 

@@ -21,7 +21,6 @@ from microcosm.build.us_runtime.household_batches import (
     INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
     assert_group_entities_nest_in_households,
     assert_medicaid_claiming_tax_units_local,
-    automatic_gc_suspended,
     checked_batch_engine,
     household_batch_plan,
     household_position_batches,
@@ -29,6 +28,7 @@ from microcosm.build.us_runtime.household_batches import (
     select_households_by_position,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from microcosm.frame.adapters.engine_release import automatic_gc_suspended
 
 AGGREGATE = "medicaid_slcsp_state_denominator"
 WORK = "The probe pass"

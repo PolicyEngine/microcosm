@@ -403,7 +403,7 @@ def load_input_sources(
             else:
                 raise CutError(
                     f"{key}: no committed pin for {member}; every input must be "
-                    "pinned in source_stages.json, chronicle_feed.json or gates.json."
+                    "pinned in source_stages.json, chronicle_feed.json or checks.json."
                 )
         if raw.get("archive_sha256_pin") == "frs_release":
             acquisition = _frs_release_entry(frs_release, raw)["acquisition"]

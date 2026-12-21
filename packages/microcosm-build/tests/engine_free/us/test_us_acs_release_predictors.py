@@ -448,6 +448,7 @@ def test_release_join_refuses_malformed_native_asec_ssi(
     if isinstance(bad_ssi, str):
         person["SSI_VAL"] = person["SSI_VAL"].astype(object)
     person.loc[asec, "SSI_VAL"] = bad_ssi
+    frame = frame.replace_tables(person=person)
 
     with pytest.raises(ValueError, match="native ASEC inputs"):
         _join(frame, _archives(tmp_path), monkeypatch)
@@ -464,6 +465,7 @@ def test_release_join_attests_native_ssi_against_raw_archive(
     ].eq(0)
     adult = acs_native & person["age"].eq(40)
     person.loc[adult, "ssi_reported"] = 901.0
+    frame = frame.replace_tables(person=person)
 
     with pytest.raises(ValueError, match="ssi_reported disagrees"):
         _join(frame, _archives(tmp_path), monkeypatch)
@@ -477,6 +479,7 @@ def test_release_join_accepts_h5_object_wrapped_native_numbers(
     person = frame.table("person")
     for column in (*module._OUTPUT_COLUMNS, "SSI_VAL"):
         person[column] = person[column].astype(object)
+    frame = frame.replace_tables(person=person)
 
     result = _join(frame, _archives(tmp_path), monkeypatch)
 
@@ -523,6 +526,7 @@ def test_release_join_refuses_source_identity_collision(
         & person["person_support_clone_index"].eq(1)
     )
     person.loc[clone, "SPORDER"] = 9
+    frame = frame.replace_tables(person=person)
 
     with pytest.raises(ValueError, match="source_person_id does not equal"):
         _join(frame, _archives(tmp_path), monkeypatch)

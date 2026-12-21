@@ -30,6 +30,7 @@ from microcosm.build.gate_battery import (
     EvidenceContext,
     GateBatteryBlockedError,
     GateBatteryRun,
+    part_manifest,
 )
 from microcosm.build.logbook import canonical_json_bytes
 from microcosm.build.logbook_adoption import (
@@ -69,10 +70,6 @@ from microcosm.build.uk_runtime.age_tail import UKAgeTailStageTransform
 from microcosm.build.uk_runtime.aps_occupation import UKAPSOccupationStageTransform
 from microcosm.build.uk_runtime.atomic_area_support import CONDITIONED_SOURCES, SYSTEMS
 from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
-from microcosm.build.uk_runtime.calibration_run import (
-    UK_SPINE_GATE_SCOPE,
-    uk_scoped_gate_manifest,
-)
 from microcosm.build.uk_runtime.carers_allowance_take_up import (
     UKCarersAllowanceTakeUpStageTransform,
 )
@@ -2102,7 +2099,7 @@ def _run_plan_with_spine_sampling(
     if spine_battery is not None:
         _run_spine_gate_phase(
             spine_battery,
-            "assembled",
+            "spine.assembled",
             frame=frame,
             stage_evidence=(
                 stage_evidence_provider(executed)
@@ -2118,7 +2115,7 @@ def _run_plan_with_spine_sampling(
     if spine_battery is not None:
         _run_spine_gate_phase(
             spine_battery,
-            "transferred",
+            "spine.transferred",
             frame=frame,
             stage_evidence=(
                 stage_evidence_provider(executed)
@@ -2154,25 +2151,17 @@ def _spine_gate_report_path(spine_h5: Path) -> Path:
 
 
 def _spine_gate_manifest_from_spec(spec) -> GatesManifest | None:
-    """The spine build's scoped battery manifest, from the shared helper.
+    """The spine build's battery manifest: the ``spine`` part of the check file.
 
-    A spec without a gates block leaves the battery unarmed (``None``),
-    exactly as before; when armed, the filtering runs through the one
-    scope-filtering implementation every scoped producer shares. The
+    A spec without a check file leaves the battery unarmed (``None``). The
     driver passes the spec it already loaded, which is also the hermetic
-    tests' stub point. Digests are identical to the previous local copy
-    because entries, phases, and the policy suffix are unchanged.
+    tests' stub point.
     """
 
     source = getattr(spec, "gates", None)
     if source is None:
         return None
-    return uk_scoped_gate_manifest(
-        UK_SPINE_GATE_SCOPE,
-        phases=("assembled", "transferred"),
-        policy_suffix="spine_build_scope",
-        source=source,
-    )
+    return part_manifest(source, "spine")
 
 
 def _rung_abort_receipt(

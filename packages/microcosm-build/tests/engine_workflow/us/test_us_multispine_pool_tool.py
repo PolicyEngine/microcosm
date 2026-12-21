@@ -452,7 +452,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # again.
             # microcosm#2125's joint SNAP fill note in the stage assets moves
             # it again.
-            # Taking the national gates' thresholds from us/gates.json alone
+            # Taking the national gates' thresholds from us/checks.json alone
             # (microcosm#1585 item 11) moves it again through the seed protocol.
             # microcosm#2040's regularised sign gate moves it again.
             # microcosm#453's child-disability stage moves it again.
@@ -463,9 +463,11 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # ssi_take_up's docstring, moves it again through the seed protocol.
             # The capital-gains tail reading its input tables without copying
             # them moves it again through the seed protocol; no draw changes.
+            # One check file per country (microcosm#2174) moves it again: the
+            # package declares us/checks.json, and attested modules name it.
             # Caching the sparse constraint transpose in microcosm.calibrate.solve moves
             # it again through its attested bytes; no draw or solve changes.
-            "spec_sha256": '952c89e565d944dbf2aa6d70677ea686aa1a5119eab1f8911a4ff3a7935c4864',
+            "spec_sha256": 'ddbfdc29da8c002f938e4ad282c9cbe6b8e6f958dfd35e1a4d7008fe52534d2c',
         },
     }
 

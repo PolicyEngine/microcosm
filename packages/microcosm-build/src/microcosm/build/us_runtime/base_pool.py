@@ -581,13 +581,15 @@ def _release_acs_table(acs: Frame, entity: str) -> None:
     """Replace the ACS frame's ``entity`` table with its rows and no columns.
 
     The pool takes the ACS frame over, so its data and the pooled tables are
-    not held together. Only the frame's own table mapping changes: the
-    DataFrame object it held is left as it was, so another frame or a caller
-    that holds it still reads it, and keeps it in memory.
+    not held together. Only the frame's own mappings change, of its tables
+    and of the read-only views it keeps of them: the DataFrame object it held
+    is left as it was, so another frame or a caller that holds it still reads
+    it, and keeps it in memory.
     """
 
     held = acs._tables  # the pool owns ``acs`` from here on
     held[entity] = pd.DataFrame(index=held[entity].index)
+    acs._read_only_views.pop(entity, None)  # holds the table's data too
 
 
 def donor_assigned_geography_complete(

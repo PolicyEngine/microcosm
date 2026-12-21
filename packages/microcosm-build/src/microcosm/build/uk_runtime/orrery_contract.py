@@ -14,6 +14,7 @@ from microcosm.calibrate.graph_evidence import (
     result_summary_data,
     summary_result,
 )
+from microcosm.diagnostics.check_constants import CHECK_OUTCOME_STATUSES
 from microcosm.graph import (
     compile_graph,
     publish_run_evidence,
@@ -178,7 +179,6 @@ def _size_summary(context: ArtifactSummaryContext) -> dict:
     return {"overview": summary}
 
 
-_GATE_STATUSES = ("passed", "failed", "not_applicable", "evidence_absent", "unreached")
 _GATE_ROW_FIELDS = ("id", "gate", "phase", "criticality", "status", "reason")
 _FULL_ENFORCEMENT_FIELDS = (
     "structural_failures",
@@ -199,7 +199,7 @@ def _gate_rows(report: object) -> tuple[list[dict], dict]:
     if not isinstance(outcomes, list):
         raise ValueError("Gate phase report has no outcome list.")
     rows = []
-    counts = dict.fromkeys(_GATE_STATUSES, 0)
+    counts = dict.fromkeys(CHECK_OUTCOME_STATUSES, 0)
     for outcome in outcomes:
         if not isinstance(outcome, dict) or outcome.get("status") not in counts:
             raise ValueError("Gate outcome has an unknown status.")
@@ -226,11 +226,38 @@ def _gate_rows(report: object) -> tuple[list[dict], dict]:
     return rows, overview
 
 
+#: The document schema each UK gate document kind is summarised at. Since
+#: 1.1 · 4 the full document holds one report per stage (``stage_reports``),
+#: and the national one names its ``part``.
+_UK_GATE_DOCUMENT_SCHEMAS = {"uk_full_gate_report": 2, "uk_national_gate_report": 2}
+
+
+def _stage_reports_rows(stage_reports: object) -> tuple[list[dict], dict]:
+    """Every stage report's rows in declared order, with summed counts.
+
+    The overview holds the total count, the summed status counts and
+    ``stages``, each stage report's own overview.
+    """
+    if not isinstance(stage_reports, list) or not stage_reports:
+        raise ValueError("UK full gate report has no stage reports.")
+    rows: list[dict] = []
+    counts = dict.fromkeys(CHECK_OUTCOME_STATUSES, 0)
+    stages = []
+    for report in stage_reports:
+        stage_rows, stage_overview = _gate_rows(report)
+        rows.extend(stage_rows)
+        for status, count in stage_overview["status_counts"].items():
+            counts[status] += count
+        stages.append(stage_overview)
+    return rows, {"gates": len(rows), "status_counts": counts, "stages": stages}
+
+
 def _gate_report_summary(context: ArtifactSummaryContext) -> dict:
     """Per-gate outcomes for spine, full and national gate batteries.
 
-    The spine artifact is a bare phase report; the full and national artifacts
-    wrap one in a document with enforcement or blocking verdicts. Gate detail
+    The spine artifact is a bare phase report; the national artifact wraps
+    one in a document with blocking verdicts, and the full artifact wraps one
+    report per stage of its step with the enforcement. Gate detail
     payloads, target or area tables and failure lines are not projected; each
     gate states how many failure lines it has.
     """
@@ -241,10 +268,13 @@ def _gate_report_summary(context: ArtifactSummaryContext) -> dict:
     if kind is None:
         rows, overview = _gate_rows(document)
         overview["kind"] = "gate_phase_report"
-    elif kind in {"uk_full_gate_report", "uk_national_gate_report"}:
-        if document.get("schema_version") != 1:
+    elif kind in _UK_GATE_DOCUMENT_SCHEMAS:
+        if document.get("schema_version") != _UK_GATE_DOCUMENT_SCHEMAS[kind]:
             raise ValueError("Unsupported UK gate report schema.")
-        rows, overview = _gate_rows(document.get("report"))
+        if kind == "uk_full_gate_report":
+            rows, overview = _stage_reports_rows(document.get("stage_reports"))
+        else:
+            rows, overview = _gate_rows(document.get("report"))
         overview["kind"] = kind
         if kind == "uk_full_gate_report":
             enforcement = document.get("enforcement")
@@ -268,7 +298,7 @@ def _gate_report_summary(context: ArtifactSummaryContext) -> dict:
             overview["blocking"] = blocking
             overview["artifact_permitted"] = document.get("artifact_permitted")
             overview["posture"] = document.get("posture")
-            overview["scope"] = document.get("scope")
+            overview["part"] = document.get("part")
     else:
         raise ValueError(f"Unknown UK gate report kind {kind!r}.")
     return {"overview": overview, "tables": {"gates": rows}}

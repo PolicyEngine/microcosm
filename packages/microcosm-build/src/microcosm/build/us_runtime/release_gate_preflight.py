@@ -28,7 +28,7 @@ Five checks, each mirroring a live release gate but evaluated pre-solve:
 3. **Export-mass parity risk** — the release's export input-mass check, run
    with the pool at *base* weights as its candidate, against the run's
    current-build reference record (microcosm#2088), at the values
-   ``us/gates.json`` pins and on the receipts the US register holds for that
+   ``us/checks.json`` pins and on the receipts the US register holds for that
    build. A column the check fails at base weights is an AT-RISK signal: the
    solve optimizes the target surface, not this untargeted column, so a
    pre-solve failure usually stays. The check is the gate itself
@@ -993,7 +993,7 @@ def run_preflight(
     The engine input-variable surface defaults to the release tool's own
     definition, and the export check's receipts to those the US register holds
     for the record's build (single-sourced, never re-declared here). The
-    export check's values are the ones ``us/gates.json`` pins.
+    export check's values are the ones ``us/checks.json`` pins.
 
     Exactly one of ``selection_source_manifest`` and ``new_lineage`` must be
     given. ``new_lineage=True`` is the explicit opt-in for a release built on a

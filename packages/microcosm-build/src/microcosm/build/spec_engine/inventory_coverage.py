@@ -525,7 +525,7 @@ EXPECTED_HASHES = {
     # attested bytes; without them no draw changes.
     # microcosm#776 moves both again: the immigration stage's arrival-year
     # draw joins the protocol as the immigration_arrival_year_draw site.
-    # Taking the national gates' thresholds from us/gates.json alone, once the
+    # Taking the national gates' thresholds from us/checks.json alone, once the
     # battery decided (microcosm#1585 item 11), moves both again: eight
     # attested modules' bytes change; no draw does.
     # microcosm#1248's PUF donor aging moves all three again: its spec step
@@ -547,10 +547,12 @@ EXPECTED_HASHES = {
     # docstring, moves both again through its attested bytes; no draw changes.
     # The capital-gains tail reads its input tables without copying them, which
     # moves both seed digests again: its attested bytes change; no draw does.
+    # One check file per country (microcosm#2174) moves both again: attested
+    # modules name us/checks.json.
     # Caching the sparse constraint transpose in microcosm.calibrate.solve moves both
     # again through its attested bytes; no draw or solve changes.
-    "seed_map": 'b1a3a598ae793dec6ed47cfb7c5983dd40e8c687144e2d68a650e53bfa536167',
-    "seed_protocol": '6e782d45a4123448eb503a8a951300b7ce66ac0a0125a30e7f907c07d86dfd8e',
+    "seed_map": 'e7b7eb7507e09f88396d83cc2151ca45c3f2d452594604df7e5350990014320c',
+    "seed_protocol": '577a528a9ed1809580a57928866a56f6bbfac6a585edf026201339d1508b8071',
     "source_manifest": 'cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e',
     "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

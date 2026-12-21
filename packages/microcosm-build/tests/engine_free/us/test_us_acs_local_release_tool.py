@@ -15,6 +15,7 @@ import shlex
 import subprocess
 import sys
 import textwrap
+import types
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -36,6 +37,7 @@ from microcosm.build.us_runtime.org_wages import (
 )
 from microcosm.data import stored_inputs
 from microcosm.data.build_folder_manifests import publication_commands
+from test_support.microcosm_build.prepared_engine_views import EngineViewPreparations
 from test_support.microcosm_build.us_acs_local_release_tool import (
     armed_local_gate_battery,
     load_staging_builder_module,
@@ -277,7 +279,9 @@ def test_household_chunks_refuse_population_aggregates(monkeypatch, tmp_path) ->
         aggregate_reads={"aggregate_probe": (aggregate,)},
     )
     monkeypatch.setattr(module, "project_input_only", lambda frame, **kw: (frame, {}))
-    monkeypatch.setattr(module, "fill_reviewed_nulls", lambda *args, **kw: None)
+    monkeypatch.setattr(
+        module, "fill_reviewed_nulls", lambda frame, *args, **kw: (frame, [], [])
+    )
     specs = (fixtures._variable("aggregate_total", base_variable="aggregate_probe"),)
 
     with pytest.raises(
@@ -4069,7 +4073,7 @@ def test_the_prepass_reads_pending_aca_cells_at_the_engine_default(
 
     def fill(view, summary_path, *, period, system):
         seen.append(view.table("tax_unit")[list(_ACA)].copy())
-        return [], []
+        return view, [], []
 
     monkeypatch.setattr(module, "_formula_owned_columns", lambda view: set())
     monkeypatch.setattr(module, "fill_reviewed_nulls", fill)
@@ -4104,12 +4108,13 @@ def test_the_prepass_builds_no_engine_system_without_a_pending_cell(
     tax_unit = view.table("tax_unit")
     for column, value in _ACA_ENGINE_DEFAULTS.items():
         tax_unit[column] = np.full(len(tax_unit), value, dtype=type(value))
+    view = view.replace_tables(tax_unit=tax_unit)
     assert not module._prepass_pending_nulls(view)
     seen = []
 
     def fill(view, summary_path, *, period, system):
         seen.append(system)
-        return [], []
+        return view, [], []
 
     # Any import of the engine now fails, as in the engine-free tier.
     monkeypatch.setitem(sys.modules, "policyengine_us", None)
@@ -5277,11 +5282,12 @@ def _stub_ssi_medicaid_engine(module, monkeypatch, fixtures, calls, *, eligible=
         return {"invented_formula_output"}
 
     monkeypatch.setattr(module, "_formula_owned_columns", classify)
-    monkeypatch.setattr(
-        module,
-        "fill_reviewed_nulls",
-        lambda frame, path, **kwargs: calls.append(("fill", path)),
-    )
+
+    def fill(frame, path, **kwargs):
+        calls.append(("fill", path))
+        return frame, [], []
+
+    monkeypatch.setattr(module, "fill_reviewed_nulls", fill)
 
     def helper(column, name):
         def evaluate(
@@ -5365,12 +5371,79 @@ def test_ssi_medicaid_stage_runs_both_engine_passes_in_household_chunks(
         "failures": [],
     }
     assert receipt["engine_prepass"]["hh_chunk"] == 100
-    # The view is projected in place; the caller's frame keeps its columns.
+    # Only the view is projected; the caller's frame keeps its columns.
     assert "invented_formula_output" in result.table("person")
     _, direct = fixtures._assign(frame)
     assert receipt["assigned_sha256"] == direct["assigned_sha256"]
     for column in _SSI_MEDICAID:
         assert result.table("person")[column].notna().all()
+
+
+def test_the_ssi_medicaid_engine_callable_keeps_only_its_prepared_view(
+    tmp_path,
+) -> None:
+    """The callable prepares the view it builds once and runs the engine on
+    the prepared view alone, so a column the preparation drops or replaces
+    takes no memory while the engine runs."""
+
+    module = _load_tool_module()
+    fixtures = _ssi_medicaid_fixtures()
+    frame = fixtures._frame(n_donor=40, n_acs_households=60)
+    donor_persons = np.arange(frame.n("person")) < 40
+    preparations = EngineViewPreparations()
+    engine = types.SimpleNamespace(
+        prepared_view=preparations.prepare,
+        values=preparations.checked(
+            lambda view, *, variable: view.table("person")["person_id"].to_numpy()
+        ),
+    )
+    engine_values = module._take_up_engine_values(
+        frame, engine, variable="uncapped_ssi"
+    )
+
+    values = engine_values(donor_persons, {})
+
+    assert preparations.households == [40]
+    assert preparations.engine_runs == 1
+    donor_ids = frame.table("person")["person_id"].to_numpy()[donor_persons]
+    assert values.index.tolist() == donor_ids.tolist()
+    assert values.tolist() == donor_ids.tolist()
+
+
+def test_the_aca_engine_callable_keeps_only_its_prepared_view(
+    tmp_path, monkeypatch
+) -> None:
+    """As the SSI and Medicaid callables: one preparation per view, and the
+    engine runs on the prepared view alone."""
+
+    module = _load_tool_module()
+    fixtures = _aca_fixtures()
+    frame = fixtures._frame(n_donor=30, n_acs=60)
+    donor_persons = np.arange(frame.n("person")) < 30
+    preparations = EngineViewPreparations()
+    summary = tmp_path / "staging.summary.json"
+
+    def prepare(view, *, summary_path):
+        assert summary_path == summary
+        return preparations.prepare(view)
+
+    def tax_units(view, tables, *, hh_chunk):
+        assert hh_chunk == 25
+        return view.table("tax_unit")[["tax_unit_id"]]
+
+    monkeypatch.setattr(module, "_prepass_view_contract", prepare)
+    monkeypatch.setattr(
+        module, "_acs_engine_aca_tax_units", preparations.checked(tax_units)
+    )
+    engine_table = module._take_up_aca_tax_units(
+        frame, summary_path=summary, hh_chunk=25
+    )
+
+    table = engine_table(donor_persons, {}, {})
+
+    assert preparations.households == [frame.select(donor_persons).n("household")]
+    assert preparations.engine_runs == 1
+    assert len(table) == frame.select(donor_persons).n("tax_unit")
 
 
 def test_ssi_medicaid_stage_failure_stops_materialize(tmp_path, monkeypatch) -> None:
@@ -9214,7 +9287,7 @@ def test_package_refuses_an_unmeasurable_release_before_any_release_dir(
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Gate battery blocked at phase 'terminal'")
+    assert message.startswith("Gate battery blocked at phase 'local.end'")
     assert (
         "[us_local_spm_measurement] Refusing to package: the SPM measurement gate "
         "failed"
@@ -9253,7 +9326,7 @@ def test_package_refuses_a_complex_role_after_the_h5_round_trip(tmp_path, monkey
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Gate battery blocked at phase 'terminal'")
+    assert message.startswith("Gate battery blocked at phase 'local.end'")
     assert (
         "[us_local_spm_measurement] Refusing to package: the SPM measurement gate "
         "failed"
@@ -9480,7 +9553,7 @@ def test_package_refuses_a_stale_stored_input_before_any_release_dir(
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Gate battery blocked at phase 'terminal'")
+    assert message.startswith("Gate battery blocked at phase 'local.end'")
     assert (
         "[us_local_stored_inputs] Refusing to package: stored-input contract "
         "refused the release: stored column 'would_claim_wic' (person table)"
@@ -11598,7 +11671,7 @@ def test_finalize_records_a_waived_esi_premium_gate_without_failing_on_it(
     assert not esi_entries & set(blocked.blocking_gate_ids)
     assert "esi_premiums" not in str(exc.value).splitlines()[-1]
     battery = json.loads(module._local_gate_battery_report_path(args).read_text())
-    assert battery["blocked_at_phase"] == "terminal"
+    assert battery["blocked_at_phase"] == "local.end"
     assert battery["waivers"] == {
         entry_id: ["--allow-esi-premium-gaps"] for entry_id in esi_entries
     }
@@ -11629,12 +11702,12 @@ def test_the_gate_battery_grades_the_esi_premium_as_finalize_does(
         us_esi_premiums_anchor_gate,
         us_esi_premiums_signal_gate,
     )
-    from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 
     module = _load_tool_module()
     frame = _with_acs_premium_scaled(esi_lane_frame, factor)
-    binding = us_gate_registry("us_local", tool=vars(module))["stage_health"]
-    entries = {entry.id: entry for entry in us_scoped_gate_manifest("us_local").gates}
+    binding = us_gate_registry("local", tool=vars(module))["stage_health"]
+    entries = {entry.id: entry for entry in us_part_manifest("local").gates}
     today = {
         "us_local_esi_premiums_signal": module.acs_local_esi_premium_signal_gate(frame),
         "us_local_esi_premiums_anchor": module.acs_local_esi_premium_anchor_gate(
@@ -11692,7 +11765,7 @@ def test_finalize_reports_each_esi_verdict_as_the_gate_battery_graded_it(
         assert all(gates[name]["passed"] for name in module.ESI_PREMIUM_GATE_NAMES)
     else:
         red = "esi_premiums_signal" if factor == 0.0 else "esi_premiums_anchor"
-        assert message.startswith("Gate battery blocked at phase 'terminal'")
+        assert message.startswith("Gate battery blocked at phase 'local.end'")
         assert f"[us_local_{red}]" in message
         assert gates[red]["passed"] is False
         assert gates["input_coverage"]["passed"] is False

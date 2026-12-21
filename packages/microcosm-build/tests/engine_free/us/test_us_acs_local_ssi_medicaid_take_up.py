@@ -44,7 +44,7 @@ from test_support.microcosm_build.us_local_gate_thresholds import (
 )
 
 #: The stage and its gate at the tolerances the materialize entry of
-#: us/gates.json declares, their only source.
+#: us/checks.json declares, their only source.
 _ENTRY = "us_local_ssi_medicaid_take_up_materialize"
 with_acs_local_ssi_medicaid_take_up = with_declared_thresholds(
     ssi_medicaid_stage.with_acs_local_ssi_medicaid_take_up, _ENTRY

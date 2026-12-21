@@ -208,7 +208,9 @@ def test_signal_gate_fails_rent_outside_renter_household(
     result = with_us_housing_inputs(
         _frame(), seed=0, time_period=2024, acs_rent_donor=_donor()
     )
-    result.table("person").loc[5, "pre_subsidy_rent"] = 1.0
+    person = result.table("person")
+    person.loc[5, "pre_subsidy_rent"] = 1.0
+    result = result.replace_tables(person=person)
 
     gate = us_housing_inputs_signal_gate(result)
 
@@ -367,7 +369,9 @@ def test_puf_half_reimputes_only_housing_assistance(
     assert passing_gate.passed, passing_gate.failures
     assert passing_gate.details["housing_assistance_nonrenter"] == 0
 
-    result.table("spm_unit").loc[puf, "receives_housing_assistance"] = False
+    spm_unit = result.table("spm_unit")
+    spm_unit.loc[puf, "receives_housing_assistance"] = False
+    result = result.replace_tables(spm_unit=spm_unit)
     collapsed_gate = us_housing_inputs_signal_gate(result)
     assert not collapsed_gate.passed
     assert any("PUF-tax-detail" in failure for failure in collapsed_gate.failures)
@@ -417,10 +421,12 @@ def test_signal_gate_fails_housing_assistance_outside_renter_spm_unit(
     )
     # Move the single assisted flag from renter unit 0 to owner unit 1 so the
     # receipt share stays inside the plausibility band and only tenure fails.
-    result.table("spm_unit").loc[0, "receives_housing_assistance"] = False
-    result.table("spm_unit").loc[0, "takes_up_housing_assistance_if_eligible"] = False
-    result.table("spm_unit").loc[1, "receives_housing_assistance"] = True
-    result.table("spm_unit").loc[1, "takes_up_housing_assistance_if_eligible"] = True
+    spm_unit = result.table("spm_unit")
+    spm_unit.loc[0, "receives_housing_assistance"] = False
+    spm_unit.loc[0, "takes_up_housing_assistance_if_eligible"] = False
+    spm_unit.loc[1, "receives_housing_assistance"] = True
+    spm_unit.loc[1, "takes_up_housing_assistance_if_eligible"] = True
+    result = result.replace_tables(spm_unit=spm_unit)
 
     gate = us_housing_inputs_signal_gate(result)
 
@@ -438,20 +444,24 @@ def test_puf_housing_assistance_rejects_invalid_tenure_and_asec_owner_recipient(
     )
 
     bad_tenure = clone_us_frame_for_puf_support(direct)
-    bad_tenure.table("spm_unit").loc[0, "spm_unit_tenure_type"] = "INVALID_TENURE"
+    spm_unit = bad_tenure.table("spm_unit")
+    spm_unit.loc[0, "spm_unit_tenure_type"] = "INVALID_TENURE"
+    bad_tenure = bad_tenure.replace_tables(spm_unit=spm_unit)
     with pytest.raises(ValueError, match="unknown spm_unit_tenure_type"):
         impute_us_housing_assistance_to_puf_support(bad_tenure, seed=7)
 
     null_tenure = clone_us_frame_for_puf_support(direct)
-    null_tenure.table("spm_unit").loc[0, "spm_unit_tenure_type"] = None
+    spm_unit = null_tenure.table("spm_unit")
+    spm_unit.loc[0, "spm_unit_tenure_type"] = None
+    null_tenure = null_tenure.replace_tables(spm_unit=spm_unit)
     with pytest.raises(ValueError, match="non-null spm_unit_tenure_type"):
         impute_us_housing_assistance_to_puf_support(null_tenure, seed=7)
 
     owner_assisted = clone_us_frame_for_puf_support(direct)
-    owner_assisted.table("spm_unit").loc[1, "receives_housing_assistance"] = True
-    owner_assisted.table("spm_unit").loc[
-        1, "takes_up_housing_assistance_if_eligible"
-    ] = True
+    spm_unit = owner_assisted.table("spm_unit")
+    spm_unit.loc[1, "receives_housing_assistance"] = True
+    spm_unit.loc[1, "takes_up_housing_assistance_if_eligible"] = True
+    owner_assisted = owner_assisted.replace_tables(spm_unit=spm_unit)
     with pytest.raises(ValueError, match="ASEC housing assistance outside renter"):
         impute_us_housing_assistance_to_puf_support(owner_assisted, seed=7)
 
@@ -468,12 +478,14 @@ def test_puf_housing_assistance_skips_qrf_when_puf_has_no_renters(
     person = expanded.table("person")
     puf = spm[support_channel_column("spm_unit")] == PUF_TAX_DETAIL_SUPPORT_CHANNEL
     spm.loc[puf, "spm_unit_tenure_type"] = "OWNER_WITH_MORTGAGE"
+    expanded = expanded.replace_tables(spm_unit=spm)
     # Excluded owner rows must not trigger predictor construction on the
     # zero-renter no-model path.
     puf_person = (
         person[support_channel_column("person")] == PUF_TAX_DETAIL_SUPPORT_CHANNEL
     )
     person.loc[puf_person, "age"] = np.nan
+    expanded = expanded.replace_tables(person=person)
 
     class FailIfCalledQRF:
         def __init__(self, **_kwargs: object) -> None:
@@ -603,6 +615,7 @@ def test_puf_housing_assistance_handles_numeric_receipt_columns(
     spm["takes_up_housing_assistance_if_eligible"] = spm[
         "takes_up_housing_assistance_if_eligible"
     ].astype(dtype)
+    expanded = expanded.replace_tables(spm_unit=spm)
 
     class SingleRenterFitted:
         def predict(self, test: pd.DataFrame, **kwargs) -> pd.DataFrame:
@@ -643,10 +656,15 @@ def test_signal_gate_rejects_missing_tenure_and_invalid_utf8_bytes(
             base.schema,
             {entity: base.weights_for(entity) for entity in base.weighted_entities},
         )
-        null_spm.table("spm_unit")["spm_unit_tenure_type"] = null_spm.table("spm_unit")[
-            "spm_unit_tenure_type"
-        ].astype(object)
-        null_spm.table("spm_unit").at[19, "spm_unit_tenure_type"] = sentinel
+        null_spm = null_spm.with_columns(
+            "spm_unit",
+            spm_unit_tenure_type=null_spm.table("spm_unit")[
+                "spm_unit_tenure_type"
+            ].astype(object),
+        )
+        spm_unit = null_spm.table("spm_unit")
+        spm_unit.at[19, "spm_unit_tenure_type"] = sentinel
+        null_spm = null_spm.replace_tables(spm_unit=spm_unit)
         null_spm_gate = us_housing_inputs_signal_gate(null_spm)
         assert not null_spm_gate.passed
         assert null_spm_gate.details["missing_spm_tenure"] == 1
@@ -664,7 +682,9 @@ def test_signal_gate_rejects_missing_tenure_and_invalid_utf8_bytes(
         base.schema,
         {entity: base.weights_for(entity) for entity in base.weighted_entities},
     )
-    null_hh.table("household").loc[19, "tenure_type"] = None
+    household = null_hh.table("household")
+    household.loc[19, "tenure_type"] = None
+    null_hh = null_hh.replace_tables(household=household)
     null_hh_gate = us_housing_inputs_signal_gate(null_hh)
     assert not null_hh_gate.passed
     assert null_hh_gate.details["missing_household_tenure"] == 1
@@ -679,10 +699,15 @@ def test_signal_gate_rejects_missing_tenure_and_invalid_utf8_bytes(
         base.schema,
         {entity: base.weights_for(entity) for entity in base.weighted_entities},
     )
-    bad_bytes.table("spm_unit")["spm_unit_tenure_type"] = bad_bytes.table("spm_unit")[
-        "spm_unit_tenure_type"
-    ].astype(object)
-    bad_bytes.table("spm_unit").loc[19, "spm_unit_tenure_type"] = b"\xff"
+    bad_bytes = bad_bytes.with_columns(
+        "spm_unit",
+        spm_unit_tenure_type=bad_bytes.table("spm_unit")["spm_unit_tenure_type"].astype(
+            object
+        ),
+    )
+    spm_unit = bad_bytes.table("spm_unit")
+    spm_unit.loc[19, "spm_unit_tenure_type"] = b"\xff"
+    bad_bytes = bad_bytes.replace_tables(spm_unit=spm_unit)
     bad_bytes_gate = us_housing_inputs_signal_gate(bad_bytes)
     assert not bad_bytes_gate.passed
     assert bad_bytes_gate.details["unknown_spm_tenure_values"]
@@ -693,7 +718,9 @@ def test_signal_gate_rejects_missing_tenure_and_invalid_utf8_bytes(
 
 def test_direct_mapping_rejects_nonfinite_subsidy() -> None:
     frame = _frame()
-    frame.table("person").loc[0, "SPM_CAPHOUSESUB"] = np.inf
+    person = frame.table("person")
+    person.loc[0, "SPM_CAPHOUSESUB"] = np.inf
+    frame = frame.replace_tables(person=person)
 
     with pytest.raises(ValueError, match="nonfinite values"):
         derive_us_housing_inputs(frame)
@@ -716,6 +743,7 @@ def test_puf_housing_assistance_ignores_nonfinite_predictors_on_excluded_owners(
     # predict must still succeed on renter rows without aborting.
     owner_people = person["person_spm_unit_id"].isin(owner_units)
     person.loc[owner_people, "age"] = np.nan
+    expanded = expanded.replace_tables(person=person)
 
     class SingleRenterFitted:
         def predict(self, test: pd.DataFrame, **kwargs) -> pd.DataFrame:
@@ -766,10 +794,15 @@ def test_signal_gate_and_imputer_handle_nonscalar_tenure_cells(
         base.schema,
         {entity: base.weights_for(entity) for entity in base.weighted_entities},
     )
-    bad.table("spm_unit")["spm_unit_tenure_type"] = bad.table("spm_unit")[
-        "spm_unit_tenure_type"
-    ].astype(object)
-    bad.table("spm_unit").at[19, "spm_unit_tenure_type"] = ["RENTER", "RENTER"]
+    bad = bad.with_columns(
+        "spm_unit",
+        spm_unit_tenure_type=bad.table("spm_unit")["spm_unit_tenure_type"].astype(
+            object
+        ),
+    )
+    spm_unit = bad.table("spm_unit")
+    spm_unit.at[19, "spm_unit_tenure_type"] = ["RENTER", "RENTER"]
+    bad = bad.replace_tables(spm_unit=spm_unit)
 
     gate = us_housing_inputs_signal_gate(bad)
     assert not gate.passed
@@ -783,16 +816,22 @@ def test_signal_gate_and_imputer_handle_nonscalar_tenure_cells(
 @pytest.mark.parametrize("bad_value", [None, np.nan, 2, -1, "true"])
 def test_signal_gate_rejects_missing_or_invalid_take_up(bad_value: object) -> None:
     result = derive_us_housing_inputs(_frame())
-    result.table("spm_unit")["takes_up_housing_assistance_if_eligible"] = result.table(
-        "spm_unit"
-    )["takes_up_housing_assistance_if_eligible"].astype(object)
-    result.table("spm_unit").loc[0, "takes_up_housing_assistance_if_eligible"] = (
-        bad_value
+    result = result.with_columns(
+        "spm_unit",
+        takes_up_housing_assistance_if_eligible=result.table("spm_unit")[
+            "takes_up_housing_assistance_if_eligible"
+        ].astype(object),
     )
-    result.table("person")["pre_subsidy_rent"] = np.where(
-        result.table("person")["is_household_head"],
-        1.0,
-        0.0,
+    spm_unit = result.table("spm_unit")
+    spm_unit.loc[0, "takes_up_housing_assistance_if_eligible"] = bad_value
+    result = result.replace_tables(spm_unit=spm_unit)
+    result = result.with_columns(
+        "person",
+        pre_subsidy_rent=np.where(
+            result.table("person")["is_household_head"],
+            1.0,
+            0.0,
+        ),
     )
 
     gate = us_housing_inputs_signal_gate(result)
@@ -1062,6 +1101,7 @@ def test_gate_counts_every_positive_rent_outside_renter_households(
         )
     person = result.table("person")
     person["pre_subsidy_rent"] = rent
+    result = result.replace_tables(person=person)
     household = result.table("household")
     renters = set(household.loc[household["tenure_type"] == "RENTED", "household_id"])
     expected = sum(

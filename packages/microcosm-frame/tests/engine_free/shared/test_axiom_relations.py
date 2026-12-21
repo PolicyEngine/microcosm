@@ -501,8 +501,8 @@ class _RelationPopulation(KernelBase):
 
     def run(self, context):
         frame = _frame(ids=(1, 2, 3), groups=(10, 10, 11), income=(10.0, 20.0, 30.0))
-        frame.table("person").drop(columns="role", inplace=True)
-        frame.table("person")["selected"] = np.array([True, False, True])
+        frame = frame.replace_tables(person=frame.table("person").drop(columns="role"))
+        frame = frame.with_columns("person", selected=np.array([True, False, True]))
         return KernelResult(frame=frame)
 
 

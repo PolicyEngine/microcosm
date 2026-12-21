@@ -146,9 +146,7 @@ def copy_on_write_off(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 def _tables_of(frame: Frame) -> dict[str, pd.DataFrame]:
     """Every entity table and link table the frame stores, by name."""
 
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables.update({name: frame.link(name) for name in frame.links})
-    return tables
+    return {**frame._tables, **frame._link_tables}
 
 
 def _numeric_columns_sharing_memory(
@@ -265,7 +263,7 @@ class TestAdopt:
         for name, table in _tables_of(frame).items():
             assert table is tables[name]
         assert frame.links == ("jobs",)
-        assert frame.strata is not strata
+        assert frame._strata is not strata
         assert np.shares_memory(frame.strata.to_numpy(), strata.to_numpy())
 
     @pytest.mark.parametrize("copy_on_write", [True, False], ids=["cow_on", "cow_off"])
@@ -461,7 +459,7 @@ class TestReplaceTables:
         source_tables = _tables_of(source_frame)
         for name, table in _tables_of(replaced).items():
             assert table is not source_tables[name]
-        assert replaced.table("household") is not household
+        assert replaced._tables["household"] is not household
         assert np.shares_memory(
             replaced.table("household")["rent"].to_numpy(),
             household["rent"].to_numpy(),
@@ -662,7 +660,7 @@ class TestWithColumns:
         }
         assert unchanged and all(unchanged.values()), unchanged
         assert not sharing[("person", "income")]
-        assert updated.person is not source_frame.person
+        assert updated._tables["person"] is not source_frame._tables["person"]
 
     def test_weights_strata_mass_log_and_metadata_are_carried(
         self, source_frame
@@ -755,11 +753,12 @@ def test_a_pandas_write_to_the_new_frame_leaves_the_source_unchanged(
         derived.person["income"].to_numpy(), source_frame.person["income"].to_numpy()
     )
 
-    derived.person.loc[0, "income"] = -1.0
-    derived.table("household").loc[1, "rent"] = -1.0
-    derived.link("jobs").loc[0, "firm_id"] = 20
+    stored_tables = _tables_of(derived)
+    stored_tables["person"].loc[0, "income"] = -1.0
+    stored_tables["household"].loc[1, "rent"] = -1.0
+    stored_tables["jobs"].loc[0, "firm_id"] = 20
 
-    assert derived.person["income"].tolist()[0] == -1.0
+    assert stored_tables["person"]["income"].tolist()[0] == -1.0
     assert source_frame.person["income"].tolist() == _SOURCE_INCOME
     assert source_frame.table("household")["rent"].tolist() == _SOURCE_RENT
     assert source_frame.link("jobs")["firm_id"].tolist() == [10, 20, 20]
@@ -772,8 +771,9 @@ def test_a_pandas_write_to_the_source_leaves_the_new_frame_unchanged(
 ) -> None:
     derived = _frames_built_from(source_frame)[method]
 
-    source_frame.person.loc[0, "income"] = -1.0
-    source_frame.table("household").loc[1, "rent"] = -1.0
+    stored_tables = _tables_of(source_frame)
+    stored_tables["person"].loc[0, "income"] = -1.0
+    stored_tables["household"].loc[1, "rent"] = -1.0
 
     assert derived.person["income"].tolist() == _SOURCE_INCOME
     assert derived.table("household")["rent"].tolist() == _SOURCE_RENT

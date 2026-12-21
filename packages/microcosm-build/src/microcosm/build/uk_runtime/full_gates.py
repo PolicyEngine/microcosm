@@ -326,15 +326,21 @@ def classify_full_gate_outcomes(
     All newly included national/source checks keep the shared battery's own
     BLOCKS_ARTIFACT policy, including its declared missing-evidence rules.
     """
-    from microcosm.build.gate_battery import GatePhaseReport, GateStatus
-    from microcosm.build.uk_runtime.gate_scopes import UK_LOCAL_GATE_SCOPE
+    from microcosm.build.gate_battery import (
+        GatePhaseReport,
+        GateStatus,
+        part_manifest,
+    )
 
     if not isinstance(report, GatePhaseReport):
         raise TypeError("Classify a validated GatePhaseReport, not unbound JSON.")
     if not 0.0 < sample_fraction <= 1.0:
         raise ValueError("sample_fraction must be in (0, 1].")
     structural_local = {"uk_local_geography_ladder_post_calibration"}
-    local_export_exception = set(UK_LOCAL_GATE_SCOPE) - structural_local
+    local_export_exception = {
+        entry.id
+        for entry in part_manifest(load_country_spec("uk").gates, "local").gates
+    } - structural_local
     blocking = {
         outcome.entry.id
         for outcome in report.blocking_outcomes(release_candidate=release_candidate)

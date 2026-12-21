@@ -23,7 +23,7 @@ Typed resources, by canonical filename:
 - ``geography_spine.json`` — :class:`GeographySpineManifest` (this module)
 - ``target_references.json`` — Ledger references, validated as
   :class:`~microcosm.build.ledger_targets.LedgerTargetReference` rows
-- ``gates.json`` — :class:`GatesManifest` (this module)
+- ``checks.json`` — :class:`GatesManifest` (this module)
 - ``release_contract.json`` — :class:`ReleaseContractManifest` (this module)
 
 Generation-0 bare filenames are resolved to explicit ``legacy_json`` rows and
@@ -58,12 +58,14 @@ from microcosm.build.source_manifest import (
     SupportSpineManifest,
 )
 from microcosm.build.trace import compute_composition_fingerprint, sha256_file
+from microcosm.diagnostics.check_constants import (
+    CHECK_CRITICALITY_SET,
+    SIZE_DEPENDENCE_CLASSIFICATION_SET,
+)
 from microcosm.frame import Frame
 
 __all__ = [
     "ALLOWED_GATE_FUNCTIONS",
-    "ALLOWED_GATE_CRITICALITIES",
-    "ALLOWED_GATE_PHASES",
     "ALLOWED_GEOGRAPHY_SPINE_METHODS",
     "ALLOWED_COUNTRY_RESOURCE_KINDS",
     "CountrySpec",
@@ -166,9 +168,7 @@ ALLOWED_GATE_FUNCTIONS = frozenset(
     }
 )
 
-ALLOWED_GATE_CRITICALITIES = frozenset({"release_blocking", "diagnostic"})
-
-#: The complete key vocabulary of one ``gates.json`` gate entry. Entries are
+#: The complete key vocabulary of one ``checks.json`` entry. Entries are
 #: validated closed-world: an unknown key is refused rather than ignored,
 #: because a silently dropped key (a typo'd ``parameters``, a speculative
 #: extension) would run the gate on defaults while the declared intent
@@ -176,8 +176,8 @@ ALLOWED_GATE_CRITICALITIES = frozenset({"release_blocking", "diagnostic"})
 _GATE_ENTRY_KEYS = frozenset(
     {
         "id",
-        "gate",
-        "phase",
+        "check",
+        "stage",
         "criticality",
         "parameters",
         "not_applicable",
@@ -190,33 +190,35 @@ _GATE_ENTRY_KEYS = frozenset(
     }
 )
 
+#: The complete header of a ``checks.json``, all required. Closed for the same
+#: reason: a leftover ``phases`` or ``gates`` would be ignored.
+_CHECK_FILE_KEYS = frozenset({"version", "country", "policy", "stages", "checks"})
+
 #: The keys of an entry's ``applies_when`` object, all required.
 _GATE_CONDITION_KEYS = frozenset({"condition", "otherwise"})
 
 #: The keys of an entry's ``size_dependent`` object, both required.
 _SIZE_DEPENDENCE_KEYS = frozenset({"classification", "reason"})
 
-#: How a check's result depends on the number of households a build holds:
-#: ``size_dependent`` when it can change with fewer households, ``unclear``
-#: when it may, because the build does not record the full-size value that
-#: decides it.
-_SIZE_DEPENDENCE_CLASSIFICATIONS = frozenset({"size_dependent", "unclear"})
-
 #: A run condition's name: lowercase snake case, as a build tool's option
 #: reads (``exact_k``, ``frozen_support``).
 _GATE_CONDITION_NAME = re.compile(r"[a-z][a-z0-9_]*")
 
-#: Build phases a gate selection may bind to — the shared vocabulary that
-#: keeps gate reports comparable across countries. The *order* phases run in
-#: is country data (the ``phases`` header of ``gates.json``), never a global
-#: constant: the UK national build gates at ``preflight`` and ``terminal``,
-#: while the US pool builder gates at its checkpoint boundaries
-#: (``assembled``/``transferred``/``simulated``). Same shape as
-#: ``SourceOperatorContract.phases`` in the pool builder, applied to gates
-#: instead of operators (microcosm#611).
-ALLOWED_GATE_PHASES = frozenset(
-    {"preflight", "assembled", "transferred", "simulated", "terminal"}
-)
+#: A stage's name: ``<part>.<step>``, each a lowercase snake_case word. The
+#: part names the build (or the part of a build) that evaluates the stage, and
+#: the step the point in that build. The stages and their order are country
+#: data (the ``stages`` header of ``checks.json``), never a global constant.
+_STAGE_NAME = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
+
+
+def _require_stage_name(value: object, *, context: str) -> str:
+    if not isinstance(value, str) or _STAGE_NAME.fullmatch(value) is None:
+        raise ValueError(
+            f"{context}: stage name {value!r} must be part.step, each a "
+            "lowercase snake_case word (for example 'national.end')."
+        )
+    return value
+
 
 #: Geography-spine construction methods shared runtimes implement. One today:
 #: uniform clone-and-assign over the declared geography level (the UK OA
@@ -495,7 +497,7 @@ class GateCondition:
             raise ValueError("GateCondition otherwise must be a non-empty string.")
 
     def to_payload(self) -> dict[str, str]:
-        """The object ``gates.json`` declares, as the manifest digests carry it."""
+        """The object ``checks.json`` declares, as the manifest digests carry it."""
 
         return {"condition": self.condition, "otherwise": self.otherwise}
 
@@ -526,36 +528,39 @@ class SizeDependence:
     def __post_init__(self) -> None:
         if (
             not isinstance(self.classification, str)
-            or self.classification not in _SIZE_DEPENDENCE_CLASSIFICATIONS
+            or self.classification not in SIZE_DEPENDENCE_CLASSIFICATION_SET
         ):
             raise ValueError(
                 "SizeDependence classification must be one of "
-                f"{sorted(_SIZE_DEPENDENCE_CLASSIFICATIONS)}, got "
+                f"{sorted(SIZE_DEPENDENCE_CLASSIFICATION_SET)}, got "
                 f"{self.classification!r}."
             )
         if not isinstance(self.reason, str) or not self.reason.strip():
             raise ValueError("SizeDependence reason must be a non-empty string.")
 
     def to_payload(self) -> dict[str, str]:
-        """The object ``gates.json`` declares, as the manifest digests carry it."""
+        """The object ``checks.json`` declares, as the manifest digests carry it."""
 
         return {"classification": self.classification, "reason": self.reason}
 
 
 @dataclass(frozen=True)
 class GateSelectionSpec:
-    """One selected release gate with its phase and criticality tier.
+    """One ``checks.json`` entry: a check, its stage and its criticality tier.
+
+    The Python names keep the older vocabulary: ``gate`` holds the entry's
+    ``check`` and ``phase`` its ``stage``.
 
     Attributes:
         id: Unique id of this selection (one gate function may be selected
             more than once with different parameters, e.g. an admin gate per
             target family).
-        gate: The gate function, from :data:`ALLOWED_GATE_FUNCTIONS`.
-        phase: The build phase the gate evaluates in, from
-            :data:`ALLOWED_GATE_PHASES` and a member of the country's
-            declared phase order. Gates batch within a phase and the build
-            fails closed at the phase boundary, so a gate sits where its
-            evidence appears without giving up the single batched report.
+        gate: The entry's ``check``: the gate function, from
+            :data:`ALLOWED_GATE_FUNCTIONS`.
+        phase: The entry's ``stage``, ``<part>.<step>``, one of the
+            country's declared stages. Entries batch within a stage and the
+            build fails closed at the stage boundary, so an entry sits where
+            its evidence appears without giving up the single batched report.
         criticality: ``"release_blocking"`` or ``"diagnostic"``.
         parameters: Declarative parameters the gate runner interprets
             (tolerances, surfaces, exemption lists). Pure data. Thresholds
@@ -671,14 +676,14 @@ class GateSelectionSpec:
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> GateSelectionSpec:
-        raw = _require_mapping(raw, context="gates.json gate entry")
+        raw = _require_mapping(raw, context="checks.json entry")
         unknown = sorted(set(raw) - _GATE_ENTRY_KEYS)
         if unknown:
             label = raw.get("id")
             entry_context = (
-                f"gates.json gate entry {label!r}"
+                f"checks.json entry {label!r}"
                 if isinstance(label, str) and label
-                else "gates.json gate entry"
+                else "checks.json entry"
             )
             raise ValueError(
                 f"{entry_context} has unknown keys "
@@ -686,10 +691,10 @@ class GateSelectionSpec:
                 "dropped key would ship outside the policy hash."
             )
         gate_id = _require_non_empty_string(
-            raw.get("id"), field_name="id", context="gates.json gate entry"
+            raw.get("id"), field_name="id", context="checks.json entry"
         )
         gate = _require_non_empty_string(
-            raw.get("gate"), field_name="gate", context=f"gate {gate_id!r}"
+            raw.get("check"), field_name="check", context=f"gate {gate_id!r}"
         )
         if gate not in ALLOWED_GATE_FUNCTIONS:
             raise ValueError(
@@ -697,22 +702,18 @@ class GateSelectionSpec:
                 f"{sorted(ALLOWED_GATE_FUNCTIONS)}."
             )
         phase = _require_non_empty_string(
-            raw.get("phase"), field_name="phase", context=f"gate {gate_id!r}"
+            raw.get("stage"), field_name="stage", context=f"gate {gate_id!r}"
         )
-        if phase not in ALLOWED_GATE_PHASES:
-            raise ValueError(
-                f"gate {gate_id!r}: unknown phase {phase!r}; allowed: "
-                f"{sorted(ALLOWED_GATE_PHASES)}."
-            )
+        _require_stage_name(phase, context=f"gate {gate_id!r}")
         criticality = _require_non_empty_string(
             raw.get("criticality"),
             field_name="criticality",
             context=f"gate {gate_id!r}",
         )
-        if criticality not in ALLOWED_GATE_CRITICALITIES:
+        if criticality not in CHECK_CRITICALITY_SET:
             raise ValueError(
                 f"gate {gate_id!r}: criticality must be one of "
-                f"{sorted(ALLOWED_GATE_CRITICALITIES)}, got {criticality!r}."
+                f"{sorted(CHECK_CRITICALITY_SET)}, got {criticality!r}."
             )
         parameters = raw.get("parameters", {})
         if not isinstance(parameters, Mapping):
@@ -847,11 +848,11 @@ def _size_dependence_from_mapping(raw: Any, *, gate_id: str) -> SizeDependence:
     classification = raw["classification"]
     if (
         not isinstance(classification, str)
-        or classification not in _SIZE_DEPENDENCE_CLASSIFICATIONS
+        or classification not in SIZE_DEPENDENCE_CLASSIFICATION_SET
     ):
         raise ValueError(
             f"gate {gate_id!r}: size_dependent.classification must be one of "
-            f"{sorted(_SIZE_DEPENDENCE_CLASSIFICATIONS)}, got {classification!r}."
+            f"{sorted(SIZE_DEPENDENCE_CLASSIFICATION_SET)}, got {classification!r}."
         )
     reason = _require_non_empty_string(
         raw["reason"],
@@ -863,20 +864,23 @@ def _size_dependence_from_mapping(raw: Any, *, gate_id: str) -> SizeDependence:
 
 @dataclass(frozen=True)
 class GatesManifest:
-    """Country gate selection (``gates.json``).
+    """A country's check file (``checks.json``).
+
+    The Python names keep the older vocabulary: ``phases`` holds the file's
+    ``stages`` (their names, in declared order) and ``gates`` its
+    ``checks``.
 
     Attributes:
-        phases: The country's phase order, first to last. Declared per
-            country because build boundaries differ (the UK national build
-            has two, the US pool builder three); the ``unreached`` outcome
-            in a gate battery report is only computable because the report
-            knows this declared order.
+        phases: The country's stage names, first to last, each
+            ``<part>.<step>``. Declared per country because build boundaries
+            differ; the ``unreached`` outcome in a gate battery report is only
+            computable because the report knows this declared order.
 
     Raises:
-        ValueError: On duplicate selection ids, no release-blocking gate —
-            a country whose every gate is diagnostic has no release
-            contract — or a gate bound to a phase outside the declared
-            order.
+        ValueError: On a malformed or repeated stage, duplicate entry ids, no
+            release-blocking entry — a country whose every entry is
+            diagnostic has no release contract — or an entry naming a stage
+            the file does not declare.
     """
 
     country: str
@@ -885,53 +889,63 @@ class GatesManifest:
     phases: tuple[str, ...]
     gates: tuple[GateSelectionSpec, ...]
 
+    @property
+    def parts(self) -> tuple[str, ...]:
+        """The parts the declared stages name, in the order they first
+        appear."""
+
+        return tuple(dict.fromkeys(stage.split(".", 1)[0] for stage in self.phases))
+
     @classmethod
     def from_mapping(
         cls, raw: Mapping[str, Any], *, country: str | None = None
     ) -> GatesManifest:
-        raw = _require_mapping(raw, context="gates.json")
+        raw = _require_mapping(raw, context="checks.json")
         declared, version, policy = _require_header(
-            raw, resource="gates.json", country=country
+            raw, resource="checks.json", country=country
         )
-        phases_field = raw.get("phases")
-        if not isinstance(phases_field, list) or not phases_field:
+        unknown = sorted(set(raw) - _CHECK_FILE_KEYS)
+        if unknown:
             raise ValueError(
-                "gates.json: phases must be a non-empty list declaring the "
-                "country's phase order."
+                f"checks.json: unknown keys {unknown}; allowed: "
+                f"{sorted(_CHECK_FILE_KEYS)}."
             )
-        phases = tuple(
-            _require_non_empty_string(
-                phase, field_name="phases entry", context="gates.json"
-            )
-            for phase in phases_field
-        )
-        unknown_phases = sorted(set(phases) - ALLOWED_GATE_PHASES)
-        if unknown_phases:
+        stages_field = raw.get("stages")
+        if not isinstance(stages_field, list) or not stages_field:
             raise ValueError(
-                f"gates.json: unknown phase(s) {unknown_phases}; allowed: "
-                f"{sorted(ALLOWED_GATE_PHASES)}."
+                "checks.json: stages must be a non-empty list declaring the "
+                "country's stages in order."
             )
+        phases = []
+        for stage in stages_field:
+            if not isinstance(stage, Mapping) or set(stage) != {"name"}:
+                raise ValueError(
+                    "checks.json: each stages entry must be an object with "
+                    f"only a name, got {stage!r}."
+                )
+            phases.append(_require_stage_name(stage["name"], context="checks.json"))
+        phases = tuple(phases)
         if len(set(phases)) != len(phases):
             duplicated = sorted({name for name in phases if phases.count(name) > 1})
-            raise ValueError(f"gates.json: duplicate phase(s) {duplicated}.")
-        entries = raw.get("gates")
+            raise ValueError(f"checks.json: duplicate stage(s) {duplicated}.")
+        entries = raw.get("checks")
         if not isinstance(entries, list) or not entries:
-            raise ValueError("gates.json: gates must be a non-empty list.")
+            raise ValueError("checks.json: checks must be a non-empty list.")
         gates = tuple(GateSelectionSpec.from_mapping(entry) for entry in entries)
         ids = [gate.id for gate in gates]
         if len(set(ids)) != len(ids):
             duplicated = sorted({name for name in ids if ids.count(name) > 1})
-            raise ValueError(f"gates.json: duplicate gate id(s) {duplicated}.")
+            raise ValueError(f"checks.json: duplicate check id(s) {duplicated}.")
         undeclared = sorted({gate.phase for gate in gates if gate.phase not in phases})
         if undeclared:
             raise ValueError(
-                f"gates.json: gate phase(s) {undeclared} are not in the "
-                f"declared phase order {list(phases)}."
+                f"checks.json: check stage(s) {undeclared} are not in the "
+                f"declared stages {list(phases)}."
             )
         if not any(gate.criticality == "release_blocking" for gate in gates):
             raise ValueError(
-                "gates.json: at least one gate must be release_blocking; a "
-                "country with only diagnostic gates has no release contract."
+                "checks.json: at least one check must be release_blocking; a "
+                "country with only diagnostic checks has no release contract."
             )
         return cls(
             country=declared,
@@ -1391,7 +1405,7 @@ def _validate_target_profile(
             field_name="criticality",
             context=f"criticality tier {tier_id!r}",
         )
-        if criticality not in ALLOWED_GATE_CRITICALITIES:
+        if criticality not in CHECK_CRITICALITY_SET:
             raise ValueError(
                 f"target_references.json: criticality tier {tier_id!r} uses "
                 f"unknown criticality {criticality!r}."
@@ -2023,6 +2037,12 @@ class ResolvedCountrySpec:
 CountrySpec = ResolvedCountrySpec
 
 
+#: Resources a package may no longer declare, and the name each has now. The
+#: full loader reads a missing check file as a country with no checks, so a
+#: package naming the old file is refused instead.
+_RENAMED_RESOURCES = {"gates.json": "checks.json"}
+
+
 def _resolve_country_resource_rows(
     resources_field: Any,
 ) -> tuple[CountryResourceRow, ...]:
@@ -2053,6 +2073,12 @@ def _resolve_country_resource_rows(
         raise ValueError(
             f"country_package.json: duplicate resource path(s) {duplicates}."
         )
+    for path in paths:
+        if path in _RENAMED_RESOURCES:
+            raise ValueError(
+                f"country_package.json: resource {path} was renamed "
+                f"{_RENAMED_RESOURCES[path]}."
+            )
     return tuple(rows)
 
 
@@ -2641,7 +2667,7 @@ def country_resource(country: str, name: str) -> Traversable:
 
 
 def load_gates_manifest(country: str | Path) -> GatesManifest:
-    """Load and validate only the country's ``gates.json``.
+    """Load and validate only the country's ``checks.json``.
 
     The narrow seam for a build tool that needs its gate policy and nothing
     else, as the US tools will (microcosm#1585 item 11). Like
@@ -2658,9 +2684,9 @@ def load_gates_manifest(country: str | Path) -> GatesManifest:
             path to a country package directory.
 
     Raises:
-        FileNotFoundError: If the package or its declared ``gates.json`` is
+        FileNotFoundError: If the package or its declared ``checks.json`` is
             missing.
-        ValueError: If the package declares no ``legacy_json`` ``gates.json``
+        ValueError: If the package declares no ``legacy_json`` ``checks.json``
             row, the file resolves outside the package or is not a file
             holding a JSON mapping, or the manifest is malformed.
     """
@@ -2687,28 +2713,28 @@ def load_gates_manifest(country: str | Path) -> GatesManifest:
     rows = [
         row
         for row in _resolve_country_resource_rows(package.get("resources", []))
-        if row.path == "gates.json"
+        if row.path == "checks.json"
     ]
     if not rows or rows[0].kind != "legacy_json":
         raise ValueError(
             f"{root.name}: country_package.json declares no legacy_json "
-            "gates.json resource."
+            "checks.json resource."
         )
     # The same checks, in the same order, as the full loader's resource loop.
-    resource_path = _country_resource_path(root, "gates.json")
+    resource_path = _country_resource_path(root, "checks.json")
     if not resource_path.exists():
         raise FileNotFoundError(
-            f"{root.name}: declared resource 'gates.json' is missing."
+            f"{root.name}: declared resource 'checks.json' is missing."
         )
     if not resource_path.resolve().is_relative_to(root.resolve()):
         raise ValueError(
-            f"{root.name}: declared resource 'gates.json' resolves outside the "
+            f"{root.name}: declared resource 'checks.json' resolves outside the "
             "country package."
         )
     if not resource_path.is_file():
-        raise ValueError(f"{root.name}: declared resource 'gates.json' is not a file.")
+        raise ValueError(f"{root.name}: declared resource 'checks.json' is not a file.")
     payload = _require_mapping(
-        json.loads(resource_path.read_text(encoding="utf-8")), context="gates.json"
+        json.loads(resource_path.read_text(encoding="utf-8")), context="checks.json"
     )
     return GatesManifest.from_mapping(payload, country=declared_country)
 
@@ -2910,8 +2936,8 @@ def _load_country_spec(root: Path) -> ResolvedCountrySpec:
         else ()
     )
     gates = (
-        GatesManifest.from_mapping(payloads["gates.json"], country=declared_country)
-        if "gates.json" in payloads
+        GatesManifest.from_mapping(payloads["checks.json"], country=declared_country)
+        if "checks.json" in payloads
         else None
     )
     release_contract = (

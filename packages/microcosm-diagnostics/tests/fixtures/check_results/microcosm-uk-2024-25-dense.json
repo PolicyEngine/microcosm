@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "kind": "microcosm_check_results",
+  "country": "uk",
+  "parts": [
+    {
+      "part": "local",
+      "checks_file": {
+        "path": "packages/microcosm-build/src/microcosm/build/uk/checks.json",
+        "sha256": "4147e174c9221acc5b2a8c3664d9acd0ad3d64932d3ce015333b9e14e07e7d04",
+        "version": 1
+      },
+      "run": {
+        "release_candidate": true,
+        "reduced_build": null,
+        "synthetic_smoke": false,
+        "mode": "report",
+        "conditions": {},
+        "waivers": {},
+        "policy_sha256": "99891bb909abf9765835b5bdd0bba59626e23b9d6ddb7c7b8aca62019e906f5a"
+      },
+      "finished": true,
+      "stopped_at": null,
+      "stages": [
+        {
+          "stage": "local.end",
+          "status": "failed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "uk_local_geography_ladder_post_calibration",
+              "check": "spine_agreement",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "areas": 650
+              },
+              "evidence_sha256": "db4395bb0575d8192a27f97aaeb2f959ec2a50f33f15b09ec4a5ebcca1bc4cf1"
+            },
+            {
+              "entry": "uk_local_target_fit",
+              "check": "target_fit",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "targets_within_tolerance": 30882,
+                "targets": 31004
+              },
+              "evidence_sha256": "6efeff1026398a3e74f884c673c882ce88fb71573790990cc9b2f01e15c5dc9b"
+            },
+            {
+              "entry": "uk_local_weight_ess",
+              "check": "weight_ess",
+              "criticality": "release_blocking",
+              "status": "failed",
+              "blocking": true,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [
+                "2 constituencies keep an effective sample size below 40: E14001063 (31.2), W07000081 (37.9)."
+              ],
+              "details": {
+                "areas_below_floor": 2,
+                "floor": 40
+              },
+              "evidence_sha256": "eb826c92bb5c074ae5b5a457517a50beb52962f47629df742bdfe420efa75f99"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "part": "local_diagnostic",
+      "checks_file": {
+        "path": "packages/microcosm-build/src/microcosm/build/uk/checks.json",
+        "sha256": "4147e174c9221acc5b2a8c3664d9acd0ad3d64932d3ce015333b9e14e07e7d04",
+        "version": 1
+      },
+      "run": {
+        "release_candidate": true,
+        "reduced_build": null,
+        "synthetic_smoke": false,
+        "mode": "report",
+        "conditions": {},
+        "waivers": {},
+        "policy_sha256": "6a7064413cefe0f1d17b19348d589b88b360431d11287bd6bebd78cd99791bd7"
+      },
+      "finished": true,
+      "stopped_at": null,
+      "stages": [
+        {
+          "stage": "local_diagnostic.end",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "uk_high_value_homes_benchmarks",
+              "check": "high_value_home_benchmarks",
+              "criticality": "diagnostic",
+              "status": "failed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [
+                "Homes above 2 million pounds number 104,300 against a benchmark of 92,000 (tolerance 10%)."
+              ],
+              "details": {
+                "relative_error": 0.134
+              },
+              "evidence_sha256": "0041448a6d423efa9e4e00d1cc66f56334f3168137b919c4a4ed392dc82048af"
+            },
+            {
+              "entry": "uk_high_value_homes_support",
+              "check": "high_value_home_support",
+              "criticality": "diagnostic",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "supported_areas": 650
+              },
+              "evidence_sha256": "eb407fd347b2c4bb8c06e31d3785d34b714d4510832e57d02e96c4235a1c13c3"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

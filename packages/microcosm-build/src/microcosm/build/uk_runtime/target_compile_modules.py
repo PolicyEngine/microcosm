@@ -86,8 +86,10 @@ UK_TARGET_COMPILE_MODULE_NAMES: tuple[str, ...] = (
     "microcosm.calibrate.target_sets",
     # The dense measure step corrects each per-clone engine block to the
     # pool's share denominator and judges the whole-population formulas it
-    # runs with these, against the UK declaration (microcosm#931).
+    # runs with these, against the UK declaration (microcosm#931), and
+    # releases each block's simulations before the next block is built.
     "microcosm.frame.adapters.engine_population",
+    "microcosm.frame.adapters.engine_release",
     "microcosm.frame.adapters.policyengine_uk_population",
 )
 
