@@ -212,7 +212,10 @@ from microcosm.build.stage_cost_model import (
     StageCostModelError,
     load_stage_cost_model,
 )
-from microcosm.build.stage_resource_use import stage_resource_use_block
+from microcosm.build.stage_resource_use import (
+    StageResourceFile,
+    stage_resource_use_block,
+)
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
 from microcosm.build.us_runtime.acs_local_aca_take_up import (
@@ -13739,7 +13742,7 @@ def do_package(
         else resource_plans
     )
     stage_resource_use = stage_resource_use_block(
-        _stage_resource_entries(args.checkpoint_dir)
+        _stage_resource_file(args.checkpoint_dir).entries()
     )
     build_manifest = {
         "build_id": build_id,
@@ -14457,42 +14460,11 @@ STAGE_RESOURCE_USE_FILENAME = "stage_resource_use.json"
 _STAGES_IN_ORDER = ("materialize", "calibrate", "qa", "finalize", "package")
 
 
-def _stage_resource_entries(checkpoint_dir: Path) -> list[dict]:
-    """The checkpoint's stage entries, in the order the stages ended.
-
-    They are run metadata: a file that can't be read, or holds anything but
-    a list of entries, warns and counts as none, and no stage stops for it.
-    """
-    path = checkpoint_dir / STAGE_RESOURCE_USE_FILENAME
-    if not path.is_file():
-        return []
-    try:
-        entries = json.loads(path.read_text())
-    except (OSError, ValueError) as error:
-        entries = error
-    if isinstance(entries, list) and all(isinstance(entry, dict) for entry in entries):
-        return entries
-    print(
-        f"warning: {path} holds no list of stage entries "
-        f"({type(entries).__name__}: {entries}); the stages ended before this "
-        "run are not recorded.",
-        file=sys.stderr,
-    )
-    return []
-
-
-def _write_stage_resource_entries(checkpoint_dir: Path, entries: list[dict]) -> None:
-    path = checkpoint_dir / STAGE_RESOURCE_USE_FILENAME
-    staged = path.with_name(f".{path.name}.tmp")
-    staged.write_text(json.dumps(entries, indent=1))
-    staged.replace(path)
-
-
-def _add_stage_resource_entry(checkpoint_dir: Path, entry: dict) -> None:
-    """Keep an ended stage's entry in the checkpoint."""
-    _write_stage_resource_entries(
-        checkpoint_dir, [*_stage_resource_entries(checkpoint_dir), entry]
-    )
+def _stage_resource_file(checkpoint_dir: Path) -> StageResourceFile:
+    """The checkpoint's figures file. A file that can't be read, or holds
+    anything but a list of entries, warns and counts as none, and no stage
+    stops for it: the entries are run metadata."""
+    return StageResourceFile(checkpoint_dir / STAGE_RESOURCE_USE_FILENAME)
 
 
 def _report_local_pool(telemetry, stage_name: str, record: dict[str, object]) -> None:
@@ -14532,18 +14504,15 @@ def _start_local_stage(telemetry, args, stage: str) -> None:
     entries of ``stage`` and of every stage after it, which this run replaces,
     are dropped first.
     """
-    replaced = set(_STAGES_IN_ORDER[_STAGES_IN_ORDER.index(stage) :])
-    entries = _stage_resource_entries(args.checkpoint_dir)
-    kept = [entry for entry in entries if entry.get("stage_id") not in replaced]
-    if kept != entries:
-        try:
-            _write_stage_resource_entries(args.checkpoint_dir, kept)
-        except OSError as error:
-            print(
-                f"warning: {STAGE_RESOURCE_USE_FILENAME} could not be rewritten "
-                f"({type(error).__name__}: {error}); the stage runs.",
-                file=sys.stderr,
-            )
+    replaced = _STAGES_IN_ORDER[_STAGES_IN_ORDER.index(stage) :]
+    try:
+        _stage_resource_file(args.checkpoint_dir).drop_stages(replaced)
+    except OSError as error:
+        print(
+            f"warning: {STAGE_RESOURCE_USE_FILENAME} could not be rewritten "
+            f"({type(error).__name__}: {error}); the stage runs.",
+            file=sys.stderr,
+        )
     telemetry.transition_stage(stage)
 
 
@@ -14646,8 +14615,9 @@ def main(argv: list[str] | None = None) -> int:
     ) as telemetry:
         args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         if telemetry.stage_resources is not None:
+            # No reading listener: the manifests hold ended stages only.
             telemetry.stage_resources.add_stage_end_listener(
-                functools.partial(_add_stage_resource_entry, args.checkpoint_dir)
+                _stage_resource_file(args.checkpoint_dir).add
             )
         invocation = InvocationPlans(
             args.checkpoint_dir / RESOURCE_PLANS_FILENAME,

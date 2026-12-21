@@ -1,0 +1,26 @@
+[
+ {
+  "run_id": "first-run",
+  "stage_id": "materialize",
+  "status": "completed",
+  "tree_peak_footprint_bytes": 9663676416,
+  "main_process_peak_footprint_bytes": 7516192768,
+  "largest_child_peak_footprint_bytes": 2147483648,
+  "tree_cpu_user_seconds": 1234.5,
+  "tree_cpu_system_seconds": 56.25,
+  "footprint_readings": 2401,
+  "wall_seconds": 1200.125
+ },
+ {
+  "run_id": "second-run",
+  "stage_id": "calibrate",
+  "status": "completed",
+  "tree_peak_footprint_bytes": 22548578304,
+  "main_process_peak_footprint_bytes": 22547529728,
+  "largest_child_peak_footprint_bytes": 1048576,
+  "tree_cpu_user_seconds": 7300.25,
+  "tree_cpu_system_seconds": 4.0,
+  "footprint_readings": 14600,
+  "wall_seconds": 7311.75
+ }
+]

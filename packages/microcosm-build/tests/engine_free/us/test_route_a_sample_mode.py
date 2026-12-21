@@ -141,6 +141,22 @@ def test_the_sample_mode_refuses_settings_it_cannot_use(
     assert not (tmp_path / "run_root").exists()
 
 
+def test_the_sample_mode_refuses_a_base_from_another_run(tmp_path: Path) -> None:
+    """A sample draws its base from SAMPLE_BASE_H5, so a release on another
+    run's accepted base (BASE_FROM_RUN, microcosm#1928) is refused with it,
+    before the run root is made."""
+    run = tmp_path / "earlier" / "run-123456789abc"
+    (run / "base-sup").mkdir(parents=True)
+    (run / "base-sup" / "ACCEPTED").write_text("returncode=0\n")
+    (run / "base.sha256").write_text(f"{'a' * 64}  base.h5\n")
+    overrides = {**SAMPLE_SETTINGS, "BASE_FROM_RUN": str(run)}
+    result = run_driver_settings(tmp_path, overrides, "\necho PASSED\n", ("--sample",))
+    assert result.returncode == 64, result.stdout.decode() + result.stderr.decode()
+    assert "BASE_FROM_RUN does not combine with --sample" in result.stderr.decode()
+    assert b"PASSED" not in result.stdout
+    assert not (tmp_path / "run_root").exists()
+
+
 def test_the_sample_mode_turns_staging_off(tmp_path: Path) -> None:
     """Whatever the settings file says for a full build, a sample run stages
     nothing. It sets no memory figure of its own: as in a full build, a stage
