@@ -33,6 +33,7 @@ fixture frame as the staging H5 (``staging_households_of``). They cover:
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import importlib.util
 import os
@@ -209,6 +210,65 @@ def test_a_worker_refuses_a_chunk_file_whose_bytes_changed(tmp_path) -> None:
     path.unlink()
     with pytest.raises(HouseholdBatchFileError, match="cannot be read"):
         worker.run(1)
+
+
+class _ChunkHandedToTheEngineError(Exception):
+    """Raised by a stand-in for ``_materialize_chunk`` once it has recorded
+    the chunk it was handed."""
+
+
+def test_a_worker_hands_the_engine_pass_its_chunk_with_the_reviewed_nulls_filled(
+    tmp_path, monkeypatch
+) -> None:
+    """A worker fills its chunk's reviewed nulls with the decided fills and
+    hands the engine pass the filled chunk (tracker task 3.1 · 8), also where
+    a table taken from a frame is a copy of the frame's, as on ``main`` since
+    PolicyEngine/microcosm#2234: the filled tables go back into the chunk's
+    frame, rather than into a table the frame does not hold."""
+
+    sparse_tests = _load_sparse_cd_tests()
+    module = sparse_tests._load_tool_module()
+    fixtures = sparse_tests._load_fixtures()
+    chunks = []
+    for chunk in _chunks(fixtures):
+        income = np.arange(chunk.frame.n("person"), dtype=float)
+        income[::2] = np.nan
+        chunks.append(
+            dataclasses.replace(
+                chunk,
+                frame=chunk.frame.with_columns("person", employment_income=income),
+            )
+        )
+    written = HouseholdBatchFiles(
+        tmp_path, iter(chunks), label="Fixture chunk", writer="fixture"
+    )
+    worker = module._LocalMaterializeWorker(
+        written.files,
+        _layout_specs(sparse_tests, fixtures),
+        3,
+        True,
+        None,
+        {"person": {"employment_income": (0.0, float)}},
+    )
+    frame_table = Frame.table
+    monkeypatch.setattr(
+        Frame, "table", lambda frame, entity: frame_table(frame, entity).copy()
+    )
+    handed: list[np.ndarray] = []
+
+    def materialize_chunk(_release_tool, _plan, chunk, **_options):
+        handed.append(
+            frame_table(chunk.frame, "person")["employment_income"].to_numpy()
+        )
+        raise _ChunkHandedToTheEngineError
+
+    monkeypatch.setattr(module, "_materialize_chunk", materialize_chunk)
+    with pytest.raises(_ChunkHandedToTheEngineError):
+        worker.run(1)
+    expected = np.arange(chunks[1].frame.n("person"), dtype=float)
+    expected[::2] = 0.0
+    [income_handed] = handed
+    np.testing.assert_array_equal(income_handed, expected)
 
 
 def test_a_worker_refuses_a_chunk_file_that_holds_another_chunk(tmp_path) -> None:
