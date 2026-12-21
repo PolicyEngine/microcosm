@@ -471,10 +471,14 @@ def test_weighted_fit_shifts_draws_toward_weighted_truth() -> None:
 
 
 def test_entity_schema_is_strict() -> None:
-    """Schemas reject duplicate, empty, or person-shadowing group entities."""
+    """Schemas reject duplicate, empty, or person-shadowing group entities.
+
+    No groups at all is a root schema (``EntitySchema.root``), tested in
+    ``test_root_schema.py``.
+    """
     with pytest.raises(ValueError, match="unique"):
         EntitySchema(group_entities=("household", "household"))
-    with pytest.raises(ValueError, match="at least one"):
-        EntitySchema(group_entities=())
+    with pytest.raises(ValueError, match="empty names"):
+        EntitySchema(group_entities=("",))
     with pytest.raises(ValueError, match="cannot also be a group"):
         EntitySchema(person_entity="person", group_entities=("person",))
