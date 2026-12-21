@@ -38,11 +38,14 @@ from microcosm.build.gates import (
 )
 from microcosm.build.stage_evidence import encode_stage_evidence
 from microcosm.build.uk_runtime.full_gates import (
-    classify_full_gate_outcomes,
     uk_full_gate_manifest,
     uk_full_gate_scope_receipt,
 )
 from microcosm.build.uk_runtime.graph_national import replay_uk_dense_gate_battery
+from microcosm.build.uk_runtime.graph_terminal import (
+    _full_gate_enforcement,
+    full_gate_step_stages,
+)
 from microcosm.build.uk_runtime.terminal_gates import uk_target_fit_gate
 from microcosm.build.uk_runtime.weighted_integrity import coerce_reviewed_exclusions
 from test_support.git_repositories import NO_BACKGROUND_MAINTENANCE
@@ -504,41 +507,45 @@ def write_run(
             details=details,
         )
     gates = uk_full_gate_manifest(SELECTION)
-    outcomes = []
-    for entry in gates.gates:
-        if entry.phase != "terminal":
-            continue
-        if entry.not_applicable is not None:
-            outcomes.append(
-                GateOutcome(
-                    entry, GateStatus.NOT_APPLICABLE, reason=entry.not_applicable
+
+    def stage_report(stage: str) -> GatePhaseReport:
+        outcomes = []
+        for entry in gates.gates:
+            if entry.phase != stage:
+                continue
+            if entry.not_applicable is not None:
+                outcomes.append(
+                    GateOutcome(
+                        entry, GateStatus.NOT_APPLICABLE, reason=entry.not_applicable
+                    )
                 )
+                continue
+            result = results.get(entry.id) or GateResult(
+                name=entry.gate, passed=True, details={}
             )
-            continue
-        result = results.get(entry.id) or GateResult(
-            name=entry.gate, passed=True, details={}
-        )
-        status = GateStatus.PASSED if result.passed else GateStatus.FAILED
-        outcomes.append(GateOutcome(entry, status, result))
-    report = GatePhaseReport("terminal", tuple(outcomes))
+            status = GateStatus.PASSED if result.passed else GateStatus.FAILED
+            outcomes.append(GateOutcome(entry, status, result))
+        return GatePhaseReport(stage, tuple(outcomes))
+
+    reports = tuple(
+        stage_report(stage) for stage in full_gate_step_stages(gates, "end")
+    )
     document = {
-        "schema_version": 1,
+        "schema_version": 2,
         "kind": "uk_full_gate_report",
         "selection_receipt": SELECTION,
         "sample_fraction": sample_fraction,
         "release_candidate": release_candidate,
         "scope": uk_full_gate_scope_receipt(SELECTION),
-        "report": gate_phase_report_payload(report, gates=gates),
+        "stage_reports": [
+            gate_phase_report_payload(report, gates=gates) for report in reports
+        ],
         "upstream_phase_reports": {},
         "target_diagnostics": targets,
         "area_support": support_frame.to_dict(orient="records"),
         "artifacts": dict(SOLVE if artifacts is None else artifacts),
-        "enforcement": classify_full_gate_outcomes(
-            report,
-            sample_fraction=sample_fraction,
-            release_candidate=release_candidate,
-        ),
     }
+    document["enforcement"] = _full_gate_enforcement(document, reports, step="end")
     path.mkdir(parents=True)
     payload = encode_stage_evidence(document)
     (path / TOOL.FULL_GATE_REPORT_FILENAME).write_bytes(payload)
@@ -1303,7 +1310,7 @@ def _tamper_logbook(build: Path) -> None:
 def _move_manifest(build: Path) -> None:
     path = build / TOOL.FULL_GATE_REPORT_FILENAME
     document = json.loads(path.read_bytes())
-    document["report"]["gates_manifest_sha256"] = "0" * 64
+    document["stage_reports"][0]["gates_manifest_sha256"] = "0" * 64
     path.write_bytes(encode_stage_evidence(document))
 
 

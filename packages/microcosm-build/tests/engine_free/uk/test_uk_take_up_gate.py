@@ -416,9 +416,9 @@ def _stage_gate_parameters(stage: str) -> dict[str, object]:
     # The copy stage and the property purchases run after the assembled
     # boundary (area_brma, in frs_brma's place since microcosm#931).
     assert entry.phase == (
-        "transferred"
+        "spine.transferred"
         if stage in ("childcare_copy_take_up", "property_purchases")
-        else "assembled"
+        else "spine.assembled"
     )
     # The two main-home purchase flags' check is a diagnostic (María's ruling
     # of 2026-12-21, microcosm#1521); every other stage's blocks.
@@ -700,7 +700,7 @@ def test_the_copy_stage_checks_the_childcare_flags_it_redraws() -> None:
 def test_the_spine_battery_runs_each_take_up_stage_gate() -> None:
     """Each stage-time take-up gate is in the spine battery's scope and runs
     through the battery's stage_health binding on its stage's receipt."""
-    from microcosm.build.uk_runtime.calibration_run import UK_SPINE_GATE_SCOPE
+    from test_support.microcosm_build.uk_check_parts import uk_part_ids
 
     frame = _frame()
     drawing = ("frs_take_up", "frs_person_draws", "property_purchases")
@@ -710,7 +710,7 @@ def test_the_spine_battery_runs_each_take_up_stage_gate() -> None:
     }
     binding = UK_GATE_REGISTRY["stage_health"]
     for stage, gate_id in _SIGNAL_STAGE_GATES.items():
-        assert gate_id in UK_SPINE_GATE_SCOPE
+        assert gate_id in uk_part_ids("spine")
         parameters = _stage_gate_parameters(stage)
         assert set(parameters) <= binding.parameter_keys
         if stage not in evidence:

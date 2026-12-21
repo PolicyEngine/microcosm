@@ -290,7 +290,7 @@ AT-RISK only, `0` clean):
 3. **Export-mass parity risk** — the release's export input-mass check, run
    with the pool at *base* weights as its candidate, against the run's
    reference record: the national line's current build, which route A
-   resolves at `--resolve` (microcosm#2088). It uses the values `us/gates.json`
+   resolves at `--resolve` (microcosm#2088). It uses the values `us/checks.json`
    pins and the receipts `us/input_mass_reviewed_exclusions.json` holds for
    that build. A column the check fails pre-solve is flagged for review.
    Against a reference where no record holds `s_corp_income`, the pool's
@@ -1000,4 +1000,4 @@ the SHA-256 of every local file the release manifest lists and refuses a
 mismatch; it also refuses a national release whose manifest omits one of
 those five files, or whose certification's `candidate.sha256` differs from the
 SHA-256 the manifest records for the national dataset. Exact-k releases
-accept only the schema-4 check report.
+accept only the schema-5 check report.

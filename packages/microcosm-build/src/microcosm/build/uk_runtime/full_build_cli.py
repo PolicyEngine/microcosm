@@ -2530,15 +2530,16 @@ def _apply_graph_gate_verdicts(
     gate_rows: dict,
     report_path: Path,
     *,
-    outcome_index: Mapping[str, int] | None = None,
+    outcome_index: Mapping[str, str] | None = None,
     scoped_report_path: Path | None = None,
     scoped_gate_ids: Collection[str] = (),
 ) -> None:
     """Record each gate's verdict with a receipt that resolves in its report.
 
     A battery report keys its gates (``#/gates/<id>``); a graph gate document
-    lists outcomes (``#/report/outcomes/<index>``), so its caller passes the
-    outcome positions. Gates a scoped report also carries (the dense
+    lists outcomes in its stage reports
+    (``#/stage_reports/<n>/outcomes/<m>``), so its caller passes each
+    outcome's position. Gates a part report also carries (the dense
     line's local battery) point at that report instead.
     """
     receipt = local_artifact_reference(report_path, repository_hint=REPOSITORY)
@@ -2552,7 +2553,7 @@ def _apply_graph_gate_verdicts(
         if scoped_receipt is not None and gate_id in scoped_gate_ids:
             return f"{scoped_receipt}#/gates/{gate_id}"
         if outcome_index is not None and gate_id in outcome_index:
-            return f"{receipt}#/report/outcomes/{outcome_index[gate_id]}"
+            return f"{receipt}#/{outcome_index[gate_id]}"
         return f"{receipt}#/gates/{gate_id}"
 
     state.gate_verdicts = {
@@ -2576,14 +2577,56 @@ def _local_gate_report_state(report: Mapping | None) -> str:
     return "not_written" if report is None else "written"
 
 
-def _graph_gate_rows(document: Mapping) -> tuple[dict, dict[str, int]]:
-    """A graph gate document's outcomes as rows by gate id, with their positions."""
-    outcomes = document["report"]["outcomes"]
-    rows = {
-        str(outcome["id"]): {k: v for k, v in outcome.items() if k != "id"}
-        for outcome in outcomes
-    }
-    return rows, {str(outcome["id"]): index for index, outcome in enumerate(outcomes)}
+def _graph_gate_rows(document: Mapping) -> tuple[dict, dict[str, str]]:
+    """A graph gate document's outcomes as rows by gate id, with their positions.
+
+    The rows hold every stage report's outcomes in declared order; each
+    position is the JSON pointer path ``stage_reports/<n>/outcomes/<m>``.
+    """
+    rows: dict = {}
+    positions: dict[str, str] = {}
+    for report_index, report in enumerate(document["stage_reports"]):
+        for outcome_index, outcome in enumerate(report["outcomes"]):
+            gate_id = str(outcome["id"])
+            rows[gate_id] = {k: v for k, v in outcome.items() if k != "id"}
+            positions[gate_id] = (
+                f"stage_reports/{report_index}/outcomes/{outcome_index}"
+            )
+    return rows, positions
+
+
+def _earliest_blocking_stage(document: Mapping, blocking: Collection[str]) -> str:
+    """The earliest declared stage whose report holds a blocking entry.
+
+    Reads the document's upstream stage reports and its own, and walks the
+    stages in the order ``uk/checks.json`` declares them; a document whose
+    blocking entries none of its reports hold names its first own stage.
+    """
+    from microcosm.build.country_spec import load_country_spec
+
+    blocking = set(blocking)
+    held: dict[str, set[str]] = {}
+    for report in (
+        *dict(document.get("upstream_phase_reports") or {}).values(),
+        *document["stage_reports"],
+    ):
+        held.setdefault(str(report["phase"]), set()).update(
+            str(outcome["id"]) for outcome in report["outcomes"]
+        )
+    for declared_stage in load_country_spec("uk").gates.phases:
+        if held.get(declared_stage, set()) & blocking:
+            return declared_stage
+    return str(document["stage_reports"][0]["phase"])
+
+
+def _uk_part_gate_ids(part: str) -> tuple[str, ...]:
+    """The ids of one part of ``uk/checks.json``, in file order."""
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.gate_battery import part_manifest
+
+    return tuple(
+        entry.id for entry in part_manifest(load_country_spec("uk").gates, part).gates
+    )
 
 
 def _close_staging(
@@ -2802,13 +2845,13 @@ def _execute_full_build(
     )
     _, admission = decode_full_gate_report(preflight_bytes)
     if not admission["artifact_permitted"]:
-        # Refused before solving: a gate block at phase ``preflight``, recorded
-        # the way the terminal battery's is, so no record reads it as a pass.
+        # Refused before solving: a gate block at stage ``national.preflight``,
+        # recorded the way the end check's is, so no record reads it as a pass.
         preflight_rows, preflight_index = _graph_gate_rows(json.loads(preflight_bytes))
         blocking = list(admission["enforced_blocking"])
         record["gate_rows"] = preflight_rows
         record["gate_statuses"] = gate_statuses({"gates": preflight_rows})
-        record["gate_block"] = GateBlock.of("preflight", blocking)
+        record["gate_block"] = GateBlock.of("national.preflight", blocking)
         if state is not None:
             _apply_graph_gate_verdicts(
                 state,
@@ -2926,7 +2969,8 @@ def _execute_full_build(
     record["gate_statuses"] = gate_statuses({"gates": gate_rows})
     if enforcement["enforced_blocking"]:
         record["gate_block"] = GateBlock.of(
-            "terminal", enforcement["enforced_blocking"]
+            _earliest_blocking_stage(gate_document, enforcement["enforced_blocking"]),
+            enforcement["enforced_blocking"],
         )
     if state is not None:
         _apply_graph_gate_verdicts(
@@ -2937,7 +2981,7 @@ def _execute_full_build(
             scoped_report_path=None
             if local_report is None
             else published_root / gate_report_name,
-            scoped_gate_ids=posture.gate_scope,
+            scoped_gate_ids=_uk_part_gate_ids(posture.gate_part),
         )
         append_phase(
             state,

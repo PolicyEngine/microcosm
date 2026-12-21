@@ -380,8 +380,8 @@ from microcosm.build.us_runtime.gate_enforcement import (
     current_gate_enforcement,
     gate_battery_report_path,
     stage_outcomes_path,
+    us_part_manifest,
 )
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
 from microcosm.build.us_runtime.hours_worked import (
     US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
 )
@@ -3878,20 +3878,20 @@ def load_lean_frame(checkpoint_h5: Path):
 
 
 # ---------------------------------------------------------------------------
-# Gate battery (us/gates.json, scope us_local)
+# Gate battery (the local part of us/checks.json)
 # ---------------------------------------------------------------------------
 
 
-#: This tool's scope of us/gates.json. Its gate battery decides the tool's
+#: This tool's part of us/checks.json. Its gate battery decides the tool's
 #: gates (microcosm#1585 item 11, PR 3c): each gate site evaluates its entry
 #: through the battery, which stops the stage only when its rule blocks under
 #: the run's posture, condition and waivers.
-US_LOCAL_GATE_SCOPE = "us_local"
-#: The stages that evaluate the scope's entries, in order. Each arms its own
+US_LOCAL_PART = "local"
+#: The tool stages that evaluate the part's entries, in order. Each arms its own
 #: battery, which first takes the outcomes the earlier stages saved; each but
 #: package saves its own when it completes. qa evaluates none.
 _LOCAL_GATE_STAGES = ("materialize", "calibrate", "finalize", "package")
-#: The gate functions the scope's bindings call through this module's globals
+#: The gate functions the part's bindings call through this module's globals
 #: (``tool:<name>`` in ``us_runtime.battery_bindings``). The battery looks each
 #: name up when it evaluates, so a stand-in a test puts in its place is the
 #: gate the battery calls; this tuple only keeps every one of them imported
@@ -3939,9 +3939,9 @@ _FINALIZE_GATE_ENTRIES: Mapping[str, str] = MappingProxyType(
         ),
     }
 )
-#: The --allow-* flags that waive one of this scope's entries, by argparse
+#: The --allow-* flags that waive one of this part's entries, by argparse
 #: destination: (destination, flag, entry ids), each entry declared
-#: ``waivable`` in us/gates.json. A waived entry's failure that its gate
+#: ``waivable`` in us/checks.json. A waived entry's failure that its gate
 #: measured is recorded ``failed``, beside the flag, and does not stop the
 #: stage; a gate that could not measure still stops it. Each stage process
 #: applies the flags it runs with.
@@ -3966,7 +3966,7 @@ def _local_gate_waivers(args) -> dict[str, tuple[str, ...]]:
 
 
 def _local_gate_conditions(args) -> dict[str, bool]:
-    """The run's value of the condition the scope's entries apply under.
+    """The run's value of the condition the part's entries apply under.
 
     The block location applies when the staging run drew household blocks:
     its summary records the ``block_v1`` location rule. A summary that is
@@ -4013,7 +4013,7 @@ def _local_gate_battery_report_path(args) -> Path:
     manifest take in.
     """
 
-    return gate_battery_report_path(Path(args.checkpoint_dir), US_LOCAL_GATE_SCOPE)
+    return gate_battery_report_path(Path(args.checkpoint_dir), US_LOCAL_PART)
 
 
 def _local_stage_outcomes_path(args, stage: str) -> Path:
@@ -4023,25 +4023,25 @@ def _local_stage_outcomes_path(args, stage: str) -> Path:
 
 
 def _local_entry_thresholds(entry_id: str) -> dict[str, object]:
-    """The thresholds one ``us_local`` entry declares in us/gates.json.
+    """The thresholds one ``local`` entry declares in us/checks.json.
 
     The check file is the only source of the lane's own thresholds: a stage
     that records one in its receipt reads it here, from the entry whose gate
     grades against it, and the battery hands that gate the same value.
     """
 
-    return us_entry_thresholds(us_scoped_gate_manifest(US_LOCAL_GATE_SCOPE), entry_id)
+    return us_entry_thresholds(us_part_manifest(US_LOCAL_PART), entry_id)
 
 
 def _local_gate_battery(args, stage: str) -> USGateEnforcement:
-    """One stage's gate battery: the ``us_local`` scope, deciding."""
+    """One tool stage's gate battery: the ``local`` part, deciding."""
 
     return USGateEnforcement(
-        us_scoped_gate_manifest(US_LOCAL_GATE_SCOPE),
-        scope=US_LOCAL_GATE_SCOPE,
+        us_part_manifest(US_LOCAL_PART),
+        part=US_LOCAL_PART,
         release_id=US_LOCAL_RELEASE_ID,
         report_path=_local_gate_battery_report_path(args),
-        registry=us_gate_registry(US_LOCAL_GATE_SCOPE, tool=globals()),
+        registry=us_gate_registry(US_LOCAL_PART, tool=globals()),
         release_candidate=_local_gate_release_candidate(args, stage),
         conditions=_local_gate_conditions(args),
         waivers=_local_gate_waivers(args),
@@ -4113,7 +4113,7 @@ def _local_gate_stage(stage: str):
 def _gate_battery() -> USGateEnforcement:
     """The battery armed for this stage's gate sites."""
 
-    return current_gate_enforcement(US_LOCAL_GATE_SCOPE)
+    return current_gate_enforcement(US_LOCAL_PART)
 
 
 def _site_verdict(outcome: GateOutcome) -> GateResult:
@@ -5736,7 +5736,7 @@ def _with_local_aca_take_up(
     pooled weights, measured with one more household-batched engine pass
     over the donor households, then one over the ACS households.
 
-    The grade is report-only: its entry in us/gates.json is diagnostic, so
+    The grade is report-only: its entry in us/checks.json is diagnostic, so
     the gate battery records it and never stops the stage on it. It goes
     into the receipt, a failure is logged, and the stage goes on; a grade
     that cannot run is recorded as a failure, with the battery's line. Only

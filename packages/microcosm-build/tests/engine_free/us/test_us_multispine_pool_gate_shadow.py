@@ -1,6 +1,6 @@
 """The pool builder's stacked path runs the gate battery in shadow (#1585 item 11).
 
-``tools/build_us_multispine_pool.py`` arms the ``us_pool`` scope around the
+``tools/build_us_multispine_pool.py`` arms the ``pool`` part around the
 stacked path and finishes it after every file the build writes, beside the
 pool's own files. These tests drive that seam with stand-in gates; no pool is
 built.
@@ -37,7 +37,7 @@ def _tool_shadows_on(monkeypatch) -> None:
 
 @pytest.fixture
 def pool():
-    return load_us_gate_tool("us_pool")
+    return load_us_gate_tool("pool")
 
 
 def _namespace(pool, reference: str):
@@ -49,7 +49,7 @@ def _namespace(pool, reference: str):
 
 
 def _stand_in_gates(monkeypatch, pool, *, failing=()):
-    for spec in us_gate_specs("us_pool"):
+    for spec in us_gate_specs("pool"):
         target, name = _namespace(pool, spec.gate)
 
         def gate(*args, _legacy=spec.legacy_name, _failed=spec.check in failing, **kw):
@@ -132,12 +132,16 @@ def test_the_stacked_path_finishes_its_shadow_beside_the_pool(
     assert legacy[1] == pool.POOL_TIME_PERIOD
     directory = tmp_path / "pools" / "stacked.gate_battery_shadow"
     assert pool._pool_gate_shadow_directory(args) == directory.resolve()
-    report, comparison = shadow_file_paths(directory, "us_pool")
+    report, comparison = shadow_file_paths(directory, "pool")
     payload = json.loads(comparison.read_text())
     assert payload["run_completed"] is True
     assert payload["verdict_difference"] is False
-    assert payload["phases_recorded"] == ["assembled", "transferred", "terminal"]
-    assert [row["id"] for row in payload["entries"] if row["phase"] == "terminal"] == [
+    assert payload["phases_recorded"] == [
+        "pool.assembled",
+        "pool.transferred",
+        "pool.end",
+    ]
+    assert [row["id"] for row in payload["entries"] if row["phase"] == "pool.end"] == [
         "us_pool_stacked_completeness",
         "us_pool_by_origin_battery",
         "us_pool_immigration_composition",
@@ -165,13 +169,13 @@ def test_a_terminal_difference_is_recorded_without_failing_the_build(
     # Today's gates still decide: the build returns today's exit.
     with pool._armed_pool_gate_shadow(args):
         assert _cold_legacy_rule_run(pool, legacy_terminal=lambda: passing) == 0
-    _, comparison = shadow_file_paths(pool._pool_gate_shadow_directory(args), "us_pool")
+    _, comparison = shadow_file_paths(pool._pool_gate_shadow_directory(args), "pool")
     payload = json.loads(comparison.read_text())
     assert payload["verdict_difference"] is True
     assert [row["id"] for row in payload["differences"]] == [
         "us_pool_by_origin_battery"
     ]
-    assert "scope 'us_pool' disagrees with today's gates" in capsys.readouterr().err
+    assert "part 'pool' disagrees with today's gates" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("check", ["stacked_completeness", "immigration_composition"])
@@ -184,7 +188,7 @@ def test_a_marked_terminal_failure_is_a_match(
     _stand_in_gates(monkeypatch, pool, failing={check})
     with pool._armed_pool_gate_shadow(args):
         _cold_legacy_rule_run(pool)
-    _, comparison = shadow_file_paths(pool._pool_gate_shadow_directory(args), "us_pool")
+    _, comparison = shadow_file_paths(pool._pool_gate_shadow_directory(args), "pool")
     payload = json.loads(comparison.read_text())
     assert payload["verdict_difference"] is False
     (failed,) = [row for row in payload["entries"] if row["id"] == f"us_pool_{check}"]

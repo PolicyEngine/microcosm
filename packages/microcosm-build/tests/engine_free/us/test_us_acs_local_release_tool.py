@@ -9214,7 +9214,7 @@ def test_package_refuses_an_unmeasurable_release_before_any_release_dir(
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Gate battery blocked at phase 'terminal'")
+    assert message.startswith("Gate battery blocked at phase 'local.end'")
     assert (
         "[us_local_spm_measurement] Refusing to package: the SPM measurement gate "
         "failed"
@@ -9253,7 +9253,7 @@ def test_package_refuses_a_complex_role_after_the_h5_round_trip(tmp_path, monkey
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Gate battery blocked at phase 'terminal'")
+    assert message.startswith("Gate battery blocked at phase 'local.end'")
     assert (
         "[us_local_spm_measurement] Refusing to package: the SPM measurement gate "
         "failed"
@@ -9480,7 +9480,7 @@ def test_package_refuses_a_stale_stored_input_before_any_release_dir(
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Gate battery blocked at phase 'terminal'")
+    assert message.startswith("Gate battery blocked at phase 'local.end'")
     assert (
         "[us_local_stored_inputs] Refusing to package: stored-input contract "
         "refused the release: stored column 'would_claim_wic' (person table)"
@@ -11598,7 +11598,7 @@ def test_finalize_records_a_waived_esi_premium_gate_without_failing_on_it(
     assert not esi_entries & set(blocked.blocking_gate_ids)
     assert "esi_premiums" not in str(exc.value).splitlines()[-1]
     battery = json.loads(module._local_gate_battery_report_path(args).read_text())
-    assert battery["blocked_at_phase"] == "terminal"
+    assert battery["blocked_at_phase"] == "local.end"
     assert battery["waivers"] == {
         entry_id: ["--allow-esi-premium-gaps"] for entry_id in esi_entries
     }
@@ -11629,12 +11629,12 @@ def test_the_gate_battery_grades_the_esi_premium_as_finalize_does(
         us_esi_premiums_anchor_gate,
         us_esi_premiums_signal_gate,
     )
-    from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 
     module = _load_tool_module()
     frame = _with_acs_premium_scaled(esi_lane_frame, factor)
-    binding = us_gate_registry("us_local", tool=vars(module))["stage_health"]
-    entries = {entry.id: entry for entry in us_scoped_gate_manifest("us_local").gates}
+    binding = us_gate_registry("local", tool=vars(module))["stage_health"]
+    entries = {entry.id: entry for entry in us_part_manifest("local").gates}
     today = {
         "us_local_esi_premiums_signal": module.acs_local_esi_premium_signal_gate(frame),
         "us_local_esi_premiums_anchor": module.acs_local_esi_premium_anchor_gate(
@@ -11692,7 +11692,7 @@ def test_finalize_reports_each_esi_verdict_as_the_gate_battery_graded_it(
         assert all(gates[name]["passed"] for name in module.ESI_PREMIUM_GATE_NAMES)
     else:
         red = "esi_premiums_signal" if factor == 0.0 else "esi_premiums_anchor"
-        assert message.startswith("Gate battery blocked at phase 'terminal'")
+        assert message.startswith("Gate battery blocked at phase 'local.end'")
         assert f"[us_local_{red}]" in message
         assert gates[red]["passed"] is False
         assert gates["input_coverage"]["passed"] is False

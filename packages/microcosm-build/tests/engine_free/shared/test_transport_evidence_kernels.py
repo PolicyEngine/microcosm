@@ -504,12 +504,12 @@ def _entry(parameters=None):
             "country": "xx",
             "version": 1,
             "policy": "Synthetic evidence gates.",
-            "phases": ["terminal"],
-            "gates": [
+            "stages": [{"name": "build.end"}],
+            "checks": [
                 {
                     "id": "toy_release_input_coverage",
-                    "gate": GATE,
-                    "phase": "terminal",
+                    "check": GATE,
+                    "stage": "build.end",
                     "criticality": "release_blocking",
                     "evidence_absent_blocks": True,
                     "parameters": {"allow_engine_optional": False}
@@ -525,7 +525,7 @@ def _entry(parameters=None):
 def _evaluate(artifacts, frame, *, registry=TRANSPORT_GATE_REGISTRY, parameters=None):
     report = evaluate_phase(
         _entry(parameters),
-        "terminal",
+        "build.end",
         EvidenceContext(frame=frame, artifacts=artifacts),
         registry=registry,
     )
@@ -2605,12 +2605,12 @@ def _weights_entry(limit=0.02):
             "country": "xx",
             "version": 1,
             "policy": "Synthetic weights audit.",
-            "phases": ["terminal"],
-            "gates": [
+            "stages": [{"name": "build.end"}],
+            "checks": [
                 {
                     "id": "toy_weights_audit",
-                    "gate": "weights_audit",
-                    "phase": "terminal",
+                    "check": "weights_audit",
+                    "stage": "build.end",
                     "criticality": "release_blocking",
                     "parameters": {"maximum_relative_mass_change": limit},
                 }
@@ -2625,7 +2625,7 @@ def _weights_outcome(
 ):
     report = evaluate_phase(
         _weights_entry(limit),
-        "terminal",
+        "build.end",
         EvidenceContext(
             frame=frame,
             artifacts={
@@ -2946,14 +2946,36 @@ def nz_spec():
 
 def _with_structural(spec, rows):
     spec = copy.deepcopy(spec)
-    for entry in spec["resources"]["gates"]["gates"]:
-        if entry["gate"] == "support":
+    for entry in spec["resources"]["checks"]["checks"]:
+        if entry["check"] == "support":
             entry["parameters"] = {
                 "structural_columns": [
                     {"entity": e, "column": c, "reason": "Synthetic."} for e, c in rows
                 ]
             }
     return spec
+
+
+@pytest.mark.parametrize(("country", "columns"), [("be", 13), ("nz", 17)])
+def test_the_check_file_resource_keeps_the_structural_columns(country, columns) -> None:
+    """The packaged check file is the ``checks`` resource (1.1 · 4). Its
+    readers return nothing when the resource is missing, so a missed rename
+    would drop every structural column without an error."""
+    spec = compose.load_transport_spec(country)
+    assert "checks" in spec["resources"] and "gates" not in spec["resources"]
+    assert len(compose.support_structural_columns(spec)) == columns
+
+
+def test_the_nz_cell_support_contract_is_read_from_the_check_file() -> None:
+    from microcosm.build.transport import entitlement
+
+    spec = compose.load_transport_spec("nz")
+    contract = entitlement._cell_contract(spec)
+    assert contract is not None
+    entry, _, _ = contract
+    assert (entry["check"], entry["stage"]) == ("cell_support", "build.end")
+    extension = entitlement.entitlement_extension(spec)
+    assert any(edge.name == "cell_diagnostics" for _, edge in extension.gate_inputs)
 
 
 class TestSupportRoster:
@@ -3558,12 +3580,12 @@ def _support_outcome(
             "country": "xx",
             "version": 1,
             "policy": "Synthetic support.",
-            "phases": ["terminal"],
-            "gates": [
+            "stages": [{"name": "build.end"}],
+            "checks": [
                 {
                     "id": "toy_support",
-                    "gate": "support",
-                    "phase": "terminal",
+                    "check": "support",
+                    "stage": "build.end",
                     "criticality": "release_blocking",
                     "parameters": {
                         "structural_columns": [
@@ -3578,7 +3600,7 @@ def _support_outcome(
     )
     report = evaluate_phase(
         manifest,
-        "terminal",
+        "build.end",
         EvidenceContext(
             frame=frame,
             artifacts={

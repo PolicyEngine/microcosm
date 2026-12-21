@@ -197,7 +197,7 @@ def test_actual_acs_stage_keeps_fixed_donor_evidence_separate(target):
     )
 
     # The stage reads its SSI band tolerance from the materialize entry of
-    # us/gates.json, its only source (microcosm#1585 item 11).
+    # us/checks.json, its only source (microcosm#1585 item 11).
     stage = with_declared_thresholds(
         with_acs_local_ssi_medicaid_take_up,
         "us_local_ssi_medicaid_take_up_materialize",
