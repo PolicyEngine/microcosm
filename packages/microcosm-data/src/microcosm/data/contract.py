@@ -732,13 +732,13 @@ _UK_GATE_BATTERY_FAIL_CLOSED_DETAIL_KEYS = frozenset(
 # fingerprint derives from the manifest digest. Editing the spec moves all
 # three here in the same reviewed change.
 _UK_GATE_BATTERY_POLICY_SHA256 = (
-    "18f0aa9bb984f02d3c17fe3623c75be14209816e42497d765e97673d35f284f2"
+    "1d867f81b7749a3c0bf16236a5a9b4bff7c4d6a67565d2ea964faa5ce5aa5e21"
 )
 _UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "ebb17ab81ede45387d2f282fa7f40fe8b2c8aa130bcbf92311b512b09229eda4"
+    "2cb0046533d6973d566acc6ea058438760ff681418c7aaa294d9aeef271a5d2b"
 )
 _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "a528d6b54056987e2a218304b951b833191e618aed1abf30ddfbc57e0042e45c"
+    "2d7e1c592ce64bf59b575b4e6c3ce45acb669e9b259dc2e7919b1f9d01eb04a3"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -1400,10 +1400,10 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
 _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     "spine": {
         "gates_manifest_sha256": (
-            "e1c48ff1c2bddbabda0f3851ae0a836e8fa02bba2516fbecf3811291e7b69c73"
+            "724b76acbca7acd6115b3b9ec96a8808517bbeb628fc2eea1cace0848eb22c3a"
         ),
         "policy_sha256": (
-            "84339122363544b67e5b6e79fcf51d5ee18cd48b30566806907ef869c0282fae"
+            "662485942b047fa9fb2be1c4e085a2cf176e4f312f9a736ad0a93e977cf2a10d"
         ),
     },
     "calibration_seam": {
@@ -1416,10 +1416,10 @@ _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     },
     "release_cut": {
         "gates_manifest_sha256": (
-            "885af0fcd79fb5937fc178a11ae985e153dd3cae931870efaab7d098e1f6b353"
+            "77d8bfca5de260e632dd0c8e162e08a6707b37d42a6cff3fa02756862a340c7a"
         ),
         "policy_sha256": (
-            "a639693c50123f06bf7b4cbb17ec08a4b0554b34d80d62fb1843909ba0f39536"
+            "580f6d07a2f0f2c5cadb63b6dd071718e6a618c684a9d2a3659650abb6f28e31"
         ),
     },
 }
