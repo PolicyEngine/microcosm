@@ -537,12 +537,17 @@ def test_replacing_a_column_after_its_sharer_is_gone_passes_the_check() -> None:
 def test_pandas_overwriting_masked_values_does_not_trip_the_check(
     column_name: str, accumulation: str
 ) -> None:
-    """pandas rewrites the stored values behind a missing entry here."""
+    """pandas rewrites the stored values behind a missing entry here.
+
+    A table the frame returns refuses that write (test_frame_read_only_tables),
+    so the accumulation runs on the table the frame stores, which ``result``
+    shares.
+    """
 
     source = _source_frame()
     result = _reweighted(source)
 
-    getattr(source.table("person")[column_name], accumulation)()
+    getattr(source._tables["person"][column_name], accumulation)()
 
     result.check_shared_columns()
     source.check_shared_columns()

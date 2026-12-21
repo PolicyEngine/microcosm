@@ -667,6 +667,39 @@ def test_a_deep_copy_of_a_taken_table_can_be_written_into() -> None:
     before.assert_unchanged(frame)
 
 
+@pytest.mark.parametrize("accumulation", ["cumsum", "cumprod", "cummax", "cummin"])
+@pytest.mark.parametrize("column_type", ["Int64", "Float64"])
+def test_a_cumulative_function_on_a_taken_nullable_column_is_refused(
+    column_type: str, accumulation: str
+) -> None:
+    """pandas first writes a fill value under the column's missing entries.
+
+    The column's memory refuses that write, so the values the frame stores
+    behind those entries stay as they were. A copy of the column computes the
+    result.
+    """
+
+    def column_with_gap() -> pd.Series:
+        return pd.Series([1, None, 3], dtype=column_type, name="household_gap")
+
+    frame = _frame().with_columns("household", household_gap=column_with_gap())
+    stored_values = frame._tables["household"]["household_gap"].array._data.copy()
+    before = _FrameContents(frame)
+    taken = frame.table("household")["household_gap"]
+
+    with pytest.raises(ValueError, match="read-only"):
+        getattr(taken, accumulation)()
+
+    before.assert_unchanged(frame)
+    np.testing.assert_array_equal(
+        frame._tables["household"]["household_gap"].array._data, stored_values
+    )
+    pd.testing.assert_series_equal(
+        getattr(taken.copy(), accumulation)(),
+        getattr(column_with_gap(), accumulation)(),
+    )
+
+
 def test_taking_tables_does_not_change_the_size_of_a_pickled_frame() -> None:
     frame = _frame()
     size_before = len(pickle.dumps(frame))
