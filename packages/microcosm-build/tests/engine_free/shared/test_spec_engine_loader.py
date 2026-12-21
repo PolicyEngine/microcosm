@@ -87,8 +87,11 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # it again through the seed protocol; no draw changes.
     # One check file per country (microcosm#2174) moves it again: the package
     # declares us/checks.json, and attested modules name it.
+    # microcosm#2239's lock move to scikit-learn 1.10.0 moves it again through
+    # the seed protocol: each QRF seed site's rng_version names the installed
+    # scikit-learn.
     assert first.spec_sha256 == (
-        '219c7535b7313988ba6d4d792fc81d7e07347eb0f5c30549ca477f5008ba95b3'
+        "b152b156658a443861036d244bdf190acecaf4403b1b7c903e63d546a23b19a9"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

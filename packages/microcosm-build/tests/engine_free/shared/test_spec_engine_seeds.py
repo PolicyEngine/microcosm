@@ -630,9 +630,11 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # moves it again: its bytes change, and no draw does.
     # One check file per country (microcosm#2174) moves it again: attested
     # modules name us/checks.json.
+    # microcosm#2239's lock move to scikit-learn 1.10.0 moves it again: each
+    # QRF seed site's rng_version names the installed scikit-learn.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '976e919af0247c72b8f59b3f5306ee997407cd1a2519008f4b884424e08c4070'
+        == "bc69b6914a397e56ae8b1f88aab7ad1d12d7c2d5e66a86c69326aa8b5516c45e"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

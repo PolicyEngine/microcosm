@@ -408,15 +408,15 @@ EXPECTED_LEGACY_RELEASE_REGEX = EXPECTED_RELEASE_REGEX.replace(
 EXPECTED_HASHES = {
     "acs_group_predictors": "a927bb7ecf3e84f54c93583ab79318654514ac546aefafba67da5285615fbd60",
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
-    "authority": '0274bcce724437606be962755cafcbce6b0b5779db4c394fb01c9319f2c81e23',
-    "early_families": 'acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a',
-    "full_checkpoint": '2fc5980072d3588adbe5dc2bc67149aeac755f47e46567b90c56547408e2967e',
-    "gap_fill_schedule": 'e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0',
-    "graph_nodes": '6e6be57a957995b1c21168d214451301938969ea20251b5780373091c1b07c50',
+    "authority": "0274bcce724437606be962755cafcbce6b0b5779db4c394fb01c9319f2c81e23",
+    "early_families": "acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a",
+    "full_checkpoint": "2fc5980072d3588adbe5dc2bc67149aeac755f47e46567b90c56547408e2967e",
+    "gap_fill_schedule": "e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0",
+    "graph_nodes": "6e6be57a957995b1c21168d214451301938969ea20251b5780373091c1b07c50",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
-    "late_families": '3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462',
-    "late_resource_semantics": '45fdaa59747f8b86ce72bfbac0d7c1c026c8b5806934e5501840f2be274edb2b',
-    "late_schedule": '0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926',
+    "late_families": "3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462",
+    "late_resource_semantics": "45fdaa59747f8b86ce72bfbac0d7c1c026c8b5806934e5501840f2be274edb2b",
+    "late_schedule": "0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
     # #1258: puf_support's source bytes carry the S-corp leaf from the
@@ -549,10 +549,13 @@ EXPECTED_HASHES = {
     # moves both seed digests again: its attested bytes change; no draw does.
     # One check file per country (microcosm#2174) moves both again: attested
     # modules name us/checks.json.
-    "seed_map": 'd8475ce739b8bd3f5f947fcc44665224cffd7a7cac9fefc3cc1eee590b4938f9',
-    "seed_protocol": 'feefa743d80b9b411eee48e81bd036bcfb896f44ce49e36f1c75734f82ea0da9',
-    "source_manifest": 'cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e',
-    "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
+    # microcosm#2239's lock move to scikit-learn 1.10.0 moves both again: each
+    # QRF seed site's rng_version names the installed scikit-learn. No seed
+    # changes, and 1.10.0 imputes the same values as 1.9.1.
+    "seed_map": "6cb16bdd36247300e7d669125c00d81837c208c6f94039ca093d750982d0b986",
+    "seed_protocol": "725608ce37fae53c00188ef4d363d21314ec7f622838596fae52bba6fc0db5de",
+    "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
+    "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
 
