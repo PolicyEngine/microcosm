@@ -100,7 +100,13 @@ def read_only_array(values: np.ndarray, *, contiguous: bool = True) -> np.ndarra
         raise _StridedMemoryError
     if isinstance(values.base, ReadOnlyMemory):
         return values
-    return np.asarray(ReadOnlyMemory(values))
+    viewed = np.asarray(ReadOnlyMemory(values))
+    # The array interface gives numpy's own dtype object, so set the one of
+    # ``values``, as numpy's as_strided does. After unpickling, a frame's
+    # tables and weights share a new dtype object; pickling them again then
+    # writes it once, and the frame gives the bytes it was read from.
+    viewed.dtype = values.dtype
+    return viewed
 
 
 def copied_before_written[PandasData: (pd.DataFrame, pd.Series)](

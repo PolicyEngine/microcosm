@@ -250,7 +250,7 @@ _REVIEWED_HELPERS: dict[tuple[str, str], str] = {
     (
         "packages/microcosm-frame/src/microcosm/frame/read_only.py",
         "read_only_array",
-    ): "4e6ff9e205e0",
+    ): "3c86cf7ea52f",
     (
         "packages/microcosm-frame/src/microcosm/frame/shared_columns.py",
         "ReadOnlyMemory",
