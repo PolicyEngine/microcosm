@@ -525,16 +525,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # The national materializer's ledger filter rules (moved from the
         # release tool, microcosm#1728); reads spec metadata only, no frame.
         "ledger_filter_rules.py",
-        # The worker plan, chunk files and worker entry points of the ACS
-        # local release's pooled materialize chunks (microcosm#1900); writes
-        # and reads back prepared household chunks unchanged and treats no
-        # population.
+        # The chunk and result types of the ACS local release's pooled
+        # materialize chunks (microcosm#1900); holds prepared household
+        # chunks unchanged and treats no population.
         "local_materialize_pool.py",
-        # The worker plan, batch jobs and worker entry points of the ACS local
-        # release's pooled SSI and Medicaid take-up engine runs (tracker task
-        # 2.5 · 2); hands prepared household batches to workers and their
-        # values back unchanged, and treats no population.
-        "local_take_up_pool.py",
         # Names and loads the ACS local release's declared target
         # construction (us/local_target_construction.json, microcosm#1728);
         # reads no frame and treats no population.
@@ -680,6 +674,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "support_provenance.py",
         "take_up.py",
         "take_up_contract.py",
+        # The view an ACS local take-up step's engine callable runs on: the
+        # masked persons' households with the handed columns set by ID.
+        # Reads no provenance tag and treats no population.
+        "take_up_engine_view.py",
         "target_aging.py",
         # The units, worker plan and worker entry points of the release's
         # target compilation in the shared worker pool; reads no frame and

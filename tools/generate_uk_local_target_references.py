@@ -11,10 +11,12 @@ from importlib import resources as importlib_resources
 from pathlib import Path
 from typing import Any
 
-from microcosm.build.ledger_artifact import consumer_fact_schema_versions_of
+from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
+from microcosm.build.ledger_targets import selected_fact_filter
 from microcosm.build.target_reference_authoring import (
     AreaSignedDeferral,
     AreaTargetReferenceAuthoringConfig,
+    area_authoring_fact_selectors,
     author_area_target_references,
     target_references_resource,
 )
@@ -87,12 +89,6 @@ HIGH_VALUE_HOMES_LOCAL_TARGET_IDS: tuple[str, ...] = (
 
 def main() -> None:
     args = _parser().parse_args()
-    facts = list(_read_jsonl(args.ledger_facts))
-    # The rows of a subset of the pinned feed: each row contract must be one
-    # the committed pin lists and chronicle_epoch declares.
-    require_uk_chronicle_feed_subset_row_contracts(
-        consumer_fact_schema_versions_of(facts)
-    )
     contract = _filter_contract_by_geography_levels(
         json.loads(args.contract.read_text(encoding="utf-8")),
         allowed_levels=LOCAL_GEOGRAPHY_LEVELS,
@@ -102,7 +98,6 @@ def main() -> None:
         target_period=args.period,
         observation_period_base=UK_OBSERVATION_PERIOD_BASE,
         areas_by_geography_level=_areas_by_geography_level(crosswalk),
-        area_signed_deferrals=tuple(_area_signed_deferrals(contract, crosswalk)),
         value_operation_by_target_id=_value_operation_by_target_id(contract),
         area_scope_by_target_id=_area_scope_by_target_id(contract, crosswalk),
         area_id_aliases=_area_id_aliases(crosswalk),
@@ -123,6 +118,20 @@ def main() -> None:
         source_fact_feed=args.source_fact_feed
         or f"{args.ledger_facts.resolve().parent.name}/{args.ledger_facts.name}",
     )
+    # The feed is several GB: keep only the rows the cells can match, read one
+    # at a time.
+    artifact = load_ledger_consumer_artifact(
+        args.ledger_facts,
+        keep_fact=selected_fact_filter(area_authoring_fact_selectors(contract, config)),
+    )
+    # The rows of the pinned feed: each row contract, over every row read, must
+    # be one the committed pin lists and chronicle_epoch declares.
+    require_uk_chronicle_feed_subset_row_contracts(artifact.fact_schema_versions)
+    config = replace(
+        config,
+        area_signed_deferrals=tuple(_area_signed_deferrals(contract, crosswalk)),
+    )
+    facts = list(artifact.facts)
     derived_resources: list[dict[str, Any]] = []
     if not args.no_derived_facts:
         # microcosm#1240: the high-value homes family selects Microcosm-derived
@@ -169,6 +178,9 @@ def main() -> None:
     args.membership_report.write_text(
         json.dumps(authored.membership_report, indent=2) + "\n",
         encoding="utf-8",
+    )
+    print(
+        f"fact_rows_read={artifact.fact_row_count} fact_rows_kept={len(artifact.facts)}"
     )
     print(json.dumps(authored.membership_report["status_counts"], sort_keys=True))
     print(
@@ -358,13 +370,6 @@ def _areas_by_geography_level(
             )
         result[str(level)] = tuple(str(area_id) for area_id in area_ids)
     return result
-
-
-def _read_jsonl(path: Path):
-    with path.open(encoding="utf-8") as stream:
-        for line in stream:
-            if line.strip():
-                yield json.loads(line)
 
 
 def _area_id_aliases(

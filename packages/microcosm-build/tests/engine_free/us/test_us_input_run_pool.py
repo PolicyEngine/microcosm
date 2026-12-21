@@ -468,6 +468,45 @@ def test_input_run_units_check_their_fields_and_name_their_batch() -> None:
         pool_module.InputRunUnit(pool_module.SNAP_ELIGIBILITY_RUN, 0, 5, None)
 
 
+def test_an_input_run_unit_carries_cells_to_set_on_its_batch() -> None:
+    """Tracker task 3.1 · 4a: a unit may carry cells that the worker sets on
+    its batch before the run, by table and column, in the batch's row order;
+    the local-area Medicaid run carries the SSI take-up the step assigned.
+    A national unit carries none."""
+
+    national = pool_module.InputRunUnit(
+        pool_module.MEDICAID_ELIGIBILITY_RUN, 0, 2, True
+    )
+    assert national.columns is None
+    cells = np.asarray([True, False, True])
+    unit = pool_module.InputRunUnit(
+        run=pool_module.MEDICAID_ELIGIBILITY_RUN,
+        batch=1,
+        n_batches=2,
+        refuse_population_aggregates=True,
+        columns={"person": {"takes_up_ssi_if_eligible": cells}},
+    )
+    assert unit.columns["person"]["takes_up_ssi_if_eligible"] is cells
+    assert unit.describe() == "Medicaid eligibility household batch 2/2"
+    # The cells take no part in a unit's equality or hash: a unit carrying
+    # arrays is still a value, and the same batch of the same run.
+    same_batch = pool_module.InputRunUnit(
+        pool_module.MEDICAID_ELIGIBILITY_RUN, 1, 2, True
+    )
+    assert unit == same_batch
+    assert hash(unit) == hash(same_batch)
+    for columns in (
+        ["person"],
+        {1: {"takes_up_ssi_if_eligible": cells}},
+        {"person": ["takes_up_ssi_if_eligible"]},
+        {"person": {2: cells}},
+    ):
+        with pytest.raises(TypeError, match="columns"):
+            pool_module.InputRunUnit(
+                pool_module.MEDICAID_ELIGIBILITY_RUN, 0, 2, True, columns=columns
+            )
+
+
 def test_the_serial_runner_hands_each_batch_to_the_function_then_to_place(
     monkeypatch,
 ) -> None:

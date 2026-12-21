@@ -2,9 +2,13 @@
 
 ``microcosm.build.us_runtime.household_batch_files`` writes each household
 batch of a frame to its own file, records the SHA-256 of the bytes written,
-and reads a batch back as a new frame, refusing a file whose bytes changed.
-Post-export scoring (tracker task 1.4 · 4) and pooled target compilation
-(tracker task 2.3 · 1) both use it; each names itself in the refusals.
+and reads a batch back as a new object, refusing a file whose bytes changed.
+Post-export scoring (tracker task 1.4 · 4), pooled target compilation
+(tracker task 2.3 · 1), the national input runs (tracker task 2.3 · 2) and,
+since tracker task 3.1 · 4a, the local-area release's take-up runs and
+materialize chunks all use it; each names itself in the refusals. A batch is
+pickled straight into its file, so its whole pickle is never held in memory,
+and a file holds any object that pickles: a frame, or a materialize chunk.
 """
 
 from __future__ import annotations
@@ -12,10 +16,12 @@ from __future__ import annotations
 import gc
 import hashlib
 import pickle
+import tracemalloc
 import weakref
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from microcosm.build.us_runtime.household_batch_files import (
@@ -29,6 +35,8 @@ from microcosm.build.us_runtime.household_batches import (
     household_position_batches,
     select_households_by_position,
 )
+from microcosm.build.us_runtime.local_materialize_pool import LocalMaterializeChunk
+from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_batched_target_materialization import (
     _nested_frame,
 )
@@ -68,6 +76,92 @@ def test_each_batch_is_written_once_and_read_back_as_written(tmp_path) -> None:
     assert all(
         _same_frame(read, frame) for read, frame in zip(batches, expected, strict=True)
     )
+
+
+def _large_batch(households: int) -> Frame:
+    """One batch of ``households`` households of two persons each, with
+    numeric columns only, as a pooled run's batch frame holds them."""
+
+    household_ids = np.arange(1, households + 1, dtype=np.int64)
+    person_household = np.repeat(household_ids, 2)
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(1, 2 * households + 1, dtype=np.int64),
+            "person_household_id": person_household,
+            "employment_income": np.linspace(0.0, 90_000.0, 2 * households),
+            "age": np.arange(2 * households, dtype=np.float64) % 90,
+        }
+    )
+    tables = {"person": person}
+    for entity in US_SCHEMA.entities:
+        if entity in ("person", "household"):
+            continue
+        person[f"person_{entity}_id"] = person_household
+        tables[entity] = pd.DataFrame({f"{entity}_id": household_ids})
+    tables["household"] = pd.DataFrame(
+        {"household_id": household_ids, "rent": np.linspace(0.0, 2_000.0, households)}
+    )
+    return Frame(
+        tables,
+        US_SCHEMA,
+        {"household": Weights(np.ones(households), WeightKind.DESIGN)},
+    )
+
+
+def test_a_batch_is_written_without_its_whole_pickle_in_memory(tmp_path) -> None:
+    """Each batch is pickled straight into its file through a writer that
+    hashes the bytes as they pass, so the memory the write allocates (traced
+    with ``tracemalloc``, numpy's buffers included) stays below the size of
+    the file it writes: no copy of the whole pickle is made."""
+
+    batch = _large_batch(100_000)
+    tracemalloc.start()
+    try:
+        before, _ = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        batches = HouseholdBatchFiles(
+            tmp_path, iter([batch]), label=_LABEL, writer=_WRITER
+        )
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    path, sha256 = batches.files[0]
+    size = Path(path).stat().st_size
+    assert size > 10 * 2**20
+    assert peak - before < size, (peak - before, size)
+    # The digest is the file's, and the file reads back as the batch.
+    assert hashlib.sha256(Path(path).read_bytes()).hexdigest() == sha256
+    assert _same_frame(batches[0], batch)
+
+
+def test_a_batch_file_holds_any_object_that_pickles(tmp_path) -> None:
+    """The local-area release's materialize chunks are kept in batch files
+    too: a file holds a ``LocalMaterializeChunk`` and reads it back whole,
+    and another process reads it from the files and digests it is given."""
+
+    frame = _nested_frame()
+    household_ids = frame.table("household")["household_id"].to_numpy()
+    person_household = frame.table("person")["person_household_id"].to_numpy()
+    chunks = [
+        LocalMaterializeChunk(
+            chunk_index=chunk_index,
+            low=low,
+            household_ids=household_ids[low : low + 2],
+            frame=frame.select(np.isin(person_household, household_ids[low : low + 2])),
+        )
+        for chunk_index, low in enumerate(range(0, len(household_ids), 2))
+    ]
+    written = HouseholdBatchFiles(tmp_path, iter(chunks), label=_LABEL, writer=_WRITER)
+    batches = HouseholdBatchFiles.written(
+        pickle.loads(pickle.dumps(written.files)), label=_LABEL, writer=_WRITER
+    )
+    assert len(batches) == len(chunks) == 3
+    for position, chunk in enumerate(chunks):
+        read = batches[position]
+        assert isinstance(read, LocalMaterializeChunk)
+        assert (read.chunk_index, read.low) == (chunk.chunk_index, chunk.low)
+        assert read.household_ids.tobytes() == chunk.household_ids.tobytes()
+        assert _same_frame(read.frame, chunk.frame)
 
 
 def test_batches_are_written_one_frame_at_a_time(tmp_path) -> None:

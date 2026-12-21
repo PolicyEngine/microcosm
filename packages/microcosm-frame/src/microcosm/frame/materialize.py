@@ -25,7 +25,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from microcosm.frame.bundle import Frame
+from microcosm.frame.bundle import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.shared_columns import check_shared_columns
 
 __all__ = [
@@ -38,6 +42,7 @@ __all__ = [
     "put_frame_table",
     "read_frame_table",
     "restore_nullable_boolean_column",
+    "table_with_weights",
 ]
 
 _WEIGHT_COLUMN_SUFFIX = "_weight"
@@ -346,3 +351,33 @@ def engine_tables(
             entity
         ).values
     return tables
+
+
+def table_with_weights(frame: Frame, entity: str) -> pd.DataFrame:
+    """One entity's table with its weights as a column, sharing the rest.
+
+    Under pandas copy-on-write only the ``{entity}_weight`` column is new: the
+    table shares the memory of every other column with the frame, and a write
+    made through pandas to either never reaches the other. The column is the
+    one :func:`engine_tables` writes: it overwrites a column of that name in
+    place, and is otherwise appended last.
+
+    Args:
+        frame: The frame that holds the table. It is only read.
+        entity: The entity whose table to return. One without weights of its
+            own gets the weights it inherits (see
+            :meth:`Frame.resolve_weights`), which :func:`engine_tables` never
+            writes.
+
+    Returns:
+        A new DataFrame the caller may write to through pandas.
+
+    Raises:
+        ValueError: If :meth:`Frame.resolve_weights` finds no single set of
+            weights for the entity.
+    """
+
+    table = copy_for_pandas_writes(frame.table(entity))
+    with fragmentation_warnings_silenced():
+        table[f"{entity}{_WEIGHT_COLUMN_SUFFIX}"] = frame.resolve_weights(entity).values
+    return table
