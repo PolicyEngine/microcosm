@@ -463,7 +463,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # ssi_take_up's docstring, moves it again through the seed protocol.
             # The capital-gains tail reading its input tables without copying
             # them moves it again through the seed protocol; no draw changes.
-            "spec_sha256": '21f544ff307c7f667536ea954f04e2304d228e1976829c49c1c720f8b9484d34',
+            # Caching the sparse constraint transpose in microcosm.calibrate.solve moves
+            # it again through its attested bytes; no draw or solve changes.
+            "spec_sha256": '952c89e565d944dbf2aa6d70677ea686aa1a5119eab1f8911a4ff3a7935c4864',
         },
     }
 

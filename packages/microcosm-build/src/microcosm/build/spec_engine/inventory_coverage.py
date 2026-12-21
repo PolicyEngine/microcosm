@@ -547,8 +547,10 @@ EXPECTED_HASHES = {
     # docstring, moves both again through its attested bytes; no draw changes.
     # The capital-gains tail reads its input tables without copying them, which
     # moves both seed digests again: its attested bytes change; no draw does.
-    "seed_map": '74d381402d11d85a3f8737e09e655111a979cc968c0153d5fa48fc47cceee692',
-    "seed_protocol": 'c51c800846add930394149df49bc41457bf8fa6fadaa617c9cb86090d6ee62d8',
+    # Caching the sparse constraint transpose in microcosm.calibrate.solve moves both
+    # again through its attested bytes; no draw or solve changes.
+    "seed_map": 'b1a3a598ae793dec6ed47cfb7c5983dd40e8c687144e2d68a650e53bfa536167',
+    "seed_protocol": '6e782d45a4123448eb503a8a951300b7ce66ac0a0125a30e7f907c07d86dfd8e',
     "source_manifest": 'cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e',
     "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

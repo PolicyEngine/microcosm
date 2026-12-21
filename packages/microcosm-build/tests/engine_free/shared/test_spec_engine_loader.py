@@ -85,8 +85,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # docstring, moves it again through the seed protocol.
     # The capital-gains tail reading its input tables without copying them moves
     # it again through the seed protocol; no draw changes.
+    # Caching the sparse constraint transpose in microcosm.calibrate.solve moves it
+    # again through its attested bytes; no draw or solve changes.
     assert first.spec_sha256 == (
-        'e85c7760ebe9ffaab1069ac38a466f851d249561f91ef3e79ad16a99bf448c2d'
+        '7ec8832d8d8e87b37fe43d2037015802922cdb5fa4a1863fa41a2fc3e415ec5c'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
