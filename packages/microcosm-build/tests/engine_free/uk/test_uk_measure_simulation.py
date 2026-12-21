@@ -758,9 +758,12 @@ _PACKAGED_EXCLUSION_CENSUS = {
     # The #931 move (2026-11-06, microcosm#1521 workstream 2): the corporate
     # column meets the engine's own aggregate at any weights, so bound it pins
     # corporate-wealth mass, not land, and the total-economy row also counts
-    # sectors neither the household nor the corporate row covers. Both are
-    # measured diagnostics; the household row stays bound.
-    "ons.land.": 2,
+    # sectors neither the household nor the corporate row covers. María's
+    # ruling of 2026-12-15 (dense build 2, microcosm#2123) holds the household
+    # row too: E44N includes farmland and business land the engine's household
+    # land does not hold. All three are measured diagnostics, so no land row
+    # binds weights.
+    "ons.land.": 3,
 }
 
 # The carer and childcare rows were retired on 2026-09-16 with the repairs
@@ -829,8 +832,10 @@ def test_packaged_exclusions_load():
     # total-economy ONS land rows as measured diagnostics (María's ruling of
     # 2026-11-06, microcosm#1521 workstream 2). PolicyEngine/microcosm#1710's
     # B3 holds HMRC's one-child Child Benefit families in payment on its
-    # measured distortion (María's go of 2026-11-24).
-    assert len(names) == len(set(names)) == 147
+    # measured distortion (María's go of 2026-11-24). María's ruling of
+    # 2026-12-15 holds the household land row (E44N) as a measured diagnostic
+    # too, so no ONS land row binds weights (microcosm#2123).
+    assert len(names) == len(set(names)) == 148
     (gas,) = [
         entry
         for entry in exclusions
@@ -1183,21 +1188,38 @@ def test_employer_nics_are_a_measured_diagnostic():
     assert "obr.ni_self_employed" not in exclusions
 
 
-def test_the_corporate_and_total_land_rows_are_measured_diagnostics():
-    """The #931 move holds two ONS land rows out of the solve (María's ruling
-    of 2026-11-06, microcosm#1521 workstream 2).
+#: When each ONS land row left the weight solve: the corporate and
+#: total-economy rows on the #931 move, the household row (E44N) for dense
+#: build 2 (microcosm#2123). Every land row shares the one expiry.
+_LAND_ROW_RULINGS = {
+    "ons.land.corporate_land_value": "2026-11-06",
+    "ons.land.land_value": "2026-11-06",
+    "ons.land.household_land_value": "2026-12-15",
+}
 
+
+def test_no_land_row_binds_weights():
+    """No ONS land row binds weights (the epic's ground rule, microcosm#1521
+    workstream 2): every packaged UK target reference of the ``ons_land``
+    family, or one that reads a land column, is a reviewed measure exclusion.
+
+    The #931 move held two rows (María's ruling of 2026-11-06).
     policyengine-uk's corporate_land_value hands out its aggregate by each
     household's share of the weighted corporate-sector wealth, so a released
     file meets it at any weights and, bound, the row pins only that wealth's
     mass. The total-economy row also counts sectors neither the household nor
     the corporate row covers, and the engine's land_value is the sum of the two
-    columns those rows read, so the three land rows cannot all be met. The
-    household row stays bound, and its note names the one sector its series
-    covers; the two held rows' notes record the hold.
+    columns those rows read, so the three land rows cannot all be met. María's
+    ruling of 2026-12-15 holds the household row (E44N) too: it includes
+    farmland and business land the engine's household land does not hold, and
+    bound it would move the weights with every change to the land model. Its
+    note still names the one sector its series covers, and every held row's
+    note records the hold.
     """
 
     from importlib import resources as importlib_resources
+
+    from microcosm.build.country_spec import load_country_spec
 
     def resource(name: str) -> dict:
         return json.loads(
@@ -1207,24 +1229,38 @@ def test_the_corporate_and_total_land_rows_are_measured_diagnostics():
         )
 
     exclusions = {e["name"]: e for e in load_uk_calibration_measure_exclusions()}
+    spec = load_country_spec("uk")
+    land_rows = {
+        reference.name
+        for reference in (*spec.target_references, *spec.local_target_references)
+        if reference.family == "ons_land" or "land_value" in reference.measure
+    }
+    # The rule, over whatever land rows the packaged spec declares.
+    assert land_rows == set(_LAND_ROW_RULINGS)
+    assert land_rows <= set(exclusions)
+    for name in sorted(land_rows):
+        entry = exclusions[name]
+        assert entry["tracking"] == "microcosm#1521", name
+        assert entry["approved_by"] == "juaristi22", name
+        # The #931 rows were signed for three months, as the OBR council tax
+        # nation rows' window, and moved to 2027-02-15 with every earlier
+        # register expiry (2026-12-01); the household row takes the same date.
+        assert (entry["approved_on"], entry["expires_on"]) == (
+            _LAND_ROW_RULINGS[name],
+            "2027-02-15",
+        ), name
+        assert entry["reason"].startswith("Diagnostic by design"), name
+        assert "Measured on every evaluation" in entry["reason"], name
+        assert _LAND_ROW_RULINGS[name] in entry["adjudication"], name
+        assert "workstream 2 of microcosm#1521" in entry["adjudication"], name
     corporate = exclusions["ons.land.corporate_land_value"]
     total = exclusions["ons.land.land_value"]
-    for entry in (corporate, total):
-        assert entry["tracking"] == "microcosm#1521", entry["name"]
-        assert entry["approved_by"] == "juaristi22", entry["name"]
-        # Signed for three months, as the OBR council tax nation rows' window;
-        # moved to 2027-02-15 with every earlier register expiry (2026-12-01).
-        assert (entry["approved_on"], entry["expires_on"]) == (
-            "2026-11-06",
-            "2027-02-15",
-        ), entry["name"]
-        assert entry["reason"].startswith("Diagnostic by design"), entry["name"]
-        assert "Measured on every evaluation" in entry["reason"], entry["name"]
-        assert "2026-11-06" in entry["adjudication"], entry["name"]
-        assert "workstream 2 of microcosm#1521" in entry["adjudication"]
-    assert "ons.land.household_land_value" not in exclusions
+    household = exclusions["ons.land.household_land_value"]
     assert "corporate_sector_wealth" in corporate["reason"]
     assert "was_wealth" in corporate["reason"]
+    assert "farmland and business land" in household["reason"]
+    assert "no ons_land row binds weights" in household["reason"]
+    assert "microcosm#2123" in household["adjudication"]
 
     # The reasons quote the registry's published ONS series and their gap.
     candidates = resource("target_reference_membership.json")["targets"]
@@ -1248,47 +1284,55 @@ def test_the_corporate_and_total_land_rows_are_measured_diagnostics():
         assert f"£{millions:,}m" in total["reason"], code
     assert "E43B" in corporate["reason"]
     assert f"£{series['E43B']:,}m" in corporate["reason"]
+    assert "E44N, the households sector alone" in household["reason"]
+    assert f"£{series['E44N']:,}m" in household["reason"]
 
-    # The household row binds E44N, the households sector alone, and its note
+    # The household row reads E44N, the households sector alone, and its note
     # says so (it said households_and_npish).
     contract = {
         target["target_id"]: target
         for target in resource("uk_population_targets.json")["targets"]
     }
-    household = contract["ons.land.household_land_value"]
-    assert household["ledger_selector"]["source_concept"] == "ons.e44n"
-    note = household["bindings"]["policyengine"]["notes"]
+    assert (
+        contract["ons.land.household_land_value"]["ledger_selector"]["source_concept"]
+        == "ons.e44n"
+    )
+    note = contract["ons.land.household_land_value"]["bindings"]["policyengine"][
+        "notes"
+    ]
     assert "households sector (ONS E44N, households alone" in note
     assert "households_and_npish" not in note
-    assert "Held as a measured diagnostic" not in note
-    # The two held rows' notes record the hold, as the other held rows' do.
-    for name in ("ons.land.corporate_land_value", "ons.land.land_value"):
+    # Every held land row's note records the hold, as the other held rows' do.
+    for name in sorted(land_rows):
         held = contract[name]["bindings"]["policyengine"]["notes"]
         assert (
             "Held as a measured diagnostic (calibration_measure_exclusions.json, "
-            "María's ruling of 2026-11-06, microcosm#1521 workstream 2)"
+            f"María's ruling of {_LAND_ROW_RULINGS[name]}, microcosm#1521 "
+            "workstream 2)"
         ) in held, name
 
 
-def test_the_two_land_diagnostics_leave_the_solve_but_stay_on_the_compiled_register():
-    """The packaged register's two land entries take their rows out of the
+def test_the_land_diagnostics_leave_the_solve_but_stay_on_the_compiled_register():
+    """The packaged register's land entries take every ONS land row out of the
     national solve and keep them on the compiled register (the #931 move,
-    María's ruling of 2026-11-06). No build step reports a held row's
-    estimate; a tool that scores the un-excluded register, such as
-    tools/evaluate_uk_incumbent_surface.py, measures them.
+    María's ruling of 2026-11-06; the household row since her ruling of
+    2026-12-15). No build step reports a held row's estimate; a tool that
+    scores the un-excluded register, such as
+    tools/evaluate_uk_incumbent_surface.py, measures them, E44N's gap on the
+    solved weights included (dense build 2's second reading, microcosm#2123).
 
     The test applies the register's land entries to the compiled rows as both
     target loaders (load_uk_national_target_inputs and
     load_uk_full_target_inputs) apply the register to the reconciled register,
-    without calling either: the solve surface loses the corporate and
-    total-economy rows, the run's exclusion receipt carries their review, and
-    the compiled register kept beside the solve surface (the band-edge
-    register; a national run writes it as national_contract_registry.json)
-    still holds all three. So the national problem binds the household row as
-    the ons_land family's only row, with the family's whole share of the
-    objective, while the compiled register materializes and scores the other
-    two on the same frame. A bound row of another family (obr.tv_licence_fee)
-    stands beside them and keeps its share. Synthetic weights and values.
+    without calling either: the solve surface loses all three land rows, the
+    run's exclusion receipt carries their review, and the compiled register
+    kept beside the solve surface (the band-edge register; a national run
+    writes it as national_contract_registry.json) still holds them. So the
+    national problem binds no ons_land row, and the family takes no share of
+    the objective, while the compiled register materializes and scores the
+    three rows on the same frame. A bound row of another family
+    (obr.tv_licence_fee) stands beside them and takes the whole objective.
+    Synthetic weights and values.
     """
 
     from datetime import date
@@ -1312,11 +1356,7 @@ def test_the_two_land_diagnostics_leave_the_solve_but_stay_on_the_compiled_regis
     from microcosm.calibrate.artifacts import decode_problem
     from microcosm.frame import WeightKind
 
-    land = (
-        "ons.land.corporate_land_value",
-        "ons.land.household_land_value",
-        "ons.land.land_value",
-    )
+    land = tuple(sorted(_LAND_ROW_RULINGS))
     other = "obr.tv_licence_fee"
     references = {
         reference.name: reference
@@ -1349,10 +1389,8 @@ def test_the_two_land_diagnostics_leave_the_solve_but_stay_on_the_compiled_regis
     approved, receipt = apply_uk_calibration_measure_exclusions(
         compiled, entries, now=evaluated_on
     )
-    assert [spec.name for spec in approved.specs] == [
-        "ons.land.household_land_value",
-        other,
-    ]
+    assert [spec.name for spec in approved.specs] == [other]
+    assert not any(spec.family == "ons_land" for spec in approved.specs)
     assert receipt == {
         entry["name"]: {
             **{field: value for field, value in entry.items() if field != "name"},
@@ -1360,7 +1398,7 @@ def test_the_two_land_diagnostics_leave_the_solve_but_stay_on_the_compiled_regis
         }
         for entry in entries
     }
-    assert sorted(receipt) == ["ons.land.corporate_land_value", "ons.land.land_value"]
+    assert sorted(receipt) == list(land)
     # The compiled register is the solve surface plus the receipt, as both
     # loaders require before the solve.
     _validate_band_edge_registry(
@@ -1399,8 +1437,8 @@ def test_the_two_land_diagnostics_leave_the_solve_but_stay_on_the_compiled_regis
         weight_kind=WeightKind.DESIGN,
     )
 
-    # Not fitted: the national problem holds the household row as the only
-    # land row and binds the receipt and the compiled register beside it.
+    # Not fitted: the national problem holds no land row and binds the receipt
+    # and the compiled register beside it.
     problem = decode_problem(
         encode_uk_national_problem(
             frame,
@@ -1419,20 +1457,14 @@ def test_the_two_land_diagnostics_leave_the_solve_but_stay_on_the_compiled_regis
             resolver_factory=None,
         )
     )
-    assert problem.problem.names == (
-        "ons.land.household_land_value@2025",
-        f"{other}@2025",
-    )
-    np.testing.assert_array_equal(
-        problem.problem.matrix.toarray(), [household_land, tv_licence]
-    )
+    assert problem.problem.names == (f"{other}@2025",)
+    np.testing.assert_array_equal(problem.problem.matrix.toarray(), [tv_licence])
     assert problem.bindings["measure_exclusions"] == receipt
     assert problem.bindings["register_sha256"] == approved.version
     assert problem.bindings["band_edge_register_sha256"] == compiled.version
-    # family_equal splits each family's equal share over its bound rows, so the
-    # household row, now the ons_land family's only one, carries the whole
-    # share: three times its weight beside the other two land rows. The other
-    # family's row keeps its weight.
+    # family_equal gives each family with a bound row an equal share, so with
+    # no land row bound the other family's row carries the whole objective,
+    # twice its share beside the land family.
     beside = dict(
         zip(
             [spec.name for spec in compiled.specs],
@@ -1442,14 +1474,12 @@ def test_the_two_land_diagnostics_leave_the_solve_but_stay_on_the_compiled_regis
             strict=True,
         )
     )
-    assert problem.bindings["target_loss_weights"] == pytest.approx(
-        [3 * beside["ons.land.household_land_value"], beside[other]]
-    )
-    assert problem.bindings["target_loss_weights"] == pytest.approx([0.5, 0.5])
+    assert problem.bindings["target_loss_weights"] == pytest.approx([2 * beside[other]])
+    assert problem.bindings["target_loss_weights"] == pytest.approx([1.0])
 
     # Scoreable: the compiled register materializes on the same frame, and
     # scoring it, as a tool that scores the un-excluded register does, gives
-    # every row, the two held land rows included, its weighted estimate.
+    # every row, the three held land rows included, its weighted estimate.
     adapter = CalibrationFrameAdapter(frame)
     materialized = materialize_uk_ledger_targets(
         adapter, compiled, period=2025, band_edge_registry=compiled

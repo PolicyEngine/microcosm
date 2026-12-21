@@ -96,6 +96,9 @@ def checkpoint_argv(tmp_path, toy_ladder, monkeypatch):
         "1",
         "--epochs",
         "8",
+        # The stand-in spine has no WAS stage, so it lacks the area home
+        # values' keyed point (microcosm#1521).
+        "--allow-no-household-land",
     ]
     return argv, sidecar_path, gates_path
 
@@ -193,10 +196,13 @@ def _checkpoint_request(
     sampling=None,
     posture="development",
     frs_vintages=None,
+    allow_no_household_land=True,
 ):
     """A dense request over a fresh stand-in checkpoint at ``clones``, built
     in the release ``posture`` its sidecar records, over ``frs_vintages``
-    where it records pooled years (microcosm#1765)."""
+    where it records pooled years (microcosm#1765). The stand-in spine has no
+    WAS stage, so the request allows a build without the household land leaf
+    unless ``allow_no_household_land`` is False (microcosm#1521)."""
     spine = tmp_path / "spine"
     spine.mkdir(parents=True)
     path, sidecar_path, gates_path, _ = _write_checkpoint(
@@ -226,6 +232,7 @@ def _checkpoint_request(
             str(tmp_path / "out"),
             "--epochs",
             "8",
+            *(("--allow-no-household-land",) if allow_no_household_land else ()),
             *extra,
         ]
     )
@@ -411,6 +418,83 @@ def test_a_spine_gives_the_run_its_clone_count(route, request, tmp_path, monkeyp
     assert prepared.bindings["spine"]["geographic_clone_count"] == 7
     assert prepared.bindings["geography"]["geographic_clone_count"] == 7
     assert prepared.bindings["configuration"]["n_clones"] == 7
+
+
+def test_the_packaged_dense_line_composes_the_leaves_that_read_the_home(
+    request, tmp_path
+):
+    """The packaged spine writes the area home values' keyed point, so the
+    dense line composes the household land leaf (microcosm#1521), which reads
+    the spine's clone index. The leaf composes only where the population
+    carries that point: a spine change that dropped it would skip the leaf,
+    and the build would export no land column. This test fails first.
+
+    The same holds for the main-home purchase report, which composes where
+    the population carries every column it reads: the home's value, region
+    and tenure, the source household, the two purchase rates and the two
+    flags of the property purchases stage, and each person's age and
+    reference person flag."""
+    from microcosm.build.uk_runtime import (
+        household_land_leaf,
+        purchase_report_leaf,
+    )
+    from microcosm.build.uk_runtime.household_land_overlay import DEFAULT_COLUMNS
+
+    args = _dense_args("spine_request", request, tmp_path, clones=2)
+    prepared = cli.prepare_full_build(args)
+    (inputs,) = prepared.full.graph.node(household_land_leaf.NODE_ID).inputs
+    assert DEFAULT_COLUMNS.clone in inputs.columns
+    assert "allow_no_household_land" not in prepared.bindings
+    node = prepared.full.graph.node(purchase_report_leaf.NODE_ID)
+    needed = purchase_report_leaf.purchase_report_input_columns()
+    assert {slice_.entity: set(slice_.columns) for slice_ in node.inputs} == {
+        "household": set(needed["household"]),
+        "person": set(needed["person"]),
+    }
+    # The report writes no column.
+    assert node.outputs == ()
+    # The node binds the engine whose schedule its report charges at, and the
+    # leaf is no ancestor of the calibrated gates, so the solve does not see it.
+    assert node.params["engine_identity"]
+    # It also binds the solve's year, whose schedule the report's check of
+    # the first purchase share charges at.
+    assert node.params["calibration_year"] == args._calibration_year
+    ids = [n.id for n in prepared.full.graph.nodes]
+    assert ids.index(household_land_leaf.NODE_ID) < ids.index(node.id)
+    assert node.id not in {
+        n.id
+        for n in cli._through(prepared.full.graph, "uk.full.gates.calibrated").nodes
+    }
+
+
+def test_a_stand_in_without_the_keyed_point_builds_only_with_its_leave(
+    request, tmp_path
+):
+    """The stand-in checkpoint's spine has no WAS stage, so its population
+    lacks the area home values' keyed point. Without
+    --allow-no-household-land the dense line refuses it when the graph is
+    composed, before any node runs (microcosm#1521). With it, the build
+    composes no land leaf, and its request records the leave."""
+    from microcosm.build.uk_runtime import (
+        household_land_leaf,
+        purchase_report_leaf,
+    )
+
+    pytest.importorskip("tables")
+    request.getfixturevalue("stand_in_engine")
+    ladder = request.getfixturevalue("toy_ladder")[1]
+    refused = _checkpoint_request(
+        tmp_path / "refused", ladder, allow_no_household_land=False
+    )
+    with pytest.raises(ValueError, match="main_residence_value_slice_point"):
+        cli.prepare_full_build(refused)
+    allowed = cli.prepare_full_build(_checkpoint_request(tmp_path / "allowed", ladder))
+    nodes = {node.id for node in allowed.full.graph.nodes}
+    assert household_land_leaf.NODE_ID not in nodes
+    # The main-home purchase report reads the home too, and the same leave
+    # skips it.
+    assert purchase_report_leaf.NODE_ID not in nodes
+    assert allowed.bindings["allow_no_household_land"] is True
 
 
 @pytest.mark.parametrize("route", ROUTES)

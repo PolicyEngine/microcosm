@@ -82,6 +82,7 @@ import numpy as np
 import pandas as pd
 import score_us_fiscal_targets as fiscal_scorer
 
+from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.head_to_head import (
     LOWER_CANDIDATE,
     LOWER_EQUAL,
@@ -169,6 +170,8 @@ _STREAMING_TARGET_COLUMN_COPIES = 3
 #   (default_dataset_uri), :270-299 (overlay no-shadow), :301-318
 #   (get_release_manifest), :540-560
 #   (resolve_managed_dataset_reference default path)
+# policyengine.py@5.0.3 src/policyengine/provenance/dataset_sources.py:57-74,77-117
+#   and src/policyengine/tax_benefit_models/us/model.py:423-462
 _POLICYENGINE_LIVE_US_INCUMBENT = {
     "policyengine_version": "5.0.3",
     "policyengine_source_commit": "cfdd128fc316e07ef54c182f2149fac217e8706f",
@@ -185,94 +188,196 @@ _POLICYENGINE_LIVE_US_INCUMBENT = {
     "certified_for_model_version": "1.764.6",
 }
 
+
+def _citations(*sources: tuple[str, ...]) -> str:
+    """Keep each scorecard citation a string, with a full path for every symbol."""
+    return "; ".join(f"{path}::{name}" for path, *names in sources for name in names)
+
+
+_BUILD = "packages/microcosm-build/src/microcosm/build"
+_US_RUNTIME = f"{_BUILD}/us_runtime"
+_STACKED_SPINE = f"{_US_RUNTIME}/stacked_spine.py"
+_CALIBRATE = "packages/microcosm-calibrate/src/microcosm/calibrate"
+_RELEASE_TOOL = "tools/build_us_fiscal_refresh_release.py"
+_SCORER_TOOL = "tools/score_us_release_head_to_head.py"
+
 _CODE_CITATIONS = {
     "single_registry_surface": (
-        "packages/microcosm-build/src/microcosm/build/us_runtime/"
-        "fiscal_targets.py:933-1017"
+        f"{_US_RUNTIME}/fiscal_targets.py::compile_us_fiscal_target_registry"
     ),
-    "canonical_scorer_seam": "tools/score_us_fiscal_targets.py:383-528",
-    "entity_h5_loader": "tools/build_us_fiscal_refresh_release.py:2454-2471",
-    "legacy_flat_loader": "tools/score_us_fiscal_targets.py:240-333",
-    "pool_manifest_authentication": (
-        "packages/microcosm-build/src/microcosm/build/us_runtime/"
-        "h5_io.py:371-588,719-869"
+    "canonical_scorer_seam": "tools/score_us_fiscal_targets.py::score_frame",
+    "entity_h5_loader": f"{_RELEASE_TOOL}::_load_frame",
+    "legacy_flat_loader": _citations(
+        (
+            "tools/score_us_fiscal_targets.py",
+            "_load_legacy_pe_flat_frame",
+            "_legacy_period_dataset",
+            "_legacy_h5_values",
+            "_check_legacy_aca_inputs",
+        ),
     ),
-    "materialization_drop_detection": (
-        "tools/build_us_fiscal_refresh_release.py:4323-4350"
+    "pool_manifest_authentication": _citations(
+        (
+            f"{_US_RUNTIME}/h5_io.py",
+            "load_authenticated_us_multispine_pool_for_scoring",
+            "_load_us_multispine_pool",
+            "_load_authenticated_us_multispine_pool_manifest",
+        ),
     ),
-    "matrix_skip_detection": (
-        "packages/microcosm-calibrate/src/microcosm/calibrate/matrix.py:286-355"
+    "materialization_drop_detection": _citations(
+        (
+            _RELEASE_TOOL,
+            "_compile_materialized_target_registry",
+            "_target_spec_is_materialized",
+        ),
+        (_SCORER_TOOL, "_assert_nothing_dropped"),
     ),
-    "loss_weighting": (
-        "tools/build_us_fiscal_refresh_release.py:344-348,481-516,5781-5814,6214-6290"
+    "matrix_skip_detection": _citations(
+        (f"{_CALIBRATE}/matrix.py", "build_constraint_matrix", "_compiled_row"),
+        (f"{_CALIBRATE}/stored_rows.py", "build_constraint_matrix_from_rows"),
+        (_SCORER_TOOL, "_assert_full_chunk_surface"),
     ),
-    "loss_aggregate": (
-        "packages/microcosm-calibrate/src/microcosm/calibrate/solve.py:"
-        "471-537,576-600 "
-        "(relative_error_loss, the single canonical loss definition)"
+    "loss_weighting": _citations(
+        (_RELEASE_TOOL, "US_FISCAL_TARGET_LOSS_CAP", "_fiscal_target_loss_basis"),
+        (
+            f"{_US_RUNTIME}/target_loss_weights.py",
+            "US_FISCAL_TARGET_LOSS_WEIGHTING",
+            "US_FISCAL_TARGET_VALUE_WEIGHT_POWER",
+            "US_FISCAL_TARGET_CONCEPT_METADATA_EXCLUSIONS",
+            "US_FISCAL_TARGET_WEIGHT_RULE",
+            "US_FISCAL_TARGET_LOSS_ROW_MAPPING",
+            "fiscal_target_loss_weights",
+            "fiscal_target_concept_budget_weights",
+            "fiscal_target_concept_budget_key",
+            "_ledger_concept_budget_key",
+            "fiscal_target_value_basis_weights",
+            "fiscal_target_value_basis",
+            "target_loss_weights",
+            "target_loss_weights_from_rows",
+        ),
+        (
+            f"{_CALIBRATE}/target_loss_rules.py",
+            "target_loss_weights_for_rule",
+            "_sqrt_value_concept_budget",
+            "value_basis_weights",
+            "budget_group_weights",
+        ),
     ),
-    "fraction_within_10pct": (
-        "packages/microcosm-calibrate/src/microcosm/calibrate/solve.py:249-260"
+    "loss_aggregate": _citations(
+        (f"{_CALIBRATE}/solve.py", "relative_error_loss", "default_target_loss_scales"),
     ),
-    "loss_attribution": (
-        "packages/microcosm-calibrate/src/microcosm/calibrate/"
-        "_target_loss_attribution.py:143-176 (per-row capped error, weight "
-        "share, and contribution formulas, applied with whole-registry "
-        "weight normalization)"
+    "fraction_within_10pct": _citations(
+        (f"{_CALIBRATE}/solve.py", "CalibrationResult.fraction_within_10pct"),
+        (_SCORER_TOOL, "_fiscal_rows_and_aggregate"),
     ),
-    "chunked_materialize_score": (
-        "tools/score_us_release_head_to_head.py:"
-        "_score_chunk_household_sliced,score_loaded_artifact; "
-        "tools/build_us_fiscal_refresh_release.py:3730-3750; "
-        "packages/microcosm-calibrate/src/microcosm/calibrate/"
-        "matrix.py:286-355; score.py:79-142"
+    "loss_attribution": _citations(
+        (
+            f"{_CALIBRATE}/_target_loss_attribution.py",
+            "assemble_target_loss_attribution",
+        ),
+        (_SCORER_TOOL, "_fiscal_rows_and_aggregate"),
     ),
-    "historical_formula_owned_column_normalization": (
-        "tools/score_us_release_head_to_head.py:"
-        "_drop_historical_formula_owned_columns; packages/microcosm-frame/src/"
-        "microcosm/frame/adapters/policyengine_us.py:327-417"
+    "chunked_materialize_score": _citations(
+        (
+            _SCORER_TOOL,
+            "score_loaded_artifact",
+            "_score_chunk_household_sliced",
+            "_score_chunks_parallel",
+            "_score_household_slice",
+            "_reduce_scored_slices",
+        ),
+        (
+            f"{_US_RUNTIME}/household_batches.py",
+            "household_position_batches",
+            "select_households_by_position",
+        ),
+        (_RELEASE_TOOL, "_materialize_target_frame_and_rows"),
+        (f"{_CALIBRATE}/matrix.py", "build_constraint_matrix"),
+        (f"{_CALIBRATE}/stored_rows.py", "build_constraint_matrix_from_rows"),
+        (f"{_CALIBRATE}/score.py", "score_targets"),
     ),
-    "relative_error": (
-        "packages/microcosm-calibrate/src/microcosm/calibrate/score.py:25-51"
+    "historical_formula_owned_column_normalization": _citations(
+        (_SCORER_TOOL, "_drop_historical_formula_owned_columns"),
+        (
+            "packages/microcosm-frame/src/microcosm/frame/adapters/policyengine_us.py",
+            "PolicyEngineUSVariableMetadataIndex.variable_metadata",
+            "PolicyEngineUSVariableMetadataIndex.variable_dependency_closure",
+            "PolicyEngineUSVariableMetadataIndex.formula_owned_outputs",
+            "PolicyEngineUSVariableMetadataIndex._engine_computed_columns",
+        ),
     ),
-    "battery_registry": (
-        "packages/microcosm-build/src/microcosm/build/us_runtime/"
-        "stacked_spine.py:3011-3025"
+    "relative_error": _citations(
+        (f"{_CALIBRATE}/score.py", "_target_diagnostics"),
+        (_SCORER_TOOL, "_fiscal_rows_and_aggregate"),
     ),
-    "battery_origin_masks": (
-        "packages/microcosm-build/src/microcosm/build/us_runtime/"
-        "stacked_spine.py:11644-11709,11824-11832"
+    "battery_registry": _citations(
+        (
+            _STACKED_SPINE,
+            "CANONICAL_ORIGIN_BATTERY_METRIC_REGISTRY",
+            "CANONICAL_ORIGIN_BATTERY_JOINT_METRIC_REGISTRY",
+            "CANONICAL_ORIGIN_BATTERY_SUPPORT_PROFILE",
+            "_explicit_origin_battery_metric_registry",
+        ),
     ),
-    "battery_receipt_keys": (
-        "packages/microcosm-build/src/microcosm/build/us_runtime/"
-        "stacked_spine.py:11948-12154"
+    "battery_origin_masks": _citations(
+        (_STACKED_SPINE, "_by_origin_battery_evaluate", "_gap_fill_absence_rule_mask"),
     ),
-    "battery_finished_h5_materialization": (
-        "packages/microcosm-build/src/microcosm/build/us_runtime/"
-        "multispine_pool.py:3137-3215 (ephemeral SSI gate view); "
-        "packages/microcosm-build/src/microcosm/build/us_runtime/"
-        "stacked_spine.py:7808-7897,11474-11492,11530-11898 "
-        "(finished-artifact evidence seam and canonical evaluator)"
+    "battery_receipt_keys": _citations(
+        (
+            _STACKED_SPINE,
+            "_battery_incidence_comparison",
+            "_battery_sign_separated_comparison",
+            "_battery_categorical_comparison",
+            "_weighted_nonzero_incidence",
+            "_weighted_mask_incidence",
+            "_battery_conditional_quantiles",
+            "_battery_quantile_envelope_distance",
+        ),
     ),
-    "battery_channel_constants": (
-        "packages/microcosm-build/src/microcosm/build/us_runtime/"
-        "support_provenance.py:31,333-344; "
-        "packages/microcosm-build/src/microcosm/build/us_runtime/"
-        "stacked_spine.py:263"
+    "battery_finished_h5_materialization": _citations(
+        (
+            f"{_US_RUNTIME}/multispine_pool.py",
+            "materialize_multispine_agreement_outputs",
+        ),
+        (
+            _STACKED_SPINE,
+            "_gap_fill_absence_rule_mask_artifact_evidence",
+            "by_origin_battery_artifact_evidence",
+            "_by_origin_battery_evaluate",
+        ),
     ),
-    "pool_battery_persistence": (
-        "tools/build_us_multispine_pool.py:3263-3334,3533-3550,3766-3786; "
-        "packages/microcosm-build/src/microcosm/build/gates.py:690-700"
+    "battery_channel_constants": _citations(
+        (
+            f"{_US_RUNTIME}/support_provenance.py",
+            "BASE_ASEC_SUPPORT_CHANNEL",
+            "support_channel_column",
+            "support_clone_index_column",
+        ),
+        (_STACKED_SPINE, "ACS_STACKED_SUPPORT_CHANNEL"),
     ),
-    "cd_provenance_check": (
-        "tools/build_us_fiscal_refresh_release.py:2519-2567,2570-2597"
+    "pool_battery_persistence": _citations(
+        (
+            "tools/build_us_multispine_pool.py",
+            "build_stacked_pool",
+            "_stacked_gate_payload",
+            "_stacked_manifest_payload",
+            "_write_stacked_outputs",
+        ),
+        (f"{_BUILD}/gates.py", "GateReport.to_manifest"),
     ),
-    "incumbent_package_resolution": (
-        "policyengine.py@5.0.3 src/policyengine/data/bundle/manifest.json:"
-        "113-140,156-160,181-189; src/policyengine/provenance/manifest.py:"
-        "180-187,270-299,301-318,540-560; src/policyengine/provenance/"
-        "dataset_sources.py:57-74,77-117; src/policyengine/"
-        "tax_benefit_models/us/model.py:423-462"
+    "cd_provenance_check": _citations(
+        (
+            _RELEASE_TOOL,
+            "_assert_cd_vintage_support_matches",
+            "_read_cd_vintage_support_provenance",
+        ),
+    ),
+    "incumbent_package_resolution": _citations(
+        (
+            _SCORER_TOOL,
+            "_POLICYENGINE_LIVE_US_INCUMBENT",
+            "_live_incumbent_identity_if_matched",
+        ),
     ),
 }
 
@@ -366,6 +471,15 @@ def _positive_worker_max_slices(value: str) -> int:
     return maximum
 
 
+def _positive_worker_memory_cap_bytes(value: str) -> int:
+    cap = int(value)
+    if cap < 1:
+        raise argparse.ArgumentTypeError(
+            "--worker-memory-cap-bytes must be at least 1."
+        )
+    return cap
+
+
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -436,6 +550,25 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "Replace each spawned worker with a fresh one after K household "
             "slices, including across registry chunks; defaults to no "
             "replacement."
+        ),
+    )
+    parser.add_argument(
+        "--worker-memory-cap-bytes",
+        type=_positive_worker_memory_cap_bytes,
+        default=None,
+        help=(
+            "Stop and rerun a spawned worker whose memory goes over this many "
+            "bytes, as the shared pool does; defaults to no cap."
+        ),
+    )
+    parser.add_argument(
+        "--slice-batch-parent",
+        type=Path,
+        default=None,
+        help=(
+            "Write the spawned workers' household slice files in a new "
+            "directory inside this one; defaults to the system's temporary "
+            "directory."
         ),
     )
     parser.add_argument(
@@ -796,9 +929,17 @@ def compile_yardstick(
     )
     loss_weights = release._fiscal_target_loss_weights(registry)
     loss_basis = release._fiscal_target_loss_basis(registry, loss_weights)
-    profile_gate = release.target_profile_coverage_gate(
-        registry.specs,
-        release.US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
+    # The release's gate, through the gate battery's binding.
+    profile_gate = release._national_gate_verdict(
+        "us_national_target_profile_coverage",
+        EvidenceContext(
+            artifacts={
+                "target_specs": registry.specs,
+                "target_coverage_requirements": (
+                    release.US_FISCAL_TARGET_COVERAGE_REQUIREMENTS
+                ),
+            }
+        ),
     )
     identity = {
         "country": registry.country,
@@ -2961,6 +3102,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
         workers=args.workers,
         worker_max_slices=args.worker_max_slices,
+        worker_memory_cap_bytes=args.worker_memory_cap_bytes,
+        slice_batch_parent=args.slice_batch_parent,
     )
     json_path, markdown_path = write_scorecard(payload, args.out_prefix)
     print(

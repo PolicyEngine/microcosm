@@ -97,6 +97,9 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal, get_args
 
+from microcosm.build.gates import GateResult
+from microcosm.build.input_mass_policy import INPUT_MASS_FAILING_CLASSES
+from microcosm.build.reviewed_exclusions import ReviewedExclusion
 from microcosm.build.us_runtime.release_gate_preflight import PreflightReport
 from microcosm.build.us_runtime.spm_composition import CheckResult, PreflightStatus
 
@@ -948,131 +951,133 @@ def qrf_tail_register_unloadable_check(
 
 def export_input_mass_check(
     *,
-    gate_failures: Sequence[str],
-    gate_details: Mapping[str, Any],
+    gate: GateResult | None,
     candidate_totals: Mapping[str, float],
     reference_totals: Mapping[str, float],
     candidate_nonzero_shares: Mapping[str, float],
-    reviewed_exclusions: Mapping[str, str],
+    reviewed_exclusions: Mapping[str, ReviewedExclusion],
     relative_tolerance: float,
     minimum_reference_total: float,
+    maximum_relative_drop: float,
     margin: float,
     allow_drift: bool,
-    reference_is_candidate: bool,
-    reference_label: str,
+    reference_label: str | None,
 ) -> CheckResult:
     """The export input-mass gate and its register, previewed at base weights.
 
-    Pass in the release's ``_export_input_mass_gate`` run with the staged frame
-    as candidate. Its failure lines are the authority on which checked columns
-    fail at base weights. The register is classified as the gate classifies
-    it:
+    Pass in the release's ``_export_input_mass_gate`` run with the staged
+    frame as candidate, against the run's current-build reference. The
+    gate's drift table is the authority on each column's class
+    (:func:`microcosm.build.input_mass_policy.classify_input_mass_columns`),
+    so the preview keeps no band arithmetic of its own (microcosm#2088). The
+    register is classified as the gate classifies it:
 
-    * ``used``: in the reference above the floor. The gate skips the column.
+    * ``used``: the gate judges the column and the receipt excludes it.
     * ``below_reference_floor``: in the reference at or under the floor.
-    * ``unused``: not in the reference. The gate reports it and never fails on
-      it.
+    * ``unused``: not on the judged surface; the gate reports it as dormant.
 
     Nonzero mass moves too far under calibration (module docstring) for any
     mass verdict to be certain. The certain refusals are only a checked column
     absent from the staged frame, and one with no nonzero record: no weight
     creates mass from zeros (``us_nonzero_shares``' record share is zero).
-    Out-of-band columns, zero totals from cancelling
-    signs, and in-band columns within ``margin`` of a band edge are AT-RISK.
+    Out-of-band columns, drops past the limit, zero totals from cancelling
+    signs, and in-band columns within ``margin`` of the band or the drop
+    limit are AT-RISK.
 
-    With no ``--export-input-mass-reference-h5`` the release compares the
-    export with the staged frame itself. At base weights that drift is
-    identically zero, so the check is SKIPPED and reports only the register.
+    With no reference record (a dry run may run without one) the check is
+    SKIPPED and reports only the register.
+
+    Pass the totals on the gate's terms (each summed column as its sum, on
+    both sides). The details then copy the gate's ``*_counts`` entries, which
+    name the columns a row's mass measures.
     """
 
     exclusions = dict(reviewed_exclusions)
-    failing = {str(line).split(":", 1)[0] for line in gate_failures}
-    rows: list[dict[str, Any]] = []
-    failures: list[str] = []
-    at_risks: list[str] = []
-
-    for name in sorted(exclusions):
-        if name not in reference_totals:
-            register_class = "unused"
-        elif abs(float(reference_totals[name])) <= minimum_reference_total:
-            register_class = "below_reference_floor"
-        else:
-            register_class = "used"
-        row: dict[str, Any] = {
-            "column": name,
-            "in_register": True,
-            "register_class": register_class,
-        }
-        if register_class == "used" and not reference_is_candidate:
-            reference = float(reference_totals[name])
-            candidate = float(candidate_totals.get(name, 0.0))
-            drift = (candidate - reference) / abs(reference)
-            row.update(
-                {
-                    "reference_mass": reference,
-                    "mass_at_base_weights": candidate,
-                    "drift_at_base_weights": drift,
-                    "in_band_without_exclusion_at_base_weights": (
-                        name in candidate_totals
-                        and candidate != 0.0
-                        and abs(drift) <= relative_tolerance
-                    ),
-                }
-            )
-        rows.append(row)
-
-    register_rows = list(rows)
-    if reference_is_candidate:
+    if gate is None:
         return CheckResult(
             name="export_input_mass",
             status="SKIPPED",
             summary=(
-                "no --export-input-mass-reference-h5: the release compares the "
-                "export with its own staged frame, whose drift at base weights "
-                "is identically zero; the verdict belongs to the solve"
+                "no --export-input-mass-reference-record: the dry run has no "
+                "current build to preview the export against; route A resolves "
+                "it at --resolve"
             ),
-            rows=tuple(register_rows),
+            rows=tuple(
+                {"column": name, "in_register": True, "register_class": None}
+                for name in sorted(exclusions)
+            ),
             details={
-                "reason": "reference_is_the_staged_frame",
+                "reason": "no_reference_record",
                 "reference": reference_label,
                 "register_entries": len(exclusions),
             },
         )
 
-    for name in sorted(reference_totals):
-        reference = float(reference_totals[name])
-        if abs(reference) <= minimum_reference_total or name in exclusions:
-            continue
-        low = reference - relative_tolerance * abs(reference)
-        high = reference + relative_tolerance * abs(reference)
-        present = name in candidate_totals
-        candidate = float(candidate_totals.get(name, 0.0))
-        drift = (candidate - reference) / abs(reference) if present else -1.0
-        nonzero_share = candidate_nonzero_shares.get(name)
-        gate_fails = name in failing
-        if not present or candidate == 0.0 or abs(drift) > relative_tolerance:
-            # The release's gate fails exactly these (absent, zero, beyond the
-            # tolerance). A disagreement means its arithmetic changed under
-            # this reader, which must not pass silently.
-            if not gate_fails:
-                raise ValueError(
-                    f"{name}: the preview reads it as failing at base weights "
-                    "but the release's gate passes it; the gate changed."
-                )
-        elif gate_fails:
-            raise ValueError(
-                f"{name}: the release's gate fails it at base weights but the "
-                "preview reads it in band; the gate changed."
+    classes = {str(row["column"]): row for row in gate.details.get("drift_table", ())}
+    named = {str(line).split(":", 1)[0] for line in gate.failures}
+    failing = {
+        name
+        for name, row in classes.items()
+        if row["class"] in INPUT_MASS_FAILING_CLASSES
+    }
+    passing = {name for name, row in classes.items() if row["class"] == "in_band"}
+    # The table and the failure lines come from one gate. A disagreement means
+    # the gate changed under this reader, which must not pass silently.
+    if not failing <= named or named & passing:
+        raise ValueError(
+            "The release's gate and its drift table disagree at base weights: "
+            f"failing classes {sorted(failing - named)} have no failure line, "
+            f"and in-band columns {sorted(named & passing)} have one; the gate "
+            "changed."
+        )
+    stale = set(gate.details.get("stale_exclusions", ()))
+    rows: list[dict[str, Any]] = []
+    failures: list[str] = []
+    at_risks: list[str] = []
+
+    for name in sorted(exclusions):
+        column_class = classes.get(name, {}).get("class")
+        register_class = {
+            "excluded": "used",
+            "below_reference_floor": "below_reference_floor",
+        }.get(str(column_class), "unused")
+        row: dict[str, Any] = {
+            "column": name,
+            "in_register": True,
+            "register_class": register_class,
+        }
+        if register_class == "used":
+            row.update(
+                {
+                    "reference_mass": float(reference_totals[name]),
+                    "mass_at_base_weights": candidate_totals.get(name),
+                    "drift_at_base_weights": classes[name]["drift"],
+                    "in_band_without_exclusion_at_base_weights": name in stale,
+                }
             )
-        if not present:
+        rows.append(row)
+    register_rows = list(rows)
+
+    judged = ("absent", "zero", "out_of_band", "excess_drop", "in_band")
+    for name in sorted(classes):
+        column_class = classes[name]["class"]
+        if column_class not in judged:
+            continue
+        drift = classes[name]["drift"]
+        reference = float(reference_totals[name])
+        candidate = candidate_totals.get(name)
+        nonzero_share = candidate_nonzero_shares.get(name)
+        if column_class == "absent":
             verdict, status = "absent", "FAIL"
-        elif candidate == 0.0 and nonzero_share == 0.0:
+        elif column_class == "zero" and nonzero_share == 0.0:
             verdict, status = "zero_mass", "FAIL"
-        elif candidate == 0.0:
+        elif column_class == "zero":
             verdict, status = "zero_mass_by_cancellation", "AT_RISK"
-        elif gate_fails:
-            verdict, status = "out_of_band", "AT_RISK"
-        elif abs(drift) > relative_tolerance - margin:
+        elif column_class in ("out_of_band", "excess_drop"):
+            verdict, status = column_class, "AT_RISK"
+        elif abs(drift) > relative_tolerance - margin or (
+            drift < -(maximum_relative_drop - margin)
+        ):
             verdict, status = "in_band_near_edge", "AT_RISK"
         else:
             verdict, status = "in_band", "PASS"
@@ -1084,10 +1089,8 @@ def export_input_mass_check(
                 "column": name,
                 "in_register": False,
                 "reference_mass": reference,
-                "mass_at_base_weights": candidate if present else None,
+                "mass_at_base_weights": candidate,
                 "nonzero_share": nonzero_share,
-                "band_low": low,
-                "band_high": high,
                 "drift_at_base_weights": drift,
                 "verdict": verdict,
                 "status": status,
@@ -1113,12 +1116,17 @@ def export_input_mass_check(
                     "its signed records cancel to zero at base weights"
                 ),
                 "out_of_band": (
-                    f"its mass {candidate:,.0f} at base weights is outside the band "
-                    f"[{low:,.0f}, {high:,.0f}] (drift {drift:+.1%})"
+                    f"its drift {drift:+.1%} at base weights is beyond the "
+                    f"±{relative_tolerance:.0%} band"
+                ),
+                "excess_drop": (
+                    f"its drift {drift:+.1%} at base weights drops more than "
+                    f"{maximum_relative_drop:.0%} of its reference mass"
                 ),
                 "in_band_near_edge": (
                     f"its drift {drift:+.1%} at base weights is within "
-                    f"{margin:.0%} of the ±{relative_tolerance:.0%} band edge"
+                    f"{margin:.0%} of the ±{relative_tolerance:.0%} band or the "
+                    f"{maximum_relative_drop:.0%} drop limit"
                 ),
             }[verdict]
             at_risks.append(
@@ -1150,14 +1158,21 @@ def export_input_mass_check(
         details={
             "reference": reference_label,
             "relative_tolerance": float(relative_tolerance),
+            "maximum_relative_drop": float(maximum_relative_drop),
             "minimum_reference_total": float(minimum_reference_total),
             "margin": float(margin),
             "allow_input_mass_drift": bool(allow_drift),
             "gate_at_base_weights": {
-                "failures": list(gate_failures),
-                "unused_reviewed_exclusions": list(
-                    gate_details.get("unused_reviewed_exclusions", ())
-                ),
+                "failures": list(gate.failures),
+                "stale_exclusions": sorted(stale),
+                "dormant_exclusions": list(gate.details.get("dormant_exclusions", ())),
+            },
+            # A row whose mass measures more than one column (a sum, Schedule E
+            # line 32, pensions) is named here, as in the gate's details.
+            **{
+                str(key): list(value)
+                for key, value in gate.details.items()
+                if str(key).endswith("_counts")
             },
         },
     )
@@ -1665,17 +1680,17 @@ NOT_PREVIEWABLE_GATES: tuple[tuple[str, str], ...] = (
         "re-grades weighted positive-share bands at calibrated weights",
     ),
     (
+        "infant_support",
+        "grades the weighted age-0 persons against the PEP age-0 target "
+        "at calibrated weights (microcosm#1888)",
+    ),
+    (
         "exact_k_frozen_register_fit",
         "compares the solved loss with the incumbent's (exact-k builds)",
     ),
     (
         "post_export_scoring_plan",
         "is built from the solved result's in-sample estimates",
-    ),
-    (
-        "reform_coverage_smoke",
-        "post-export: scores the written H5 with an engine "
-        "(tools/preflight_us_release_gates.py check 4 previews probe support)",
     ),
     (
         "stale_count_calibrated_take_up",

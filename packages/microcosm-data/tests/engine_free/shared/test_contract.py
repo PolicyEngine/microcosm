@@ -176,13 +176,13 @@ UK_GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
 #: The schema-4 report's attestation schema: no HMAC-SHA256 signature fields.
 UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 UK_GATE_BATTERY_POLICY_SHA256 = (
-    "279f6f9b302407b9969233096a6dc8f973cce12077e049268b7f35efbc5be259"
+    "4f259d7b6d93276dddd53e9b969c7044ea94fff4146e0a4f4da45b3af6cf91aa"
 )
 UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "1b077ecf4e449168924b95379bbebc44322a3ea5467a29ff247923f37ea2bcce"
+    "5b77c0b485161e120130f141164f68fc3df91597e23a825d06a93ef765e93d9a"
 )
 UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "0e63729b392ce037837e8664b9719a0de9c95310aa9f986e51d992d1192371d9"
+    "889b6590e6ae7778f6204c450f74bbdea296af7beafecd5cc36c44fa011cbd25"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
     "d0bd6ef71b9c74582d9c022d4bcb81ffbe51e7d6ed6ad9868cda0e771167ca31"
@@ -198,6 +198,9 @@ UK_DIAGNOSTIC_ENTRY_IDS = frozenset(
         "uk_high_value_homes_support",
         # microcosm#1717: the report-only decile fit of the LCFS spending.
         "uk_stage_lcfs_consumption_decile_fit",
+        # microcosm#1521: the report-only take-up check of the two main-home
+        # purchase flags (María's ruling of 2026-12-21).
+        "uk_stage_property_purchases_take_up_signal",
     }
 )
 UK_GATE_BATTERY_ENTRIES = {
@@ -355,9 +358,9 @@ UK_GATE_BATTERY_ENTRIES = {
         "assembled",
         None,
     ),
-    "uk_stage_frs_household_draws_take_up_signal": (
+    "uk_stage_property_purchases_take_up_signal": (
         "stage_health",
-        "assembled",
+        "transferred",
         None,
     ),
     "uk_stage_childcare_copy_take_up_signal": (
@@ -1379,7 +1382,7 @@ def _gate_battery_payload(
         "uk_council_tax_reduction_within_bill": "council_tax_localise",
         "uk_stage_frs_take_up_signal": "frs_take_up",
         "uk_stage_frs_person_draws_take_up_signal": "frs_person_draws",
-        "uk_stage_frs_household_draws_take_up_signal": "frs_household_draws",
+        "uk_stage_property_purchases_take_up_signal": "property_purchases",
         "uk_stage_childcare_copy_take_up_signal": "childcare_copy_take_up",
         "uk_stage_age_tail_targets": "age_tail",
         "uk_stage_frs_relationships_composition": "frs_relationships",
@@ -8061,3 +8064,74 @@ def test_us_critical_target_fit_accepts_and_enforces_cms_2024_aca_targets() -> N
     contract._check_us_critical_target_fit({"targets": bad_rows}, bad_failures)
     assert len(bad_failures) == 1
     assert "annualized_aptc_outlays@2024" in bad_failures[0]
+
+
+def test_us_table_1_4_dollar_rows_have_exactly_one_bound() -> None:
+    """A Table 1.4 dollar row is held by the blanket or by one interim bound,
+    never by both and never by neither, and an interim row is a blanket row."""
+    from dataclasses import replace
+
+    from microcosm.data.us_critical_targets import (
+        US_CRITICAL_TARGET_FIT_REQUIREMENTS,
+        US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS,
+        US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT,
+    )
+
+    blanket = US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT
+    interim_names = [
+        name
+        for requirement in US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS
+        for name in requirement.names
+    ]
+    assert sorted(blanket.excluded_names) == sorted(interim_names)
+    unexcluded = replace(blanket, excluded_names=())
+    for name in (
+        *interim_names,
+        "irs_soi.ty2023.table_1_4.all.partnership_net_income_amount@2024",
+        "irs_soi.ty2023.table_1_4.all.s_corporation_net_loss_amount@2024",
+        "irs_soi.ty2022.table_1_4.all.partnership_net_loss_amount@2024",
+    ):
+        assert unexcluded.matches(name=name), name
+        holders = [
+            requirement.requirement_id
+            for requirement in US_CRITICAL_TARGET_FIT_REQUIREMENTS
+            if requirement.matches(name=name)
+        ]
+        assert len(holders) == 1, (name, holders)
+    for requirement in US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS:
+        assert not requirement.required
+        assert not requirement.allow_incumbent_improvement
+        assert requirement.max_abs_relative_error > blanket.max_abs_relative_error
+
+
+def test_us_contract_holds_the_partnership_loss_row_to_its_interim_bound() -> None:
+    """Ruling of 15 December 2026 (microcosm#2088). Fixed examples: the 5%
+    sample of the build at d005d5cfe (-44.9%) passes, the current release's
+    level (-65.8%) fails, and a release without the row passes."""
+    from microcosm.data.us_critical_targets import (
+        US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS,
+    )
+
+    (interim,) = US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS
+    (name,) = interim.names
+    target = 183_613_068_284.53
+
+    def failures_for(rows: list[dict]) -> list[str]:
+        failures: list[str] = []
+        contract._check_us_critical_target_fit({"targets": rows}, failures)
+        return [
+            line for line in failures if name in line or interim.requirement_id in line
+        ]
+
+    def row(final_estimate: float) -> dict:
+        return {
+            "name": name,
+            "target": target,
+            "final_estimate": final_estimate,
+            "relative_error": (final_estimate - target) / target,
+        }
+
+    assert failures_for([]) == []
+    assert failures_for([row(101_178_918_007.92)]) == []
+    (failure,) = failures_for([row(62_850_000_000.0)])
+    assert "exceeding 0.6" in failure

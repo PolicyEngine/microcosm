@@ -8,6 +8,10 @@ the retired rowwise tool pinned them, plus the tool's stub.
 
 # ruff: noqa: F403, F405
 from microcosm.build.calibration_epoch_telemetry import CALIBRATION_MAX_EPOCH_ROWS
+from microcosm.build.uk_runtime.local_doctrine import UK_LOCAL_TARGET_WEIGHT_RULES
+from microcosm.build.uk_runtime.national_doctrine import (
+    UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS,
+)
 from test_support.microcosm_build.uk_full_build_cli import (
     early_support_check_calls,  # noqa: F401 - an autouse fixture
 )
@@ -96,6 +100,10 @@ def test_graph_driver_dry_run_prints_the_operation_inventory(
         "7",
         "--dry-run",
         "--no-staging",
+        # The staging stand-in has no WAS stage, so it lacks the area home
+        # values' keyed point: the dense line plans it only without the
+        # household land leaf (microcosm#1521).
+        "--allow-no-household-land",
     ]
     assert cli.main(argv) == 0
     plan = json.loads(capsys.readouterr().out)
@@ -339,7 +347,7 @@ def test_release_candidate_refuses_non_doctrine_solve_settings(tmp_path) -> None
     assert args.n_clones is None
     assert builder.UK_ROWWISE_DENSE_POSTURE.clone_count == 5
     assert args.epochs == builder.UK_ROWWISE_DENSE_POSTURE.epochs == 2000
-    assert args.target_weight_rule == "nation_grain_family_equal_sqrt_count"
+    assert args.target_weight_rule == "nation_nested_loss_family_sized_sqrt_count"
 
     with pytest.raises(ValueError, match=r"--epochs != doctrine 2000"):
         builder._validate_cli_args(builder._parse_args([*base, "--epochs", "512"]))
@@ -778,7 +786,7 @@ def test_release_role_supplies_the_solve_defaults(tmp_path) -> None:
     )
     # The dense line's clone count is its spine's (microcosm#931).
     assert dense.n_clones is None
-    assert dense.target_weight_rule == "nation_grain_family_equal_sqrt_count"
+    assert dense.target_weight_rule == "nation_nested_loss_family_sized_sqrt_count"
     assert not hasattr(dense, "staging_upload_interval_seconds")
     assert dense._explicit_arguments == frozenset()
     builder._validate_cli_args(dense)
@@ -788,7 +796,7 @@ def test_release_role_supplies_the_solve_defaults(tmp_path) -> None:
     assert national._posture is posture
     assert national.n_clones is None
     assert (national.seed, national.epochs, national.learning_rate) == (0, 1500, 0.02)
-    assert national.target_weight_rule == "loss_family_equal"
+    assert national.target_weight_rule == "loss_family_sized"
     builder._validate_cli_args(national)
     explicit = builder._parse_args(_role_argv(tmp_path, "national", "--epochs", "5"))
     assert explicit.epochs == 5
@@ -799,15 +807,22 @@ def test_release_role_supplies_the_solve_defaults(tmp_path) -> None:
     )
 
 
+#: The national role's rules that the dense role does not admit.
+_NATIONAL_ONLY_RULES = tuple(
+    rule
+    for rule in UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS
+    if rule not in UK_LOCAL_TARGET_WEIGHT_RULES
+)
+
+
 @pytest.mark.parametrize(
     ("extra", "needle"),
     [
         (["--target-loss-cap", "5"], "--target-loss-cap"),
         (["--allow-unpinned-feed"], "--allow-unpinned-feed"),
-        (["--target-weight-rule", "family_equal"], "--target-weight-rule family_equal"),
-        (
-            ["--target-weight-rule", "loss_family_equal"],
-            "--target-weight-rule loss_family_equal",
+        *(
+            (["--target-weight-rule", rule], f"--target-weight-rule {rule}")
+            for rule in _NATIONAL_ONLY_RULES
         ),
     ],
 )

@@ -6,8 +6,10 @@ of its own, and runs the chunks in workers of the shared pool
 (:mod:`microcosm.build.worker_pool`); each worker reads only the files of its
 chunks. These tests cover:
 
-- how many workers run and their limits
-  (:func:`~microcosm.build.us_runtime.local_materialize_pool.plan_local_materialize_workers`);
+- that the shared pooled-stage planner plans the chunks when they start
+  (:data:`microcosm.build.pool_planner.LOCAL_AREA_STAGES`, tracker task
+  3.1 · 2), and that one chunk, or no room for one worker, runs them in the
+  materialize process;
 - the chunk files: a round trip, and the refusal of a file whose bytes changed;
 - the target matrix and the district split counts of a pooled run against a
   serial run, at one and three workers, byte for byte, with the fake engine of
@@ -29,13 +31,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build import stage_cost_model
+from microcosm.build.stage_cost_model import read_stage_cost_model_document
 from microcosm.build.us_runtime.local_materialize_pool import (
-    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
     LocalMaterializeChunk,
-    LocalMaterializeWorkersError,
     MaterializeChunkFileError,
     MaterializeChunkFiles,
-    plan_local_materialize_workers,
 )
 from microcosm.build.worker_pool import WorkerPoolUnitError
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
@@ -57,6 +58,20 @@ from test_support.microcosm_build.worker_pool_identity import (
 
 _GIB = 2**30
 _PLENTY_OF_FREE_MEMORY = 1024 * _GIB
+#: The setting the materialize stage's pools read (``workers_setting`` of
+#: ``pool_planner.LOCAL_AREA_STAGES``).
+SETTING = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
+#: A cost model with no entry for the chunks: the planner plans them with
+#: their interim figures, so these tests do not change when a refresh
+#: records a pooled local-area build in the packaged model.
+EMPTY_MODEL = read_stage_cost_model_document(
+    {
+        "kind": stage_cost_model.MODEL_KIND,
+        "schema_version": stage_cost_model.SCHEMA_VERSION,
+        "runs_kept": stage_cost_model.RUNS_KEPT,
+        "entries": [],
+    }
+)
 
 
 @pytest.fixture(autouse=True)
@@ -88,167 +103,31 @@ def _load_sparse_cd_tests():
 
 
 # ---------------------------------------------------------------------------
-# How many workers, and their limits
+# The request to plan the chunks
 # ---------------------------------------------------------------------------
 
 
-def _plan(value: str | None = None, *, memory_gib=32, cores=10, batch=5_000, **extra):
-    environment = dict(extra)
-    if value is not None:
-        environment[LOCAL_MATERIALIZE_WORKERS_VARIABLE] = value
-    return plan_local_materialize_workers(
-        environment,
+def _planning(module, value: str | None = None, *, memory_gib: int = 64):
+    """The materialize stage's request to plan each pool when it starts, on
+    a machine of ``memory_gib`` and 8 cores."""
+    return module._LocalPoolPlanning(
+        {} if value is None else {SETTING: value},
+        model=EMPTY_MODEL,
         total_memory_bytes=memory_gib * _GIB,
-        usable_cores=cores,
-        batch_size=batch,
+        usable_cores=8,
     )
-
-
-def test_the_formula_fits_workers_into_the_memory_budget() -> None:
-    """On 32 GiB the budget is 24 GiB, 18 GiB of it beside this process's 6:
-    two workers of 8 GiB for batches of 5,000 households, three of 6 GiB for
-    batches of 2,000; the cores bound the count on a machine with more memory.
-    """
-
-    default = _plan()
-    assert (default.serial, default.workers, default.chosen_by) == (
-        False,
-        2,
-        "formula",
-    )
-    assert default.worker_peak_bytes == 8 * _GIB
-    assert default.memory_cap_bytes == 9 * _GIB
-    assert default.max_units_per_worker == 2
-    assert default.planned_peak_bytes == 22 * _GIB
-
-    smaller_batches = _plan(batch=2_000)
-    assert smaller_batches.workers == 3
-    assert smaller_batches.worker_peak_bytes == 6 * _GIB
-    assert smaller_batches.memory_cap_bytes == 6 * _GIB
-
-    few_cores = _plan(memory_gib=256, cores=3)
-    assert few_cores.workers == 2
-    assert _plan("auto").workers == _plan("").workers == 2
-    budget = _plan(memory_gib=64, MICROCOSM_MEMORY_BUDGET="22GiB")
-    assert budget.workers == 2
-    assert budget.memory_cap_bytes == 8 * _GIB
-
-    assert default.record() == {
-        "mode": "pooled",
-        "chosen_by": "formula",
-        "workers": 2,
-        "batch_size": 5_000,
-        "worker_peak_bytes": 8 * _GIB,
-        "planned_peak_bytes": 22 * _GIB,
-        "memory_cap_bytes": 9 * _GIB,
-        "max_units_per_worker": 2,
-    }
-    line = default.describe()
-    assert "up to 2 pool workers (formula; 10 usable core(s)" in line
-    assert "capped at 9.00 GiB and replaced after 2 chunks" in line
-
-
-def test_a_count_or_serial_overrides_the_formula() -> None:
-    counted = _plan("5", memory_gib=16)
-    assert (counted.serial, counted.workers) == (False, 5)
-    assert counted.chosen_by == f"{LOCAL_MATERIALIZE_WORKERS_VARIABLE}=5"
-    assert counted.memory_cap_bytes == 8 * _GIB
-
-    serial = _plan("serial", memory_gib=8)
-    assert (serial.serial, serial.workers, serial.memory_cap_bytes) == (
-        True,
-        None,
-        None,
-    )
-    assert serial.record()["mode"] == "serial"
-    assert serial.record()["planned_peak_bytes"] is None
-    assert "run in this process alone" in serial.describe()
-    with pytest.raises(ValueError, match="A serial materialize plan starts no pool"):
-        serial.pool_settings(chunks=3)
 
 
 @pytest.mark.parametrize("value", ["0", "-2", "two", "2.5", " 3", "serial "])
-def test_a_value_that_is_not_a_setting_is_refused(value) -> None:
+def test_a_value_that_is_not_a_setting_stops_the_request(value) -> None:
+    """The materialize stage makes its request when it starts, before any
+    work, so a value that is not a setting stops the stage there."""
+    module = _load_sparse_cd_tests()._load_tool_module()
     with pytest.raises(
-        LocalMaterializeWorkersError,
-        match=(
-            f"{LOCAL_MATERIALIZE_WORKERS_VARIABLE} must be auto, serial or a "
-            "positive whole number"
-        ),
+        SystemExit,
+        match=(f"{SETTING} must be auto, serial or a positive whole number"),
     ):
-        _plan(value)
-
-
-def test_a_machine_without_room_for_one_worker_is_refused_unless_told() -> None:
-    """16 GiB gives a 12 GiB budget: 6 GiB for this process leaves no room for
-    a worker of 8 GiB, so the formula refuses and names the remedies."""
-
-    with pytest.raises(
-        LocalMaterializeWorkersError,
-        match=(
-            r"no room for pooled materialize chunks .* need 14\.00 GiB within the "
-            r"memory budget of 12\.00 GiB .* or to serial"
-        ),
-    ):
-        _plan(memory_gib=16)
-    assert _plan(memory_gib=16, batch=2_000).workers == 1
-    assert _plan("serial", memory_gib=16).serial
-    with pytest.raises(LocalMaterializeWorkersError, match="memory budget"):
-        _plan(memory_gib=16, MICROCOSM_MEMORY_BUDGET="20GiB")
-
-
-def test_the_pool_starts_no_more_workers_than_chunks_and_hands_on_the_lock_check(
-    monkeypatch,
-) -> None:
-    from microcosm.build.us_runtime import take_up_contract
-
-    monkeypatch.setattr(
-        take_up_contract,
-        "us_engine_abi_lock_check_environment",
-        lambda: {"MICROCOSM_TEST_LOCK_CHECK": "passed"},
-    )
-    plan = _plan(batch=2_000)
-    settings = plan.pool_settings(chunks=7)
-    assert settings.workers == 3
-    assert settings.memory_cap_bytes == 6 * _GIB
-    assert settings.max_units_per_worker == 2
-    assert dict(settings.worker_environment) == {"MICROCOSM_TEST_LOCK_CHECK": "passed"}
-    assert plan.pool_settings(chunks=2).workers == 2
-
-    monkeypatch.setattr(
-        take_up_contract, "us_engine_abi_lock_check_environment", lambda: {}
-    )
-    assert plan.pool_settings(chunks=1).worker_environment is None
-    with pytest.raises(ValueError, match="at least one chunk"):
-        plan.pool_settings(chunks=0)
-
-
-def test_new_chunks_and_worker_starts_wait_for_a_worker_s_peak_of_free_memory(
-    monkeypatch,
-) -> None:
-    """The pool's settings carry one worker's planned peak, 6 GiB for batches
-    of up to 2,000 households and 8 GiB above, so new chunks and worker starts
-    wait while free memory, less what busy workers may still grow by, is below
-    it, as in the build's other pools (tracker task 2.6 · 3, Anthony's answer
-    of 10 December). The printed plan says so; a serial plan starts no pool."""
-
-    from microcosm.build.us_runtime import take_up_contract
-
-    monkeypatch.setattr(
-        take_up_contract, "us_engine_abi_lock_check_environment", lambda: {}
-    )
-    smaller_batches = _plan(batch=2_000)
-    assert smaller_batches.pool_settings(chunks=7).planned_worker_peak_bytes == (
-        6 * _GIB
-    )
-    default = _plan()
-    assert default.pool_settings(chunks=7).planned_worker_peak_bytes == 8 * _GIB
-    assert default.describe().endswith(
-        " New chunks and worker starts wait while this machine's free memory, "
-        "less what busy workers may still grow by to reach 8.00 GiB each, is "
-        "below 8.00 GiB."
-    )
-    assert "free memory" not in _plan("serial").describe()
+        _planning(module, value)
 
 
 # ---------------------------------------------------------------------------
@@ -351,15 +230,6 @@ def test_a_chunk_file_whose_bytes_changed_is_refused(tmp_path) -> None:
 _HH_CHUNK, _BATCH, _CHUNK_SIZES = 4, 3, (4, 4, 4, 3)
 
 
-def _pooled_plan(workers: int):
-    return plan_local_materialize_workers(
-        {LOCAL_MATERIALIZE_WORKERS_VARIABLE: str(workers)},
-        total_memory_bytes=64 * _GIB,
-        usable_cores=8,
-        batch_size=_BATCH,
-    )
-
-
 def _layout_specs(sparse_tests, fixtures) -> tuple:
     return (
         *sparse_tests._cd_surface_specs(fixtures),
@@ -430,7 +300,7 @@ class _PooledRuns:
             hh_chunk=_HH_CHUNK,
             batch=_BATCH,
             summary_path=self.tmp_path / "summary.json",
-            workers=_pooled_plan(workers),
+            workers=_planning(self.module, str(workers)),
             chunk_directory=chunk_directory,
             worker_setup=install_fake_engine,
         )
@@ -491,6 +361,7 @@ def test_pooled_chunks_give_the_serial_target_matrix_at_any_worker_count(
         ]
         assert os.getpid() not in {stat["worker_pid"] for stat in stats}
         record = materialized.workers
+        assert record["stage"] == "materialize_chunks"
         assert record["mode"] == "pooled"
         assert record["workers"] == workers
         assert record["chunks"] == len(_CHUNK_SIZES)
@@ -617,7 +488,7 @@ def test_a_pooled_run_needs_a_directory_for_its_chunk_files(
             hh_chunk=_HH_CHUNK,
             batch=_BATCH,
             summary_path=tmp_path / "summary.json",
-            workers=_pooled_plan(2),
+            workers=_planning(runs.module, "2"),
         )
 
 
@@ -635,7 +506,7 @@ def test_no_chunk_file_is_written_before_the_chunks_are_entered(
         hh_chunk=_HH_CHUNK,
         batch=_BATCH,
         summary_path=tmp_path / "summary.json",
-        workers=_pooled_plan(2),
+        workers=_planning(runs.module, "2"),
         chunk_directory=chunk_directory,
         worker_setup=install_fake_engine,
     )
@@ -645,6 +516,217 @@ def test_no_chunk_file_is_written_before_the_chunks_are_entered(
             f"chunk-{number:05d}.pickle" for number in range(len(_CHUNK_SIZES))
         ]
     assert not chunk_directory.exists()
+
+
+def test_the_chunks_are_planned_by_the_shared_planner_when_they_start(
+    monkeypatch, tmp_path
+) -> None:
+    """Tracker task 3.1 · 2: the chunks' plan is the pooled-stage planner's
+    ``materialize_chunks`` plan, with 1 GiB reserved for the results beside
+    this process's footprint, one unit per chunk, the largest engine
+    batch's households (at most ``--batch``), the stage's interim worker
+    figure, and a worker replaced after two chunks. (When the footprint is
+    read is not checked here.)"""
+    runs = _PooledRuns(monkeypatch, tmp_path)
+    materialized, _engines = runs.pooled(3, label="three")
+    record = materialized.workers
+    assert record["stage"] == "materialize_chunks"
+    assert record["chosen_by"] == f"{SETTING}=3"
+    assert record["units"] == len(_CHUNK_SIZES)
+    assert record["maximum_batch_size"] == _BATCH
+    assert record["worker_peak_bytes"] == 6 * _GIB
+    assert record["max_units_per_worker"] == 2
+    assert record["parent_at_start"]["reserved_bytes"] == {"its results": _GIB}
+    assert record["pool_workers"] == 3
+
+
+def test_chunks_with_no_room_for_one_worker_run_in_this_process(
+    monkeypatch, tmp_path
+) -> None:
+    """A 4 GiB machine's 3 GiB budget has no room for a 6 GiB worker beside
+    this process and the results: the chunks run in the materialize process
+    and the plan says why, where the chunk plan before the shared planner
+    stopped the stage. No chunk file is written, and the matrix is the
+    serial run's."""
+    runs = _PooledRuns(monkeypatch, tmp_path)
+    serial = runs.serial()
+    engines_before = len(runs.ledger.constructions)
+    chunk_directory = tmp_path / "chunks-small"
+    small = runs.module.materialize_chunked(
+        runs.sparse_tests._copied_frame(runs.fixtures),
+        runs.specs,
+        hh_chunk=_HH_CHUNK,
+        batch=_BATCH,
+        summary_path=tmp_path / "summary.json",
+        workers=_planning(runs.module, memory_gib=4),
+        chunk_directory=chunk_directory,
+        worker_setup=install_fake_engine,
+    )
+    assert small.workers["mode"] == "serial"
+    assert small.workers["chosen_by"] == "planner"
+    assert "no room for one pool worker of 6.00 GiB" in small.workers["reason"]
+    assert not chunk_directory.exists()
+    assert len(runs.ledger.constructions) > engines_before
+    assert canonical_result_bytes(_surface_result(small)) == canonical_result_bytes(
+        _surface_result(serial)
+    )
+
+
+def test_the_chunks_plan_one_unit_per_chunk_and_their_largest_engine_batch() -> None:
+    """The chunks' pool has one unit per chunk of ``--hh-chunk`` households,
+    and its largest engine batch is ``--batch`` households, or the largest
+    chunk when that is smaller or ``--batch`` is 0 (each chunk in one
+    simulation)."""
+    module = _load_sparse_cd_tests()._load_tool_module()
+    planning = _planning(module, "3")
+
+    def chunk_plan(households: int, batch: int):
+        return module._plan_materialize_chunks(
+            planning, households=households, hh_chunk=4, batch=batch
+        )
+
+    assert (chunk_plan(15, 3).units, chunk_plan(15, 3).maximum_batch_size) == (4, 3)
+    assert chunk_plan(15, 0).maximum_batch_size == 4
+    assert chunk_plan(15, 10).maximum_batch_size == 4
+    assert (chunk_plan(3, 10).units, chunk_plan(3, 10).maximum_batch_size) == (1, 3)
+
+
+def test_a_frame_with_no_households_plans_no_chunk_pool() -> None:
+    """No households make no chunk, so there is no pool to plan (review
+    round 1 of tracker task 3.1 · 2), rather than a plan of one chunk that
+    never existed."""
+    module = _load_sparse_cd_tests()._load_tool_module()
+    no_plan = module._plan_materialize_chunks(
+        _planning(module, "3"), households=0, hh_chunk=4, batch=3
+    )
+    assert no_plan is None
+
+
+def test_the_request_reads_the_cost_model_once_for_every_pool(monkeypatch) -> None:
+    """The materialize stage's request reads the stage cost model when the
+    stage starts, and each pool it plans afterwards uses that reading."""
+    module = _load_sparse_cd_tests()._load_tool_module()
+    reads: list[str] = []
+
+    def load_model():
+        reads.append("read")
+        return EMPTY_MODEL
+
+    monkeypatch.setattr(module, "load_stage_cost_model", load_model)
+    planning = module._LocalPoolPlanning(
+        {SETTING: "2"}, total_memory_bytes=64 * _GIB, usable_cores=8
+    )
+    assert reads == ["read"]
+    for stage_name in (
+        "materialize_chunks",
+        "december_ssi_amounts",
+        "medicaid_eligibility",
+    ):
+        planning.plan(stage_name, units=3, maximum_batch_size=100)
+    assert reads == ["read"]
+
+
+def test_one_chunk_runs_in_this_process(monkeypatch, tmp_path) -> None:
+    runs = _PooledRuns(monkeypatch, tmp_path)
+    one = runs.module.materialize_chunked(
+        runs.sparse_tests._copied_frame(runs.fixtures),
+        runs.specs,
+        hh_chunk=sum(_CHUNK_SIZES),
+        batch=_BATCH,
+        summary_path=tmp_path / "summary.json",
+        workers=_planning(runs.module, "3"),
+        chunk_directory=tmp_path / "chunks-one",
+        worker_setup=install_fake_engine,
+    )
+    assert [stat["households"] for stat in one.chunk_stats] == [sum(_CHUNK_SIZES)]
+    assert one.workers["mode"] == "serial"
+    assert "it has one household chunk" in one.workers["reason"]
+    assert not (tmp_path / "chunks-one").exists()
+
+
+def test_the_chunks_report_their_plan_then_their_pool(monkeypatch, tmp_path) -> None:
+    """Tracker task 3.1 · 2: the chunks hand ``report_pool`` their plan
+    before any chunk file is written, and their plan and the pool's report
+    (``pool_report_record``) once the pool has closed, under their stage's
+    name ``materialize_chunks``."""
+    from microcosm.build import worker_pool
+    from microcosm.build.pool_planner import LOCAL_AREA_STAGES
+
+    runs = _PooledRuns(monkeypatch, tmp_path)
+    chunk_directory = tmp_path / "chunks"
+    reports: list[tuple[str, dict, bool]] = []
+
+    def report_pool(pool_name: str, record: dict) -> None:
+        reports.append((pool_name, record, chunk_directory.exists()))
+
+    with runs.module.prepare_materialize_chunks(
+        runs.sparse_tests._copied_frame(runs.fixtures),
+        runs.specs,
+        hh_chunk=_HH_CHUNK,
+        batch=_BATCH,
+        summary_path=tmp_path / "summary.json",
+        workers=_planning(runs.module, "2"),
+        chunk_directory=chunk_directory,
+        worker_setup=install_fake_engine,
+        report_pool=report_pool,
+    ) as chunks:
+        materialized = chunks.materialize()
+
+    assert "materialize_chunks" in LOCAL_AREA_STAGES
+    assert [name for name, _record, _files in reports] == ["materialize_chunks"] * 2
+    (_name, planned, files_then), (_same, closed, _files_after) = reports
+    assert set(planned) == {"plan"}
+    assert planned["plan"]["stage"] == "materialize_chunks"
+    assert planned["plan"]["mode"] == "pooled"
+    assert not files_then
+    assert closed["plan"] == planned["plan"]
+    assert closed["plan"]["maximum_batch_size"] == _BATCH
+    assert {name: materialized.workers[name] for name in planned["plan"]} == planned[
+        "plan"
+    ]
+    pool = closed["pool"]
+    assert pool["units_completed"] == len(_CHUNK_SIZES)
+    assert pool["peak_worker_memory_bytes"] > 0
+    run_record = materialized.workers["pool"]
+    assert {name: run_record[name] for name in pool if name != "failed_attempts"} == {
+        name: value for name, value in pool.items() if name != "failed_attempts"
+    }
+    assert set(pool) == set(worker_pool.pool_report_record(_a_pool_report()))
+
+
+def test_serial_chunks_report_only_their_plan(monkeypatch, tmp_path) -> None:
+    runs = _PooledRuns(monkeypatch, tmp_path)
+    reports: list[tuple[str, dict]] = []
+    with runs.module.prepare_materialize_chunks(
+        runs.sparse_tests._copied_frame(runs.fixtures),
+        runs.specs,
+        hh_chunk=_HH_CHUNK,
+        batch=_BATCH,
+        summary_path=tmp_path / "summary.json",
+        workers=_planning(runs.module, "serial"),
+        chunk_directory=tmp_path / "chunks",
+        report_pool=lambda pool_name, record: reports.append((pool_name, record)),
+    ) as chunks:
+        materialized = chunks.materialize()
+    [(name, record)] = reports
+    assert name == "materialize_chunks"
+    assert set(record) == {"plan"}
+    assert record["plan"]["mode"] == "serial"
+    assert record["plan"]["chosen_by"] == f"{SETTING}=serial"
+    assert materialized.workers == record["plan"]
+
+
+def _a_pool_report():
+    from microcosm.build.worker_pool import WorkerPoolReport
+
+    return WorkerPoolReport(
+        worker_starts=1,
+        units_completed=1,
+        failed_attempts=(),
+        max_live_workers=1,
+        peak_worker_memory_bytes=1,
+        workers_stopped_over_cap=0,
+    )
 
 
 def test_a_serial_run_removes_chunk_files_an_earlier_run_left(
@@ -663,9 +745,7 @@ def test_a_serial_run_removes_chunk_files_an_earlier_run_left(
         hh_chunk=_HH_CHUNK,
         batch=_BATCH,
         summary_path=tmp_path / "summary.json",
-        workers=plan_local_materialize_workers(
-            {LOCAL_MATERIALIZE_WORKERS_VARIABLE: "serial"}
-        ),
+        workers=_planning(runs.module, "serial"),
         chunk_directory=chunk_directory,
     )
     assert [stat["households"] for stat in serial.chunk_stats] == list(_CHUNK_SIZES)

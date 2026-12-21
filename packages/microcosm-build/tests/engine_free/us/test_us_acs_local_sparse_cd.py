@@ -1260,8 +1260,10 @@ def test_holdout_needs_the_state_cd_surface(tmp_path) -> None:
         soi_mode="state",
         cd_holdout_fraction=0.1,
     )
+    # The refusal comes before any gate, so the stage runs without the gate
+    # battery it arms for its gates.
     with pytest.raises(SystemExit, match="needs --soi-mode state_cd"):
-        module.do_materialize(args)
+        module.do_materialize.__wrapped__(args)
     assert module._cd_holdout_fraction(
         SimpleNamespace(soi_mode="state_cd", cd_holdout_fraction=None)
     ) == pytest.approx(0.1)
@@ -1558,6 +1560,8 @@ def test_calibration_outputs_are_bound_to_the_materialization(tmp_path) -> None:
         "consumer_export.json",
         "consumer_reviewed_null_fills.json",
         "spine_qa.json",
+        "us_snap_caseload_composition_holdout.json",
+        "us_snap_state_fit.json",
     }
     # The calibrated H5 and its evidence are bound too: to the materialization,
     # to the summary's weights, and QA to the H5's bytes. Not to a path.
@@ -1721,13 +1725,14 @@ def test_resume_refuses_weights_without_the_run_identity_stamp(
     monkeypatch.setattr(module, "calibrate_surface", interrupted)
     with pytest.raises(RuntimeError, match="interrupted"):
         module.do_calibrate(SimpleNamespace(**{**vars(args), "resume": False}))
-    # The recorded SSI/Medicaid and ACA assignments (microcosm#1720) are
-    # materialize outputs, so they stay.
+    # The recorded SSI/Medicaid, ACA (microcosm#1720) and SNAP (microcosm#1712
+    # part B) assignments are materialize outputs, so they stay.
     assert sorted(path.name for path in checkpoint.iterdir()) == sorted(
         [
             "weights_latest.npz",
             module.ACS_SSI_MEDICAID_TAKE_UP_FILENAME,
             module.ACS_ACA_TAKE_UP_FILENAME,
+            module.ACS_SNAP_TAKE_UP_FILENAME,
         ]
     )
 

@@ -72,7 +72,7 @@ def test_pipeline_contract_is_an_exact_generation_zero_projection() -> None:
         == {
             "artifact_kind": "populace_us_stacked_pool_checkpoint_identity",
             "schema_version": 1,
-            "materializer_version": 14,
+            "materializer_version": 15,
             "pipeline": "us-stacked-pool",
         }
     )
@@ -185,17 +185,31 @@ def test_bedroom_semantic_components_are_required(
         load_schema_registry().validate(mutated, "spine.schema.json")
 
 
-def test_all_52_legacy_v1_1_seed_sites_resolve_to_typed_real_owners(
+def test_all_legacy_v1_1_seed_sites_resolve_to_typed_real_owners(
     identity_documents: tuple[dict[str, object], list[dict[str, object]]],
 ) -> None:
     spine, source_stages = identity_documents
     bindings = _resolve(spine, source_stages)
 
-    assert len(bindings) == len(LEGACY_V1_1_PROTOCOL.sites) == 52
+    assert len(bindings) == len(LEGACY_V1_1_PROTOCOL.sites) == 81
     assert [binding.site for binding in bindings] == [
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     ]
     by_site = {binding.site: binding for binding in bindings}
+    reconciliations = [
+        binding
+        for binding in bindings
+        if binding.site.startswith("immigration_humanitarian_")
+        and binding.site.endswith("_reconciliation")
+    ]
+    assert len(reconciliations) == 13
+    for binding in reconciliations:
+        assert [(owner.kind, owner.id) for owner in binding.owners] == [
+            (
+                SeedSiteOwnerKind.PRODUCER_NODE,
+                "transfer:person/source_operator_immigration",
+            )
+        ]
     assert len(by_site["acs_qrf_fit_draw"].owners) == 20
     assert {owner.kind for owner in by_site["acs_qrf_fit_draw"].owners} == {
         SeedSiteOwnerKind.PRODUCER_NODE,
@@ -255,6 +269,18 @@ def test_historical_legacy_v1_spine_with_joint_calibration_site_still_resolves(
 ) -> None:
     spine, source_stages = identity_documents
     historical = copy.deepcopy(spine)
+    historical["seed_site_bindings"] = [
+        binding
+        for binding in historical["seed_site_bindings"]
+        if binding["site"]
+        not in {"child_disability_donor_draw", "child_disability_tie_draw"}
+    ]
+    historical["seed_site_bindings"] = [
+        binding
+        for binding in historical["seed_site_bindings"]
+        if binding["site"] != "immigration_arrival_year_draw"
+        and not binding["site"].startswith("immigration_humanitarian_")
+    ]
     historical["seed_site_bindings"].append(
         {
             "site": "source_joint_count_calibration",

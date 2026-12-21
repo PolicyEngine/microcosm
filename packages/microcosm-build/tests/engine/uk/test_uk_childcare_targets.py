@@ -95,5 +95,5 @@ def test_childcare_activation_preserves_existing_calibration_gates() -> None:
         "release_blocking"
     )
     # María's rulings (2026-09-20, microcosm#965; 2026-11-25, microcosm#1710): the
-    # doctrine rule is loss_family_equal, family_equal over loss families.
-    assert UK_NATIONAL_SOLVE_DOCTRINE.target_weight_rule == "loss_family_equal"
+    # doctrine weighs loss families; their shares are sized by row count.
+    assert UK_NATIONAL_SOLVE_DOCTRINE.target_weight_rule == "loss_family_sized"

@@ -1,9 +1,14 @@
-"""The resource plan a US build command runs under (tracker task 1.8 · 4)."""
+"""The resource plan a build command runs under (tracker tasks 1.8 · 4 and
+3.2 · 1)."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import subprocess
+import sys
+import textwrap
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -191,6 +196,91 @@ def test_a_household_limit_is_a_whole_number(households) -> None:
         resource_plan.HouseholdLimit("--max-households", households)
 
 
+def test_a_household_build_s_plan_records_its_survey_years_and_copies() -> None:
+    """Tracker task 3.2 · 1: the per-stage cost model keeps a UK build's
+    figures apart by the survey years it reads and the copies it makes of
+    each household, so the build's plan records both. A plan with a recipe
+    has every field a US plan has."""
+    without = resource_plan.resource_plan(_budget({}), environment={})
+    plan = resource_plan.resource_plan(
+        _budget({}),
+        environment={},
+        household_recipe=resource_plan.HouseholdRecipe(
+            survey_years=3, household_copies=5
+        ),
+    )
+    assert plan.get("household_recipe") == {"survey_years": 3, "household_copies": 5}
+    assert "household_recipe" not in without
+    assert {key: value for key, value in plan.items() if key != "household_recipe"} == (
+        without
+    )
+
+
+@pytest.mark.parametrize(
+    ("survey_years", "household_copies"),
+    [(0, 1), (1, 0), (-1, 5), (True, 5), (3, True), (1.0, 5), (3, "5"), (None, 5)],
+)
+def test_a_household_recipe_is_two_whole_numbers_of_one_or_more(
+    survey_years, household_copies
+) -> None:
+    with pytest.raises(ValueError):
+        resource_plan.HouseholdRecipe(
+            survey_years=survey_years, household_copies=household_copies
+        )
+
+
+def test_a_plan_built_in_a_new_process_loads_no_us_runtime_module() -> None:
+    """Tracker task 3.2 · 1: so that the UK builds can record a plan too
+    (tracker task 3.2 · 2), building a plan loads nothing from
+    ``microcosm.build.us_runtime``, whose package
+    loads the US worker identity and every module it names. The QRF's
+    thread counts come from :mod:`microcosm.build.qrf_thread_controls`, as
+    the worker binding's do."""
+    script = textwrap.dedent(
+        """
+        import json
+        import sys
+
+        from microcosm.build import host_resources, resource_plan
+
+        budget = host_resources.resource_budget(
+            {}, total_memory_bytes=32 * 2**30, usable_cores=6
+        )
+        plan = resource_plan.resource_plan(budget, environment={})
+        us_modules = sorted(
+            name
+            for name in sys.modules
+            if name == "microcosm.build.us_runtime"
+            or name.startswith("microcosm.build.us_runtime.")
+        )
+        print(json.dumps({"us_modules": us_modules, "qrf": plan["qrf"]}))
+        """
+    )
+    environment = {
+        name: value for name, value in os.environ.items() if name not in QRF_VARIABLES
+    }
+    # joblib.cpu_count() is at most LOKY_MAX_CPU_COUNT, so one on any machine.
+    environment["LOKY_MAX_CPU_COUNT"] = "1"
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        env=environment,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout.splitlines()[-1])
+    assert result["us_modules"] == []
+    assert result["qrf"] == {
+        "POPULACE_FIT_N_JOBS": {"configured": None, "resolved": -1},
+        "POPULACE_FIT_PREDICT_WORKERS": {
+            "configured": None,
+            "resolved": 1,
+            "resolution": "joblib_cpu_count_fallback",
+        },
+    }
+
+
 def test_the_thread_variables_are_the_ones_the_build_commands_fill(
     monkeypatch,
 ) -> None:
@@ -222,6 +312,8 @@ def _unmeasured_model():
                     "run_kind": "certification",
                     "stage": "post_export_scoring",
                     "sample_fraction": 1.0,
+                    "survey_years": None,
+                    "household_copies": None,
                     "batch_band": band,
                     "pooled": True,
                     "unmeasured": "x" * 600,

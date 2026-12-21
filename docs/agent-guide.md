@@ -619,7 +619,10 @@ shares sit beside USDA's estimates in its 2026 proposed rule on categorical
 eligibility (91 FR 72454, at 72457 and 72459): 5.4% of participating
 households above an income limit and 11.5% above the resource limit alone. It
 is held out the same way: no calibration row, no take-up input, no release
-refusal.
+refusal. The ACS local release's QA stage writes the same report over every
+row of the local file and for each spine apart (`by_spine`), and beside it
+`us_snap_state_fit.json`, the calibration's state SNAP rows, target against
+fitted (microcosm#1712).
 It also writes `us_population_structure_holdout.json` from the written H5
 alone (no engine): marital status of people 65+ by sex (ACS 2024 B12002),
 people 65+ living alone (ACS 2024 B09021), people receiving Social Security in
@@ -664,6 +667,19 @@ No tier certifies such a build.
 Both samplers' tests must stay off `microcosm.build.us_runtime`:
 importing that package builds the policyengine-us tax-benefit system wherever
 the engine is installed.
+
+The US PUF donor ages to the build year by one declared plan,
+`us/puf_donor_aging.json`, before any step reads its levels. A new donor
+output needs an entry there (an anchor, an index, a follow rule, or unaged
+with a reason), or the donor build refuses the donor. The base and pool tools
+read the release's feed with `--ledger-facts` to age it. See
+[the PUF donor aging page](us-puf-donor-aging.md).
+
+The UK survey donors (WAS, LCFS, ETB) age to calendar 2024 on the same kernel,
+by plans in `uk/donor_aging.json` that each stage names with an
+`age_donor_columns` operation and lists as an artifact. A new donor column
+needs a group there, or an unaged entry with its reason, or the stage refuses
+the donor. See [the UK donor aging page](uk-donor-aging.md).
 
 The US native-SPM-role source-enrichment lane is a separate release type:
 `tools/build_us_spm_role_enrichment.py` creates a local candidate from the exact
@@ -786,6 +802,9 @@ can replay it. See
 The ACS local-area release can build its fresh staging H5 on Modal with
 `us-acs-multispine-staging`, then consume its verified H5 and summary through
 `us-acs-local-release`; see [the Modal stage runbook](us-modal-stage-runbook.md#acs-multispine-staging).
+Its materialize also reads the donor's `us_snap_state_take_up.json`
+(`--donor-snap-take-up`, microcosm#1712), which the Modal plan does not
+stage, so materialize runs locally.
 Its optional [county calibration rung](us-acs-local-county-rung.md) uses
 `--geographies state,cd,county --soi-mode state_county`, the separately
 pinned county facts (`--county-facts` and `--county-facts-sha256`;
@@ -954,8 +973,14 @@ to the NZ spec or the generator, regenerate the case with
 diff. The extract changes only with its pinned oracle files or the extractor:
 rebuild it with `uv run --no-sync python tools/extract_nz_golden08_oracle.py
 --requests <requests.json> --full-responses <full-responses.json>` from local
-copies of the two pinned files, then regenerate the case. The packaged NZ spec
-remains inactive; real WFF inputs and law certification remain deferred.
+copies of the two pinned files, then regenerate the case. For calibration changes,
+regenerate the [NZ target inventory](nz-calibration-targets.md) with
+`python tools/generate_nz_target_references.py --artifact <pinned Chronicle NZ artifact>`,
+then run `python tools/build_nz_transport_graph.py` and
+`python tools/build_nz_entitlement_graph.py`. Working for Families counts use
+calculated positive entitlement. Keep Accommodation Supplement strictly held
+out of calibration. The golden case covers the AS bridge and provides no
+certification of the WFF calculations.
 
 UK size experiments use `microcosm-build-uk --release-role dense --dataset-households`
 (`tools/build_uk_full.py`; `tools/build_uk_rowwise_candidate.py` is a stub over it)

@@ -100,9 +100,6 @@ _GROUP_QUARTERS_KINDS = (2, 3)
 _VEHICLE_CODES = np.arange(ACS_VEHICLES_TOP_CODE + 1, dtype=np.float64)
 _HEAD_START_DRAW_KEY = f"{ACS_2024_1YR_SPINE}:SERIALNO:SPORDER"
 _HEAD_START_DRAW_SALT = "acs_local_head_start_take_up"
-#: The weighted ACS take-up share among ages 3-5 must stay within these
-#: multiples of the donor spine's share.
-_HEAD_START_SHARE_FACTORS = (0.5, 1.5)
 
 
 def _numeric(values: pd.Series) -> np.ndarray:
@@ -267,6 +264,7 @@ def head_start_fill(
     *,
     seed: int,
     draw_keys: Callable[[np.ndarray], pd.Series],
+    head_start_share_factors: tuple[float, float],
 ) -> tuple[np.ndarray, np.ndarray, dict[str, object]]:
     """Missing ACS Head Start take-up cells, their draws, and the receipt entry.
 
@@ -280,6 +278,10 @@ def head_start_fill(
         seed: The build seed.
         draw_keys: Returns the unique ``acs_2024_1yr:SERIALNO:SPORDER`` key
             of each person in a row mask, in row order.
+        head_start_share_factors: The multiples of the draw rate that bound
+            the weighted ACS take-up share among ages 3-5, as the take-up
+            entry of ``us/gates.json`` declares them; the receipt records the
+            band they give, which :func:`grade_head_start` grades.
 
     Returns:
         ``(missing, assigned, entry)``: the ACS cells to fill, the flags to
@@ -298,7 +300,7 @@ def head_start_fill(
     if drawn.any():
         keys = draw_keys(drawn)
         assigned[drawn] = _keyed_uniforms(keys.tolist(), seed=int(seed)) < rate
-    low, high = _HEAD_START_SHARE_FACTORS
+    low, high = head_start_share_factors
     return (
         missing,
         assigned,
@@ -392,13 +394,15 @@ def grade_head_start(
     *,
     donor_share: float | None,
     graded: bool,
+    head_start_share_factors: tuple[float, float],
 ) -> list[str]:
     """Grade one spine's Head Start take-up; record the evidence in ``entry``.
 
     Only ``graded`` (ACS) rows are held to the fill: no one outside ages 3-5
-    takes up, and the weighted share among ages 3-5 stays within half to one
-    and a half times the donor spine's share. Completeness and variation are
-    the caller's.
+    takes up, and the weighted share among ages 3-5 stays within
+    ``head_start_share_factors`` (the take-up entry's, in ``us/gates.json``)
+    times the donor spine's share. Completeness and variation are the
+    caller's.
     """
     if _AGE not in person:
         return [f"missing {_AGE}; {_HEAD_START} cannot be scoped."]
@@ -414,7 +418,7 @@ def grade_head_start(
         failures.append(f"{outside} person(s) outside ages {ages} carry {_HEAD_START}.")
     if donor_share is None:
         return [*failures, f"no donor share to grade {_HEAD_START} against."]
-    low, high = (donor_share * factor for factor in _HEAD_START_SHARE_FACTORS)
+    low, high = (donor_share * factor for factor in head_start_share_factors)
     entry.update(donor_share=donor_share, share_band=[low, high])
     if not low <= share <= high:
         failures.append(

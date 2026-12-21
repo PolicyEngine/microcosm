@@ -46,12 +46,12 @@ from microcosm.build.us_runtime.fiscal_targets import (
     is_us_state_age_band_fact,
     us_state_age_band_population_totals,
 )
-from microcosm.build.us_runtime.local_materialize_pool import (
-    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
-)
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_NAME
 from test_support.microcosm_build import us_population_tier
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    passing_self_employment_identity,
+)
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     load_tool_module,
 )
@@ -67,6 +67,10 @@ from test_support.paths import paths_for
 hypothesis = pytest.importorskip("hypothesis")
 from hypothesis import given, settings  # noqa: E402
 from hypothesis import strategies as st  # noqa: E402
+
+#: The setting the materialize stage's pools read (``workers_setting`` of
+#: ``pool_planner.LOCAL_AREA_STAGES``, tracker task 3.1 · 2).
+LOCAL_MATERIALIZE_WORKERS = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
 
 _SETTINGS = settings(max_examples=60, deadline=None)
 #: Each example compiles the packaged reference feed, so fewer examples.
@@ -817,19 +821,25 @@ def test_materialize_binds_the_age_groups_and_their_state_totals(
     )
     for name in (
         "_require_local_hours",
-        "_require_acs_self_employment_identity",
         "_require_local_immigration",
         "_require_local_work_disability",
         "_require_local_income_transfer",
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
+        # This state age fixture has no pension columns.
+        "_require_local_pensions",
         # The fixture's staging summary records no engine, which materialize
         # refuses (microcosm#1661); the release-tool tests cover that refusal.
         "_require_staging_engine",
         "log",
     ):
         monkeypatch.setattr(module, name, lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        module,
+        "_require_acs_self_employment_identity",
+        passing_self_employment_identity,
+    )
     monkeypatch.setattr(module, "_load_staging_frame", lambda *_, **__: frame)
     monkeypatch.setattr(
         module,
@@ -853,6 +863,14 @@ def test_materialize_binds_the_age_groups_and_their_state_totals(
         lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
     monkeypatch.setattr(module, "_write_aca_take_up", lambda *_: "stub")
+    # microcosm#1712 part B: likewise the SNAP take-up stage.
+    monkeypatch.setattr(module, "acs_local_snap_take_up_targets", lambda *_, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_snap_take_up",
+        lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
+    )
+    monkeypatch.setattr(module, "_write_snap_take_up", lambda *_: "stub")
     household_states = np.asarray([6, 6, 1, 6])
 
     def materialize(_frame, specs, **_kwargs):
@@ -874,7 +892,7 @@ def test_materialize_binds_the_age_groups_and_their_state_totals(
     monkeypatch.setattr(
         module, "prepare_materialize_chunks", materialize_stand_in(module, materialize)
     )
-    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, "serial")
+    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS, "serial")
     captured = {}
 
     def checkpoint(_struct, _matrix, specs, roles, _directory):

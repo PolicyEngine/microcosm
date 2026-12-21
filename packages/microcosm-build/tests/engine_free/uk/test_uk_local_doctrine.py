@@ -94,7 +94,7 @@ def test_doctrine_constants_are_the_declared_contract() -> None:
     # note, and this pin.
     assert UK_LOCAL_TARGET_LOSS_CAP == 10.0
     assert UK_LOCAL_MAX_WEIGHT_RATIO == 10.0
-    assert UK_LOCAL_TARGET_WEIGHT_RULE == "nation_grain_family_equal_sqrt_count"
+    assert UK_LOCAL_TARGET_WEIGHT_RULE == "nation_nested_loss_family_sized_sqrt_count"
     assert UK_LOCAL_SOLVE_EPOCHS == 2000
     assert UK_LOCAL_CLONE_COUNT == 5
     assert UK_LOCAL_FRS_YEARS == ("2022_23", "2023_24", "2024_25")
@@ -108,7 +108,7 @@ def test_doctrine_constants_are_the_declared_contract() -> None:
     )
     assert (
         UK_LOCAL_SOLVE_DOCTRINE.target_weight_rule
-        == "nation_grain_family_equal_sqrt_count"
+        == "nation_nested_loss_family_sized_sqrt_count"
     )
     assert UKLocalSolveDoctrine(target_weight_rule="uniform").target_weight_rule == (
         "uniform"
@@ -173,7 +173,7 @@ def test_local_doctrine_override_is_receipted_and_bounds_are_frozen() -> None:
     assert doctrine.target_weight_rule == "uniform"
     assert receipt == {
         "target_weight_rule": {
-            "default": "nation_grain_family_equal_sqrt_count",
+            "default": "nation_nested_loss_family_sized_sqrt_count",
             "effective": "uniform",
         }
     }

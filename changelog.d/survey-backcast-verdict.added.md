@@ -1,0 +1,1 @@
+Add the survey backcast's registered pass rule, `microcosm.build.us_runtime.survey_backcast_verdict`, with synthetic tests that fail if the split statistic or the gain G is computed another way. Nothing in the build or the backcast harness calls it yet.

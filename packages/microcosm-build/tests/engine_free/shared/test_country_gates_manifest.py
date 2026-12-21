@@ -104,3 +104,25 @@ def test_the_narrow_loader_keeps_each_resource_check(tmp_path) -> None:
     (directory / "gates.json").mkdir()
     with pytest.raises(ValueError, match="is not a file"):
         load_gates_manifest(directory)
+
+
+def _packaged_gate_countries() -> list[str]:
+    root = Path(str(files("microcosm.build")))
+    return sorted(path.parent.name for path in root.glob("*/gates.json"))
+
+
+def test_no_packaged_check_file_declares_size_dependent_entries() -> None:
+    # Tracker task 1.1 · 1 adds the key and declares no entry with it, so no
+    # build's result changes; the national release tool's entries declare it
+    # in their own change.
+    countries = _packaged_gate_countries()
+    assert {"am", "be", "ca", "nz", "uk", "us"} <= set(countries)
+    declaring = {
+        country: [
+            entry.id
+            for entry in load_gates_manifest(country).gates
+            if entry.size_dependent is not None
+        ]
+        for country in countries
+    }
+    assert declaring == {country: [] for country in countries}

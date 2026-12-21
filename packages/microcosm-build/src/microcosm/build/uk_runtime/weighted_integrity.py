@@ -25,11 +25,14 @@ its verdict measured how little mass those copies carry; and at the armed
 surface of ``tools/measure_uk_weighted_integrity_baselines.py`` and of the
 source-fidelity check #1276 asks for in the gate's place.
 
-The input-mass gate reuses the shared implementation in
-:mod:`microcosm.build.gates` verbatim — the UK wrapper only adds the evidence
-plumbing for the national table layout, the reference identity record, and
-the universal reviewed-exclusion discipline (mandatory reason, dormant
-entries reported, stale entries fail).
+The input-mass gate is the shared rule of
+:mod:`microcosm.build.input_mass_policy` (microcosm#2088): the reference
+identity record, the drop limit and the reviewed-exclusion discipline
+(mandatory receipt, dormant entries reported, stale entries fail). The UK
+declares what is its own: its receipts' labels and release lines
+(:class:`UKReviewedExclusion`), the columns input mass never totals
+(``UK_INPUT_MASS_SKIPPED_COLUMNS``), and its carrier withholding (UKDS
+disclosure control).
 
 Thresholds carry **no committed defaults**: the US numbers are calibrated to
 US incidents and the #609 measurement pass has not yet adjudicated UK
@@ -115,37 +118,53 @@ before reading) shows:
 from __future__ import annotations
 
 import functools
-import hashlib
-import json
-import math
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
-from importlib.resources import files
+from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import ClassVar
 
 import numpy as np
 import pandas as pd
 
-from microcosm.build.declared_registers import (
-    DeclaredRegisterError,
-    ReviewWindow,
-    canonical_date,
-    read_strict_json,
-)
-from microcosm.build.gates import (
-    GateResult,
-    input_mass_parity_gate,
-)
+from microcosm.build.gates import GateResult
 from microcosm.build.input_mass import (
     input_mass_structural_columns,
     input_mass_totals,
 )
+from microcosm.build.input_mass_policy import (
+    INPUT_MASS_PARITY_GATE_NAME,
+    INPUT_MASS_REFERENCE_SCHEMA_VERSION,
+    SINCE_BASELINE_LEFT_REASONS,
+    CarrierWithholding,
+    CurrentBuildReference,
+    InputMassParityPolicy,
+    InputMassReference,
+    InputMassReferenceDescriptor,
+    current_build_input_mass_parity_gate,
+    input_mass_reference_evidence_sha256,
+    load_input_mass_reference,
+)
+from microcosm.build.input_mass_policy import (
+    coerce_input_mass_reference_registry as _coerce_input_mass_reference_registry,
+)
+from microcosm.build.reviewed_exclusions import (
+    ReviewedExclusion,
+    exclusion_evaluation_date,
+    expired_exclusion_failure,
+    parse_reference_scoped_exclusion_register,
+    parse_reviewed_exclusion_register,
+    premature_exclusion_failure,
+    read_register_payload,
+)
+from microcosm.build.reviewed_exclusions import (
+    coerce_reviewed_exclusions as _coerce_reviewed_exclusions,
+)
 from microcosm.build.uk_runtime.national_frame import (
     UK_EXPORTED_WEIGHT_COLUMNS,
     UK_LINEAGE_IDENTIFIER_COLUMNS,
+    UK_NATIONAL_SCHEMA,
     UK_RELEASE_LINES,
 )
 from microcosm.frame import Frame
@@ -155,6 +174,7 @@ __all__ = [
     "UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE",
     "UK_CURRENT_BUILD_REFERENCE",
     "UK_INPUT_MASS_PARITY_GATE_NAME",
+    "UK_INPUT_MASS_SKIPPED_COLUMNS",
     "UK_LOCAL_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE",
     "UK_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE",
     "UKInputMassParityPolicy",
@@ -178,7 +198,7 @@ __all__ = [
     "uk_qrf_tail_concentration_columns",
 ]
 
-UK_INPUT_MASS_PARITY_GATE_NAME = "input_mass_parity"
+UK_INPUT_MASS_PARITY_GATE_NAME = INPUT_MASS_PARITY_GATE_NAME
 UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE = "input_mass_reviewed_exclusions.json"
 UK_DEGENERATE_EXCLUSION_REGISTER_RESOURCE = "degenerate_reviewed_exclusions.json"
 UK_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE = "target_fit_reviewed_exclusions.json"
@@ -191,85 +211,36 @@ UK_LOCAL_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE = (
 #: The input-mass reference file a cut writes from its reference build
 #: (microcosm#1095): schema 2 names the build and carries each column's
 #: carriers. Schema 1 held the enhanced FRS's totals, which retired with it.
-UK_INPUT_MASS_REFERENCE_SCHEMA_VERSION = 2
+UK_INPUT_MASS_REFERENCE_SCHEMA_VERSION = INPUT_MASS_REFERENCE_SCHEMA_VERSION
 UK_INPUT_MASS_REFERENCE_KIND = "uk_input_mass_reference"
 #: Why a column leaves the record of change since the baseline, where it
 #: stays listed with its last ratio (round 2 of the review of
 #: microcosm#1574): absent from the candidate or the reference, a zero
 #: reference total (no ratio continues), or one or two source households on
 #: a side (its figures are withheld).
-UK_SINCE_BASELINE_LEFT_REASONS = ("absent", "zero_reference_total", "thin")
+UK_SINCE_BASELINE_LEFT_REASONS = SINCE_BASELINE_LEFT_REASONS
 
-
-_SHA256_HEX = frozenset("0123456789abcdef")
+#: The columns UK input mass never totals, by name: the national schema's
+#: structural columns with the UK's lineage identifiers
+#: (``UK_LINEAGE_IDENTIFIER_COLUMNS``), and the exported weight columns.
+#: :func:`uk_input_mass_totals` and :func:`uk_input_mass_carriers` skip them
+#: on a national frame. :func:`uk_input_mass_parity_gate` drops them from
+#: both sides, so a reference resolved before a column joined the set, which
+#: still totals it, compares on the candidate's columns (microcosm#931).
+UK_INPUT_MASS_SKIPPED_COLUMNS: frozenset[str] = input_mass_structural_columns(
+    UK_NATIONAL_SCHEMA, identifiers=UK_LINEAGE_IDENTIFIER_COLUMNS
+) | frozenset(UK_EXPORTED_WEIGHT_COLUMNS)
 
 
 @dataclass(frozen=True)
-class UKInputMassReferenceDescriptor:
+class UKInputMassReferenceDescriptor(InputMassReferenceDescriptor):
     """Named pinned reference for the UK input-mass parity comparison."""
 
-    name: str
-    filename: str
-    revision: str
-    sha256: str
-    vintage: str
-    totals_sha256: str
-    scope_note: str
-
-    def __post_init__(self) -> None:
-        for field_name in (
-            "name",
-            "filename",
-            "revision",
-            "sha256",
-            "vintage",
-            "totals_sha256",
-            "scope_note",
-        ):
-            value = getattr(self, field_name)
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError(
-                    f"UK input-mass reference descriptor {field_name} must be "
-                    "a non-empty string."
-                )
-            if value != value.strip():
-                raise ValueError(
-                    f"UK input-mass reference descriptor {field_name} must not "
-                    f"carry surrounding whitespace; got {value!r}."
-                )
-        for field_name in ("sha256", "totals_sha256"):
-            value = getattr(self, field_name)
-            if len(value) != 64 or any(
-                character not in _SHA256_HEX for character in value
-            ):
-                raise ValueError(
-                    f"UK input-mass reference descriptor {field_name} must be "
-                    "a lowercase sha256."
-                )
-
-    @property
-    def identity(self) -> dict[str, str]:
-        """The schema-1 sidecar identity mapping shape."""
-
-        return {
-            "filename": self.filename,
-            "revision": self.revision,
-            "sha256": self.sha256,
-            "vintage": self.vintage,
-        }
-
-    def spec_payload(self) -> dict[str, object]:
-        """The gates.json registry entry shape."""
-
-        return {
-            "identity": self.identity,
-            "totals_sha256": self.totals_sha256,
-            "scope_note": self.scope_note,
-        }
+    message_label: ClassVar[str] = "UK input-mass reference descriptor"
 
 
 @dataclass(frozen=True)
-class UKCurrentBuildReference:
+class UKCurrentBuildReference(CurrentBuildReference):
     """The input-mass reference kind: the current build of the cut's own line.
 
     The spec names the kind, not a file (microcosm#1095): a cut compares its
@@ -280,44 +251,14 @@ class UKCurrentBuildReference:
     checks are the reference's own.
     """
 
-    name: str
-    scope_note: str
-
-    def __post_init__(self) -> None:
-        for field_name in ("name", "scope_note"):
-            value = getattr(self, field_name)
-            if (
-                not isinstance(value, str)
-                or not value.strip()
-                or value != value.strip()
-            ):
-                raise ValueError(
-                    f"UK input-mass reference {field_name} must be a non-empty "
-                    "trimmed string."
-                )
-
-    def spec_payload(self) -> dict[str, object]:
-        """The gates.json registry entry shape."""
-
-        return {"kind": "current_build", "scope_note": self.scope_note}
-
-    def descriptor_for(
-        self, reference: UKInputMassReference
-    ) -> UKInputMassReferenceDescriptor:
-        if reference.label is None:
-            raise ValueError(
-                "The input-mass reference names no build; a cut's reference file "
-                "records the build it was measured from."
-            )
-        return UKInputMassReferenceDescriptor(
-            name=self.name,
-            filename=reference.filename,
-            revision=reference.revision,
-            sha256=reference.sha256,
-            vintage=reference.vintage,
-            totals_sha256=_input_mass_reference_evidence_sha256(reference),
-            scope_note=self.scope_note,
-        )
+    message_label: ClassVar[str] = "UK input-mass reference"
+    descriptor_class: ClassVar[type[InputMassReferenceDescriptor]] = (
+        UKInputMassReferenceDescriptor
+    )
+    no_build_message: ClassVar[str] = (
+        "The input-mass reference names no build; a cut's reference file "
+        "records the build it was measured from."
+    )
 
 
 UK_CURRENT_BUILD_REFERENCE = UKCurrentBuildReference(
@@ -333,15 +274,9 @@ UK_INPUT_MASS_REFERENCE_REGISTRY = MappingProxyType(
     {UK_CURRENT_BUILD_REFERENCE.name: UK_CURRENT_BUILD_REFERENCE}
 )
 
-_REVIEWED_EXCLUSION_FIELDS = frozenset(
-    {"reason", "approved_by", "adjudication", "approved_on", "expires_on"}
-)
-#: An entry may name the release lines whose evidence earned it.
-_REVIEWED_EXCLUSION_OPTIONAL_FIELDS = frozenset({"release_lines"})
-
 
 @dataclass(frozen=True)
-class UKReviewedExclusion:
+class UKReviewedExclusion(ReviewedExclusion):
     """One admitted exclusion and its complete approval receipt (#610).
 
     The schema is exclusion-generic: every register entry — whichever gate
@@ -356,175 +291,21 @@ class UKReviewedExclusion:
     nor a lapsed one can suppress anything silently.
     """
 
-    reason: str
-    approved_by: str
-    adjudication: str
-    approved_on: str
-    expires_on: str
-    release_lines: tuple[str, ...] | None = None
-
-    def __post_init__(self) -> None:
-        if self.release_lines is not None:
-            lines = self.release_lines
-            if (
-                isinstance(lines, str)
-                or not isinstance(lines, tuple | list)
-                or not lines
-                or any(line not in UK_RELEASE_LINES for line in lines)
-                or len(set(lines)) != len(lines)
-            ):
-                raise ValueError(
-                    "UK reviewed exclusion release_lines must be a non-empty "
-                    f"list of distinct lines from {sorted(UK_RELEASE_LINES)}; "
-                    f"got {lines!r}."
-                )
-            object.__setattr__(self, "release_lines", tuple(sorted(lines)))
-        for name in ("reason", "approved_by", "adjudication"):
-            value = getattr(self, name)
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError(
-                    f"UK reviewed exclusion {name} must be a non-empty string."
-                )
-            if value != value.strip():
-                raise ValueError(
-                    f"UK reviewed exclusion {name} must not carry surrounding "
-                    f"whitespace (the raw value is sealed into the policy "
-                    f"digest); got {value!r}."
-                )
-        parsed: dict[str, date] = {}
-        for name in ("approved_on", "expires_on"):
-            value = getattr(self, name)
-            # Only the canonical spelling counts (canonical_date): the receipt
-            # pins it because the raw string is sealed into the policy digest
-            # — two spellings of one date must not produce two digests.
-            parsed[name] = canonical_date(value)
-            if parsed[name] is None:
-                raise ValueError(
-                    f"UK reviewed exclusion {name} must be an ISO date "
-                    f"(YYYY-MM-DD), got {value!r}."
-                )
-        if parsed["expires_on"] <= parsed["approved_on"]:
-            raise ValueError(
-                "UK reviewed exclusion expires_on must be after approved_on; "
-                f"got approved_on={self.approved_on!r}, "
-                f"expires_on={self.expires_on!r}."
-            )
-
-    def window(self) -> ReviewWindow:
-        """The entry's review window (both days in force)."""
-
-        return ReviewWindow(
-            date.fromisoformat(self.approved_on), date.fromisoformat(self.expires_on)
-        )
-
-    def expired(self, now: date) -> bool:
-        """Honored through ``expires_on``; expired strictly after it."""
-
-        return self.window().expired(now)
-
-    def premature(self, now: date) -> bool:
-        """In force from ``approved_on``; premature strictly before it."""
-
-        return self.window().premature(now)
-
-    def applies_on(self, line: str | None) -> bool:
-        """Whether the entry is in scope on a release line.
-
-        An entry without ``release_lines`` applies on every line. A scoped
-        entry applies only where the context declares one of its lines, and
-        stands aside elsewhere, including where no line is declared: it then
-        neither suppresses a failure nor reads as stale, because that context's
-        evidence never earned it (a register is shared by the national seam and
-        the K-clone local pool, whose record counts differ by a factor of K).
-        Failing closed keeps a scoped entry from applying in a context that
-        forgot to declare its line.
-        """
-
-        if self.release_lines is None:
-            return True
-        return line is not None and line in self.release_lines
-
-    def policy_payload(self) -> dict[str, object]:
-        """The complete record, sealed into the policy digest."""
-
-        payload: dict[str, object] = {
-            "reason": self.reason,
-            "approved_by": self.approved_by,
-            "adjudication": self.adjudication,
-            "approved_on": self.approved_on,
-            "expires_on": self.expires_on,
-        }
-        # Unscoped records keep their pre-scope payload, and with it every
-        # policy digest already pinned.
-        if self.release_lines is not None:
-            payload["release_lines"] = list(self.release_lines)
-        return payload
+    receipt_label: ClassVar[str] = "UK reviewed exclusion"
+    release_line_choices: ClassVar[frozenset[str]] = UK_RELEASE_LINES
 
 
 def coerce_reviewed_exclusions(
     values: object, *, label: str
 ) -> dict[str, UKReviewedExclusion]:
-    """Validate a schema-2 exclusion mapping into typed records.
+    """Validate a schema-2 exclusion mapping into UK receipts.
 
-    Accepts ``None`` (no exclusions), already-typed records, or the raw
-    register entry mappings. Raw entries are fully validated here;
-    already-typed records pass through on ``isinstance`` because the frozen
-    dataclass validated their fields at construction — so a register cannot
-    bypass the discipline by construction order.
+    The shared rule
+    (:func:`microcosm.build.reviewed_exclusions.coerce_reviewed_exclusions`)
+    with the UK receipt.
     """
 
-    if values is None:
-        return {}
-    if not isinstance(values, Mapping):
-        raise TypeError(f"{label} reviewed exclusions must be a mapping.")
-    invalid_names = sorted(
-        repr(name)
-        for name in values
-        if not isinstance(name, str) or not name.strip() or name != name.strip()
-    )
-    if invalid_names:
-        raise ValueError(
-            f"{label} reviewed exclusions need non-empty, trimmed column names: "
-            f"{invalid_names}."
-        )
-    records: dict[str, UKReviewedExclusion] = {}
-    for name, entry in values.items():
-        if isinstance(entry, UKReviewedExclusion):
-            records[name] = entry
-            continue
-        if not isinstance(entry, Mapping):
-            raise TypeError(
-                f"{label} reviewed exclusion {name!r} must be an object with "
-                f"fields {sorted(_REVIEWED_EXCLUSION_FIELDS)} (schema 2); "
-                f"got {type(entry).__name__}."
-            )
-        if not _REVIEWED_EXCLUSION_FIELDS <= set(entry) or (
-            set(entry)
-            - _REVIEWED_EXCLUSION_FIELDS
-            - _REVIEWED_EXCLUSION_OPTIONAL_FIELDS
-        ):
-            raise ValueError(
-                f"{label} reviewed exclusion {name!r} fields must be exactly "
-                f"{sorted(_REVIEWED_EXCLUSION_FIELDS)}, optionally with "
-                f"{sorted(_REVIEWED_EXCLUSION_OPTIONAL_FIELDS)}; got "
-                f"{sorted(entry)}."
-            )
-        try:
-            records[name] = UKReviewedExclusion(
-                **{
-                    field_name: entry[field_name]
-                    for field_name in sorted(
-                        set(entry)
-                        & (
-                            _REVIEWED_EXCLUSION_FIELDS
-                            | _REVIEWED_EXCLUSION_OPTIONAL_FIELDS
-                        )
-                    )
-                }
-            )
-        except ValueError as exc:
-            raise ValueError(f"{label}: exclusion {name!r}: {exc}") from exc
-    return dict(sorted(records.items()))
+    return _coerce_reviewed_exclusions(values, label=label, receipt=UKReviewedExclusion)
 
 
 def coerce_input_mass_reference_registry(
@@ -532,146 +313,32 @@ def coerce_input_mass_reference_registry(
 ) -> dict[str, UKCurrentBuildReference]:
     """Validate the closed-world input-mass reference registry.
 
-    Its one kind is the current build of the cut's own line
-    (``{"kind": "current_build", "scope_note": ...}``); a file pinned by
-    identity, as the enhanced-FRS entry was, is refused.
+    The shared rule
+    (:func:`microcosm.build.input_mass_policy.coerce_input_mass_reference_registry`)
+    with the UK reference kind: the current build of the cut's own line.
     """
 
-    if not isinstance(value, Mapping) or not value:
-        raise TypeError(f"{label} reference_registry must be a non-empty mapping.")
-    records: dict[str, UKCurrentBuildReference] = {}
-    for name, entry in value.items():
-        if not isinstance(name, str) or not name.strip() or name != name.strip():
-            raise ValueError(
-                f"{label} reference_registry names must be non-empty trimmed "
-                f"strings; got {name!r}."
-            )
-        if isinstance(entry, UKCurrentBuildReference):
-            if entry.name != name:
-                raise ValueError(
-                    f"{label} reference_registry entry {name!r} carries "
-                    f"reference name {entry.name!r}."
-                )
-            records[name] = entry
-            continue
-        if not isinstance(entry, Mapping):
-            raise TypeError(
-                f"{label} reference_registry entry {name!r} must be an object."
-            )
-        if set(entry) != {"kind", "scope_note"} or entry.get("kind") != "current_build":
-            raise ValueError(
-                f"{label} reference_registry entry {name!r} must be exactly "
-                '{"kind": "current_build", "scope_note": ...}; a reference pinned '
-                "by file identity is no longer accepted (microcosm#1095)."
-            )
-        records[name] = UKCurrentBuildReference(
-            name=name, scope_note=entry["scope_note"]
-        )
-    return dict(sorted(records.items()))
-
-
-def exclusion_evaluation_date(now: date | None) -> date:
-    """Resolve the injected exclusion clock, refusing datetimes.
-
-    ``datetime`` is a ``date`` subclass, so without this guard a caller
-    passing one would compare timestamps against dates (a ``TypeError`` deep
-    inside a gate when exclusions exist, or a silently timestamp-shaped
-    ``exclusions_evaluated_on`` detail when none do).
-    """
-
-    if now is None:
-        return datetime.now(UTC).date()
-    if isinstance(now, datetime) or not isinstance(now, date):
-        raise TypeError(
-            f"exclusion evaluation date must be a datetime.date, got "
-            f"{type(now).__name__}."
-        )
-    return now
-
-
-def _reviewed_exclusion_reasons(
-    records: Mapping[str, UKReviewedExclusion],
-    *,
-    now: date,
-) -> tuple[dict[str, str], list[str], list[str]]:
-    """Project records to the shared gates' flat reasons, in-force only.
-
-    Returns the in-force ``{column: reason}`` projection plus the sorted
-    expired and premature names. Out-of-force entries are withheld so the
-    underlying failure fires; the UK wrappers append the receipt context
-    beside it.
-    """
-
-    projected: dict[str, str] = {}
-    expired: list[str] = []
-    premature: list[str] = []
-    for name, record in records.items():
-        if record.expired(now):
-            expired.append(name)
-        elif record.premature(now):
-            premature.append(name)
-        else:
-            projected[name] = record.reason
-    return projected, sorted(expired), sorted(premature)
-
-
-def _expired_exclusion_failure(
-    records: Mapping[str, UKReviewedExclusion],
-    expired: list[str],
-    *,
-    family: str,
-) -> str:
-    described = "; ".join(
-        f"{name} expired {records[name].expires_on} "
-        f"(approved_by {records[name].approved_by}, "
-        f"{records[name].adjudication})"
-        for name in expired
-    )
-    return (
-        f"Reviewed {family} exclusions expired — renew the adjudication or "
-        f"remove the entries: {described}."
+    return _coerce_input_mass_reference_registry(
+        value, label=label, reference_class=UKCurrentBuildReference
     )
 
 
-def _premature_exclusion_failure(
-    records: Mapping[str, UKReviewedExclusion],
-    premature: list[str],
-    *,
-    family: str,
-) -> str:
-    described = "; ".join(
-        f"{name} takes force {records[name].approved_on} "
-        f"(approved_by {records[name].approved_by}, "
-        f"{records[name].adjudication})"
-        for name in premature
-    )
-    return (
-        f"Reviewed {family} exclusions are not yet in force — correct the "
-        f"receipt's approved_on or wait for it: {described}."
-    )
+# The shared receipt failures, under the names the UK terminal gates import.
+_expired_exclusion_failure = expired_exclusion_failure
+_premature_exclusion_failure = premature_exclusion_failure
+
+#: The package that holds the UK's committed registers.
+_UK_REGISTER_PACKAGE = "microcosm.build.uk"
 
 
 def _read_register_payload(
     source: str | Path | None, *, resource: str
 ) -> tuple[Mapping[str, object], str]:
-    if source is None:
-        raw = files("microcosm.build.uk").joinpath(resource).read_text("utf-8")
-        label = resource
-    else:
-        raw = Path(source).read_text(encoding="utf-8")
-        label = str(source)
+    """Read one UK register: every UK register loader reads through here."""
 
-    # Duplicate keys, non-finite numbers and malformed text are refused
-    # (microcosm#1759: the shared strict reader). A gate that fails closed
-    # records the class of the error (gate_battery, ``evaluation_error.type``),
-    # so the refusal stays a plain ValueError with the reader's text.
-    try:
-        payload = read_strict_json(raw, label=label)
-    except DeclaredRegisterError as error:
-        raise ValueError(str(error)) from error
-    if not isinstance(payload, Mapping):
-        raise ValueError(f"{label}: exclusion register must be a JSON object.")
-    return payload, label
+    return read_register_payload(
+        source, resource=resource, package=_UK_REGISTER_PACKAGE
+    )
 
 
 def load_uk_reviewed_exclusion_register(
@@ -682,41 +349,16 @@ def load_uk_reviewed_exclusion_register(
     """Load one committed reviewed-exclusion register (schema 2, #610).
 
     ``source`` overrides the committed default (``resource``, a JSON file
-    under ``microcosm.build.uk``). The register schema is
-    ``{"schema_version": 2, "description": ..., "exclusions": {column:
-    {reason, approved_by, adjudication, approved_on, expires_on}}}`` — every
-    entry is a complete approval receipt, re-validated by the gates so a
-    register cannot bypass the discipline by construction order. Expiry is
-    enforced at gate evaluation, never here.
+    under ``microcosm.build.uk``). The shared rule
+    (:func:`microcosm.build.reviewed_exclusions.parse_reviewed_exclusion_register`)
+    validates it into UK receipts. Expiry is enforced at gate evaluation,
+    never here.
     """
 
     payload, label = _read_register_payload(source, resource=resource)
-    expected_fields = {"schema_version", "description", "exclusions"}
-    if set(payload) != expected_fields:
-        raise ValueError(
-            f"{label}: exclusion register fields must be exactly "
-            f"{sorted(expected_fields)}, got {sorted(payload)}."
-        )
-    if (
-        type(payload.get("schema_version")) is not int
-        or payload.get("schema_version") != 2
-    ):
-        raise ValueError(
-            f"{label}: exclusion register schema_version must be 2 (the #610 "
-            "approval-receipt schema), got "
-            f"{payload.get('schema_version')!r}."
-        )
-    description = payload.get("description")
-    if not isinstance(description, str) or not description.strip():
-        raise ValueError(
-            f"{label}: exclusion register description must be a non-empty string."
-        )
-    exclusions = payload.get("exclusions")
-    if not isinstance(exclusions, Mapping):
-        raise ValueError(
-            f"{label}: exclusion register must carry an 'exclusions' object."
-        )
-    return coerce_reviewed_exclusions(exclusions, label=label)
+    return parse_reviewed_exclusion_register(
+        payload, label=label, receipt=UKReviewedExclusion
+    )
 
 
 def load_uk_reference_scoped_exclusion_register(
@@ -727,48 +369,9 @@ def load_uk_reference_scoped_exclusion_register(
     """Load the schema-3 per-reference input-mass exclusion register."""
 
     payload, label = _read_register_payload(source, resource=resource)
-    expected_fields = {"schema_version", "description", "references"}
-    if set(payload) != expected_fields:
-        raise ValueError(
-            f"{label}: exclusion register fields must be exactly "
-            f"{sorted(expected_fields)}, got {sorted(payload)}."
-        )
-    if (
-        type(payload.get("schema_version")) is not int
-        or payload.get("schema_version") != 3
-    ):
-        raise ValueError(
-            f"{label}: exclusion register schema_version must be 3 "
-            "(the per-reference approval-receipt schema), got "
-            f"{payload.get('schema_version')!r}."
-        )
-    description = payload.get("description")
-    if not isinstance(description, str) or not description.strip():
-        raise ValueError(
-            f"{label}: exclusion register description must be a non-empty string."
-        )
-    references = payload.get("references")
-    if not isinstance(references, Mapping):
-        raise ValueError(
-            f"{label}: exclusion register must carry a 'references' object."
-        )
-    result: dict[str, Mapping[str, UKReviewedExclusion]] = {}
-    for reference, exclusions in references.items():
-        if (
-            not isinstance(reference, str)
-            or not reference.strip()
-            or reference != reference.strip()
-        ):
-            raise ValueError(
-                f"{label}: reference names must be non-empty trimmed strings; "
-                f"got {reference!r}."
-            )
-        result[reference] = MappingProxyType(
-            coerce_reviewed_exclusions(
-                exclusions, label=f"{label} reference {reference!r}"
-            )
-        )
-    return dict(sorted(result.items()))
+    return parse_reference_scoped_exclusion_register(
+        payload, label=label, receipt=UKReviewedExclusion
+    )
 
 
 def load_uk_local_area_support_exclusion_register(
@@ -828,30 +431,6 @@ def uk_default_input_mass_reviewed_exclusions() -> Mapping[
     )
 
 
-def _is_ratio(value: object) -> bool:
-    return (
-        isinstance(value, int | float)
-        and not isinstance(value, bool)
-        and math.isfinite(float(value))
-        and float(value) >= 0.0
-    )
-
-
-def _left_chain_ok(left: object, ratios: Mapping[str, Any]) -> bool:
-    """Each column that left the chain: why, its last ratio and build."""
-
-    return isinstance(left, Mapping) and all(
-        isinstance(entry, Mapping)
-        and set(entry) == {"reason", "last_ratio", "last_build"}
-        and entry["reason"] in UK_SINCE_BASELINE_LEFT_REASONS
-        and _is_ratio(entry["last_ratio"])
-        and isinstance(entry["last_build"], str)
-        and entry["last_build"].count("@") == 1
-        and column not in ratios
-        for column, entry in left.items()
-    )
-
-
 def load_uk_input_mass_reference(source: str | Path) -> UKInputMassReference:
     """Load the input-mass reference a cut wrote from its reference build.
 
@@ -865,94 +444,20 @@ def load_uk_input_mass_reference(source: str | Path) -> UKInputMassReference:
     beside the cut's reference: its totals are licensed-data aggregates.
     """
 
-    path = Path(source)
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(payload, Mapping):
-        raise ValueError(f"{path}: input-mass reference must be a JSON object.")
-    if payload.get("schema_version") != UK_INPUT_MASS_REFERENCE_SCHEMA_VERSION:
-        raise ValueError(
-            f"{path}: input-mass reference schema_version must be "
-            f"{UK_INPUT_MASS_REFERENCE_SCHEMA_VERSION}, got "
-            f"{payload.get('schema_version')!r}; the enhanced-FRS totals retired "
-            "with microcosm#1095, so write the reference from the line's current "
-            "build (tools/resolve_uk_reference.py)."
-        )
-    if payload.get("kind") != UK_INPUT_MASS_REFERENCE_KIND:
-        raise ValueError(
-            f"{path}: input-mass reference kind must be {UK_INPUT_MASS_REFERENCE_KIND!r}."
-        )
-    identity = payload.get("identity")
-    if not isinstance(identity, Mapping):
-        raise ValueError(f"{path}: input-mass reference needs an 'identity' object.")
-    totals = payload.get("totals")
-    carriers = payload.get("carriers")
-    if not isinstance(totals, Mapping) or not isinstance(carriers, Mapping):
-        raise ValueError(
-            f"{path}: input-mass reference needs 'totals' and 'carriers' objects."
-        )
-    label = payload.get("label")
-    if not isinstance(label, str) or label.count("@") != 1:
-        raise ValueError(
-            f"{path}: input-mass reference label must be <release>@<build>."
-        )
-    if label.split("@", 1)[1] != identity.get("revision"):
-        raise ValueError(
-            f"{path}: input-mass reference label {label!r} does not name the "
-            f"build its identity records ({identity.get('revision')!r})."
-        )
-    since_baseline = payload.get("since_baseline")
-    if since_baseline is not None:
-        ratios = (
-            since_baseline.get("ratios")
-            if isinstance(since_baseline, Mapping)
-            else None
-        )
-        baseline = (
-            since_baseline.get("baseline")
-            if isinstance(since_baseline, Mapping)
-            else None
-        )
-        left = (
-            since_baseline.get("left") if isinstance(since_baseline, Mapping) else None
-        )
-        if (
-            not isinstance(baseline, str)
-            or baseline.count("@") != 1
-            or not isinstance(ratios, Mapping)
-            or not all(_is_ratio(value) for value in ratios.values())
-            or not _left_chain_ok(left, ratios)
-        ):
-            raise ValueError(
-                f"{path}: since_baseline names its baseline <release>@<build>, "
-                "a finite, non-negative ratio per column, and the columns that "
-                "left the chain, each with its reason, last ratio and last build."
-            )
-        since_baseline = {
-            "baseline": baseline,
-            "ratios": {str(name): float(value) for name, value in ratios.items()},
-            "left": {
-                str(name): {
-                    "reason": str(entry["reason"]),
-                    "last_ratio": float(entry["last_ratio"]),
-                    "last_build": str(entry["last_build"]),
-                }
-                for name, entry in left.items()
-            },
-        }
-    return UKInputMassReference(
-        totals=dict(totals),
-        filename=str(identity.get("filename", "")),
-        revision=str(identity.get("revision", "")),
-        sha256=str(identity.get("sha256", "")),
-        vintage=str(identity.get("vintage", "")),
-        label=label,
-        carriers=dict(carriers),
-        since_baseline=since_baseline,
+    return load_input_mass_reference(
+        source,
+        kind=UK_INPUT_MASS_REFERENCE_KIND,
+        reference_class=UKInputMassReference,
+        require_carriers=True,
+        schema_hint=(
+            "the enhanced-FRS totals retired with microcosm#1095, so write the "
+            "reference from the line's current build (tools/resolve_uk_reference.py)"
+        ),
     )
 
 
 @dataclass(frozen=True)
-class UKInputMassReference:
+class UKInputMassReference(InputMassReference):
     """Frozen reference totals and pinned identity for input-mass parity.
 
     The reference choice is load-bearing (#327): comparing a calibrated
@@ -962,116 +467,15 @@ class UKInputMassReference:
     bound into the terminal report's evidence digest.
     """
 
-    totals: Mapping[str, float]
-    filename: str
-    revision: str
-    sha256: str
-    vintage: str
-    label: str | None = None
-    carriers: Mapping[str, int] | None = None
-    #: The reference's own change since a fixed baseline, which the gate
-    #: continues: ``{"baseline": "<release>@<build>", "ratios": {column:
-    #: total / baseline total}, "left": {column: {"reason", "last_ratio",
-    #: "last_build"}}}`` (the review of microcosm#1574).
-    since_baseline: Mapping[str, Any] | None = None
-
-    def __post_init__(self) -> None:
-        if self.carriers is not None:
-            carriers: dict[str, int] = {}
-            for name, count in self.carriers.items():
-                if type(count) is not int or count < 0:
-                    raise ValueError(
-                        "UK input-mass reference carriers must be non-negative "
-                        f"integers; got {name!r} -> {count!r}."
-                    )
-                carriers[str(name)] = count
-            object.__setattr__(
-                self, "carriers", MappingProxyType(dict(sorted(carriers.items())))
-            )
-        if not isinstance(self.totals, Mapping) or not self.totals:
-            raise ValueError(
-                "UK input-mass reference totals must be a non-empty mapping."
-            )
-        normalized: dict[str, float] = {}
-        for name, total in self.totals.items():
-            column = str(name)
-            value = float(total)
-            if not column or not math.isfinite(value):
-                raise ValueError(
-                    "UK input-mass reference totals must map non-empty column "
-                    f"names to finite totals; got {name!r} -> {total!r}."
-                )
-            normalized[column] = value
-        object.__setattr__(
-            self, "totals", MappingProxyType(dict(sorted(normalized.items())))
-        )
-        for field_name in ("filename", "revision", "vintage"):
-            value = getattr(self, field_name)
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError(
-                    f"UK input-mass reference {field_name} must be non-empty."
-                )
-        if (
-            not isinstance(self.sha256, str)
-            or len(self.sha256) != 64
-            or any(character not in "0123456789abcdef" for character in self.sha256)
-        ):
-            raise ValueError(
-                "UK input-mass reference sha256 must be a lowercase sha256."
-            )
-
-    @property
-    def identity(self) -> dict[str, str]:
-        return {
-            "filename": self.filename,
-            "revision": self.revision,
-            "sha256": self.sha256,
-            "vintage": self.vintage,
-        }
+    message_label: ClassVar[str] = "UK input-mass reference"
 
 
-def _input_mass_reference_evidence_sha256(
-    reference: UKInputMassReference,
-) -> str:
-    payload = {
-        "reference": {
-            "identity": reference.identity,
-            "totals": {name: float(total) for name, total in reference.totals.items()},
-        }
-    }
-    canonical = json.dumps(
-        payload,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()
-
-
-def _validate_input_mass_reference_for_descriptor(
-    reference: UKInputMassReference,
-    descriptor: UKInputMassReferenceDescriptor,
-) -> None:
-    if not isinstance(descriptor, UKInputMassReferenceDescriptor):
-        raise TypeError("descriptor must be UKInputMassReferenceDescriptor.")
-    expected_identity = descriptor.identity
-    if reference.identity != expected_identity:
-        raise ValueError(
-            "UK input-mass reference identity must match the reviewed "
-            f"{descriptor.name}; expected {expected_identity}, got "
-            f"{reference.identity}."
-        )
-    observed_digest = _input_mass_reference_evidence_sha256(reference)
-    if observed_digest != descriptor.totals_sha256:
-        raise ValueError(
-            "UK input-mass reference totals must match the reviewed "
-            f"{descriptor.name}; expected canonical evidence sha256 "
-            f"{descriptor.totals_sha256}, got {observed_digest}."
-        )
+# The shared digest, under the name the UK battery imports.
+_input_mass_reference_evidence_sha256 = input_mass_reference_evidence_sha256
 
 
 @dataclass(frozen=True)
-class UKInputMassParityPolicy:
+class UKInputMassParityPolicy(InputMassParityPolicy):
     """Reviewed thresholds and exclusion register for input-mass parity.
 
     There are deliberately no defaults: the US tolerances (0.5 relative, a
@@ -1081,56 +485,8 @@ class UKInputMassParityPolicy:
     and are recorded with their derivation when committed.
     """
 
-    relative_tolerance: float
-    minimum_reference_total: float
-    #: The largest share of its reference total a column's total may lose
-    #: (microcosm#1095): with a symmetric tolerance above one, the drift test
-    #: alone fails no drop short of zero.
-    maximum_relative_drop: float
-    reviewed_exclusions: Mapping[str, UKReviewedExclusion] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        tolerance = float(self.relative_tolerance)
-        floor = float(self.minimum_reference_total)
-        drop = float(self.maximum_relative_drop)
-        if not math.isfinite(drop) or not 0.0 <= drop <= 1.0:
-            raise ValueError(
-                "UK input-mass maximum_relative_drop must be a share in [0, 1], "
-                f"got {self.maximum_relative_drop!r}."
-            )
-        object.__setattr__(self, "maximum_relative_drop", drop)
-        if not math.isfinite(tolerance) or tolerance < 0.0:
-            raise ValueError(
-                "UK input-mass relative_tolerance must be finite and "
-                f"non-negative, got {self.relative_tolerance!r}."
-            )
-        if not math.isfinite(floor) or floor < 0.0:
-            raise ValueError(
-                "UK input-mass minimum_reference_total must be finite and "
-                f"non-negative, got {self.minimum_reference_total!r}."
-            )
-        object.__setattr__(self, "relative_tolerance", tolerance)
-        object.__setattr__(self, "minimum_reference_total", floor)
-        object.__setattr__(
-            self,
-            "reviewed_exclusions",
-            MappingProxyType(
-                coerce_reviewed_exclusions(
-                    self.reviewed_exclusions, label="UK input-mass"
-                )
-            ),
-        )
-
-    def policy_payload(self) -> dict[str, object]:
-        return {
-            "relative_tolerance": self.relative_tolerance,
-            "minimum_reference_total": self.minimum_reference_total,
-            "maximum_relative_drop": self.maximum_relative_drop,
-            "reviewed_exclusions": {
-                name: record.policy_payload()
-                for name, record in sorted(self.reviewed_exclusions.items())
-            },
-        }
+    message_label: ClassVar[str] = "UK input-mass"
+    receipt_class: ClassVar[type[ReviewedExclusion]] = UKReviewedExclusion
 
 
 def uk_input_mass_totals(
@@ -1242,135 +598,21 @@ def uk_input_mass_carriers(
     return carriers
 
 
-def _thin_columns(
-    candidate_carriers: Mapping[str, int] | None,
-    reference_carriers: Mapping[str, int] | None,
-) -> frozenset[str]:
-    """Columns one or two source households carry on either side."""
+#: A failure on a thin column reads by name only (UKDS disclosure control,
+#: microcosm#1095).
+UK_THIN_COLUMN_FAILURE = (
+    "{column}: its mass check failed on a column one or two source "
+    "households carry on one side; the figures are withheld."
+)
+
+
+def _uk_withholding() -> CarrierWithholding:
+    """The UK's carrier rule: fewer than ``UK_DISCLOSURE_FLOOR`` source households."""
 
     from microcosm.build.uk_runtime.receipt_counts import UK_DISCLOSURE_FLOOR
 
-    if candidate_carriers is None or reference_carriers is None:
-        return frozenset()
-    return frozenset(
-        column
-        for column in set(candidate_carriers) | set(reference_carriers)
-        if any(
-            0 < count < UK_DISCLOSURE_FLOOR
-            for count in (
-                candidate_carriers.get(column),
-                reference_carriers.get(column),
-            )
-            if count is not None
-        )
-    )
-
-
-def _thin_reference_columns(
-    reference_carriers: Mapping[str, int] | None,
-) -> frozenset[str]:
-    """Columns one or two source households carry on the reference side."""
-
-    from microcosm.build.uk_runtime.receipt_counts import UK_DISCLOSURE_FLOOR
-
-    if reference_carriers is None:
-        return frozenset()
-    return frozenset(
-        column
-        for column, count in reference_carriers.items()
-        if 0 < count < UK_DISCLOSURE_FLOOR
-    )
-
-
-def _excess_drops(
-    candidate_totals: Mapping[str, float],
-    reference_totals: Mapping[str, float],
-    *,
-    maximum_relative_drop: float,
-    minimum_reference_total: float,
-) -> dict[str, float]:
-    """Columns whose total fell by more than the reviewed share of the reference's.
-
-    Drift is the shared gate's, signed: ``(candidate - reference) /
-    |reference|``. A column absent from the candidate or at exactly zero is
-    the shared gate's failure already, and a reference total at or below the
-    floor is skipped as the shared gate skips it.
-    """
-
-    drops: dict[str, float] = {}
-    for column, reference_total in reference_totals.items():
-        reference_total = float(reference_total)
-        if abs(reference_total) <= minimum_reference_total:
-            continue
-        if column not in candidate_totals:
-            continue
-        candidate_total = float(candidate_totals[column])
-        if candidate_total == 0.0:
-            continue
-        drift = (candidate_total - reference_total) / abs(reference_total)
-        if drift < -maximum_relative_drop:
-            drops[str(column)] = drift
-    return drops
-
-
-def _since_baseline(
-    candidate_totals: Mapping[str, float],
-    reference: UKInputMassReference,
-    thin: frozenset[str],
-) -> dict[str, Any] | None:
-    """Continue the reference's change since the baseline, or None without one.
-
-    A column leaves the chain where its ratio cannot be continued: absent on
-    a side, a zero reference total, or one or two source households on a
-    side (its figures are withheld). It stays listed, with the reason and
-    the last ratio the chain recorded for it, as of the reference, and the
-    reference's own list carries forward (round 2 of the review of
-    microcosm#1574): a column driven down and then dropped, or carried to
-    zero under a reviewed exclusion, does not vanish from the record. The
-    last ratio is one the reference's own certification already recorded,
-    so the list adds no figure.
-    """
-
-    chain = reference.since_baseline
-    if not chain:
-        return None
-    ratios: dict[str, float] = {}
-    left: dict[str, dict[str, Any]] = {
-        column: dict(entry) for column, entry in chain["left"].items()
-    }
-    for column, ratio in chain["ratios"].items():
-        reference_total = reference.totals.get(column)
-        candidate_total = candidate_totals.get(column)
-        if reference_total is None or candidate_total is None:
-            reason = "absent"
-        elif float(reference_total) == 0.0:
-            reason = "zero_reference_total"
-        elif column in thin:
-            reason = "thin"
-        else:
-            ratios[column] = (
-                float(ratio) * float(candidate_total) / float(reference_total)
-            )
-            continue
-        left[column] = {
-            "reason": reason,
-            "last_ratio": float(ratio),
-            "last_build": reference.label,
-        }
-    return {
-        "baseline": chain["baseline"],
-        "ratios": dict(sorted(ratios.items())),
-        "left": dict(sorted(left.items())),
-    }
-
-
-def _withheld_failure(message: str, thin: frozenset[str]) -> str:
-    column = message.split(":", 1)[0]
-    if column not in thin:
-        return message
-    return (
-        f"{column}: its mass check failed on a column one or two source "
-        "households carry on one side; the figures are withheld."
+    return CarrierWithholding(
+        floor=UK_DISCLOSURE_FLOOR, failure_text=UK_THIN_COLUMN_FAILURE
     )
 
 
@@ -1386,14 +628,14 @@ def uk_input_mass_parity_gate(
 ) -> GateResult:
     """Require persisted UK input mass to survive against the reference.
 
-    Wraps :func:`microcosm.build.gates.input_mass_parity_gate` verbatim — a
-    zero candidate total fails at any tolerance (the #278 signature),
-    candidate-only columns are reported and never fail, and near-zero
-    reference columns are skipped — and adds the universal exclusion
-    discipline the shared gate lacks: an exclusion whose column is now
-    within tolerance is stale and **fails**; an exclusion outside the audited
-    surface (absent from the reference, or below the reference floor) is
-    dormant and reported.
+    The shared rule
+    (:func:`microcosm.build.input_mass_policy.current_build_input_mass_parity_gate`)
+    with the UK's declarations: a zero candidate total fails at any
+    tolerance (the #278 signature), candidate-only columns are reported and
+    never fail, near-zero reference columns are skipped, an exclusion whose
+    column is now within tolerance is stale and **fails**, and an exclusion
+    outside the audited surface (absent from the reference, or below the
+    reference floor) is dormant and reported.
 
     Given both sides' carriers (``candidate_carriers`` and the reference's
     own), a column one or two source households carry on the candidate side
@@ -1411,132 +653,30 @@ def uk_input_mass_parity_gate(
     short of zero; ``policy.maximum_relative_drop`` bounds how much of its
     reference total a column may lose (microcosm#1095). A reviewed exclusion
     covers both checks, and is stale only if the column passes both.
+
+    No check compares a column of ``UK_INPUT_MASS_SKIPPED_COLUMNS``. The
+    shared gate drops them from both sides, and so does every check here:
+    the drop limit, the exclusion discipline, the carriers and the record
+    since the baseline. A reference resolved before the lineage identifiers
+    joined the set still totals them, and they are not lost mass
+    (microcosm#931). A baseline chain that holds them records them as left,
+    with the reason ``absent``.
     """
 
-    if not isinstance(reference, UKInputMassReference):
-        raise TypeError("reference must be UKInputMassReference.")
-    if not isinstance(descriptor, UKInputMassReferenceDescriptor):
-        raise TypeError("descriptor must be UKInputMassReferenceDescriptor.")
-    if not isinstance(policy, UKInputMassParityPolicy):
-        raise TypeError("policy must be UKInputMassParityPolicy.")
-    _validate_input_mass_reference_for_descriptor(reference, descriptor)
-    evaluated_on = exclusion_evaluation_date(now)
-    records = dict(policy.reviewed_exclusions)
-    exclusions, expired, premature = _reviewed_exclusion_reasons(
-        records, now=evaluated_on
-    )
-    unjudged = _thin_reference_columns(reference.carriers)
-    judged_candidate = {
-        column: total
-        for column, total in candidate_totals.items()
-        if column not in unjudged
-    }
-    judged_reference = {
-        column: total
-        for column, total in reference.totals.items()
-        if column not in unjudged
-    }
-    base = input_mass_parity_gate(
-        judged_candidate,
-        judged_reference,
+    return current_build_input_mass_parity_gate(
+        candidate_totals,
+        reference,
+        descriptor=descriptor,
+        policy=policy,
         candidate_name=candidate_name,
-        reference_name=reference.filename,
-        relative_tolerance=policy.relative_tolerance,
-        minimum_reference_total=policy.minimum_reference_total,
-        reviewed_exclusions=exclusions,
-    )
-    all_drops = _excess_drops(
-        judged_candidate,
-        judged_reference,
-        maximum_relative_drop=policy.maximum_relative_drop,
-        minimum_reference_total=policy.minimum_reference_total,
-    )
-    drops = {
-        column: drift for column, drift in all_drops.items() if column not in exclusions
-    }
-
-    stale: list[str] = []
-    dormant: list[str] = []
-    for column in sorted(exclusions):
-        if column not in judged_reference:
-            dormant.append(column)
-            continue
-        if abs(judged_reference[column]) <= policy.minimum_reference_total:
-            dormant.append(column)
-            continue
-        # Re-check the single excluded column without its exclusion, reusing
-        # the shared gate's exact semantics (zero-fail, drift, absence).
-        probe = input_mass_parity_gate(
-            ({column: candidate_totals[column]} if column in candidate_totals else {}),
-            {column: judged_reference[column]},
-            candidate_name=candidate_name,
-            reference_name=reference.filename,
-            relative_tolerance=policy.relative_tolerance,
-            minimum_reference_total=policy.minimum_reference_total,
-        )
-        # Stale only if the column passes the drop limit too.
-        if probe.passed and column not in all_drops:
-            stale.append(column)
-
-    thin = _thin_columns(candidate_carriers, reference.carriers) | unjudged
-    since_baseline = _since_baseline(candidate_totals, reference, thin)
-    failures = [_withheld_failure(message, thin) for message in base.failures]
-    for column, drift in sorted(drops.items()):
-        failures.append(
-            _withheld_failure(
-                f"{column}: {candidate_name} total fell by {-drift:.6g} of the "
-                f"reference's, beyond the reviewed maximum drop "
-                f"{policy.maximum_relative_drop:.6g}.",
-                thin,
-            )
-        )
-    if stale:
-        failures.append(
-            "Stale reviewed input-mass exclusions — the column is within "
-            f"tolerance now, remove the exclusion: {stale}."
-        )
-    if expired:
-        failures.append(
-            _expired_exclusion_failure(records, expired, family="input-mass")
-        )
-    if premature:
-        failures.append(
-            _premature_exclusion_failure(records, premature, family="input-mass")
-        )
-    return GateResult(
-        name=UK_INPUT_MASS_PARITY_GATE_NAME,
-        passed=not failures,
-        failures=tuple(failures),
-        details={
-            **dict(base.details),
-            "worst_drifts": {
-                name: drift
-                for name, drift in dict(base.details["worst_drifts"]).items()
-                if name not in thin
-            },
-            "withheld_thin_columns": sorted(
-                thin & (set(reference.totals) | set(candidate_totals))
-            ),
-            # Names only: thin on the reference side, so not judged.
-            "unjudged_thin_reference_columns": sorted(
-                unjudged & (set(reference.totals) | set(candidate_totals))
-            ),
-            "maximum_relative_drop": policy.maximum_relative_drop,
-            # Names only: a column's drift is in worst_drifts unless it is thin.
-            "excess_drops": sorted(drops),
-            # Each column's total as a ratio of the fixed baseline's, the
-            # reference's ratio times this comparison's: a record, no verdict.
-            **({"since_baseline": since_baseline} if since_baseline else {}),
-            "stale_exclusions": stale,
-            "dormant_exclusions": dormant,
-            "expired_exclusions": expired,
-            "premature_exclusions": premature,
-            "exclusions_evaluated_on": evaluated_on.isoformat(),
-            "reference": descriptor.name,
-            "reference_scope_note": descriptor.scope_note,
-            "reference_identity": reference.identity,
-            "reference_label": reference.label,
-        },
+        gate_name=UK_INPUT_MASS_PARITY_GATE_NAME,
+        now=now,
+        structural_columns=UK_INPUT_MASS_SKIPPED_COLUMNS,
+        candidate_carriers=candidate_carriers,
+        withholding=_uk_withholding(),
+        reference_class=UKInputMassReference,
+        descriptor_class=UKInputMassReferenceDescriptor,
+        policy_class=UKInputMassParityPolicy,
     )
 
 

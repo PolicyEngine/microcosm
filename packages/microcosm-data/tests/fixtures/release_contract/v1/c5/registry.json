@@ -15,6 +15,7 @@
         "compact"
       ],
       "release": "populace-uk-2023",
+      "staged_bundle_repo": "policyengine/populace-uk-private",
       "variant": "compact",
       "year": 2023
     },
@@ -32,6 +33,7 @@
         "compact"
       ],
       "release": "microcosm-uk-2024-25-national",
+      "staged_bundle_repo": "policyengine/populace-uk-private",
       "variant": "compact",
       "year": 2025
     },
@@ -49,6 +51,7 @@
         "dense"
       ],
       "release": "microcosm-uk-2024-25-dense",
+      "staged_bundle_repo": "policyengine/populace-uk-private",
       "variant": "dense",
       "year": 2025
     },
@@ -66,7 +69,26 @@
         "compact"
       ],
       "release": "microcosm-us-2024-national",
+      "staged_bundle_repo": "policyengine/populace-us-staging",
       "variant": "compact",
+      "year": 2024
+    },
+    {
+      "build_folder_filename": "microcosm_us_2024_acs_local.h5",
+      "country": "us",
+      "engine_class": "USSingleYearDataset",
+      "engine_module": "policyengine_us.data",
+      "engine_package": "policyengine-us",
+      "filename": "populace_us_2024_acs_local.h5",
+      "hf_repo": "policyengine/populace-us",
+      "key": [
+        "us",
+        2024,
+        "local"
+      ],
+      "release": "microcosm-us-2024-local",
+      "staged_bundle_repo": "policyengine/populace-us-staging",
+      "variant": "local",
       "year": 2024
     }
   ],

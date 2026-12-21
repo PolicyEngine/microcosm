@@ -33,10 +33,6 @@ from microcosm.build.us_runtime.h5_io import (
     LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
     write_nullable_us_h5,
 )
-from microcosm.build.us_runtime.local_materialize_pool import (
-    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
-    LocalMaterializeWorkerPlan,
-)
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
@@ -53,6 +49,9 @@ pytestmark = pytest.mark.skipif(
 
 #: The state of each district stratum; every source population has one
 #: stratum per district.
+#: The setting the materialize stage's pools read (``workers_setting`` of
+#: ``pool_planner.LOCAL_AREA_STAGES``, tracker task 3.1 · 2).
+LOCAL_MATERIALIZE_WORKERS = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
 _DISTRICT_OF_STATE = {6: 601, 36: 3601}
 _FRACTIONS = (0.01, 0.04, 0.10, 0.25, 1.0)
 #: Households in each (source population, district) stratum of the small
@@ -144,6 +143,8 @@ def _staging_frame(
             "SEMP": semp,
             "ADJINC": np.full(person_count, 1_000_000.0),
             "self_employment_income_before_lsr": np.where(reports_semp, semp, 0.0),
+            "taxable_public_pension_income": zeros,
+            "taxable_federal_pension_income": zeros,
             "farm_operations_income": zeros,
             "partnership_self_employment_net_earnings": zeros,
             "sstb_self_employment_income_before_lsr": zeros,
@@ -294,8 +295,26 @@ def _write_staging(directory: Path, frame: Frame) -> Path:
     write_nullable_us_h5(
         frame, path, period=2024, artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND
     )
+    pensions = ["taxable_public_pension_income", "taxable_federal_pension_income"]
     path.with_suffix(".summary.json").write_text(
-        json.dumps({"reviewed_engine_input_nulls": []})
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [],
+                "transfer_coverage": {"registered_inputs": pensions},
+                "orchestration": {
+                    "provenance": {
+                        "imputed_inputs": [
+                            {
+                                "entity": "person",
+                                "column": column,
+                                "unmodeled_recipient_rows": 0,
+                            }
+                            for column in pensions
+                        ]
+                    }
+                },
+            }
+        )
     )
     for name in ("facts.jsonl", "ladder.npz"):
         (directory / name).write_bytes(f"invented {name}".encode())
@@ -303,11 +322,21 @@ def _write_staging(directory: Path, frame: Frame) -> Path:
 
 
 @pytest.fixture(scope="module")
-def small_staging(tmp_path_factory) -> Path:
-    return _write_staging(
-        tmp_path_factory.mktemp("small_staging"),
-        _staging_frame(households_per_stratum=_SMALL_STRATUM),
+def small_staging(tmp_path_factory, module) -> Path:
+    frame = _staging_frame(households_per_stratum=_SMALL_STRATUM)
+    # Put both amounts on an ACS person the 1% draw will retain.
+    drawn, _ = module.cd_surface.sample_staging_frame(
+        frame, fraction=0.01, seed=module.cd_surface.DEFAULT_SAMPLE_SEED
     )
+    person = drawn.table("person")
+    acs_ids = person.loc[person["person_spine"] == ACS_2024_1YR_SPINE, "person_id"]
+    pensioner = frame.table("person")["person_id"] == acs_ids.min()
+    frame = frame.with_columns(
+        "person",
+        taxable_public_pension_income=np.where(pensioner, 800.0, 0.0),
+        taxable_federal_pension_income=np.where(pensioner, 200.0, 0.0),
+    )
+    return _write_staging(tmp_path_factory.mktemp("small_staging"), frame)
 
 
 @pytest.fixture(scope="module")
@@ -371,24 +400,27 @@ def _run_materialize(
     seen: list | None = None,
     replacement: Frame | None = None,
     stop_after_draw=None,
-    observe_checks: bool = False,
     workers: str | None = "serial",
     materialize_calls: list | None = None,
+    take_up_calls: dict | None = None,
+    report_pool=None,
 ):
     """Run ``do_materialize`` on the staging fixture with invented targets.
 
-    The target surface, ladder populations, the staging summary's receipt
-    checks and the engine passes are stand-ins; everything before the draw
+    The target surface, ladder populations, staging receipt checks other
+    than pensions and the engine passes are stand-ins. Everything before the draw
     (the loads, the hours and self-employment refusals, ACS take-up and the
     draw) and the population targets, checkpoint and run identity are the
     real code. ``seen`` collects the frame materialize hands to the SSI and
     Medicaid step; ``replacement`` replaces that frame for every later step;
     ``stop_after_draw`` is called with that frame and then stops the run.
-    ``observe_checks`` runs the stage as ``main`` does, with the check
-    registry's second evaluation recording what it observes. ``workers``
-    is the stage's ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, if not
+    The stage saves its gate battery outcomes in the checkpoint's
+    ``gate_battery`` folder when it completes. ``workers`` is the stage's
+    ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, if not
     ``None``; ``materialize_calls`` collects the options the stage hands
-    the engine pass.
+    the engine pass, and ``take_up_calls`` those it hands the SSI and
+    Medicaid step and the SNAP step, by step. ``report_pool`` is handed to
+    ``do_materialize``.
     """
 
     directory = staging.parent
@@ -431,8 +463,7 @@ def _run_materialize(
     monkeypatch.setattr(module, "state_admin_surface", lambda *_a, **_k: surface)
     monkeypatch.setattr(module, "population_ladder_input", lambda *_a, **_k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *_a: None)
-    # The staging summary's receipts of earlier staging steps are not what
-    # these tests check.
+    # Only the pension transfer uses the staging summary's real receipt check.
     for check in (
         "_require_local_immigration",
         "_require_local_work_disability",
@@ -454,7 +485,9 @@ def _run_materialize(
         module, "acs_local_ssi_medicaid_take_up_targets", lambda *_a, **_k: {}
     )
 
-    def ssi_medicaid_step(frame, *, seed, **_kwargs):
+    def ssi_medicaid_step(frame, *, seed, **options):
+        if take_up_calls is not None:
+            take_up_calls["ssi_medicaid"] = options
         if seen is not None:
             seen.append(frame)
         if stop_after_draw is not None:
@@ -483,6 +516,17 @@ def _run_materialize(
         ),
     )
     monkeypatch.setattr(module, "_write_aca_take_up", write_ssi_medicaid_assignment)
+    # microcosm#1712 part B: likewise the SNAP take-up stage, which follows
+    # the ACA stage and hands its frame on unchanged here.
+    monkeypatch.setattr(module, "acs_local_snap_take_up_targets", lambda *_a, **_k: {})
+
+    def snap_step(frame, *, seed, **options):
+        if take_up_calls is not None:
+            take_up_calls["snap"] = options
+        return frame, {"seed": seed, "assigned_sha256": _frame_digest(frame)}
+
+    monkeypatch.setattr(module, "_with_local_snap_take_up", snap_step)
+    monkeypatch.setattr(module, "_write_snap_take_up", write_ssi_medicaid_assignment)
 
     def materialize_chunked(frame, specs, **_kwargs):
         person = frame.table("person")
@@ -509,15 +553,13 @@ def _run_materialize(
         materialize_stand_in(module, materialize_chunked, calls=materialize_calls),
     )
     if workers is not None:
-        monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, workers)
+        monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS, workers)
+    options = {} if report_pool is None else {"report_pool": report_pool}
     if stop_after_draw is not None:
         with pytest.raises(_StoppedAfterDrawError):
-            module.do_materialize(args)
-    elif observe_checks:
-        with module._local_gate_shadow_stage(args, "materialize"):
-            module.do_materialize(args)
+            module.do_materialize(args, **options)
     else:
-        module.do_materialize(args)
+        module.do_materialize(args, **options)
     return args
 
 
@@ -599,6 +641,11 @@ def test_sampled_materialize_hands_on_the_whole_load_frame_and_receipts(
     )
     (handed_on,) = seen
     _assert_same_frame(handed_on, expected_frame)
+    if fraction in (0.01, 1.0):
+        person = handed_on.table("person")
+        pensioners = person.loc[person["taxable_public_pension_income"] > 0]
+        assert pensioners["taxable_public_pension_income"].tolist() == [800.0]
+        assert pensioners["taxable_federal_pension_income"].tolist() == [200.0]
     identity = json.loads((tmp_path / "checkpoint" / "run_identity.json").read_text())
     assert identity["acs_local_take_up"] == _json_ready(expected_take_up)
     assert identity["sampling"] == _json_ready(expected_sampling)
@@ -655,6 +702,13 @@ def test_sampled_materialize_writes_the_whole_load_checkpoint(
     whole_rss = json.loads((whole / "materialize_rss.json").read_text())
     for receipt in (sampled_rss, whole_rss):
         receipt.pop("materialize_peak_rss_gb")
+        # The chunks' plan is made from this process's footprint when the
+        # chunks start (tracker task 3.1 · 2), run metadata that differs
+        # between two runs; the stage and its units are compared.
+        plan = receipt.pop("materialize_workers")
+        receipt["materialize_workers"] = {
+            key: plan[key] for key in ("stage", "units", "maximum_batch_size")
+        }
     assert sampled_rss == whole_rss
     for name in (
         module.TARGET_MATRIX_FILENAME,
@@ -704,57 +758,34 @@ def test_sampled_materialize_never_loads_the_whole_staging_frame(
     assert whole_loads == []
 
 
-#: The check registry entries that evaluate materialize's two refusals a
-#: second time.
-_SECOND_EVALUATIONS = (
+#: The gate battery entries of materialize's two checks on the staging frame.
+_STAGING_CHECKS = (
     "us_local_hours_materialize",
     "us_local_self_employment_identity_materialize",
 )
 
 
-def test_sampled_materialize_second_evaluation_observes_what_full_size_does(
+def test_sampled_materialize_grades_its_staging_checks_as_full_size_does(
     module, monkeypatch, tmp_path, small_staging
 ) -> None:
-    """The second evaluation of the hours and self-employment refusals.
+    """The hours and self-employment checks are gate battery entries
+    (microcosm#1585 item 11), graded on the frame before the draw. On the
+    column subset a reduced-size run loads, the battery records the outcomes
+    it records on the whole frame, and neither fails closed."""
 
-    Real builds also evaluate both refusals through the check registry, on
-    the same frame. On the column subset a reduced-size run loads, it must
-    record what it records on the whole frame, with no evaluation error.
-    """
-
-    from test_support.microcosm_build.us_gate_shadow import (
-        arm_us_tool_gate_shadows,
-    )
-
-    arm_us_tool_gate_shadows(monkeypatch)
-    observed = {}
+    saved = {}
     for fraction in (0.10, 1.0):
         checkpoint_dir = tmp_path / f"checkpoint_{fraction}"
-        _run_materialize(
-            module,
-            monkeypatch,
-            small_staging,
-            checkpoint_dir,
-            fraction,
-            observe_checks=True,
-        )
-        saved = json.loads(
-            (
-                checkpoint_dir / "gate_battery_shadow" / "materialize.observations.json"
-            ).read_text()
-        )
-        assert not [
-            error
-            for error in saved["shadow_errors"]
-            if any(entry in error for entry in _SECOND_EVALUATIONS)
-        ], saved["shadow_errors"]
-        observed[fraction] = {
-            observation["id"]: observation
-            for observation in saved["observations"]
-            if observation["id"] in _SECOND_EVALUATIONS
+        _run_materialize(module, monkeypatch, small_staging, checkpoint_dir, fraction)
+        outcomes = json.loads(
+            (checkpoint_dir / "gate_battery" / "materialize.outcomes.json").read_text()
+        )["outcomes"]
+        saved[fraction] = {
+            row["id"]: row for row in outcomes if row["id"] in _STAGING_CHECKS
         }
-    assert set(observed[0.10]) == set(_SECOND_EVALUATIONS)
-    assert observed[0.10] == observed[1.0]
+    assert set(saved[0.10]) == set(_STAGING_CHECKS)
+    assert {row["status"] for row in saved[0.10].values()} == {"passed"}
+    assert saved[0.10] == saved[1.0]
 
 
 @pytest.fixture(scope="module")
@@ -1050,13 +1081,14 @@ def _parse_args_without_rung_check(parse_args):
     return parse
 
 
-def test_materialize_plans_its_chunk_workers_and_records_the_plan(
+def test_materialize_plans_its_pools_when_they_start_and_records_the_plan(
     module, monkeypatch, tmp_path, small_staging
 ) -> None:
-    """``MICROCOSM_LOCAL_MATERIALIZE_WORKERS`` reaches the engine pass as a plan
-    of pool workers for engine batches of ``--batch`` households, with a chunk
-    folder in the checkpoint folder, and ``materialize_rss.json`` records the
-    plan."""
+    """Tracker task 3.1 · 2: the engine pass is handed the materialize
+    stage's request to plan each of its pools when it starts, with the
+    shared planner, ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS`` and the run's
+    sample fraction, and a chunk folder in the checkpoint folder;
+    ``materialize_rss.json`` records the chunks' plan."""
 
     calls: list = []
     checkpoint = tmp_path / "checkpoint"
@@ -1071,12 +1103,49 @@ def test_materialize_plans_its_chunk_workers_and_records_the_plan(
     )
 
     [options] = calls
-    plan = options["workers"]
-    assert isinstance(plan, LocalMaterializeWorkerPlan)
-    assert (plan.serial, plan.workers, plan.batch_size) == (False, 3, 5_000)
+    planning = options["workers"]
+    assert isinstance(planning, module._LocalPoolPlanning)
+    assert planning.sample_fraction == 0.10
+    assert planning.environment.get(LOCAL_MATERIALIZE_WORKERS) == "3"
     assert options["chunk_directory"] == checkpoint / "materialize_chunks"
     receipt = json.loads((checkpoint / "materialize_rss.json").read_text())
-    assert receipt.get("materialize_workers") == _json_ready(plan.record())
+    record = receipt.get("materialize_workers")
+    assert record["stage"] == "materialize_chunks"
+    assert record["chosen_by"] == f"{LOCAL_MATERIALIZE_WORKERS}=3"
+    assert record["figures"]["sample_fraction"] == 0.10
+
+
+def test_each_take_up_step_gets_the_planning_request_and_the_pool_reporter(
+    module, monkeypatch, tmp_path, small_staging
+) -> None:
+    """Tracker task 3.1 · 2: the SSI and Medicaid step and the SNAP step
+    (microcosm#1712 part B) are each handed the materialize stage's one
+    request to plan their engine runs' pools and the stage's ``report_pool``,
+    so every local-area pool is planned by the shared planner and reports
+    under ``pool_records``."""
+
+    take_up_calls: dict = {}
+
+    def report_pool(stage_name: str, record: dict) -> None:
+        raise AssertionError("the stand-in steps run no pool")
+
+    _run_materialize(
+        module,
+        monkeypatch,
+        small_staging,
+        tmp_path / "checkpoint",
+        0.10,
+        workers="3",
+        take_up_calls=take_up_calls,
+        report_pool=report_pool,
+    )
+
+    assert set(take_up_calls) == {"ssi_medicaid", "snap"}
+    planning = take_up_calls["ssi_medicaid"]["workers"]
+    assert isinstance(planning, module._LocalPoolPlanning)
+    assert take_up_calls["snap"]["workers"] is planning
+    for step, options in take_up_calls.items():
+        assert options["report_pool"] is report_pool, step
 
 
 def test_materialize_refuses_a_worker_setting_before_it_hashes_the_staging_inputs(
@@ -1090,7 +1159,7 @@ def test_materialize_refuses_a_worker_setting_before_it_hashes_the_staging_input
     with pytest.raises(
         SystemExit,
         match=(
-            f"{LOCAL_MATERIALIZE_WORKERS_VARIABLE} must be auto, serial or a "
+            f"{LOCAL_MATERIALIZE_WORKERS} must be auto, serial or a "
             "positive whole number of materialize workers, got 'two'"
         ),
     ):

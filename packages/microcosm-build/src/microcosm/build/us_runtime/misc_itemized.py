@@ -48,8 +48,6 @@ US_MISC_ITEMIZED_OUTPUT_COLUMNS: tuple[str, ...] = (
 )
 US_MISC_ITEMIZED_NONCONSTANT_PERSON_COLUMNS = US_MISC_ITEMIZED_OUTPUT_COLUMNS
 
-_MISC_ITEMIZED_NONZERO_SHARE_BAND = (0.05, 0.55)
-
 
 def us_misc_itemized_stage_spec() -> SourceStageSpec:
     """Load and validate the shared PUF tax-detail stage declaration."""
@@ -105,7 +103,9 @@ def derive_us_misc_itemized_from_puf(
     return result
 
 
-def us_misc_itemized_summary(frame: Frame) -> dict[str, object]:
+def us_misc_itemized_summary(
+    frame: Frame, *, misc_itemized_nonzero_share_band: tuple[float, float]
+) -> dict[str, object]:
     """Return weighted signal and validity diagnostics for the proxy input."""
 
     person = frame.table("person")
@@ -121,14 +121,16 @@ def us_misc_itemized_summary(frame: Frame) -> dict[str, object]:
     )
     return {
         "positive_share": positive_share,
-        "positive_share_band": list(_MISC_ITEMIZED_NONZERO_SHARE_BAND),
+        "positive_share_band": list(misc_itemized_nonzero_share_band),
         "unweighted_total": float(np.nansum(values)),
         "nonfinite": int(np.count_nonzero(~finite)),
         "negative": int(np.count_nonzero(finite & (values < 0.0))),
     }
 
 
-def us_misc_itemized_signal_gate(frame: Frame) -> GateResult:
+def us_misc_itemized_signal_gate(
+    frame: Frame, *, misc_itemized_nonzero_share_band: tuple[float, float]
+) -> GateResult:
     """Require a finite, nonnegative, nondefault miscellaneous-expense input."""
 
     person = frame.table("person")
@@ -145,7 +147,9 @@ def us_misc_itemized_signal_gate(frame: Frame) -> GateResult:
             details={"missing": missing},
         )
 
-    summary = us_misc_itemized_summary(frame)
+    summary = us_misc_itemized_summary(
+        frame, misc_itemized_nonzero_share_band=misc_itemized_nonzero_share_band
+    )
     failures: list[str] = []
     if summary["nonfinite"]:
         failures.append(

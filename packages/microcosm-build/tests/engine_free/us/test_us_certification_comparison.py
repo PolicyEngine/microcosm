@@ -8,9 +8,12 @@ recorded; a kept scorecard reused only when it scored the same inputs.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from microcosm.build.us_runtime.certification_comparison import (
     US_CERTIFICATION_COMPARISON_FILE,
@@ -19,6 +22,7 @@ from microcosm.build.us_runtime.certification_comparison import (
     checked_crosswalk,
     checked_feed_facts,
     comparison_summary,
+    input_mass_comparison,
     resolve_us_comparison_build,
     reusable_scorecard,
     scorecard_identity,
@@ -265,3 +269,93 @@ def test_the_summary_keeps_the_scorecards_names() -> None:
     """The incumbent is the comparison build, the candidate the certified one."""
 
     assert comparison_summary(scorecard()) == SCORECARD_SUMMARY
+
+
+def _comparison_build() -> USComparisonBuild:
+    return USComparisonBuild(
+        release=US_COMPARISON_RELEASE_ID,
+        build=CURRENT_BUILD,
+        repo_id=REPO_ID,
+        path_in_repo="x.h5",
+        filename="x.h5",
+        sha256="0" * 64,
+        size_bytes=1,
+        built_with_model_package={},
+        built_with_core_package={},
+        resolved_at="2026-12-04T12:00:00Z",
+    )
+
+
+_DRIFT = st.one_of(
+    st.none(),
+    st.floats(allow_nan=True, allow_infinity=True),
+    st.integers(min_value=-3, max_value=3),
+)
+_ROW = st.fixed_dictionaries(
+    {
+        "column": st.sampled_from(
+            ["employment_income", "rental_income", "farm_income"]
+        ),
+        "class": st.sampled_from(["in_band", "out_of_band", "excluded", "absent"]),
+        "drift": _DRIFT,
+    },
+    # A row a later gate widens must not carry anything but ratios here.
+    optional={"reference_mass": st.floats(allow_nan=False), "carriers": st.integers()},
+)
+
+
+@given(
+    rows=st.lists(_ROW, max_size=6),
+    reference=st.sampled_from([CURRENT_BUILD, EARLIER_BUILD]),
+)
+def test_certification_records_the_builds_export_drift_as_ratios_only(
+    rows, reference
+) -> None:
+    """Certification records the build's export drift table (microcosm#2088):
+    each row's column, class and drift, a finite ratio or None, and nothing
+    else; and whether the build it was measured against is the comparison
+    build."""
+    comparison = _comparison_build()
+    label = f"{US_COMPARISON_RELEASE_ID}@{reference}"
+    evidence = {
+        "export_vs_base_frame": {
+            "details": {"reference_label": label, "drift_table": rows}
+        }
+    }
+
+    recorded = input_mass_comparison(evidence, comparison=comparison)
+
+    assert recorded["evaluated"] is True
+    assert recorded["no_threshold_applied"] is True
+    assert recorded["reference"] == label
+    assert recorded["reference_is_comparison_build"] is (reference == comparison.build)
+    assert len(recorded["drift_table"]) == len(rows)
+    for row, kept in zip(rows, recorded["drift_table"], strict=True):
+        assert set(kept) == {"column", "class", "drift"}
+        assert (kept["column"], kept["class"]) == (row["column"], row["class"])
+        drift = row["drift"]
+        if isinstance(drift, (int, float)) and math.isfinite(drift):
+            assert kept["drift"] == float(drift)
+        else:
+            assert kept["drift"] is None
+    json.dumps(recorded, allow_nan=False)
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        None,
+        {},
+        {"export_vs_base_frame": None},
+        {"export_vs_base_frame": {"details": {}}},
+        {"export_vs_base_frame": {"details": {"drift_table": None}}},
+    ],
+)
+def test_a_build_without_an_export_drift_table_is_not_evaluated(evidence) -> None:
+    """A build from before microcosm#2088, or one whose export check was
+    never evaluated, kept no table: certification records that, and goes on."""
+    recorded = input_mass_comparison(evidence, comparison=_comparison_build())
+
+    assert recorded["evaluated"] is False
+    assert recorded["no_threshold_applied"] is True
+    assert "drift_table" not in recorded

@@ -14,7 +14,7 @@ import os
 import subprocess
 import sys
 import sysconfig
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib import metadata
@@ -23,6 +23,12 @@ from tempfile import TemporaryDirectory
 
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
+
+from microcosm.build.qrf_thread_controls import (
+    PREDICT_WORKERS_FALLBACK,
+    audit_thread_controls,
+    thread_controls,
+)
 
 #: Schema 2 records the fit-job and prediction-worker counts in
 #: ``audit_thread_controls``, outside the semantic identity that recorded-versus-
@@ -73,10 +79,8 @@ _THREAD_CONTROL_NAMES = (
     "POPULACE_FIT_N_JOBS",
     "POPULACE_FIT_PREDICT_WORKERS",
 )
-#: ``resolution`` of an unset POPULACE_FIT_PREDICT_WORKERS: the QRF draw's
-#: default width, ``joblib.cpu_count()``.
-_PREDICT_WORKERS_FALLBACK = "joblib_cpu_count_fallback"
-#: The same field as bindings recorded it while the default was
+#: The ``resolution`` of an unset POPULACE_FIT_PREDICT_WORKERS as bindings
+#: recorded it while the default was
 #: ``os.cpu_count()``. Those records still validate, and the frozen schema-4
 #: worker shape (``legacy_primary_qrf_worker_execution_binding``) records an
 #: unset count as that code did: ``os.cpu_count()`` under this label.
@@ -84,7 +88,7 @@ _SCHEMA_4_PREDICT_WORKERS_FALLBACK = "os_cpu_count_fallback"
 _PREDICT_WORKERS_RESOLUTIONS = frozenset(
     {
         "environment_override",
-        _PREDICT_WORKERS_FALLBACK,
+        PREDICT_WORKERS_FALLBACK,
         _SCHEMA_4_PREDICT_WORKERS_FALLBACK,
     }
 )
@@ -1277,91 +1281,6 @@ def _canonical_pyvenv_config() -> dict[str, object]:
     }
 
 
-def _default_predict_workers() -> int:
-    """The QRF draw's own width for an unset ``POPULACE_FIT_PREDICT_WORKERS``.
-
-    The worker resolves the same value through ``microcosm.fit.qrf``, so the
-    binding records the pool width the worker uses. Imported here rather
-    than at module level, which loads only the standard library and
-    ``packaging``.
-    """
-
-    from microcosm.fit.qrf import default_predict_workers
-
-    return default_predict_workers()
-
-
-def _thread_controls(
-    *,
-    unset_predict_workers: Callable[[], int],
-    unset_predict_workers_resolution: str,
-) -> dict[str, object]:
-    """Read and check the thread-count variables the worker inherits.
-
-    An unset or blank ``POPULACE_FIT_PREDICT_WORKERS`` records
-    ``unset_predict_workers()`` under ``unset_predict_workers_resolution``.
-    """
-
-    fit_jobs_raw = os.environ.get("POPULACE_FIT_N_JOBS")
-    if fit_jobs_raw is None:
-        fit_jobs = -1
-    else:
-        try:
-            fit_jobs = int(fit_jobs_raw)
-        except ValueError as error:
-            raise ValueError(
-                "POPULACE_FIT_N_JOBS must be a positive integer for the "
-                "primary-QRF worker binding."
-            ) from error
-        if fit_jobs < 1 or str(fit_jobs) != fit_jobs_raw:
-            raise ValueError(
-                "POPULACE_FIT_N_JOBS must be a canonical positive integer for "
-                "the primary-QRF worker binding."
-            )
-    predict_workers_raw = os.environ.get("POPULACE_FIT_PREDICT_WORKERS")
-    if predict_workers_raw is None or not predict_workers_raw.strip():
-        predict_workers = unset_predict_workers()
-        predict_workers_source = unset_predict_workers_resolution
-    else:
-        try:
-            predict_workers = int(predict_workers_raw)
-        except ValueError as error:
-            raise ValueError(
-                "POPULACE_FIT_PREDICT_WORKERS must be a positive integer for the "
-                "primary-QRF worker binding."
-            ) from error
-        if predict_workers < 1 or str(predict_workers) != predict_workers_raw:
-            raise ValueError(
-                "POPULACE_FIT_PREDICT_WORKERS must be a canonical positive "
-                "integer for the primary-QRF worker binding."
-            )
-        predict_workers_source = "environment_override"
-    return {
-        "POPULACE_FIT_N_JOBS": {
-            "configured": fit_jobs_raw,
-            "resolved": fit_jobs,
-        },
-        "POPULACE_FIT_PREDICT_WORKERS": {
-            "configured": predict_workers_raw,
-            "resolved": predict_workers,
-            "resolution": predict_workers_source,
-        },
-    }
-
-
-def audit_thread_controls() -> dict[str, object]:
-    """The thread counts this process would launch the worker with.
-
-    The run's resource plan records them too
-    (:mod:`microcosm.build.resource_plan`, tracker task 1.8 · 4).
-    """
-
-    return _thread_controls(
-        unset_predict_workers=_default_predict_workers,
-        unset_predict_workers_resolution=_PREDICT_WORKERS_FALLBACK,
-    )
-
-
 def _schema_4_thread_controls() -> dict[str, object]:
     """The same counts as schema-4 code recorded them.
 
@@ -1369,7 +1288,7 @@ def _schema_4_thread_controls() -> dict[str, object]:
     under ``"os_cpu_count_fallback"``.
     """
 
-    return _thread_controls(
+    return thread_controls(
         unset_predict_workers=lambda: os.cpu_count() or 1,
         unset_predict_workers_resolution=_SCHEMA_4_PREDICT_WORKERS_FALLBACK,
     )
@@ -1525,7 +1444,7 @@ def primary_qrf_worker_execution_binding() -> dict[str, object]:
     """
 
     # Checked before the attestation, so a malformed count fails fast.
-    thread_controls = audit_thread_controls()
+    thread_counts = audit_thread_controls()
     raw_executable = sys.executable
     executable = Path(raw_executable).absolute()
     # Execution bindings become mutable artifact payloads; their edits must
@@ -1541,7 +1460,7 @@ def primary_qrf_worker_execution_binding() -> dict[str, object]:
             "sys_prefix": str(Path(sys.prefix).absolute()),
             "argv_template_0": raw_executable,
         },
-        "audit_thread_controls": thread_controls,
+        "audit_thread_controls": thread_counts,
     }
     validate_primary_qrf_worker_execution_binding(
         result,

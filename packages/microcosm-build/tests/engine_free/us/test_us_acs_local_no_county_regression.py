@@ -15,18 +15,22 @@ import pandas as pd
 import pytest
 from scipy import sparse
 
-from microcosm.build.us_runtime.local_materialize_pool import (
-    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
-)
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build import us_population_tier
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    passing_self_employment_identity,
+)
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     load_tool_module,
 )
 from test_support.microcosm_build.us_local_materialize_pool import (
     materialize_stand_in,
 )
+
+#: The setting the materialize stage's pools read (``workers_setting`` of
+#: ``pool_planner.LOCAL_AREA_STAGES``, tracker task 3.1 · 2).
+LOCAL_MATERIALIZE_WORKERS = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
 
 _HT2 = "irs_soi.historic_table_2.state_broad_totals.v1"
 _CD = "irs_soi.congressional_district_2022.all_returns.v1"
@@ -348,7 +352,9 @@ def test_no_county_materialization_matches_pre_county_surface(
     monkeypatch.setattr(module, "_load_staging_frame", lambda *_, **__: frame)
     monkeypatch.setattr(module, "_require_local_hours", lambda *_: None)
     monkeypatch.setattr(
-        module, "_require_acs_self_employment_identity", lambda *_: None
+        module,
+        "_require_acs_self_employment_identity",
+        passing_self_employment_identity,
     )
     # microcosm#1019: the ACS take-up stage needs SPM-unit origin tags this
     # geography fixture does not carry; this test checks county hooks only.
@@ -366,6 +372,8 @@ def test_no_county_materialization_matches_pre_county_surface(
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_spm_units", lambda *_: None)
+    # This geography fixture has no pension columns.
+    monkeypatch.setattr(module, "_require_local_pensions", lambda *_: None)
     # Nor does it record the staging's engine, which materialize refuses
     # (microcosm#1661); the release-tool tests cover that refusal.
     monkeypatch.setattr(module, "_require_staging_engine", lambda *_a, **_k: None)
@@ -391,6 +399,14 @@ def test_no_county_materialization_matches_pre_county_surface(
         lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
     monkeypatch.setattr(module, "_write_aca_take_up", lambda *_: "stub")
+    # microcosm#1712 part B: likewise the SNAP take-up stage.
+    monkeypatch.setattr(module, "acs_local_snap_take_up_targets", lambda *_, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_snap_take_up",
+        lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
+    )
+    monkeypatch.setattr(module, "_write_snap_take_up", lambda *_: "stub")
     monkeypatch.setattr(module, "log", lambda *_: None)
 
     def materialize(_frame, specs, **_kwargs):
@@ -412,7 +428,7 @@ def test_no_county_materialization_matches_pre_county_surface(
     monkeypatch.setattr(
         module, "prepare_materialize_chunks", materialize_stand_in(module, materialize)
     )
-    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, "serial")
+    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS, "serial")
     captured = {}
 
     def checkpoint(_struct, matrix, specs, roles, directory):

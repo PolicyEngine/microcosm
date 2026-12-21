@@ -289,6 +289,7 @@ def stage_graph_evidence(
     submits the evidence's Orrery inputs once the bundle's commit lands.
     """
     from microcosm.build.staging_dataset import (
+        DEFAULT_STAGED_DATASET_PREFIX,
         StagedDatasetBundle,
         disabled_staged_dataset,
         local_only_staged_dataset,
@@ -297,7 +298,6 @@ def stage_graph_evidence(
     )
 
     from . import rowwise_staging
-    from .staging import UK_STAGED_DATASET_PREFIX
 
     if not (output / EVIDENCE_MANIFEST_NAME).is_file():
         return None
@@ -309,17 +309,20 @@ def stage_graph_evidence(
         output, run_id=run_id, manifest_name=EVIDENCE_MANIFEST_NAME
     )
     write_sidecars(
-        bundle, repository=repository, prefix=UK_STAGED_DATASET_PREFIX, telemetry=None
+        bundle,
+        repository=repository,
+        prefix=DEFAULT_STAGED_DATASET_PREFIX,
+        telemetry=None,
     )
     if mode == "local_only":
-        return local_only_staged_dataset(bundle, prefix=UK_STAGED_DATASET_PREFIX)
+        return local_only_staged_dataset(bundle, prefix=DEFAULT_STAGED_DATASET_PREFIX)
     assert repository is not None, "Remote staging requires a repository."
     # Nothing in the evidence directory is rewritten after the hand-over.
     return stage_bundle(
         bundle,
         emitter=rowwise_staging.bundle_emitter(),
         repository=repository,
-        prefix=UK_STAGED_DATASET_PREFIX,
+        prefix=DEFAULT_STAGED_DATASET_PREFIX,
         collector=rowwise_staging.bundle_provenance({}, build_id=build_id or run_id),
     ).delivery
 

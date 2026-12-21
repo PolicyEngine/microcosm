@@ -13,12 +13,18 @@ from types import SimpleNamespace
 import test_support.microcosm_build.uk_full_build_cli as support  # noqa: E402
 from microcosm.build import staging_dataset
 from microcosm.build.country_spec import load_country_spec
+from microcosm.build.stage_resource_use import StageResourceFile
 from microcosm.build.uk_runtime.geographic_expand import (
     GEOGRAPHIC_EXPAND_STAGE_NAME,
     UK_GEOGRAPHIC_CLONES,
     geographic_expand_operation_parameters,
 )
+from microcosm.build.uk_runtime.local_doctrine import UK_LOCAL_TARGET_WEIGHT_RULES
+from microcosm.build.uk_runtime.national_doctrine import (
+    UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS,
+)
 from microcosm.frame import WeightKind
+from test_support.microcosm_build.telemetry import steps_without_figures
 from test_support.microcosm_build.uk_full_build_cli import *
 
 #: The dense line's own geography and lineage flags, retired with its area
@@ -71,6 +77,44 @@ def test_the_spine_support_flags_are_a_release_check_and_bind_nothing(tmp_path):
         assert str(refused.value) == (
             f"--release-role national refuses the dense role's arguments: {flag}"
         )
+
+
+@pytest.mark.parametrize("role", ["dense", "national"])
+def test_a_build_stages_its_bundle_where_its_release_names(tmp_path, role):
+    """A remote build stages its bundle in the ``staged_bundle_repo`` the
+    dataset registry names for its release; ``--staged-dataset-repo-id``
+    names another."""
+    from microcosm.data.registry import spec_for_release
+
+    release = cli.uk_rowwise_posture(role).release_id
+    named = spec_for_release(release).staged_bundle_repo
+
+    assert arguments(tmp_path, role=role, staging=None).staged_dataset_repo_id == (
+        named
+    )
+    elsewhere = arguments(
+        tmp_path,
+        "--staged-dataset-repo-id",
+        "example/elsewhere",
+        role=role,
+        staging=None,
+    )
+    assert elsewhere.staged_dataset_repo_id == "example/elsewhere"
+
+
+def test_the_household_land_leave_is_dense_only(tmp_path):
+    """Only the dense line composes the household land leaf, so only its
+    requests take the leave to build without it (microcosm#1521): the dense
+    role accepts --allow-no-household-land, and the national role refuses it
+    by name."""
+    cli.validate_cli_args(arguments(tmp_path, "--allow-no-household-land"))
+    national = cli.parse_args(_national_argv(tmp_path, "--allow-no-household-land"))
+    with pytest.raises(ValueError) as refused:
+        cli.validate_cli_args(national)
+    assert str(refused.value) == (
+        "--release-role national refuses the dense role's arguments: "
+        "--allow-no-household-land"
+    )
 
 
 def test_the_constituency_vintage_flag_is_gone(tmp_path, capsys):
@@ -205,7 +249,9 @@ def test_the_build_id_rung_is_read_ahead_off_the_spine(tmp_path, capsys):
         (json.dumps({"sampling": None}), "f100"),
         (json.dumps({"sampling": {"fraction": 0.37}}), "f100"),
         (json.dumps({"sampling": "f010"}), "f100"),
+        (json.dumps({"sampling": {"fraction": 10**400}}), "f100"),
         ("{", "f100"),
+        ("[" * 200_000, "f100"),
     ):
         sidecar.write_text(text)
         assert cli._spine_rung_token(bound) == rung, text
@@ -261,7 +307,7 @@ def test_release_role_is_required_and_supplies_the_dense_posture(tmp_path):
     # The dense line's K is its spine's, set at preparation (microcosm#931);
     # the doctrine's clone count stays in the recorded doctrine bounds.
     assert args.n_clones is None
-    assert args.target_weight_rule == "nation_grain_family_equal_sqrt_count"
+    assert args.target_weight_rule == "nation_nested_loss_family_sized_sqrt_count"
     assert args.sample_seed == 578
     # Staging run files are committed at the run's start, result files and
     # end, so there is no upload interval.
@@ -273,16 +319,23 @@ def test_release_role_is_required_and_supplies_the_dense_posture(tmp_path):
     assert explicit._explicit_arguments == frozenset({"epochs", "n_clones"})
 
 
+#: The national role's rules that the dense role does not admit.
+_NATIONAL_ONLY_RULES = tuple(
+    rule
+    for rule in UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS
+    if rule not in UK_LOCAL_TARGET_WEIGHT_RULES
+)
+
+
 @pytest.mark.parametrize(
     ("extra", "needle"),
     [
         (["--target-loss-cap", "5"], "--target-loss-cap"),
         (["--allow-unpinned-feed"], "--allow-unpinned-feed"),
         (["--reference-h5", "reference.h5"], "--reference-h5"),
-        (["--target-weight-rule", "family_equal"], "--target-weight-rule family_equal"),
-        (
-            ["--target-weight-rule", "loss_family_equal"],
-            "--target-weight-rule loss_family_equal",
+        *(
+            (["--target-weight-rule", rule], f"--target-weight-rule {rule}")
+            for rule in _NATIONAL_ONLY_RULES
         ),
     ],
 )
@@ -1916,7 +1969,7 @@ def test_dense_dry_run_starts_and_finishes_hosted_telemetry(tmp_path, monkeypatc
     monkeypatch.setattr(
         cli,
         "start_telemetry_emitter",
-        lambda requested, *, build_id, run_kind, close_service_on_finish: (
+        lambda requested, *, build_id, run_kind, **options: (
             events.append(("start", build_id, run_kind)) or FakeEmitter()
         ),
     )
@@ -1960,7 +2013,7 @@ def test_dense_preflight_failure_is_reported_by_early_emitter(tmp_path, monkeypa
     monkeypatch.setattr(
         cli,
         "start_telemetry_emitter",
-        lambda requested, *, build_id, run_kind, close_service_on_finish: (
+        lambda requested, *, build_id, run_kind, **options: (
             events.append(("start", build_id, run_kind)) or FakeEmitter()
         ),
     )
@@ -2726,12 +2779,14 @@ def test_remote_staging_uploads_telemetry_and_the_bundle_in_one_commit(
     assert len(hub.commits) == 1
     sums_verify()
 
-    # Consumers fetch by run id and get digest-verified local files.
-    fetcher = load_tool("fetch_uk_staged_dataset")
+    # Consumers fetch by release and run id, the release's registry entry
+    # naming the repository, and get digest-verified local files.
+    fetcher = load_tool("fetch_staged_bundle")
     monkeypatch.setattr(fetcher, "_hub_api", lambda: hub)
     dest = tmp_path / "fetched"
     capsys.readouterr()
-    assert fetcher.main(["--run-id", run_id, "--dest", str(dest)]) == 0
+    argv = ["--release", "microcosm-uk-2024-25-dense", "--run-id", run_id]
+    assert fetcher.main([*argv, "--dest", str(dest)]) == 0
     listed = capsys.readouterr().out.splitlines()
     assert str(dest / dataset_name) in listed
     assert (dest / "sha256sums.txt").is_file()
@@ -3073,7 +3128,15 @@ def test_the_restage_tool_refuses_a_build_id_before_starting_an_emitter(
 ):
     run_dir, stager, started = _one_bundle_run(tmp_path, monkeypatch, manifest_extra)
     outcome = _restage_outcome(
-        stager, ["--run-dir", str(run_dir), "--run-id", "uk-attempt"]
+        stager,
+        [
+            "--run-dir",
+            str(run_dir),
+            "--run-id",
+            "uk-attempt",
+            "--repo-id",
+            "policyengine/populace-uk-private",
+        ],
     )
     assert "is not one the collector accepts" in outcome
     assert started == []
@@ -3289,16 +3352,19 @@ def test_the_restage_tool_takes_a_dense_build_id_from_its_logbook_row(
 
 
 @pytest.mark.parametrize(
-    "manifest_extra",
+    ("manifest_extra", "repository"),
     [
-        {},
-        {"release_id": "populace-uk-2023"},
-        {"release_id": "microcosm-us-2024-national"},
+        ({}, ("--repo-id", "policyengine/populace-uk-private")),
+        ({"release_id": "populace-uk-2023"}, ()),
+        (
+            {"release_id": "microcosm-us-2024-national"},
+            ("--repo-id", "policyengine/populace-uk-private"),
+        ),
     ],
     ids=["no release", "tagged release", "another country's release"],
 )
 def test_the_restage_tool_names_no_release_a_uk_build_cannot_publish_into(
-    tmp_path, monkeypatch, capsys, manifest_extra
+    tmp_path, monkeypatch, capsys, manifest_extra, repository
 ):
     """Only a UK release that publishes into build folders is a candidate
     release; otherwise the provenance names none, and the collector labels
@@ -3306,11 +3372,66 @@ def test_the_restage_tool_names_no_release_a_uk_build_cannot_publish_into(
     from microcosm_emitter_interface import CollectorProvenance
 
     _run_dir, request = _restage_one_bundle(
-        tmp_path, monkeypatch, manifest_extra, ("--run-id", "uk-attempt")
+        tmp_path, monkeypatch, manifest_extra, ("--run-id", "uk-attempt", *repository)
     )
     assert request.collector == CollectorProvenance(
         country_code="UK", build_id="uk-attempt", licensed_data=True, release=None
     )
+    assert request.repository == "policyengine/populace-uk-private"
+
+
+@pytest.mark.parametrize(
+    "release_id",
+    ["microcosm-uk-2024-25-national", "microcosm-uk-2024-25-dense", "populace-uk-2023"],
+)
+def test_the_restage_tool_stages_in_the_repository_the_release_names(
+    tmp_path, monkeypatch, capsys, release_id
+):
+    """Without ``--repo-id``, the bundle goes to the ``staged_bundle_repo``
+    the dataset registry names for the manifest's release."""
+    from microcosm.data.registry import spec_for_release
+
+    _run_dir, request = _restage_one_bundle(
+        tmp_path, monkeypatch, {"release_id": release_id}, ("--run-id", "uk-attempt")
+    )
+    assert request.repository == spec_for_release(release_id).staged_bundle_repo
+    assert request.prefix == "staged"
+
+
+def test_the_restage_tool_stages_where_repo_id_names(tmp_path, monkeypatch, capsys):
+    _run_dir, request = _restage_one_bundle(
+        tmp_path,
+        monkeypatch,
+        {"release_id": "microcosm-uk-2024-25-dense"},
+        ("--run-id", "uk-attempt", "--repo-id", "policyengine/populace-uk-elsewhere"),
+    )
+    assert request.repository == "policyengine/populace-uk-elsewhere"
+
+
+@pytest.mark.parametrize(
+    ("manifest_extra", "named"),
+    [
+        ({}, "records no release_id"),
+        ({"release_id": "microcosm-uk-2099-national"}, "no entry"),
+        ({"release_id": "microcosm-us-2024-national"}, "is a US release"),
+    ],
+    ids=["no release", "unregistered release", "another country's release"],
+)
+def test_the_restage_tool_asks_for_repo_id_when_the_registry_names_no_uk_repository(
+    tmp_path, monkeypatch, capsys, manifest_extra, named
+):
+    """A UK bundle never goes to another country's repository, or anywhere
+    the registry does not name, by default: the command stops before it
+    starts an emitter and asks for ``--repo-id``. A local-only re-stage
+    needs no repository."""
+    run_dir, stager, started = _one_bundle_run(tmp_path, monkeypatch, manifest_extra)
+    argv = ["--run-dir", str(run_dir), "--run-id", "uk-attempt"]
+    outcome = _restage_outcome(stager, argv)
+    assert named in outcome
+    assert "pass --repo-id" in outcome
+    assert started == []
+    assert _restage_outcome(stager, [*argv, "--local-only"]) == "staged"
+    assert started == []
 
 
 def test_the_restage_tool_hands_the_bundle_to_its_own_emitter(
@@ -3336,7 +3457,14 @@ def test_the_restage_tool_hands_the_bundle_to_its_own_emitter(
     }
     (run_dir / cli.MANIFEST_FILENAME).write_text(json.dumps(manifest))
     stager = load_tool("stage_uk_rowwise_candidate")
-    argv = ["--run-dir", str(run_dir), "--run-id", "uk-attempt"]
+    argv = [
+        "--run-dir",
+        str(run_dir),
+        "--run-id",
+        "uk-attempt",
+        "--repo-id",
+        "policyengine/populace-uk-private",
+    ]
     started: list[FakeEmitterClient] = []
 
     def emitter(**options):
@@ -3974,6 +4102,472 @@ def test_dense_validation_result_matches_emitted_run_status(
     ]
 
 
+def _spine_record(tmp_path, **fields) -> None:
+    """Write the stand-in spine's build record, beside ``spine.h5``."""
+    (tmp_path / "spine.build.json").write_text(json.dumps(fields))
+
+
+def test_a_dense_build_records_each_step_s_memory_and_cpu_figures(
+    tmp_path, monkeypatch, fake_telemetry_emitters
+):
+    """Tracker task 3.2 · 2: the local-area calibration plans its run with
+    the survey years and copies its spine's record names, read before the
+    run starts, and records each step's memory and CPU figures on its end
+    event, in the figures file in its --out folder and in its manifest."""
+    _spine_record(
+        tmp_path,
+        geographic_clone_count=5,
+        frs_vintages=["2022_23", "2023_24", "2024_25"],
+        sampling={"fraction": 1.0, "seed": None},
+    )
+
+    status, out = run_dense_main(tmp_path, monkeypatch)
+
+    assert status == 0
+    [emitter] = fake_telemetry_emitters
+    assert emitter.start_options["record_stage_resources"] is True
+    plan = emitter.start_options["resource_plan"]
+    assert plan["household_recipe"] == {"survey_years": 3, "household_copies": 5}
+    assert "sample" not in plan
+    assert steps_without_figures(emitter.events) == []
+    ended = emitter.completed_stage_resource_use()
+    assert "preflight" in [entry["stage_id"] for entry in ended]
+    manifest = json.loads((out / cli.MANIFEST_FILENAME).read_text())
+    assert manifest["resource_plan"] == plan
+    block = manifest["stage_resource_use"]
+    recorded = block["stages"]
+    # Rewritten once the staging run closed; the step open then ends later.
+    assert recorded and recorded == ended[: len(recorded)]
+    assert block["run_tree_peak_footprint_bytes"] >= max(
+        entry["tree_peak_footprint_bytes"] for entry in recorded
+    )
+    [figures] = (out / "stage-resource-use").iterdir()
+    assert figures.name == f"{emitter.run.run_id}.json"
+    assert json.loads(figures.read_text()) == ended
+
+
+def test_the_calibration_plans_its_run_from_its_spine_s_record(tmp_path):
+    from microcosm.build import host_resources
+
+    args = arguments(tmp_path)
+    _spine_record(
+        tmp_path,
+        geographic_clone_count=15,
+        frs_vintages=["2023_24", "2024_25"],
+        sampling={"fraction": 0.1, "seed": 7},
+    )
+    budget = host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+
+    binding = cli._early_spine_binding(args)
+    plan = cli._calibration_resource_plan(args, budget)
+
+    assert binding["geographic_clone_count"] == 15
+    assert binding["frs_vintages"] == ["2023_24", "2024_25"]
+    assert binding["sampling"]["fraction"] == 0.1
+    assert plan["household_recipe"] == {"survey_years": 2, "household_copies": 15}
+    assert plan["sample"] == {"fraction": 0.1, "households": None}
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        pytest.param(None, id="no record"),
+        pytest.param("{not json", id="not JSON"),
+        pytest.param("[]", id="no object"),
+        pytest.param('{"geographic_clone_count": "five"}', id="copies in words"),
+        pytest.param('{"geographic_clone_count": 1e999}', id="infinite copies"),
+        pytest.param(
+            '{"sampling": {"fraction": 0.1, "seed": 1e999}}', id="infinite seed"
+        ),
+        pytest.param(
+            '{"sampling": {"fraction": 1%s}}' % ("0" * 400),
+            id="fraction too large for a float",
+        ),
+        pytest.param("[" * 200_000, id="nested too deeply"),
+    ],
+)
+def test_a_spine_record_the_calibration_cannot_read_early_plans_no_recipe(
+    tmp_path, record
+):
+    """The build goes on: the spine's authentication refuses the record
+    later, as it does today."""
+    from microcosm.build import host_resources
+
+    args = arguments(tmp_path)
+    if record is not None:
+        (tmp_path / "spine.build.json").write_text(record)
+    budget = host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+
+    assert cli._early_spine_binding(args) is None
+    plan = cli._calibration_resource_plan(args, budget)
+    assert "household_recipe" not in plan and "sample" not in plan
+
+
+def test_a_spine_record_naming_no_copies_plans_no_recipe(tmp_path):
+    from microcosm.build import host_resources
+
+    args = arguments(tmp_path)
+    _spine_record(tmp_path, geographic_clone_count=0)
+    budget = host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+
+    plan = cli._calibration_resource_plan(args, budget)
+
+    assert "household_recipe" not in plan
+
+
+def test_a_calibration_from_a_spine_request_plans_no_recipe(tmp_path):
+    """It builds its own households in its own graph, so no record exists
+    before the run starts."""
+    request = SimpleNamespace(input_h5=None, input_sidecar=None)
+
+    assert cli._early_spine_binding(request) is None
+
+
+def test_a_refused_memory_budget_stops_a_calibration_before_its_first_step(
+    tmp_path, monkeypatch, fake_telemetry_emitters
+):
+    monkeypatch.setenv("MICROCOSM_MEMORY_BUDGET", "lots")
+
+    with pytest.raises(SystemExit) as refused:
+        run_dense_main(tmp_path, monkeypatch)
+
+    assert "MICROCOSM_MEMORY_BUDGET" in str(refused.value)
+    assert fake_telemetry_emitters == []
+
+
+@pytest.mark.parametrize("role", ["dense", "national"])
+@pytest.mark.parametrize("outcome", [0, "error", "interrupt"])
+def test_an_unavailable_emitter_still_ends_the_open_step(
+    tmp_path, monkeypatch, fake_telemetry_emitters, role, outcome
+):
+    """Every outcome reaches the adapter whether or not its emitter runs,
+    so the step open when the build ends gets its figures."""
+    from test_support.microcosm_build.telemetry import configure_fake_emitter
+
+    configure_fake_emitter(monkeypatch, modules=())
+    args = (
+        arguments(tmp_path)
+        if role == "dense"
+        else cli.parse_args(_national_argv(tmp_path))
+    )
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+    monkeypatch.setattr(cli, "_record_failure", lambda *args, **kwargs: None)
+    prepare_name = "prepare_full_build" if role == "dense" else "prepare_national_build"
+    execute_name = "execute_full_build" if role == "dense" else "execute_national_build"
+    monkeypatch.setattr(cli, prepare_name, lambda *args, **kwargs: object())
+
+    def execute(*args, **kwargs):
+        if outcome == "error":
+            raise ValueError("synthetic build error")
+        if outcome == "interrupt":
+            raise KeyboardInterrupt("synthetic interrupt")
+        return 0
+
+    monkeypatch.setattr(cli, execute_name, execute)
+    if outcome == "interrupt":
+        with pytest.raises(KeyboardInterrupt):
+            cli.main([])
+    else:
+        cli.main([])
+
+    [emitter] = fake_telemetry_emitters
+    assert not emitter.available
+    assert [
+        (entry["stage_id"], entry["status"])
+        for entry in emitter.completed_stage_resource_use()
+    ] == [("preflight", "completed" if outcome == 0 else "failed")]
+
+
+def test_an_unavailable_emitter_still_ends_a_refused_step(
+    tmp_path, monkeypatch, fake_telemetry_emitters
+):
+    from microcosm.build.gate_battery import GateBatteryBlockedError
+    from microcosm.build.uk_runtime import rowwise_staging
+    from test_support.microcosm_build.telemetry import configure_fake_emitter
+
+    configure_fake_emitter(monkeypatch, modules=())
+    args = arguments(tmp_path)
+    emitter = rowwise_staging.start_telemetry_emitter(
+        args,
+        build_id="refused-attempt",
+        pipeline=cli.posture_of(args).pipeline,
+        run_kind="calibration",
+        resource_plan=None,
+    )
+    emitter.transition_stage("release_check_evaluation")
+    refusal = GateBatteryBlockedError(
+        "terminal",
+        ["[uk_aggregate_admin] refused"],
+        tmp_path / "absent-report.json",
+        blocking_gate_ids=["uk_aggregate_admin"],
+    )
+
+    rowwise_staging.fail_staging_run_bundle(None, refusal)
+
+    assert [
+        (entry["stage_id"], entry["status"])
+        for entry in emitter.completed_stage_resource_use()
+    ] == [("release_check_evaluation", "completed")]
+
+
+def test_an_unavailable_emitter_still_ends_a_failed_staging_step(
+    tmp_path, monkeypatch, fake_telemetry_emitters
+):
+    from microcosm.build.uk_runtime import rowwise_staging
+    from test_support.microcosm_build.telemetry import configure_fake_emitter
+
+    configure_fake_emitter(monkeypatch, modules=())
+    args = arguments(tmp_path)
+    emitter = rowwise_staging.start_telemetry_emitter(
+        args,
+        build_id="failed-attempt",
+        pipeline=cli.posture_of(args).pipeline,
+        run_kind="calibration",
+        resource_plan=None,
+    )
+    emitter.transition_stage("output_bundle")
+
+    rowwise_staging.fail_staging_run_bundle(None, MemoryError("out of memory"))
+
+    assert [
+        (entry["stage_id"], entry["status"])
+        for entry in emitter.completed_stage_resource_use()
+    ] == [("output_bundle", "failed")]
+    assert rowwise_staging.active_emitter() is emitter
+
+
+@pytest.mark.parametrize("role", ["dense", "national"])
+@pytest.mark.parametrize(
+    "check",
+    ["preflight_staged_dataset", "resolve_predecessor", "create_staging_run_bundle"],
+)
+def test_a_refused_preflight_check_writes_nothing_into_out(
+    tmp_path, monkeypatch, fake_telemetry_emitters, role, check
+):
+    """Write access, the predecessor row and the staging run are checked
+    before anything is written into --out, figures file included, so a
+    refused attempt leaves --out as it was and a rerun is no retry
+    (``run_uk_cut``'s national step takes a ``build/`` folder for an
+    unfinished attempt). The refused step's figures are in its telemetry."""
+    args = (
+        arguments(tmp_path)
+        if role == "dense"
+        else cli.parse_args(_national_argv(tmp_path))
+    )
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+
+    def refuse(*positional, **options):
+        raise ValueError(f"synthetic refusal by {check}")
+
+    monkeypatch.setattr(cli, check, refuse)
+
+    with pytest.raises(ValueError, match="synthetic refusal"):
+        cli.main([])
+
+    out = Path(args.out)
+    assert not out.exists() or list(out.iterdir()) == []
+    [emitter] = fake_telemetry_emitters
+    assert [
+        (entry["stage_id"], entry["status"])
+        for entry in emitter.completed_stage_resource_use()
+    ] == [("preflight", "failed")]
+
+
+@pytest.mark.parametrize("role", ["dense", "national"])
+def test_an_out_inside_a_source_folder_gets_no_figures_file(
+    tmp_path, monkeypatch, fake_telemetry_emitters, role
+):
+    """A build whose --out would alter a declared source folder is refused
+    and writes nothing there, figures file included: a new file would change
+    the folder's content key. The refused step's figures are in its
+    telemetry."""
+    ledger = tmp_path / "ledger"
+    ledger.mkdir()
+    (ledger / "consumer_facts.jsonl").write_text("{}\n")
+    out = ledger / "out"
+    if role == "national":
+        args = cli.parse_args(_national_argv(tmp_path, "--out", str(out)))
+        monkeypatch.setattr(cli, "prepare_national_build", lambda args, **options: None)
+    else:
+        args = arguments(tmp_path, "--out", str(out), "--ledger-facts", str(ledger))
+        build = replace(prepared(tmp_path), sources={"ledger": ledger})
+        monkeypatch.setattr(cli, "prepare_full_build", lambda args, **options: build)
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+
+    assert cli.main([]) == 1
+
+    assert [entry.name for entry in ledger.iterdir()] == ["consumer_facts.jsonl"]
+    [emitter] = fake_telemetry_emitters
+    assert emitter.completed_stage_resource_use()[-1]["status"] == "failed"
+
+
+@pytest.mark.parametrize("role", ["dense", "national"])
+def test_a_build_that_fails_while_it_prepares_keeps_its_step_figures(
+    tmp_path, monkeypatch, fake_telemetry_emitters, role
+):
+    args = (
+        arguments(tmp_path)
+        if role == "dense"
+        else cli.parse_args(_national_argv(tmp_path))
+    )
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+
+    def refuse(*positional, **options):
+        raise ValueError("synthetic refusal while preparing")
+
+    monkeypatch.setattr(cli, "prepare_full_build", refuse)
+    monkeypatch.setattr(cli, "prepare_national_build", refuse)
+
+    assert cli.main([]) == 1
+
+    files = Path(args.out) / "build" if role == "national" else Path(args.out)
+    assert (files / "failure.json").is_file()
+    [figures] = (files / "stage-resource-use").iterdir()
+    [emitter] = fake_telemetry_emitters
+    entries = json.loads(figures.read_text())
+    assert entries == emitter.completed_stage_resource_use()
+    assert [(entry["stage_id"], entry["status"]) for entry in entries] == [
+        ("preflight", "failed")
+    ]
+
+
+def test_the_national_build_keeps_its_figures_file_while_it_prepares(
+    tmp_path, monkeypatch, fake_telemetry_emitters
+):
+    """Its output check reads the arguments alone, so a national build stopped
+    for lack of memory while it loads its input leaves its figures too."""
+    args = cli.parse_args(_national_argv(tmp_path))
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+    kept = []
+
+    def prepare(*positional, **options):
+        [emitter] = fake_telemetry_emitters
+        emitter.transition_stage("input_pinning")
+        [figures] = (Path(args.out) / "build" / "stage-resource-use").iterdir()
+        kept.extend(entry["stage_id"] for entry in json.loads(figures.read_text()))
+        raise ValueError("synthetic refusal while preparing")
+
+    monkeypatch.setattr(cli, "prepare_national_build", prepare)
+
+    assert cli.main([]) == 1
+    assert kept == ["preflight"]
+
+
+def test_the_local_area_build_keeps_its_figures_file_while_its_graph_runs(
+    tmp_path, monkeypatch, fake_telemetry_emitters
+):
+    """A local-area build stopped for lack of memory while its graph runs
+    writes no record: the steps that ended by then are in its figures file."""
+    original_run = cli.run_graph
+    kept = []
+
+    def run_graph(*positional, **options):
+        [figures] = (tmp_path / "out" / "stage-resource-use").iterdir()
+        [emitter] = fake_telemetry_emitters
+        kept.append(
+            (json.loads(figures.read_text()), emitter.completed_stage_resource_use())
+        )
+        return original_run(*positional, **options)
+
+    monkeypatch.setattr(cli, "run_graph", run_graph)
+
+    status, _ = run_dense_main(tmp_path, monkeypatch)
+
+    assert status == 0
+    assert kept
+    for in_file, ended in kept:
+        assert ended and in_file == ended
+
+
+@pytest.mark.parametrize("interrupted", ["first write", "before the attempt holds it"])
+def test_an_interrupt_while_the_figures_file_opens_repeats_no_step(
+    tmp_path, monkeypatch, fake_telemetry_emitters, interrupted
+):
+    """The failure path opens the file again when an interrupt stopped the
+    build while it opened it; each step that ended is still there once."""
+    args = arguments(tmp_path)
+    build = prepared(tmp_path)
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+
+    def prepare(*positional, **options):
+        [emitter] = fake_telemetry_emitters
+        for stage_id in ("input_pinning", "graph_compilation", "sampling"):
+            emitter.transition_stage(stage_id)
+        return build
+
+    monkeypatch.setattr(cli, "prepare_full_build", prepare)
+    owner, name = (
+        (StageResourceFile, "_write")
+        if interrupted == "first write"
+        else (cli, "keep_stage_resource_file")
+    )
+    original = getattr(owner, name)
+    calls = []
+
+    def interrupt_the_first_call(*positional, **options):
+        result = original(*positional, **options)
+        calls.append(name)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        return result
+
+    monkeypatch.setattr(owner, name, interrupt_the_first_call)
+
+    with pytest.raises(KeyboardInterrupt):
+        cli.main([])
+
+    [figures] = (Path(args.out) / "stage-resource-use").iterdir()
+    [emitter] = fake_telemetry_emitters
+    entries = json.loads(figures.read_text())
+    assert entries == emitter.completed_stage_resource_use()
+    assert [(entry["stage_id"], entry["status"]) for entry in entries] == [
+        ("preflight", "completed"),
+        ("input_pinning", "completed"),
+        ("graph_compilation", "completed"),
+        ("sampling", "failed"),
+    ]
+
+
+def test_a_calibration_resumed_from_a_stored_size_search_plans_no_recipe(
+    tmp_path, monkeypatch, fake_telemetry_emitters
+):
+    """With ``--resume-size-checkpoint`` the calibration imports a stored
+    size search and skips the dense solve and the search, so its figures are
+    not a whole build's: its plan names no household recipe, and the
+    per-stage cost model's readings skip the run for that (tracker task
+    3.2 · 1). The sample its spine's record names is still recorded."""
+    _spine_record(
+        tmp_path,
+        geographic_clone_count=5,
+        frs_vintages=["2022_23", "2023_24", "2024_25"],
+        sampling={"fraction": 0.1, "seed": 7},
+    )
+    args = arguments(
+        tmp_path,
+        "--dataset-households",
+        "1000",
+        "--resume-size-checkpoint",
+        str(tmp_path / "size-checkpoint"),
+    )
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+    monkeypatch.setattr(cli, "prepare_full_build", lambda *args, **kwargs: object())
+    monkeypatch.setattr(cli, "execute_full_build", lambda *args, **kwargs: 0)
+
+    assert cli.main([]) == 0
+
+    [emitter] = fake_telemetry_emitters
+    plan = emitter.start_options["resource_plan"]
+    assert "household_recipe" not in plan
+    assert plan["sample"] == {"fraction": 0.1, "households": None}
+    assert args._resource_plan == plan
+
+
 @pytest.mark.parametrize("role", ["dense", "national"])
 @pytest.mark.parametrize("outcome", [0, 7, "error", "interrupt"])
 def test_build_lifecycle_handles_returned_errors_and_exceptions(
@@ -4051,7 +4645,13 @@ def test_staging_bundle_finalization_does_not_complete_hosted_run(
     from microcosm.build.uk_runtime import rowwise_staging
 
     args = arguments(tmp_path)
-    emitter = rowwise_staging.start_telemetry_emitter(args, build_id="cleanup-only")
+    emitter = rowwise_staging.start_telemetry_emitter(
+        args,
+        build_id="cleanup-only",
+        pipeline=cli.posture_of(args).pipeline,
+        run_kind="calibration",
+        resource_plan=None,
+    )
     rowwise_staging.finalize_staging_run_bundle(args, None)
     assert emitter.events == []
     assert emitter.available
@@ -4466,7 +5066,7 @@ def test_the_doctrine_is_k5_on_three_frs_years_2000_epochs_nation_grain():
     assert doctrine.UK_LOCAL_FRS_YEARS == ("2022_23", "2023_24", "2024_25")
     assert doctrine.UK_LOCAL_SOLVE_EPOCHS == 2000
     assert doctrine.UK_LOCAL_SOLVE_DOCTRINE.target_weight_rule == (
-        "nation_grain_family_equal_sqrt_count"
+        "nation_nested_loss_family_sized_sqrt_count"
     )
     assert doctrine.UK_LOCAL_MAX_WEIGHT_RATIO == 10.0
 

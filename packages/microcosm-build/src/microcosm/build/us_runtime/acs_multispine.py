@@ -70,6 +70,11 @@ from microcosm.build.us_runtime.acs_local_receipt_anchors import (
 from microcosm.build.us_runtime.acs_local_se_health_premiums import (
     with_acs_local_se_health_premiums,
 )
+from microcosm.build.us_runtime.acs_local_snap_asset_predictors import (
+    ACS_LOCAL_SNAP_ASSET_PREDICTORS_KEY,
+    require_acs_snap_asset_donor,
+    transfer_acs_snap_asset_draws,
+)
 from microcosm.build.us_runtime.acs_local_spm_units import (
     split_acs_adult_nonrelative_spm_units,
 )
@@ -102,6 +107,7 @@ from microcosm.build.us_runtime.acs_transfer import (
     ASEC_PUF_DONOR_SPINE,
     DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT,
     TargetFamilies,
+    normalize_acs_pension_donor,
     transfer_acs_inputs,
 )
 from microcosm.build.us_runtime.base_pool import (
@@ -182,6 +188,7 @@ def build_optional_acs_multispine(
     wic_take_up: bool = False,
     semp_covers_partnership_income: bool = False,
     tax_scale_predictors: bool = False,
+    snap_asset_predictors: bool = False,
     tips_donor: AcsLocalDonor | None = None,
     overtime_donor: AcsLocalDonor | None = None,
     auto_loans_donor: AcsLocalDonor | None = None,
@@ -289,6 +296,20 @@ def build_optional_acs_multispine(
     other call, the receipt is ``provenance["acs_local_tax_scale_predictors"]``
     and the tax call's resolved channel is
     ``fit_configuration["tax_families_donor_channel"]``.
+    ``snap_asset_predictors`` (the ACS local lane, microcosm#1712) draws
+    ``bank_account_assets``, ``bond_assets`` and ``stock_assets`` again after
+    the shared transfer, in a call of their own whose person family also
+    reads household SNAP receipt (donor ``receives_snap``, ACS ``FS``)
+    (:func:`~microcosm.build.us_runtime.acs_local_snap_asset_predictors.transfer_acs_snap_asset_draws`).
+    The shared calls run as without the switch, so every other target keeps
+    its draws; the asset call fits on ``donor_channel``, the rows of the
+    shared call that drew the three, with the same seed. It requires
+    ``native_receipt_anchors``, whose source check reads ``FS`` before any
+    fit and whose anchor keeps ``receives_snap`` consistent with it, and the
+    donor's SPM units must carry a readable ``receives_snap`` (checked before
+    the ACS spine is loaded). The weeks pass after it reads no asset. Its
+    receipt is ``provenance["acs_local_snap_asset_predictors"]`` and its
+    resolved channel ``fit_configuration["snap_asset_donor_channel"]``.
     ``tips_donor``, ``overtime_donor`` and ``auto_loans_donor`` (the ACS
     local lane, microcosm#1720) run the donor release's own SIPP tip, CPS ORG
     wage and FLSA premium, and SCF car-loan functions on the ACS rows, in
@@ -372,6 +393,17 @@ def build_optional_acs_multispine(
             "The ACS local overtime step reads the exemption flags the "
             "status-inputs step writes; pass status_inputs=True (microcosm#1720)."
         )
+    if snap_asset_predictors:
+        # Local lane only (microcosm#1712): ACS FS is read through the
+        # receipt anchor's source check before any fit, and the anchor keeps
+        # receives_snap consistent with it after the asset call.
+        if not native_receipt_anchors:
+            raise ValueError(
+                "The SNAP asset predictor reads ACS FS, which the receipt anchor "
+                "checks and applies; pass native_receipt_anchors=True "
+                "(microcosm#1712)."
+            )
+        require_acs_snap_asset_donor(base)
     raw_acs, loader_metadata = build_acs_pums_unit_frame(
         source,
         chunksize=chunksize,
@@ -525,7 +557,8 @@ def build_optional_acs_multispine(
     hours_donor_channel = None
     hours_source = None
     usual_hours = "weekly_hours_worked_before_lsr"
-    needs_hours = (hours_donor is not None or hours_donor_factory is not None) and (
+    hours_donor_given = hours_donor is not None or hours_donor_factory is not None
+    needs_hours = hours_donor_given and (
         usual_hours not in mapped_frame.person
         or mapped_frame.person[usual_hours].isna().any()
     )
@@ -554,6 +587,8 @@ def build_optional_acs_multispine(
         hours_imputed_inputs = tuple(hours_transfer.imputed_inputs)
         hours_donor_channel = hours_transfer.resolved_donor_channel
         del hours_transfer
+    # The hours donor serves the hours fit alone; let it go before the join.
+    hours_donor = None
     income_fit_records = ()
     income_imputed_inputs = ()
     income_receipt = None
@@ -619,6 +654,13 @@ def build_optional_acs_multispine(
         esi_imputed_inputs = tuple(esi_transfer.imputed_inputs)
         esi_donor_channel = esi_transfer.resolved_donor_channel
         del esi_transfer, esi_donor
+    # The donor also supplies the base rows of the pool. Keep the synthetic
+    # federal zeros on both sides of the transfer, including the tax-scale call.
+    if target_families is None or any(
+        "taxable_public_pension_income" in columns
+        for columns in target_families.get("person", {}).values()
+    ):
+        base = normalize_acs_pension_donor(base)
     tax_scale_receipt = None
     if tax_scale_predictors:
         # Local lane only (microcosm#2022, tax-only): the shared plan in two
@@ -657,6 +699,26 @@ def build_optional_acs_multispine(
             ),
         )
     del mapped_frame
+    snap_asset_receipt = None
+    if snap_asset_predictors:
+        # Local lane only (microcosm#1712): the shared calls have drawn every
+        # target as without the switch; the three liquid assets are drawn
+        # again in a call of their own that reads household SNAP receipt, on
+        # the rows of the shared call that drew them. Before the weeks pass,
+        # which reads no asset, and before pooling, so no donor row is drawn.
+        snap_assets = transfer_acs_snap_asset_draws(
+            transferred,
+            base,
+            seed=seed,
+            target_families=target_families,
+            donor_spine=donor_spine,
+            donor_channel=donor_channel,
+            n_estimators=n_estimators,
+            max_targets_per_fit=max_targets_per_fit,
+        )
+        transferred = snap_assets.transfer
+        snap_asset_receipt = snap_assets.receipt
+        del snap_assets
     adult_care_gate = _require_recipient_adult_care_structure(transferred.frame)
     weeks_deferrals_frame = None
     weeks_deferrals_fit_records = ()
@@ -892,7 +954,7 @@ def build_optional_acs_multispine(
         provenance["acs_local_weeks_deferrals"] = _json_ready_mapping(
             weeks_deferrals_receipt
         )
-    if hours_donor is not None or hours_donor_factory is not None:
+    if hours_donor_given:
         provenance["fit_configuration"]["hours_donor_channel"] = hours_donor_channel
         provenance["local_hours_source"] = hours_source
     if modeled_hours is not None:
@@ -917,6 +979,15 @@ def build_optional_acs_multispine(
         )
         provenance[ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY] = _json_ready_mapping(
             tax_scale_receipt
+        )
+    if snap_asset_receipt is not None:
+        # The three liquid assets' rows; the shared call that drew them
+        # first fitted on the same rows, which the receipt checks.
+        provenance["fit_configuration"]["snap_asset_donor_channel"] = (
+            snap_asset_receipt["resolved_donor_channel"]
+        )
+        provenance[ACS_LOCAL_SNAP_ASSET_PREDICTORS_KEY] = _json_ready_mapping(
+            snap_asset_receipt
         )
     if receipt_anchors is not None:
         provenance["acs_local_receipt_anchors"] = _json_ready_mapping(receipt_anchors)

@@ -141,6 +141,22 @@ def test_the_sample_mode_refuses_settings_it_cannot_use(
     assert not (tmp_path / "run_root").exists()
 
 
+def test_the_sample_mode_refuses_a_base_from_another_run(tmp_path: Path) -> None:
+    """A sample draws its base from SAMPLE_BASE_H5, so a release on another
+    run's accepted base (BASE_FROM_RUN, microcosm#1928) is refused with it,
+    before the run root is made."""
+    run = tmp_path / "earlier" / "run-123456789abc"
+    (run / "base-sup").mkdir(parents=True)
+    (run / "base-sup" / "ACCEPTED").write_text("returncode=0\n")
+    (run / "base.sha256").write_text(f"{'a' * 64}  base.h5\n")
+    overrides = {**SAMPLE_SETTINGS, "BASE_FROM_RUN": str(run)}
+    result = run_driver_settings(tmp_path, overrides, "\necho PASSED\n", ("--sample",))
+    assert result.returncode == 64, result.stdout.decode() + result.stderr.decode()
+    assert "BASE_FROM_RUN does not combine with --sample" in result.stderr.decode()
+    assert b"PASSED" not in result.stdout
+    assert not (tmp_path / "run_root").exists()
+
+
 def test_the_sample_mode_turns_staging_off(tmp_path: Path) -> None:
     """Whatever the settings file says for a full build, a sample run stages
     nothing. It sets no memory figure of its own: as in a full build, a stage
@@ -295,6 +311,7 @@ def test_the_release_reads_the_sample_with_its_receipt(mode: str) -> None:
         "SSI": "/fixture/ssi.json",
         "SSI_SHA": "b" * 64,
         "SCF": "/fixture/scf.dta",
+        "EXPORT_MASS_REF_RECORD": "/fixture/run/reference/input_mass_reference.json",
         "REL_OUT": "/fixture/release-out",
         "RID": "fixture-release",
         "REL_CKPT": "/fixture/checkpoints",
@@ -309,6 +326,10 @@ def test_the_release_reads_the_sample_with_its_receipt(mode: str) -> None:
     assert result.returncode == 0, result.stderr
     argv = result.stdout.rstrip("\0").split("\0")
     assert argv[_position(argv, "--base-h5") + 1] == "/fixture/run/sample/base.h5"
+    # A sample run compares its export with the reference its run resolved, as
+    # a full run does (microcosm#2133).
+    reference = _position(argv, "--export-input-mass-reference-record")
+    assert argv[reference + 1] == "/fixture/run/reference/input_mass_reference.json"
     assert "--no-staging" in argv
     if mode == "sample":
         receipt = _position(argv, "--sample-receipt")
@@ -413,7 +434,8 @@ def test_the_commit_check_needs_the_sampler_and_the_release_s_receipt_flag(
     release_flags = (
         "--base-h5 --ledger-facts --ledger-facts-sha256 "
         "--qrf-tail-concentration-exclusions --ssi-take-up-prior-weight-basis "
-        "--ssi-take-up-prior-weight-basis-sha256 --scf-summary-extract --out "
+        "--ssi-take-up-prior-weight-basis-sha256 --scf-summary-extract "
+        "--export-input-mass-reference-record --out "
         "--release-id --checkpoint-root --seed --no-staging"
     ).split()
 

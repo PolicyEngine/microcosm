@@ -41,8 +41,7 @@ from microcosm.build.uk_runtime.weighted_integrity import (
 TEST_MIN_ESS_FRACTION = 0.01
 TEST_MAX_TO_MEDIAN_WEIGHT_RATIO = 1_151.2542195939373
 VALIDATE_REFERENCE = (
-    "microcosm.build.uk_runtime.weighted_integrity."
-    "_validate_input_mass_reference_for_descriptor"
+    "microcosm.build.input_mass_policy.validate_input_mass_reference_for_descriptor"
 )
 
 

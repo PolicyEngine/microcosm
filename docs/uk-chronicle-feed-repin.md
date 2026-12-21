@@ -559,3 +559,44 @@ register and the release input coverage manifest change only their source digest
 fixture moves the stage contract hashes of the 21 stages that bind vendored resources, and regenerates
 byte-identically. The high-value home stock and the conditioned atomic-area supports pass their
 feed-input checks on the new pin, so neither is rebuilt.
+
+The `5eae9a7b` re-pin (microcosm#2116) is the merge of PolicyEngine/chronicle#498 into Chronicle
+main. The same branch first re-pinned to `0aba8c73`, the merge of PolicyEngine/chronicle#494. Main
+gets both re-pins in one merge, so this entry covers the whole move from `e4d46c93`.
+
+PolicyEngine/chronicle#494 adds two Welsh packages from StatsWales exports that Chronicle already
+pins, 3,154 facts in all. The first gives the average Band D council tax and its county council,
+community council and police elements, for Wales and its 22 billing authorities from 1996-97 to
+2026-27 (2,970 facts). The second gives the CT1 council tax base (line E5) and the Band D equivalents
+before the collection rate (line E1) for 2023-24 to 2026-27 (184 facts).
+
+PolicyEngine/chronicle#498 adds 888 English facts from MHCLG's Council Tax levels set by local
+authorities in England, Table 10, for England's 296 billing authorities. Line 4, the council tax
+base after the council tax reduction scheme, comes for 2025-26 and 2026-27 (592 facts). Line 17, the
+average Band D for the area of the billing authority, comes for 2025-26 from the 2025-26 table (296
+facts). These replace the 2025-26 rows of the 2026-27 table, which read line 16(d), the 2026-27
+combined authority precept, and were 0 for 272 authorities. Table 10 prints lines 16 and 17 for its
+own year only.
+
+That is 2,164,583 rows in all, under the same row contract. A row-by-row diff with `e4d46c93` finds
+3,746 more rows: the 3,154 Welsh facts and the 592 facts of line 4. The 296 replaced rows keep their
+semantic keys. No other value moves, and the other 2,072 rows of England's 2026-27 table change only
+their record-set spec hash. The council tax collection check reads the new facts to carry a published
+total to a later year; no build reads them. The land leaf reads each nation's 2026-27 Band D by its
+table's spec (`levels_england.fy2026`, `levels_wales.band_d`), so it still sees one row per
+authority.
+
+The national and local references and both compile-parity receipts regenerate byte-identically. The
+national membership moves its feed label and the candidate counts of two groups of dwelling stock
+targets. Each of the ten Welsh targets matches 140 more facts. In each of the nine English targets,
+each regional candidate matches one more fact for each of its billing authorities at or before the
+target period, and two more overall: line 4 for 2025-26 and 2026-27. Every target resolves to the same
+fact. The local membership moves its feed label and the 1,263 DESNZ constituency keys, each to the
+same record. Every vendored resource changes only its pin stamps, and the DESNZ constituency resource
+keeps the same 2,526 rows and values, with new keys and input digests. The local census, the
+validation-level register and the release input coverage manifest change only their source digests.
+The charter-H2 fixture moves only the stage contract hashes of 24 stages. The high-value home stock
+and the conditioned atomic-area supports pass their feed-input checks on the new pin, so neither is
+rebuilt. The two slowest feed checks, `test_uk_ledger_fact_vendoring.py` and
+`test_uk_target_references.py`, ran on `0aba8c73` and not again on `5eae9a7b`: the second move
+changes only English council tax rows that no build reads.

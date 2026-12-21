@@ -1,11 +1,11 @@
 {
- "compiled_count": 1721,
+ "compiled_count": 1737,
  "counts_by_kind": {
   "calibration_drift": 564,
   "fixture_only": 44,
-  "ledger_only": 1128
+  "ledger_only": 1144
  },
- "difference_count": 1736,
+ "difference_count": 1752,
  "differences": [
   {
    "fixture_value": 1608000.0,
@@ -6316,8 +6316,120 @@
   },
   {
    "kind": "ledger_only",
+   "ledger_value": 114091772.54037693,
+   "name": "hmrc.spi_scotland_property.amount_100000_to_150000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 189524371.03580916,
+   "name": "hmrc.spi_scotland_property.amount_150000_and_over",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 197540261.46105826,
+   "name": "hmrc.spi_scotland_property.amount_20000_to_30000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 205155006.31318378,
+   "name": "hmrc.spi_scotland_property.amount_30000_to_40000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 229272560.31278357,
+   "name": "hmrc.spi_scotland_property.amount_40000_to_50000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 294853596.1288746,
+   "name": "hmrc.spi_scotland_property.amount_50000_to_70000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 186764485.64477384,
+   "name": "hmrc.spi_scotland_property.amount_70000_to_100000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 106876377.935689,
+   "name": "hmrc.spi_scotland_property.amount_under_20000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
    "ledger_value": 144331.06267029973,
    "name": "hmrc.spi_scotland_property.taxpayers",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 7887.4741710927,
+   "name": "hmrc.spi_scotland_property.taxpayers_100000_to_150000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 6709.121019360788,
+   "name": "hmrc.spi_scotland_property.taxpayers_150000_and_over",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 24149.632847391425,
+   "name": "hmrc.spi_scotland_property.taxpayers_20000_to_30000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 23667.93332085151,
+   "name": "hmrc.spi_scotland_property.taxpayers_30000_to_40000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 23538.09275677016,
+   "name": "hmrc.spi_scotland_property.taxpayers_40000_to_50000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 27257.612460925626,
+   "name": "hmrc.spi_scotland_property.taxpayers_50000_to_70000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 13703.926112367326,
+   "name": "hmrc.spi_scotland_property.taxpayers_70000_to_100000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 17417.26998154021,
+   "name": "hmrc.spi_scotland_property.taxpayers_under_20000",
    "period": 2025,
    "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
   },

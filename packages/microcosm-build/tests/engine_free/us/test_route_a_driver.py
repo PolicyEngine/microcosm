@@ -58,6 +58,7 @@ def _release_result(
         "SSI": "/fixture/ssi.json",
         "SSI_SHA": "b" * 64,
         "SCF": "/fixture/scf.dta",
+        "EXPORT_MASS_REF_RECORD": "/fixture/reference/input_mass_reference.json",
         "REL_OUT": "/fixture/release-out",
         "RID": "fixture-release",
         "REL_CKPT": "/fixture/checkpoints",
@@ -105,7 +106,7 @@ def _example_extra_args() -> str:
         [
             "bash",
             "-c",
-            "PE=/fixture; EXPORT_MASS_REF_H5=/fixture/mass.h5; unset RELEASE_EXTRA_ARGS; "
+            "PE=/fixture; unset RELEASE_EXTRA_ARGS; "
             f". {source}; "
             'printf "%s" "$RELEASE_EXTRA_ARGS"',
         ],
@@ -1705,9 +1706,12 @@ def _after_the_release_stage(
     tier: str = "certified",
     owners: str = "",
     blocked: str = "0",
+    base_from_run: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run the driver from the release stage's acceptance to the certify
-    stage, on a release stage that exited ``returncode``."""
+    stage, on a release stage that exited ``returncode``. ``base_from_run``,
+    when given, is the run whose accepted base the build used; otherwise the
+    setting is left unset, as in a driver from before it existed."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     start = source.index('[ -f "$REL_OUT/build_record.json" ] || fail')
     end = source.index("wait_prior_supervisor certify\n")
@@ -1738,6 +1742,8 @@ def _after_the_release_stage(
         "LOG": str(run_root / "route_a.log"),
         "MODE": "run",
     }
+    if base_from_run is not None:
+        settings["BASE_FROM_RUN"] = base_from_run
     # The driver's own log, fail and sha_of, so the run is the driver's.
     helpers = source[source.index("log() {") : source.index("free_bytes() {")]
     script = "set -u\n"
@@ -2142,11 +2148,8 @@ def test_a_build_rerun_with_other_settings_is_refused_until_rebuild() -> None:
     assert '"inputs=$INPUTS_KEY"' in source
 
 
-def _inputs_key(tmp_path: Path, **changes: str) -> str:
+def _inputs_key_result(tmp_path: Path, **changes: str):
     """release_inputs_key over a fixture's inputs, with ``changes`` applied."""
-    reference = tmp_path / "reference.h5"
-    if not reference.exists():
-        reference.write_bytes(b"reference")
     settings = {
         "STORAGE": "/fixture/storage",
         "EDU": "/fixture/edu",
@@ -2164,7 +2167,8 @@ def _inputs_key(tmp_path: Path, **changes: str) -> str:
         "SSI_SHA": "d" * 64,
         "SCF": "/fixture/scf.dta",
         "BASE_SHA": "e" * 64,
-        "EXPORT_MASS_REF_H5": str(reference),
+        # resolve_export_mass_reference sets it from the run's record.
+        "EXPORT_MASS_REF_SHA": hashlib.sha256(b"reference").hexdigest(),
     }
     for name in (
         "ASEC_2025_SHA",
@@ -2176,11 +2180,21 @@ def _inputs_key(tmp_path: Path, **changes: str) -> str:
     ):
         settings[name] = "f" * 64
     settings.update(changes)
-    result = _run_functions(
-        ["input_rows", "sha_of", "release_inputs_key"],
+    return _run_functions(
+        [
+            "input_rows",
+            "base_input_rows",
+            "release_input_rows",
+            "sha_of",
+            "release_inputs_key",
+        ],
         settings,
         "release_inputs_key\n",
     )
+
+
+def _inputs_key(tmp_path: Path, **changes: str) -> str:
+    result = _inputs_key_result(tmp_path, **changes)
     assert result.returncode == 0, result.stderr
     key = result.stdout.strip()
     assert re.fullmatch(r"[0-9a-f]{64}", key), key
@@ -2190,9 +2204,10 @@ def _inputs_key(tmp_path: Path, **changes: str) -> str:
 def test_the_rerun_guard_keys_the_files_the_release_reads(tmp_path: Path) -> None:
     """The rerun guard compares the digests of what the release reads by
     path beside its command: a QRF tail register edited in place with a new
-    QRF_TAIL_EXCLUSIONS_SHA, an export reference replaced in place or a
+    QRF_TAIL_EXCLUSIONS_SHA, another export input-mass reference record or a
     rebuilt base changes the key; a base-only input does not (review of
-    #1676)."""
+    #1676). Without the run's resolved record there is no key, so no release
+    starts (microcosm#2088)."""
     same = _inputs_key(tmp_path)
     assert _inputs_key(tmp_path) == same
     assert _inputs_key(tmp_path, QRF_TAIL_EXCLUSIONS_SHA="9" * 64) != same
@@ -2200,8 +2215,9 @@ def test_the_rerun_guard_keys_the_files_the_release_reads(tmp_path: Path) -> Non
     assert _inputs_key(tmp_path, SSI_SHA="7" * 64) != same
     # The base's own inputs belong to the base, which --rebuild keeps.
     assert _inputs_key(tmp_path, LADDER_SHA="6" * 64) == same
-    (tmp_path / "reference.h5").write_bytes(b"replaced in place")
-    assert _inputs_key(tmp_path) != same
+    other = hashlib.sha256(b"another reference").hexdigest()
+    assert _inputs_key(tmp_path, EXPORT_MASS_REF_SHA=other) != same
+    assert _inputs_key_result(tmp_path, EXPORT_MASS_REF_SHA="").returncode != 0
 
 
 def _rebuild(
@@ -2575,47 +2591,227 @@ def test_check_commit_refuses_a_driver_that_is_not_the_build_commits(
     )
 
 
-@pytest.mark.parametrize("present", [True, False])
-def test_the_export_reference_is_read_before_any_stage(
-    tmp_path: Path, present: bool
-) -> None:
-    """The rerun key hashes the export input-mass reference, so the input
-    check reads it first, at --resolve and before the base, with no pin to
-    match: a file it cannot read stops the run in minutes, not after the
-    base (review of #1676)."""
-    reference = tmp_path / "reference.h5"
-    if present:
-        reference.write_bytes(b"reference")
-    # RUN_ROOT under tmp_path: the driver writes inputs.resolved.json there.
-    run_root = tmp_path / "root"
-    result = run_driver_settings(
-        tmp_path,
-        {"EXPORT_MASS_REF_H5": str(reference), "RUN_ROOT": str(run_root)},
-        "\nverify_inputs\n"
-        'for x in ${INPUT_PROBLEMS[@]+"${INPUT_PROBLEMS[@]}"}; do printf \'PROBLEM %s\\n\' "$x"; done\n'
-        'cat "$RUN_ROOT/inputs.resolved.json"\n',
+#: A stand-in for the build worktree's interpreter running
+#: tools/resolve_us_reference.py: it records its working directory and
+#: arguments, then writes the two records the resolver writes.
+_RESOLVER_STUB = r"""
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+Path(os.environ["RESOLVER_CALLS"]).open("a").write(json.dumps([os.getcwd(), *args]) + "\n")
+out = Path(args[args.index("--output-dir") + 1])
+build = args[args.index("--build") + 1] if "--build" in args else "current-build"
+out.mkdir(parents=True, exist_ok=True)
+record = out / "input_mass_reference.json"
+record.write_text(json.dumps({"label": f"line@{build}"}))
+(out / "reference.json").write_text(json.dumps({
+    "reference": {"build": build, "selection": "pinned" if "--build" in args else "current"},
+    "input_mass_reference": {
+        "label": f"line@{build}",
+        "sha256": hashlib.sha256(record.read_bytes()).hexdigest(),
+    },
+}))
+"""
+
+
+def _resolve_reference(
+    tmp_path: Path, **settings: str
+) -> tuple[subprocess.CompletedProcess, list[list[str]]]:
+    """Run resolve_export_mass_reference on its own, with a stub resolver."""
+    stub = tmp_path / "resolver_stub.py"
+    stub.write_text(_RESOLVER_STUB)
+    python = write_executable(
+        tmp_path / "python",
+        f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {stub} "$@"\n',
     )
-    assert result.returncode == 0, result.stderr.decode()
-    out = result.stdout.decode()
-    problems = [
-        line
-        for line in out.splitlines()
-        if line.startswith("PROBLEM export_input_mass_reference")
+    worktree = tmp_path / "worktree"
+    worktree.mkdir(exist_ok=True)
+    calls = tmp_path / "resolver-calls.jsonl"
+    reference = tmp_path / "root" / "reference"
+    values = {
+        "W": str(worktree),
+        "PY": str(python),
+        "PYTHON": sys.executable,
+        "LOG": str(tmp_path / "route_a.log"),
+        "REFERENCE_DIR": str(reference),
+        "EXPORT_MASS_REF_RECORD": str(reference / "input_mass_reference.json"),
+        "EXPORT_MASS_REF_SHA": "",
+        "REFERENCE_RESOLVER": "tools/resolve_us_reference.py",
+        "REFERENCE_BUILD": "",
+        "CERTIFY_ONLY": "0",
+        "RESOLVER_CALLS": str(calls),
+        **settings,
+    }
+    result = _run_functions(
+        ["sha_of", "reference_record_field", "resolve_export_mass_reference"],
+        values,
+        "export RESOLVER_CALLS\n"
+        "log() { printf 'LOG %s\\n' \"$*\"; }\n"
+        "PROBE_LAUNCHER=(/usr/bin/env -u HF_TOKEN)\n"
+        "resolve_export_mass_reference\n"
+        'printf "SHA %s\\n" "$EXPORT_MASS_REF_SHA"\n',
+    )
+    made = (
+        [json.loads(line) for line in calls.read_text().splitlines()]
+        if calls.exists()
+        else []
+    )
+    return result, made
+
+
+def test_a_run_resolves_its_export_reference_once_and_keeps_it(
+    tmp_path: Path,
+) -> None:
+    """The run resolves the national line's current build with the build
+    worktree's resolver, and a rerun keeps the reference it started with
+    (microcosm#2088): the resolver runs once, and the rerun key reads the
+    record's sha256."""
+    first, calls = _resolve_reference(tmp_path)
+    assert first.returncode == 0, first.stderr
+    worktree = str(tmp_path / "worktree")
+    reference = str(tmp_path / "root" / "reference")
+    assert calls == [
+        [worktree, "-B", "tools/resolve_us_reference.py", "--output-dir", reference]
     ]
-    resolved = json.loads(out[out.index("{") :])
-    [row] = [
-        row
-        for row in resolved["inputs"]
-        if row["role"] == "export_input_mass_reference"
-    ]
-    assert row["expected_sha256"] == "-"
-    if present:
-        assert problems == []
-        assert row["status"] == "ok"
-        assert row["observed_sha256"] == hashlib.sha256(b"reference").hexdigest()
-    else:
-        assert problems == [f"PROBLEM export_input_mass_reference missing: {reference}"]
-        assert row["status"] == "missing"
+    record = tmp_path / "root" / "reference" / "input_mass_reference.json"
+    sha = hashlib.sha256(record.read_bytes()).hexdigest()
+    assert f"SHA {sha}" in first.stdout.splitlines()
+
+    again, calls = _resolve_reference(tmp_path)
+    assert again.returncode == 0, again.stderr
+    assert len(calls) == 1
+    assert f"SHA {sha}" in again.stdout.splitlines()
+
+
+def test_a_named_reference_build_is_passed_and_then_kept(tmp_path: Path) -> None:
+    first, calls = _resolve_reference(tmp_path, REFERENCE_BUILD="listed-build")
+    assert first.returncode == 0, first.stderr
+    assert calls[0][-2:] == ["--build", "listed-build"]
+    assert "listed-build (pinned)" in first.stdout
+
+    changed, _ = _resolve_reference(tmp_path, REFERENCE_BUILD="another-build")
+    assert changed.returncode != 0
+    assert "a run keeps its reference" in changed.stderr
+    unset, _ = _resolve_reference(tmp_path)
+    assert unset.returncode != 0
+    assert "resolved the pinned build listed-build" in unset.stderr
+
+
+def test_a_reference_record_changed_after_resolution_stops_the_run(
+    tmp_path: Path,
+) -> None:
+    assert _resolve_reference(tmp_path)[0].returncode == 0
+    record = tmp_path / "root" / "reference" / "input_mass_reference.json"
+    record.write_text('{"label": "edited"}')
+
+    result, calls = _resolve_reference(tmp_path)
+
+    assert result.returncode != 0
+    assert "changed after the run resolved it" in result.stderr
+    assert len(calls) == 1
+
+
+def test_certifying_an_accepted_build_resolves_no_reference(tmp_path: Path) -> None:
+    """A run that only certifies or probes an accepted build compares the
+    record its build read, so it never resolves another one."""
+    result, calls = _resolve_reference(tmp_path, CERTIFY_ONLY="1")
+
+    assert result.returncode != 0
+    assert "holds none" in result.stderr
+    assert calls == []
+
+
+def test_the_export_reference_is_resolved_before_any_stage_reads_it() -> None:
+    """The run resolves its reference before the base, so a Hub failure
+    stops it in minutes; the preflight, the dry run and the release read the
+    record; and --resolve reports it."""
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    call = source.index("\nresolve_export_mass_reference\n")
+    assert call < source.index("# --- 3. Prefetch")
+    assert call < source.index("# --- 4. Base stage")
+    assert call < source.index("INPUTS_KEY=$(release_inputs_key)")
+    assert call < source.index("PF_COMMON=(")
+    assert '--export-input-mass-reference-record "$EXPORT_MASS_REF_RECORD"' in (
+        _function("release_command")
+    )
+    assert (
+        'PF_COMMON+=(--export-input-mass-reference-record "$EXPORT_MASS_REF_RECORD")'
+        in source
+    )
+    resolve = source[source.index('if [ "$MODE" = resolve ]; then') :]
+    assert "\n  report_reference\n" in resolve[: resolve.index("\nfi\n")]
+
+
+def test_a_settings_file_naming_the_retired_reference_is_refused(
+    tmp_path: Path,
+) -> None:
+    result = run_driver_settings(
+        tmp_path, {"EXPORT_MASS_REF_H5": str(tmp_path / "mass.h5")}, "\nexit 0\n"
+    )
+
+    assert result.returncode == 64
+    assert "EXPORT_MASS_REF_H5 is retired" in result.stderr.decode()
+
+
+@pytest.mark.parametrize(
+    "extra",
+    ["--export-input-mass-reference-h5=/x.h5", "--export-input-mass-reference-record"],
+)
+def test_release_extra_arguments_may_not_name_the_export_reference(
+    tmp_path: Path, extra: str
+) -> None:
+    result = _run_functions(
+        ["refuse_bad_release_args"],
+        {"RELEASE_EXTRA_ARGS": extra},
+        "refuse_bad_release_args\n",
+    )
+
+    assert result.returncode != 0
+    assert "set by the driver" in result.stderr
+
+
+def test_check_commit_requires_the_reference_resolver(tmp_path: Path) -> None:
+    shutil.copy(ROUTE_A_TOOLS / "check_flags.py", tmp_path / "check_flags.py")
+    cases = itertools.count()
+    resolver = (
+        "import argparse\n"
+        "parser = argparse.ArgumentParser()\n"
+        "parser.add_argument('--build')\n"
+        "parser.add_argument('--output-dir')\n"
+    )
+
+    def lines(files: dict[str, str], **overrides: str) -> list[str]:
+        main, sha = _tiny_main(tmp_path / f"case-{next(cases)}", files)
+        result = run_driver_settings(
+            tmp_path,
+            {"MAIN": str(main), **overrides},
+            _report_lines(f"\ncheck_commit {sha} {sha}\n"),
+        )
+        assert result.returncode == 0, result.stderr.decode()
+        return [
+            line
+            for line in result.stdout.decode().splitlines()
+            if "resolve_us_reference" in line
+        ]
+
+    [absent] = lines({"x.txt": "x\n"})
+    assert absent.startswith("BLOCKER") and "is absent" in absent
+    [declared] = lines({"tools/resolve_us_reference.py": resolver})
+    assert declared.startswith("NOTE")
+    [pinned] = lines(
+        {"tools/resolve_us_reference.py": resolver}, REFERENCE_BUILD="listed-build"
+    )
+    assert pinned.startswith("NOTE")
+    without_build = resolver.replace("parser.add_argument('--build')\n", "")
+    [undeclared] = lines(
+        {"tools/resolve_us_reference.py": without_build},
+        REFERENCE_BUILD="listed-build",
+    )
+    assert undeclared.startswith("BLOCKER") and "--build" in undeclared
 
 
 def _rerun_guard(
@@ -2712,3 +2908,710 @@ def test_a_sample_rerun_with_other_settings_is_refused(tmp_path: Path) -> None:
         assert reason in refused.stdout
         assert "aside" in refused.stdout
         assert "--rebuild" not in refused.stdout
+
+
+# ---------------------------------------------------------------------------
+# A release on another run's accepted base (BASE_FROM_RUN), and the sparse cut
+# of a dense build that uses it (tools/route_a/sparse_cut.sh).
+# ---------------------------------------------------------------------------
+
+
+def _accepted_base_run(
+    root: Path, *, payload: bytes = b"fixture base\n", recorded: str | None = None
+) -> Path:
+    """An earlier run's directory with an accepted base, whose base.sha256
+    records ``recorded`` (the payload's own digest by default)."""
+
+    run = root / "run-123456789abc"
+    (run / "base-sup").mkdir(parents=True)
+    (run / "base-sup" / "ACCEPTED").write_text("returncode=0 2026-11-27 19:00:00\n")
+    base = run / "base-out" / "base_populace_us_2024_puf_support.h5"
+    base.parent.mkdir()
+    base.write_bytes(payload)
+    digest = recorded or hashlib.sha256(payload).hexdigest()
+    (run / "base.sha256").write_text(f"{digest}  {base}\n")
+    return run
+
+
+@pytest.mark.parametrize(
+    ("state", "message"),
+    [
+        ("relative", "BASE_FROM_RUN must be an absolute path"),
+        ("unaccepted", "has no accepted base (base-sup/ACCEPTED)"),
+        ("undigested", "has no base.sha256"),
+        ("accepted", None),
+    ],
+)
+def test_base_from_run_must_name_an_accepted_base(
+    tmp_path: Path, state: str, message: str | None
+) -> None:
+    run = _accepted_base_run(tmp_path / "earlier")
+    if state == "unaccepted":
+        (run / "base-sup" / "ACCEPTED").unlink()
+    if state == "undigested":
+        (run / "base.sha256").unlink()
+    value = "earlier/run-123456789abc" if state == "relative" else str(run)
+    result = run_driver_settings(
+        tmp_path, {"BASE_FROM_RUN": value}, '\necho "$BASE_FROM_RUN"\n'
+    )
+    if message is None:
+        assert result.returncode == 0, result.stderr.decode()
+        assert result.stdout.decode().strip() == str(run)
+    else:
+        assert result.returncode == 64
+        assert message in result.stderr.decode()
+
+
+def test_a_run_on_another_runs_base_reads_only_the_release_inputs(
+    tmp_path: Path,
+) -> None:
+    """A release on another run's base builds no base, so the input check
+    reads and hashes only the release's own inputs."""
+    run = _accepted_base_run(tmp_path / "earlier")
+    rows = "\ninput_rows\necho ---\nbase_input_rows\n"
+    (tmp_path / "own").mkdir()
+    (tmp_path / "reused").mkdir()
+    own = run_driver_settings(tmp_path / "own", {}, rows)
+    reused = run_driver_settings(tmp_path / "reused", {"BASE_FROM_RUN": str(run)}, rows)
+    assert own.returncode == 0, own.stderr.decode()
+    assert reused.returncode == 0, reused.stderr.decode()
+
+    def names(text: str) -> list[str]:
+        return [line.split("|")[0] for line in text.splitlines() if line]
+
+    own_rows, base_rows = own.stdout.decode().split("---\n")
+    reused_rows, _ = reused.stdout.decode().split("---\n")
+    base = names(base_rows)
+    assert {"asec_2025_h5", "base_ledger_facts", "block_ladder_npz"} <= set(base)
+    assert names(own_rows)[: len(base)] == base
+    assert names(reused_rows) == names(own_rows)[len(base) :]
+    assert {"release_ledger_facts", "ssi_take_up_prior_basis"} <= set(
+        names(reused_rows)
+    )
+
+
+def _base_section(
+    tmp_path: Path, *, base_from_run: Path, run: Path
+) -> subprocess.CompletedProcess[str]:
+    """Run the driver's base section, from the base paths to the base
+    preflight, on a run that builds on ``base_from_run``'s base."""
+
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    start = source.index("BASE_CKPT=$RUN/base-checkpoints\n")
+    end = source.index("PF_COMMON=(")
+    run_root = run.parent
+    run.mkdir(parents=True, exist_ok=True)
+    (run / "base-checkpoints").mkdir(exist_ok=True)
+    (run / "base-checkpoints" / "stage.frame.h5").write_text("this run's own")
+    settings = {
+        "RUN_ROOT": str(run_root),
+        "RUN": str(run),
+        "BASE_FROM_RUN": str(base_from_run),
+        "PRUNE_BASE_CHECKPOINTS": "1",
+        "LOG": str(run_root / "route_a.log"),
+    }
+    helpers = source[source.index("log() {") : source.index("free_bytes() {")]
+    script = "set -u\n" + "".join(
+        f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
+    )
+    script += "stage_done() { echo STAGE_DONE_CALLED; return 1; }\n"
+    script += "run_stage() { echo BASE_STAGE_RAN; }\n"
+    script += helpers + source[start:end]
+    script += 'echo "BASE_H5=$BASE_H5"\necho "BASE_SHA=$BASE_SHA"\n'
+    return subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, timeout=30
+    )
+
+
+def test_a_run_on_another_runs_base_builds_none_and_checks_its_digest(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: no base stage runs, the release reads the earlier run's
+    base, which must still hash to the digest that run recorded, and nothing
+    is pruned."""
+    payload = b"fixture base\n"
+    earlier = _accepted_base_run(tmp_path / "earlier", payload=payload)
+    run = tmp_path / "sparse-root" / "run-fedcba987654"
+    result = _base_section(tmp_path, base_from_run=earlier, run=run)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "BASE_STAGE_RAN" not in result.stdout
+    assert "STAGE_DONE_CALLED" not in result.stdout
+    base = earlier / "base-out" / "base_populace_us_2024_puf_support.h5"
+    digest = hashlib.sha256(payload).hexdigest()
+    assert f"BASE_H5={base}" in result.stdout
+    assert f"BASE_SHA={digest}" in result.stdout
+    assert "none built; the release builds on the accepted base of" in result.stdout
+    assert (run / "base.sha256").read_text().startswith(digest)
+    # PRUNE_BASE_CHECKPOINTS=1 prunes nothing on a run that built no base.
+    assert (run / "base-checkpoints" / "stage.frame.h5").is_file()
+    assert base.read_bytes() == payload
+
+    moved = _accepted_base_run(tmp_path / "moved", payload=payload, recorded="0" * 64)
+    refused = _base_section(
+        tmp_path, base_from_run=moved, run=tmp_path / "other-root" / "run-fedcba987654"
+    )
+    assert refused.returncode == 1
+    assert f"not the {'0' * 64} that {moved}/base.sha256 recorded" in refused.stdout
+    assert (tmp_path / "other-root" / "ROUTE_A_FAILED").is_file()
+
+    own = _base_section(tmp_path, base_from_run=earlier, run=earlier)
+    assert own.returncode == 1
+    assert "BASE_FROM_RUN is this run's own directory" in own.stdout
+
+
+def _seed_target_frame(
+    tmp_path: Path, *, base_from_run: Path, pending: str = "1"
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    start = source.index("# A release on BASE_FROM_RUN's base starts from")
+    end = source.index("# --- 6a. The release's gates")
+    run_root = tmp_path / "sparse-root"
+    rel_ckpt = run_root / "run-fedcba987654" / "release-checkpoints"
+    run_root.mkdir(parents=True, exist_ok=True)
+    settings = {
+        "RUN_ROOT": str(run_root),
+        "RELEASE_PENDING": pending,
+        "BASE_FROM_RUN": str(base_from_run),
+        "REL_CKPT": str(rel_ckpt),
+        "LOG": str(run_root / "route_a.log"),
+    }
+    helpers = source[source.index("log() {") : source.index("free_bytes() {")]
+    script = "set -u\n" + "".join(
+        f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
+    )
+    script += helpers + source[start:end]
+    result = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, timeout=30
+    )
+    return result, rel_ckpt / "target_frame_checkpoint.h5"
+
+
+def test_a_run_on_another_runs_base_starts_from_its_target_frame(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: the earlier run's compiled target frame is linked into
+    this run's checkpoint root before the release starts, once, and the
+    earlier run's file is never written."""
+    earlier = _accepted_base_run(tmp_path / "earlier")
+    frame = earlier / "release-checkpoints" / "target_frame_checkpoint.h5"
+    frame.parent.mkdir()
+    frame.write_bytes(b"compiled targets\n")
+
+    seeded, path = _seed_target_frame(tmp_path / "a", base_from_run=earlier)
+    assert seeded.returncode == 0, seeded.stdout + seeded.stderr
+    assert path.read_bytes() == b"compiled targets\n"
+    assert os.path.samefile(path, frame)
+    assert "linked the target frame" in seeded.stdout
+
+    # A frame already in place (this run's own, or the link) is kept.
+    path.unlink()
+    path.write_bytes(b"this run's frame\n")
+    again, _ = _seed_target_frame(tmp_path / "a", base_from_run=earlier)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert path.read_bytes() == b"this run's frame\n"
+    assert frame.read_bytes() == b"compiled targets\n"
+
+    accepted, untouched = _seed_target_frame(
+        tmp_path / "b", base_from_run=earlier, pending="0"
+    )
+    assert accepted.returncode == 0, accepted.stdout + accepted.stderr
+    assert not untouched.exists()
+
+    bare = _accepted_base_run(tmp_path / "bare")
+    absent, nothing = _seed_target_frame(tmp_path / "c", base_from_run=bare)
+    assert absent.returncode == 0, absent.stdout + absent.stderr
+    assert not nothing.exists()
+    assert "the release compiles its targets" in absent.stdout
+
+
+def test_the_hand_off_names_the_run_whose_base_the_build_used(
+    tmp_path: Path,
+) -> None:
+    earlier = str(tmp_path / "earlier" / "run-123456789abc")
+    reused, root = _after_the_release_stage(
+        tmp_path / "a", returncode=0, certify="0", base_from_run=earlier
+    )
+    assert reused.returncode == 0, reused.stderr
+    assert (
+        json.loads((root / "ROUTE_A_BUILT.json").read_text())["base_from_run"]
+        == earlier
+    )
+    own, root = _after_the_release_stage(tmp_path / "b", returncode=0, certify="0")
+    assert own.returncode == 0, own.stderr
+    assert (
+        json.loads((root / "ROUTE_A_BUILT.json").read_text())["base_from_run"] is None
+    )
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    done = source[source.index("OUTF=$RUN_ROOT/ROUTE_A_DONE.json") :]
+    assert '"base_from_run": base_from_run or None' in done
+
+
+def test_the_sparse_cut_flags_are_declared_and_pass_the_release_args_check() -> None:
+    checker = _flag_checker()
+    source = (
+        _TEST_PATHS.repository / "tools" / "build_us_fiscal_refresh_release.py"
+    ).read_text(encoding="utf-8")
+    flags = [
+        "--l0-target-records",
+        "--fence-ssi-adult-bands",
+        "--max-weight-ratio",
+        "--target-loss-multiplier",
+    ]
+    assert not checker.missing_flags(source, flags)
+    result = _run_functions(
+        ["refuse_bad_release_args"],
+        {
+            "RELEASE_EXTRA_ARGS": "--target-surface national_state "
+            "--l0-target-records 57240 --fence-ssi-adult-bands "
+            "--max-weight-ratio 10 --target-loss-multiplier a@2024=4",
+            "DENSE_RELEASE_D122": "0",
+        },
+        "refuse_bad_release_args\necho ACCEPTED_ARGS\n",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ACCEPTED_ARGS" in result.stdout
+
+
+_DENSE_RELEASE_ARGV = [
+    "/tools/with_hf_token.sh",
+    "/bin/agent-secret",
+    "/w/.venv/bin/python",
+    "-B",
+    "tools/build_us_fiscal_refresh_release.py",
+    "--base-h5",
+    "/dense/base.h5",
+    "--ledger-facts",
+    "/feed.jsonl",
+    "--ledger-facts-sha256",
+    "a" * 64,
+    "--ssi-take-up-prior-weight-basis",
+    "/ssi.json",
+    "--ssi-take-up-prior-weight-basis-sha256",
+    "b" * 64,
+    "--scf-summary-extract",
+    "/scf.dta",
+    "--out",
+    "/dense/release-out/rid",
+    "--release-id",
+    "rid",
+    "--checkpoint-root",
+    "/dense/release-checkpoints",
+    "--seed",
+    "0",
+    "--maximum-microsim-batch-size",
+    "2000",
+    "--target-surface",
+    "national_state",
+    "--dense-default-dataset",
+    "--export-input-mass-reference-h5",
+    "/dense/mass-reference.h5",
+    "--scf-education-debt",
+    "--target-family-loss-multiplier",
+    "ssa=4",
+]
+
+_SPARSE_CUT_STUB = """#!/bin/bash
+# A stand-in for route_a.sh: what the sparse cut hands it, then a hand-off.
+. "$ROUTE_A_ENV"
+for name in COMMIT REQUIRE_ON_MAIN PREFLIGHT_COMMIT RUN_ROOT BASE_FROM_RUN \\
+    DENSE_RELEASE_D122 RELEASE_EXTRA_ARGS EXPORT_MASS_REF_H5 STOP_BEFORE_RELEASE \\
+    ROUTE_A_DRY_RUN ROUTE_A_CERTIFY ROUTE_A_CERTIFY_TIER \\
+    ROUTE_A_EVIDENCE_FAILURE_OWNERS FEED; do
+  printf 'SETTING %s=%s\\n' "$name" "${!name-<unset>}"
+done
+printf 'ARGS %s\\n' "$*"
+mkdir -p "$RUN_ROOT/run-x/artifacts"
+echo '{"state": "done"}' > "$RUN_ROOT/ROUTE_A_DONE.json"
+echo 'route A log' > "$RUN_ROOT/route_a.log"
+echo 'data' > "$RUN_ROOT/run-x/artifacts/build.h5"
+exit "${STUB_RC:-0}"
+"""
+
+
+def _sparse_cut(
+    tmp_path: Path,
+    *,
+    release_argv: list[str] | None = None,
+    args: tuple[str, ...] = (),
+    env: dict[str, str | None] | None = None,
+    dense_run: str = "run-12693b9db03d",
+    dense_files: dict[str, str] | None = None,
+) -> tuple[subprocess.CompletedProcess[str], dict[str, Path]]:
+    """Run tools/route_a/sparse_cut.sh, from a git checkout of its own, beside
+    a stand-in driver, on a fixture dense run under ``dense-root``, with
+    ``dense_files`` (relative path: text) written into that run. The script
+    is given that run and 57,240 households unless ``env`` sets them; a
+    ``None`` in ``env`` leaves its variable unset."""
+
+    checkout = tmp_path / "checkout"
+    tools = checkout / "tools" / "route_a"
+    tools.mkdir(parents=True)
+    shutil.copy2(ROUTE_A_TOOLS / "sparse_cut.sh", tools / "sparse_cut.sh")
+    write_executable(tools / "route_a.sh", _SPARSE_CUT_STUB)
+    git = ["git", "-C", str(checkout)]
+    identity = ["-c", "user.name=fixture", "-c", "user.email=fixture@example.com"]
+    subprocess.run([*git, "init", "-q"], check=True, timeout=20)
+    subprocess.run([*git, "add", "-A"], check=True, timeout=20)
+    subprocess.run(
+        [*git, *identity, "commit", "-q", "-m", "fixture"], check=True, timeout=20
+    )
+    dense_root = tmp_path / "dense-root"
+    dense = _accepted_base_run(dense_root)
+    dense = dense.rename(dense_root / dense_run)
+    for relative, text in (dense_files or {}).items():
+        (dense / relative).parent.mkdir(parents=True, exist_ok=True)
+        (dense / relative).write_text(text)
+    (dense / "release-config.json").write_text(
+        json.dumps(
+            {
+                "argv": _DENSE_RELEASE_ARGV if release_argv is None else release_argv,
+                "source_identity": {"build_commit": "12693b9db03d" + "0" * 28},
+            }
+        )
+    )
+    settings = tmp_path / "route_a.env"
+    # Plain assignments, the dense run's root and a settings file since
+    # changed for another run: the sparse cut's values must still win.
+    settings.write_text(
+        f"RUN_ROOT={shlex.quote(str(dense_root))}\n"
+        f"PYTHON={shlex.quote(sys.executable)}\n"
+        "FEED=/feed.jsonl\n"
+        "COMMIT=0000000000000000000000000000000000000000\n"
+        "REQUIRE_ON_MAIN=1\n"
+        "ROUTE_A_CERTIFY_TIER=evidence\n"
+        "EXPORT_MASS_REF_H5=/settings/mass-reference.h5\n"
+        'RELEASE_EXTRA_ARGS="--county-files-only-flag"\n'
+    )
+    home = tmp_path / "home"
+    home.mkdir()
+    chosen = {
+        "SPARSE_CUT_FROM_RUN": str(dense),
+        "SPARSE_CUT_HOUSEHOLDS": "57240",
+        **(env or {}),
+    }
+    result = subprocess.run(
+        ["bash", str(tools / "sparse_cut.sh"), *args],
+        env={
+            "PATH": os.environ["PATH"],
+            "HOME": str(home),
+            "ROUTE_A_ENV": str(settings),
+            **{name: value for name, value in chosen.items() if value is not None},
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    head = subprocess.run(
+        [*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    return result, {
+        "checkout": checkout,
+        "dense": dense,
+        "dense_root": dense_root,
+        "home": home,
+        "head": Path(head),
+    }
+
+
+def _stub_settings(stdout: str) -> dict[str, str]:
+    return dict(
+        line.removeprefix("SETTING ").split("=", 1)
+        for line in stdout.splitlines()
+        if line.startswith("SETTING ")
+    )
+
+
+def test_the_sparse_cut_runs_route_a_on_the_dense_runs_base_and_release_args(
+    tmp_path: Path,
+) -> None:
+    result, paths = _sparse_cut(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    new_root = Path(f"{paths['dense_root']}-sparse-cut-57240")
+    settings = _stub_settings(result.stdout)
+    assert settings["COMMIT"] == str(paths["head"])
+    assert settings["REQUIRE_ON_MAIN"] == "0"
+    assert settings["PREFLIGHT_COMMIT"] == ""
+    assert settings["RUN_ROOT"] == str(new_root)
+    assert settings["BASE_FROM_RUN"] == str(paths["dense"])
+    assert settings["DENSE_RELEASE_D122"] == "0"
+    # The dense release's own arguments, not the settings file's, without
+    # the dense flag and with the count and the fence. The export-mass
+    # reference the dense run named by hand is dropped from both: the driver
+    # refuses it and resolves the reference itself (microcosm#2088).
+    assert settings["RELEASE_EXTRA_ARGS"] == (
+        "--maximum-microsim-batch-size 2000 --target-surface national_state "
+        "--scf-education-debt --target-family-loss-multiplier ssa=4 "
+        "--l0-target-records 57240 --fence-ssi-adult-bands"
+    )
+    assert settings["EXPORT_MASS_REF_H5"] == ""
+    assert settings["STOP_BEFORE_RELEASE"] == "0"
+    assert settings["ROUTE_A_DRY_RUN"] == "1"
+    assert settings["ROUTE_A_CERTIFY"] == "1"
+    assert settings["ROUTE_A_CERTIFY_TIER"] == "certified"
+    assert settings["ROUTE_A_EVIDENCE_FAILURE_OWNERS"] == ""
+    # Everything else is the dense run's settings.
+    assert settings["FEED"] == "/feed.jsonl"
+    assert "ARGS --certify" in result.stdout
+    assert (new_root / "route_a.sparse_cut.env").is_file()
+    assert "starts from the dense run's compiled targets" not in result.stdout
+    assert "compiles its targets again" in result.stdout
+    assert f"hand-off {new_root}/ROUTE_A_DONE.json" in result.stdout
+    # The evidence holds the logs, JSON and settings, never a data file.
+    (bundle,) = paths["home"].glob("route-a-sparse-cut-evidence-*.tar.gz")
+    listed = subprocess.run(
+        ["tar", "-tzf", str(bundle)], capture_output=True, text=True, check=True
+    ).stdout.split()
+    assert {"./ROUTE_A_DONE.json", "./route_a.log", "./route_a.sparse_cut.env"} <= set(
+        listed
+    )
+    assert not [name for name in listed if name.endswith(".h5")]
+    # The dense run is read, never written.
+    assert not (paths["dense"] / "release-checkpoints").exists()
+    assert sorted(path.name for path in paths["dense_root"].iterdir()) == [
+        "run-12693b9db03d"
+    ]
+
+
+def test_the_sparse_cut_passes_resolve_and_the_driver_exit_through(
+    tmp_path: Path,
+) -> None:
+    resolved, paths = _sparse_cut(
+        tmp_path / "a", args=("--resolve",), env={"SPARSE_CUT_HOUSEHOLDS": "50000"}
+    )
+    assert resolved.returncode == 0, resolved.stdout + resolved.stderr
+    assert "ARGS --resolve" in resolved.stdout
+    assert (
+        "--l0-target-records 50000"
+        in _stub_settings(resolved.stdout)["RELEASE_EXTRA_ARGS"]
+    )
+    assert not list(paths["home"].glob("*.tar.gz"))
+
+    stopped, paths = _sparse_cut(tmp_path / "b", env={"STUB_RC": "7"})
+    assert stopped.returncode == 7
+    assert "stopped (exit 7)" in stopped.stdout
+    assert list(paths["home"].glob("route-a-sparse-cut-evidence-*.tar.gz"))
+
+    blocked, _ = _sparse_cut(tmp_path / "c", env={"STUB_RC": "4"})
+    assert blocked.returncode == 4
+    assert "ROUTE_A_BLOCKED.json" in blocked.stdout
+
+
+def test_the_sparse_cut_replaces_an_earlier_count_and_reads_no_staging(
+    tmp_path: Path,
+) -> None:
+    seed = _DENSE_RELEASE_ARGV.index("--seed") + 2
+    argv = [
+        *_DENSE_RELEASE_ARGV[:seed],
+        "--no-staging",
+        *_DENSE_RELEASE_ARGV[seed:],
+        "--l0-target-records",
+        "1",
+        "--l0-target-records=2",
+        "--fence-ssi-adult-bands",
+    ]
+    result, _ = _sparse_cut(tmp_path, release_argv=argv)
+    assert result.returncode == 0, result.stdout + result.stderr
+    extra = _stub_settings(result.stdout)["RELEASE_EXTRA_ARGS"].split()
+    assert "--no-staging" not in extra
+    assert extra.count("--l0-target-records") == 1
+    assert extra.count("--fence-ssi-adult-bands") == 1
+    assert extra[-3:] == ["--l0-target-records", "57240", "--fence-ssi-adult-bands"]
+    assert "1" not in extra and "--l0-target-records=2" not in extra
+
+
+def test_the_sparse_cut_sets_the_weight_cap_on_a_root_of_its_own(
+    tmp_path: Path,
+) -> None:
+    argv = [
+        *_DENSE_RELEASE_ARGV,
+        "--max-weight-ratio",
+        "3",
+        "--max-weight-ratio=4",
+    ]
+    capped, paths = _sparse_cut(
+        tmp_path / "a",
+        release_argv=argv,
+        env={"SPARSE_CUT_HOUSEHOLDS": "100000", "SPARSE_CUT_MAX_WEIGHT_RATIO": "10"},
+    )
+    assert capped.returncode == 0, capped.stdout + capped.stderr
+    settings = _stub_settings(capped.stdout)
+    extra = settings["RELEASE_EXTRA_ARGS"].split()
+    # The cap replaces the dense release's, in either spelling.
+    assert extra.count("--max-weight-ratio") == 1
+    assert "3" not in extra and "--max-weight-ratio=4" not in extra
+    assert extra[-5:] == [
+        "--l0-target-records",
+        "100000",
+        "--fence-ssi-adult-bands",
+        "--max-weight-ratio",
+        "10",
+    ]
+    # A cap: a root of its own, beside the same count's uncapped cut.
+    new_root = Path(f"{paths['dense_root']}-sparse-cut-100000-x10")
+    assert settings["RUN_ROOT"] == str(new_root)
+    assert (new_root / "route_a.sparse_cut.env").is_file()
+    assert not Path(f"{paths['dense_root']}-sparse-cut-100000").exists()
+
+    # Unset, the dense release's own cap passes through untouched.
+    uncapped, paths = _sparse_cut(tmp_path / "b", release_argv=argv)
+    assert uncapped.returncode == 0, uncapped.stdout + uncapped.stderr
+    settings = _stub_settings(uncapped.stdout)
+    extra = settings["RELEASE_EXTRA_ARGS"].split()
+    assert extra[-5:] == [
+        "3",
+        "--max-weight-ratio=4",
+        "--l0-target-records",
+        "57240",
+        "--fence-ssi-adult-bands",
+    ]
+    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-57240"
+
+
+_INCOME_TAX_ROW = (
+    "irs_soi.ty2022.historic_table_2.us.all.income_tax_liability_amount@2024"
+)
+_DENSE_DIAGNOSTICS = {
+    "release-out/rid/build/calibration_diagnostics.json": json.dumps(
+        {"targets": [{"name": _INCOME_TAX_ROW}, {"name": "b@2024"}]}
+    )
+}
+
+
+def test_the_sparse_cut_passes_target_loss_weights_on_a_root_of_its_own(
+    tmp_path: Path,
+) -> None:
+    argv = [*_DENSE_RELEASE_ARGV, "--target-loss-multiplier", "old@2024=9"]
+    entries = f" {_INCOME_TAX_ROW}=4   b@2024=2 "
+    digest = hashlib.sha256(f"b@2024=2 {_INCOME_TAX_ROW}=4".encode()).hexdigest()[:8]
+    weighted, paths = _sparse_cut(
+        tmp_path / "a",
+        release_argv=argv,
+        dense_files=_DENSE_DIAGNOSTICS,
+        env={
+            "SPARSE_CUT_HOUSEHOLDS": "100000",
+            "SPARSE_CUT_MAX_WEIGHT_RATIO": "8",
+            "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS": entries,
+        },
+    )
+    assert weighted.returncode == 0, weighted.stdout + weighted.stderr
+    settings = _stub_settings(weighted.stdout)
+    extra = settings["RELEASE_EXTRA_ARGS"].split()
+    # The cut's weights replace the dense release's, sorted, after the cap.
+    assert "old@2024=9" not in extra
+    assert extra[-9:] == [
+        "--l0-target-records",
+        "100000",
+        "--fence-ssi-adult-bands",
+        "--max-weight-ratio",
+        "8",
+        "--target-loss-multiplier",
+        "b@2024=2",
+        "--target-loss-multiplier",
+        f"{_INCOME_TAX_ROW}=4",
+    ]
+    new_root = Path(f"{paths['dense_root']}-sparse-cut-100000-x8-tw{digest}")
+    assert settings["RUN_ROOT"] == str(new_root)
+    assert (new_root / "route_a.sparse_cut.env").is_file()
+    checked = paths["dense"] / "release-out/rid/build/calibration_diagnostics.json"
+    assert f"their names are rows of {checked}" in weighted.stdout
+
+    # The same weights in another order: the same digest, so a rerun resumes.
+    # Without the dense build's diagnostics the release checks the names.
+    reordered, paths = _sparse_cut(
+        tmp_path / "b",
+        release_argv=argv,
+        env={"SPARSE_CUT_TARGET_LOSS_MULTIPLIERS": f"b@2024=2 {_INCOME_TAX_ROW}=4"},
+    )
+    assert reordered.returncode == 0, reordered.stdout + reordered.stderr
+    settings = _stub_settings(reordered.stdout)
+    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-57240-tw{digest}"
+    assert settings["RELEASE_EXTRA_ARGS"].split()[-4:] == [
+        "--target-loss-multiplier",
+        "b@2024=2",
+        "--target-loss-multiplier",
+        f"{_INCOME_TAX_ROW}=4",
+    ]
+    assert "left no calibration diagnostics" in reordered.stdout
+
+    # Unset, the dense release's own weights pass through untouched.
+    unweighted, paths = _sparse_cut(tmp_path / "c", release_argv=argv)
+    assert unweighted.returncode == 0, unweighted.stdout + unweighted.stderr
+    settings = _stub_settings(unweighted.stdout)
+    assert "old@2024=9" in settings["RELEASE_EXTRA_ARGS"].split()
+    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-57240"
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("not-dense", "that release was not the dense arm"),
+        ("no-config", "has no release-config.json"),
+        ("unaccepted", "no accepted base at"),
+        ("same-root", "needs a RUN_ROOT of its own"),
+        ("no-from-run", "set SPARSE_CUT_FROM_RUN to the dense run's directory"),
+        ("no-households", "set SPARSE_CUT_HOUSEHOLDS to the household count"),
+        ("households", "SPARSE_CUT_HOUSEHOLDS must be a positive household count"),
+        ("cap-one", "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1"),
+        ("cap-text", "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1"),
+        ("relative", "must be an absolute path"),
+        ("spaces", "cannot pass through RELEASE_EXTRA_ARGS"),
+        ("weights-format", "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS must be"),
+        ("weights-period", "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS must be"),
+        ("weights-zero", "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS must be"),
+        ("weights-twice", "'b@2024' is named twice"),
+        ("weights-unknown", "no target of the dense build is named zzz@2024"),
+    ],
+)
+def test_the_sparse_cut_refuses_before_the_driver_runs(
+    tmp_path: Path, case: str, message: str
+) -> None:
+    argv = list(_DENSE_RELEASE_ARGV)
+    env: dict[str, str | None] = {}
+    weights = {
+        "weights-format": "b@2024",
+        "weights-period": "b=4",
+        "weights-zero": "b@2024=0",
+        "weights-twice": "b@2024=2 b@2024=3",
+        "weights-unknown": "b@2024=2 zzz@2024=4",
+    }
+    if case in weights:
+        env["SPARSE_CUT_TARGET_LOSS_MULTIPLIERS"] = weights[case]
+    if case == "not-dense":
+        argv.remove("--dense-default-dataset")
+    if case == "spaces":
+        argv.append("/path with spaces.h5")
+    if case == "same-root":
+        env["SPARSE_CUT_RUN_ROOT"] = str(tmp_path / "dense-root")
+    if case == "no-from-run":
+        env["SPARSE_CUT_FROM_RUN"] = None
+    if case == "no-households":
+        env["SPARSE_CUT_HOUSEHOLDS"] = None
+    if case == "households":
+        env["SPARSE_CUT_HOUSEHOLDS"] = "57k"
+    if case == "cap-one":
+        env["SPARSE_CUT_MAX_WEIGHT_RATIO"] = "1"
+    if case == "cap-text":
+        env["SPARSE_CUT_MAX_WEIGHT_RATIO"] = "10x"
+    if case == "relative":
+        env["SPARSE_CUT_FROM_RUN"] = "dense-root/run-12693b9db03d"
+    if case in ("no-config", "unaccepted"):
+        # Another directory than the dense run's, which lacks what it needs.
+        other = tmp_path / "elsewhere" / "run-12693b9db03d"
+        (other / "base-sup").mkdir(parents=True)
+        (other / "base.sha256").write_text("0" * 64 + "  base.h5\n")
+        if case == "no-config":
+            (other / "base-sup" / "ACCEPTED").write_text("returncode=0\n")
+        env["SPARSE_CUT_FROM_RUN"] = str(other)
+    result, _ = _sparse_cut(
+        tmp_path, release_argv=argv, env=env, dense_files=_DENSE_DIAGNOSTICS
+    )
+    assert result.returncode == 64, result.stdout + result.stderr
+    assert message in result.stderr
+    assert "ARGS" not in result.stdout
+
+
+def test_the_readme_documents_the_sparse_cut_and_another_runs_base() -> None:
+    readme = " ".join((ROUTE_A_TOOLS / "README.md").read_text(encoding="utf-8").split())
+    assert "## Building on another run's base" in readme
+    assert "tools/route_a/sparse_cut.sh" in readme
+    assert "BASE_FROM_RUN" in readme

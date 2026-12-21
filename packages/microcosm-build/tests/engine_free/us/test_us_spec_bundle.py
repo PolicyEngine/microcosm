@@ -38,7 +38,7 @@ def test_us_package_has_thirteen_typed_domains_and_loads_through_one_seam(
         resolved_us_spec.spec_sha256
     )
     assert resolved_country_spec.sources is not None
-    assert len(resolved_country_spec.sources.stages) == 38
+    assert len(resolved_country_spec.sources.stages) == 39
     assert resolved_country_spec.support_spine is not None
     assert len(resolved_country_spec.support_spine.support_spine.sources) == 2
 
@@ -82,7 +82,7 @@ def test_constant_derived_domain_counts_are_complete(
     catalogs = _domain(resolved_us_spec, ResourceKind.CATALOGS)
 
     assert len(sources["sources"]) == 8
-    assert len(sources["stages"]) == 38
+    assert len(sources["stages"]) == 39
 
     families = imputation["families"]
     family_counts = Counter(family["stage"] for family in families)
@@ -95,9 +95,9 @@ def test_constant_derived_domain_counts_are_complete(
         "late_producer_dag": 19,
     }
     assert target_counts == {
-        "gap_fill_stacked_spine": 50,
+        "gap_fill_stacked_spine": 51,
         "primary_puf_qrf": 65,
-        "late_producer_dag": 71,
+        "late_producer_dag": 72,
     }
     assert "primary_effective_predictor_tuples" not in imputation["chaining"]
     assert len(derive_primary_effective_predictor_tuples(imputation)) == 65
@@ -116,7 +116,7 @@ def test_constant_derived_domain_counts_are_complete(
     }
     assert modeled_output_scopes == {
         "primary_puf_qrf": {"puf_clone": 65},
-        "late_producer_dag": {"whole_pool": 71},
+        "late_producer_dag": {"whole_pool": 72},
     }
     assert all(
         "output_coverage_scope" not in target
@@ -147,7 +147,7 @@ def test_constant_derived_domain_counts_are_complete(
     primary_node = next(
         node for node in producer_graph["nodes"] if node["id"] == "primary_puf_qrf"
     )
-    assert len(primary_node["outputs"]) == 35
+    assert len(primary_node["outputs"]) == 36
     assert (
         sum(
             len(node["outputs"])
@@ -156,7 +156,7 @@ def test_constant_derived_domain_counts_are_complete(
         )
         == 0
     )
-    assert sum(len(node["outputs"]) for node in producer_graph["nodes"]) == 92
+    assert sum(len(node["outputs"]) for node in producer_graph["nodes"]) == 94
     compiled_schedule = project_imputation_legacy_payloads(
         imputation,
         sources_document=sources,
@@ -167,11 +167,11 @@ def test_constant_derived_domain_counts_are_complete(
     assert len(compiled_schedule["waves"]) == 6
     assert (
         compiled_schedule["schedule_sha256"]
-        == "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708"
+        == '0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926'
     )
     assert (
         compiled_schedule["payload_sha256"]
-        == "c51d3192a8823b113bff7e85df5a699b8d0c862119efdedc2303817880b40671"
+        == 'e81a44d2d8a34d2a57d42e458f27311da407718510d1c2e4cecfe154fb1370d3'
     )
 
     assert len(take_up["programs"]) == 24
@@ -224,7 +224,7 @@ def test_constant_derived_domain_counts_are_complete(
         for step in local_steps
     )
     assert all(step["kernel"].startswith("kernel:") for step in take_up_steps)
-    assert len(battery["metric_registry"]) == 142
+    assert len(battery["metric_registry"]) == 144
     assert len(battery["joint_metric_registry"]) == 1
     assert "metric_counts" not in battery
     assert "declared_surface" not in battery
@@ -233,7 +233,7 @@ def test_constant_derived_domain_counts_are_complete(
     assert battery_views["metric_counts"] == {
         "boolean_incidence": 56,
         "categorical_tvd": 4,
-        "monetary_sign_separated": 82,
+        "monetary_sign_separated": 84,
     }
     assert set(calibration["targets"]) == {
         "cd_policy",
@@ -257,8 +257,8 @@ def test_constant_derived_domain_counts_are_complete(
     for knob in ("k", "pi_hi", "seed"):
         assert selection["exact_k"][knob]["required"] is True
         assert selection["exact_k"][knob]["default"] is None
-    assert len(catalogs["columns"]) == 182
-    assert len(resolved_us_spec.columns) == 182
+    assert len(catalogs["columns"]) == 184
+    assert len(resolved_us_spec.columns) == 184
     assert Counter(artifact.kind for artifact in resolved_us_spec.artifacts) == {
         "producer_node": 38,
         "virtual_output": 18,
@@ -283,7 +283,7 @@ def test_legacy_seed_vintage_and_publication_grammars_are_pinned(
         "identity_generation": 1,
         "seed_protocol": LEGACY_V1_1_PROTOCOL.id,
     }
-    assert len(LEGACY_V1_1_PROTOCOL.sites) == 52
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 81
     assert len(LEGACY_V1_1_PROTOCOL.streams) == 14
     assert LEGACY_V1_1_PROTOCOL.site("survey_sample_asec").default == 578
     assert LEGACY_V1_1_PROTOCOL.site("puf_live_aggregate_disaggregation").default == 0

@@ -75,6 +75,7 @@ __all__ = [
     "GeographySpineSpec",
     "ReleaseContractManifest",
     "ResolvedCountrySpec",
+    "SizeDependence",
     "country_resource",
     "country_stage_plan",
     "country_engine_abi_lock_check_environment",
@@ -184,12 +185,22 @@ _GATE_ENTRY_KEYS = frozenset(
         "evidence_absent_blocks",
         "waivable",
         "population_fact_check",
+        "size_dependent",
         "notes",
     }
 )
 
 #: The keys of an entry's ``applies_when`` object, all required.
 _GATE_CONDITION_KEYS = frozenset({"condition", "otherwise"})
+
+#: The keys of an entry's ``size_dependent`` object, both required.
+_SIZE_DEPENDENCE_KEYS = frozenset({"classification", "reason"})
+
+#: How a check's result depends on the number of households a build holds:
+#: ``size_dependent`` when it can change with fewer households, ``unclear``
+#: when it may, because the build does not record the full-size value that
+#: decides it.
+_SIZE_DEPENDENCE_CLASSIFICATIONS = frozenset({"size_dependent", "unclear"})
 
 #: A run condition's name: lowercase snake case, as a build tool's option
 #: reads (``exact_k``, ``frozen_support``).
@@ -490,6 +501,48 @@ class GateCondition:
 
 
 @dataclass(frozen=True)
+class SizeDependence:
+    """Why an entry's result depends on the number of households (``size_dependent``).
+
+    A run on fewer households than a full build states its reduction
+    (:class:`~microcosm.build.gate_battery.ReducedBuild`). On such a run, a
+    failure the entry's check measured is recorded ``failed`` with this
+    class and reason, and does not stop the build; every other entry's
+    failure, a failure the check could not measure, and absent evidence stop
+    it as on a full build. Every measured failure of the entry is let
+    through, so a check whose size dependence covers only some of its
+    failures is declared as separate entries.
+
+    Attributes:
+        classification: ``size_dependent`` when the check's result can
+            change with fewer households, ``unclear`` when it may, because
+            the build does not record the full-size value that decides it.
+        reason: The reviewed reason, naming what the result depends on.
+    """
+
+    classification: str
+    reason: str
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.classification, str)
+            or self.classification not in _SIZE_DEPENDENCE_CLASSIFICATIONS
+        ):
+            raise ValueError(
+                "SizeDependence classification must be one of "
+                f"{sorted(_SIZE_DEPENDENCE_CLASSIFICATIONS)}, got "
+                f"{self.classification!r}."
+            )
+        if not isinstance(self.reason, str) or not self.reason.strip():
+            raise ValueError("SizeDependence reason must be a non-empty string.")
+
+    def to_payload(self) -> dict[str, str]:
+        """The object ``gates.json`` declares, as the manifest digests carry it."""
+
+        return {"classification": self.classification, "reason": self.reason}
+
+
+@dataclass(frozen=True)
 class GateSelectionSpec:
     """One selected release gate with its phase and criticality tier.
 
@@ -542,6 +595,12 @@ class GateSelectionSpec:
             published connection share); a synthetic smoke build records its
             failure but does not block on it, because a synthetic fixture is
             not the population the facts describe. Every other posture blocks.
+        size_dependent: Why the gate's result depends on the number of
+            households (:class:`SizeDependence`), or ``None``. A reduced
+            build records a failure the gate measured, with this class and
+            reason, and does not block on it; every other run blocks as
+            usual. Mutually exclusive with ``not_applicable``, since an entry
+            that never evaluates never fails.
     """
 
     id: str
@@ -555,6 +614,7 @@ class GateSelectionSpec:
     notes: str = ""
     applies_when: GateCondition | None = None
     waivable: bool = False
+    size_dependent: SizeDependence | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.parameters, Mapping):
@@ -579,13 +639,22 @@ class GateSelectionSpec:
                 "GateSelectionSpec waivable must be a bool, got "
                 f"{type(self.waivable).__name__}."
             )
+        if self.size_dependent is not None and not isinstance(
+            self.size_dependent, SizeDependence
+        ):
+            raise TypeError(
+                "GateSelectionSpec size_dependent must be a SizeDependence or "
+                f"None, got {type(self.size_dependent).__name__}."
+            )
         if self.not_applicable is not None and (
-            self.applies_when is not None or self.waivable
+            self.applies_when is not None
+            or self.waivable
+            or self.size_dependent is not None
         ):
             raise ValueError(
-                f"gate {self.id!r}: not_applicable excludes applies_when and "
-                "waivable — an entry that never evaluates neither runs on some "
-                "runs nor fails."
+                f"gate {self.id!r}: not_applicable excludes applies_when, "
+                "waivable and size_dependent — an entry that never evaluates "
+                "neither runs on some runs nor fails."
             )
         if not isinstance(self.population_fact_check, bool):
             raise TypeError(
@@ -698,6 +767,19 @@ class GateSelectionSpec:
                 "exclusive — an entry that never evaluates never fails, so "
                 "there is nothing to waive."
             )
+        # Present means declared: a null is refused with any other non-object,
+        # so the key is either attested in the digests or absent.
+        size_dependent = (
+            _size_dependence_from_mapping(raw["size_dependent"], gate_id=gate_id)
+            if "size_dependent" in raw
+            else None
+        )
+        if size_dependent is not None and not_applicable is not None:
+            raise ValueError(
+                f"gate {gate_id!r}: size_dependent and not_applicable are "
+                "mutually exclusive — an entry that never evaluates never "
+                "fails, so no failure of it depends on the build's size."
+            )
         return cls(
             id=gate_id,
             gate=gate,
@@ -710,6 +792,7 @@ class GateSelectionSpec:
             notes=str(raw.get("notes", "")),
             applies_when=applies_when,
             waivable=waivable,
+            size_dependent=size_dependent,
         )
 
 
@@ -743,6 +826,39 @@ def _gate_condition_from_mapping(raw: Any, *, gate_id: str) -> GateCondition | N
         context=f"gate {gate_id!r}",
     )
     return GateCondition(condition=condition, otherwise=otherwise)
+
+
+def _size_dependence_from_mapping(raw: Any, *, gate_id: str) -> SizeDependence:
+    """An entry's declared ``size_dependent`` object, validated closed-world."""
+
+    if not isinstance(raw, Mapping):
+        raise ValueError(
+            f"gate {gate_id!r}: size_dependent must be a JSON object with "
+            f"{sorted(_SIZE_DEPENDENCE_KEYS)}, got {raw!r}."
+        )
+    keys = set(raw)
+    if keys != _SIZE_DEPENDENCE_KEYS:
+        raise ValueError(
+            f"gate {gate_id!r}: size_dependent must have exactly the keys "
+            f"{sorted(_SIZE_DEPENDENCE_KEYS)}; missing "
+            f"{sorted(_SIZE_DEPENDENCE_KEYS - keys)}, unknown "
+            f"{sorted(keys - _SIZE_DEPENDENCE_KEYS)}."
+        )
+    classification = raw["classification"]
+    if (
+        not isinstance(classification, str)
+        or classification not in _SIZE_DEPENDENCE_CLASSIFICATIONS
+    ):
+        raise ValueError(
+            f"gate {gate_id!r}: size_dependent.classification must be one of "
+            f"{sorted(_SIZE_DEPENDENCE_CLASSIFICATIONS)}, got {classification!r}."
+        )
+    reason = _require_non_empty_string(
+        raw["reason"],
+        field_name="size_dependent.reason",
+        context=f"gate {gate_id!r}",
+    )
+    return SizeDependence(classification=classification, reason=reason)
 
 
 @dataclass(frozen=True)

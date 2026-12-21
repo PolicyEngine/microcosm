@@ -1651,6 +1651,18 @@
      "additionalProperties": false,
      "properties": {
       "kind": {
+       "const": "derive_child_disability"
+      }
+     },
+     "required": [
+      "kind"
+     ]
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
        "const": "derive_childcare_inputs"
       }
      },
@@ -1883,9 +1895,270 @@
         "source",
         "target"
        ]
+      },
+      "humanitarian_status_stocks": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "asylee": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "source": {
+           "type": "string",
+           "x-spec-surface": "operational"
+          },
+          "target": {
+           "type": "number"
+          }
+         },
+         "required": [
+          "source",
+          "target"
+         ]
+        },
+        "deportation_withheld": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "source": {
+           "type": "string",
+           "x-spec-surface": "operational"
+          },
+          "target": {
+           "type": "number"
+          }
+         },
+         "required": [
+          "source",
+          "target"
+         ]
+        },
+        "paroled_one_year": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "afghanistan": {
+           "type": "object",
+           "additionalProperties": false,
+           "properties": {
+            "source": {
+             "type": "string",
+             "x-spec-surface": "operational"
+            },
+            "target": {
+             "type": "number"
+            }
+           },
+           "required": [
+            "source",
+            "target"
+           ]
+          },
+          "nicaragua": {
+           "type": "object",
+           "additionalProperties": false,
+           "properties": {
+            "source": {
+             "type": "string",
+             "x-spec-surface": "operational"
+            },
+            "target": {
+             "type": "number"
+            }
+           },
+           "required": [
+            "source",
+            "target"
+           ]
+          },
+          "ukraine": {
+           "type": "object",
+           "additionalProperties": false,
+           "properties": {
+            "source": {
+             "type": "string",
+             "x-spec-surface": "operational"
+            },
+            "target": {
+             "type": "number"
+            }
+           },
+           "required": [
+            "source",
+            "target"
+           ]
+          },
+          "venezuela": {
+           "type": "object",
+           "additionalProperties": false,
+           "properties": {
+            "source": {
+             "type": "string",
+             "x-spec-surface": "operational"
+            },
+            "target": {
+             "type": "number"
+            }
+           },
+           "required": [
+            "source",
+            "target"
+           ]
+          }
+         },
+         "required": [
+          "afghanistan",
+          "nicaragua",
+          "ukraine",
+          "venezuela"
+         ]
+        },
+        "refugee": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "source": {
+           "type": "string",
+           "x-spec-surface": "operational"
+          },
+          "target": {
+           "type": "number"
+          }
+         },
+         "required": [
+          "source",
+          "target"
+         ]
+        },
+        "tps": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "el_salvador": {
+           "type": "object",
+           "additionalProperties": false,
+           "properties": {
+            "source": {
+             "type": "string",
+             "x-spec-surface": "operational"
+            },
+            "target": {
+             "type": "number"
+            }
+           },
+           "required": [
+            "source",
+            "target"
+           ]
+          },
+          "honduras": {
+           "type": "object",
+           "additionalProperties": false,
+           "properties": {
+            "source": {
+             "type": "string",
+             "x-spec-surface": "operational"
+            },
+            "target": {
+             "type": "number"
+            }
+           },
+           "required": [
+            "source",
+            "target"
+           ]
+          },
+          "nepal": {
+           "type": "object",
+           "additionalProperties": false,
+           "properties": {
+            "source": {
+             "type": "string",
+             "x-spec-surface": "operational"
+            },
+            "target": {
+             "type": "number"
+            }
+           },
+           "required": [
+            "source",
+            "target"
+           ]
+          },
+          "nicaragua": {
+           "type": "object",
+           "additionalProperties": false,
+           "properties": {
+            "source": {
+             "type": "string",
+             "x-spec-surface": "operational"
+            },
+            "target": {
+             "type": "number"
+            }
+           },
+           "required": [
+            "source",
+            "target"
+           ]
+          },
+          "other_designated": {
+           "type": "object",
+           "additionalProperties": false,
+           "properties": {
+            "source": {
+             "type": "string",
+             "x-spec-surface": "operational"
+            },
+            "target": {
+             "type": "number"
+            }
+           },
+           "required": [
+            "source",
+            "target"
+           ]
+          },
+          "venezuela": {
+           "type": "object",
+           "additionalProperties": false,
+           "properties": {
+            "source": {
+             "type": "string",
+             "x-spec-surface": "operational"
+            },
+            "target": {
+             "type": "number"
+            }
+           },
+           "required": [
+            "source",
+            "target"
+           ]
+          }
+         },
+         "required": [
+          "el_salvador",
+          "honduras",
+          "nepal",
+          "nicaragua",
+          "other_designated",
+          "venezuela"
+         ]
+        }
+       },
+       "required": [
+        "asylee",
+        "deportation_withheld",
+        "paroled_one_year",
+        "refugee",
+        "tps"
+       ]
       }
      },
      "required": [
+      "humanitarian_status_stocks",
       "kind",
       "seed_from_build_config",
       "time_period_from_build_config",
@@ -6011,6 +6284,30 @@
      "required": [
       "from_year",
       "kind",
+      "to_year_from_build_config"
+     ]
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "anchor_facts_from_build_config": {
+       "type": "boolean"
+      },
+      "kind": {
+       "const": "age_donor_columns"
+      },
+      "spec": {
+       "type": "string"
+      },
+      "to_year_from_build_config": {
+       "type": "boolean"
+      }
+     },
+     "required": [
+      "anchor_facts_from_build_config",
+      "kind",
+      "spec",
       "to_year_from_build_config"
      ]
     },
@@ -10538,6 +10835,32 @@
       "secured_debt_within": {
        "type": "string"
       },
+      "buy_to_let_split": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "fraction",
+        "of",
+        "output",
+        "undrawn_fraction"
+       ],
+       "properties": {
+        "fraction": {
+         "type": "string"
+        },
+        "of": {
+         "type": "string"
+        },
+        "output": {
+         "type": "string"
+        },
+        "undrawn_fraction": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 1
+        }
+       }
+      },
       "derived_totals": {
        "type": "object",
        "minProperties": 1,
@@ -13414,7 +13737,8 @@
       "weights",
       "streams",
       "additional_residential_targets",
-      "non_residential_targets"
+      "non_residential_targets",
+      "main_residence"
      ],
      "properties": {
       "kind": {
@@ -13493,6 +13817,99 @@
       },
       "non_residential_targets": {
        "type": "string"
+      },
+      "main_residence": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "method",
+        "outputs",
+        "eligibility",
+        "purchaser_age",
+        "probability",
+        "first_purchase_share",
+        "outside_fit_regions",
+        "additional_dwellings",
+        "minimum_source_households",
+        "probability_cap",
+        "first_purchase_claim_window",
+        "weights",
+        "draws",
+        "targets"
+       ],
+       "properties": {
+        "method": {
+         "type": "string"
+        },
+        "outputs": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "eligibility": {
+         "type": "string"
+        },
+        "purchaser_age": {
+         "type": "string"
+        },
+        "probability": {
+         "type": "string"
+        },
+        "first_purchase_share": {
+         "type": "string"
+        },
+        "outside_fit_regions": {
+         "type": "string"
+        },
+        "additional_dwellings": {
+         "type": "string"
+        },
+        "minimum_source_households": {
+         "type": "integer"
+        },
+        "probability_cap": {
+         "type": "number"
+        },
+        "first_purchase_claim_window": {
+         "type": "array",
+         "items": {
+          "type": "number"
+         },
+         "minItems": 2,
+         "maxItems": 2
+        },
+        "weights": {
+         "type": "string"
+        },
+        "draws": {
+         "type": "object",
+         "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "below",
+           "salt",
+           "seed"
+          ],
+          "properties": {
+           "below": {
+            "type": "string"
+           },
+           "salt": {
+            "type": "string"
+           },
+           "seed": {
+            "type": "integer"
+           }
+          }
+         },
+         "minProperties": 1
+        },
+        "targets": {
+         "type": "string"
+        }
+       }
       }
      }
     },
@@ -13642,103 +14059,19 @@
      "additionalProperties": false,
      "required": [
       "kind",
-      "from_period",
-      "to_period",
-      "columns"
+      "spec",
+      "plan"
      ],
      "properties": {
       "kind": {
-       "const": "uprate_donor_columns"
+       "const": "age_donor_columns"
       },
-      "from_period": {
-       "type": "integer"
+      "spec": {
+       "const": "donor_aging.json"
       },
-      "to_period": {
-       "type": "integer"
-      },
-      "columns": {
-       "type": "object",
-       "minProperties": 1,
-       "additionalProperties": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-         "basis"
-        ],
-        "properties": {
-         "basis": {
-          "enum": [
-           "engine_parameter",
-           "vendored_litre_proxy",
-           "vendored_ratio"
-          ]
-         },
-         "parameter_path": {
-          "type": "string"
-         },
-         "resource": {
-          "type": "string"
-         },
-         "price_concept": {
-          "type": "string"
-         },
-         "litres_concept": {
-          "type": "string"
-         },
-         "population_concept": {
-          "type": "string"
-         },
-         "concept": {
-          "type": "string"
-         },
-         "numerator_period": {
-          "type": "string"
-         },
-         "denominator_period": {
-          "type": "string"
-         },
-         "dimension_values": {
-          "type": "object",
-          "additionalProperties": {
-           "type": "string"
-          }
-         },
-         "geography_id": {
-          "type": "string"
-         },
-         "audit_parameter_path": {
-          "type": "string"
-         },
-         "from_window": {
-          "const": "fiscal_year"
-         }
-        }
-       }
-      },
-      "exempt": {
-       "type": "array",
-       "items": {
-        "type": "string"
-       }
-      },
-      "instant": {
-       "const": "january_first"
-      },
-      "fiscal_year_bridge": {
-       "type": "object",
-       "additionalProperties": false,
-       "required": [
-        "start_year_weight",
-        "next_year_weight"
-       ],
-       "properties": {
-        "start_year_weight": {
-         "const": 0.75
-        },
-        "next_year_weight": {
-         "const": 0.25
-        }
-       }
+      "plan": {
+       "type": "string",
+       "minLength": 1
       }
      }
     },
@@ -17074,8 +17407,7 @@
       "vehicles",
       "yes_code",
       "car_code",
-      "electric_code",
-      "price_year"
+      "electric_code"
      ],
      "properties": {
       "kind": {
@@ -17121,9 +17453,6 @@
        "type": "integer"
       },
       "electric_code": {
-       "type": "integer"
-      },
-      "price_year": {
        "type": "integer"
       }
      }

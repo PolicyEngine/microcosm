@@ -49,13 +49,21 @@ Any rule may carry `family_multipliers`.
   default.
 - **UK.** The UK computes every loss weight with the shared rules.
   `uk_runtime.target_weights` says what a UK row is and declares each local
-  rule name as a shared rule: the doctrine's
-  `nation_grain_family_equal_sqrt_count` is `level_family_equal` with
-  `count_power` 0.5, over the UK's own mapping of rows to levels. The national
-  build's `family_equal` (`uk_runtime.national_doctrine`) is `level_equal`
-  with each family as one level. The vectors are the same as before, bit for
-  bit: the tests hold them to verbatim copies of the UK arithmetic as it
-  stood before the move.
+  rule name as a shared rule: `nation_grain_family_equal_sqrt_count` is
+  `level_family_equal` with `count_power` 0.5, over the UK's own mapping of
+  rows to levels. `nation_nested_loss_family_sqrt_count` also weighs the SPI's national rows
+  in their loss families (`loss_families` over the part of the UK
+  declaration in `uk_runtime.loss_families` that
+  `UK_LOCAL_LOSS_FAMILY_SOURCES` names), and gives a family's UK and nation
+  rows one budget (`nested_budget_levels`). The national build's `loss_family_equal`
+  (`uk_runtime.national_doctrine`) is `level_equal` with each loss family as
+  one level. The `*_sized` rules of both lines add `size_power` 0.25
+  (`UK_LOSS_FAMILY_SIZE_POWER`): a family's share is sized by its row count.
+  The doctrines are the sized rules: `loss_family_sized` nationally and
+  `nation_nested_loss_family_sized_sqrt_count` locally.
+  The rules that existed at the move keep their vectors bit for bit: the
+  tests hold them to verbatim copies of the UK arithmetic as it stood before
+  the move.
 
   The shared module is in the hash of the UK nodes that bind loss weights
   (`uk.full.problem@1`, the two national kernels and the rotated holdout), so

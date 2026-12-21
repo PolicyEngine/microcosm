@@ -27,7 +27,7 @@ import pandas as pd
 import pytest
 
 from microcosm.build.ledger_targets import (
-    _ledger_fact_index,
+    LedgerFactIndex,
     fact_matches_selector,
     reference_fact_selectors,
 )
@@ -456,7 +456,7 @@ def test_no_other_belgian_row_selects_the_mass_fact(name):
     default view and every scenario's view.
     """
     mass_fact = _fixture_facts()[0]
-    index = _ledger_fact_index([mass_fact])
+    index = LedgerFactIndex.build([mass_fact])
     assert index.lookup(_KEY_2025)
     (mass,) = _parsed_references("mass_references.json")
     assert any(

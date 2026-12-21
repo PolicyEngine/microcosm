@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 from microcosm.build import FitWeightRecord, GateResult
-from microcosm.build.gate_battery import EvidenceContext
+from microcosm.build.gate_battery import EvidenceContext, ReducedBuild
 from microcosm.build.gates import UNWEIGHTED_KIND
 from microcosm.build.us_runtime.battery_bindings import us_gate_specs
 from microcosm.build.us_runtime.gate_enforcement import current_gate_enforcement
@@ -317,6 +317,92 @@ def test_a_sample_build_still_stops_on_a_failed_gate(
             base._battery_frame_gate("us_base_pregnancy", object())
 
 
+def test_a_sample_build_from_raw_sources_is_a_reduced_build(tmp_path, base) -> None:
+    sample = _args(tmp_path, asec_max_households=1_000)
+    assert base._gate_reduced_build(sample) == ReducedBuild(household_cap=1_000)
+    assert base._gate_reduced_build(_args(tmp_path)) is None
+    # A base read whole from --base-h5 ignores the cap, so it is not reduced.
+    from_base = _args(tmp_path, asec_max_households=1_000, base_h5=tmp_path / "base.h5")
+    assert base._gate_reduced_build(from_base) is None
+    with base._armed_base_gate_battery(sample) as battery:
+        assert battery.reduced_build == ReducedBuild(household_cap=1_000)
+        assert battery.release_candidate is False
+    with base._armed_base_gate_battery(from_base) as battery:
+        assert battery.reduced_build is None
+
+
+def _base_command(tmp_path, *households: str) -> list[str]:
+    puf = tmp_path / "puf.h5"
+    puf.write_bytes(b"puf")
+    return [
+        "--base-h5",
+        str(tmp_path / "base.h5"),
+        "--puf-h5",
+        str(puf),
+        "--out",
+        str(tmp_path / "out"),
+        "--without-block-ladder",
+        *households,
+    ]
+
+
+@pytest.mark.parametrize("households", ["0", "-5"])
+def test_a_household_cap_below_one_is_refused(tmp_path, base, households) -> None:
+    with pytest.raises(SystemExit) as refused:
+        base._parse_args(_base_command(tmp_path, "--asec-max-households", households))
+    assert refused.value.code == 2
+    assert (
+        base._parse_args(
+            _base_command(tmp_path, "--asec-max-households", "1")
+        ).asec_max_households
+        == 1
+    )
+
+
+def _sample_run(root, base) -> tuple[dict, str | None]:
+    """A sample base run's report, and the message it stopped with (None
+    when it ran to the end), with the run's directory written ``<run>``."""
+
+    args = _args(root, location="block_v1", asec_max_households=1_000)
+    stop = None
+    with base._armed_base_gate_battery(args):
+        try:
+            _pass_entries(base, args)
+            base._finish_gate_battery()
+        except SystemExit as stopped:
+            stop = str(stopped).replace(str(root), "<run>")
+    return _report(base, args), stop
+
+
+@pytest.mark.parametrize(
+    "failing",
+    [
+        pytest.param((), id="every_check_passes"),
+        pytest.param(("pregnancy_signal",), id="a_check_fails"),
+    ],
+)
+def test_the_reduction_changes_no_outcome_of_the_base_checks(
+    tmp_path, monkeypatch, base, failing
+) -> None:
+    # No us_base entry declares size_dependent, so a sample base's checks
+    # decide what they decided before the reduction existed.
+    assert all(entry.size_dependent is None for entry in _MANIFEST.gates)
+    stand_in_gates(monkeypatch, "us_base", base, failing=failing)
+    reduced, reduced_stop = _sample_run(tmp_path / "reduced", base)
+    monkeypatch.setattr(base, "_gate_reduced_build", lambda args: None)
+    not_reduced, not_reduced_stop = _sample_run(tmp_path / "not_reduced", base)
+    assert reduced["reduced_build"] == {
+        "sample_fraction": None,
+        "household_cap": 1_000,
+    }
+    assert "reduced_build" not in not_reduced
+    assert reduced["gates"] == not_reduced["gates"]
+    assert reduced["blocked_at_phase"] == not_reduced["blocked_at_phase"]
+    assert reduced["phases_evaluated"] == not_reduced["phases_evaluated"]
+    assert reduced_stop == not_reduced_stop
+    assert (reduced_stop is None) is (not failing)
+
+
 def test_the_housing_hint_follows_a_housing_block(tmp_path, monkeypatch, base) -> None:
     stand_in_gates(monkeypatch, "us_base", base)
     args = _args(tmp_path)
@@ -343,6 +429,7 @@ def test_the_single_process_build_arms_the_battery_around_its_pipeline(
     stand_in_gates(monkeypatch, "us_base", base)
     args = _args(tmp_path, checkpoint_dir=None)
     monkeypatch.setattr(base, "_verify_asec_source_digests", lambda args: None)
+    monkeypatch.setattr(base, "_verify_puf_donor_aging_feed", lambda args: None)
 
     def run_all_steps(args, *, boundary_observer):
         _pass_entries(base, args)
@@ -436,6 +523,25 @@ def test_a_step_that_blocks_records_the_earlier_steps_outcomes(
     assert {report["gates"][entry_id]["status"] for entry_id in assembled} == {"passed"}
     # The step that blocked saved nothing: it never completed.
     assert not base._stage_gate_outcomes_path(second, "qbi_inputs").exists()
+
+
+def test_a_sample_step_saves_its_reduction_for_the_steps_after_it(
+    tmp_path, monkeypatch, base
+) -> None:
+    stand_in_gates(monkeypatch, "us_base", base)
+    first = _args(tmp_path, stage="pre_clone_enrichment", asec_max_households=1_000)
+    with base._armed_stage_gate_battery(first, ()) as save:
+        for entry_id in _phase_entries(base, first, "assembled"):
+            base._battery_gate(entry_id, _evidence(_ENTRIES[entry_id]))
+        save()
+    path = base._stage_gate_outcomes_path(first, "pre_clone_enrichment")
+    saved = json.loads(path.read_text())
+    assert saved["schema_version"] == 2
+    assert saved["release_candidate"] is False
+    assert saved["reduced_build"] == {"sample_fraction": None, "household_cap": 1_000}
+    later = _args(tmp_path, stage="qrf_finalization", asec_max_households=1_000)
+    with base._armed_stage_gate_battery(later, ("pre_clone_enrichment",)):
+        assert base._gate_battery().missing_outcomes == ()
 
 
 def test_a_completed_step_without_readable_outcomes_stops_a_full_build(
