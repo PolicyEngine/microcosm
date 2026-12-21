@@ -667,6 +667,7 @@ from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
     US_FISCAL_TARGET_LOSS_WEIGHTING,
     US_FISCAL_TARGET_VALUE_WEIGHT_POWER,
     parse_target_family_loss_multipliers,
+    parse_target_loss_multipliers,
 )
 from microcosm.build.us_runtime.target_loss_weights import (
     fiscal_target_loss_weights as _fiscal_target_loss_weights,
@@ -864,7 +865,8 @@ POST_EXPORT_RELATIVE_TOLERANCE = 5e-4
 # arm (--dense-default-dataset) therefore FENCES its adult bands — the
 # under-18 pattern extended: the miss ships in the scorecard as a known
 # boundary, never as an enforced contract and never as saturation-as-success.
-# The L0+refit and --exact-k arms pass no fences and keep hard enforcement.
+# The --exact-k arm passes no fences and keeps hard enforcement, and so does
+# the L0+refit arm unless --fence-ssi-adult-bands is set (see below).
 # RE-ADJUDICATES when microcosm#566's damped fixed-point protocol lands.
 _US_DENSE_SSI_FENCE_ADJUDICATION = (
     "Fenced for the --dense-default-dataset arm (microcosm#566/#567): "
@@ -877,8 +879,8 @@ _US_DENSE_SSI_FENCE_ADJUDICATION = (
     "deleted microcosm#463-class loop. This band's miss ships in the "
     "scorecard as a known boundary — never as an enforced contract. "
     "Re-adjudicates when the microcosm#566 damped fixed-point protocol "
-    "lands. The L0+refit and --exact-k arms pass no fences and keep hard "
-    "enforcement."
+    "lands. The --exact-k arm passes no fences and keeps hard enforcement, "
+    "and so does the L0+refit arm unless --fence-ssi-adult-bands is set."
 )
 US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES: dict[str, str] = {
     "18_64": _US_DENSE_SSI_FENCE_ADJUDICATION,
@@ -892,6 +894,44 @@ assert set(US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES) == set(
     "adjudication first: fence it here with its documented reason, or "
     "amend this assertion as the record of the decision to enforce it "
     "on the dense arm too."
+)
+# The L0+refit arm's fence, passed only with --fence-ssi-adult-bands. The 51
+# state SSI recipient totals count children, and a build without the child
+# disability stage (microcosm#453 / PR #509) cannot deliver most under-18
+# recipients: about 80% of the band is missing, on build
+# 12693b9db's dense frame and on the current default alike. A solve that hits
+# the state totals then fills the gap with adult recipients, so the adult
+# bands cannot both land: build 12693b9db's dense frame delivered 18-64 at
+# +21.6% with the state totals hit, where the current default
+# (populace-us-2024-spm-20260915) delivered its adult bands and left the
+# state totals 10.8% short. The sparse cut of build 12693b9db (microcosm#1928,
+# 7 December 2026) accepts the same child gap as the current default, so its adult
+# bands' misses ship in the scorecard with this text instead of failing the
+# build. The stage reached main on 18 December 2026 (microcosm#2166), after
+# the builds this fence was decided for: it RE-ADJUDICATES before a build that
+# carries the stage uses it.
+_US_L0_SSI_FENCE_ADJUDICATION = (
+    "Fenced for the L0+refit arm by --fence-ssi-adult-bands (microcosm#1928, "
+    "7 December 2026), for builds without the child disability stage "
+    "(microcosm#453): such a build cannot deliver most under-18 SSI "
+    "recipients, and a solve that hits the 51 state SSI recipient totals, "
+    "which count children, fills that gap with adult recipients. The "
+    "current default, populace-us-2024-spm-20260915, carries the same child "
+    "gap. This band's miss ships in the scorecard as a known boundary — "
+    "never as an enforced contract. The stage reached main in "
+    "microcosm#2166; the fence re-adjudicates before a build with the stage "
+    "uses it. Without the flag the L0+refit arm keeps hard enforcement; the "
+    "--exact-k arm always does."
+)
+US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES: dict[str, str] = {
+    "18_64": _US_L0_SSI_FENCE_ADJUDICATION,
+    "65_plus": _US_L0_SSI_FENCE_ADJUDICATION,
+}
+assert set(US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES) == set(
+    US_SSI_TAKE_UP_ENFORCED_BAND_KEYS
+), (
+    "The L0+refit fence adjudication must cover exactly the "
+    "normally-enforced SSI bands, as the dense arm's does."
 )
 
 US_FISCAL_TARGET_LOSS_CAP = 1.0
@@ -1004,6 +1044,9 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 16
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
 DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
+# The most selection solves an --l0-target-records search may spend: the
+# solver's own default, passed explicitly so the build records it.
+L0_TARGET_RECORDS_BUDGET_ITERS = 10
 DEFAULT_US_FISCAL_CALIBRATION_EPOCHS = 1_500
 
 
@@ -1735,6 +1778,24 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--target-loss-multiplier",
+        action="append",
+        default=[],
+        metavar="NAME@PERIOD=MULTIPLIER",
+        help=(
+            "Multiply the compiled loss weight of one target, named by its "
+            "diagnostic row name (e.g. irs_soi.ty2022.historic_table_2.us.all."
+            "income_tax_liability_amount@2024=4), by MULTIPLIER before "
+            "calibration (repeatable). Applied after the family multipliers, "
+            "after which the weight vector is renormalized to mean 1. Both "
+            "stages of the L0+refit arm, and the dense arm, use the weights. "
+            "The build fails if NAME@PERIOD matches no compiled target; "
+            "refused with --exact-k, whose loss basis records family "
+            "multipliers only. Multipliers are recorded in the calibration "
+            "diagnostics."
+        ),
+    )
+    parser.add_argument(
         "--l0-refit-lambda-share",
         type=float,
         default=DEFAULT_L0_REFIT_LAMBDA_SHARE,
@@ -1746,11 +1807,32 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "divides the share by the candidate household count and uses the "
             "result as a fixed L0 penalty; the L0+refit arm then refits "
             "ordinary calibration on the households its L0 gates keep. "
+            "With --l0-target-records, that penalty is only the first one the "
+            "household-count search tries. "
             "--dense-default-dataset ignores it. As of 2026-11-15, none of "
             "the US national calibrations that PolicyEngine had tagged in "
             "policyengine/populace-us since 2026-07-01 ran an L0 stage; "
             "docs/us-release-build-rule.md lists the households each one "
             "calibrated."
+        ),
+    )
+    parser.add_argument(
+        "--l0-target-records",
+        type=int,
+        default=None,
+        metavar="HOUSEHOLDS",
+        help=(
+            "L0+refit arm only: the number of households the L0 selection "
+            "should keep. The solver searches the L0 penalty, starting from "
+            "--l0-refit-lambda-share divided by the candidate household "
+            "count, and stops at the first penalty whose selection keeps "
+            "HOUSEHOLDS within 5%%, or at the closest one after at most "
+            f"{L0_TARGET_RECORDS_BUDGET_ITERS} selection solves; the refit "
+            "then calibrates the households it kept. Each try is a full "
+            "selection solve. The build record keeps every penalty tried "
+            "and the households it kept. Without it the fixed penalty sets "
+            "the count. The builder refuses it with --dense-default-dataset "
+            "and with --exact-k."
         ),
     )
     parser.add_argument(
@@ -1791,7 +1873,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "so a delivery miss there ships in the scorecard. The other arms "
             "count a miss of more than 5%% as a release-gate failure, which "
             "fails the build; only an evidence-tier certification, with an "
-            "owner for the miss, can ship it. As of 2026-11-15, every US "
+            "owner for the miss, can ship it, unless the L0+refit arm sets "
+            "--fence-ssi-adult-bands. As of 2026-11-15, every US "
             "national calibration that PolicyEngine had tagged in "
             "policyengine/populace-us since 2026-07-01 came from this arm, "
             "and docs/us-release-build-rule.md lists them. A selection source "
@@ -1800,6 +1883,24 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "solve covers every household the builder loads. The builder "
             "refuses to combine this flag with --exact-k, and the L0+refit "
             "arm runs when the caller sets neither."
+        ),
+    )
+    parser.add_argument(
+        "--fence-ssi-adult-bands",
+        action="store_true",
+        help=(
+            "L0+refit arm only: fence the SSI take-up bands for ages 18-64 "
+            "and 65+ as --dense-default-dataset does, so a delivery miss "
+            "there ships in the scorecard, with the adjudication text, "
+            "instead of failing the build. The state SSI recipient totals "
+            "count children, whom a build without the child disability stage "
+            "(microcosm#453) cannot deliver, so a solve that hits them fills "
+            "the gap with adult recipients; the fence was decided for such "
+            "builds and re-adjudicates before a build with the stage "
+            "(microcosm#2166) uses it. The build and release manifests record "
+            "the fenced bands. The builder refuses it with "
+            "--dense-default-dataset, which fences these bands already, and "
+            "with --exact-k, which keeps hard enforcement."
         ),
     )
     parser.add_argument(
@@ -2307,6 +2408,23 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "--refit-l2-lambda sets the refit stage's penalty, but "
             "--dense-default-dataset has no refit stage (use --l2-lambda)."
         )
+    if args.l0_target_records is not None:
+        if args.dense_default_dataset or args.exact_k is not None:
+            parser.error(
+                "--l0-target-records sets the L0+refit arm's household count: "
+                "--dense-default-dataset keeps every household, and --exact-k "
+                "sets its own count."
+            )
+        if args.l0_target_records <= 0:
+            parser.error("--l0-target-records must be a positive household count.")
+    if args.fence_ssi_adult_bands and (
+        args.dense_default_dataset or args.exact_k is not None
+    ):
+        parser.error(
+            "--fence-ssi-adult-bands fences the L0+refit arm's adult SSI "
+            "bands: --dense-default-dataset fences them already, and --exact-k "
+            "keeps hard enforcement."
+        )
     if not args.no_staging and not args.staging_dir and not args.staging_repo_id:
         # Staging with nowhere to write is a configuration error, not a quiet
         # skip. Turning staging off is an explicit decision, never a side
@@ -2441,8 +2559,16 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         args.target_family_loss_multipliers = parse_target_family_loss_multipliers(
             args.target_family_loss_multiplier
         )
+        args.target_loss_multipliers = parse_target_loss_multipliers(
+            args.target_loss_multiplier
+        )
     except ValueError as error:
         parser.error(str(error))
+    if args.target_loss_multipliers and args.exact_k is not None:
+        parser.error(
+            "--target-loss-multiplier cannot be combined with --exact-k: the "
+            "exact-k ladder's loss basis records family multipliers only."
+        )
     for attribute, flag in _REFERENCE_OPTIONS:
         path = getattr(args, attribute)
         sample_build = None if path is None else _sample_build_holding(path)
@@ -15335,6 +15461,25 @@ def _diagnostic_relative_error(diagnostic, failures: list[str]) -> float | None:
     return (final_estimate - target_value) / target_value
 
 
+def _target_loss_target_multipliers_record(
+    multipliers: Mapping[str, float] | None,
+) -> dict[str, object]:
+    """The diagnostics' record of ``--target-loss-multiplier``.
+
+    Empty without multipliers, so a build without the option records what it
+    recorded before; otherwise the multipliers by row name, sorted.
+    """
+
+    if not multipliers:
+        return {}
+    return {
+        "target_loss_target_multipliers": {
+            str(name): float(multiplier)
+            for name, multiplier in sorted(multipliers.items())
+        }
+    }
+
+
 def _write_release_calibration_diagnostics(
     *,
     result,
@@ -15373,12 +15518,16 @@ def _write_release_calibration_diagnostics(
     calibration_runtime: Mapping[str, object] | None = None,
     post_export_scoring: Mapping[str, object] | None = None,
     input_run_workers: Mapping[str, object] | None = None,
+    target_loss_target_multipliers: Mapping[str, float] | None = None,
 ) -> DiagnosticsWriteOutcome:
     """Write calibration diagnostics even when hard release gates fail.
 
     ``input_run_workers`` is each input run's worker plan and pool report
     (``None`` for a run in the build process; :class:`_InputRunPooling`), run
     metadata recorded under ``build.input_run_workers`` when given.
+    ``target_loss_target_multipliers`` (``--target-loss-multiplier``) is
+    recorded only when set (:func:`_target_loss_target_multipliers_record`),
+    so a build without it writes what it wrote before.
     """
     failures = list(gate_failures)
     incumbent_rows = incumbent_diagnostics or {}
@@ -15416,6 +15565,7 @@ def _write_release_calibration_diagnostics(
                 if target_loss_family_multipliers
                 else None
             ),
+            **_target_loss_target_multipliers_record(target_loss_target_multipliers),
             "target_loss_cap": US_FISCAL_TARGET_LOSS_CAP,
             **(
                 {"target_loss_basis": dict(target_loss_basis)}
@@ -23811,7 +23961,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         else args.l0_refit_lambda_share / float(candidate_households)
     )
     target_loss_weights = _fiscal_target_loss_weights(
-        registry, args.target_family_loss_multipliers
+        registry,
+        args.target_family_loss_multipliers,
+        getattr(args, "target_loss_multipliers", None),
     )
     target_loss_basis = (
         _fiscal_target_loss_basis(
@@ -23849,6 +24001,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             max_weight_ratio=args.max_weight_ratio,
             target_family_loss_multipliers=(
                 dict(args.target_family_loss_multipliers) or None
+            ),
+            **(
+                {"target_loss_multipliers": dict(args.target_loss_multipliers)}
+                if getattr(args, "target_loss_multipliers", None)
+                else {}
             ),
             n_targets=len(registry),
             n_candidate_households=candidate_households,
@@ -24023,7 +24180,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             max_weight_ratio=args.max_weight_ratio,
             seed=args.seed,
             mass="conserve",
+            # With --l0-target-records this fixed penalty is the household-
+            # count search's first try, and the search settles the penalty.
             l0_lambda=float(l0_refit_lambda),
+            target_records=args.l0_target_records,
+            budget_iters=L0_TARGET_RECORDS_BUDGET_ITERS,
             l2_lambda=args.l2_lambda,
             refit_l2_lambda=args.refit_l2_lambda,
             target_loss_weights=target_loss_weights,
@@ -24055,6 +24216,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "refit_initial_loss": _finite_or_none(result.initial_loss),
             "refit_final_loss": _finite_or_none(result.final_loss),
         }
+        if args.l0_target_records is not None:
+            # The household count asked for, and each penalty the search
+            # tried with the households it kept. Recorded only with the flag,
+            # so a run without it keeps the record it had.
+            default_dataset["l0_target_records"] = int(args.l0_target_records)
+            default_dataset["l0_budget_search"] = dict(
+                result.selection.options.get("budget_search") or {}
+            )
     # A calibrated frame built from target_frame by Frame.with_weights (the
     # exact-k result, an L0 selection) shares the target tables' memory with
     # it, so the tables are freed only once both references are gone: drop
@@ -24206,12 +24375,18 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             release_dir=release_dir,
             telemetry=telemetry,
             # The dense arm (--dense-default-dataset) fences its adult bands
-            # per the microcosm#566/#567 fence adjudication; the L0+refit and
-            # --exact-k arms pass no fences and keep hard enforcement.
+            # per the microcosm#566/#567 fence adjudication, and the L0+refit
+            # arm fences them only with --fence-ssi-adult-bands (the parser
+            # refuses that flag beside --exact-k, which keeps hard
+            # enforcement).
             enforcement_fences=(
                 US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES
                 if args.dense_default_dataset
-                else None
+                else (
+                    US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES
+                    if args.fence_ssi_adult_bands
+                    else None
+                )
             ),
         )
     )
@@ -24659,6 +24834,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         calibration_runtime=calibration_runtime,
         post_export_scoring=post_export_scoring_plan.record(),
         input_run_workers=input_run_pooling.records,
+        target_loss_target_multipliers=getattr(args, "target_loss_multipliers", None),
     )
     # Terminal-gate batching: evaluate EVERY terminal gate
     # group and raise once with the full failure list, instead of aborting at

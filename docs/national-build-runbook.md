@@ -351,6 +351,16 @@ for each step. [tools/route_a/README.md](../tools/route_a/README.md)
 describes every stage, setting and record; this section is the order to run
 them in.
 
+The sparse cut of a dense build (microcosm#1928) is one command, with none of
+the steps below between: `bash tools/route_a/sparse_cut.sh`, with
+`SPARSE_CUT_FROM_RUN` set to the dense run's directory and
+`SPARSE_CUT_HOUSEHOLDS` to the household count, from a checkout of the
+build's commit on the machine that holds the dense run. It builds on that
+run's base and compiled targets, cuts the L0+refit arm to that count,
+certifies the build and runs both preflights, then packs the evidence. See
+"The sparse cut of a dense build" in
+[tools/route_a/README.md](../tools/route_a/README.md).
+
 #### US host
 
 | Need | Value | Set in |
