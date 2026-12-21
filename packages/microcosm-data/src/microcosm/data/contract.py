@@ -873,7 +873,10 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
     "uk_council_tax_reduction_within_bill": ("stage_health", "spine.transferred"),
     "uk_stage_frs_take_up_signal": ("stage_health", "spine.assembled"),
     "uk_stage_frs_person_draws_take_up_signal": ("stage_health", "spine.assembled"),
-    "uk_stage_frs_household_draws_take_up_signal": ("stage_health", "spine.assembled"),
+    "uk_stage_property_purchases_take_up_signal": (
+        "stage_health",
+        "spine.transferred",
+    ),
     "uk_stage_childcare_copy_take_up_signal": ("stage_health", "spine.transferred"),
     "uk_stage_age_tail_targets": ("stage_health", "spine.assembled"),
     "uk_stage_frs_relationships_composition": ("stage_health", "spine.assembled"),
@@ -939,6 +942,7 @@ _UK_GATE_BATTERY_DIAGNOSTIC_IDS = frozenset(
         "uk_high_value_homes_benchmarks",
         "uk_high_value_homes_support",
         "uk_stage_lcfs_consumption_decile_fit",
+        "uk_stage_property_purchases_take_up_signal",
     }
 )
 #: The entries whose bindings contribute an evidence digest; their keys are
@@ -1008,7 +1012,7 @@ _UK_GATE_BATTERY_EVIDENCE_IDS = frozenset(
         "uk_council_tax_reduction_within_bill",
         "uk_stage_frs_take_up_signal",
         "uk_stage_frs_person_draws_take_up_signal",
-        "uk_stage_frs_household_draws_take_up_signal",
+        "uk_stage_property_purchases_take_up_signal",
         "uk_stage_childcare_copy_take_up_signal",
         "uk_stage_age_tail_targets",
         "uk_stage_frs_relationships_composition",
@@ -1313,7 +1317,7 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
             "uk_stage_frs_person_draws_apprentices",
             "uk_stage_frs_take_up_signal",
             "uk_stage_frs_person_draws_take_up_signal",
-            "uk_stage_frs_household_draws_take_up_signal",
+            "uk_stage_property_purchases_take_up_signal",
             "uk_stage_childcare_copy_take_up_signal",
             "uk_stage_frs_relationships_composition",
             "uk_stage_high_value_home_support_mass",

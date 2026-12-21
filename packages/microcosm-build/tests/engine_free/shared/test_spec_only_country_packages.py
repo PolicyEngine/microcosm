@@ -865,15 +865,24 @@ def _is_compiler_identity_field(
     # addressing data, never an entrypoint; the colon separates the key kind
     # from its digest and the digest can happen to start with a letter. A
     # diagnostic reference pins the same identity as its ``ledger_fact_key``.
-    # A composed ``sum`` selector pins a non-empty list of unique aggregate
-    # fact keys under ``ledger_selector.aggregate_fact_key``.
+    # A composed ``sum`` selector or ``scaled_by_ratio`` numerator operand pins
+    # a non-empty list of unique aggregate fact keys under
+    # ``ledger_selector.aggregate_fact_key`` or
+    # ``value_operands[i].aggregate_fact_key``.
     ledger_fact_identity = (
         key in {"aggregate_fact_key", "ledger_fact_key"}
         and isinstance(value, str)
         and re.fullmatch(r"ledger\.[a-z_]+\.v\d+:[0-9a-f]{24}", value) is not None
     ) or (
         key == "aggregate_fact_key"
-        and ancestry[-1:] == ("ledger_selector",)
+        and (
+            ancestry[-1:] == ("ledger_selector",)
+            or (
+                len(ancestry) >= 2
+                and ancestry[-2] == "value_operands"
+                and type(ancestry[-1]) is int
+            )
+        )
         and isinstance(value, list)
         and bool(value)
         and all(

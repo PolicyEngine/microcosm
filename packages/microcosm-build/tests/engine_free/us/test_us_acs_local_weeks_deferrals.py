@@ -503,7 +503,9 @@ def _weeks_deferrals_transfer_and_result(
 
     def recorded_pass(*args, **kwargs):
         result = real_pass(*args, **kwargs)
-        results.append(result)
+        # The build's pool empties the frame it takes, which is the pass's
+        # result here; a new frame sharing its tables keeps what it returned.
+        results.append(result.frame.replace_tables())
         return result
 
     monkeypatch.setattr(
@@ -514,7 +516,7 @@ def _weeks_deferrals_transfer_and_result(
     (transfer,) = transfers
     (before_pass,) = transferred_sha256
     (result,) = results
-    return transfer.frame, before_pass, result.frame
+    return transfer.frame, before_pass, result
 
 
 def test_weeks_deferrals_result_shares_the_transfers_unchanged_columns(

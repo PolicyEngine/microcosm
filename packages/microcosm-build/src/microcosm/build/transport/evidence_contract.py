@@ -1308,8 +1308,20 @@ def closure_partition(
             for entity, names in live_roots[binding].items()
             for name in names
         }
+        # A module may have another binding that alone exposes a view.
+        # Its live roots belong to the shared closure, but this binding
+        # cannot read them. Still flag roots missing from its own entities.
+        own_entities = mapped | view_entities[binding]
         unexpected = (
-            sorted(_label(ref.entity, ref.name) for ref in entries if ref not in live)
+            sorted(
+                _label(ref.entity, ref.name)
+                for ref in entries
+                if ref not in live
+                and (
+                    ref.entity in own_entities
+                    or ref.name not in path_roots[path].get(ref.entity, ())
+                )
+            )
             if listed
             else []
         )

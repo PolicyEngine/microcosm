@@ -1145,6 +1145,9 @@ class TestUKCountryPackage:
             "hmrc_cgt_asset_type_facts.json",
             "hmrc_property_rental_income_facts.json",
             "hmrc_stamp_tax_facts.json",
+            # microcosm#1521: HMRC's purchases by the purchaser's age and by
+            # region, which the purchase probability leaf reads after the solve.
+            "hmrc_stamp_tax_purchaser_facts.json",
             "hmrc_isa_statistics_facts.json",
             "hmrc_benefits_in_kind_facts.json",
             # microcosm#1095: no spine stage reads it since the dense band node
@@ -1367,6 +1370,9 @@ class TestExistingPackagesGeneralize:
             "hmrc_cgt_asset_type_facts.json",
             "hmrc_property_rental_income_facts.json",
             "hmrc_stamp_tax_facts.json",
+            # microcosm#1521: HMRC's purchases by the purchaser's age and by
+            # region, which the purchase probability leaf reads after the solve.
+            "hmrc_stamp_tax_purchaser_facts.json",
             "hmrc_isa_statistics_facts.json",
             "hmrc_benefits_in_kind_facts.json",
             # microcosm#1095: no spine stage reads it since the dense band node
@@ -1798,7 +1804,7 @@ class TestUKGatesManifest:
             "uk_stage_frs_person_draws_apprentices",
             "uk_stage_frs_take_up_signal",
             "uk_stage_frs_person_draws_take_up_signal",
-            "uk_stage_frs_household_draws_take_up_signal",
+            "uk_stage_property_purchases_take_up_signal",
             "uk_stage_childcare_copy_take_up_signal",
             "uk_stage_isa_subscriptions_invariants",
             "uk_stage_isa_subscriptions",
@@ -1847,12 +1853,15 @@ class TestUKGatesManifest:
         ]
         # PR #870 review: the four local fit/weight gates are release-blocking
         # like the rest of the battery; the only diagnostic entries are the
-        # microcosm#1240 high-value homes benchmarks and support reports and
-        # the microcosm#1717 decile fit of the LCFS spending.
+        # microcosm#1240 high-value homes benchmarks and support reports,
+        # the microcosm#1717 decile fit of the LCFS spending and the
+        # microcosm#1521 take-up check of the two main-home purchase flags
+        # (María's ruling of 2026-12-21).
         diagnostic: set[str] = {
             "uk_high_value_homes_benchmarks",
             "uk_high_value_homes_support",
             "uk_stage_lcfs_consumption_decile_fit",
+            "uk_stage_property_purchases_take_up_signal",
         }
         assert {
             gate.id for gate in manifest.gates if gate.criticality == "diagnostic"
@@ -1952,7 +1961,8 @@ class TestUKGatesManifest:
             "uk_stage_frs_person_draws_apprentices",
             "uk_stage_frs_take_up_signal",
             "uk_stage_frs_person_draws_take_up_signal",
-            "uk_stage_frs_household_draws_take_up_signal",
+            # uk_stage_property_purchases_take_up_signal is a diagnostic
+            # (microcosm#1521), so an absent receipt does not block it.
             "uk_stage_childcare_copy_take_up_signal",
             "uk_stage_isa_subscriptions_invariants",
             "uk_stage_isa_subscriptions",

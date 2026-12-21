@@ -3890,8 +3890,6 @@ class _E4Contract:
         "marriage_allowance": 0.5,
         "scp_under_6": 0.97,
         "scp_6_plus": 0.85,
-        "first_time_buyer_rate": 0.5,
-        "property_purchase_rate": 0.5,
         "tax_free_childcare_spend_routed_share": 0.593,
         "apprentice_stock_19_to_24": 0.43,
     }
@@ -4147,9 +4145,7 @@ def _e4_chain(clones: int, contract: _E4Contract | None = None) -> SimpleNamespa
     )
     for column in FRS_PERSON_DRAW_OUTPUT_COLUMNS:
         person[column] = drawn[column].to_numpy()
-    households = add_frs_household_draws(
-        _with_tables(taken, person=person), contract=contract
-    )
+    households = add_frs_household_draws(_with_tables(taken, person=person))
     # area_brma's own function, on its one engine call over the whole frame,
     # with the scenario's invented count table for Northern Ireland.
     layer, layer_sha256 = load_committed_brma_layer()

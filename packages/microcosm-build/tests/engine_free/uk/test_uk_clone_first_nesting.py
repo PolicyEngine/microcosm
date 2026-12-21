@@ -88,7 +88,10 @@ import pytest
 
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.source_manifest import SourceStageSpec
-from microcosm.build.stochastic_assignment import assign_binary_with_anchored_residual
+from microcosm.build.stochastic_assignment import (
+    assign_binary_with_anchored_residual,
+    stable_identity_uniforms,
+)
 from microcosm.build.uk_runtime import (
     cgt_support,
     frs_person_draws,
@@ -109,9 +112,6 @@ from microcosm.build.uk_runtime.cgt_support import (
     UKCGTSupportSplitStageTransform,
     cgt_support_income_band,
 )
-from microcosm.build.uk_runtime.frs_household_draws import (
-    UKFRSHouseholdDrawsStageTransform,
-)
 from microcosm.build.uk_runtime.frs_person_draws import (
     APPRENTICE_EMPLOYEE_STATUSES,
     APPRENTICE_EXCLUDED_FLAG,
@@ -125,7 +125,9 @@ from microcosm.build.uk_runtime.frs_person_draws import (
 from microcosm.build.uk_runtime.frs_take_up import (
     UKFRSTakeUpStageTransform,
     aggregate_person_reported_to_benunit,
+    take_up_signal_outputs,
     uc_age_eligible_benunits,
+    uk_take_up_signal_receipt,
 )
 from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.geographic_expand import (
@@ -137,6 +139,11 @@ from microcosm.build.uk_runtime.geographic_expand import (
 from microcosm.build.uk_runtime.national_frame import (
     UK_NATIONAL_SCHEMA,
     uk_national_frame,
+)
+from microcosm.build.uk_runtime.property_purchases import (
+    MAIN_RESIDENCE_FLAG_COLUMNS,
+    MAIN_RESIDENCE_RATE_COLUMNS,
+    PROPERTY_PURCHASES_OUTPUT_COLUMNS,
 )
 from microcosm.build.uk_runtime.receipt_counts import (
     UK_BELOW_TEN_BAND,
@@ -1707,9 +1714,12 @@ def _draws_frame() -> Frame:
 
 
 def _draw_counts(frame: Frame) -> dict[str, dict[str, object]]:
-    """frs_take_up, frs_person_draws and frs_household_draws on ``frame``, in
-    spine order, under their packaged declarations, and the fields of their
-    receipts that do not move with K: each take-up flag's population support
+    """frs_take_up and frs_person_draws on ``frame``, in spine order, under
+    their packaged declarations, then the take-up signal receipt
+    property_purchases records on the two purchase flags it draws
+    (microcosm#1521), here on flags drawn at one half on each household's own
+    id. The fields of the receipts that do not move with K: each take-up
+    flag's population support
     and distinct values, with its nesting count or why it is unmeasured, and
     the apprentice draw's supports and whether it was cap-bound. The flags'
     shares, their targets and the apprentices' masses are left out: each
@@ -1726,14 +1736,29 @@ def _draw_counts(frame: Frame) -> dict[str, dict[str, object]]:
         UKFRSPersonDrawsStageTransform(
             contract=contract, stage=_packaged_stage("frs_person_draws")
         ),
-        UKFRSHouseholdDrawsStageTransform(
-            contract=contract, stage=_packaged_stage("frs_household_draws")
-        ),
     )
     counts: dict[str, dict[str, object]] = {}
+    evidences = []
     for transform in transforms:
         frame = transform(frame)
-        evidence = transform.checkpoint_metadata()["evidence"]
+        evidences.append(transform.checkpoint_metadata()["evidence"])
+    household = frame.table("household")
+    ids = household["household_id"].to_numpy()
+    for flag in MAIN_RESIDENCE_FLAG_COLUMNS:
+        household[flag] = stable_identity_uniforms(ids, seed=0, salt=flag) < 0.5
+    for rate in MAIN_RESIDENCE_RATE_COLUMNS:
+        household[rate] = 0.5
+    evidences.append(
+        {
+            "stage": "property_purchases",
+            "take_up_signal": uk_take_up_signal_receipt(
+                frame,
+                outputs=take_up_signal_outputs(PROPERTY_PURCHASES_OUTPUT_COLUMNS),
+                contract=None,
+            ),
+        }
+    )
+    for evidence in evidences:
         counts[evidence["stage"]] = {
             "flags": [
                 {
@@ -1765,7 +1790,7 @@ def test_the_draws_count_in_source_households_on_every_clone(monkeypatch) -> Non
     # the walk flags, while three clones' rows would read another band.
     households = len(base.table("household"))
     assert {
-        row["population_support"] for row in one["frs_household_draws"]["flags"]
+        row["population_support"] for row in one["property_purchases"]["flags"]
     } == {UK_BELOW_TEN_BAND}
     assert one["frs_person_draws"]["apprentices"] == {
         "population_support": UK_BELOW_TEN_BAND,
@@ -1793,5 +1818,5 @@ def test_the_draws_count_in_source_households_on_every_clone(monkeypatch) -> Non
     )
     assert {
         row["population_support"]
-        for row in _draw_counts(rows)["frs_household_draws"]["flags"]
+        for row in _draw_counts(rows)["property_purchases"]["flags"]
     } == {support_band(3 * households)}

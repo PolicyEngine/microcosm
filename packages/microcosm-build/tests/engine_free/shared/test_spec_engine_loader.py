@@ -84,7 +84,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # One check file per country (microcosm#2174) moves it again: the package
     # declares us/checks.json, and attested modules name it.
     assert first.spec_sha256 == (
-        '1d55b045a9eb4dbe497c8ed466e81120b237d4d70eb142031a3426be480f808d'
+        '68dc7a33b7de0d090d1e8cff97dfeee60ae592135454161546448a8f1270058e'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

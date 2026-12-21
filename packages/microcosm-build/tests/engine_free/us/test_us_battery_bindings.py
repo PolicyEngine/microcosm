@@ -80,7 +80,9 @@ SHADOW_PARTS = ("pool",)
 #: shadow sentence moved every part's manifest digest and fingerprint
 #: (review of #1635, round 3). One check file per country (1.1 · 4) moved
 #: them all: a part's stages are named part.step, its entries' keys are
-#: check and stage, and its policy line names the part.
+#: check and stage, and its policy line names the part. The pool's
+#: immigration check and the national and local parts' humanitarian bands
+#: moved those three parts (#779).
 PART_PINS: dict[str, dict[str, str]] = {
     "base": {
         # Moved by the child-support channel floor (0.002 to 0.001, #1676),
@@ -126,6 +128,10 @@ PART_PINS: dict[str, dict[str, str]] = {
         # national line's current build on the shared rule (microcosm#2088),
         # then by its values, structural columns and summed term (María's
         # ruling of 16 December 2026).
+        # Moved by the humanitarian immigration target band on
+        # us_national_immigration_composition and the delivered-weight
+        # terminal entry us_national_immigration_composition_export
+        # (microcosm#767).
         # Moved by 1.1 · 4's second part: the entries a sample build may fail
         # are declared size-dependent, and the release checks' three target
         # fits are entries of their own.

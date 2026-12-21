@@ -467,9 +467,9 @@ spine's: its preflight node `national.preflight`, and its end node
 in declared order, writing one stage report per stage.
 
 US adoption is in progress (microcosm#1585 item 11), in four steps, and
-`us/checks.json` now declares 152 entries in four parts, one for each US
+`us/checks.json` now declares 154 entries in four parts, one for each US
 build tool: `base` (Route A's base, 37), `pool` (the multispine pool's
-stacked path, 6), `national` (the national release, 80) and `local` (ACS
+stacked path, 7), `national` (the national release, 81) and `local` (ACS
 local, 29). Each part's stages are `<part>.assembled` and so on, and each
 entry id still starts with `us_<part>`. For `us_national_infant_support`, the
 builder passes the release year as `period` so only national PEP age-0
