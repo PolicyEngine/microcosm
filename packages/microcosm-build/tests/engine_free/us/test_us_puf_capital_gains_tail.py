@@ -7,6 +7,7 @@ import hashlib
 import importlib.util
 import json
 import pickle
+import warnings
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -51,6 +52,11 @@ from microcosm.build.us_runtime.support_provenance import (
     spine_source_id_column,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.fragmented_tables import (
+    fragmentation_warning_messages,
+    with_fragmented_table,
+)
+from test_support.microcosm_build.frame_contents import frame_contents_sha256
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -713,6 +719,31 @@ def test_thin_filing_status_is_named_counted_and_not_attached() -> None:
         "SINGLE"
     }
     assert transferred.n("household") == frame.n("household") + 1
+
+
+def test_tail_transfer_leaves_its_input_frame_unchanged() -> None:
+    """The transfer reads the input's tables without copying them."""
+
+    frame = _expanded_recipient_frame()
+    before = frame_contents_sha256(frame)
+
+    transfer_puf_capital_gains_tail(frame, _donor(), seed=567)
+
+    assert frame_contents_sha256(frame) == before
+
+
+def test_tail_transfer_of_a_table_in_many_blocks_gives_no_fragmentation_warning() -> (
+    None
+):
+    """The tables the transfer writes keep the input's blocks, one per added column."""
+
+    frame = with_fragmented_table(_expanded_recipient_frame(), "tax_unit")
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        transfer_puf_capital_gains_tail(frame, _donor(), seed=567)
+
+    assert fragmentation_warning_messages(recorded) == []
 
 
 def test_adequate_strata_match_pre_fix_frame_bytes() -> None:
