@@ -100,6 +100,8 @@ from .receipt_contract import (
 from .target_kernels import decode_target_surface
 
 __all__ = [
+    "GROUP_COLUMNS",
+    "GroupColumnsKernel",
     "CONCEPTS_ENCODE",
     "CONCEPTS_ENCODE_GROUPS",
     "TAKEUP_ASSIGN",
@@ -338,6 +340,106 @@ class _ColumnKernel(KernelBase):
             *self._modules,
             dependencies=self.capabilities.dependencies,
         )
+
+
+class GroupColumnsKernel(_ColumnKernel):
+    """Derive columns in declaration order on persons and one partition.
+
+    Each expression is a scalar, ["column", name] on the output entity, or a
+    closed list of operations. Only sum/max (members to group) and broadcast
+    (group to members) cross entities. References may use earlier outputs.
+    The graph owns every intermediate that can be read by another node.
+    """
+
+    ref = "transport.group_columns@1"
+
+    def run(self, context: KernelContext) -> KernelResult:
+        require_params(context, self.ref, required=frozenset({"group", "declaration"}))
+        group = string_param(context, self.ref, "group")
+        if group == "person":
+            raise ValueError(f"{self.ref} needs a group entity.")
+        tables = _whole_tables(context, self.ref, ("person", group))
+        declaration = canonical_document_param(context, self.ref, "declaration")
+        if set(declaration) != {"columns"} or not isinstance(
+            declaration["columns"], list
+        ):
+            raise ValueError(f"{self.ref} needs a list of columns.")
+        ids = pd.Index(tables[group][f"{group}_id"])
+        position = ids.get_indexer(tables["person"][f"person_{group}_id"])
+        if (position < 0).any() or len(np.unique(position)) != len(ids):
+            raise ValueError(f"{self.ref} needs a complete group partition.")
+
+        binary = {
+            "eq": np.equal,
+            "gt": np.greater,
+            "ge": np.greater_equal,
+            "le": np.less_equal,
+            "subtract": np.subtract,
+        }
+
+        def evaluate(entity, expression):
+            if isinstance(expression, str | int | float):
+                return expression
+            if not isinstance(expression, list) or not expression:
+                raise ValueError(f"{self.ref} needs a scalar or operation.")
+            op, *args = expression
+            if op == "column" and len(args) == 1 and isinstance(args[0], str):
+                name = args[0]
+                if name not in tables[entity]:
+                    raise ValueError(f"{self.ref} cannot read {entity}.{name}.")
+                column = tables[entity][name]
+                if column.isna().any() or (
+                    column.dtype.kind == "f" and not np.isfinite(column).all()
+                ):
+                    raise ValueError(
+                        f"{self.ref} needs complete finite {entity}.{name}."
+                    )
+                return column.to_numpy()
+            if op == "broadcast" and entity == "person" and len(args) == 1:
+                return evaluate(group, ["column", args[0]])[position]
+            if op in ("sum", "max") and entity == group and len(args) == 1:
+                values = evaluate("person", ["column", args[0]])
+                return pd.Series(values).groupby(position).agg(op).to_numpy()
+            values = [evaluate(entity, arg) for arg in args]
+            if op in binary and len(values) == 2:
+                return binary[op](*values)
+            if op in ("and", "or") and len(values) >= 2:
+                if not all(np.asarray(value).dtype.kind == "b" for value in values):
+                    raise ValueError(f"{self.ref} {op} requires booleans.")
+                return (np.logical_and if op == "and" else np.logical_or).reduce(
+                    np.broadcast_arrays(*values)
+                )
+            if (
+                op == "where"
+                and len(values) == 3
+                and np.asarray(values[0]).dtype.kind == "b"
+            ):
+                return np.where(*values)
+            raise ValueError(f"{self.ref} invalid {entity} operation {op!r}.")
+
+        remaining = {(item.entity, item.column) for item in context.node.outputs}
+        for item in declaration["columns"]:
+            if not isinstance(item, dict) or set(item) != {
+                "entity",
+                "column",
+                "expression",
+            }:
+                raise ValueError(f"{self.ref} needs entity, column and expression.")
+            entity, column = item["entity"], item["column"]
+            if (
+                (entity, column) not in remaining
+                or entity not in tables
+                or column in tables[entity]
+            ):
+                raise ValueError(f"{self.ref} unexpected output {entity}.{column}.")
+            values = evaluate(entity, item["expression"])
+            if np.asarray(values).dtype.kind == "f" and not np.isfinite(values).all():
+                raise ValueError(f"{self.ref} produced non-finite {entity}.{column}.")
+            tables[entity][column] = values
+            remaining.remove((entity, column))
+        if remaining:
+            raise ValueError(f"{self.ref} missing outputs {sorted(remaining)}.")
+        return KernelResult(columns=_columns(context, self.ref, tables))
 
 
 class UnitAttributesKernel(_ColumnKernel):
@@ -988,6 +1090,7 @@ class TakeupAssignKernel(_ColumnKernel):
         )
 
 
+GROUP_COLUMNS = GroupColumnsKernel()
 TRANSPORT_UNIT_ATTRIBUTES = UnitAttributesKernel()
 CONCEPTS_ENCODE = ConceptsEncodeKernel()
 CONCEPTS_ENCODE_GROUPS = ConceptsEncodeGroupsKernel()
@@ -1001,6 +1104,7 @@ def register_column_kernels(registry: KernelRegistry) -> KernelRegistry:
     """Register one instance of each column kernel in the run's registry."""
     for kernel in (
         TRANSPORT_UNIT_ATTRIBUTES,
+        GROUP_COLUMNS,
         CONCEPTS_ENCODE,
         CONCEPTS_ENCODE_GROUPS,
         TAKEUP_ASSIGN,

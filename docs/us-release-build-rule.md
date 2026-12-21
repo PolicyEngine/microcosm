@@ -288,14 +288,16 @@ A US national build and its certification are two steps (microcosm#1585 item
   build or its staging run, whose files a reopened run would start afresh.
 - **A failed release gate.** A build whose terminal gates fail still writes
   its H5, its calibration weights, its #568 weight evidence and its record,
-  so it can be evaluated, and exits with the same "Release gates failed" error
-  once its record is written, with exit status 3, so a driver can tell it from
+  so it can be evaluated, and exits with the gate battery's message (each
+  blocked entry's id and lines, and the battery report's path) followed by
+  the "Release gates failed" line, once its record is written, with exit
+  status 3, so a driver can tell it from
   a refusal or a crash and keep it. Certification at the certified tier
   refuses a record that carries release-gate failures and any build whose
   directory holds the #568 weight evidence, which only a failed build writes;
   the evidence tier certifies it once each failure has an owner. Until then
   no gate judges against it: a later build refuses any file under its
-  `--out` as an input-mass reference or as its `--incumbent-diagnostics`,
+  `--out` as its `--incumbent-diagnostics`,
   and the post-export probe refuses its directories as the reference. A
   record that does not read counts as a failed build's, both there and for
   the `--out` refusal. Its files may still start a later build, as its base,
@@ -409,10 +411,10 @@ details.
   pre-calibration weights and their ratio, and the number of records holding
   half the age-0 weight.
 
-The pass rule grades the count alone, with one threshold in the module,
-which the entry declares and the battery pins: only when the target is on the
-surface, the weighted age-0 persons are within 2% of it
-(`_AGE_0_TARGET_RELATIVE_TOLERANCE`). Without the target the count is
+The pass rule grades the count alone, with one threshold, which the entry
+declares (`age_0_target_relative_tolerance`) and the battery routes to the
+gate: only when the target is on the surface, the weighted age-0 persons are
+within 2% of it. Without the target the count is
 recorded, not graded. The target is the compiled national `census_pep`
 resident-population target at ages [0, 1), found by its metadata or by its
 name (`census_pep.cy2024.national_resident_population_age.age_0.population`).
@@ -1195,7 +1197,7 @@ engine that computed a baseline-branch reader, at every batch count.
 
 Tests pin the watched lists against the installed engine's formula sources,
 exercise each guard on a real engine, and compare the shipped baseline plans
-(20 smoke keys, 75 validation keys and 1 demographics key), served from the
+(22 smoke keys, 75 validation keys and 1 demographics key), served from the
 shared pass, against whole-file values on a small written H5 in three
 batches. On the same H5 another test checks that the shared baseline pass and
 the shared pre-OBBBA pass give the same bytes (values, weights and dtypes) as
@@ -1425,17 +1427,16 @@ It differs from a full build in these ways:
   full build's default and a third of the sampled households, so every
   batched step runs in at least three batches. An explicit value above that
   third, or `0`, is refused.
-- Checks. 36 checks are recorded as information instead of failing the
-  build: the 26 whose verdict can change with about twenty times fewer
+- Checks. 35 checks are recorded as information instead of failing the
+  build: the 25 whose verdict can change with about twenty times fewer
   households, and the 10 whose dependence on the household count the code
   does not settle (the full-file value that decides them is not recorded).
   `US_SAMPLE_INFORMATIONAL_CHECKS` in the release tool lists them, each with
   its reason. Every other check fails a sample build as it fails a full one.
   Each recorded check's verdict and failure lines go to the build record,
   not to `terminal_gate_failures`, and a check before the solve does not stop
-  the build. The second evaluation of the checks from `us/gates.json` still
-  evaluates every entry, and its files name `--sample-receipt` beside each
-  entry a recorded check belongs to, as they name an `--allow-*` option.
+  the build. The battery still evaluates every entry, and its report's
+  `waivers` names `--sample-receipt` beside each entry the receipt waives.
 - Build ID. The default ID is `populace-us-2024-sample-<digest>-<commit>-<time>`,
   and a `--release-id` must contain `-sample-`. No build without the flag may
   use an ID containing `-sample-`. Telemetry run IDs begin
@@ -1449,15 +1450,17 @@ It differs from a full build in these ways:
   (`qrf_tail_register`, `export_input_mass`, `degenerate_input_register`,
   `ecps_parity_register`, `input_coverage_register` and
   `zero_support_preview`) hold only recorded checks. The recorded
-  reported-coverage vintage and input-mass reference results leave
-  `pre_solve_battery` for `pre_solve_battery_recorded_on_sample`, and the
+  reported-coverage vintage result leaves `pre_solve_battery` for
+  `pre_solve_battery_recorded_on_sample`, and the
   export re-grade of the reported-coverage vintage leaves
   `export_signal_regrades` for `export_signal_regrades_recorded_on_sample`.
   A check the dry run could not evaluate, or a QRF tail register it could
   not read, still fails it, as either fails the build. The report's
   `inputs.sample` names the sample and the checks the build recorded before
   the dry run stopped, with their results; those include recorded checks no
-  group grades.
+  group grades. Like a full build's dry run, it adds `-dry-run` to the
+  telemetry run ID its options give (the release ID, when there is one), so
+  that the release that follows has a telemetry run ID of its own.
 - Options refused. `--sample-receipt` requires `--base-h5` and `--no-staging`
   (the staging contract records full runs only), and refuses
   `--pool-manifest`, `--exact-k`, `--evidence-release` (no tier certifies a
@@ -1481,11 +1484,10 @@ build and are no check's reference, since a later build would otherwise
 calibrate a sample under an ID that claims none. The release refuses any
 file under its `--out` as `--base-h5`, `--selection-source-h5`,
 `--selection-source-manifest`, `--warm-start-calibration-npz`,
-`--ssi-take-up-prior-weight-basis`, `--input-mass-reference-h5` or
-`--incumbent-diagnostics`. The export input-mass check's reference is the
-national line's current build, which no sample build is, and the probe
-(`tools/probe_us_post_export.py`) refuses a sample build's directories and
-files as the reference. A sample build that stopped before writing its record is known by
+`--ssi-take-up-prior-weight-basis` or `--incumbent-diagnostics`. The export
+input-mass check's reference is the national line's current build, which no
+sample build is, and the probe (`tools/probe_us_post_export.py`) refuses a
+sample build's directories and files as the reference. A sample build that stopped before writing its record is known by
 the ID in its `build_incomplete.json`, which is read before any earlier
 build's record in the same `--out`. Its `--out` awaits no certification, so a
 later build may write into it.

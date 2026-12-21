@@ -438,21 +438,22 @@ local publication work in #146; they are evaluated in their own
 accounting.
 
 US adoption is in progress (microcosm#1585 item 11), in four steps, and
-`us/gates.json` now declares 150 entries, each US build tool's share of
+`us/gates.json` now declares 151 entries, each US build tool's share of
 them a scope of its own (`us_runtime/gate_scopes.py`): `us_base` (Route
-A's base, 37), `us_pool` (the multispine pool's stacked path, 6),
+A's base, 37), `us_pool` (the multispine pool's stacked path, 7),
 `us_national` (the national release, 78) and `us_local` (ACS local, 29). A
 scope owns the entries whose id starts with its name, checked
 closed-world. For `us_national_infant_support`, the builder passes the
 release year as `period` so only national PEP age-0 targets with that year
 in their `cyYYYY` name or, for metadata-only matches, in `spec.period` count.
 
-Two tools have switched, and the battery **decides** their scopes' gates
+Three tools have switched, and the battery **decides** their scopes' gates
 (`us_runtime/gate_enforcement.py`): Route A's base
-(`tools/build_us_puf_support_base.py`, `us_base`) and the ACS local release
-(`tools/build_us_acs_local_release.py`, `us_local`). Each gate site
-evaluates its entry through the scope's `GateBatteryRun` where the gate ran
-before, and a gate stops its tool where the battery's rule blocks: a
+(`tools/build_us_puf_support_base.py`, `us_base`), the national release
+(`tools/build_us_fiscal_refresh_release.py`, `us_national`) and the ACS
+local release (`tools/build_us_acs_local_release.py`, `us_local`). Each gate
+site evaluates its entry through the scope's `GateBatteryRun` where the gate
+ran before, and a gate stops its tool where the battery's rule blocks: a
 `release_blocking` failure in every posture, and an entry without an
 outcome on a release candidate. Moving an entry to `diagnostic` in
 `us/gates.json` is then the whole switch for it. The paragraphs on each
@@ -499,6 +500,52 @@ does not declare: the capital-gains tail transfer stops the base when it
 does not clear its declared five-times positive-mass target
 (`_capital_gains_tail_transfer_stage`).
 
+A full national build is a release candidate; a sample build
+(`--sample-receipt`) is not, and that flag waives the entries of the checks
+a sample build records as information (`US_SAMPLE_INFORMATIONAL_CHECKS`),
+but for the release checks' entry, whose target-fit parts its evaluation
+leaves out on a sample. A stage's gate stops the build at its site. The
+terminal batch evaluates its entries without stopping, and a failure joins
+the batched failures when the battery's rule blocks on it. The battery
+records every phase once the written file's own check has run, so a build it
+blocks there keeps its H5 and record and exits 3 with the battery's message,
+or 1 where the written file failed its own check.
+With earlier terminal failures on record, a terminal gate that raised is one
+more failure line, as before (microcosm#547). The frozen-support, exact-k,
+CPS educational-attainment and SCF education-debt entries apply when the
+run's arguments run their stages, and `_NATIONAL_GATE_WAIVERS` maps each
+`--allow-*` flag to the `waivable` entries it waives. The battery measures
+with the thresholds `us/gates.json` declares. A dry run
+(`--dry-run-gates-report`) records every phase without blocking and stops
+where a build would stop. The report is
+`<out>/gate_battery/us_national.gate_battery_report.json`, armed once the
+build has refused to reuse a certified build's `--out`, or, for a dry run,
+in `<report stem>.gate_battery/` beside its report. The dry run's checks at
+base weights, the post-export probe and the US scorers evaluate the same
+gates through the bindings, outside any run (`_national_gate_verdict`).
+
+The national release keeps one stop of its own for a gate. The QRF tail
+gate's per-run register (`--qrf-tail-concentration-exclusions`) may name
+only columns the gate finds concentrated: an entry for a column it checked
+and found at or below the threshold, or did not check, joins the build's
+failures even where the battery passes the gate's own entry
+(`us_national_qrf_tail_concentration`) or `--allow-qrf-tail-concentration`
+waives it (`_qrf_tail_gate_lines`), and no evidence-tier certification may
+own it. A sample build records it as information. The release's other
+refusals stop it as before, such as an input whose digest does not match
+or a stage's own contract, and one of them checks a measured result that
+`us/gates.json` does not declare: with `--audit-export-targets`, the export
+audit materializes the calibrated targets again from the written H5 and
+fails the build where one differs from calibration's final estimate by
+more than its tolerance (`_assert_export_matches_calibration`). That
+failure is the written file's own, so the build exits 1 and no tier
+certifies it. Certifying a build (`certify_main`, which
+`tools/certify_build.py` runs) checks the written H5 outside the battery
+too: `us/gates.json` declares none of its checks, source coverage and the
+count-calibrated take-up columns among them. Its reform-coverage smoke is
+a diagnostic: a probe below its floor is recorded, and certification goes
+on (microcosm#2088).
+
 A full ACS local build is a release candidate; a sample build (a
 `--sample-fraction` below 1, or staging built with `--max-households`) is
 not, and it states no reduction. The block-location check applies on
@@ -542,9 +589,8 @@ to within 0.1%. The other, `consumer_ready`, stops it unless calibrate's
 export applied the engine-pass contract to the artifact and the QA probe
 loaded those bytes plain.
 
-For the other two scopes, the multispine pool's (`us_pool`) and the
-national release's (`us_national`), the battery still runs **in shadow**:
-each tool
+For the remaining scope, the multispine pool's (`us_pool`), the battery
+still runs **in shadow**: the pool tool
 still gates as it did, and beside each gate it evaluates the declared entry
 through its scope's `GateBatteryRun` on the same evidence, with the
 record-without-enforce posture, then compares the verdicts
@@ -564,12 +610,7 @@ evaluated, but a scope rebuilt from stages run as separate processes
 holds only their outcomes, so each stage's saved observations also name
 every entry it reached, and a stage that ran and saved none leaves the
 stopped phase unrecorded. A finished run names that stage where
-it would otherwise call an unobserved entry unwired. The national
-release's shadow is armed before its preflight gates, which run ahead of
-the refusal to reuse a certified release directory, so it holds its files
-until that refusal has passed: a refused rerun leaves the certified
-build's shadow files as they were, and each
-release keeps its own, in `<out>/gate_battery_shadow/<release>`. Real
+it would otherwise call an unobserved entry unwired. Real
 builds always arm the shadow. The test suite turns it off for every test
 (`MICROCOSM_US_GATE_SHADOW=off`, in `packages/microcosm-build/tests/conftest.py`),
 because its tests stand stubs in for whole stages, and the shadow's own
@@ -582,16 +623,19 @@ where the site runs, so a test that patches one reaches both verdicts. A
 threshold the gate takes as a keyword is routed from the entry; one it
 reads from a module constant is declared at today's value and pinned equal
 to it, so an entry whose constant moves fails closed until the two agree.
-The ACS local release's own thresholds, which no other tool's code reads
-(the take-up check's share factors and Medicare floor, those of its SSI and
+The national and ACS local releases' own thresholds, which no other tool's
+code reads, have no constant left: the entry is their only source, and the
+gates take them as keywords without a default. For ACS local these are the
+take-up check's share factors and Medicare floor, those of its SSI and
 Medicaid take-up and ACA take-up checks, and the SNAP take-up check's
-residual tolerance), have no constant left: the entry is their only source,
-the gates take them as keywords without a default, and materialize reads the
-ones its receipts record from the same entries. A threshold the local gates
-share with another tool's code (the national or pool tools', or the
-deprecated ACS staging builder's), such as the take-up check's TANF share
-band, stays pinned until no tool reads it in code.
-The other two scopes' switches, the verifier and head-to-head
+residual tolerance, and materialize reads the ones its receipts record from
+the same entries (`us_entry_thresholds`); `us_declared_thresholds` gives an
+entry's thresholds to any other caller outside the battery (a receipt
+script, a test). A threshold that other code still reads (the pool tool,
+the deprecated ACS staging builder, the release-gate preflight, the bundle
+contract, a stage's own helpers), such as the take-up check's TANF share
+band, stays pinned until no code reads it.
+The pool's switch, the verifier and head-to-head
 certification are the next steps.
 
 ## The reference rule

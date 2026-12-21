@@ -33,6 +33,7 @@ from microcosm.build.us_runtime.prior_year_income import (
     us_prior_year_income_signal_gate,
     us_prior_year_income_source_reconciliation_gate,
     us_prior_year_income_stage_spec,
+    us_prior_year_income_summary,
     with_us_prior_year_income_inputs,
 )
 from microcosm.build.us_runtime.puf_support import (
@@ -47,6 +48,15 @@ from microcosm.build.us_runtime.release_input_coverage import (
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
+from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
+
+# The battery calls these at the thresholds us/gates.json declares.
+us_prior_year_income_signal_gate = at_declared_thresholds(
+    us_prior_year_income_signal_gate, "us_national_prior_year_income"
+)
+us_prior_year_income_summary = at_declared_thresholds(
+    us_prior_year_income_summary, "us_national_prior_year_income"
+)
 
 
 def _load_tail_fixtures():

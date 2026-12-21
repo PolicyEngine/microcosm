@@ -93,6 +93,7 @@ __all__ = [
     "BuildFolderRelease",
     "TAGGED_RELEASE_ADVICE",
     "UNREGISTERED_UK_LOCAL_RELEASE_ADVICE",
+    "build_folder_files",
     "build_folder_identity",
     "complete_build_checks_at_upload",
     "prepare_build_folder_release",
@@ -211,6 +212,64 @@ def build_folder_identity(release_dir: Path | str) -> tuple[str, str, str]:
     return repositories[0], release, build
 
 
+def build_folder_files(
+    release_dir: Path | str, *, artifact_root: Path | str | None = None
+) -> list[BuildFolderFile]:
+    """Every file a build folder publishes, each with its role and digest.
+
+    It reads ``release_manifest.json`` in ``release_dir`` and lists the
+    release manifest (role ``release_manifest``), the build manifest
+    (``build_manifest``), the checksum ledger (``checksums``) when there is
+    one, and each artifact the release manifest declares, with its own role.
+    An artifact is read from ``release_dir``, or else from ``artifact_root``
+    (the H5 and the calibration weights may live beside the folder), and
+    must match the SHA-256 the release manifest records. No release contract
+    runs here: :func:`prepare_build_folder_release` runs it first, and a
+    staged bundle (``microcosm.build.staging_dataset``) lists a build folder
+    with this function without one.
+
+    Raises:
+        FileNotFoundError: If a file is in neither directory.
+        ValueError: If an artifact's bytes differ from the release manifest,
+            or the folder names a file twice.
+    """
+    release_dir = Path(release_dir)
+    manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    release = manifest.get("release")
+    root = Path(artifact_root) if artifact_root is not None else None
+    sources: list[tuple[str, str, Path, str | None]] = [
+        ("release_manifest.json", RELEASE_MANIFEST_FILE_ROLE, release_dir, None),
+        ("build_manifest.json", BUILD_MANIFEST_FILE_ROLE, release_dir, None),
+    ]
+    if (release_dir / CHECKSUMS_FILE).is_file():
+        sources.append((CHECKSUMS_FILE, CHECKSUMS_FILE_ROLE, release_dir, None))
+    for entry in manifest["artifacts"].values():
+        name = entry["path"]
+        directory = release_dir
+        if not (release_dir / name).is_file() and root is not None:
+            directory = root
+        sources.append((name, entry["role"], directory, entry["sha256"]))
+    files: list[BuildFolderFile] = []
+    for name, role, directory, expected_sha256 in sources:
+        local = directory / name
+        if not local.is_file():
+            raise FileNotFoundError(
+                f"{name} of release {release!r} is in neither {release_dir} nor "
+                f"the artifact root {root}."
+            )
+        digest = _sha256(local)
+        if expected_sha256 is not None and digest != expected_sha256:
+            raise ValueError(
+                f"{name} has sha256 {digest}, but release_manifest.json records "
+                f"{expected_sha256}."
+            )
+        files.append(BuildFolderFile(name, role, local, digest, local.stat().st_size))
+    names = [item.name for item in files]
+    if len(set(names)) != len(names):
+        raise ValueError(f"release {release!r} names a file twice: {sorted(names)}.")
+    return files
+
+
 def _refuse_misplaced_parent_inputs(
     release_dir: Path,
     parent_h5: Path | str | None,
@@ -306,37 +365,7 @@ def prepare_build_folder_release(
             f"this build declares dataset_role {dataset_role!r} (role "
             f"{release_role!r}); publish it into a release of its role."
         )
-    root = Path(artifact_root) if artifact_root is not None else None
-    sources: list[tuple[str, str, Path, str | None]] = [
-        ("release_manifest.json", RELEASE_MANIFEST_FILE_ROLE, release_dir, None),
-        ("build_manifest.json", BUILD_MANIFEST_FILE_ROLE, release_dir, None),
-    ]
-    if (release_dir / CHECKSUMS_FILE).is_file():
-        sources.append((CHECKSUMS_FILE, CHECKSUMS_FILE_ROLE, release_dir, None))
-    for entry in manifest["artifacts"].values():
-        name = entry["path"]
-        directory = release_dir
-        if not (release_dir / name).is_file() and root is not None:
-            directory = root
-        sources.append((name, entry["role"], directory, entry["sha256"]))
-    files: list[BuildFolderFile] = []
-    for name, role, directory, expected_sha256 in sources:
-        local = directory / name
-        if not local.is_file():
-            raise FileNotFoundError(
-                f"{name} of release {release!r} is in neither {release_dir} nor "
-                f"the artifact root {root}."
-            )
-        digest = _sha256(local)
-        if expected_sha256 is not None and digest != expected_sha256:
-            raise ValueError(
-                f"{name} has sha256 {digest}, but release_manifest.json records "
-                f"{expected_sha256}."
-            )
-        files.append(BuildFolderFile(name, role, local, digest, local.stat().st_size))
-    names = [item.name for item in files]
-    if len(set(names)) != len(names):
-        raise ValueError(f"release {release!r} names a file twice: {sorted(names)}.")
+    files = build_folder_files(release_dir, artifact_root=artifact_root)
     # Always check publication evidence, including already-checked builds and
     # retries. Reading an old published build does not call this boundary.
     validate_transport_donor_evidence(

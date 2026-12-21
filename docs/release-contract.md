@@ -811,8 +811,9 @@ Still open:
   starts one older than `MINIMUM_EMITTER_VERSION`, which it reads from
   `minimum_emitter_version.json` (0.17.0). Commands outside a build
   (`tools/stage_uk_rowwise_candidate.py`, `tools/run_uk_cut.py`,
-  `microcosm-publish-release-build`) start a short-lived emitter with only
-  the Hugging Face module (`start_bundle_emitter`).
+  `microcosm-publish-release-build`, `microcosm-stage-release-build`) start
+  a short-lived emitter with only the Hugging Face module
+  (`start_bundle_emitter`).
 - **Required telemetry.** The emitter runs best effort unless
   `MICROCOSM_TELEMETRY_REQUIRED` is `1`, when the adapter raises
   `TelemetryRequiredError` before the build does any work if it cannot use
@@ -924,7 +925,12 @@ writes one.
   emitter's release writer changes it.
 - **The registry.** `microcosm.data.registry.REGISTRY` maps
   `(country, year, variant)` to a `DatasetSpec` naming the repository, the
-  dataset file, the engine class and the `release`. It holds five entries:
+  dataset file, the engine class, the `release` and the
+  `staged_bundle_repo`, the repository that receives staged bundles of the
+  release's builds under `staged/<run ID>/` (the US staging repository for
+  US releases, each UK release's own repository for UK ones).
+  `spec_for_release` finds the one entry that names a release. It holds five
+  entries:
   - `("uk", 2023, "compact")`: release `populace-uk-2023`, the June 2023
     build, which `publishes_to_build_folder` does not name, so it takes no
     new build;

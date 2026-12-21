@@ -35,6 +35,12 @@ from microcosm.build.us_runtime.puf_support import (
     puf_tax_unit_donor_from_arrays,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
+
+# The battery calls these at the thresholds us/gates.json declares.
+us_farm_business_income_signal_gate = at_declared_thresholds(
+    us_farm_business_income_signal_gate, "us_national_farm_business_income"
+)
 
 _OPERATIONS, _RENT = US_FARM_BUSINESS_INCOME_OUTPUT_COLUMNS
 
@@ -135,8 +141,8 @@ def _imputed_frame(monkeypatch: pytest.MonkeyPatch) -> Frame:
         seed=11,
         # The fake draws (hundreds) lie far outside this donor's support (at
         # most 30), which the recipient-share bound would cap. These tests
-        # isolate placement and the signed-mass calibration; the bound with
-        # that calibration is covered in test_us_puf_recipient_share_bound.py.
+        # isolate placement and the donor-level pin; the bound is covered in
+        # test_us_puf_recipient_share_bound.py.
         recipient_share_bound_outputs=(),
     )
 

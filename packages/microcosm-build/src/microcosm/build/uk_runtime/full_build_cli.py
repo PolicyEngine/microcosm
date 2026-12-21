@@ -78,6 +78,7 @@ from microcosm.build.run_outcome import (
     classify_return,
 )
 from microcosm.build.termination import BuildTerminatedError, raise_on_sigterm
+from microcosm.data.registry import spec_for_release
 from microcosm.graph import (
     ArtifactInput,
     CompiledGraph,
@@ -207,6 +208,10 @@ from .national_frame import (
 )
 from .national_sampling import UK_SAMPLE_RUNG_TOKENS
 from .orrery_contract import persist_uk_run_evidence, save_uk_graph_schema
+from .purchase_report_leaf import (
+    add_uk_purchase_report_leaf,
+    register_uk_purchase_report_kernel,
+)
 from .rowwise_cli import (
     MANIFEST_FILENAME,
     REPOSITORY,
@@ -260,7 +265,7 @@ from .spine_posture import (
     spec_roster,
     stage_roster,
 )
-from .staging import UK_STAGED_DATASET_REPOSITORY, UK_STAGING_REPOSITORY
+from .staging import UK_STAGING_REPOSITORY
 from .weight_year import uk_dataset_year_frame
 
 if TYPE_CHECKING:
@@ -713,11 +718,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "Dense only: build a population that lacks the area home values' "
             "keyed point (household.main_residence_value_slice_point, which "
-            "the WAS stage writes) without the household land leaf "
-            "(microcosm#1521). Without it the dense line refuses such a "
-            "population before any node runs, so no dense build exports "
-            "without its land columns unnoticed. A population with the point "
-            "composes the leaf either way. The request records the leave."
+            "the WAS stage writes) without the household land leaf, and one "
+            "that lacks a column the main-home purchase report reads (the "
+            "home's value, or a purchase rate or flag of the property "
+            "purchases stage) without that report (microcosm#1521). Without "
+            "it the dense line refuses such a population before any node "
+            "runs, so no dense build exports without its land columns or its "
+            "purchase report unnoticed. A population that carries a leaf's "
+            "inputs composes that leaf either way. The request records the "
+            "leave."
         ),
     )
     parser.add_argument(
@@ -853,10 +862,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Validate the request and print the compiled operation inventory without fitting or writing files.",
     )
     add_staging_arguments(parser, repository=UK_STAGING_REPOSITORY)
-    add_staged_dataset_arguments(parser, repository=UK_STAGED_DATASET_REPOSITORY)
+    add_staged_dataset_arguments(parser)
     args = parser.parse_args(argv)
     validate_staging_arguments(parser, args)
-    validate_staged_dataset_arguments(parser, args)
     if args.input_h5 is None and any(
         (args.input_sidecar, args.input_spine_gates, args.input_sha256)
     ):
@@ -867,7 +875,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error(
             "Historical size checkpoints bind an input H5; raw builds resume using --graph-store."
         )
-    resolve_role_arguments(args)
+    posture = resolve_role_arguments(args)
+    if args.staged_dataset_repo_id is None:
+        # The release's registry entry names where its bundles are staged; a
+        # release with no entry leaves the option unset, which remote
+        # staging refuses below.
+        try:
+            args.staged_dataset_repo_id = spec_for_release(
+                posture.release_id
+            ).staged_bundle_repo
+        except ValueError:
+            pass
+    validate_staged_dataset_arguments(parser, args)
     return args
 
 
@@ -1663,6 +1682,20 @@ def prepare_full_build(
     graph = add_uk_household_land_leaf(
         graph, population=full.population, required=not allow_no_household_land
     )
+    # The main-home purchase report (microcosm#1521, workstream 6), beside
+    # the land leaf and under the same rules: after the solve and its gates,
+    # and refused here where the population lacks a column it reads, unless
+    # the same leave allows a build without it. It writes no column; its
+    # receipts checks charge at this engine's main-home SDLT schedule, and
+    # its check of the first purchase share at the calibration year's, the
+    # one the solve's SDLT target is charged at.
+    graph = add_uk_purchase_report_leaf(
+        graph,
+        population=full.population,
+        engine_identity=engine_identity,
+        calibration_year=int(config.calibration_year),
+        required=not allow_no_household_land,
+    )
     bindings = {
         "schema": "microcosm.uk.full-build-request.v1",
         "release_role": posture.role,
@@ -1748,6 +1781,7 @@ def prepare_full_build(
     )
     register_uk_terminal_kernels(kernels)
     register_uk_household_land_kernel(kernels)
+    register_uk_purchase_report_kernel(kernels)
     register_uk_full_certification_kernel(kernels)
     full = replace(full, graph=graph)
     compile_graph(graph)

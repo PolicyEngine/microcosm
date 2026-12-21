@@ -434,10 +434,8 @@ STEPS: dict[str, _Step] = {
         without=("employment_status",),
     ),
     "frs_household_draws.add_frs_household_draws": _Step(
-        lambda frame, engine: frs_household_draws.add_frs_household_draws(
-            frame, contract=_CONTRACT
-        ),
-        digest="37e38105d882e6fe17be7a050abd66ad1c0ecd13cd850861eabef64ae935f964",
+        lambda frame, engine: frs_household_draws.add_frs_household_draws(frame),
+        digest="9a6d2582e63c802f2fe0d88486e5bffcf55927d9aca26c30f0af0375372d7f16",
         on_copies=False,
     ),
     "frs_legacy_proxies.add_frs_legacy_proxies": _Step(
@@ -594,7 +592,7 @@ STEPS: dict[str, _Step] = {
             (
                 "Darwin",
                 "arm64",
-            ): "c58687c74930b65e977dfd70e5b55ffc55dc31603b7ff68b7cea77e4ea60ac95"
+            ): "fb32ca0e46d0fe51037ecd0a9d90263fab372c7bae388c28d4aa3bb0907792a0"
         },
     ),
     "uc_take_up.redraw_uc_take_up": _Step(

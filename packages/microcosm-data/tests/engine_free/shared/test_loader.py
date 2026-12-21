@@ -188,6 +188,7 @@ def _uk_local_spec() -> DatasetSpec:
         engine_class="UKSingleYearDataset",
         engine_package="policyengine-uk",
         release=UK_LOCAL_RELEASE_ID,
+        staged_bundle_repo=UK_REPO_ID,
     )
 
 

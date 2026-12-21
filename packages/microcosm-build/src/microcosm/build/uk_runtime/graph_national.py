@@ -1184,7 +1184,7 @@ class UKNationalGateKernel(_NationalKernel):
             battery_bindings,
             cgt_projection,
             diagnostics,
-            donor_uprating,
+            donor_aging,
             etb_services,
             gate_scopes,
             geographic_clones,
@@ -1205,7 +1205,7 @@ class UKNationalGateKernel(_NationalKernel):
         # the frame it rebuilds (graph_population, national_frame), the
         # manifest's effective sample size (calibrate.solve), the admin
         # totals' derived anchors (etb_services), the CGT projection
-        # (cgt_projection, donor_uprating) and the canonical encoding of its
+        # (cgt_projection, donor_aging) and the canonical encoding of its
         # artifacts (microcosm#931). Its support-family fold reads the
         # geographic clone index columns the national frame carries from a
         # clone-first spine, by the names geographic_clones gives them
@@ -1243,7 +1243,7 @@ class UKNationalGateKernel(_NationalKernel):
                         national_frame,
                         etb_services,
                         cgt_projection,
-                        donor_uprating,
+                        donor_aging,
                         # The export's band flag uses the SPI channel names.
                         spi_support,
                         canonical_json,

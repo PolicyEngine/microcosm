@@ -1,9 +1,11 @@
-"""How many workers each pooled stage of the US build runs, and each
-worker's memory cap (tracker task 2.6 · 2).
+"""How many workers each pooled stage of a build runs, and each worker's
+memory cap (tracker task 2.6 · 2).
 
 A pooled stage runs its units in the shared worker pool
 (:mod:`microcosm.build.worker_pool`) beside the process that started the
-pool, its parent. The planner sizes the pool from:
+pool, its parent. The planner plans any pipeline's stage that its caller
+gives it (:class:`PooledStage`, which names the stage's pipeline and run
+kind), from that stage's entries in the cost model. It sizes the pool from:
 
 - the memory budget and cores of the machine
   (:func:`microcosm.build.host_resources.resource_budget`: ``--memory-budget``,
@@ -75,6 +77,13 @@ They read ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, replace a worker after
 two units, and with no room for one worker run in the build process. They
 are kept apart from :data:`STAGES_PLANNED_WHEN_THEY_START`, which is keyed
 by name, because the take-up stages' names are the national input runs'.
+
+The national release build's stages are defined here too:
+:data:`POST_EXPORT_SCORING`, certification's post-export scoring;
+:data:`TARGET_COMPILATION` and :data:`INPUT_RUN_STAGES`, the release tool's
+target compilation and population-wide input runs, which plan when they
+start; and :data:`POOLED_STAGES`, the stages its commands plan when they
+start. They stay in this file, which Route A loads by itself.
 
 The module imports only the standard library, and its planning functions take
 the budget and the model as arguments, so Route A's driver and supervisor can

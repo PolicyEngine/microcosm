@@ -128,6 +128,7 @@ from microcosm.build.us_runtime import (
     ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_YEAR,
     ASEC_2023_WEEKS_UNEMPLOYED_ZIP_URL,
     ASEC_EDUCATION_ASSISTANCE_ARCHIVES,
+    ASEC_LABOR_FORCE_STATUS_COLUMN,
     ASEC_RAW_STAGE_ARTIFACT_KIND,
     ASEC_RAW_STAGE_CHECKPOINT_FILENAME,
     ASEC_RAW_STAGE_OPERATOR_STATUS,
@@ -143,6 +144,7 @@ from microcosm.build.us_runtime import (
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
+    US_IMMIGRATION_OUTPUT_COLUMNS,
     US_PUF_SUPPORT_FIT_NAME,
     US_SOURCE_MANIFEST,
     US_SUPPORT_SPINE_SPEC,
@@ -157,6 +159,7 @@ from microcosm.build.us_runtime import (
     fetch_asec_2023_weeks_unemployed_source,
     fill_asec_2022_weeks_unemployed_source,
     fill_asec_education_assistance_source,
+    fill_asec_labor_force_status_source,
     fill_asec_pension_source,
     fill_asec_public_assistance_type_source,
     finalize_puf_e01000_reconciliation,
@@ -272,6 +275,11 @@ from microcosm.build.us_runtime.h5_io import (
     assert_h5_unchanged,
     refuse_denied_frame,
     refuse_denied_pool_h5,
+)
+from microcosm.build.us_runtime.puf_donor_aging import (
+    load_us_puf_donor_aging_declaration,
+    prepare_us_puf_donor_aging,
+    resolve_us_puf_donor_aging_plan,
 )
 from microcosm.build.us_runtime.puf_qrf_chain import (
     finalize_primary_puf_qrf_chain,
@@ -566,7 +574,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "maps to the survey-year YYYY+1 archive). Source construction "
             "restores from it the reviewed Census person columns the "
             "--asec-h5 input lacks (microcosm #720); the raw-stage mapping "
-            "restores ED_VAL and PAW_TYP; the SPM independence role stage "
+            "restores ED_VAL and PAW_TYP; the immigration stage reads A_LFSR "
+            "from it; the SPM independence role stage "
             "derives the role. Years without a mapping are fetched from the "
             "official Census archive and verified against the same pins."
         ),
@@ -611,8 +620,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--ledger-facts",
         type=Path,
         help=(
-            "Ledger consumer facts JSONL. Required when assigning congressional "
-            "district geography."
+            "Ledger consumer facts JSONL (required). The PUF donor ages to "
+            "--target-year from its SOI rows and the targets' CBO series "
+            "(us/puf_donor_aging.json, microcosm#1248); the legacy "
+            "congressional-district draw also reads its return counts. Pass "
+            "the feed the release compiles its targets from."
         ),
     )
     parser.add_argument(
@@ -775,11 +787,11 @@ def _validate_block_v1_args(
             "--location-rule block_v1 and --without-block-ladder are "
             "contradictory: every geography derives from the drawn block"
         )
-    if args.assign_congressional_districts or args.ledger_facts is not None:
+    if args.assign_congressional_districts:
         parser.error(
             "--location-rule block_v1 replaces the SOI return-count "
             "congressional-district draw: drop --assign-congressional-"
-            "districts and --ledger-facts (the district derives from the block)"
+            "districts (the district derives from the block)"
         )
     if args.congressional_district_seed != 0 or args.geography_ladder_seed != 0:
         parser.error(
@@ -1141,6 +1153,9 @@ def _dispatch(
             raise
         step_profiles.end_step(stage, failed=False)
         return
+    # A build checks its feed before any step; a step process or a named
+    # stage run by hand leaves it to the step that builds the donor.
+    _verify_puf_donor_aging_feed(args)
     if checkpoint_dir is None:
         # This is intentionally a direct call with no profiler, checkpoint
         # directory creation, or other side effect, except telemetry (the
@@ -2512,6 +2527,80 @@ def _write_policyengine_dataset(
         )
 
 
+def _with_asec_labor_force_status_source(
+    frame: Frame,
+    source: pd.DataFrame,
+) -> Frame:
+    """Attach measured A_LFSR without mutating the source-construction frame."""
+
+    tables = {entity: frame.table(entity).copy(deep=True) for entity in frame.entities}
+    tables["person"] = fill_asec_labor_force_status_source(tables["person"], source)
+    return Frame(
+        tables,
+        frame.schema,
+        {
+            entity: Weights(
+                frame.weights_for(entity).values.copy(),
+                frame.weights_for(entity).kind,
+            )
+            for entity in frame.weighted_entities
+        },
+        frame.strata.copy(deep=True),
+        mass_log=frame.mass_log,
+        metadata=frame.metadata,
+    )
+
+
+def _with_us_immigration_inputs_from_asec_source(
+    frame: Frame,
+    source: pd.DataFrame,
+    *,
+    seed: int,
+    time_period: int,
+) -> Frame:
+    """Run immigration with measured A_LFSR as an ephemeral raw input."""
+
+    person = frame.table("person")
+    if set(US_IMMIGRATION_OUTPUT_COLUMNS).issubset(person.columns):
+        return with_us_immigration_inputs(
+            frame,
+            seed=seed,
+            time_period=time_period,
+        )
+    carried_labor_force_status = ASEC_LABOR_FORCE_STATUS_COLUMN in person
+    staged = (
+        frame
+        if carried_labor_force_status
+        else _with_asec_labor_force_status_source(frame, source)
+    )
+    result = with_us_immigration_inputs(
+        staged,
+        seed=seed,
+        time_period=time_period,
+    )
+    if carried_labor_force_status:
+        return result
+
+    tables = {
+        entity: result.table(entity).copy(deep=True) for entity in result.entities
+    }
+    tables["person"] = tables["person"].drop(columns=[ASEC_LABOR_FORCE_STATUS_COLUMN])
+    return Frame(
+        tables,
+        result.schema,
+        {
+            entity: Weights(
+                result.weights_for(entity).values.copy(),
+                result.weights_for(entity).kind,
+            )
+            for entity in result.weighted_entities
+        },
+        result.strata.copy(deep=True),
+        mass_log=result.mass_log,
+        metadata=result.metadata,
+    )
+
+
 def _load_block_v1_location_ladder(args: argparse.Namespace) -> UsLocationLadder:
     """Load the block_v1 ladder; its primary CD plan must be the current one.
 
@@ -2836,8 +2925,9 @@ def _run_all_steps(
         time_period=args.target_year,
     )
     esi_premiums_gate = _battery_frame_gate("us_base_esi_premiums_pre_clone", base)
-    base = with_us_immigration_inputs(
+    base = _with_us_immigration_inputs_from_asec_source(
         base,
+        education_assistance_source,
         seed=args.seed,
         time_period=args.target_year,
     )
@@ -2847,6 +2937,8 @@ def _run_all_steps(
     donor = _puf_tax_unit_donor_from_h5(
         args.puf_h5,
         source_puf_csv=getattr(args, "puf_source_year_csv", None),
+        ledger_facts=args.ledger_facts,
+        build_year=args.target_year,
         donor_build_summary=donor_build_summary,
     )
     e01000_reconciliation_basis = _puf_e01000_reconciliation_basis(
@@ -3899,6 +3991,7 @@ def _asec_raw_source_mapping_frame(
         weeks_source,
     )
     person = fill_asec_education_assistance_source(person, education_source)
+    person = fill_asec_labor_force_status_source(person, education_source)
     person = fill_asec_public_assistance_type_source(
         person,
         public_assistance_type_source,
@@ -3937,6 +4030,14 @@ def _asec_raw_source_mapping_frame(
             "operation": "exact_source_join",
             "source_pins": education_pins,
         },
+        "A_LFSR": {
+            "audit": dict(education_source.attrs.get("source_audit", {})),
+            "column": "A_LFSR",
+            "entity": "person",
+            "join_keys": ["source_year", "PERIDNUM"],
+            "operation": "exact_source_join",
+            "source_pins": education_pins,
+        },
         "LKWEEKS": {
             "audit": dict(weeks_source.attrs.get("source_audit", {})),
             "column": "LKWEEKS",
@@ -3953,8 +4054,8 @@ def _asec_raw_source_mapping_frame(
                 }
             ],
         },
-        # PAW_TYP lives in the same pinned survey-year person members as
-        # ED_VAL, so the mapping reuses those archive pins (microcosm#591).
+        # PAW_TYP and A_LFSR live in the same pinned survey-year person members
+        # as ED_VAL, so their mappings reuse those archive pins.
         "PAW_TYP": {
             "audit": dict(public_assistance_type_source.attrs.get("source_audit", {})),
             "column": "PAW_TYP",
@@ -3992,6 +4093,10 @@ def _pre_clone_enrichment_stage(
     weeks_path = Path(str(source_metadata["weeks_unemployed_source_path"]))
     weeks_source = load_asec_2023_weeks_unemployed_source(weeks_path)
     public_assistance_type_source = load_asec_public_assistance_type_sources(
+        _asec_education_source_paths(args),
+        income_years=_pooled_income_years(args),
+    )
+    education_assistance_source = load_asec_education_assistance_sources(
         _asec_education_source_paths(args),
         income_years=_pooled_income_years(args),
     )
@@ -4128,8 +4233,9 @@ def _pre_clone_enrichment_stage(
     signals["esi_premiums_signal"] = _checked_gate_payload(
         _battery_frame_gate("us_base_esi_premiums_pre_clone", base)
     )
-    base = with_us_immigration_inputs(
+    base = _with_us_immigration_inputs_from_asec_source(
         base,
+        education_assistance_source,
         seed=args.seed,
         time_period=args.target_year,
     )
@@ -4170,6 +4276,8 @@ def _clone_feature_extraction_stage(
     donor = _puf_tax_unit_donor_from_h5(
         args.puf_h5,
         source_puf_csv=args.puf_source_year_csv,
+        ledger_facts=args.ledger_facts,
+        build_year=args.target_year,
         donor_build_summary=donor_build_summary,
     )
     e01000_reconciliation_basis = _puf_e01000_reconciliation_basis(
@@ -4244,6 +4352,8 @@ def _capital_gains_tail_transfer_stage(
         tail_donor = _puf_tax_unit_donor_from_h5(
             args.puf_h5,
             source_puf_csv=args.puf_source_year_csv,
+            ledger_facts=args.ledger_facts,
+            build_year=args.target_year,
         )
     transferred, manifest = transfer_puf_capital_gains_tail(
         frame,
@@ -5245,14 +5355,55 @@ def _read_h5_arrays(path: Path) -> dict[str, np.ndarray]:
         return {name: np.asarray(dataset) for name, dataset in h5.items()}
 
 
+_LEDGER_FACTS_REQUIRED = (
+    "--ledger-facts is required: the PUF donor ages to --target-year from the "
+    "feed's SOI rows and the targets' CBO series (us/puf_donor_aging.json, "
+    "microcosm#1248)."
+)
+
+
+def _verify_puf_donor_aging_feed(args: argparse.Namespace) -> None:
+    """Refuse a missing feed, or one that cannot age the PUF donor, up front.
+
+    The donor ages to ``--target-year`` from the feed's SOI rows and the
+    targets' CBO series (``us/puf_donor_aging.json``, microcosm#1248). The
+    donor is built at the clone stage, after hours of source construction, so
+    a ``--stage all`` build resolves the plan first: it reads the feed in
+    about two seconds.
+    """
+
+    if getattr(args, "ledger_facts", None) is None:
+        raise SystemExit(_LEDGER_FACTS_REQUIRED)
+    try:
+        resolve_us_puf_donor_aging_plan(
+            load_us_puf_donor_aging_declaration(),
+            load_ledger_consumer_artifact(args.ledger_facts).facts,
+            build_year=int(args.target_year),
+        )
+    except (OSError, ValueError) as error:
+        raise SystemExit(
+            f"--ledger-facts {args.ledger_facts} cannot age the PUF donor to "
+            f"{args.target_year}: {error}"
+        ) from error
+
+
 def _puf_tax_unit_donor_from_h5(
     path: Path,
     *,
     source_puf_csv: Path | None,
+    ledger_facts: Path | None,
+    build_year: int,
     donor_build_summary: dict[str, object] | None = None,
 ) -> pd.DataFrame:
-    """Build the PUF donor with source-year E00100-aligned banding values."""
+    """Build the PUF donor with source-year E00100-aligned banding values.
 
+    The donor ages to ``build_year`` from ``ledger_facts`` by the declared
+    plan (``us/puf_donor_aging.json``, microcosm#1248); its receipt is in
+    ``donor_build_summary["donor_aging"]``.
+    """
+
+    if ledger_facts is None:
+        raise ValueError(_LEDGER_FACTS_REQUIRED)
     arrays = _read_h5_arrays(path)
     if source_puf_csv is None:
         raise ValueError(
@@ -5270,11 +5421,18 @@ def _puf_tax_unit_donor_from_h5(
         arrays,
         receipt=schedule_e_receipt,
     )
+    donor_aging = prepare_us_puf_donor_aging(
+        facts=load_ledger_consumer_artifact(ledger_facts).facts,
+        build_year=int(build_year),
+        arrays=arrays,
+        source_year_puf_csv=source_puf_csv,
+    )
     donor = puf_tax_unit_donor_from_arrays(
         arrays,
         adjusted_gross_income=adjusted_gross_income,
         schedule_e_partnership_s_corp=schedule_e,
         donor_build_summary=donor_build_summary,
+        donor_aging=donor_aging,
     )
     if donor_build_summary is not None:
         donor_build_summary["schedule_e_line_32"] = schedule_e_receipt

@@ -7,6 +7,7 @@ must be importable from a module, not defined inside a test.
 from __future__ import annotations
 
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -243,3 +244,18 @@ def run_after_marker(state, unit):
     started = time.monotonic()
     time.sleep(seconds)
     return value, started, time.monotonic()
+
+
+def modules_loaded_under(state, unit):
+    """Return the unit's value and the modules this worker has loaded whose
+    names are the unit's package or lie below it.
+
+    ``unit`` is ``(value, package)``, such as ``(3, "microcosm.build.us_runtime")``.
+    """
+    value, package = unit
+    loaded = sorted(
+        name
+        for name in sys.modules
+        if name == package or name.startswith(f"{package}.")
+    )
+    return value, loaded

@@ -77,6 +77,29 @@ def test_the_spine_support_flags_are_a_release_check_and_bind_nothing(tmp_path):
         )
 
 
+@pytest.mark.parametrize("role", ["dense", "national"])
+def test_a_build_stages_its_bundle_where_its_release_names(tmp_path, role):
+    """A remote build stages its bundle in the ``staged_bundle_repo`` the
+    dataset registry names for its release; ``--staged-dataset-repo-id``
+    names another."""
+    from microcosm.data.registry import spec_for_release
+
+    release = cli.uk_rowwise_posture(role).release_id
+    named = spec_for_release(release).staged_bundle_repo
+
+    assert arguments(tmp_path, role=role, staging=None).staged_dataset_repo_id == (
+        named
+    )
+    elsewhere = arguments(
+        tmp_path,
+        "--staged-dataset-repo-id",
+        "example/elsewhere",
+        role=role,
+        staging=None,
+    )
+    assert elsewhere.staged_dataset_repo_id == "example/elsewhere"
+
+
 def test_the_household_land_leave_is_dense_only(tmp_path):
     """Only the dense line composes the household land leaf, so only its
     requests take the leave to build without it (microcosm#1521): the dense
@@ -2752,12 +2775,14 @@ def test_remote_staging_uploads_telemetry_and_the_bundle_in_one_commit(
     assert len(hub.commits) == 1
     sums_verify()
 
-    # Consumers fetch by run id and get digest-verified local files.
-    fetcher = load_tool("fetch_uk_staged_dataset")
+    # Consumers fetch by release and run id, the release's registry entry
+    # naming the repository, and get digest-verified local files.
+    fetcher = load_tool("fetch_staged_bundle")
     monkeypatch.setattr(fetcher, "_hub_api", lambda: hub)
     dest = tmp_path / "fetched"
     capsys.readouterr()
-    assert fetcher.main(["--run-id", run_id, "--dest", str(dest)]) == 0
+    argv = ["--release", "microcosm-uk-2024-25-dense", "--run-id", run_id]
+    assert fetcher.main([*argv, "--dest", str(dest)]) == 0
     listed = capsys.readouterr().out.splitlines()
     assert str(dest / dataset_name) in listed
     assert (dest / "sha256sums.txt").is_file()
@@ -3099,7 +3124,15 @@ def test_the_restage_tool_refuses_a_build_id_before_starting_an_emitter(
 ):
     run_dir, stager, started = _one_bundle_run(tmp_path, monkeypatch, manifest_extra)
     outcome = _restage_outcome(
-        stager, ["--run-dir", str(run_dir), "--run-id", "uk-attempt"]
+        stager,
+        [
+            "--run-dir",
+            str(run_dir),
+            "--run-id",
+            "uk-attempt",
+            "--repo-id",
+            "policyengine/populace-uk-private",
+        ],
     )
     assert "is not one the collector accepts" in outcome
     assert started == []
@@ -3315,16 +3348,19 @@ def test_the_restage_tool_takes_a_dense_build_id_from_its_logbook_row(
 
 
 @pytest.mark.parametrize(
-    "manifest_extra",
+    ("manifest_extra", "repository"),
     [
-        {},
-        {"release_id": "populace-uk-2023"},
-        {"release_id": "microcosm-us-2024-national"},
+        ({}, ("--repo-id", "policyengine/populace-uk-private")),
+        ({"release_id": "populace-uk-2023"}, ()),
+        (
+            {"release_id": "microcosm-us-2024-national"},
+            ("--repo-id", "policyengine/populace-uk-private"),
+        ),
     ],
     ids=["no release", "tagged release", "another country's release"],
 )
 def test_the_restage_tool_names_no_release_a_uk_build_cannot_publish_into(
-    tmp_path, monkeypatch, capsys, manifest_extra
+    tmp_path, monkeypatch, capsys, manifest_extra, repository
 ):
     """Only a UK release that publishes into build folders is a candidate
     release; otherwise the provenance names none, and the collector labels
@@ -3332,11 +3368,66 @@ def test_the_restage_tool_names_no_release_a_uk_build_cannot_publish_into(
     from microcosm_emitter_interface import CollectorProvenance
 
     _run_dir, request = _restage_one_bundle(
-        tmp_path, monkeypatch, manifest_extra, ("--run-id", "uk-attempt")
+        tmp_path, monkeypatch, manifest_extra, ("--run-id", "uk-attempt", *repository)
     )
     assert request.collector == CollectorProvenance(
         country_code="UK", build_id="uk-attempt", licensed_data=True, release=None
     )
+    assert request.repository == "policyengine/populace-uk-private"
+
+
+@pytest.mark.parametrize(
+    "release_id",
+    ["microcosm-uk-2024-25-national", "microcosm-uk-2024-25-dense", "populace-uk-2023"],
+)
+def test_the_restage_tool_stages_in_the_repository_the_release_names(
+    tmp_path, monkeypatch, capsys, release_id
+):
+    """Without ``--repo-id``, the bundle goes to the ``staged_bundle_repo``
+    the dataset registry names for the manifest's release."""
+    from microcosm.data.registry import spec_for_release
+
+    _run_dir, request = _restage_one_bundle(
+        tmp_path, monkeypatch, {"release_id": release_id}, ("--run-id", "uk-attempt")
+    )
+    assert request.repository == spec_for_release(release_id).staged_bundle_repo
+    assert request.prefix == "staged"
+
+
+def test_the_restage_tool_stages_where_repo_id_names(tmp_path, monkeypatch, capsys):
+    _run_dir, request = _restage_one_bundle(
+        tmp_path,
+        monkeypatch,
+        {"release_id": "microcosm-uk-2024-25-dense"},
+        ("--run-id", "uk-attempt", "--repo-id", "policyengine/populace-uk-elsewhere"),
+    )
+    assert request.repository == "policyengine/populace-uk-elsewhere"
+
+
+@pytest.mark.parametrize(
+    ("manifest_extra", "named"),
+    [
+        ({}, "records no release_id"),
+        ({"release_id": "microcosm-uk-2099-national"}, "no entry"),
+        ({"release_id": "microcosm-us-2024-national"}, "is a US release"),
+    ],
+    ids=["no release", "unregistered release", "another country's release"],
+)
+def test_the_restage_tool_asks_for_repo_id_when_the_registry_names_no_uk_repository(
+    tmp_path, monkeypatch, capsys, manifest_extra, named
+):
+    """A UK bundle never goes to another country's repository, or anywhere
+    the registry does not name, by default: the command stops before it
+    starts an emitter and asks for ``--repo-id``. A local-only re-stage
+    needs no repository."""
+    run_dir, stager, started = _one_bundle_run(tmp_path, monkeypatch, manifest_extra)
+    argv = ["--run-dir", str(run_dir), "--run-id", "uk-attempt"]
+    outcome = _restage_outcome(stager, argv)
+    assert named in outcome
+    assert "pass --repo-id" in outcome
+    assert started == []
+    assert _restage_outcome(stager, [*argv, "--local-only"]) == "staged"
+    assert started == []
 
 
 def test_the_restage_tool_hands_the_bundle_to_its_own_emitter(
@@ -3362,7 +3453,14 @@ def test_the_restage_tool_hands_the_bundle_to_its_own_emitter(
     }
     (run_dir / cli.MANIFEST_FILENAME).write_text(json.dumps(manifest))
     stager = load_tool("stage_uk_rowwise_candidate")
-    argv = ["--run-dir", str(run_dir), "--run-id", "uk-attempt"]
+    argv = [
+        "--run-dir",
+        str(run_dir),
+        "--run-id",
+        "uk-attempt",
+        "--repo-id",
+        "policyengine/populace-uk-private",
+    ]
     started: list[FakeEmitterClient] = []
 
     def emitter(**options):

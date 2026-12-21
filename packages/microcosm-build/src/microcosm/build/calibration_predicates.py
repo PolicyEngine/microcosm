@@ -128,7 +128,7 @@ def calibration_predicate_mask(
             f"Calibration filter {entity}.{name} needs exactly one declared predicate column."
         )
     entry = matches[0]
-    if "constant" in entry or "interval" in entry:
+    if "constant" in entry or "interval" in entry or "interval_bands" in entry:
         raise ValueError(f"Calibration filter {entity}.{name} must use predicates.")
     return predicate_mask(
         tables[entity],

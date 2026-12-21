@@ -212,13 +212,17 @@ esac
 # per-block PUMA array (#1047).
 : "${LADDER_SHA:=6840b990acdfa2003d7723da5595e3cfff7205a4fa3d8d6206ed835c85c3f233}"
 : "${LADDER_BYTES:=18991218}"
-# The base stage reads the feed only for the SOI congressional-district return
-# counts. On 2026-09-23 the pinned feed and the 2026-09-16 base feed
-# (consumer_facts_builde_aging_v5.jsonl, a5d34d4a...) gave the same 436-row
-# distribution through main's congressional_district_distribution_from_ledger_facts;
-# after the vintage crosswalk, 73 weights differ by at most 2.2e-16 relative.
-# Both stages default to this feed. Explicit BASE_LEDGER_FACTS and its SHA can
-# retain a different base feed while the release follows its committed pin.
+# The base stage reads the feed to age the PUF donor to the target year
+# (us/puf_donor_aging.json, microcosm#1248) and, under the legacy location
+# rule, for the SOI congressional-district return counts. On 2026-09-23 the
+# pinned feed and the 2026-09-16 base feed (consumer_facts_builde_aging_v5.jsonl,
+# a5d34d4a...) gave the same 436-row distribution through main's
+# congressional_district_distribution_from_ledger_facts; after the vintage
+# crosswalk, 73 weights differ by at most 2.2e-16 relative.
+# Both stages default to this feed, so the donor's anchors and the release's
+# targets come from one feed. Explicit BASE_LEDGER_FACTS and its SHA can
+# retain a different base feed while the release follows its committed pin;
+# the donor then ages from that feed.
 BASE_LEDGER_FACTS=${BASE_LEDGER_FACTS:-$FEED}
 BASE_LEDGER_FACTS_SHA=${BASE_LEDGER_FACTS_SHA:-$FEED_SHA}
 # d713 (Max 2026-10-03): the next certified build uses the Connecticut-fixed ladder from microcosm#1072
@@ -703,13 +707,14 @@ report_resolution() {  # $1 = label of the ref checked
 
 # The base's location arguments for LOCATION_RULE, into BASE_LOCATION_ARGS.
 # Call it once W is set. legacy keeps the published run's flags and order.
-# block_v1 drops the SOI district draw (--ledger-facts,
-# --assign-congressional-districts and its seed), because the base refuses
-# them beside --location-rule block_v1. It keeps the vintage crosswalk, which
-# the release checks, and the block ladder, which the draw samples.
+# block_v1 drops the SOI district draw (--assign-congressional-districts and
+# its seed), because the base refuses them beside --location-rule block_v1. It
+# keeps the feed, which ages the PUF donor, the vintage crosswalk, which the
+# release checks, and the block ladder, which the draw samples.
 base_location_args() {
   if [ "$LOCATION_RULE" = block_v1 ]; then
-    BASE_LOCATION_ARGS=(--congressional-district-vintage-crosswalk "$W/$CROSSWALK_REL"
+    BASE_LOCATION_ARGS=(--ledger-facts "$BASE_LEDGER_FACTS"
+      --congressional-district-vintage-crosswalk "$W/$CROSSWALK_REL"
       --location-rule block_v1 --location-seed 0 --block-ladder-artifact "$LADDER")
   else
     BASE_LOCATION_ARGS=(--ledger-facts "$BASE_LEDGER_FACTS"

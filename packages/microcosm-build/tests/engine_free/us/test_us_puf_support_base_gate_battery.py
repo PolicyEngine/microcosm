@@ -429,6 +429,7 @@ def test_the_single_process_build_arms_the_battery_around_its_pipeline(
     stand_in_gates(monkeypatch, "us_base", base)
     args = _args(tmp_path, checkpoint_dir=None)
     monkeypatch.setattr(base, "_verify_asec_source_digests", lambda args: None)
+    monkeypatch.setattr(base, "_verify_puf_donor_aging_feed", lambda args: None)
 
     def run_all_steps(args, *, boundary_observer):
         _pass_entries(base, args)
