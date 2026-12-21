@@ -45,6 +45,7 @@ from test_support.microcosm_build.us_acs_local_release_tool import (
     no_formula_outputs_or_reviewed_nulls,
     open_local_check_run,
     save_passing_local_check_results,
+    staging_households_of,
     take_up_engine_runs,
     unused_take_up_engine_runs,
 )
@@ -282,22 +283,28 @@ def test_household_chunks_refuse_population_aggregates(monkeypatch, tmp_path) ->
         reform_specs=(),
         aggregate_reads={"aggregate_probe": (aggregate,)},
     )
-    monkeypatch.setattr(module, "project_input_only", lambda frame, **kw: (frame, {}))
-    monkeypatch.setattr(
-        module, "fill_reviewed_nulls", lambda frame, *args, **kw: (frame, [], [])
-    )
+    no_formula_outputs_or_reviewed_nulls(module, monkeypatch)
     specs = (fixtures._variable("aggregate_total", base_variable="aggregate_probe"),)
 
-    with pytest.raises(
-        ValueError,
-        match=rf"household batch 1/1 computed .*{aggregate}@2024",
+    with (
+        staging_households_of(module, fixtures._nested_frame(), tmp_path) as (
+            staging,
+            staging_h5,
+        ),
+        pytest.raises(
+            ValueError,
+            match=rf"household batch 1/1 computed .*{aggregate}@2024",
+        ),
     ):
         module.materialize_chunked(
             fixtures._nested_frame(),
             specs,
+            staging=staging,
+            staging_h5=staging_h5,
             hh_chunk=2,
             batch=2,
             summary_path=tmp_path / "summary.json",
+            batch_parent=tmp_path,
         )
     assert len(ledger.simulations) == 1
     assert ledger.simulations[0].dataset is None

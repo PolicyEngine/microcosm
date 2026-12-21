@@ -34,6 +34,10 @@ from microcosm.frame import (
     WeightKind,
     Weights,
 )
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    materialize_chunked_from_staging,
+    no_formula_outputs_or_reviewed_nulls,
+)
 from test_support.microcosm_build.us_pool_stand_ins import (
     with_fractional_fake_values,
 )
@@ -209,7 +213,8 @@ def _identity(digests: dict, *, households: int) -> dict:
 
 
 def _install_fake_materialization(module, fixtures, release, monkeypatch):
-    """The fake engine, with the projection and null fill as no-ops.
+    """The fake engine, with nothing for the projection to hold back and no
+    reviewed null to fill.
 
     Returns the fake engine's ledger of the engines it builds.
     """
@@ -217,20 +222,19 @@ def _install_fake_materialization(module, fixtures, release, monkeypatch):
     ledger = fixtures._install_fake_engine(
         release, monkeypatch, reform_specs=fixtures._REFORMS
     )
-    monkeypatch.setattr(
-        module, "project_input_only", lambda frame, **options: (frame, {})
-    )
-    monkeypatch.setattr(
-        module, "fill_reviewed_nulls", lambda frame, *args, **options: (frame, [], [])
-    )
+    no_formula_outputs_or_reviewed_nulls(module, monkeypatch)
     return ledger
 
 
 def _materialize(module, fixtures, release, monkeypatch, tmp_path, specs, hh_chunk):
     _install_fake_materialization(module, fixtures, release, monkeypatch)
-    return module.materialize_chunked(
+    # The chunks read their columns from the frame written as the staging H5
+    # (tracker task 3.1 · 8).
+    return materialize_chunked_from_staging(
+        module,
         fixtures._nested_frame(),
         specs,
+        tmp_path,
         hh_chunk=hh_chunk,
         batch=2,
         summary_path=tmp_path / "summary.json",
@@ -710,9 +714,11 @@ def _materialize_layout(
         *_cd_surface_specs(fixtures),
         fixtures._variable(_UNCOMPILED_TARGET, base_variable="unmodelled_benefit"),
     )
-    materialized = module.materialize_chunked(
+    materialized = materialize_chunked_from_staging(
+        module,
         _copied_frame(fixtures),
         specs,
+        tmp_path,
         hh_chunk=hh_chunk,
         batch=batch,
         summary_path=tmp_path / "summary.json",

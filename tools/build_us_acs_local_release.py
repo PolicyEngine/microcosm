@@ -178,7 +178,7 @@ import threading
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -461,6 +461,8 @@ from microcosm.data.contract import (
     us_engine_scopes_spm_universe,
 )
 from microcosm.data.us_engine_variables import (
+    ACA_PRICE_RESPONSE_INPUTS,
+    SOI_FILER_INPUTS,
     SOI_FILER_VARIABLE,
     require_soi_filer_inputs,
 )
@@ -2731,8 +2733,10 @@ def _soi_agi_batch(
 
 def _household_agi(
     frame,
+    staging,
     summary_path: Path,
     *,
+    staging_h5: Path,
     hh_chunk: int = county_surface.DEFAULT_MATERIALIZE_HH_CHUNK,
     batch: int = county_surface.DEFAULT_MATERIALIZE_BATCH,
     period: int = PERIOD,
@@ -2741,8 +2745,13 @@ def _household_agi(
     engine pass (microcosm#1661).
 
     Sum AGI over filed returns, including PTC-only filers (microcosm#1644).
-    Project and fill each chunk as in :func:`materialize_chunked` before
-    computing its batches, in household table order.
+    ``frame`` holds the columns materialize loads (:func:`_materialize_columns`),
+    and ``staging`` is the staging H5 ``staging_h5``, open to be read some
+    households at a time (:func:`_open_staging_households`). Each chunk of up
+    to ``hh_chunk`` households, in household table order, is given every
+    column the file stores for its rows (:func:`_with_stored_columns`,
+    tracker task 3.1 · 8), then projected and filled on its own, as the
+    engine pass projects and fills it, before its batches are computed.
 
     Minimum support uses these sums before moving households. The reviewed
     local sales tax and refundable CTC paths through tax liability affect
@@ -2760,7 +2769,9 @@ def _household_agi(
     require_soi_filer_inputs(system, frame.table("tax_unit"))
 
     def prepare(chunk):
+        chunk = _with_stored_columns(staging, chunk, staging_h5=staging_h5)
         projected, _held = project_input_only(chunk, period=period)
+        del chunk
         projected, _fills, _drift = fill_reviewed_nulls(
             projected,
             summary_path,
@@ -3124,28 +3135,8 @@ class _ChunkAssembly:
         )
 
 
-def _household_chunk(
-    projected, household_ids, person_position, chunk_index, low, hh_chunk
-):
-    """Chunk ``chunk_index``: the households from position ``low``, with their
-    persons and groups."""
-
-    from microcosm.build.us_runtime.local_materialize_pool import (
-        LocalMaterializeChunk,
-    )
-
-    high = min(low + hh_chunk, len(household_ids))
-    mask = (person_position >= low) & (person_position < high)
-    return LocalMaterializeChunk(
-        chunk_index=chunk_index,
-        low=low,
-        household_ids=household_ids[low:high],
-        frame=projected.select(mask),
-    )
-
-
-#: The start of the name of each pooled materialize run's chunk directory in
-#: the checkpoint directory; the fixed directory of runs before tracker task
+#: The start of the name of each materialize run's chunk directory in the
+#: checkpoint directory; the fixed directory of runs before tracker task
 #: 3.1 · 4a has this name.
 MATERIALIZE_CHUNK_DIRECTORY_PREFIX = "materialize_chunks"
 #: How the chunk files name the work and the process that wrote them in a
@@ -3155,105 +3146,161 @@ _MATERIALIZE_CHUNK_FILE_WRITER = "materialize process"
 
 
 class _MaterializeChunks:
-    """Prepared household chunks of one materialize run.
+    """The household chunks of one materialize run, in files (tracker task
+    3.1 · 8).
 
-    Made by :func:`prepare_materialize_chunks`. A context manager: in a
-    pooled run, entering it writes each chunk to a household batch file of
-    its own (``HouseholdBatchFiles``), in a new directory inside
+    Made by :func:`prepare_materialize_chunks`. A context manager. Entering
+    it writes each chunk of up to ``hh_chunk`` of the frame's households,
+    with every column the open staging H5 stores for its rows and without
+    the formula-owned columns, to a household batch file of its own
+    (:class:`_StagingBatchFiles`), in a new directory inside
     ``batch_parent`` whose name starts with
-    :data:`MATERIALIZE_CHUNK_DIRECTORY_PREFIX`, and drops the prepared frame;
-    leaving it removes that directory, also when the run fails. So a chunk
-    file exists only inside the context. (``do_materialize`` removes the
-    directories a killed run left before its first step.)
+    :data:`MATERIALIZE_CHUNK_DIRECTORY_PREFIX`. The same read counts every
+    chunk's nulls in every column and tries each registered column's fill
+    on it; then the reviewed-null fills are decided from the summed counts
+    (:func:`decide_reviewed_fills`, which writes ``fills_manifest_path`` and
+    refuses what the whole-frame fill refused, a fill that fails first, in
+    fill order), a refusal of the chunks' nesting checks is raised, and the
+    frame and the reader are dropped. :meth:`materialize` then plans the
+    chunks' pool, and each chunk, in a pool worker or in this process, is
+    read from its file and filled before policyengine-us runs
+    (:class:`_LocalMaterializeWorker`). Leaving the context removes the
+    directory, also when the run fails, and so does a failure while
+    entering it, so a chunk file exists only inside the context.
+    (``do_materialize`` removes the directories a killed run left before its
+    first step.)
     """
 
     def __init__(
         self,
         *,
-        projected: Frame,
-        pooled: bool,
-        batch_parent: Path | None,
-        household_ids: np.ndarray,
-        person_position: np.ndarray,
+        frame,
+        staging,
+        staging_h5: Path,
+        formula_owned: set[str],
+        summary_path: Path,
+        fills_manifest_path: Path | None,
+        period: int,
         plan: cd_surface.DistrictSplitPlan,
         specs: Sequence[TargetSpec],
         hh_chunk: int,
         batch: int,
-        workers: PooledStagePlan | None,
+        workers: _LocalPoolPlanning | None,
+        batch_parent: Path,
         worker_setup: Callable[[ModuleType], None] | None,
         report_pool: Callable[[str, dict[str, object]], None] | None = None,
     ) -> None:
-        self._projected: Frame | None = projected
-        self._pooled = pooled
-        self._batch_parent = batch_parent
-        self._files: HouseholdBatchFiles | None = None
-        self._directory: tuple[Path, Path | None] | None = None
-        self._household_ids = household_ids
-        self._person_position = person_position
+        self._frame = frame
+        self._staging = staging
+        self._staging_h5 = Path(staging_h5)
+        self._formula_owned = formula_owned
+        self._summary_path = summary_path
+        self._fills_manifest_path = fills_manifest_path
+        self._period = period
         self._plan = plan
         self._specs = specs
         self._hh_chunk = hh_chunk
         self._batch = batch
         self._workers = workers
+        self._batch_parent = Path(batch_parent)
         self._worker_setup = worker_setup
         self._report_pool = report_pool
-        self._plan_reported = False
-        n_households = len(household_ids)
-        self._n_chunks = (n_households + hh_chunk - 1) // hh_chunk
-        self._refuse = True if self._n_chunks > 1 else None
-
-    def _report_plan(self) -> None:
-        """Hand ``report_pool`` the plan, once, before any chunk file is
-        written or chunk runs (tracker task 3.1 · 2)."""
-        if self._plan_reported or self._report_pool is None or self._workers is None:
-            return
-        self._plan_reported = True
-        self._report_pool(MATERIALIZE_CHUNKS_STAGE, {"plan": self._workers.record()})
+        # A copy: a view would keep the frame's household columns in memory
+        # after the frame is dropped.
+        self._household_ids = frame.table("household")["household_id"].to_numpy().copy()
+        self._n_chunks = (len(self._household_ids) + hh_chunk - 1) // hh_chunk
+        self._files: HouseholdBatchFiles | None = None
+        self._directory: tuple[Path, Path | None] | None = None
+        self._fills: dict[str, dict[str, tuple[object, type | None]]] | None = None
+        self._refuse: bool | None = None
 
     def __enter__(self) -> _MaterializeChunks:
-        self._report_plan()
-        if not self._pooled:
-            return self
-        self._directory = new_household_batch_directory(
-            self._batch_parent, prefix=MATERIALIZE_CHUNK_DIRECTORY_PREFIX
-        )
-        directory = self._directory[0]
+        import build_us_fiscal_refresh_release as release_tool
+
+        frame, self._frame = self._frame, None
+        staging, self._staging = self._staging, None
+        if frame is None:
+            raise RuntimeError("A materialize run's chunks are written once.")
         try:
-            self._files = HouseholdBatchFiles(
-                directory,
-                (
-                    _household_chunk(
-                        self._projected,
-                        self._household_ids,
-                        self._person_position,
-                        chunk_index,
-                        low,
-                        self._hh_chunk,
-                    )
-                    for chunk_index, low in enumerate(
-                        range(0, len(self._household_ids), self._hh_chunk)
-                    )
-                ),
+            rules = read_reviewed_null_rules(self._summary_path)
+            chunk_set = _StagingBatchFiles(
+                staging,
+                frame,
+                staging_h5=self._staging_h5,
+                mask=np.ones(frame.n("person"), dtype=bool),
+                hh_chunk=self._hh_chunk,
+                batch_parent=self._batch_parent,
+                formula_owned=self._formula_owned,
+                rules=rules,
+                work=release_tool.TARGET_MATERIALIZATION_PASS,
                 label=_MATERIALIZE_CHUNK_FILE_LABEL,
                 writer=_MATERIALIZE_CHUNK_FILE_WRITER,
+                directory_prefix=MATERIALIZE_CHUNK_DIRECTORY_PREFIX,
+                # As the engine pass has always run its chunks: refusing
+                # population aggregates for more than one chunk, and else
+                # leaving the chunk's engine batches to decide.
+                refuse_population_aggregates=None,
+                keep_row_positions=False,
+                item=self._chunk,
             )
+            del frame, staging
+            self._directory = chunk_set.directory
+            self._files = chunk_set.files
             log(
                 f"materialize: wrote {len(self._files)} chunk file(s) of up to "
-                f"{self._hh_chunk:,} households to {directory}"
+                f"{self._hh_chunk:,} households, every stored column, to "
+                f"{self._directory[0]}"
             )
-            self._projected = None
+            decision = decide_reviewed_fills(
+                [
+                    table_counts
+                    for chunk_counts in chunk_set.counts
+                    for table_counts in chunk_counts
+                ],
+                rules,
+                manifest_path=self._fills_manifest_path,
+                period=self._period,
+            )
+            if chunk_set.plan_refusal is not None:
+                raise chunk_set.plan_refusal
+            self._refuse = True if len(chunk_set.batches) > 1 else None
+            self._fills = {
+                entity: {
+                    column: (fill.fill_value, fill.value_type)
+                    for column, fill in table_fills.items()
+                }
+                for entity, table_fills in decision.fills.items()
+            }
+            del chunk_set, decision, rules
             gc.collect()
         except BaseException:
             self.close()
             raise
         return self
 
+    def _chunk(self, chunk_index: int, household_positions: np.ndarray, frame):
+        """What chunk ``chunk_index``'s file holds: its households, at
+        ``household_positions`` of the frame, and their frame."""
+
+        from microcosm.build.us_runtime.local_materialize_pool import (
+            LocalMaterializeChunk,
+        )
+
+        return LocalMaterializeChunk(
+            chunk_index=chunk_index,
+            low=int(household_positions[0]),
+            household_ids=self._household_ids[household_positions],
+            frame=frame,
+        )
+
     def __exit__(self, *exc_info: object) -> None:
         self.close()
 
     def close(self) -> None:
-        """Drop the prepared frame and remove the chunk files' directory."""
-        self._projected = None
+        """Drop the frame and the reader, and remove the chunk files'
+        directory."""
+        self._frame = None
+        self._staging = None
         self._files = None
         if self._directory is not None:
             directory, made_parent = self._directory
@@ -3266,41 +3313,55 @@ class _MaterializeChunks:
         return frame_for_later_steps(frame)
 
     def materialize(self) -> MaterializedSurface:
-        """Run every chunk and assemble the target matrix, in chunk order."""
-        self._report_plan()
-        if not self._pooled:
-            return self._materialize_here()
+        """Plan the chunks' pool, then run every chunk and assemble the
+        target matrix, in chunk order.
+
+        With the stage's request to plan its pools, the plan is made now, by
+        the pooled-stage planner's ``materialize_chunks`` stage (tracker task
+        3.1 · 2, :func:`_plan_materialize_chunks`), from this process's
+        memory footprint at this moment: the caller drops the staging
+        reader first (``do_materialize``). ``report_pool`` is handed the
+        plan before any chunk runs."""
         if self._files is None:
             raise RuntimeError(
-                "A pooled run's chunks run inside their context: "
+                "A materialize run's chunks run inside their context: "
                 "`with prepare_materialize_chunks(...) as chunks:`."
             )
-        return self._materialize_in_pool()
-
-    def _materialize_here(self) -> MaterializedSurface:
-        import build_us_fiscal_refresh_release as release_tool
-
-        assembly = _ChunkAssembly(self._plan, len(self._household_ids), self._n_chunks)
-        n_households = len(self._household_ids)
-        for chunk_index, low in enumerate(range(0, n_households, self._hh_chunk)):
-            started = time.time()
-            chunk = _household_chunk(
-                self._projected,
-                self._household_ids,
-                self._person_position,
-                chunk_index,
-                low,
-                self._hh_chunk,
-            )
-            result = _materialize_chunk(
-                release_tool,
-                self._plan,
-                chunk,
+        chunk_plan = (
+            None
+            if self._workers is None
+            else _plan_materialize_chunks(
+                self._workers,
+                households=len(self._household_ids),
+                hh_chunk=self._hh_chunk,
                 batch=self._batch,
-                refuse_population_aggregates=self._refuse,
-                expected_compiled_names=assembly.compiled_names,
             )
-            del chunk
+        )
+        if chunk_plan is not None and self._report_pool is not None:
+            self._report_pool(MATERIALIZE_CHUNKS_STAGE, {"plan": chunk_plan.record()})
+        if chunk_plan is None or chunk_plan.serial:
+            return self._materialize_here(chunk_plan)
+        return self._materialize_in_pool(chunk_plan)
+
+    def _materialize_here(
+        self, chunk_plan: PooledStagePlan | None
+    ) -> MaterializedSurface:
+        """Run each chunk in this process, one after another, from its file,
+        as a pool worker runs it."""
+        worker = _LocalMaterializeWorker(
+            self._files.files,
+            self._specs,
+            self._batch,
+            self._refuse,
+            None,
+            self._fills,
+        )
+        assembly = _ChunkAssembly(self._plan, len(self._household_ids), self._n_chunks)
+        for chunk_index in range(len(self._files)):
+            started = time.time()
+            result = worker.run(
+                chunk_index, expected_compiled_names=assembly.compiled_names
+            )
             gc.collect()
             assembly.add(
                 result,
@@ -3312,13 +3373,12 @@ class _MaterializeChunks:
                     "peak_rss_gb": round(rss(), 2),
                 },
             )
-        self._projected = None
+            del result
+        del worker
         gc.collect()
-        return assembly.surface(
-            None if self._workers is None else self._workers.record()
-        )
+        return assembly.surface(None if chunk_plan is None else chunk_plan.record())
 
-    def _materialize_in_pool(self) -> MaterializedSurface:
+    def _materialize_in_pool(self, chunk_plan: PooledStagePlan) -> MaterializedSurface:
         import build_us_fiscal_refresh_release as release_tool
 
         from microcosm.build.us_runtime.target_compilation_pool import (
@@ -3333,7 +3393,7 @@ class _MaterializeChunks:
 
         n_chunks = len(self._files)
         assembly = _ChunkAssembly(self._plan, len(self._household_ids), n_chunks)
-        settings = _local_pool_settings(self._workers, units=n_chunks)
+        settings = _local_pool_settings(chunk_plan, units=n_chunks)
         parent_footprint = process_memory_bytes(os.getpid())
         log(
             f"materialize: {n_chunks} chunk(s) in up to {settings.workers} pool "
@@ -3358,6 +3418,7 @@ class _MaterializeChunks:
                 self._batch,
                 self._refuse,
                 self._worker_setup,
+                self._fills,
             ),
             describe_unit=lambda _position, chunk_index: (
                 f"materialize chunk {chunk_index + 1}/{n_chunks}"
@@ -3390,11 +3451,11 @@ class _MaterializeChunks:
         if self._report_pool is not None:
             self._report_pool(
                 MATERIALIZE_CHUNKS_STAGE,
-                {"plan": self._workers.record(), "pool": pool_report_record(report)},
+                {"plan": chunk_plan.record(), "pool": pool_report_record(report)},
             )
         return assembly.surface(
             {
-                **self._workers.record(),
+                **chunk_plan.record(),
                 "chunks": n_chunks,
                 "pool_workers": settings.workers,
                 "parent_footprint_bytes_at_pool_start": parent_footprint,
@@ -3404,12 +3465,16 @@ class _MaterializeChunks:
 
 
 class _LocalMaterializeWorker:
-    """A materialize pool worker's state: its chunk files, the district split
-    plan and the engine settings. The release tools' shared worker loader
+    """A materialize chunk worker's state: its chunk files, the district
+    split plan, the engine settings and the reviewed-null fills. The release
+    tools' shared worker loader
     (``target_compilation_pool.start_release_tool_worker``) builds one in
-    each worker; each chunk is one :meth:`run`. ``worker_setup``, an
-    importable function or ``None``, is called with the national release
-    tool, whose functions the chunks run, before the first chunk."""
+    each pool worker, and a run without a pool builds one in this process;
+    each chunk is one :meth:`run`. ``worker_setup``, an importable function
+    or ``None``, is called with the national release tool, whose functions
+    the chunks run, before the first chunk. ``fills`` holds, per table, each
+    column's fill value and value type as :class:`ReviewedFill` holds them,
+    decided from every chunk's null counts (tracker task 3.1 · 8)."""
 
     def __init__(
         self,
@@ -3418,6 +3483,7 @@ class _LocalMaterializeWorker:
         batch: int,
         refuse_population_aggregates: bool | None,
         worker_setup: Callable[[ModuleType], None] | None,
+        fills: Mapping[str, Mapping[str, tuple[object, type | None]]],
     ) -> None:
         import build_us_fiscal_refresh_release as release_tool
 
@@ -3432,12 +3498,24 @@ class _LocalMaterializeWorker:
         self._plan = cd_surface.plan_district_split(specs)
         self._batch = batch
         self._refuse = refuse_population_aggregates
+        self._fills = {
+            entity: {
+                column: ReviewedFill(fill_value, value_type)
+                for column, (fill_value, value_type) in columns.items()
+            }
+            for entity, columns in fills.items()
+        }
 
-    def run(self, chunk_index: int) -> LocalMaterializeChunkResult:
-        """Read chunk ``chunk_index``'s file, and only it, and materialize it.
+    def run(
+        self, chunk_index: int, *, expected_compiled_names=None
+    ) -> LocalMaterializeChunkResult:
+        """Read chunk ``chunk_index``'s file, and only it, fill its reviewed
+        nulls (:func:`apply_reviewed_fills`) and materialize it.
 
         A file whose bytes changed, or that holds another chunk, is refused
-        (``HouseholdBatchFileError``)."""
+        (``HouseholdBatchFileError``). ``expected_compiled_names``, for a
+        run without a pool, is the first chunk's compiled targets
+        (:func:`_materialize_chunk`)."""
         from microcosm.build.us_runtime.local_materialize_pool import (
             LocalMaterializeChunk,
         )
@@ -3454,12 +3532,15 @@ class _LocalMaterializeWorker:
                 f"{_MATERIALIZE_CHUNK_FILE_LABEL} file {path} does not hold "
                 f"chunk {chunk_index}; the chunk is refused."
             )
+        for entity, fills in self._fills.items():
+            apply_reviewed_fills(chunk.frame.table(entity), fills)
         result = _materialize_chunk(
             self._release_tool,
             self._plan,
             chunk,
             batch=self._batch,
             refuse_population_aggregates=self._refuse,
+            expected_compiled_names=expected_compiled_names,
         )
         del chunk
         gc.collect()
@@ -3474,6 +3555,8 @@ def prepare_materialize_chunks(
     base_frame,
     specs,
     *,
+    staging,
+    staging_h5: Path,
     hh_chunk: int = county_surface.DEFAULT_MATERIALIZE_HH_CHUNK,
     batch: int = county_surface.DEFAULT_MATERIALIZE_BATCH,
     period: int = PERIOD,
@@ -3485,35 +3568,46 @@ def prepare_materialize_chunks(
     worker_setup: Callable[[ModuleType], None] | None = None,
     report_pool: Callable[[str, dict[str, object]], None] | None = None,
 ) -> _MaterializeChunks:
-    """Prepare the frame for the engine pass and divide it into household chunks.
+    """Divide the frame's households into chunks for the engine pass, to be
+    written to files from the staging H5 (tracker task 3.1 · 8).
 
-    The input projection, the reviewed-null fill and, for several chunks, the
-    nesting checks run here, on the whole frame. With ``workers``, the
-    materialize stage's request to plan its pools (:class:`_LocalPoolPlanning`),
-    the chunks' pool is planned then, before any chunk file is written, by
-    the pooled-stage planner's ``materialize_chunks`` stage (tracker task
-    3.1 · 2, :func:`_plan_materialize_chunks`): from this process's memory
-    footprint at that moment, the chunks and the largest engine batch's
-    households. Then:
+    ``base_frame`` holds the columns materialize loads
+    (:func:`_materialize_columns`), as its steps left them; ``staging`` is
+    the staging H5 ``staging_h5``, open to be read some households at a time
+    (:func:`_open_staging_households`). The columns the engine pass holds
+    back, the formula-owned columns of every column the file stores or the
+    frame holds (:func:`_formula_owned_column_names`), are written to
+    ``dropped_manifest_path`` here. Then, in the returned context
+    (:class:`_MaterializeChunks`):
 
-    - with a pooled plan, entering the returned context writes each chunk's
-      households, persons and groups to a household batch file of its own
-      (``HouseholdBatchFiles``), in a new directory inside ``batch_parent``
-      (the checkpoint directory in a build), and drops the prepared frame;
-      ``materialize()`` runs the chunks in the shared worker pool, each worker
-      reading only its chunks' files;
-    - otherwise (no ``workers``, or a plan that runs the chunks in this
-      process: the setting's ``serial``, one chunk, or no room for one
-      worker) the prepared frame is kept and ``materialize()`` runs the
-      chunks in this process, as before.
+    - entering it writes each chunk of up to ``hh_chunk`` households, with
+      every column the file stores for its rows, the frame's columns taking
+      the frame's cells, to a household batch file of its own in a new
+      directory inside ``batch_parent`` (the checkpoint directory in a
+      build), decides the reviewed-null fills from every chunk's null counts,
+      writing ``fills_manifest_path``, and refuses what the whole-frame fill
+      and the nesting checks refused;
+    - ``materialize()`` plans the chunks' pool with ``workers``, the
+      materialize stage's request to plan its pools
+      (:class:`_LocalPoolPlanning`), by the pooled-stage planner's
+      ``materialize_chunks`` stage (tracker task 3.1 · 2,
+      :func:`_plan_materialize_chunks`), from this process's memory
+      footprint at that moment, the chunks and the largest engine batch's
+      households; it runs the chunks in the shared worker pool, each worker
+      reading only its chunks' files, or, with no ``workers`` or a plan that
+      runs the chunks in this process (the setting's ``serial``, one chunk,
+      or no room for one worker), in this process from the same files.
 
-    Returns a context manager. Leaving it removes the chunk files' directory,
-    also when the run fails. Inside it, the caller replaces its own frame
-    with ``frame_after_chunks(frame)``, so only the columns the steps after
-    the engine pass read stay in memory while the chunks run::
+    Every run writes its chunk files, so ``batch_parent`` is required.
+    Leaving the context removes the chunk files' directory, also when the
+    run fails. Inside it, the caller replaces its own frame with
+    ``frame_after_chunks(frame)``, so only the columns the steps after the
+    engine pass read stay in memory while the chunks run, and closes and
+    drops the staging reader before ``materialize()``::
 
-        with prepare_materialize_chunks(frame, specs, ...) as chunks:
+        with prepare_materialize_chunks(frame, specs, staging=staging, ...) as chunks:
             frame = chunks.frame_after_chunks(frame)
+            ...  # close the reader and drop every reference to it
             materialized = chunks.materialize()
 
     ``worker_setup``, a module-level function, is called in each pool worker
@@ -3521,21 +3615,37 @@ def prepare_materialize_chunks(
     fake engine with it.
 
     With ``workers`` and ``report_pool``, the chunks hand ``report_pool``
-    their stage's name (``materialize_chunks``) and ``{"plan": ...}`` before
-    any chunk file is written or chunk runs, and, for a pooled plan, their
+    their stage's name (``materialize_chunks``) and ``{"plan": ...}`` once
+    the pool is planned, before any chunk runs, and, for a pooled plan, their
     plan and the pool's report (``pool_report_record``) once the pool has
     closed, as ``{"plan": ..., "pool": ...}`` (tracker task 3.1 · 2).
     """
 
-    import build_us_fiscal_refresh_release as release_tool
-
-    if workers is not None and batch_parent is None:
+    if batch_parent is None:
         raise ValueError(
-            "Materialize chunks planned for the pool need a batch_parent for "
-            "the directory of their chunk files."
+            "Materialize chunks need a batch_parent for the directory of their "
+            "chunk files."
         )
-    projected, dropped = project_input_only(base_frame, period=period)
-    del base_frame
+    if summary_path is None:
+        raise ValueError(
+            "materialize_chunked requires the staging summary; the "
+            "nullable-artifact engine-pass contract needs its "
+            "reviewed_engine_input_nulls register."
+        )
+    if base_frame.n("household") == 0:
+        raise ValueError("The engine pass has no household to materialize.")
+    columns_by_entity = {
+        entity: list(
+            dict.fromkeys([*staging.columns(entity), *base_frame.table(entity).columns])
+        )
+        for entity in base_frame.entities
+    }
+    formula_owned = _formula_owned_column_names(columns_by_entity)
+    dropped = {
+        entity: held
+        for entity, columns in columns_by_entity.items()
+        if (held := sorted(set(columns) & formula_owned))
+    }
     total_held = sum(len(columns) for columns in dropped.values())
     log(f"input-schema projection held back {total_held} formula-owned column(s)")
     if dropped_manifest_path is not None:
@@ -3549,58 +3659,20 @@ def prepare_materialize_chunks(
                 indent=2,
             )
         )
-    if summary_path is not None:
-        projected, _fills, _drift = fill_reviewed_nulls(
-            projected,
-            summary_path,
-            manifest_path=fills_manifest_path,
-            period=period,
-        )
-    else:
-        raise ValueError(
-            "materialize_chunked requires the staging summary; the "
-            "nullable-artifact engine-pass contract needs its "
-            "reviewed_engine_input_nulls register."
-        )
-
-    n_households = projected.n("household")
-    # A copy: a view would keep the prepared frame's household columns in
-    # memory after the prepared frame is dropped.
-    household_ids = projected.table("household")["household_id"].to_numpy().copy()
-    position_by_id = pd.Series(np.arange(n_households), index=household_ids)
-    person_household = projected.table("person")["person_household_id"].to_numpy()
-    person_position = position_by_id.reindex(person_household).to_numpy()
-    if np.isnan(person_position).any():
-        raise RuntimeError(
-            "person rows reference household ids absent from the household "
-            "table; frame is invalid."
-        )
-
-    plan = cd_surface.plan_district_split(specs)
-    n_chunks = (n_households + hh_chunk - 1) // hh_chunk
-    if n_chunks > 1:
-        assert_group_entities_nest_in_households(projected)
-        assert_medicaid_claiming_tax_units_local(
-            projected, work=release_tool.TARGET_MATERIALIZATION_PASS
-        )
-    chunk_plan = (
-        None
-        if workers is None
-        else _plan_materialize_chunks(
-            workers, households=n_households, hh_chunk=hh_chunk, batch=batch
-        )
-    )
     return _MaterializeChunks(
-        projected=projected,
-        pooled=chunk_plan is not None and not chunk_plan.serial,
-        batch_parent=None if batch_parent is None else Path(batch_parent),
-        household_ids=household_ids,
-        person_position=person_position,
-        plan=plan,
+        frame=base_frame,
+        staging=staging,
+        staging_h5=staging_h5,
+        formula_owned=formula_owned,
+        summary_path=summary_path,
+        fills_manifest_path=fills_manifest_path,
+        period=period,
+        plan=cd_surface.plan_district_split(specs),
         specs=specs,
         hh_chunk=hh_chunk,
         batch=batch,
-        workers=chunk_plan,
+        workers=workers,
+        batch_parent=Path(batch_parent),
         worker_setup=worker_setup,
         report_pool=report_pool,
     )
@@ -3610,6 +3682,8 @@ def materialize_chunked(
     base_frame,
     specs,
     *,
+    staging,
+    staging_h5: Path,
     hh_chunk: int = county_surface.DEFAULT_MATERIALIZE_HH_CHUNK,
     batch: int = county_surface.DEFAULT_MATERIALIZE_BATCH,
     period: int = PERIOD,
@@ -3641,15 +3715,20 @@ def materialize_chunked(
     household's state and district. The first chunk also materializes one
     district row of each concept directly and refuses any difference.
 
-    With ``workers``, the materialize stage's request to plan its pools, the
-    chunks are planned when they start and, when the plan pools them, run in
-    the shared worker pool (:func:`prepare_materialize_chunks`) and give the
-    same matrix and check counts, added in chunk order.
+    The chunks are written to files from ``staging``, the open staging H5
+    ``staging_h5``, and run in this process or, when ``workers``, the
+    materialize stage's request to plan its pools, plans a pool for them, in
+    the shared worker pool (:func:`prepare_materialize_chunks`); either way
+    they give the same matrix and check counts, added in chunk order. The
+    reader stays open while the chunks run: ``do_materialize`` closes it
+    before it plans the pool.
     """
 
     with prepare_materialize_chunks(
         base_frame,
         specs,
+        staging=staging,
+        staging_h5=staging_h5,
         hh_chunk=hh_chunk,
         batch=batch,
         period=period,
@@ -4497,21 +4576,30 @@ def _open_calibrated_households(path: Path):
 
 
 def _load_staging_columns(
-    path: Path, columns: dict[str, tuple[str, ...]], *, expected_sha256: str
+    path: Path,
+    columns: dict[str, tuple[str, ...]],
+    *,
+    expected_sha256: str,
+    column_prefixes: dict[str, tuple[str, ...]] | None = None,
 ):
     """The staging H5 with only ``columns`` of each table, every row.
 
-    Ids, memberships and household weights are always loaded; a listed column
-    the file does not store is absent, as in the whole load. Asking the frame
-    for a stored column that is not listed raises ``KeyError``. The file is
-    refused exactly as the whole load refuses it, and so is a file whose
-    bytes are not ``expected_sha256``.
+    Every stored column a ``column_prefixes`` entry starts is loaded too: the
+    empty prefix loads every column of its table. Ids, memberships and
+    household weights are always loaded; a listed column the file does not
+    store is absent, as in the whole load. Asking the frame for a stored
+    column that is not listed raises ``KeyError``. The file is refused
+    exactly as the whole load refuses it, and so is a file whose bytes are
+    not ``expected_sha256``.
     """
 
     from microcosm.build.us_runtime.h5_io import load_legacy_calibrated_us_h5_columns
 
     return load_legacy_calibrated_us_h5_columns(
-        Path(path), columns, expected_sha256=expected_sha256
+        Path(path),
+        columns,
+        column_prefixes=column_prefixes,
+        expected_sha256=expected_sha256,
     )
 
 
@@ -4526,18 +4614,32 @@ def _open_staging_households(path: Path, *, expected_sha256: str):
     return LegacyCalibratedUSH5Households(Path(path), expected_sha256=expected_sha256)
 
 
+#: The stored columns materialize loads by the start of their names, besides
+#: those :func:`_materialize_columns` lists: every household column (the
+#: empty prefix starts every name). The county support check reads the
+#: household table's list of columns, so a column left out would change
+#: its result without an error (tracker task 3.1 · 8).
+_MATERIALIZE_COLUMN_PREFIXES: dict[str, tuple[str, ...]] = {"household": ("",)}
+
+
 def _materialize_columns() -> dict[str, tuple[str, ...]]:
     """The staging H5 columns materialize loads for every row, at every
-    size: those its steps read up to the end of the take-up steps.
+    size, besides every household column (:data:`_MATERIALIZE_COLUMN_PREFIXES`):
+    those its steps read in the frame.
 
     ``do_materialize`` runs the hours and self-employment refusals, ACS
     take-up and the development-rung draw on these columns
     (:func:`_staging_rung`), then the SSI and Medicaid, ACA and SNAP take-up
     steps, whose engine runs read every other column from the staging H5 in
-    household batches (:class:`_TakeUpEngineRuns`); only then does it read
-    the other columns of the households it keeps (:func:`_with_stored_columns`,
-    tracker task 3.1 · 7). The second evaluation of the two refusals through
-    the check registry calls the same functions on the same frame.
+    household batches (:class:`_TakeUpEngineRuns`, tracker task 3.1 · 7).
+    The county income pass and the engine pass's chunks read every other
+    column from the file too, a chunk of households at a time
+    (:func:`_household_agi` and :func:`prepare_materialize_chunks`, tracker
+    task 3.1 · 8); the steps after the engine pass read the household table,
+    each person's memberships and the county validation's person columns
+    (:func:`frame_for_later_steps`). No step holds every column of every
+    household. The second evaluation of the two refusals through the check
+    registry calls the same functions on the same frame.
 
     Some steps decide by whether the file stores a column: take-up keys its
     draws on the source-identity columns and the SPM unit's source id, and
@@ -4548,10 +4650,14 @@ def _materialize_columns() -> dict[str, tuple[str, ...]]:
     component under its ``_reported`` name when stored, and reads a
     registered income column's null at the type the frame holds it in.
     Each such column is listed, so it is loaded when stored and absent
-    otherwise, as in the whole load. The batch plan checks that Medicaid
+    otherwise, as in the whole load. The batch plans check that Medicaid
     claims stay in their households when ``medicaid_claiming_tax_unit_id``
-    is stored, and the pension check reads two pension columns. Ids,
-    memberships and the household weights are always loaded.
+    is stored, the pension check reads two pension columns, the county
+    income pass's filer check reads which of the SOI filer and ACA
+    price-response inputs the tax-unit table holds
+    (``require_soi_filer_inputs``), and the county validation reads its
+    person earnings and income columns. Ids, memberships and the household
+    weights are always loaded.
     """
 
     from microcosm.build.us_runtime.acs_local_vehicles_head_start import (
@@ -4610,6 +4716,9 @@ def _materialize_columns() -> dict[str, tuple[str, ...]]:
         # The local pension check (_require_local_pensions).
         "taxable_public_pension_income",
         "taxable_federal_pension_income",
+        # The county validation's earnings and income (frame_for_later_steps
+        # keeps them for county_surface.attach_surface).
+        *county_surface.VALIDATION_PERSON_COLUMNS,
     )
     household = (
         spine_column("household"),
@@ -4647,6 +4756,9 @@ def _materialize_columns() -> dict[str, tuple[str, ...]]:
         support_source_id_column("tax_unit"),
         # The ACA step's seven columns.
         *acs_local_aca_take_up_reads()["tax_unit"],
+        # The county income pass's filer check (require_soi_filer_inputs).
+        *SOI_FILER_INPUTS,
+        *ACA_PRICE_RESPONSE_INPUTS,
     )
     return {
         "person": tuple(dict.fromkeys(person)),
@@ -4687,27 +4799,32 @@ def _staging_rung(args, staging_summary: dict, *, staging_sha256: str):
     and sampling receipts.
 
     At every size, full size included, the staging H5 is read as the columns
-    materialize's steps up to the end of the take-up steps read
-    (:func:`_materialize_columns`), of every row; the refusals, ACS take-up
-    and the draw run on them exactly as on the whole frame. The take-up
-    steps' engine runs read every other column from the file in household
-    batches (:class:`_TakeUpEngineRuns`), and ``do_materialize`` adds them to
-    the frame once the steps are done (:func:`_with_stored_columns`,
-    tracker task 3.1 · 7). The read refuses every file the whole load
-    refuses, including one that changes while it runs, and a file whose
-    bytes when it opens it are not the ones hashed for the run identity
-    (``staging_sha256``), so a file replaced before the read is refused
-    rather than named wrongly by the run identity.
+    materialize's steps read in the frame (:func:`_materialize_columns`) and
+    every household column, of every row; the refusals, ACS take-up and the
+    draw run on them exactly as on the whole frame. The take-up steps'
+    engine runs, the county income pass and the engine pass's chunks read
+    every other column from the file a batch or chunk of households at a
+    time (:class:`_TakeUpEngineRuns`, :func:`_household_agi` and
+    :func:`prepare_materialize_chunks`, tracker tasks 3.1 · 7 and 3.1 · 8),
+    so no frame holds every column of every household. The read refuses
+    every file the whole load refuses, including one that changes while it
+    runs, and a file whose bytes when it opens it are not the ones hashed
+    for the run identity (``staging_sha256``), so a file replaced before the
+    read is refused rather than named wrongly by the run identity.
 
-    Memory: the listed columns are held for every row. Read time does not
-    shrink with the fraction: the read passes over the stored arrays it
-    needs and hashes the whole file when it opens and when it closes it. A
-    file with a table the reader cannot read in parts is loaded whole.
+    Memory: the listed columns and every household column are held for
+    every row. Read time does not shrink with the fraction: the read passes
+    over the stored arrays it needs and hashes the whole file when it opens
+    and when it closes it. A file with a table the reader cannot read in
+    parts is loaded whole.
     """
 
     return _checked_staging_rung(
         _load_staging_columns(
-            args.staging_h5, _materialize_columns(), expected_sha256=staging_sha256
+            args.staging_h5,
+            _materialize_columns(),
+            expected_sha256=staging_sha256,
+            column_prefixes=_MATERIALIZE_COLUMN_PREFIXES,
         ),
         args,
         staging_summary,
@@ -5159,7 +5276,8 @@ _UnitFills = dict[str, dict[str, tuple[object, object]]]
 
 
 class _StagingBatchFiles:
-    """Household batch files read from the staging H5 (tracker task 3.1 · 7).
+    """Household batch files read from the staging H5 (tracker tasks 3.1 · 7
+    and 3.1 · 8).
 
     ``view`` holds some households of the frame materialize works on, with
     only the columns materialize loads (:func:`_materialize_columns`).
@@ -5169,26 +5287,32 @@ class _StagingBatchFiles:
     the columns in ``formula_owned`` are dropped; its nulls are counted
     (:func:`count_reviewed_nulls` with ``rules``, which also tries each
     registered column's conversion), and it is written to a file of its own
-    (``HouseholdBatchFiles``, labelled ``label``) in a new directory inside
-    ``batch_parent`` whose name starts with :data:`TAKE_UP_BATCH_DIRECTORY`.
+    (``HouseholdBatchFiles``, labelled ``label`` and naming ``writer``, by
+    default the national release tool's input-run writer) in a new directory
+    inside ``batch_parent`` whose name starts with ``directory_prefix``. With
+    ``item``, the file holds what ``item`` returns for the batch's number,
+    its household positions in the view and its frame, instead of the frame.
     The batches are those the national batch plan gives the view
-    (``household_batch_plan``, refusing population aggregates, its refusal
-    naming ``work``); if its checks refuse the view, the batches are the
-    plain household batches and the refusal is kept in ``plan_refusal``, for
-    the caller to raise before its first engine call, where the engine-pass
-    contract raised it. Before its first file the store asks for
-    :data:`_TAKE_UP_BATCH_FREE_DISK_FACTOR` times the files' estimated size
-    free (:func:`_estimated_batch_file_bytes`). A write that fails removes
-    the directory.
+    (``household_batch_plan``, its refusal naming ``work``), refusing
+    population aggregates unless ``refuse_population_aggregates`` says
+    otherwise (``None``: refusing them only for more than one batch); if its
+    checks refuse the view, the batches are the plain household batches and
+    the refusal is kept in ``plan_refusal``, for the caller to raise before
+    its first engine call, where the engine-pass contract raised it. Before
+    its first file the store asks for :data:`_TAKE_UP_BATCH_FREE_DISK_FACTOR`
+    times the files' estimated size free (:func:`_estimated_batch_file_bytes`).
+    A write that fails removes the directory.
 
     ``mask`` is the person mask of the view over the frame; ``ids`` each
-    table's IDs in the view's order; ``batches`` each
-    batch's household positions in the view; ``row_positions`` each batch's
-    positions of its rows of each table in the view, in the batch's order;
-    ``counts`` each batch's null counts, one mapping per table in the
-    frame's table order; ``files`` the files; ``directory`` the directory and
-    the parent it made. :meth:`remove` removes the directory. (A plain class,
-    for the reason :class:`_TakeUpRun` gives.)
+    table's IDs in the view's order; ``batches`` each batch's household
+    positions in the view; ``refuse_population_aggregates`` whether the plan
+    refuses population aggregates; ``row_positions``, kept only when
+    ``keep_row_positions`` is true (the take-up runs set their units' cells
+    by them), each batch's positions of its rows of each table in the view,
+    in the batch's order; ``counts`` each batch's null counts, one mapping
+    per table in the frame's table order; ``files`` the files; ``directory``
+    the directory and the parent it made. :meth:`remove` removes the
+    directory. (A plain class, for the reason :class:`_TakeUpRun` gives.)
     """
 
     def __init__(
@@ -5204,6 +5328,11 @@ class _StagingBatchFiles:
         rules: ReviewedNullRules,
         work: str,
         label: str = _TAKE_UP_BATCH_FILE_LABEL,
+        writer: str | None = None,
+        directory_prefix: str = TAKE_UP_BATCH_DIRECTORY,
+        refuse_population_aggregates: bool | None = True,
+        keep_row_positions: bool = True,
+        item: Callable[[int, np.ndarray, Frame], object] | None = None,
     ) -> None:
         import build_us_fiscal_refresh_release as release_tool
 
@@ -5214,12 +5343,15 @@ class _StagingBatchFiles:
             )
             for entity in view.entities
         }
-        self.refuse_population_aggregates = True
         try:
             plan = household_batch_plan(
-                view, hh_chunk, refuse_population_aggregates=True, work=work
+                view,
+                hh_chunk,
+                refuse_population_aggregates=refuse_population_aggregates,
+                work=work,
             )
             self.batches, self.plan_refusal = plan.batches, None
+            self.refuse_population_aggregates = plan.refuse_population_aggregates
         except ValueError as error:
             self.batches = tuple(
                 household_position_batches(view.n("household"), hh_chunk)
@@ -5227,35 +5359,49 @@ class _StagingBatchFiles:
             # Kept without its traceback, whose frames would keep the staging
             # reader and this view in memory until the run raises it.
             self.plan_refusal = _without_tracebacks(error)
-        self.row_positions: list[dict[str, np.ndarray]] = []
+            self.refuse_population_aggregates = (
+                len(self.batches) > 1
+                if refuse_population_aggregates is None
+                else bool(refuse_population_aggregates)
+            )
+        self.row_positions: list[dict[str, np.ndarray]] | None = (
+            [] if keep_row_positions else None
+        )
         self.counts: list[list[dict]] = []
         self.directory = new_household_batch_directory(
-            batch_parent, prefix=TAKE_UP_BATCH_DIRECTORY
+            batch_parent, prefix=directory_prefix
         )
         try:
-            batch_frames = self._batch_frames(
+            batch_items = self._batch_items(
                 staging,
                 view,
                 staging_h5=staging_h5,
                 formula_owned=formula_owned,
                 rules=rules,
+                item=item,
             )
             # The first batch is built before the store, for the estimate;
             # the list hands the store the only reference to it.
-            first = [next(batch_frames)]
-            estimate = _estimated_batch_file_bytes(first[0], view)
+            first = [next(batch_items)]
+            estimate = _estimated_batch_file_bytes(
+                first[0], view, households=len(self.batches[0])
+            )
             self.files = HouseholdBatchFiles(
                 self.directory[0],
-                itertools.chain(_handed_once(first), batch_frames),
+                itertools.chain(_handed_once(first), batch_items),
                 label=label,
-                writer=release_tool._INPUT_RUN_BATCH_FILE_WRITER,
+                writer=(
+                    release_tool._INPUT_RUN_BATCH_FILE_WRITER
+                    if writer is None
+                    else writer
+                ),
                 required_free_bytes=int(_TAKE_UP_BATCH_FREE_DISK_FACTOR * estimate),
             )
         except BaseException:
             self.remove()
             raise
 
-    def _batch_frames(
+    def _batch_items(
         self,
         staging: LegacyCalibratedUSH5Households,
         view: Frame,
@@ -5263,26 +5409,36 @@ class _StagingBatchFiles:
         staging_h5: Path,
         formula_owned: set[str],
         rules: ReviewedNullRules,
-    ) -> Iterator[Frame]:
-        position_of = {
-            entity: pd.Index(
-                view.table(entity)[view.schema.entity_id_column(entity)].to_numpy()
-            )
-            for entity in view.entities
-        }
-        for household_positions in self.batches:
+        item: Callable[[int, np.ndarray, Frame], object] | None,
+    ) -> Iterator[object]:
+        """Each batch's frame, or what ``item`` makes of it, in batch order."""
+
+        position_of = (
+            {
+                entity: pd.Index(
+                    view.table(entity)[view.schema.entity_id_column(entity)].to_numpy()
+                )
+                for entity in view.entities
+            }
+            if self.row_positions is not None
+            else None
+        )
+        for number, household_positions in enumerate(self.batches):
             selected = select_households_by_position(view, household_positions)
-            positions = {}
-            for entity in selected.entities:
-                ids = selected.table(entity)[
-                    selected.schema.entity_id_column(entity)
-                ].to_numpy()
-                found = position_of[entity].get_indexer(ids)
-                if (found < 0).any():
-                    raise RuntimeError(
-                        f"A take-up batch holds {entity} rows its view does not hold."
-                    )
-                positions[entity] = found.astype(np.int64)
+            if position_of is not None:
+                positions = {}
+                for entity in selected.entities:
+                    ids = selected.table(entity)[
+                        selected.schema.entity_id_column(entity)
+                    ].to_numpy()
+                    found = position_of[entity].get_indexer(ids)
+                    if (found < 0).any():
+                        raise RuntimeError(
+                            f"A household batch holds {entity} rows its view "
+                            "does not hold."
+                        )
+                    positions[entity] = found.astype(np.int64)
+                self.row_positions.append(positions)
             batch_frame = _with_stored_columns(staging, selected, staging_h5=staging_h5)
             del selected
             counts = []
@@ -5304,10 +5460,15 @@ class _StagingBatchFiles:
                 # frame with the projected tables put back.
                 batch_frame = batch_frame.replace_tables(**projected_tables)
             del projected_tables
-            self.row_positions.append(positions)
             self.counts.append(counts)
-            yield batch_frame
+            batch_item = (
+                batch_frame
+                if item is None
+                else item(number, household_positions, batch_frame)
+            )
             del batch_frame
+            yield batch_item
+            del batch_item
 
     def remove(self) -> None:
         """Remove the directory and drop the files."""
@@ -5336,16 +5497,22 @@ class _CountedBytes:
         return size
 
 
-def _estimated_batch_file_bytes(first_batch, view) -> float:
+def _estimated_batch_file_bytes(
+    first_batch, view, *, households: int | None = None
+) -> float:
     """About how many bytes the batch files of ``view`` take: its first
     batch (``first_batch``, with every stored column) pickled as a batch file
     is (``HouseholdBatchFiles``), counted without being held, times the
     view's households over the batch's. The other batches differ only in
-    their households."""
+    their households. ``first_batch`` may also be what a file holds for the
+    batch in its place (a materialize chunk, tracker task 3.1 · 8), with
+    ``households`` its households."""
 
     counted = _CountedBytes()
     pickle.dump(first_batch, counted, protocol=pickle.HIGHEST_PROTOCOL)
-    return counted.count * view.n("household") / max(first_batch.n("household"), 1)
+    if households is None:
+        households = first_batch.n("household")
+    return counted.count * view.n("household") / max(households, 1)
 
 
 class _StagingBatchWorker:
@@ -7162,17 +7329,6 @@ def do_materialize(
             ),
         }
         gc.collect()
-    # Every other stored column of the frame's households, read once the
-    # take-up steps are done (tracker task 3.1 · 7).
-    with _open_staging_households(
-        args.staging_h5, expected_sha256=staging_sha
-    ) as staging:
-        frame = _with_stored_columns(staging, frame, staging_h5=args.staging_h5)
-    gc.collect()
-    log(
-        f"read every stored column of the frame's {frame.n('household'):,} "
-        f"households (peak RSS {rss():.2f}GB)"
-    )
 
     started = time.time()
     args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
@@ -7181,43 +7337,73 @@ def do_materialize(
         (args.checkpoint_dir / name).unlink(missing_ok=True)
     if getattr(args, "gate_report", None) is not None:
         Path(args.gate_report).unlink(missing_ok=True)
-    # microcosm#922: a county with ladder population but no household gets a
-    # fixed number of same-PUMA households before any measure is built; the
-    # frame returned carries their rewritten county columns. On a county SOI
-    # surface, a county whose households all store an AGI of 0 gets
-    # households with an AGI too (microcosm#1661), so the AGI comes first.
-    household_agi = (
-        _household_agi(
-            frame, summary_path, period=PERIOD, hh_chunk=args.hh_chunk, batch=args.batch
+    # Tracker task 3.1 · 8: the frame keeps only the columns materialize
+    # loads. The county income pass and the engine pass's chunks read every
+    # other column of a chunk of households at a time from the staging H5
+    # hashed above, open once more here. An exit stack rather than a `with`
+    # block, so that the reader can be checked, closed and dropped once the
+    # chunk files are written, before the chunks' pool is planned; a failure
+    # before that closes it on the way out.
+    with ExitStack() as staging_reading:
+        staging = staging_reading.enter_context(
+            _open_staging_households(args.staging_h5, expected_sha256=staging_sha)
         )
-        if _needs_county_soi_support(args, geographies)
-        else None
-    )
-    frame = county_surface.check_support(
-        frame, populations, args, household_agi=household_agi
-    )
-    del household_agi
-    # The engine materializes the admin rows. The county rows' matrix rows are
-    # their parents' rows split by county, or the households' own rows
-    # (county_surface.attach_surface).
-    engine_specs, _county_specs = county_surface.engine_and_county_specs(registry.specs)
-    with prepare_materialize_chunks(
-        frame,
-        engine_specs,
-        hh_chunk=args.hh_chunk,
-        batch=args.batch,
-        period=PERIOD,
-        dropped_manifest_path=args.checkpoint_dir / "held_back_columns.json",
-        summary_path=summary_path,
-        fills_manifest_path=args.checkpoint_dir / "reviewed_null_fills.json",
-        workers=materialize_workers,
-        batch_parent=args.checkpoint_dir,
-        report_pool=report_pool,
-        worker_setup=worker_setup,
-    ) as chunks:
-        frame = chunks.frame_after_chunks(frame)
-        gc.collect()
-        materialized = chunks.materialize()
+        # microcosm#922: a county with ladder population but no household
+        # gets a fixed number of same-PUMA households before any measure is
+        # built; the frame returned carries their rewritten county columns.
+        # On a county SOI surface, a county whose households all store an AGI
+        # of 0 gets households with an AGI too (microcosm#1661), so the AGI
+        # comes first.
+        household_agi = (
+            _household_agi(
+                frame,
+                staging,
+                summary_path,
+                staging_h5=args.staging_h5,
+                period=PERIOD,
+                hh_chunk=args.hh_chunk,
+                batch=args.batch,
+            )
+            if _needs_county_soi_support(args, geographies)
+            else None
+        )
+        frame = county_surface.check_support(
+            frame, populations, args, household_agi=household_agi
+        )
+        del household_agi
+        # The engine materializes the admin rows. The county rows' matrix rows
+        # are their parents' rows split by county, or the households' own rows
+        # (county_surface.attach_surface).
+        engine_specs, _county_specs = county_surface.engine_and_county_specs(
+            registry.specs
+        )
+        with prepare_materialize_chunks(
+            frame,
+            engine_specs,
+            staging=staging,
+            staging_h5=args.staging_h5,
+            hh_chunk=args.hh_chunk,
+            batch=args.batch,
+            period=PERIOD,
+            dropped_manifest_path=args.checkpoint_dir / "held_back_columns.json",
+            summary_path=summary_path,
+            fills_manifest_path=args.checkpoint_dir / "reviewed_null_fills.json",
+            workers=materialize_workers,
+            batch_parent=args.checkpoint_dir,
+            report_pool=report_pool,
+            worker_setup=worker_setup,
+        ) as chunks:
+            frame = chunks.frame_after_chunks(frame)
+            # The chunk files are written. Refuse a staging H5 that changed
+            # while it was read (LegacyCalibratedUSH5Households.require_unchanged),
+            # close it and drop every reference to it, so that the pool's plan
+            # reads this process's footprint without the reader's decoded
+            # text columns; a refusal leaves through the chunks' context,
+            # which removes their files.
+            staging_reading.close()
+            del staging
+            gc.collect()
+            materialized = chunks.materialize()
     admin_matrix = materialized.matrix
     compiled_specs = materialized.compiled_specs
     chunk_stats = materialized.chunk_stats

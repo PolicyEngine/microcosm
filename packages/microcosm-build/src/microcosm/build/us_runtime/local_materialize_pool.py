@@ -1,18 +1,20 @@
 """Pooled materialize chunks of the US ACS local-area build (tracker task 2.5 · 1).
 
 The local-area release tool (``tools/build_us_acs_local_release.py``) computes
-its target matrix one household chunk at a time. With pooled chunks the tool
-prepares the frame as a serial run does (the input projection, the
-reviewed-null fill and the nesting checks), writes each chunk
-(:class:`LocalMaterializeChunk`) to a household batch file of its own
+its target matrix one household chunk at a time. It writes each chunk
+(:class:`LocalMaterializeChunk`), with every column the staging H5 stores for
+its households, to a household batch file of its own
 (:class:`~microcosm.build.us_runtime.household_batch_files.HouseholdBatchFiles`),
-and runs the chunks in worker processes of the shared pool
-(:mod:`microcosm.build.worker_pool`):
+decides the reviewed-null fills from every chunk's null counts and runs the
+nesting checks (tracker task 3.1 · 8), then runs the chunks in worker
+processes of the shared pool (:mod:`microcosm.build.worker_pool`), or in its
+own process from the same files:
 
-- each worker reads only the files of the chunks it is given, runs
-  policyengine-us on each, checks the chunk's district rows against their
-  state parents, and returns the chunk's nonzero matrix entries and check
-  counts (:class:`LocalMaterializeChunkResult`);
+- each worker reads only the files of the chunks it is given, fills each
+  chunk's reviewed nulls, runs policyengine-us on it, checks the chunk's
+  district rows against their state parents, and returns the chunk's
+  nonzero matrix entries and check counts
+  (:class:`LocalMaterializeChunkResult`);
 - the tool adds the results in chunk order, as a serial run adds its chunks,
   so the target matrix is the serial run's, byte for byte;
 - new chunks and worker starts wait while the machine's free memory, less
@@ -30,7 +32,7 @@ The pooled-stage planner plans the chunks' pool when the chunks start
 (``materialize_chunks`` in :data:`microcosm.build.pool_planner.LOCAL_AREA_STAGES`,
 tracker task 3.1 · 2), from the machine, the operator's
 ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, the memory this process holds once
-the frame is prepared, and the chunks.
+the chunk files are written and the staging H5 is closed, and the chunks.
 """
 
 from __future__ import annotations
@@ -59,11 +61,13 @@ class LocalMaterializeChunk:
 
     Attributes:
         chunk_index: The chunk's position, from 0.
-        low: The position of its first household in the prepared frame.
-        household_ids: The prepared frame's household ids of its positions,
-            in order: the households the engine must return.
-        frame: The chunk's households, with their persons and groups, after
-            the input projection and the reviewed-null fill.
+        low: The position of its first household in the frame.
+        household_ids: The frame's household ids of its positions, in
+            order: the households the engine must return.
+        frame: The chunk's households, with their persons and groups, every
+            column the staging H5 stores for them and without the columns
+            the engine computes. The worker fills its reviewed nulls before
+            the engine runs (tracker task 3.1 · 8).
     """
 
     chunk_index: int
