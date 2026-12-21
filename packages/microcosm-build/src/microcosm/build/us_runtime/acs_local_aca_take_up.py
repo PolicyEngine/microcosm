@@ -1031,6 +1031,7 @@ def with_acs_local_aca_take_up(
     target_tables: Mapping[str, pd.DataFrame],
     aca_tax_units: AcaTaxUnitTable,
     period: int = 2024,
+    prepare_engine_view: Callable[[Frame], Frame] | None = None,
 ) -> tuple[Frame, dict[str, Any]]:
     """Fill the missing ACS-row ACA inputs; keep every other cell.
 
@@ -1053,6 +1054,9 @@ def with_acs_local_aca_take_up(
             (their stored cells, the full tables), then the ACS households
             (missing cells read their engine defaults, the residual tables).
         period: The year the stage runs for.
+        prepare_engine_view: Returns the frame ``aca_tax_units`` is given in
+            place of a view, with the same tax units in the same order. It is
+            called once for each view, and the view it is given is then freed.
 
     Returns:
         The frame with filled ACS cells and a JSON-ready receipt, including
@@ -1167,6 +1171,8 @@ def with_acs_local_aca_take_up(
     donor_takers = (0.0, 0.0)
     if donor_units.any():
         view = frame.select(~acs_persons)
+        if prepare_engine_view is not None:
+            view = prepare_engine_view(view)
         engine = _engine_table(aca_tax_units, view, tables, label="donor")
         del view
         at = position.reindex(engine[_ID].to_numpy()).to_numpy()
@@ -1214,6 +1220,8 @@ def with_acs_local_aca_take_up(
             for column in ACS_LOCAL_ACA_TAKE_UP_COLUMNS
         },
     )
+    if prepare_engine_view is not None:
+        view = prepare_engine_view(view)
     engine = _engine_table(aca_tax_units, view, residual_tables, label="ACS")
     del view
     engine = engine.set_index(_ID).reindex(acs_ids).reset_index()

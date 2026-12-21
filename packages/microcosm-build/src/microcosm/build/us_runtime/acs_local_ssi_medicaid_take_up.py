@@ -360,6 +360,7 @@ def _donor_contribution(
     weights: np.ndarray,
     uncapped_ssi: EngineValues,
     medicaid_eligibility: EngineValues,
+    prepare_engine_view: Callable[[Frame], Frame] | None,
 ) -> tuple[dict[str, float], dict[str, float], dict[str, int]]:
     """The donor rows' pooled SSI recipients by band and enrollees by state.
 
@@ -395,6 +396,8 @@ def _donor_contribution(
         raise ValueError(
             "The donor engine view does not preserve the donor person order."
         )
+    if prepare_engine_view is not None:
+        view = prepare_engine_view(view)
     uncapped = _engine_values(
         uncapped_ssi, view, rows=len(rows), label="donor uncapped_ssi"
     ).astype(np.float64)
@@ -701,6 +704,7 @@ def with_acs_local_ssi_medicaid_take_up(
     medicaid_eligibility: EngineValues,
     acs_local_ssi_band_relative_tolerance: float,
     medicaid_substitutions: Sequence[Mapping[str, object]] = (),
+    prepare_engine_view: Callable[[Frame], Frame] | None = None,
 ) -> tuple[Frame, dict[str, Any]]:
     """Fill missing ACS-row SSI and Medicaid take-up; keep every other cell.
 
@@ -732,6 +736,10 @@ def with_acs_local_ssi_medicaid_take_up(
             it moves no draw.
         medicaid_substitutions: The reviewed CMS substitution records in
             effect, for the donor gate's staleness check.
+        prepare_engine_view: Returns the frame the two engine callables are
+            given in place of a view, with the same persons in the same
+            order. It is called once for the donor view and once for the ACS
+            view, and the view it is given is then freed.
 
     Returns:
         The frame with filled ACS cells and a JSON-ready receipt, including
@@ -825,6 +833,7 @@ def with_acs_local_ssi_medicaid_take_up(
         weights=weights,
         uncapped_ssi=uncapped_ssi,
         medicaid_eligibility=medicaid_eligibility,
+        prepare_engine_view=prepare_engine_view,
     )
 
     # Engine pre-pass over the ACS households only. Columns set on the view
@@ -843,6 +852,8 @@ def with_acs_local_ssi_medicaid_take_up(
             _MEDICAID: np.where(medicaid_present, medicaid_flags, True),
         },
     )
+    if prepare_engine_view is not None:
+        view = prepare_engine_view(view)
     uncapped = _engine_values(
         uncapped_ssi, view, rows=len(rows), label="uncapped_ssi"
     ).astype(np.float64)

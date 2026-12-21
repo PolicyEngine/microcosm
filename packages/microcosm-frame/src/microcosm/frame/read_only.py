@@ -35,6 +35,12 @@ One pandas read is refused: ``cumsum``, ``cumprod``, ``cummax`` and ``cummin``
 on a nullable column (``Int64``, ``Float64``, ``boolean``) raise ``ValueError``,
 because pandas writes a fill value under the mask of the column it is given.
 ``.copy()`` the column first.
+
+A view that was pickled and loaded again also refuses pandas writes into its
+NumPy columns with ``ValueError``: NumPy restores a read-only array as
+read-only, and the reference that makes pandas copy first is not pickled.
+``.copy()`` the loaded table first. A pickled frame is not affected, because
+the frame views its loaded tables again.
 """
 
 from __future__ import annotations
@@ -148,12 +154,12 @@ def read_only_table(
     Returns:
         A new table with the values, dtypes, index, ``attrs`` and flags of
         ``table[columns]``. A column of a type with no read-only view, such as
-        ``datetime64``, is copied, and the copy made read-only.
+        ``datetime64``, is copied, and the copy made read-only. A pandas
+        subclass keeps its type and metadata. For kernel inputs it is copied
+        whole, as it was before they were read-only views.
     """
 
-    if type(table) is not pd.DataFrame:
-        # A pandas subclass keeps its type and metadata only through its own
-        # methods, so it is copied.
+    if type(table) is not pd.DataFrame and contiguous:
         return _frozen_copy(table if columns is None else table.loc[:, columns])
     if columns is None and not contiguous and create_dataframe_from_blocks is not None:
         viewed = _views_of_blocks(table)
@@ -166,6 +172,8 @@ def read_only_table(
             table_copy = table.loc[:, columns].copy(deep=True)
             table_copy.index = table_copy.index.copy(deep=True)
             viewed = _views_of_columns(table_copy, columns, contiguous=contiguous)
+    if type(table) is not pd.DataFrame:
+        viewed = table._constructor(viewed, copy=False)
     copied_before_written(table)
     return copied_before_written(viewed.__finalize__(table))
 
