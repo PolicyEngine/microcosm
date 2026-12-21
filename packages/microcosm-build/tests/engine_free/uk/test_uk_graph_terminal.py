@@ -45,6 +45,7 @@ def test_export_drops_native_aliases_and_keeps_identity_keyed_assignment(tmp_pat
     household["output_area_code"] = household["oa_code"]
     for alias in UK_NATIVE_ALIAS_COLUMNS[1:]:
         household[alias] = pd.array([pd.NA, pd.NA], dtype="string")
+    frame = frame.replace_tables(household=household)
     exported = _tables(frame)["household"].columns
     assert not set(UK_NATIVE_ALIAS_COLUMNS) & set(exported)
     assert {
@@ -86,6 +87,7 @@ def test_local_export_drops_the_national_boundarys_reviewed_columns():
         table = frame.table(entity)
         for column in columns:
             table[column] = 0.0
+        frame = frame.replace_tables(**{entity: table})
     exported = _tables(frame)
     descriptor = describe_uk_export(
         frame, bindings={"target_scope": "all"}, solve_year=2025
@@ -104,6 +106,7 @@ def test_local_export_distinguishes_observed_and_drawn_bands() -> None:
     household["household_support_channel"] = ["frs", "spi"]
     household["council_tax_band"] = ["D", "D"]
     household["council_tax_band_observed"] = [True, True]
+    frame = frame.replace_tables(household=household)
     exported = _tables(frame)["household"]
     assert exported["council_tax_band_observed"].tolist() == [True, False]
     assert exported["council_tax_band"].tolist() == ["D", "D"]
@@ -473,8 +476,8 @@ def test_full_preflight_persists_real_source_failures_without_matrix_diagnostics
     result = UKFullPreflightGateKernel(
         coverage_engine=object(), engine_identity="fixture"
     ).run(context)
-    report, enforcement = decode_full_gate_report(result.artifacts["gate_report"])
-    assert report.phase == "preflight"
+    (report,), enforcement = decode_full_gate_report(result.artifacts["gate_report"])
+    assert report.phase == "national.preflight"
     assert len(report.outcomes) == 5
     assert enforcement["artifact_permitted"] is False
     assert "uk_release_family_build_stages" in enforcement["structural_failures"]
@@ -912,7 +915,7 @@ def test_a_gate_clock_before_the_solve_clock_is_refused():
         _gate_nodes(gate_review_date="2026-09-09")
 
 
-@pytest.mark.parametrize("phase", ["preflight", "terminal"])
+@pytest.mark.parametrize("phase", ["preflight", "end"])
 def test_each_gate_kernel_refuses_the_other_phase(phase):
     from types import SimpleNamespace
 
@@ -1227,7 +1230,7 @@ def _run_final_gate_kernel(monkeypatch, *, brma_row: bool = False, solved=None):
         frame_mass_log=frame.mass_log,
         frame_column_order={},
         params={
-            "phase": "terminal",
+            "phase": "end",
             "engine_identity": "fixture",
             "review_date": "2026-09-10",
             "sample_fraction": 1.0,
@@ -1236,7 +1239,7 @@ def _run_final_gate_kernel(monkeypatch, *, brma_row: bool = False, solved=None):
             "gate_manifest": canonical_json(
                 _gates_binding_payload(full_gates.uk_full_gate_manifest())
             ).decode(),
-            "terminal_code": uk_terminal_only_code_hash(),
+            "end_code": uk_terminal_only_code_hash(),
         },
         artifacts=artifacts,
         sources={"uk_ladder": "fixture"},
@@ -1254,8 +1257,8 @@ def test_final_gate_kernel_owns_complete_diagnostics_and_reuses_decoded_result(
     from microcosm.build.uk_runtime.graph_terminal import decode_full_gate_report
 
     stored = _run_final_gate_kernel(monkeypatch)
-    phase, _ = decode_full_gate_report(stored.artifacts["gate_report"])
-    assert phase.phase == "terminal"
+    reports, _ = decode_full_gate_report(stored.artifacts["gate_report"])
+    assert [report.phase for report in reports] == list(_END_STAGES)
     document = json.loads(stored.artifacts["calibration_diagnostics"])
     assert document["uk_diagnostics"]["rotated_holdout"]["method"] == "rotated_folds"
     assert document["uk_diagnostics"]["rotated_holdout"]["worst_holdout_loss"] == 0.15
@@ -1266,6 +1269,40 @@ def test_final_gate_kernel_owns_complete_diagnostics_and_reuses_decoded_result(
     assert len(support_csv) == 4
     # Consumers read which areas sit below the floor (microcosm#1278).
     assert support_csv["support_below_floor"].dtype == bool
+
+
+_END_STAGES = ("calibration.end", "national.end", "local.end", "local_diagnostic.end")
+
+
+def test_the_final_gate_kernel_writes_one_report_per_end_stage(monkeypatch):
+    """The full check node evaluates every declared stage of its step, in
+    declared order, and its document holds one report per stage (1.1 · 4)."""
+    import json
+
+    from microcosm.build.uk_runtime.graph_terminal import (
+        FULL_GATE_REPORT_TYPE,
+        decode_full_gate_report,
+    )
+
+    assert FULL_GATE_REPORT_TYPE.schema_version == 2
+    stored = _run_final_gate_kernel(monkeypatch)
+    document = json.loads(stored.artifacts["gate_report"])
+    assert document["schema_version"] == 2
+    assert "report" not in document
+    assert [report["phase"] for report in document["stage_reports"]] == list(
+        _END_STAGES
+    )
+    ids = [
+        row["id"] for report in document["stage_reports"] for row in report["outcomes"]
+    ]
+    assert len(ids) == len(set(ids)) == 32
+    assert {"uk_aggregate_admin", "uk_calibration_aggregate_admin"} <= set(ids)
+    reports, enforcement = decode_full_gate_report(document)
+    assert [report.phase for report in reports] == list(_END_STAGES)
+    assert enforcement == document["enforcement"]
+    document["stage_reports"][2]["gates_manifest_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="manifest"):
+        decode_full_gate_report(document)
 
 
 @pytest.mark.parametrize(
@@ -1297,7 +1334,11 @@ def test_the_gate_kernel_judges_a_thin_brma_row_and_ships_its_figures(monkeypatc
     stored = _run_final_gate_kernel(monkeypatch, brma_row=True, solved=solved)
     key = "private_rent/S33999999/rent/private_rent_brma"
     document = json.loads(stored.artifacts["gate_report"])
-    outcomes = {row["id"]: row for row in document["report"]["outcomes"]}
+    outcomes = {
+        row["id"]: row
+        for report in document["stage_reports"]
+        for row in report["outcomes"]
+    }
     fit = outcomes["uk_local_target_fit"]
     assert "withheld_targets" not in fit["details"]
     assert key in fit["details"]["failing_targets"]
@@ -1416,35 +1457,43 @@ def test_the_candidate_manifest_records_the_exclusions_each_signed_gate_stood_on
     from microcosm.data.contract import _UK_DENSE_SIGNED_EXCLUSION_GATES
 
     document = {
-        "report": {
-            "outcomes": [
-                {
-                    "id": "uk_target_fit",
-                    "details": {
-                        "reviewed_exclusions": {
-                            "synthetic.row_b@2025": {"reason": "synthetic"},
-                            "synthetic.row_a@2025": {"reason": "synthetic"},
+        "stage_reports": [
+            {
+                "phase": "calibration.end",
+                "outcomes": [
+                    {
+                        "id": "uk_target_fit",
+                        "details": {
+                            "reviewed_exclusions": {
+                                "synthetic.row_b@2025": {"reason": "synthetic"},
+                                "synthetic.row_a@2025": {"reason": "synthetic"},
+                            },
+                            "dormant_exclusions": [],
                         },
-                        "dormant_exclusions": [],
                     },
-                },
-                {
-                    "id": "uk_input_mass_parity",
-                    "details": {
-                        "reviewed_exclusions": {
-                            "synthetic_column": "synthetic reason",
-                            "synthetic_dormant": "never measured",
+                    # A gate outside the signed set is not recorded.
+                    {
+                        "id": "uk_weight_ratio",
+                        "details": {"reviewed_exclusions": {"synthetic": "x"}},
+                    },
+                ],
+            },
+            {
+                "phase": "national.end",
+                "outcomes": [
+                    {
+                        "id": "uk_input_mass_parity",
+                        "details": {
+                            "reviewed_exclusions": {
+                                "synthetic_column": "synthetic reason",
+                                "synthetic_dormant": "never measured",
+                            },
+                            "dormant_exclusions": ["synthetic_dormant"],
                         },
-                        "dormant_exclusions": ["synthetic_dormant"],
                     },
-                },
-                # A gate outside the signed set is not recorded.
-                {
-                    "id": "uk_weight_ratio",
-                    "details": {"reviewed_exclusions": {"synthetic": "x"}},
-                },
-            ]
-        }
+                ],
+            },
+        ]
     }
     record = _reviewed_exclusions_stood_on(_gate_rows(document))
     assert tuple(record) == _UK_DENSE_SIGNED_EXCLUSION_GATES
@@ -1511,7 +1560,7 @@ def test_the_calibrated_node_keys_on_the_schema_9_publication_code_not_the_solve
     # catalog_calibration_diagnostics with the UK label choices,
     # dumped from CalibrationDiagnosticsV9. An edit to any of those modules
     # changes the output's bytes, so it must re-key the calibrated node (through
-    # its terminal_code parameter); otherwise a store run with resume="auto"
+    # its end_code parameter); otherwise a store run with resume="auto"
     # serves the old labels. Like the high-value homes evidence code, it stays
     # out of the two kernels' shared code hash. An edit to the catalogs, the
     # schema or the label choices therefore never re-keys the preflight node
@@ -1557,7 +1606,7 @@ def test_the_calibrated_node_keys_on_the_schema_9_publication_code_not_the_solve
     assert geography_constants_module.__name__ not in hashed_module_names[-1]
 
 
-@pytest.mark.parametrize("phase", ["preflight", "terminal"])
+@pytest.mark.parametrize("phase", ["preflight", "end"])
 @pytest.mark.parametrize("code", ["0" * 64, None])
 def test_each_gate_phase_refuses_a_stale_or_missing_phase_code(phase, code) -> None:
     """Each full gate phase's node carries its own code, which the kernel
@@ -1676,7 +1725,7 @@ def test_every_gate_key_that_reads_the_review_core_carries_it(monkeypatch):
             kernel(coverage_engine=object(), engine_identity="fixture"),
         )
         assert core not in hashed, kernel.__name__
-    for phase, carries in (("terminal", True), ("preflight", False)):
+    for phase, carries in (("end", True), ("preflight", False)):
         code = gate_phase_codes.UK_FULL_GATE_PHASE_CODE[phase]
         hashed = _hashed_names(
             monkeypatch,
@@ -1698,7 +1747,7 @@ def test_each_full_gate_node_carries_its_own_phase_code() -> None:
     graph = _gate_nodes()
     for node, phase in (
         ("uk.full.gates.preflight", "preflight"),
-        ("uk.full.gates.calibrated", "terminal"),
+        ("uk.full.gates.calibrated", "end"),
     ):
         params = graph.node(node).params
         assert params["phase"] == phase

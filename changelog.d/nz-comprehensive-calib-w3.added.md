@@ -1,0 +1,2 @@
+New Zealand calibration now uses 420 targets across 10 families, adding Winter Energy Payment expenditure and switching all 12 personal income-tax targets to tax after the independent earner tax credit. The graph also calculates Working for Families (FTC, IWTC, MFTC, and 2026-27 income-tested Best Start) and the ACC earners' levy. TY2024 WFF recipient counts stay parked pending FY2026/27 Vote Revenue Main Estimates in Wave 4, and Accommodation Supplement remains strictly held out.
+

@@ -24,7 +24,7 @@ from importlib.resources import files
 from typing import Any
 
 from microcosm.build.ledger_targets import (
-    fact_matches_selector,
+    LedgerFactIndex,
     selector_field_is_supported,
 )
 from microcosm.build.target_reference_authoring import _json_safe_ledger_id
@@ -275,19 +275,25 @@ def vendor_row(fact: Mapping[str, Any]) -> dict[str, Any]:
 
 def vendor_resource(
     entry: Mapping[str, Any],
-    facts: Iterable[Mapping[str, Any]],
+    facts: LedgerFactIndex | Iterable[Mapping[str, Any]],
     *,
     pin: UKChronicleFeed,
     strict_counts: bool = True,
 ) -> VendoredResource:
-    """Select and copy the facts one register entry names."""
+    """Select and copy the facts one register entry names.
 
-    fact_list = list(facts)
+    ``facts`` may be a :class:`LedgerFactIndex` built beforehand, which
+    :func:`vendor_all` shares between resources.
+    """
+
+    fact_index = (
+        facts if isinstance(facts, LedgerFactIndex) else LedgerFactIndex.build(facts)
+    )
     selections_out: list[dict[str, Any]] = []
     rows: dict[str, dict[str, Any]] = {}
     for selection in entry["selections"]:
         selector = dict(selection["selector"])
-        matched = [fact for fact in fact_list if fact_matches_selector(fact, selector)]
+        matched = fact_index.matching(selector)
         expected = int(selection["expected_row_count"])
         if strict_counts and len(matched) != expected:
             raise ValueError(
@@ -346,12 +352,14 @@ def vendor_all(
     strict_counts: bool = True,
 ) -> list[VendoredResource]:
     wanted = set(only) if only is not None else None
+    # One index for every resource: each selection reads its facts from it.
+    fact_index = LedgerFactIndex.build(facts)
     results = []
     for entry in register["resources"]:
         if wanted is not None and entry["resource"] not in wanted:
             continue
         results.append(
-            vendor_resource(entry, facts, pin=pin, strict_counts=strict_counts)
+            vendor_resource(entry, fact_index, pin=pin, strict_counts=strict_counts)
         )
     if wanted is not None:
         missing = wanted - {result.resource for result in results}

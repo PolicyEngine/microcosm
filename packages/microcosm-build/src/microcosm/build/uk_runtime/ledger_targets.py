@@ -24,12 +24,12 @@ from microcosm.build.cross_grain import (
     apply_cross_grain_reconciliation,
 )
 from microcosm.build.ledger_targets import (
+    LedgerFactIndex,
     LedgerTargetReference,
-    _fact_matches_selector,
-    _source_name,
     compile_ledger_target_references,
     reference_fact_selectors,
     restamp_reference_period,
+    selected_fact_filter,
 )
 from microcosm.build.target_materialization import (
     ENGINE_PERIOD_COLUMN_PREFIX,
@@ -506,8 +506,7 @@ def compile_uk_target_registry(
 ) -> UKLedgerTargetCompilation:
     """Compile packaged UK Ledger references against consumer fact rows."""
 
-    fact_rows = tuple(facts)
-    fact_indices_by_source = _fact_indices_by_source(fact_rows)
+    fact_index = LedgerFactIndex.build(facts)
     spec = load_country_spec("uk")
     _assert_household_type_bindings_declared(_uk_contract_targets())
     compiled = []
@@ -523,9 +522,7 @@ def compile_uk_target_registry(
                 f"UK target reference {reference.name!r} cannot be restamped to "
                 f"{target_period!r}: {error}"
             ) from error
-        candidate_facts = _candidate_facts_for_reference(
-            fact_rows, restamped, fact_indices_by_source=fact_indices_by_source
-        )
+        candidate_facts = fact_index.matching_any(reference_fact_selectors(restamped))
         if restamped.uprating_index is not None and (
             str(restamped.uprating_index) not in UK_UPRATING_APPLIERS
         ):
@@ -538,7 +535,7 @@ def compile_uk_target_registry(
         try:
             _assert_national_region_pin(restamped)
             registry = compile_ledger_target_references(
-                candidate_facts,
+                _compile_input(fact_index, restamped, candidate_facts),
                 [restamped],
                 country="uk",
             )
@@ -549,7 +546,7 @@ def compile_uk_target_registry(
             )
             if reference.name in UK_REQUIRED_TARGET_DIAGNOSTICS:
                 diagnostic_metadata = _attached_diagnostic_metadata(
-                    fact_rows, reference.name
+                    fact_index, reference.name
                 )
                 registry = TargetRegistry(
                     (
@@ -1020,18 +1017,43 @@ _DIAGNOSTIC_ASSERTION_POLICIES = MappingProxyType(
 )
 
 
-def _attached_diagnostic_metadata(
-    facts: tuple[Mapping[str, Any], ...],
-    target_name: str,
-) -> dict[str, str]:
-    """Every diagnostic ``target_name`` requires, compiled beside it."""
+def _compile_input(
+    fact_index: LedgerFactIndex,
+    reference: LedgerTargetReference,
+    candidate_facts: tuple[Mapping[str, Any], ...],
+) -> LedgerFactIndex | tuple[Mapping[str, Any], ...]:
+    """The facts the compiler reads for one reference.
 
-    contract = json.loads(
+    The shared index, whose selector lookups give what a scan of the
+    reference's selected facts gives. A reference that names a fact by
+    identifier is looked up among its selected facts only, as before the
+    index: the identifier lookup does not filter by selector.
+    """
+
+    if reference.ledger_fact_key or reference.ledger_source_record_id:
+        return candidate_facts
+    return fact_index
+
+
+def _uk_population_targets_contract() -> dict[str, Any]:
+    return json.loads(
         importlib_resources.files("microcosm.build.uk")
         .joinpath(UK_POPULATION_TARGETS_RESOURCE)
         .read_text(encoding="utf-8")
     )
+
+
+def _attached_diagnostic_metadata(
+    facts: LedgerFactIndex | Iterable[Mapping[str, Any]],
+    target_name: str,
+) -> dict[str, str]:
+    """Every diagnostic ``target_name`` requires, compiled beside it."""
+
+    contract = _uk_population_targets_contract()
     declarations = contract.get("diagnostic_references") or {}
+    fact_index = (
+        facts if isinstance(facts, LedgerFactIndex) else LedgerFactIndex.build(facts)
+    )
     metadata: dict[str, str] = {}
     for key in UK_REQUIRED_TARGET_DIAGNOSTICS[target_name]:
         declaration = declarations.get(key)
@@ -1045,12 +1067,12 @@ def _attached_diagnostic_metadata(
                 f"Invalid diagnostic declaration {key!r}: unexpected receiving "
                 f"target {declaration.get('attach_to_target')!r}."
             )
-        metadata.update(_diagnostic_reference_metadata(facts, key, declaration))
+        metadata.update(_diagnostic_reference_metadata(fact_index, key, declaration))
     return metadata
 
 
 def _diagnostic_reference_metadata(
-    facts: tuple[Mapping[str, Any], ...],
+    fact_index: LedgerFactIndex,
     key: str,
     declaration: Mapping[str, Any],
 ) -> dict[str, str]:
@@ -1091,7 +1113,7 @@ def _diagnostic_reference_metadata(
     try:
         candidates = tuple(
             fact
-            for fact in _candidate_facts_for_reference(facts, reference)
+            for fact in fact_index.matching_any(reference_fact_selectors(reference))
             if fact.get("aggregate_fact_key") == reference.ledger_fact_key
             and fact.get("period", {}).get("type")
             == declaration["required_period_type"]
@@ -1120,6 +1142,90 @@ def _diagnostic_reference_metadata(
         f"{prefix}_source": figure.source,
         **{f"{prefix}_{name}": value for name, value in figure.metadata.items()},
     }
+
+
+def _required_diagnostic_references() -> list[LedgerTargetReference]:
+    """The references of the diagnostics the national targets require.
+
+    A declaration that is missing or does not parse is left out: the compile
+    refuses it, or marks the diagnostic unavailable, by name, whatever facts
+    it is given.
+    """
+
+    declarations = _uk_population_targets_contract().get("diagnostic_references")
+    references = []
+    for keys in UK_REQUIRED_TARGET_DIAGNOSTICS.values():
+        for key in keys:
+            try:
+                references.append(
+                    LedgerTargetReference(**declarations[key]["reference"])
+                )
+            except (AttributeError, KeyError, TypeError, ValueError):
+                continue
+    return references
+
+
+def uk_national_fact_selectors() -> tuple[dict[str, Any], ...]:
+    """Every selector the national compile reads facts through.
+
+    Each national reference's (:func:`reference_fact_selectors`: its own and
+    its operands'), then each required diagnostic's. Selectors do not depend
+    on the period a reference is restamped to, so one list serves every
+    period the build compiles.
+    """
+
+    references = [
+        *load_country_spec("uk").target_references,
+        *_required_diagnostic_references(),
+    ]
+    return tuple(
+        dict(selector)
+        for reference in references
+        for selector in reference_fact_selectors(reference)
+    )
+
+
+def uk_local_fact_selectors() -> tuple[dict[str, Any], ...]:
+    """Every selector the local-area compile reads facts through."""
+
+    return tuple(
+        dict(selector)
+        for reference in load_country_spec("uk").local_target_references
+        for selector in reference_fact_selectors(reference)
+    )
+
+
+@functools.cache
+def uk_fact_filter(
+    *, national: bool, local: bool
+) -> Callable[[Mapping[str, Any]], bool]:
+    """The ``keep_fact`` a UK build hands the facts loader.
+
+    True for a fact a selector of the lists asked for matches: the national
+    list for a build that compiles national targets, the local-area list for
+    one that compiles local-area targets. With the local-area list it also
+    keeps the UK household total (:func:`is_uk_households_total_fact`), which
+    the full build reads beside the local-area compile and no selector names.
+    """
+
+    if not national and not local:
+        raise ValueError(
+            "uk_fact_filter keeps the facts the national or local selector "
+            "list selects; neither was asked for."
+        )
+    selected = selected_fact_filter(
+        (
+            *(uk_national_fact_selectors() if national else ()),
+            *(uk_local_fact_selectors() if local else ()),
+        )
+    )
+    if not local:
+        return selected
+
+    def keep_fact(fact: Mapping[str, Any]) -> bool:
+        return selected(fact) or is_uk_households_total_fact(fact)
+
+    return keep_fact
 
 
 def load_uk_local_area_crosswalk() -> dict[str, Any]:
@@ -1451,8 +1557,7 @@ def compile_uk_local_target_registry(
 ) -> UKLedgerTargetCompilation:
     """Compile packaged UK local-area Ledger references against fact rows."""
 
-    fact_rows = tuple(facts)
-    local_fact_buckets = _local_fact_buckets(fact_rows)
+    fact_index = LedgerFactIndex.build(facts)
     spec = load_country_spec("uk")
     rosters = _local_crosswalk_rosters(crosswalk)
     compiled = []
@@ -1469,14 +1574,7 @@ def compile_uk_local_target_registry(
                 f"{target_period!r}: {error}"
             ) from error
         _assert_local_reference_in_crosswalk(restamped, rosters)
-        candidate_facts = _candidate_facts_for_reference(
-            _local_candidate_fact_pool(
-                fact_rows,
-                local_fact_buckets,
-                restamped,
-            ),
-            restamped,
-        )
+        candidate_facts = fact_index.matching_any(reference_fact_selectors(restamped))
         _assert_local_fact_vintages(candidate_facts, restamped, rosters)
         if restamped.uprating_index is not None and (
             str(restamped.uprating_index) not in UK_UPRATING_APPLIERS
@@ -1487,7 +1585,7 @@ def compile_uk_local_target_registry(
             )
         try:
             registry = compile_ledger_target_references(
-                candidate_facts,
+                _compile_input(fact_index, restamped, candidate_facts),
                 [restamped],
                 country="uk",
             )
@@ -1577,94 +1675,6 @@ def _assert_local_fact_vintages(
                 f"at {code!r} with boundary vintage {vintage!r}; the crosswalk "
                 f"accepts {sorted(accepted)} for level {level!r}."
             )
-
-
-def _fact_indices_by_source(
-    facts: tuple[Mapping[str, Any], ...],
-) -> dict[str, tuple[int, ...]]:
-    buckets: dict[str, list[int]] = {}
-    for index, fact in enumerate(facts):
-        buckets.setdefault(_source_name(fact), []).append(index)
-    return {source: tuple(indices) for source, indices in buckets.items()}
-
-
-def _selector_source_names(selector: Mapping[str, Any]) -> tuple[str, ...]:
-    expected = selector.get("source_name")
-    if expected is None or expected == "":
-        return ()
-    if isinstance(expected, (list, tuple)):
-        return tuple(str(item) for item in expected)
-    return (str(expected),)
-
-
-def _candidate_facts_for_reference(
-    facts: tuple[Mapping[str, Any], ...],
-    reference: LedgerTargetReference,
-    *,
-    fact_indices_by_source: Mapping[str, tuple[int, ...]] | None = None,
-) -> tuple[Mapping[str, Any], ...]:
-    selectors = reference_fact_selectors(reference)
-    if not selectors:
-        return facts
-    pool = facts
-    source_names = [_selector_source_names(selector) for selector in selectors]
-    if fact_indices_by_source is not None and all(source_names):
-        # A selector that pins source_name matches only that source's facts,
-        # so only those are scanned, in feed order (the national compile
-        # otherwise scans the whole feed once per reference, #1123).
-        pool = tuple(
-            facts[index]
-            for index in sorted(
-                {
-                    index
-                    for names in source_names
-                    for name in names
-                    for index in fact_indices_by_source.get(name, ())
-                }
-            )
-        )
-    return tuple(
-        fact
-        for fact in pool
-        if any(_fact_matches_selector(fact, selector) for selector in selectors)
-    )
-
-
-def _local_fact_buckets(
-    facts: tuple[Mapping[str, Any], ...],
-) -> dict[tuple[str, str], tuple[Mapping[str, Any], ...]]:
-    materialized: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
-    for fact in facts:
-        key = _local_fact_geography_key(fact)
-        if key is not None:
-            materialized.setdefault(key, []).append(fact)
-    return {key: tuple(rows) for key, rows in materialized.items()}
-
-
-def _local_candidate_fact_pool(
-    facts: tuple[Mapping[str, Any], ...],
-    buckets: Mapping[tuple[str, str], tuple[Mapping[str, Any], ...]],
-    reference: LedgerTargetReference,
-) -> tuple[Mapping[str, Any], ...]:
-    selector = reference.ledger_selector
-    geography_level = selector.get("geography_level")
-    geography_id = selector.get("geography_id")
-    if not isinstance(geography_level, str) or not isinstance(geography_id, str):
-        return facts
-    return buckets.get((geography_level, geography_id), ())
-
-
-def _local_fact_geography_key(fact: Mapping[str, Any]) -> tuple[str, str] | None:
-    geography = fact.get("geography")
-    if not isinstance(geography, Mapping):
-        return None
-    level = geography.get("level")
-    geography_id = geography.get("id")
-    if not isinstance(level, str) or not isinstance(geography_id, str):
-        return None
-    if not level or not geography_id:
-        return None
-    return (level, geography_id)
 
 
 def _local_crosswalk_rosters(
@@ -2351,31 +2361,12 @@ def uk_ledger_households_total(
     """
 
     target_period = int(period)
-    matches: list[Mapping[str, Any]] = []
-    for fact in facts:
-        alignment = fact.get("concept_alignment")
-        if not isinstance(alignment, Mapping):
-            continue
-        if alignment.get("canonical_concept") != UK_LEDGER_HOUSEHOLDS_TOTAL_CONCEPT:
-            continue
-        geography = fact.get("geography")
-        if not isinstance(geography, Mapping) or geography.get("id") != (
-            UK_LEDGER_HOUSEHOLDS_TOTAL_GEOGRAPHY
-        ):
-            continue
-        fact_period = fact.get("period")
-        if not isinstance(fact_period, Mapping):
-            continue
-        if fact_period.get("type") != "calendar_year":
-            continue
-        try:
-            if int(fact_period.get("value")) != target_period:
-                continue
-        except (TypeError, ValueError):
-            continue
-        if fact.get("dimensions"):
-            continue
-        matches.append(fact)
+    matches = [
+        fact
+        for fact in facts
+        if is_uk_households_total_fact(fact)
+        and int(fact["period"]["value"]) == target_period
+    ]
     if len(matches) != 1:
         raise ValueError(
             f"UK census household uprating needs exactly one Ledger fact for "
@@ -2401,6 +2392,37 @@ def uk_ledger_households_total(
         "aggregate_fact_key": str(fact.get("aggregate_fact_key", "")),
         "source_record_id": str(lineage.get("source_record_id", "")),
     }
+
+
+def is_uk_households_total_fact(fact: Mapping[str, Any]) -> bool:
+    """Whether :func:`uk_ledger_households_total` selects ``fact`` at some period.
+
+    The ``ons.households_total`` concept at the UK country geography, for a
+    calendar year that reads as a whole number, with no dimensions: the test
+    the total makes, for whichever year the fact is for. The UK loaders keep
+    such a fact beside the local-area selection, which no selector names.
+    """
+
+    alignment = fact.get("concept_alignment")
+    if not isinstance(alignment, Mapping):
+        return False
+    if alignment.get("canonical_concept") != UK_LEDGER_HOUSEHOLDS_TOTAL_CONCEPT:
+        return False
+    geography = fact.get("geography")
+    if not isinstance(geography, Mapping) or geography.get("id") != (
+        UK_LEDGER_HOUSEHOLDS_TOTAL_GEOGRAPHY
+    ):
+        return False
+    fact_period = fact.get("period")
+    if not isinstance(fact_period, Mapping):
+        return False
+    if fact_period.get("type") != "calendar_year":
+        return False
+    try:
+        int(fact_period.get("value"))
+    except (TypeError, ValueError):
+        return False
+    return not fact.get("dimensions")
 
 
 #: The nations' official household estimates (microcosm#1123, decision

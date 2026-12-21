@@ -17,7 +17,7 @@ from test_support.microcosm_build.us_declared_thresholds import (
     us_declared_thresholds,
 )
 
-# The battery calls these at the thresholds us/gates.json declares.
+# The battery calls these at the thresholds us/checks.json declares.
 us_reported_coverage_vintage_signal_gate = at_declared_thresholds(
     us_reported_coverage_vintage_signal_gate, "us_national_reported_coverage_vintage"
 )
@@ -282,17 +282,17 @@ class TestGate:
 
 class TestMechanism:
     def test_nan_source_recode_becomes_false_and_fails_the_vintage(self) -> None:
-        """The #720 chain: a vintage whose source lacks ``NOW_MCAID`` derives
+        """The #720 chain: a vintage whose source lacks ``NOW_CAID`` derives
         ``False`` for every person, and only this gate sees it."""
 
         person = _person_table(
             [
-                {"source_year": 2023, "NOW_GRP": 1, "NOW_MRK": 2, "NOW_MCAID": np.nan},
-                {"source_year": 2023, "NOW_GRP": 2, "NOW_MRK": 1, "NOW_MCAID": np.nan},
-                {"source_year": 2023, "NOW_GRP": 1, "NOW_MRK": 2, "NOW_MCAID": np.nan},
-                {"source_year": 2024, "NOW_GRP": 1, "NOW_MRK": 2, "NOW_MCAID": 1},
-                {"source_year": 2024, "NOW_GRP": 2, "NOW_MRK": 1, "NOW_MCAID": 2},
-                {"source_year": 2024, "NOW_GRP": 1, "NOW_MRK": 2, "NOW_MCAID": 1},
+                {"source_year": 2023, "NOW_GRP": 1, "NOW_MRK": 2, "NOW_CAID": np.nan},
+                {"source_year": 2023, "NOW_GRP": 2, "NOW_MRK": 1, "NOW_CAID": np.nan},
+                {"source_year": 2023, "NOW_GRP": 1, "NOW_MRK": 2, "NOW_CAID": np.nan},
+                {"source_year": 2024, "NOW_GRP": 1, "NOW_MRK": 2, "NOW_CAID": 1},
+                {"source_year": 2024, "NOW_GRP": 2, "NOW_MRK": 1, "NOW_CAID": 2},
+                {"source_year": 2024, "NOW_GRP": 1, "NOW_MRK": 2, "NOW_CAID": 1},
             ]
         )
         for column in (

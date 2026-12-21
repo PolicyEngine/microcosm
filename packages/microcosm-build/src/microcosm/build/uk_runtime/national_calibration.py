@@ -17,13 +17,13 @@ from typing import Any
 import numpy as np
 
 from microcosm.build.target_materialization import (
+    MeasureResolution,
+)
+from microcosm.build.target_materialization import (
     drop_injected_measure_inputs as shared_drop_injected_measure_inputs,
 )
 from microcosm.build.target_materialization import (
     inject_measure_inputs as shared_inject_measure_inputs,
-)
-from microcosm.build.target_materialization import (
-    resolve_target_measures,
 )
 from microcosm.build.uk_runtime.ledger_targets import (
     UKFrameTargetAdapter,
@@ -126,17 +126,23 @@ def prepare_uk_target_frame(
     registry: TargetRegistry,
     *,
     period: int | str,
-    measure_resolver: object | None,
+    resolution: MeasureResolution | None,
     band_edge_registry: TargetRegistry | None = None,
 ) -> tuple[Frame, Mapping[str, Any] | None]:
     """Materialize a registry's measures onto a frame, for scoring.
 
-    The same resolve-inject-materialize route the calibration stage takes,
+    The inject-materialize part of the route the calibration stage takes,
     without the solve: scoring a UK register against a raw exported H5 cannot
     work, because every packaged reference binds a slash-named prepared
     measure that calibration deliberately strips before export. A skipped
     target refuses rather than quietly shrinking the surface both sides are
     compared on.
+
+    ``resolution`` holds the measures the caller resolved for ``registry``
+    with the same ``band_edge_registry``
+    (:func:`~microcosm.build.target_materialization.resolve_target_measures`),
+    or None to score raw columns. The caller resolves them first, so that it
+    can release its engine simulations before the columns are prepared.
 
     ``band_edge_registry`` carries the full compiled contract register when
     ``registry`` is a pruned scoring surface, so banded fan-out edges come
@@ -148,15 +154,6 @@ def prepare_uk_target_frame(
     violate the prepared frame's global-column-uniqueness rule.
     """
 
-    resolution = None
-    if measure_resolver is not None:
-        resolution = resolve_target_measures(
-            lambda: CalibrationFrameAdapter(frame),
-            registry,
-            measure_resolver,
-            period=period,
-            band_edge_registry=band_edge_registry,
-        )
     adapter = CalibrationFrameAdapter(frame)
     original_columns = {
         entity: set(table.columns) for entity, table in adapter.tables.items()

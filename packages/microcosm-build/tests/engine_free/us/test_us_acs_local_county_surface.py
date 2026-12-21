@@ -32,7 +32,7 @@ from test_support.microcosm_build.us_acs_local_release_tool import (
     armed_local_gate_battery,
     passing_self_employment_identity,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
+from test_support.microcosm_build.us_pool_stand_ins import (
     materialize_stand_in,
 )
 from test_support.paths import paths_for
@@ -1047,6 +1047,8 @@ def _materialize_county_fixture(
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_spm_units", lambda *_a: None)
+    # This county fixture has no pension columns.
+    monkeypatch.setattr(module, "_require_local_pensions", lambda *_a: None)
     # Nor the engine it ran on; this test checks county hooks only.
     monkeypatch.setattr(module, "_require_staging_engine", lambda *_a, **_k: None)
 

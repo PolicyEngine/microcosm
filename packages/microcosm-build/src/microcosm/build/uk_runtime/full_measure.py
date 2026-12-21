@@ -6,7 +6,6 @@ consumers receive compiled numerical contributions, never injected engine state.
 
 from __future__ import annotations
 
-import gc
 import math
 from collections.abc import Mapping
 from pathlib import Path
@@ -38,6 +37,7 @@ from microcosm.frame.adapters.engine_population import (
     factor_spread,
     pool_shares,
 )
+from microcosm.frame.adapters.engine_release import collect_pass_garbage
 from microcosm.frame.adapters.policyengine_uk_population import UK_ENGINE_POPULATION
 
 #: The engine variables of the national rows that read policyengine-uk's share
@@ -697,14 +697,20 @@ def _run_engine_blocks(
             close = getattr(resolver, "close_engine_block", None)
             if callable(close):
                 close()
+            # The bound method holds the resolver.
+            del close
         resolver_receipts.append(
             _without_scratch_paths(dict(resolver.receipt()), scratch_dir)
         )
         # A policyengine simulation is a large cyclic object graph; the
-        # collector does not reclaim it on `del`. Collect before the next
-        # block loads so one engine is alive at a time.
-        del resolution, resolver
-        gc.collect()
+        # collector does not reclaim it on `del`. Release the block's
+        # simulations, which empties their holders, and collect before the
+        # next block loads, so one engine is alive at a time.
+        release = getattr(resolver, "release", None)
+        if callable(release):
+            release()
+        del resolution, resolver, release
+        collect_pass_garbage()
         simulation_input = block_scratch / "simulation-input.h5"
         simulation_input.unlink(missing_ok=True)
         try:

@@ -6,9 +6,10 @@ The default production path is the stacked pipeline:
 ``stack -> geography -> gap-fill -> PUF pass + tail -> late DAG -> derive -> seed -> simulate -> gates``.
 
 Both survey arms use one composition-preserving ``--sample-fraction``; PUF
-donors always remain full. The terminal completeness gate plus by-origin
-battery replace two-spine agreement. ``--legacy-two-spine`` retains the
-retiring pipeline byte-for-byte for reproducibility.
+donors always remain full. The terminal completeness, by-origin, and
+humanitarian-immigration gates replace two-spine agreement.
+``--legacy-two-spine`` retains the retiring pipeline byte-for-byte for
+reproducibility.
 
 Every input is local and explicitly SHA-pinned; this tool never downloads
 data. It writes a nullable input-only H5 plus a manifest and terminal gate
@@ -148,7 +149,7 @@ from microcosm.build.us_runtime.eligibility_inputs import (
     US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS,
     US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS,
 )
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 from microcosm.build.us_runtime.gate_shadow import (
     GATE_BATTERY_SHADOW_DIRECTORY,
     GateBatteryShadow,
@@ -180,6 +181,7 @@ from microcosm.build.us_runtime.housing_inputs import (
     ACS_2022_RENT_ARTIFACT_SHA256,
     load_acs_2022_rent_donor,
 )
+from microcosm.build.us_runtime.immigration import us_immigration_composition_gate
 from microcosm.build.us_runtime.multispine_pool import (
     POOL_CHECKPOINT_STAGE_ORDER,
     POOL_DERIVE_OPERATOR_ORDER,
@@ -344,6 +346,10 @@ POOL_STAGE_CHECKPOINT_SCHEMA_VERSION = 1
 #    pinned feed, and finalization pins the PUF arm's level per carrier to the
 #    aged donor's (microcosm#1248). Earlier checkpoints hold draws from an
 #    unaged donor and are stale.
+# 10: ACS native citizenship/origin/arrival inputs, pooled immigration control
+#    scaling, and hard post-transfer humanitarian reconciliation change the
+#    assembled and transferred outputs (microcosm#767). Earlier checkpoints
+#    cannot resume.
 #
 # Bump this version whenever any producer above changes a stage output without
 # changing one of the explicit identity fields below. In particular, adding,
@@ -358,7 +364,7 @@ POOL_STAGE_CHECKPOINT_SCHEMA_VERSION = 1
 # normalizes that logical view in memory. Moving between those encodings does
 # not change a producer's scalar output and therefore does not advance this
 # ledger; changing string values or the canonical logical dtype policy does.
-POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION = 9
+POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION = 10
 
 _PRIMARY_QRF_N_ESTIMATORS = 100
 _ACS_TRANSFER_N_ESTIMATORS = 100
@@ -390,7 +396,11 @@ _STACKED_CHECKPOINT_IDENTITY_ARTIFACT_KIND = (
     "populace_us_stacked_pool_checkpoint_identity"
 )
 # Version 15 ages the PUF donor from the pinned feed and pins the PUF arm's
-# level per carrier to the aged donor's (microcosm#1248).
+# level per carrier to the aged donor's (microcosm#1248). Native ACS
+# humanitarian eligibility, pooled immigration control scaling,
+# reconciliation and the final composition gate (microcosm#767) take no
+# version of their own: they move the late-producer schedule and the stacked
+# authority receipt that this identity binds.
 # Version 14 binds the full ACS-2024 bedroom donor and pre-clone CPS draw.
 # Version 13 binds the portable authenticated primary-QRF worker identity.
 # Version 12 binds the post-assembly household geography assignment authority,
@@ -489,14 +499,14 @@ class PoolBuildOutputs:
 
 @dataclass(frozen=True)
 class StackedPoolBuildResult:
-    """Input-only stacked pool and its two fresh terminal gate verdicts."""
+    """Input-only stacked pool and its fresh terminal gate verdicts."""
 
     frame: Frame
     stack_receipt: Mapping[str, object]
     assembly_receipt: Mapping[str, object]
     provenance_counts: Mapping[str, Mapping[str, object]]
     stage_receipts: Mapping[str, Mapping[str, object]]
-    terminal_gates: tuple[GateResult, GateResult]
+    terminal_gates: tuple[GateResult, ...]
     release_id: str
     qbi_transition_authority_sha256: str | None = None
     late_producer_transition_authority_sha256: str | None = None
@@ -5415,9 +5425,14 @@ def build_stacked_pool(
         ),
         terminal_evidence,
     )
+    immigration = shadow_gate(
+        "us_pool_immigration_composition",
+        lambda: us_immigration_composition_gate(current, time_period=POOL_TIME_PERIOD),
+        EvidenceContext(frame=current, artifacts={"time_period": POOL_TIME_PERIOD}),
+    )
     # Manifest conversion is itself the final canonical-authority check and
     # deliberately happens before publication or readiness is asserted.
-    GateReport((completeness, battery)).to_manifest()
+    GateReport((completeness, battery, immigration)).to_manifest()
     mark_phase("terminal_gates")
     counts = spine_provenance_counts(
         current,
@@ -5440,7 +5455,7 @@ def build_stacked_pool(
         assembly_receipt=dict(assembly_receipt),
         provenance_counts=counts,
         stage_receipts=receipts,
-        terminal_gates=(completeness, battery),
+        terminal_gates=(completeness, battery, immigration),
         release_id=release_id,
         qbi_transition_authority_sha256=qbi_transition_authority_sha256,
         late_producer_transition_authority_sha256=(
@@ -7128,10 +7143,10 @@ def main(argv: list[str] | None = None) -> int:
         return _main_stacked(args)
 
 
-#: This tool's scope of us/gates.json, evaluated in shadow beside the stacked
+#: This tool's part of us/checks.json, evaluated in shadow beside the stacked
 #: path's gates (microcosm#1585 item 11, PR 2 of 4). The legacy two-spine path
 #: runs without it.
-US_POOL_GATE_SCOPE = "us_pool"
+US_POOL_PART = "pool"
 
 
 def _pool_gate_shadow_directory(args: argparse.Namespace) -> Path:
@@ -7143,15 +7158,15 @@ def _pool_gate_shadow_directory(args: argparse.Namespace) -> Path:
 
 def _pool_gate_shadow(args: argparse.Namespace) -> GateBatteryShadow:
     report_path, comparison_path = shadow_file_paths(
-        _pool_gate_shadow_directory(args), US_POOL_GATE_SCOPE
+        _pool_gate_shadow_directory(args), US_POOL_PART
     )
     return GateBatteryShadow(
-        us_scoped_gate_manifest(US_POOL_GATE_SCOPE),
-        scope=US_POOL_GATE_SCOPE,
+        us_part_manifest(US_POOL_PART),
+        part=US_POOL_PART,
         release_id=f"us-multispine-pool:{Path(args.out).name}",
         report_path=report_path,
         comparison_path=comparison_path,
-        registry=us_gate_registry(US_POOL_GATE_SCOPE, tool=globals()),
+        registry=us_gate_registry(US_POOL_PART, tool=globals()),
     )
 
 

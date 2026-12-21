@@ -128,6 +128,7 @@ from microcosm.build.us_runtime import (
     ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_YEAR,
     ASEC_2023_WEEKS_UNEMPLOYED_ZIP_URL,
     ASEC_EDUCATION_ASSISTANCE_ARCHIVES,
+    ASEC_LABOR_FORCE_STATUS_COLUMN,
     ASEC_RAW_STAGE_ARTIFACT_KIND,
     ASEC_RAW_STAGE_CHECKPOINT_FILENAME,
     ASEC_RAW_STAGE_OPERATOR_STATUS,
@@ -143,6 +144,7 @@ from microcosm.build.us_runtime import (
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
+    US_IMMIGRATION_OUTPUT_COLUMNS,
     US_PUF_SUPPORT_FIT_NAME,
     US_SOURCE_MANIFEST,
     US_SUPPORT_SPINE_SPEC,
@@ -157,6 +159,7 @@ from microcosm.build.us_runtime import (
     fetch_asec_2023_weeks_unemployed_source,
     fill_asec_2022_weeks_unemployed_source,
     fill_asec_education_assistance_source,
+    fill_asec_labor_force_status_source,
     fill_asec_pension_source,
     fill_asec_public_assistance_type_source,
     finalize_puf_e01000_reconciliation,
@@ -266,8 +269,8 @@ from microcosm.build.us_runtime.gate_enforcement import (
     current_gate_enforcement,
     gate_battery_report_path,
     stage_outcomes_path,
+    us_part_manifest,
 )
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
 from microcosm.build.us_runtime.h5_io import (
     assert_h5_unchanged,
     refuse_denied_frame,
@@ -571,7 +574,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "maps to the survey-year YYYY+1 archive). Source construction "
             "restores from it the reviewed Census person columns the "
             "--asec-h5 input lacks (microcosm #720); the raw-stage mapping "
-            "restores ED_VAL and PAW_TYP; the SPM independence role stage "
+            "restores ED_VAL and PAW_TYP; the immigration stage reads A_LFSR "
+            "from it; the SPM independence role stage "
             "derives the role. Years without a mapping are fetched from the "
             "official Census archive and verified against the same pins."
         ),
@@ -1696,12 +1700,12 @@ def _report_step_start(report_fd: int, step: str) -> None:
         message = message[os.write(report_fd, message) :]
 
 
-#: This tool's scope of us/gates.json. The shared gate battery decides its
+#: This tool's part of us/checks.json. The shared gate battery decides its
 #: gates (microcosm#1585 item 11): each gate site evaluates its entry through
 #: the battery, which stops the build only when its rule blocks under the
 #: run's posture, conditions and waivers.
-US_BASE_GATE_SCOPE = "us_base"
-#: The gate functions the scope's bindings call through this module's globals
+US_BASE_PART = "base"
+#: The gate functions the part's bindings call through this module's globals
 #: (``tool:<name>`` in ``us_runtime.battery_bindings``). The battery looks each
 #: name up when it evaluates, so a stand-in a test puts in its place is the
 #: gate the battery calls; this tuple only keeps every one of them imported
@@ -1741,7 +1745,7 @@ _BATTERY_GATE_FUNCTIONS = (
     us_workers_compensation_signal_gate,
 )
 #: Each allow flag, the parsed argument that holds it, and the entries it
-#: waives, each declared ``waivable`` in us/gates.json. A waived entry's
+#: waives, each declared ``waivable`` in us/checks.json. A waived entry's
 #: failure that its gate measured is recorded ``failed`` and does not stop the
 #: build; a gate that could not measure still stops it.
 _GATE_WAIVER_FLAGS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
@@ -1770,7 +1774,7 @@ def _gate_waivers(args: argparse.Namespace) -> dict[str, tuple[str, ...]]:
 
 
 def _gate_conditions(args: argparse.Namespace) -> dict[str, bool]:
-    """The run's value of each condition the scope's entries apply under.
+    """The run's value of each condition the part's entries apply under.
 
     The geography ladder is checked when the run assigns one, from
     ``--block-ladder-artifact`` (a ``--without-block-ladder`` build has
@@ -1811,7 +1815,7 @@ def _gate_reduced_build(args: argparse.Namespace) -> ReducedBuild | None:
 def _gate_battery_report_path(args: argparse.Namespace) -> Path:
     """``<out>/gate_battery/us_base.gate_battery_report.json``."""
 
-    return gate_battery_report_path(Path(args.out).resolve(), US_BASE_GATE_SCOPE)
+    return gate_battery_report_path(Path(args.out).resolve(), US_BASE_PART)
 
 
 def _stage_gate_outcomes_path(args: argparse.Namespace, stage: str) -> Path:
@@ -1821,15 +1825,15 @@ def _stage_gate_outcomes_path(args: argparse.Namespace, stage: str) -> Path:
 
 
 def _base_gate_battery(args: argparse.Namespace) -> USGateEnforcement:
-    """This build's gate battery: the ``us_base`` scope, deciding."""
+    """This build's gate battery: the ``base`` part, deciding."""
 
     target_year = getattr(args, "target_year", PERIOD)
     return USGateEnforcement(
-        us_scoped_gate_manifest(US_BASE_GATE_SCOPE),
-        scope=US_BASE_GATE_SCOPE,
+        us_part_manifest(US_BASE_PART),
+        part=US_BASE_PART,
         release_id=f"populace-us-{target_year}-puf-support-base",
         report_path=_gate_battery_report_path(args),
-        registry=us_gate_registry(US_BASE_GATE_SCOPE, tool=globals()),
+        registry=us_gate_registry(US_BASE_PART, tool=globals()),
         release_candidate=_gate_release_candidate(args),
         conditions=_gate_conditions(args),
         waivers=_gate_waivers(args),
@@ -1891,7 +1895,7 @@ def _armed_stage_gate_battery(
 def _gate_battery() -> USGateEnforcement:
     """The battery armed for this run's gate sites."""
 
-    return current_gate_enforcement(US_BASE_GATE_SCOPE)
+    return current_gate_enforcement(US_BASE_PART)
 
 
 def _site_verdict(outcome: GateOutcome) -> GateResult:
@@ -2523,6 +2527,80 @@ def _write_policyengine_dataset(
         )
 
 
+def _with_asec_labor_force_status_source(
+    frame: Frame,
+    source: pd.DataFrame,
+) -> Frame:
+    """Attach measured A_LFSR without mutating the source-construction frame."""
+
+    tables = {entity: frame.table(entity).copy(deep=True) for entity in frame.entities}
+    tables["person"] = fill_asec_labor_force_status_source(tables["person"], source)
+    return Frame(
+        tables,
+        frame.schema,
+        {
+            entity: Weights(
+                frame.weights_for(entity).values.copy(),
+                frame.weights_for(entity).kind,
+            )
+            for entity in frame.weighted_entities
+        },
+        frame.strata.copy(deep=True),
+        mass_log=frame.mass_log,
+        metadata=frame.metadata,
+    )
+
+
+def _with_us_immigration_inputs_from_asec_source(
+    frame: Frame,
+    source: pd.DataFrame,
+    *,
+    seed: int,
+    time_period: int,
+) -> Frame:
+    """Run immigration with measured A_LFSR as an ephemeral raw input."""
+
+    person = frame.table("person")
+    if set(US_IMMIGRATION_OUTPUT_COLUMNS).issubset(person.columns):
+        return with_us_immigration_inputs(
+            frame,
+            seed=seed,
+            time_period=time_period,
+        )
+    carried_labor_force_status = ASEC_LABOR_FORCE_STATUS_COLUMN in person
+    staged = (
+        frame
+        if carried_labor_force_status
+        else _with_asec_labor_force_status_source(frame, source)
+    )
+    result = with_us_immigration_inputs(
+        staged,
+        seed=seed,
+        time_period=time_period,
+    )
+    if carried_labor_force_status:
+        return result
+
+    tables = {
+        entity: result.table(entity).copy(deep=True) for entity in result.entities
+    }
+    tables["person"] = tables["person"].drop(columns=[ASEC_LABOR_FORCE_STATUS_COLUMN])
+    return Frame(
+        tables,
+        result.schema,
+        {
+            entity: Weights(
+                result.weights_for(entity).values.copy(),
+                result.weights_for(entity).kind,
+            )
+            for entity in result.weighted_entities
+        },
+        result.strata.copy(deep=True),
+        mass_log=result.mass_log,
+        metadata=result.metadata,
+    )
+
+
 def _load_block_v1_location_ladder(args: argparse.Namespace) -> UsLocationLadder:
     """Load the block_v1 ladder; its primary CD plan must be the current one.
 
@@ -2847,8 +2925,9 @@ def _run_all_steps(
         time_period=args.target_year,
     )
     esi_premiums_gate = _battery_frame_gate("us_base_esi_premiums_pre_clone", base)
-    base = with_us_immigration_inputs(
+    base = _with_us_immigration_inputs_from_asec_source(
         base,
+        education_assistance_source,
         seed=args.seed,
         time_period=args.target_year,
     )
@@ -3912,6 +3991,7 @@ def _asec_raw_source_mapping_frame(
         weeks_source,
     )
     person = fill_asec_education_assistance_source(person, education_source)
+    person = fill_asec_labor_force_status_source(person, education_source)
     person = fill_asec_public_assistance_type_source(
         person,
         public_assistance_type_source,
@@ -3950,6 +4030,14 @@ def _asec_raw_source_mapping_frame(
             "operation": "exact_source_join",
             "source_pins": education_pins,
         },
+        "A_LFSR": {
+            "audit": dict(education_source.attrs.get("source_audit", {})),
+            "column": "A_LFSR",
+            "entity": "person",
+            "join_keys": ["source_year", "PERIDNUM"],
+            "operation": "exact_source_join",
+            "source_pins": education_pins,
+        },
         "LKWEEKS": {
             "audit": dict(weeks_source.attrs.get("source_audit", {})),
             "column": "LKWEEKS",
@@ -3966,8 +4054,8 @@ def _asec_raw_source_mapping_frame(
                 }
             ],
         },
-        # PAW_TYP lives in the same pinned survey-year person members as
-        # ED_VAL, so the mapping reuses those archive pins (microcosm#591).
+        # PAW_TYP and A_LFSR live in the same pinned survey-year person members
+        # as ED_VAL, so their mappings reuse those archive pins.
         "PAW_TYP": {
             "audit": dict(public_assistance_type_source.attrs.get("source_audit", {})),
             "column": "PAW_TYP",
@@ -4005,6 +4093,10 @@ def _pre_clone_enrichment_stage(
     weeks_path = Path(str(source_metadata["weeks_unemployed_source_path"]))
     weeks_source = load_asec_2023_weeks_unemployed_source(weeks_path)
     public_assistance_type_source = load_asec_public_assistance_type_sources(
+        _asec_education_source_paths(args),
+        income_years=_pooled_income_years(args),
+    )
+    education_assistance_source = load_asec_education_assistance_sources(
         _asec_education_source_paths(args),
         income_years=_pooled_income_years(args),
     )
@@ -4141,8 +4233,9 @@ def _pre_clone_enrichment_stage(
     signals["esi_premiums_signal"] = _checked_gate_payload(
         _battery_frame_gate("us_base_esi_premiums_pre_clone", base)
     )
-    base = with_us_immigration_inputs(
+    base = _with_us_immigration_inputs_from_asec_source(
         base,
+        education_assistance_source,
         seed=args.seed,
         time_period=args.target_year,
     )

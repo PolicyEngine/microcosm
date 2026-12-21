@@ -10,6 +10,10 @@ no operator ever re-derives structure or silently corrupts weights:
   linkage: `person_{group}_id` membership columns on the person table,
   `{group}_id` id columns on each group table, and globally unique column
   names across tables.
+- **Read-only tables**: `Frame.table`, `Frame.link`, `Frame.person` and
+  `Frame.strata` return a new pandas object over read-only views of the stored
+  columns. A write into it never reaches the frame: put a changed table back
+  with `Frame.replace_tables`, or set columns with `Frame.with_columns`.
 - **Typed weights** (`design | importance | calibrated`) that are validated on
   construction (finite, non-negative, not all zero), only move forward
   (design → importance → calibrated), and can be held to mass conservation.

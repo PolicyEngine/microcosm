@@ -133,10 +133,12 @@ def test_puf_support_channel_refuses_duplicate_or_missing_puf_channel() -> None:
 
 def test_puf_support_channel_rejects_fractional_ids_without_truncation() -> None:
     frame = _minimal_us_frame()
-    frame.table("person")["person_id"] = frame.table("person")["person_id"].astype(
-        np.float64
+    frame = frame.with_columns(
+        "person", person_id=frame.table("person")["person_id"].astype(np.float64)
     )
-    frame.table("person").loc[0, "person_id"] = 1.5
+    person = frame.table("person")
+    person.loc[0, "person_id"] = 1.5
+    frame = frame.replace_tables(person=person)
 
     with pytest.raises(ValueError, match="integral"):
         clone_us_frame_for_puf_support(frame)
@@ -907,6 +909,137 @@ def test_cps_carried_derivations_create_leaf_inputs_not_aggregates() -> None:
     assert pd.api.types.is_bool_dtype(person["receives_wic"])
 
 
+def test_cps_carried_medicaid_at_interview_reads_now_caid_not_now_mcaid() -> None:
+    """Microcosm #1412: NOW_MCAID includes CHIP (NOW_PCHIP) and other means-tested
+    coverage (NOW_OTHMT); Medicaid at interview must map from NOW_CAID alone."""
+    person = pd.DataFrame(
+        {
+            "person_id": np.asarray([1, 2, 3, 4, 5], dtype="int64"),
+            "person_household_id": np.asarray([1, 2, 3, 4, 5], dtype="int64"),
+            "person_tax_unit_id": np.asarray([10, 20, 30, 40, 50], dtype="int64"),
+            "person_spm_unit_id": np.asarray([100, 200, 300, 400, 500], dtype="int64"),
+            "person_family_id": np.asarray(
+                [1000, 2000, 3000, 4000, 5000], dtype="int64"
+            ),
+            "person_marital_unit_id": np.asarray(
+                [10000, 20000, 30000, 40000, 50000], dtype="int64"
+            ),
+            "A_AGE": [30, 8, 45, 6, 40],
+            "A_SEX": [2, 1, 2, 2, 1],
+            "OI_VAL": [0.0, 0.0, 0.0, 0.0, 0.0],
+            "OI_OFF": [0, 0, 0, 0, 0],
+            # Row 1: Medicaid only; Row 2: CHIP only; Row 3: other means-tested only;
+            # Row 4: both Medicaid and CHIP; Row 5: none.
+            "NOW_CAID": [1, 2, 2, 1, 2],
+            "NOW_PCHIP": [2, 1, 2, 1, 2],
+            "NOW_OTHMT": [2, 2, 1, 2, 2],
+            "NOW_MCAID": [1, 1, 1, 1, 2],
+        }
+    )
+    ids = person["person_household_id"].to_numpy()
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame({"household_id": ids}),
+            "tax_unit": pd.DataFrame({"tax_unit_id": ids * 10}),
+            "spm_unit": pd.DataFrame({"spm_unit_id": ids * 100}),
+            "family": pd.DataFrame({"family_id": ids * 1000}),
+            "marital_unit": pd.DataFrame({"marital_unit_id": ids * 10000}),
+        },
+        US_SCHEMA,
+        {"household": Weights(np.ones(len(ids), dtype=np.float64), WeightKind.DESIGN)},
+    )
+
+    derived = derive_us_cps_carried_inputs(frame).table("person")
+
+    assert derived["has_medicaid_health_coverage_at_interview"].tolist() == [
+        True,
+        False,
+        False,
+        True,
+        False,
+    ]
+    assert derived["has_other_means_tested_health_coverage_at_interview"].tolist() == [
+        False,
+        False,
+        True,
+        False,
+        False,
+    ]
+
+
+def test_cps_carried_medicaid_at_interview_refuses_now_mcaid_without_now_caid() -> None:
+    """Fail closed when NOW_MCAID is present without NOW_CAID, while preserving
+    minimal frames, post-#1412 pooled frames, and idempotent re-entry."""
+
+    def _frame_from(extra: dict[str, object]) -> Frame:
+        n = len(next(iter(extra.values())))
+        ids = np.arange(1, n + 1, dtype="int64")
+        person = pd.DataFrame(
+            {
+                "person_id": ids,
+                "person_household_id": ids,
+                "person_tax_unit_id": ids * 10,
+                "person_spm_unit_id": ids * 100,
+                "person_family_id": ids * 1000,
+                "person_marital_unit_id": ids * 10000,
+                "OI_VAL": np.zeros(n, dtype=np.float64),
+                "OI_OFF": np.zeros(n, dtype="int64"),
+                **extra,
+            }
+        )
+        return Frame(
+            {
+                "person": person,
+                "household": pd.DataFrame({"household_id": ids}),
+                "tax_unit": pd.DataFrame({"tax_unit_id": ids * 10}),
+                "spm_unit": pd.DataFrame({"spm_unit_id": ids * 100}),
+                "family": pd.DataFrame({"family_id": ids * 1000}),
+                "marital_unit": pd.DataFrame({"marital_unit_id": ids * 10000}),
+            },
+            US_SCHEMA,
+            {"household": Weights(np.ones(n, dtype=np.float64), WeightKind.DESIGN)},
+        )
+
+    # Stale frame carrying NOW_MCAID without NOW_CAID must fail closed.
+    with pytest.raises(ValueError, match="NOW_CAID"):
+        derive_us_cps_carried_inputs(_frame_from({"NOW_MCAID": [1, 2]}))
+
+    # Pre-#1412 pooled frame: older vintage has NOW_MCAID with NaN NOW_CAID.
+    with pytest.raises(ValueError, match="NOW_CAID"):
+        derive_us_cps_carried_inputs(
+            _frame_from({"NOW_MCAID": [1, 2, 1], "NOW_CAID": [np.nan, np.nan, 1]})
+        )
+
+    # Post-#1412 pooled frame: older vintage restored NOW_CAID (no NOW_MCAID),
+    # newer vintage carries both.
+    pooled = derive_us_cps_carried_inputs(
+        _frame_from({"NOW_MCAID": [np.nan, np.nan, 1], "NOW_CAID": [1, 2, 2]})
+    )
+    assert pooled.table("person")[
+        "has_medicaid_health_coverage_at_interview"
+    ].tolist() == [True, False, False]
+
+    # Minimal synthetic frame with neither column still defaults to False.
+    minimal = derive_us_cps_carried_inputs(_frame_from({"A_AGE": [30, 40]}))
+    assert minimal.table("person")[
+        "has_medicaid_health_coverage_at_interview"
+    ].tolist() == [False, False]
+
+    # Pre-existing derived flag is preserved even if NOW_MCAID is present.
+    idempotent = derive_us_cps_carried_inputs(
+        _frame_from(
+            {
+                "NOW_MCAID": [1, 2],
+                "has_medicaid_health_coverage_at_interview": [False, True],
+            }
+        )
+    )
+    assert idempotent.table("person")[
+        "has_medicaid_health_coverage_at_interview"
+    ].tolist() == [False, True]
+
+
 def test_cps_carried_derives_reported_enrollment_by_spm_unit() -> None:
     derived = derive_us_cps_carried_inputs(_raw_asec_predictor_frame())
     spm_unit = derived.table("spm_unit")
@@ -1028,7 +1161,7 @@ def test_cps_carried_derivations_reject_formula_owned_input_columns() -> None:
 
 def test_cps_carried_derives_spm_unit_childcare_from_replicated_asec_column() -> None:
     frame = _raw_asec_predictor_frame()
-    frame.table("person")["SPM_CHILDCAREXPNS"] = [800.0, 800.0, 0.0]
+    frame = frame.with_columns("person", SPM_CHILDCAREXPNS=[800.0, 800.0, 0.0])
 
     derived = derive_us_cps_carried_inputs(frame)
 
@@ -1039,11 +1172,14 @@ def test_cps_carried_derives_spm_unit_childcare_from_replicated_asec_column() ->
 
 def test_cps_carried_preserves_existing_spm_unit_childcare_values() -> None:
     frame = _raw_asec_predictor_frame()
-    frame.table("person")["SPM_CHILDCAREXPNS"] = [800.0, 800.0, 0.0]
-    frame.table("spm_unit")["spm_unit_pre_subsidy_childcare_expenses"] = [
-        111.0,
-        222.0,
-    ]
+    frame = frame.with_columns("person", SPM_CHILDCAREXPNS=[800.0, 800.0, 0.0])
+    frame = frame.with_columns(
+        "spm_unit",
+        spm_unit_pre_subsidy_childcare_expenses=[
+            111.0,
+            222.0,
+        ],
+    )
 
     derived = derive_us_cps_carried_inputs(frame)
 
@@ -1940,11 +2076,14 @@ def test_puf_tax_detail_imputation_writes_only_puf_channel() -> None:
 
 def test_puf_tax_detail_imputation_distributes_contributions_by_earnings() -> None:
     frame = _minimal_us_frame()
-    frame.table("person")["self_employment_income_before_lsr"] = [
-        0.0,
-        40_000.0,
-        10_000.0,
-    ]
+    frame = frame.with_columns(
+        "person",
+        self_employment_income_before_lsr=[
+            0.0,
+            40_000.0,
+            10_000.0,
+        ],
+    )
     expanded = clone_us_frame_for_puf_support(frame)
     donor = pd.DataFrame(
         {
@@ -2043,6 +2182,7 @@ def test_puf_tax_detail_imputation_reconciles_social_security_components(
     person["social_security_disability"] = [0.0, 100.0, 0.0]
     person["social_security_dependents"] = [0.0, 0.0, 0.0]
     person["social_security_survivors"] = [0.0, 0.0, 0.0]
+    base = base.replace_tables(person=person)
     expanded = clone_us_frame_for_puf_support(base)
     donor = pd.DataFrame(
         {
@@ -2581,6 +2721,7 @@ def test_puf_housing_deductions_treat_acs_group_quarters_as_zero_and_validate_ho
     # row 4 housing unit (1).
     hh = expanded.table("household")
     hh["TYPEHUGQ"] = np.resize(np.array([1.0, 2.0, 3.0, 1.0]), len(hh))
+    expanded = expanded.replace_tables(household=hh)
     puf_tu = expanded.table("tax_unit").loc[
         puf_support_module.puf_tax_detail_clone_mask(
             expanded.table("tax_unit"), entity="tax_unit"
@@ -2637,6 +2778,7 @@ def test_puf_housing_deductions_treat_acs_group_quarters_as_zero_and_validate_ho
     )
     bad_hh = bad_hu.table("household")
     bad_hh["TYPEHUGQ"] = np.ones(len(bad_hh), dtype=np.float64)
+    bad_hu = bad_hu.replace_tables(household=bad_hh)
     with pytest.raises(ValueError, match="missing household.tenure_type"):
         puf_support_module.finalize_us_puf_tax_detail_predictions(
             bad_hu,
@@ -2663,6 +2805,9 @@ def test_puf_housing_deductions_treat_acs_group_quarters_as_zero_and_validate_ho
     )
     null_hh_table = null_hh_with_spm_owner.table("household")
     null_hh_table["TYPEHUGQ"] = np.ones(len(null_hh_table), dtype=np.float64)
+    null_hh_with_spm_owner = null_hh_with_spm_owner.replace_tables(
+        household=null_hh_table
+    )
     with pytest.raises(ValueError, match="missing household.tenure_type"):
         puf_support_module.finalize_us_puf_tax_detail_predictions(
             null_hh_with_spm_owner,

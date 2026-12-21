@@ -12,8 +12,8 @@ module supplies the pieces the run needs:
   (one year, weighted by ``HSUP_WGT``), carries the raw ASEC values onto input
   leaves with :func:`~microcosm.build.us_runtime.cps_carried.derive_us_cps_carried_inputs`
   (including the four-way Social Security split by ``RESNSS1`` and
-  ``RESNSS2``, and the public and private pension split, which needs the
-  pension-source sidecar for a person who reports one of each), and adds
+  ``RESNSS2``, and the pension split, which needs slot dollars for
+  mixed public/private or federal/other public pensions), and adds
   the SSA age cells.
 * :func:`survey_backcast_inputs` measures the target year's realized inputs
   on the later frame: person counts by age cell and sex, the population, and
@@ -223,10 +223,9 @@ def read_asec_year_frame(
             needs when the H5 has positive ``PAW_VAL`` rows and no ``PAW_TYP``.
         pension_source: The pension-source sidecar
             (:func:`~microcosm.build.us_runtime.pension_source.load_asec_pension_sources`)
-            the carried inputs need when a person reports both a public and a
-            private pension and the H5 has no ``PEN_VAL1`` and ``PEN_VAL2``;
-            without it such a file is refused (microcosm#1068). Its pins
-            cover income years 2022 to 2025.
+            the carried inputs need for mixed public/private or federal/other
+            public pensions when the H5 lacks ``PEN_VAL1`` and ``PEN_VAL2``.
+            Its pins cover income years 2022 to 2025.
         tax_unit_mode: Passed to unit construction.
     """
     if not _is_integer(income_year):

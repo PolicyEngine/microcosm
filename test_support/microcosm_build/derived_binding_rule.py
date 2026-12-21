@@ -140,6 +140,12 @@ GRAPH_RECORD_REASONS: Mapping[tuple[str, str], str] = MappingProxyType(
             "annotate or check the node its context carries; node_key hashes "
             "each node's normative declaration"
         ),
+        ("microcosm.graph.decl", "Owned"): (
+            "the frozen record of one column a node writes, which a kernel's "
+            "shared helpers name to annotate the outputs they cast to their "
+            "declared dtypes; it only checks its fields, and node_key hashes "
+            "each node's declared outputs"
+        ),
         ("microcosm.graph.decl", "Ownership"): (
             "the enum of what a node promises about the cells it owns, which a "
             "kernel names to check its node's declared outputs; node_key hashes "

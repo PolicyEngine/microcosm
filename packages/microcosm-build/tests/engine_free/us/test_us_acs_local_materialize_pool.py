@@ -4,24 +4,34 @@
 writes each household chunk, prepared as a serial run prepares it, to a file
 of its own, and runs the chunks in workers of the shared pool
 (:mod:`microcosm.build.worker_pool`); each worker reads only the files of its
-chunks. These tests cover:
+chunks. Since tracker task 3.1 · 4a the chunk files are household batch files
+(:class:`~microcosm.build.us_runtime.household_batch_files.HouseholdBatchFiles`)
+in a directory of their own in the checkpoint directory, and the workers are
+started by the release tools' shared worker loader
+(``start_release_tool_worker`` and ``run_release_tool_unit``). These tests
+cover:
 
 - that the shared pooled-stage planner plans the chunks when they start
   (:data:`microcosm.build.pool_planner.LOCAL_AREA_STAGES`, tracker task
   3.1 · 2), and that one chunk, or no room for one worker, runs them in the
   materialize process;
-- the chunk files: a round trip, and the refusal of a file whose bytes changed;
+- the chunk files: where they are written, that each holds its chunk, and
+  that a worker refuses a file whose bytes changed or that holds another
+  chunk;
+- that the workers are started by the shared worker loader;
 - the target matrix and the district split counts of a pooled run against a
-  serial run, at one and three workers, byte for byte, with the fake engine of
-  ``test_us_acs_local_sparse_cd.py`` installed in each worker;
-- that each worker's engines run over the households of its own chunks only,
-  and the materialize process's over none;
+  serial run, at one and three workers, byte for byte, with the chunk engine
+  of :mod:`test_support.microcosm_build.us_pool_stand_ins` installed in each
+  worker, whose values come from a digest of each chunk it is handed;
+- that each worker's chunk engine runs over the households of its own chunks
+  only, and the materialize process's over none;
 - a chunk that fails in a worker, and what the run leaves behind;
 - the frame the materialize stage keeps for its later steps.
 """
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import os
 from collections import Counter
@@ -33,23 +43,30 @@ import pytest
 
 from microcosm.build import stage_cost_model
 from microcosm.build.stage_cost_model import read_stage_cost_model_document
+from microcosm.build.us_runtime.household_batch_files import (
+    HouseholdBatchFileError,
+    HouseholdBatchFiles,
+)
 from microcosm.build.us_runtime.local_materialize_pool import (
     LocalMaterializeChunk,
-    MaterializeChunkFileError,
-    MaterializeChunkFiles,
+)
+from microcosm.build.us_runtime.target_compilation_pool import (
+    run_release_tool_unit,
+    start_release_tool_worker,
 )
 from microcosm.build.worker_pool import WorkerPoolUnitError
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from microcosm.frame.shared_columns import memory_owner
 from test_support.microcosm_build.us_local_materialize_chunks import (
     assert_same_surface,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
-    ENGINE_LOG,
+from test_support.microcosm_build.us_pool_stand_ins import (
+    CALL_LOG,
     FAIL_ON_HOUSEHOLD,
     FRACTIONAL_VALUES,
-    engine_log,
-    install_fake_engine,
-    with_fractional_fake_values,
+    call_log,
+    install_stand_ins,
+    install_stand_ins_in_worker,
 )
 from test_support.microcosm_build.worker_pool_identity import (
     assert_identical_across_worker_counts,
@@ -90,7 +107,7 @@ def _plenty_of_free_memory(monkeypatch):
 
 
 def _load_sparse_cd_tests():
-    """The sparse-matrix tests, for their fake engine, frame and surface."""
+    """The sparse-matrix tests, for their frame and surface."""
 
     spec = importlib.util.spec_from_file_location(
         "acs_local_sparse_cd_tests",
@@ -153,72 +170,70 @@ def _chunks(fixtures) -> list[LocalMaterializeChunk]:
     return chunks
 
 
-def test_chunk_files_give_back_each_chunk_and_are_removed(tmp_path) -> None:
-    fixtures = _load_sparse_cd_tests()._load_fixtures()
-    chunks = _chunks(fixtures)
-    directory = tmp_path / "chunks"
-    directory.mkdir()
-    # A chunk file an earlier run left behind.
-    (directory / "chunk-00007.pickle").write_bytes(b"stale")
-
-    files = MaterializeChunkFiles.write(directory, iter(chunks))
-
-    assert len(files) == 3
-    assert sorted(path.name for path in directory.iterdir()) == [
-        "chunk-00000.pickle",
-        "chunk-00001.pickle",
-        "chunk-00002.pickle",
-    ]
-    for position, chunk in enumerate(chunks):
-        read = files[position]
-        assert (read.chunk_index, read.low) == (chunk.chunk_index, chunk.low)
-        assert canonical_result_bytes(read.household_ids) == canonical_result_bytes(
-            chunk.household_ids
-        )
-        for entity in US_SCHEMA.entities:
-            pd.testing.assert_frame_equal(
-                read.frame.table(entity), chunk.frame.table(entity), check_exact=True
-            )
-        assert np.asarray(read.frame.weights_for("household").values).tobytes() == (
-            np.asarray(chunk.frame.weights_for("household").values).tobytes()
-        )
-    # The files and digests a worker is handed rebuild the same reader.
-    assert MaterializeChunkFiles(files.files)[1].low == 2
-
-    files.remove()
-    assert not directory.exists()
+#: The start of the name of each run's chunk directory in its parent.
+_CHUNK_DIRECTORY_PREFIX = "materialize_chunks"
 
 
-def test_a_failed_chunk_file_write_removes_the_files_written(tmp_path) -> None:
-    """A write that fails part of the way through leaves no chunk file."""
+def _local_worker(module, files, specs, *, batch: int = 3):
+    """A chunk-pool worker, built in this process as the shared loader builds
+    it in a worker."""
 
-    chunks = _chunks(_load_sparse_cd_tests()._load_fixtures())
-    directory = tmp_path / "chunks"
-
-    def chunks_then_failure():
-        yield from chunks[:2]
-        raise RuntimeError("the preparation failed after two chunks")
-
-    with pytest.raises(RuntimeError, match="after two chunks"):
-        MaterializeChunkFiles.write(directory, chunks_then_failure())
-    assert not directory.exists()
+    return module._LocalMaterializeWorker(files, specs, batch, True, None)
 
 
-def test_a_chunk_file_whose_bytes_changed_is_refused(tmp_path) -> None:
-    fixtures = _load_sparse_cd_tests()._load_fixtures()
-    files = MaterializeChunkFiles.write(tmp_path / "chunks", _chunks(fixtures))
-    assert len(files) == 3
-    path = Path(files.files[1][0])
+def test_a_worker_refuses_a_chunk_file_whose_bytes_changed(tmp_path) -> None:
+    """A worker reads a chunk only from bytes whose SHA-256 is the one the
+    materialize process recorded, and refuses a file it cannot read, in the
+    household batch files' words."""
+
+    sparse_tests = _load_sparse_cd_tests()
+    module = sparse_tests._load_tool_module()
+    fixtures = sparse_tests._load_fixtures()
+    written = HouseholdBatchFiles(
+        tmp_path, iter(_chunks(fixtures)), label="Fixture chunk", writer="fixture"
+    )
+    worker = _local_worker(module, written.files, _layout_specs(sparse_tests, fixtures))
+    path = Path(written.files[1][0])
     payload = bytearray(path.read_bytes())
     payload[-2] ^= 0xFF
     path.write_bytes(bytes(payload))
-
-    with pytest.raises(MaterializeChunkFileError, match="not the .* written for it"):
-        files[1]
-    assert files[0].chunk_index == 0
+    with pytest.raises(HouseholdBatchFileError, match="the batch is refused"):
+        worker.run(1)
     path.unlink()
-    with pytest.raises(MaterializeChunkFileError, match="cannot be read"):
-        files[1]
+    with pytest.raises(HouseholdBatchFileError, match="cannot be read"):
+        worker.run(1)
+
+
+def test_a_worker_refuses_a_chunk_file_that_holds_another_chunk(tmp_path) -> None:
+    """``run(chunk_index)`` checks that the file at that position holds that
+    chunk, so a chunk cannot be materialized at another chunk's position."""
+
+    sparse_tests = _load_sparse_cd_tests()
+    module = sparse_tests._load_tool_module()
+    fixtures = sparse_tests._load_fixtures()
+    first, second, third = _chunks(fixtures)
+    written = HouseholdBatchFiles(
+        tmp_path,
+        iter([first, third, second]),
+        label="Fixture chunk",
+        writer="fixture",
+    )
+    worker = _local_worker(module, written.files, _layout_specs(sparse_tests, fixtures))
+    with pytest.raises(
+        HouseholdBatchFileError, match=r"batch-00001\.pickle does not hold chunk 1"
+    ):
+        worker.run(1)
+    (tmp_path / "other").mkdir()
+    not_a_chunk = HouseholdBatchFiles(
+        tmp_path / "other",
+        iter(["not a chunk"]),
+        label="Fixture chunk",
+        writer="fixture",
+    )
+    with pytest.raises(HouseholdBatchFileError, match="does not hold chunk 0"):
+        _local_worker(
+            module, not_a_chunk.files, _layout_specs(sparse_tests, fixtures)
+        ).run(0)
 
 
 # ---------------------------------------------------------------------------
@@ -256,22 +271,39 @@ def _surface_result(materialized) -> dict:
 
 
 class _PooledRuns:
-    """The fake-engine setting shared by a serial run and pooled runs."""
+    """The stand-in setting shared by a serial run and pooled runs."""
 
     def __init__(self, monkeypatch, tmp_path) -> None:
         self.sparse_tests = _load_sparse_cd_tests()
         self.module = self.sparse_tests._load_tool_module()
         import build_us_fiscal_refresh_release as release
 
+        import microcosm.build.us_runtime.take_up_contract as take_up_contract
+
+        # A pool hands its workers this process's policyengine-us lock-check
+        # record. These runs use no engine, so they hand none, as a process
+        # without policyengine-us does; where it is installed, the check
+        # would load it.
+        monkeypatch.setattr(
+            take_up_contract, "us_engine_abi_lock_check_environment", lambda: {}
+        )
         self.fixtures = self.sparse_tests._load_fixtures()
         self.monkeypatch = monkeypatch
         self.tmp_path = tmp_path
-        with_fractional_fake_values(monkeypatch)
+        # Sevenths, so the conversion of the chunk engine's values to
+        # float32 rounds.
         monkeypatch.setenv(FRACTIONAL_VALUES, "1")
-        # The engine of this process: the serial run's, and none of a pooled
-        # run's.
-        self.ledger = self.sparse_tests._install_fake_materialization(
-            self.module, self.fixtures, release, monkeypatch
+        # The chunk engine of this process: the serial run's, and none of a
+        # pooled run's. The projection and the null fill have nothing to do
+        # on the fixture frame.
+        install_stand_ins(release, monkeypatch)
+        monkeypatch.setattr(
+            self.module, "project_input_only", lambda frame, **options: (frame, {})
+        )
+        monkeypatch.setattr(
+            self.module,
+            "fill_reviewed_nulls",
+            lambda frame, *args, **options: (frame, [], []),
         )
         self.specs = _layout_specs(self.sparse_tests, self.fixtures)
         self.household_ids = (
@@ -289,11 +321,23 @@ class _PooledRuns:
             summary_path=self.tmp_path / "summary.json",
         )
 
+    def serial_with_calls(self):
+        """The serial run, with the chunk engine's calls in each process."""
+
+        log_directory = self.tmp_path / "engine-log-serial"
+        log_directory.mkdir()
+        self.monkeypatch.setenv(CALL_LOG, str(log_directory))
+        materialized = self.serial()
+        self.monkeypatch.delenv(CALL_LOG)
+        return materialized, call_log(log_directory)
+
     def pooled(self, workers: int, *, label: str):
         log_directory = self.tmp_path / f"engine-log-{label}"
         log_directory.mkdir()
-        self.monkeypatch.setenv(ENGINE_LOG, str(log_directory))
-        chunk_directory = self.tmp_path / f"chunks-{label}"
+        self.monkeypatch.setenv(CALL_LOG, str(log_directory))
+        # The run makes this parent for its chunk directory, and removes both
+        # once it has run.
+        batch_parent = self.tmp_path / f"chunks-{label}"
         materialized = self.module.materialize_chunked(
             self.sparse_tests._copied_frame(self.fixtures),
             self.specs,
@@ -301,11 +345,12 @@ class _PooledRuns:
             batch=_BATCH,
             summary_path=self.tmp_path / "summary.json",
             workers=_planning(self.module, str(workers)),
-            chunk_directory=chunk_directory,
-            worker_setup=install_fake_engine,
+            batch_parent=batch_parent,
+            worker_setup=install_stand_ins_in_worker,
         )
-        assert not chunk_directory.exists(), label
-        return materialized, engine_log(log_directory)
+        self.monkeypatch.delenv(CALL_LOG)
+        assert not batch_parent.exists(), label
+        return materialized, call_log(log_directory)
 
     def chunk_households(self, chunk: int) -> tuple[int, ...]:
         low = sum(_CHUNK_SIZES[:chunk])
@@ -320,16 +365,17 @@ def test_pooled_chunks_give_the_serial_target_matrix_at_any_worker_count(
     """One and three workers give the serial run's compiled target names, CSR
     matrix and district split counts, byte for byte.
 
-    The fake engine's values are fractional, so float32 rounding is compared,
-    and the surface is ``test_us_acs_local_sparse_cd.py``'s: district rows
-    split from their state parents after the engine pass, a district row
-    without a state, a target that does not compile, and chunk 0's direct check
-    of one district row of each concept (microcosm#1760).
+    The chunk engine's values are fractional, so float32 rounding is
+    compared, and the surface is ``test_us_acs_local_sparse_cd.py``'s:
+    district rows split from their state parents after the engine pass, a
+    district row without a state, and chunk 0's direct check of one district
+    row of each concept (microcosm#1760).
     """
 
     runs = _PooledRuns(monkeypatch, tmp_path)
-    serial = runs.serial()
-    serial_engines = len(runs.ledger.constructions)
+    serial, serial_calls = runs.serial_with_calls()
+    assert set(serial_calls) == {os.getpid()}
+    assert len(serial_calls[os.getpid()]) == len(_CHUNK_SIZES)
     assert [stat["households"] for stat in serial.chunk_stats] == list(_CHUNK_SIZES)
     assert serial.district_split_check["all_equal"] is True
     assert (
@@ -341,7 +387,9 @@ def test_pooled_chunks_give_the_serial_target_matrix_at_any_worker_count(
     pooled = {}
 
     def run(workers: int) -> dict:
-        materialized, _log = runs.pooled(workers, label=str(workers))
+        materialized, calls = runs.pooled(workers, label=str(workers))
+        # No chunk ran in this process.
+        assert os.getpid() not in calls
         pooled[workers] = materialized
         assert_same_surface(serial, materialized, label=f"{workers} pool worker(s)")
         return _surface_result(materialized)
@@ -350,8 +398,6 @@ def test_pooled_chunks_give_the_serial_target_matrix_at_any_worker_count(
     assert canonical_result_bytes(_surface_result(serial)) == canonical_result_bytes(
         _surface_result(pooled[1])
     )
-    # No engine was built in this process for a pooled run.
-    assert len(runs.ledger.constructions) == serial_engines
 
     for workers, materialized in pooled.items():
         stats = materialized.chunk_stats
@@ -373,6 +419,42 @@ def test_pooled_chunks_give_the_serial_target_matrix_at_any_worker_count(
         assert max(Counter(stat["worker_pid"] for stat in stats).values()) <= 2
         if workers == 1:
             assert record["pool"]["worker_starts"] == 2
+
+
+def test_the_chunk_workers_are_started_by_the_shared_worker_loader(
+    monkeypatch, tmp_path
+) -> None:
+    """The pool starts each worker with the release tools' shared loader,
+    which loads this tool, refusing other bytes, and builds its
+    ``_LocalMaterializeWorker``; each chunk is one ``run(chunk_index)``. The
+    loader is given no ``worker_setup``: the worker class calls the run's own
+    with the national release tool, not with this tool."""
+
+    from microcosm.build import worker_pool as worker_pool_module
+
+    runs = _PooledRuns(monkeypatch, tmp_path)
+    pools: list[dict] = []
+    own_pool = worker_pool_module.WorkerPool
+
+    def recorded_pool(settings, **options):
+        pools.append(options)
+        return own_pool(settings, **options)
+
+    monkeypatch.setattr(worker_pool_module, "WorkerPool", recorded_pool)
+    runs.pooled(2, label="two")
+
+    (options,) = pools
+    assert options["initializer"] is start_release_tool_worker
+    assert options["unit_function"] is run_release_tool_unit
+    module_name, tool_path, sha256, loader_setup, worker_class = options["initargs"][:5]
+    assert module_name == runs.module.__name__
+    assert Path(tool_path) == Path(runs.module.__file__).resolve()
+    assert sha256 == runs.module._LOCAL_TOOL_SHA256
+    assert loader_setup is None
+    assert worker_class == "_LocalMaterializeWorker"
+    files, specs, batch, refuse, worker_setup = options["initargs"][5:]
+    assert len(files) == len(_CHUNK_SIZES)
+    assert (batch, refuse, worker_setup) == (_BATCH, True, install_stand_ins_in_worker)
 
 
 def test_a_run_held_for_free_memory_gives_the_serial_target_matrix(
@@ -437,9 +519,9 @@ def test_a_run_held_for_free_memory_gives_the_serial_target_matrix(
 def test_each_worker_runs_the_engine_on_its_own_chunks_households_only(
     monkeypatch, tmp_path
 ) -> None:
-    """Each worker's engines, in order, are those of the chunks the run says
-    it ran: the base pass and then the reform pass, over consecutive batches
-    of the chunk's households, and over no other household."""
+    """Each worker's chunk engine calls, in order, are those of the chunks
+    the run says it ran, each over its chunk's households, and over no other
+    household."""
 
     runs = _PooledRuns(monkeypatch, tmp_path)
     materialized, engines = runs.pooled(3, label="three")
@@ -450,13 +532,9 @@ def test_each_worker_runs_the_engine_on_its_own_chunks_households_only(
     assert set(engines) == set(chunks_by_worker)
     assert os.getpid() not in engines
     for pid, chunks in chunks_by_worker.items():
-        expected = []
-        for chunk in chunks:
-            households = runs.chunk_households(chunk)
-            expected += runs.sparse_tests._engine_runs(
-                households, (len(households),), _BATCH
-            )
-        assert engines[pid] == expected, pid
+        assert [tuple(event["households"]) for event in engines[pid]] == [
+            runs.chunk_households(chunk) for chunk in chunks
+        ], pid
 
 
 def test_a_chunk_that_fails_in_a_worker_stops_the_run_and_its_files_are_removed(
@@ -469,7 +547,7 @@ def test_a_chunk_that_fails_in_a_worker_stops_the_run_and_its_files_are_removed(
     with pytest.raises(
         WorkerPoolUnitError,
         match=(
-            r"materialize chunk 3/4 failed in worker \d+: .*the fake engine "
+            r"materialize chunk 3/4 failed in worker \d+: .*the stand-in engine "
             f"refuses household {failing}"
         ),
     ):
@@ -481,7 +559,7 @@ def test_a_pooled_run_needs_a_directory_for_its_chunk_files(
     monkeypatch, tmp_path
 ) -> None:
     runs = _PooledRuns(monkeypatch, tmp_path)
-    with pytest.raises(ValueError, match="chunk_directory"):
+    with pytest.raises(ValueError, match="batch_parent"):
         runs.module.materialize_chunked(
             runs.sparse_tests._copied_frame(runs.fixtures),
             runs.specs,
@@ -492,14 +570,20 @@ def test_a_pooled_run_needs_a_directory_for_its_chunk_files(
         )
 
 
-def test_no_chunk_file_is_written_before_the_chunks_are_entered(
+def test_the_chunk_files_are_written_in_a_directory_of_their_own_inside_the_context(
     monkeypatch, tmp_path
 ) -> None:
-    """The chunk files are written when the stage enters the prepared chunks,
-    so the exit that removes them covers every moment a file exists."""
+    """Entering the prepared chunks writes the chunk set, each chunk in a
+    household batch file of its own, in a new directory inside the parent
+    (the checkpoint directory in a build) whose name starts with
+    ``materialize_chunks``; leaving them removes that directory and nothing
+    else. So a chunk file exists only inside the context."""
 
     runs = _PooledRuns(monkeypatch, tmp_path)
-    chunk_directory = tmp_path / "chunks"
+    batch_parent = tmp_path / "checkpoint"
+    batch_parent.mkdir()
+    kept = batch_parent / "kept.json"
+    kept.write_text("{}")
     chunks = runs.module.prepare_materialize_chunks(
         runs.sparse_tests._copied_frame(runs.fixtures),
         runs.specs,
@@ -507,15 +591,35 @@ def test_no_chunk_file_is_written_before_the_chunks_are_entered(
         batch=_BATCH,
         summary_path=tmp_path / "summary.json",
         workers=_planning(runs.module, "2"),
-        chunk_directory=chunk_directory,
-        worker_setup=install_fake_engine,
+        batch_parent=batch_parent,
+        worker_setup=install_stand_ins_in_worker,
     )
-    assert not chunk_directory.exists()
+    assert sorted(batch_parent.iterdir()) == [kept]
     with chunks:
-        assert sorted(path.name for path in chunk_directory.iterdir()) == [
-            f"chunk-{number:05d}.pickle" for number in range(len(_CHUNK_SIZES))
+        (directory,) = [path for path in batch_parent.iterdir() if path != kept]
+        assert directory.is_dir()
+        assert directory.name.startswith(_CHUNK_DIRECTORY_PREFIX)
+        files = sorted(directory.iterdir())
+        assert [path.name for path in files] == [
+            f"batch-{number:05d}.pickle" for number in range(len(_CHUNK_SIZES))
         ]
-    assert not chunk_directory.exists()
+        written = HouseholdBatchFiles.written(
+            [
+                (str(path), hashlib.sha256(path.read_bytes()).hexdigest())
+                for path in files
+            ],
+            label="Fixture chunk",
+            writer="fixture",
+        )
+        for position in range(len(_CHUNK_SIZES)):
+            chunk = written[position]
+            assert isinstance(chunk, LocalMaterializeChunk)
+            assert chunk.chunk_index == position
+            assert chunk.low == sum(_CHUNK_SIZES[:position])
+            assert tuple(int(value) for value in chunk.household_ids) == (
+                runs.chunk_households(position)
+            )
+    assert sorted(batch_parent.iterdir()) == [kept]
 
 
 def test_the_chunks_are_planned_by_the_shared_planner_when_they_start(
@@ -550,8 +654,10 @@ def test_chunks_with_no_room_for_one_worker_run_in_this_process(
     serial run's."""
     runs = _PooledRuns(monkeypatch, tmp_path)
     serial = runs.serial()
-    engines_before = len(runs.ledger.constructions)
-    chunk_directory = tmp_path / "chunks-small"
+    log_directory = tmp_path / "engine-log-small"
+    log_directory.mkdir()
+    monkeypatch.setenv(CALL_LOG, str(log_directory))
+    batch_parent = tmp_path / "chunks-small"
     small = runs.module.materialize_chunked(
         runs.sparse_tests._copied_frame(runs.fixtures),
         runs.specs,
@@ -559,14 +665,16 @@ def test_chunks_with_no_room_for_one_worker_run_in_this_process(
         batch=_BATCH,
         summary_path=tmp_path / "summary.json",
         workers=_planning(runs.module, memory_gib=4),
-        chunk_directory=chunk_directory,
-        worker_setup=install_fake_engine,
+        batch_parent=batch_parent,
+        worker_setup=install_stand_ins_in_worker,
     )
     assert small.workers["mode"] == "serial"
     assert small.workers["chosen_by"] == "planner"
     assert "no room for one pool worker of 6.00 GiB" in small.workers["reason"]
-    assert not chunk_directory.exists()
-    assert len(runs.ledger.constructions) > engines_before
+    assert not batch_parent.exists()
+    calls = call_log(log_directory)
+    assert set(calls) == {os.getpid()}
+    assert len(calls[os.getpid()]) == len(_CHUNK_SIZES)
     assert canonical_result_bytes(_surface_result(small)) == canonical_result_bytes(
         _surface_result(serial)
     )
@@ -635,8 +743,8 @@ def test_one_chunk_runs_in_this_process(monkeypatch, tmp_path) -> None:
         batch=_BATCH,
         summary_path=tmp_path / "summary.json",
         workers=_planning(runs.module, "3"),
-        chunk_directory=tmp_path / "chunks-one",
-        worker_setup=install_fake_engine,
+        batch_parent=tmp_path / "chunks-one",
+        worker_setup=install_stand_ins_in_worker,
     )
     assert [stat["households"] for stat in one.chunk_stats] == [sum(_CHUNK_SIZES)]
     assert one.workers["mode"] == "serial"
@@ -653,11 +761,11 @@ def test_the_chunks_report_their_plan_then_their_pool(monkeypatch, tmp_path) -> 
     from microcosm.build.pool_planner import LOCAL_AREA_STAGES
 
     runs = _PooledRuns(monkeypatch, tmp_path)
-    chunk_directory = tmp_path / "chunks"
+    batch_parent = tmp_path / "chunks"
     reports: list[tuple[str, dict, bool]] = []
 
     def report_pool(pool_name: str, record: dict) -> None:
-        reports.append((pool_name, record, chunk_directory.exists()))
+        reports.append((pool_name, record, batch_parent.exists()))
 
     with runs.module.prepare_materialize_chunks(
         runs.sparse_tests._copied_frame(runs.fixtures),
@@ -666,8 +774,8 @@ def test_the_chunks_report_their_plan_then_their_pool(monkeypatch, tmp_path) -> 
         batch=_BATCH,
         summary_path=tmp_path / "summary.json",
         workers=_planning(runs.module, "2"),
-        chunk_directory=chunk_directory,
-        worker_setup=install_fake_engine,
+        batch_parent=batch_parent,
+        worker_setup=install_stand_ins_in_worker,
         report_pool=report_pool,
     ) as chunks:
         materialized = chunks.materialize()
@@ -704,7 +812,7 @@ def test_serial_chunks_report_only_their_plan(monkeypatch, tmp_path) -> None:
         batch=_BATCH,
         summary_path=tmp_path / "summary.json",
         workers=_planning(runs.module, "serial"),
-        chunk_directory=tmp_path / "chunks",
+        batch_parent=tmp_path / "chunks",
         report_pool=lambda pool_name, record: reports.append((pool_name, record)),
     ) as chunks:
         materialized = chunks.materialize()
@@ -729,16 +837,59 @@ def _a_pool_report():
     )
 
 
-def test_a_serial_run_removes_chunk_files_an_earlier_run_left(
+def test_a_chunk_write_that_fails_partway_removes_the_chunk_directory(
     monkeypatch, tmp_path
 ) -> None:
-    """A pooled run stopped before its exit can leave chunk files; the next
-    run removes them, serial or pooled."""
+    """A chunk file write that fails partway (a full disk, at the second
+    chunk) stops the run when it enters the prepared chunks, and leaves no
+    chunk directory, with the one file written before the failure; everything
+    else in the parent stays."""
 
     runs = _PooledRuns(monkeypatch, tmp_path)
-    chunk_directory = tmp_path / "chunks"
-    chunk_directory.mkdir()
-    (chunk_directory / "chunk-00000.pickle").write_bytes(b"left by a stopped run")
+    batch_parent = tmp_path / "checkpoint"
+    batch_parent.mkdir()
+    kept = batch_parent / "kept.json"
+    kept.write_text("{}")
+    files_before_failure: list[list[str]] = []
+    own_files = runs.module.HouseholdBatchFiles
+
+    class _DiskFillsAtTheSecondChunk(own_files):
+        def __init__(self, directory, batches, **options) -> None:
+            def written_until_the_disk_fills():
+                for position, batch in enumerate(batches):
+                    if position == 1:
+                        files_before_failure.append(
+                            sorted(path.name for path in Path(directory).iterdir())
+                        )
+                        raise OSError(28, "No space left on device")
+                    yield batch
+
+            super().__init__(directory, written_until_the_disk_fills(), **options)
+
+    monkeypatch.setattr(runs.module, "HouseholdBatchFiles", _DiskFillsAtTheSecondChunk)
+    chunks = runs.module.prepare_materialize_chunks(
+        runs.sparse_tests._copied_frame(runs.fixtures),
+        runs.specs,
+        hh_chunk=_HH_CHUNK,
+        batch=_BATCH,
+        summary_path=tmp_path / "summary.json",
+        workers=_planning(runs.module, "2"),
+        batch_parent=batch_parent,
+        worker_setup=install_stand_ins_in_worker,
+    )
+    with pytest.raises(OSError, match="No space left on device"), chunks:
+        pass
+    assert files_before_failure == [["batch-00000.pickle"]]
+    assert sorted(batch_parent.iterdir()) == [kept]
+
+
+def test_a_serial_run_writes_no_chunk_file(monkeypatch, tmp_path) -> None:
+    """A serial run keeps the prepared frame and makes no chunk directory.
+    (Chunk directories a killed run left are removed by ``do_materialize``
+    before its first run.)"""
+
+    runs = _PooledRuns(monkeypatch, tmp_path)
+    batch_parent = tmp_path / "chunks"
     serial = runs.module.materialize_chunked(
         runs.sparse_tests._copied_frame(runs.fixtures),
         runs.specs,
@@ -746,10 +897,10 @@ def test_a_serial_run_removes_chunk_files_an_earlier_run_left(
         batch=_BATCH,
         summary_path=tmp_path / "summary.json",
         workers=_planning(runs.module, "serial"),
-        chunk_directory=chunk_directory,
+        batch_parent=batch_parent,
     )
     assert [stat["households"] for stat in serial.chunk_stats] == list(_CHUNK_SIZES)
-    assert not chunk_directory.exists()
+    assert not batch_parent.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -852,14 +1003,6 @@ def test_the_frame_kept_after_the_chunks_gives_the_later_steps_the_same_inputs()
         assert canonical_result_bytes(kept_struct) == canonical_result_bytes(struct)
 
 
-def _memory_owner(array: np.ndarray) -> np.ndarray:
-    """The array whose memory ``array`` views: what keeps that memory alive."""
-
-    while isinstance(array.base, np.ndarray):
-        array = array.base
-    return array
-
-
 def test_the_frame_kept_after_the_chunks_holds_no_array_of_a_dropped_column() -> None:
     """No array of the kept frame also holds a column it drops, so dropping
     the full frame frees those columns.
@@ -886,7 +1029,7 @@ def test_the_frame_kept_after_the_chunks_holds_no_array_of_a_dropped_column() ->
             and table[column].dtype != object
         ]
         for column in kept_table.columns:
-            owner = _memory_owner(kept_table[column].to_numpy())
+            owner = memory_owner(kept_table[column].to_numpy())
             for dropped_values in dropped:
                 assert not np.shares_memory(owner, dropped_values), (entity, column)
                 compared += 1

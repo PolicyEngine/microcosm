@@ -112,7 +112,9 @@ def test_tcl_counts_include_exceptions_and_do_not_use_denied_element_flags():
     before, _ = compute_uk_measure_input(
         frame, sim, "benunit", "uc_tcl_affected_benunit_proxy", 2025
     )
-    frame.table("person")["denied_element"] = ~frame.table("person")["denied_element"]
+    frame = frame.with_columns(
+        "person", denied_element=~frame.table("person")["denied_element"]
+    )
     after, _ = compute_uk_measure_input(
         frame, sim, "benunit", "uc_tcl_affected_benunit_proxy", 2025
     )

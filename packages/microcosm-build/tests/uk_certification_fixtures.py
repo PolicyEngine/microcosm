@@ -15,17 +15,9 @@ from microcosm.build.gate_battery import (
     EvidenceContext,
     FunctionBinding,
     GateBatteryRun,
+    part_manifest,
 )
 from microcosm.build.gates import GateResult
-from microcosm.build.uk_runtime.calibration_run import (
-    UK_CALIBRATION_GATE_SCOPE,
-    UK_NATIONAL_GATE_SCOPE,
-    UK_SPINE_GATE_SCOPE,
-    uk_scoped_gate_manifest,
-)
-from microcosm.build.uk_runtime.release_certification import (
-    uk_release_cut_scope_exclusions,
-)
 from test_support.microcosm_build.uk_full_build_cli import (
     patch_support_register,
     synthetic_spine_geography,
@@ -94,25 +86,19 @@ def stub_registry():
 
 def write_part(
     path: Path,
-    scope,
-    phases,
+    part: str,
     *,
     release_id,
     release_candidate,
     release_evidence=None,
     augment=None,
-    block_phase=None,
 ):
+    """Run every stage of one part of ``uk/checks.json`` with passing gates
+    and write its report to ``path``."""
+
     registry = stub_registry()
-    manifest = uk_scoped_gate_manifest(
-        frozenset(scope),
-        phases=tuple(phases),
-        policy_suffix={
-            frozenset(UK_SPINE_GATE_SCOPE): "spine_build_scope",
-            frozenset(UK_CALIBRATION_GATE_SCOPE): "calibration_seam_scope",
-            frozenset(UK_NATIONAL_GATE_SCOPE): "release_cut_scope",
-        }[frozenset(scope)],
-    )
+    manifest = part_manifest(load_country_spec("uk").gates, part)
+    phases = manifest.phases
     battery = GateBatteryRun(
         manifest,
         release_id=release_id,
@@ -260,36 +246,31 @@ def green_certification_inputs(tmp_path: Path, monkeypatch):
     spine_report = tmp_path / "spine.spine_gates.json"
     write_part(
         spine_report,
-        UK_SPINE_GATE_SCOPE,
-        ("assembled", "transferred"),
+        "spine",
         release_id="uk-frs-spine-test",
         release_candidate=True,
     )
     seam_report = tmp_path / "terminal_gates.json"
     write_part(
         seam_report,
-        UK_CALIBRATION_GATE_SCOPE,
-        ("terminal",),
+        "calibration",
         release_id="dev-seam-test",
         release_candidate=False,
         release_evidence={"calibration_diagnostics_sha256": diagnostics_sha},
         augment={
             "posture": "calibration_seam",
-            "scope_exclusions": {},
             "aggregate_admin_measurement": {},
         },
     )
     release_cut_report = tmp_path / "release_cut_gates.json"
     write_part(
         release_cut_report,
-        UK_NATIONAL_GATE_SCOPE,
-        ("preflight", "terminal"),
+        "national",
         release_id="uk-757-first-certified-cut",
         release_candidate=True,
         release_evidence={"calibration_diagnostics_sha256": diagnostics_sha},
         augment={
             "posture": "release_cut",
-            "scope_exclusions": uk_release_cut_scope_exclusions(),
             "aggregate_admin_measurement": {},
         },
     )

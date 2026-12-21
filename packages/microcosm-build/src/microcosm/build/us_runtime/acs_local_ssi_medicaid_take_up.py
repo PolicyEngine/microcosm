@@ -19,11 +19,14 @@ missing ACS cells; donor-spine values and any stored ACS value are kept.
 - **Engine pre-pass.** Like the donor stages, both assignments read the
   engine: SSI candidates are ``uncapped_ssi > 0`` in December 2024 and the
   Medicaid domain is ``is_medicaid_eligible``. The caller supplies both as
-  callables over a view of whole households (the builder owns the
+  callables (:data:`EngineValues`) that receive a person mask and the
+  take-up columns to set, by person ID; each builds its own view of the
+  masked persons' whole households (the builder owns the views, the
   simulations and their household batching). The stage calls them first on
   the donor households, to measure what the donor rows already deliver, then
-  on the ACS households. In the ACS view a missing take-up cell reads
-  ``True``, and the Medicaid pass sees the SSI flags just assigned, because
+  on the ACS households. In the columns handed for the ACS households a
+  missing take-up cell reads ``True``, and the Medicaid pass is handed the
+  SSI flags just assigned, because
   SSI receipt is a Medicaid eligibility category
   (``is_ssi_recipient_for_medicaid``), exactly as the fiscal lane assigns SSI
   before Medicaid. From policyengine-us 2.180.7 ``is_medicaid_eligible``
@@ -95,6 +98,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Mapping, Sequence
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -130,6 +134,7 @@ from microcosm.build.us_runtime.ssi_take_up import (
     _normalize_targets,
     _stable_source_draw,
 )
+from microcosm.build.us_runtime.take_up_engine_view import placed_by_id
 from microcosm.frame import Frame, copy_for_pandas_writes
 from microcosm.frame.units import US_SCHEMA
 
@@ -141,7 +146,9 @@ __all__ = [
     "ACS_LOCAL_SSI_MEDICAID_TAKE_UP_GATE_NAME",
     "ACS_LOCAL_SSI_MEDICAID_TAKE_UP_ISSUE",
     "ACS_LOCAL_SSI_MEDICAID_TAKE_UP_METHOD",
+    "ACS_LOCAL_SSI_MEDICAID_TAKE_UP_READS",
     "ACS_LOCAL_SSI_TAKE_UP_COLUMN",
+    "EngineValues",
     "acs_local_ssi_medicaid_take_up_assignment",
     "acs_local_ssi_medicaid_take_up_signal_gate",
     "with_acs_local_ssi_medicaid_take_up",
@@ -207,8 +214,43 @@ _STATE_NUMBERS = (
     "hins4_keep_probability",
 )
 
-#: Person-aligned engine values over a view of the ACS households.
-EngineValues = Callable[[Frame], np.ndarray]
+#: The columns the stage reads of the frame, by table, besides each table's
+#: ID, the person table's memberships and the person origin tag. It builds no
+#: view of the rows: its engine callables do (:data:`EngineValues`).
+ACS_LOCAL_SSI_MEDICAID_TAKE_UP_READS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "person": (
+            _SSI,
+            _MEDICAID,
+            _AGE,
+            _REPORTED_SSI,
+            _MEDICAID_COVERAGE,
+            "SPORDER",
+        ),
+        "household": ("SERIALNO", _STATE),
+    }
+)
+
+#: The person columns the step copies for the ACS persons: their IDs and
+#: households, besides the columns it reads, but no whole person row.
+_ACS_ROW_COLUMNS: tuple[str, ...] = (
+    "person_id",
+    "person_household_id",
+    *(
+        column
+        for column in ACS_LOCAL_SSI_MEDICAID_TAKE_UP_READS["person"]
+        if column != _AGE
+    ),
+)
+
+#: An engine pre-pass over the households of the masked persons. The stage
+#: hands a boolean mask over the frame's person rows and the person columns
+#: to set on that view, each a Series indexed by ``person_id``, never a
+#: frame; the callable builds the view from the frame it holds
+#: (:func:`~microcosm.build.us_runtime.take_up_engine_view.take_up_engine_view`)
+#: and returns one value per masked person, as a Series indexed by
+#: ``person_id``. The stage places the values by person ID.
+EngineValues = Callable[[np.ndarray, Mapping[str, pd.Series]], pd.Series]
 
 
 def _boolean_cells(values: pd.Series) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -368,15 +410,15 @@ def _donor_contribution(
     flags) when the engine evaluates the donor households: the product the
     engine gates receipt on. Each is summed on this frame's pre-calibration
     person weight, which pool assembly already scaled by ``1 - acs_share``.
-    The donor view is freed before the ACS view is built, so the pre-pass
-    never holds both.
+    The callables are handed the donor mask and no column to set, so they
+    evaluate the donor households with their stored cells.
     """
 
     counts = {"rows": int(donor.sum()), "ssi_candidate_rows": 0}
     counts["medicaid_eligible_rows"] = 0
     if not donor.any():
         return {}, {}, counts
-    rows = frame.table("person").loc[donor]
+    rows = frame.table("person").loc[donor, ["person_id", _SSI, _MEDICAID]]
     ssi_flags, ssi_present, ssi_invalid = _boolean_cells(rows[_SSI])
     medicaid_flags, medicaid_present, medicaid_invalid = _boolean_cells(rows[_MEDICAID])
     incomplete = int((~ssi_present | ssi_invalid).sum()) + int(
@@ -388,21 +430,18 @@ def _donor_contribution(
             "boolean; the donor rows' pooled recipients set the ACS residual "
             "targets, so they must be complete."
         )
-    view = frame.select(donor)
-    if not np.array_equal(
-        view.table("person")["person_id"].to_numpy(), rows["person_id"].to_numpy()
-    ):
-        raise ValueError(
-            "The donor engine view does not preserve the donor person order."
-        )
+    person_ids = rows["person_id"].to_numpy()
     uncapped = _engine_values(
-        uncapped_ssi, view, rows=len(rows), label="donor uncapped_ssi"
+        uncapped_ssi, donor, {}, person_ids=person_ids, label="donor uncapped_ssi"
     ).astype(np.float64)
     candidate = uncapped > 0.0
     eligible = _engine_values(
-        medicaid_eligibility, view, rows=len(rows), label="donor is_medicaid_eligible"
+        medicaid_eligibility,
+        donor,
+        {},
+        person_ids=person_ids,
+        label="donor is_medicaid_eligible",
     ).astype(bool)
-    del view
     donor_weights = weights[donor]
     counts["ssi_candidate_rows"] = int(candidate.sum())
     counts["medicaid_eligible_rows"] = int(eligible.sum())
@@ -414,14 +453,21 @@ def _donor_contribution(
 
 
 def _engine_values(
-    function: EngineValues, view: Frame, *, rows: int, label: str
+    function: EngineValues,
+    mask: np.ndarray,
+    columns: Mapping[str, pd.Series],
+    *,
+    person_ids: np.ndarray,
+    label: str,
 ) -> np.ndarray:
-    values = np.asarray(function(view))
-    if values.shape != (rows,):
-        raise ValueError(
-            f"The engine pre-pass returned {values.shape} {label} value(s) for "
-            f"{rows} person(s)."
-        )
+    """``function``'s values for the masked persons, placed by person ID in
+    the order of ``person_ids`` (the masked persons, in frame order)."""
+
+    values = placed_by_id(
+        function(mask, columns),
+        person_ids,
+        label=f"The engine pre-pass's {label} values",
+    )
     if values.dtype != np.bool_ and not np.isfinite(values.astype(np.float64)).all():
         raise ValueError(f"The engine pre-pass returned nonfinite {label} values.")
     return values
@@ -717,18 +763,18 @@ def with_acs_local_ssi_medicaid_take_up(
             reads them from the calibration registry.
         medicaid_state_targets: CMS state Medicaid enrollment counts
             (``state_fips``, ``target``), after reviewed substitutions.
-        uncapped_ssi: Returns December 2024 ``uncapped_ssi`` for every person
-            of the view it is given: first the donor households (their
-            stored flags), then the ACS households (missing take-up cells
-            reading ``True``).
+        uncapped_ssi: Returns December 2024 ``uncapped_ssi`` for every
+            masked person (:data:`EngineValues`): first the donor households
+            (their stored flags, no column handed), then the ACS households
+            (both take-up columns handed, missing cells reading ``True``).
         medicaid_eligibility: Returns 2024 ``is_medicaid_eligible`` for every
-            person of the view it is given: the donor households with their
-            own SSI flags, then the ACS households with SSI take-up now
-            assigned.
+            masked person: the donor households with their own SSI flags,
+            then the ACS households, handed the SSI take-up now assigned and
+            the same Medicaid take-up as the SSI pass.
         acs_local_ssi_band_relative_tolerance: The relative tolerance within
             which an enforced SSI band whose prior was count-truthful must
             deliver its residual count, as the SSI and Medicaid take-up
-            entries of ``us/gates.json`` declare it. The receipt records it;
+            entries of ``us/checks.json`` declare it. The receipt records it;
             it moves no draw.
         medicaid_substitutions: The reviewed CMS substitution records in
             effect, for the donor gate's staleness check.
@@ -743,7 +789,7 @@ def with_acs_local_ssi_medicaid_take_up(
             column are missing, an ACS household holds a non-ACS person, a
             donor take-up cell is missing, an ACS row lacks what its draw or
             anchor reads, the targets are malformed, or an engine callable
-            returns misaligned values.
+            returns values that are not one per masked person by person ID.
     """
 
     if frame.schema != US_SCHEMA:
@@ -757,19 +803,12 @@ def with_acs_local_ssi_medicaid_take_up(
         )
     absent = [
         column
-        for column in (
-            _SSI,
-            _MEDICAID,
-            _AGE,
-            _REPORTED_SSI,
-            _MEDICAID_COVERAGE,
-            "SPORDER",
-        )
+        for column in ACS_LOCAL_SSI_MEDICAID_TAKE_UP_READS["person"]
         if column not in person
     ]
     absent += [
         f"household.{column}"
-        for column in ("SERIALNO", _STATE)
+        for column in ACS_LOCAL_SSI_MEDICAID_TAKE_UP_READS["household"]
         if column not in household
     ]
     if absent:
@@ -799,7 +838,7 @@ def with_acs_local_ssi_medicaid_take_up(
         )
     bands = _age_band_values(age)
     state = _normalize_state_fips(frame.broadcast(_STATE).to_numpy())
-    rows = person.loc[acs]
+    rows = person.loc[acs, list(_ACS_ROW_COLUMNS)]
     person_ids = rows["person_id"].to_numpy()
     keys = _acs_draw_keys(household, rows)
     acs_age = age[acs]
@@ -827,20 +866,24 @@ def with_acs_local_ssi_medicaid_take_up(
         medicaid_eligibility=medicaid_eligibility,
     )
 
-    # Engine pre-pass over the ACS households only. ``select`` gives the view
-    # its own DataFrame objects, so columns assigned here stay on it: its
-    # missing take-up cells read True, as the engine default would. From
-    # policyengine-us 2.180.7 is_medicaid_eligible reads the children's
-    # Medicaid flags through the adult group's child-coverage test, so this
-    # pass can count a caretaker the final pass drops (module docstring).
-    view = frame.select(acs)
-    view_person = view.table("person")
-    if not np.array_equal(view_person["person_id"].to_numpy(), person_ids):
-        raise ValueError("The ACS engine view does not preserve the ACS person order.")
-    view_person[_SSI] = np.where(ssi_present, ssi_flags, True)
-    view_person[_MEDICAID] = np.where(medicaid_present, medicaid_flags, True)
+    # Engine pre-pass over the ACS households only, handed both take-up
+    # columns by person ID: missing take-up cells read True, as the engine
+    # default would. From policyengine-us 2.180.7 is_medicaid_eligible reads
+    # the children's Medicaid flags through the adult group's child-coverage
+    # test, so this pass can count a caretaker the final pass drops (module
+    # docstring).
+    medicaid_handed = pd.Series(
+        np.where(medicaid_present, medicaid_flags, True), index=person_ids
+    )
     uncapped = _engine_values(
-        uncapped_ssi, view, rows=len(rows), label="uncapped_ssi"
+        uncapped_ssi,
+        acs,
+        {
+            _SSI: pd.Series(np.where(ssi_present, ssi_flags, True), index=person_ids),
+            _MEDICAID: medicaid_handed,
+        },
+        person_ids=person_ids,
+        label="uncapped_ssi",
     ).astype(np.float64)
     candidate = uncapped > 0.0
     ssi_assigned, ssi_bands = _ssi_assignment(
@@ -856,12 +899,15 @@ def with_acs_local_ssi_medicaid_take_up(
         seed=int(seed),
     )
     # SSI receipt is a Medicaid eligibility category: evaluate it with the
-    # SSI flags this stage just assigned.
-    view_person[_SSI] = ssi_assigned
+    # SSI flags this stage just assigned. Only the SSI column differs from
+    # the SSI pass's, so a pooled run reuses that pass's batch files.
     eligible = _engine_values(
-        medicaid_eligibility, view, rows=len(rows), label="is_medicaid_eligible"
+        medicaid_eligibility,
+        acs,
+        {_SSI: pd.Series(ssi_assigned, index=person_ids), _MEDICAID: medicaid_handed},
+        person_ids=person_ids,
+        label="is_medicaid_eligible",
     ).astype(bool)
-    del view, view_person
     medicaid_assigned, medicaid = _medicaid_assignment(
         person_ids=person_ids,
         keys=keys,
@@ -892,7 +938,7 @@ def with_acs_local_ssi_medicaid_take_up(
         updated[_MEDICAID] = _filled(person[_MEDICAID], medicaid_missing, full_medicaid)
         result = frame.replace_tables(person=updated)
 
-    final = result.table("person").loc[acs]
+    final = result.table("person").loc[acs, [_SSI, _MEDICAID]]
     final_ssi, final_ssi_present, _ = _boolean_cells(final[_SSI])
     final_medicaid, final_medicaid_present, _ = _boolean_cells(final[_MEDICAID])
     receipt: dict[str, Any] = {
@@ -963,12 +1009,13 @@ def acs_local_ssi_medicaid_take_up_assignment(frame: Frame) -> pd.DataFrame:
     if tag not in person or person[tag].isna().any():
         raise ValueError(f"Missing person origin tags: {tag}.")
     acs = person[tag].eq(ACS_2024_1YR_SPINE).to_numpy(dtype=bool)
-    rows = person.loc[acs]
-    columns: dict[str, np.ndarray] = {"person_id": rows["person_id"].to_numpy()}
+    columns: dict[str, np.ndarray] = {
+        "person_id": person.loc[acs, "person_id"].to_numpy()
+    }
     for column in ACS_LOCAL_SSI_MEDICAID_TAKE_UP_COLUMNS:
-        if column not in rows:
+        if column not in person:
             raise ValueError(f"The frame has no {column}.")
-        flags, present, invalid = _boolean_cells(rows[column])
+        flags, present, invalid = _boolean_cells(person.loc[acs, column])
         if not present.all() or invalid.any():
             raise ValueError(
                 f"{column} is not a complete boolean on the ACS rows; run the "
@@ -1317,7 +1364,7 @@ def acs_local_ssi_medicaid_take_up_signal_gate(
     failed. Donor cells are graded for completeness and variation only; the
     donor release's own gates graded their values.
 
-    The three tolerances are the entry's in ``us/gates.json``, their only
+    The three tolerances are the entry's in ``us/checks.json``, their only
     source (microcosm#1585 item 11). A count-truthful band's expected
     delivery equals its residual by construction, so only a broken draw
     misses the band tolerance. A receipt residual may

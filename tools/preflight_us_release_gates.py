@@ -369,7 +369,7 @@ def _parser(*, selection_source_required: bool = True) -> argparse.ArgumentParse
             "The input-mass reference record of the national line's current "
             "build (tools/resolve_us_reference.py writes it; route A resolves "
             "it at --resolve). The parity-risk check runs the release's export "
-            "check on the pool against it, at the values us/gates.json pins "
+            "check on the pool against it, at the values us/checks.json pins "
             "(microcosm#2088). Omit to skip the parity-risk check."
         ),
     )

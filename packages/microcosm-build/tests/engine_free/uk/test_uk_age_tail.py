@@ -102,7 +102,7 @@ def _person_source_id_keyed_reference_ages(frame, *, seed: int = 0) -> np.ndarra
 class TestDraw:
     def test_the_pile_disperses_across_every_band(self) -> None:
         frame = _frame(n_piled=400)
-        receipt = disaggregate_uk_age_top_code(frame, band_populations=_BANDS)
+        frame, receipt = disaggregate_uk_age_top_code(frame, band_populations=_BANDS)
 
         ages = frame.table("person")["age"].to_numpy()
         assert receipt["piled_persons"] == 400
@@ -118,8 +118,10 @@ class TestDraw:
     def test_the_draw_is_deterministic_under_the_seed(self) -> None:
         first = _frame(n_piled=120)
         second = _frame(n_piled=120)
-        disaggregate_uk_age_top_code(first, band_populations=_BANDS, seed=0)
-        disaggregate_uk_age_top_code(second, band_populations=_BANDS, seed=0)
+        first, _ = disaggregate_uk_age_top_code(first, band_populations=_BANDS, seed=0)
+        second, _ = disaggregate_uk_age_top_code(
+            second, band_populations=_BANDS, seed=0
+        )
         assert np.array_equal(
             first.table("person")["age"].to_numpy(),
             second.table("person")["age"].to_numpy(),
@@ -128,8 +130,10 @@ class TestDraw:
     def test_a_different_seed_moves_the_draw(self) -> None:
         first = _frame(n_piled=120)
         second = _frame(n_piled=120)
-        disaggregate_uk_age_top_code(first, band_populations=_BANDS, seed=0)
-        disaggregate_uk_age_top_code(second, band_populations=_BANDS, seed=1)
+        first, _ = disaggregate_uk_age_top_code(first, band_populations=_BANDS, seed=0)
+        second, _ = disaggregate_uk_age_top_code(
+            second, band_populations=_BANDS, seed=1
+        )
         assert not np.array_equal(
             first.table("person")["age"].to_numpy(),
             second.table("person")["age"].to_numpy(),
@@ -141,12 +145,12 @@ class TestDraw:
         # former final-age draw exactly; later clones copy that rewritten age.
         candidate = _frame(n_piled=120)
         reference = _frame(n_piled=120)
-        reference.table("person")["person_source_id"] = reference.table("person")[
-            "person_id"
-        ]
+        reference = reference.with_columns(
+            "person", person_source_id=reference.table("person")["person_id"]
+        )
         expected = _person_source_id_keyed_reference_ages(reference)
 
-        disaggregate_uk_age_top_code(candidate, band_populations=_BANDS)
+        candidate, _ = disaggregate_uk_age_top_code(candidate, band_populations=_BANDS)
 
         assert np.array_equal(candidate.table("person")["age"], expected)
 
@@ -156,10 +160,12 @@ class TestDraw:
         # is lost by keeping the dtype.
         as_float = _frame(n_piled=60)
         as_int = _frame(n_piled=60)
-        as_int.table("person")["age"] = as_int.table("person")["age"].astype("int64")
+        as_int = as_int.with_columns(
+            "person", age=as_int.table("person")["age"].astype("int64")
+        )
 
-        disaggregate_uk_age_top_code(as_float, band_populations=_BANDS)
-        disaggregate_uk_age_top_code(as_int, band_populations=_BANDS)
+        as_float, _ = disaggregate_uk_age_top_code(as_float, band_populations=_BANDS)
+        as_int, _ = disaggregate_uk_age_top_code(as_int, band_populations=_BANDS)
 
         assert as_int.table("person")["age"].dtype == np.dtype("int64")
         assert as_float.table("person")["age"].dtype == np.dtype("float64")
@@ -175,12 +181,12 @@ class TestDraw:
         bands[("MALE", "90_plus")] = 1e9
         bands[("FEMALE", "90_plus")] = 1e9
         frame = _frame(n_piled=200)
-        disaggregate_uk_age_top_code(frame, band_populations=bands)
+        frame, _ = disaggregate_uk_age_top_code(frame, band_populations=bands)
         assert frame.table("person")["age"].to_numpy()[2:].min() >= 90
 
     def test_the_receipt_records_what_it_did(self) -> None:
         frame = _frame(n_piled=60)
-        receipt = disaggregate_uk_age_top_code(frame, band_populations=_BANDS)
+        frame, receipt = disaggregate_uk_age_top_code(frame, band_populations=_BANDS)
         assert receipt["stage"] == "uk_age_tail_disaggregation"
         assert receipt["top_code"] == UK_AGE_TOP_CODE
         assert sum(receipt["assigned_unweighted"].values()) == 60
@@ -193,13 +199,15 @@ class TestDraw:
 class TestRefusals:
     def test_clone_provenance_refuses_a_late_position(self) -> None:
         frame = _frame(n_piled=10)
-        frame.table("person")["person_source_id"] = frame.table("person")["person_id"]
+        frame = frame.with_columns(
+            "person", person_source_id=frame.table("person")["person_id"]
+        )
         with pytest.raises(ValueError, match="before person_source_id"):
             disaggregate_uk_age_top_code(frame, band_populations=_BANDS)
 
     def test_an_already_disaggregated_surface_is_refused(self) -> None:
         frame = _frame(n_piled=10)
-        disaggregate_uk_age_top_code(frame, band_populations=_BANDS)
+        frame, _ = disaggregate_uk_age_top_code(frame, band_populations=_BANDS)
         with pytest.raises(ValueError, match="already has ages above"):
             disaggregate_uk_age_top_code(frame, band_populations=_BANDS)
 
@@ -224,6 +232,7 @@ class TestRefusals:
         frame = _frame(n_piled=4)
         person = frame.table("person")
         person.loc[person.index[-1], "gender"] = "OTHER"
+        frame = frame.replace_tables(person=person)
         with pytest.raises(ValueError, match="unexpected gender labels"):
             disaggregate_uk_age_top_code(frame, band_populations=_BANDS)
 
@@ -299,7 +308,13 @@ class TestStageTransform:
         transform = UKAgeTailStageTransform(stage=self._stage())
         frame = _frame(n_piled=50)
         returned = transform(frame)
-        assert returned is frame
+        # The stage returns a new frame with the reassigned ages, and the frame
+        # it was given keeps its top-coded ones (microcosm#2198).
+        top_coded_ages = [30.0, 55.0] + [float(UK_AGE_TOP_CODE)] * 50
+        assert frame.table("person")["age"].tolist() == top_coded_ages
+        returned_ages = returned.table("person")["age"].to_numpy()
+        assert returned_ages[:2].tolist() == [30.0, 55.0]
+        assert returned_ages[2:].max() > UK_AGE_TOP_CODE
         assert transform.last_result is not None
         assert transform.last_result["piled_persons"] == 50
         assert transform.checkpoint_metadata()["evidence"] is transform.last_result

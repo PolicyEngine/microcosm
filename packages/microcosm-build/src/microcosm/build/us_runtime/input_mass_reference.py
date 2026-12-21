@@ -17,7 +17,7 @@ This module holds the US declarations:
   counts. ``tools/resolve_us_reference.py`` writes the record beside the
   run's copy of the reference. The record holds aggregates of a licensed
   build, so it is never committed;
-- the policy values, which ``us/gates.json`` pins;
+- the policy values, which ``us/checks.json`` pins;
 - the structural columns: engine inputs whose values are codes, not mass;
 - the register of reviewed exclusions, ``us/input_mass_reviewed_exclusions.json``.
 """
@@ -94,11 +94,11 @@ US_INPUT_MASS_REFERENCE_KIND = "us_input_mass_reference"
 #: ``release_lines``; one that names no line applies on it too.
 US_INPUT_MASS_RELEASE_LINE = "national"
 
-#: The reference kind ``us/gates.json`` names.
+#: The reference kind ``us/checks.json`` names.
 US_INPUT_MASS_REFERENCE_NAME = "current_build"
 
 #: The symmetric tolerance, the floor and the one-sided drop limit of the US
-#: export check, pinned from ``us/gates.json`` (María's ruling of 16 December
+#: export check, pinned from ``us/checks.json`` (María's ruling of 16 December
 #: 2026, microcosm#2088), set by the UK method of microcosm#1095. The
 #: tolerance is the exact largest drift between the 27 November 2026 certified
 #: build (``populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z``) and the
@@ -134,7 +134,7 @@ US_INPUT_MASS_STRUCTURAL_COLUMNS: frozenset[str] = frozenset(
     }
 )
 
-#: The comparison terms as ``us/gates.json`` declares them.
+#: The comparison terms as ``us/checks.json`` declares them.
 US_INPUT_MASS_TERMS_DECLARATION: Mapping[str, Any] = MappingProxyType(
     US_INPUT_MASS_TERMS.declaration()
 )
@@ -185,7 +185,7 @@ US_INPUT_MASS_REFERENCE_REGISTRY = MappingProxyType(
     {US_CURRENT_BUILD_REFERENCE.name: US_CURRENT_BUILD_REFERENCE}
 )
 
-#: The reference registry as ``us/gates.json`` declares it.
+#: The reference registry as ``us/checks.json`` declares it.
 US_INPUT_MASS_REFERENCE_REGISTRY_DECLARATION: Mapping[str, Mapping[str, str]] = (
     MappingProxyType(
         {

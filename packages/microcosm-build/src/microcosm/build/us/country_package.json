@@ -118,12 +118,17 @@
       "schema_id": "legacy_json"
     },
     {
-      "path": "gates.json",
+      "path": "checks.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },
     {
       "path": "input_mass_reviewed_exclusions.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "legacy_schema16_late_producer_schedule.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },
