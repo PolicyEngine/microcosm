@@ -72,6 +72,7 @@ from .. import (
     gates,
     ledger_targets,
     logit_level,
+    margin_rates,
     raking,
     replicate_strata,
     source_lineage,
@@ -146,6 +147,7 @@ from . import (
     pension_coherence,
     private_rent_localisation,
     property_localisation,
+    purchase_probability,
     qrf_gates,
     receipt_counts,
     regional_uprating,
@@ -358,13 +360,7 @@ _STAGE_HELPER_MODULES = {
         take_up_contract,
         stochastic_assignment,
     ),
-    "frs_household_draws": (
-        dfe_spring_term,
-        frs_take_up,
-        receipt_counts,
-        take_up_contract,
-        stochastic_assignment,
-    ),
+    "frs_household_draws": (stochastic_assignment,),
     # The FRS stages that read raw tabs, normalise their ids through frs_spine
     # and mint a pooled older year's ids in the copy-id table's vintage field
     # (microcosm#1765); the employment stage maps occupations to the shared codes, and
@@ -949,10 +945,21 @@ _STAGE_HELPER_MODULES = {
     ),
     # The purchases read the vendored HMRC Stamp Tax rows through the feed-pinned
     # reader and mark SDLT's regions from the FRS region map (microcosm#1095).
+    # The main home's rates are purchase_probability's, fitted through the
+    # shared margin_rates on the owners property_localisation marks from
+    # tenure_constants; the two flags' take-up signal receipt is frs_take_up's
+    # (microcosm#1521).
     "property_purchases": (
         *_FEED_FACT_MODULES,
         rowwise_geography,
         stochastic_assignment,
+        purchase_probability,
+        margin_rates,
+        property_localisation,
+        tenure_constants,
+        dfe_spring_term,
+        frs_take_up,
+        take_up_contract,
     ),
     # The bus travel donors also read published car availability as vendored
     # facts, and the recipients' HBAI gross income (microcosm#931).
@@ -1340,7 +1347,6 @@ _COUNTING_STAGES = frozenset(
         "frs_spine",
         "frs_take_up",
         "frs_person_draws",
-        "frs_household_draws",
         # The council-tax stage's module counts its bill provenance's receipt
         # in true source households (microcosm#931), and the Scottish level,
         # in the same module, bands its households (microcosm#1765).
@@ -1942,7 +1948,7 @@ def _fixture_implementations(source: Path) -> Mapping[str, object]:
                 contract=contract, stage=stages["frs_person_draws"]
             ),
             "frs_household_draws": UKFRSHouseholdDrawsStageTransform(
-                contract=contract, stage=stages["frs_household_draws"]
+                stage=stages["frs_household_draws"]
             ),
             "atomic_area_assign": UKAtomicAreaAssignStageTransform(
                 stage=stages["atomic_area_assign"], supports=supports
