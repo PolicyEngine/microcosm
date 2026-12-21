@@ -13002,6 +13002,8 @@ def _run_materialize_for_outputs(
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
+        # This fixture's staging has no pension columns.
+        "_require_local_pensions",
         "_require_staging_engine",
     ):
         monkeypatch.setattr(module, check, lambda *_a, **_k: None)
