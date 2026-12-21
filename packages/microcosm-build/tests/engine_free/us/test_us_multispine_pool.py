@@ -1175,7 +1175,9 @@ def test_every_pool_transfer_family_accepts_its_produced_physical_dtype(
     )
 
     assert len(targets) == 123
-    assert len(predictors) == 32
+    assert len(predictors) == 32 + len(
+        acs_transfer_module._IMMIGRATION_REQUIRED_FEATURES
+    )
     assert len(primary_predictor_sets) == 65
     primary_targets = tuple(
         (
@@ -1563,6 +1565,7 @@ def _cloned_pool_with_asec_entry_codes(*, source_years: list[int] | None) -> Fra
         "A_MARITL": 7,
         "A_SPOUSE": 0,
         "A_HSCOL": 0,
+        "A_LFSR": 7,
         "WSAL_VAL": 0.0,
         "SEMP_VAL": 0.0,
         "MCARE": 2,
@@ -2790,8 +2793,13 @@ def test_source_operator_chains_are_availability_aware_and_source_blind(
             name: str = operator_name,
             column: str = output,
             value: float = float(index + 1),
+            person_weight_scale: float = 1.0,
         ) -> Frame:
             calls.append(name)
+            if name == "with_us_immigration_inputs":
+                assert person_weight_scale > 1.0
+            else:
+                assert person_weight_scale == 1.0
             assert "us_spine_assembly_manifest" not in available.metadata
             assert not available.mass_log
             person = available.table("person")

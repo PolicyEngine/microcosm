@@ -1211,7 +1211,7 @@ engine that computed a baseline-branch reader, at every batch count.
 
 Tests pin the watched lists against the installed engine's formula sources,
 exercise each guard on a real engine, and compare the shipped baseline plans
-(20 smoke keys, 75 validation keys and 1 demographics key), served from the
+(22 smoke keys, 75 validation keys and 1 demographics key), served from the
 shared pass, against whole-file values on a small written H5 in three
 batches. On the same H5 another test checks that the shared baseline pass and
 the shared pre-OBBBA pass give the same bytes (values, weights and dtypes) as

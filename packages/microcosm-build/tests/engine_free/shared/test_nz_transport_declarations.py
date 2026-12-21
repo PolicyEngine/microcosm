@@ -686,7 +686,7 @@ _BRIDGE_AND_REGION = {
 # and prepare_transport_build passes all of them as create_outputs.
 _CREATE_INVENTORY = (
     paths_for("microcosm-build").tests
-    / "fixtures/nz/create_inventory_populace_us_48b9d479.json"
+    / "fixtures/nz/create_inventory_populace_us_e3d0758c.json"
 )
 # Columns the graph reads that CREATE on the pinned donor does not give. The
 # donor profile (d3058 rules 2, 4 and 5) now stages household.tenure,

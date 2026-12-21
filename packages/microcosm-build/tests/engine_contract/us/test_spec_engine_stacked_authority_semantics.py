@@ -70,7 +70,7 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
     assert projected == live
     assert stacked_identity_bytes(projected) == _canonical_bytes(live)
     assert projected["sha256"] == (
-        "f84558a7b117c733b65e66c9c6f7fdc68d2488c986c6c94b1fb449f0a7a428f6"
+        "0274bcce724437606be962755cafcbce6b0b5779db4c394fb01c9319f2c81e23"
     )
     assert {
         name: component["sha256"] for name, component in projected["components"].items()
@@ -85,7 +85,7 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
             "cacc6c11e114dbae3aaa2761cc6b3fcb1191cd9b689b1c2bd096614c51ebff8b"
         ),
         "late_producer_schedule": (
-            "0f1dd6cba5057a3b2f684e3a5a5b81c1fe574ae45d122df221242609288bc2b8"
+            "fa7d81be61fc0e5813ab8eca32636d9173f1999e3127c58e7cca9945f93a2381"
         ),
         "metric_registry": (
             "800abf1d594c623ab8af2ac0f94f426687f1d7fdcbf6b8c0ed1748a219f6597f"
@@ -188,7 +188,7 @@ def test_checkpoint_projection_is_field_and_byte_identical_to_live_oracle(
     ]
     assert (
         projected["pool_code"]["late_producer_schedule"]["schedule_sha256"]
-        == "154cd01420268146cb235816bb2585c13d9fdc2b1f0fdb52e01b18299ba83b52"
+        == "0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926"
     )
 
 

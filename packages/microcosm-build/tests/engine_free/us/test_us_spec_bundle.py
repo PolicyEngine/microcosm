@@ -167,11 +167,11 @@ def test_constant_derived_domain_counts_are_complete(
     assert len(compiled_schedule["waves"]) == 6
     assert (
         compiled_schedule["schedule_sha256"]
-        == '154cd01420268146cb235816bb2585c13d9fdc2b1f0fdb52e01b18299ba83b52'
+        == '0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926'
     )
     assert (
         compiled_schedule["payload_sha256"]
-        == 'd89291b74d17fde42740a633ec88e187238a3c3c042463548acb83bdabd6d49d'
+        == 'e81a44d2d8a34d2a57d42e458f27311da407718510d1c2e4cecfe154fb1370d3'
     )
 
     assert len(take_up["programs"]) == 24
@@ -283,7 +283,7 @@ def test_legacy_seed_vintage_and_publication_grammars_are_pinned(
         "identity_generation": 1,
         "seed_protocol": LEGACY_V1_1_PROTOCOL.id,
     }
-    assert len(LEGACY_V1_1_PROTOCOL.sites) == 55
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 81
     assert len(LEGACY_V1_1_PROTOCOL.streams) == 14
     assert LEGACY_V1_1_PROTOCOL.site("survey_sample_asec").default == 578
     assert LEGACY_V1_1_PROTOCOL.site("puf_live_aggregate_disaggregation").default == 0

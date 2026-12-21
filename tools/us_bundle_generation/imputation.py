@@ -884,6 +884,15 @@ def _normalise_transfer_execution(
         )
     )
     adult_care.pop("enabled")
+    humanitarian_immigration = deepcopy(
+        dict(
+            _mapping_like(
+                post_transfer["humanitarian_immigration"],
+                "humanitarian-immigration post-transfer contract",
+            )
+        )
+    )
+    humanitarian_immigration.pop("enabled")
     entry_clock = deepcopy(
         dict(
             _mapping_like(
@@ -931,6 +940,17 @@ def _normalise_transfer_execution(
                 ]
             },
             "contract": adult_care,
+        },
+        "humanitarian_immigration": {
+            "activation": {
+                "all_targets": list(
+                    _array_like(
+                        result["immigration_status_targets"],
+                        "immigration status targets",
+                    )
+                )
+            },
+            "contract": humanitarian_immigration,
         },
         "immigration_clock_age_bound": {
             "activation": {"all_targets": [str(entry_clock["target"])]},
@@ -2179,8 +2199,9 @@ def _assert_invariants(
     # compiled outputs (microcosm#776).
     # The federal pension share adds one optional allocation input, one
     # authored primary output, one compiled output, one retirement input
-    # and one optional-absence receipt (microcosm#2173).
-    expected_graph_counts = (2769, 94, 231, 36, 0, 216)
+    # and one optional-absence receipt (microcosm#2173). The humanitarian
+    # immigration statuses add six producer inputs (microcosm#767).
+    expected_graph_counts = (2775, 94, 231, 36, 0, 216)
     if graph_counts != expected_graph_counts:
         raise RuntimeError(
             "US producer graph input/output/absence counts changed: "

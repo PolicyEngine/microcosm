@@ -4219,13 +4219,16 @@ class TestDeclaredResources:
         assert tuple(stages) == ("load_populace_us_support_pool",)
         donor = stages["load_populace_us_support_pool"]
         (artifact,) = donor.artifacts
-        assert artifact["revision"] == (
-            "populace-us-2024-buildp-sparse-rmloss100-cae8640-20260728T011454Z"
+        assert artifact["locator"] == (
+            "releases/microcosm-us-2024-national/"
+            "populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z/"
+            "microcosm_us_2024.h5"
         )
+        assert artifact["revision"] == "03f441158180d89646a2c0c20df16aa959bd8284"
         assert artifact["sha256"] == (
-            "48b9d479fb4fd1c3537f9383ce4697d130b6f618658409d74f6233c43b994c7e"
+            "e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864"
         )
-        assert artifact["size_bytes"] == 462915783
+        assert artifact["size_bytes"] == 2594251268
         assert {"donor_country_code", "support_stratum"} <= set(donor.outputs)
         assert "US donor support records" in donor.survey
 

@@ -1303,14 +1303,14 @@ def test_the_contract_is_unchanged_off_the_lane(targets) -> None:
 #: immigration_clock_age_bound entry and the declared plan's discrete
 #: numeric targets gain years_since_us_entry.
 _DECLARED_PLAN_CONTRACT_SHA256 = (
-    "8fb9fec894d922a1a8ee4bb912415713792c02cc9f73b61b24a3b5680dfe3238"
+    "fbb0abe0a94b216afac99045286b0225978180609e1ed62e8c8866a46ff2b8ca"
 )
 _PASS_THROUGH_CONTRACT_SHA256 = (
-    "32b697b45a7b233b70b95bb9386c18453e1b4eb240ef2678f5aae54fbc7d92ed"
+    "0bd407dcd8c495ac4c0932afaf33ba441f0391cee8c3119525a855a49160b35d"
 )
 #: On the lane, the declared plan. Moving this is a contract change.
 _DECLARED_PLAN_LANE_CONTRACT_SHA256 = (
-    "5fda96dd2aa757a08ea55acda5aa07728a826d399d6eda25c38adc9dacaa4c2a"
+    "8e4b5017e25daa1ee499b1dd4ce31e67d066762ed6f5041544d490d24bc57f1f"
 )
 
 
