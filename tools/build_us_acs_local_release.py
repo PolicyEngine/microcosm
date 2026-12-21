@@ -2066,7 +2066,7 @@ def fill_reviewed_nulls(
         counts, rules, manifest_path=manifest_path, period=period, quiet=quiet
     )
     for entity in frame.entities:
-        apply_reviewed_fills(frame.table(entity), decision.fills[entity])
+        apply_reviewed_fills(frame.table(entity), decision.fills_of(entity))
     return decision.entries, decision.drift_warnings
 
 
@@ -2239,11 +2239,12 @@ def count_reviewed_nulls(
     """Count the nulls of one table, or of some of its rows or columns.
 
     ``columns`` is a table, or a mapping of column names to values, and
-    ``tags`` is the origin tag column for the same rows, or ``None``. Counts each column
-    that :func:`decide_reviewed_fills` reads: the engine inputs, and the
-    columns whose nulls are refused before the register is read. Each
-    registered column's fill is also tried on these rows, whether or not they
-    hold a null, because the column is filled on every row once any row of the
+    ``tags`` is the origin tag column for the same rows, or ``None``. Counts
+    each column that :func:`decide_reviewed_fills` reads: the engine inputs,
+    and the columns whose nulls it refuses before anything else (the
+    :data:`NEVER_DEFAULT_FILLED` and ESI premium columns). Each registered
+    column's fill is also tried on these rows, whether or not they hold a
+    null, because the column is filled on every row once any row of the
     table has one. Changes nothing and refuses nothing.
     """
 
@@ -2291,7 +2292,7 @@ def _reviewed_fill_failure(
         return None
     try:
         fill, _kind = _registered_fill(column, context)
-        _filled_values(values, fill.fill_value, fill.value_type)
+        _reviewed_filled_values(values, fill)
     except Exception as error:
         error.add_note(f"Raised by the reviewed-null fill of {entity}.{column}.")
         pending, seen = [error], set()
@@ -2320,10 +2321,15 @@ class ReviewedFill(NamedTuple):
 class ReviewedFillDecision(NamedTuple):
     """The decided fills of every table, and what the manifest records."""
 
-    #: Entity -> column -> fill, for every entity.
+    #: Entity -> column -> fill, for each table with a column to fill.
     fills: dict[str, dict[str, ReviewedFill]]
     entries: list[dict]
     drift_warnings: list[dict]
+
+    def fills_of(self, entity: str) -> Mapping[str, ReviewedFill]:
+        """One table's fills, empty for a table with nothing to fill."""
+
+        return self.fills.get(entity, {})
 
 
 def _registered_fill(
@@ -2349,16 +2355,16 @@ def decide_reviewed_fills(
     """Decide every table's fills at once, or refuse.
 
     ``counts`` holds what :func:`count_reviewed_nulls` returned for each table
-    or part of one; a column's counts are summed here. Refuses, in this order:
-    a null in a :data:`NEVER_DEFAULT_FILLED` column; an unassigned ESI
-    premium; what reading the rules refused (a summary without a register, or
-    a register naming a declared source input); and the first failing fill of
-    a registered column with nulls, by entity and then column name. Then it
-    writes the manifest, if given a path, and refuses a null in an
-    unregistered or declared input.
+    or part of one; a column's counts are summed here. The tables are taken
+    in the order the counts first name them, and each table's columns by
+    name. Refuses, in this order: a null in a :data:`NEVER_DEFAULT_FILLED`
+    column; an unassigned ESI premium; the error, if any, that reading the
+    rules raised (a missing or unreadable summary, a summary without a
+    register, a register naming a declared source input, or an engine that
+    fails to list its variables); and the first failing fill of a registered
+    column with nulls. Then it writes the manifest, if given a path, and
+    refuses a null in an unregistered or declared input.
     """
-
-    from microcosm.frame.units import US_SCHEMA
 
     totals: dict[tuple[str, str], ReviewedNullCount] = {}
     for part in counts:
@@ -2384,9 +2390,9 @@ def decide_reviewed_fills(
         raise rules.refusal
 
     context = rules.context
-    fills = {entity: {} for entity in US_SCHEMA.entities}
+    fills: dict[str, dict[str, ReviewedFill]] = {}
     entries, drift_warnings, violations = [], [], []
-    for entity in US_SCHEMA.entities:
+    for entity in dict.fromkeys(table for table, _column in totals):
         for column in sorted(name for table, name in totals if table == entity):
             count = totals[(entity, column)]
             if column not in context.input_names or not count.missing_rows:
@@ -2408,7 +2414,7 @@ def decide_reviewed_fills(
             recorded = int(context.register[(entity, column)]["missing_rows"])
             if count.fill_failure is not None:
                 raise count.fill_failure
-            fills[entity][column] = fill
+            fills.setdefault(entity, {})[column] = fill
             entry = {
                 "entity": entity,
                 "column": column,
@@ -2439,22 +2445,41 @@ def decide_reviewed_fills(
 def apply_reviewed_fills(table, fills: Mapping[str, ReviewedFill]) -> None:
     """Fill the decided columns of one table, or of some of its rows, in place.
 
-    ``fills`` is the entity's part of :attr:`ReviewedFillDecision.fills`. Each
-    of its columns gets the type that filling the whole table gives it, also
-    where these rows hold no null, so that every household batch ends with the
-    same types.
+    ``fills`` is the entity's part of the decision
+    (:meth:`ReviewedFillDecision.fills_of`).
+    Each column ends as it does when the whole table is filled, also where
+    these rows hold no null (:func:`_reviewed_filled_values`), so that every
+    household batch ends with the same values and types.
     """
 
     for column, fill in fills.items():
-        values = table[column]
-        filled = _filled_values(values, fill.fill_value, fill.value_type)
-        if fill.value_type is None and not values.isna().any():
-            # With no cast, a text default turns a number column into an
-            # object column only where it fills a null, so take the type that
-            # a null of this column gets.
-            null = values.iloc[:0].reindex([0])
-            filled = filled.astype(_filled_values(null, fill.fill_value, None).dtype)
-        table[column] = filled
+        table[column] = _reviewed_filled_values(table[column], fill)
+
+
+def _reviewed_filled_values(values, fill: ReviewedFill):
+    """``values`` filled and converted as in the whole column that holds them.
+
+    Filling a column that holds a null can change its type, for example a
+    number column to object for a text or Boolean default, before the
+    conversion to the variable's type. Values without a null, such as one
+    household batch of that column, first take the type a filled null of the
+    column gets, so that they convert, or fail to, as the whole column does.
+    NumPy floats converted to a Boolean or float variable skip that step:
+    they give the same values either way, and the object type costs about 20
+    times as much to convert.
+    """
+
+    if not values.isna().any():
+        null = values.iloc[:0].reset_index(drop=True).reindex([0])
+        filled_type = _filled_values(null, fill.fill_value, None).dtype
+        same_either_way = (
+            fill.value_type in (bool, float)
+            and not isinstance(values.dtype, pd.api.extensions.ExtensionDtype)
+            and values.dtype.kind == "f"
+        )
+        if filled_type != values.dtype and not same_either_way:
+            values = values.astype(filled_type)
+    return _filled_values(values, fill.fill_value, fill.value_type)
 
 
 def _filled_values(values, fill_value, value_type):
@@ -8433,8 +8458,7 @@ class _StreamedEntityPlan:
         result = {}
         for column, series in self.staged_series(columns).items():
             if column in self.fills:
-                fill_value, value_type = self.fills[column]
-                series = _filled_values(series, fill_value, value_type)
+                series = _reviewed_filled_values(series, self.fills[column])
             if isinstance(series.dtype, pd.BooleanDtype):
                 raise TypeError(
                     f"Staging column {self.entity}.{column} loaded as nullable "
@@ -8469,9 +8493,8 @@ class _StreamedEntityPlan:
             for column in staged:
                 chunk = rows.pop(column)
                 if column in self.fills:
-                    fill_value, value_type = self.fills[column]
-                    chunk = _filled_values(
-                        pd.Series(chunk, copy=False), fill_value, value_type
+                    chunk = _reviewed_filled_values(
+                        pd.Series(chunk, copy=False), self.fills[column]
                     ).to_numpy()
                 values[column] = chunk
         return {column: values[column] for column in columns}
@@ -8631,7 +8654,7 @@ def _streamed_calibrated_tables(
     )
     for entity, plan in plans.items():
         in_memory, copied = {}, {}
-        for column, fill in decision.fills[entity].items():
+        for column, fill in decision.fills_of(entity).items():
             fills = in_memory if column in plan.memory else copied
             fills[column] = fill
         apply_reviewed_fills(projected.table(entity), in_memory)
@@ -8685,10 +8708,9 @@ def _streamed_calibrated_tables(
                 plan.dtypes[column] = plan.reader.dtype(column)
             elif plan.fills[column].value_type in (bool, int, float):
                 # The fill casts to the variable's type whatever the values.
-                fill_value, value_type = plan.fills[column]
                 probe = pd.Series([np.nan], dtype=plan.reader.dtype(column))
-                plan.dtypes[column] = _filled_values(
-                    probe, fill_value, value_type
+                plan.dtypes[column] = _reviewed_filled_values(
+                    probe, plan.fills[column]
                 ).dtype
             else:
                 # A fill without a cast (an Enum or text default) leaves the

@@ -153,7 +153,7 @@ def test_batches_end_as_the_fill_of_the_whole_frame(
         for frame in batches:
             for entity in frame.entities:
                 _MODULE.apply_reviewed_fills(
-                    frame.table(entity), decision.fills[entity]
+                    frame.table(entity), decision.fills_of(entity)
                 )
         return decision.entries, decision.drift_warnings
 

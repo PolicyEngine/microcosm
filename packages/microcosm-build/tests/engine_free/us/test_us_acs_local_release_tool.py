@@ -4931,7 +4931,7 @@ def _fill_in_batches(module, batches, summary_path, manifest_path, inputs=_FILL_
     )
     for batch in batches:
         for entity in batch.entities:
-            module.apply_reviewed_fills(batch.table(entity), decision.fills[entity])
+            module.apply_reviewed_fills(batch.table(entity), decision.fills_of(entity))
     return decision
 
 
