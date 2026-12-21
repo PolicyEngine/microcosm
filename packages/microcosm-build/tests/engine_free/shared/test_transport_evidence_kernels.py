@@ -623,6 +623,9 @@ class TestImplementationHashes:
                 "microcosm.calibrate.hierarchy",
                 "microcosm.frame.schema",
                 "microcosm.frame.weights",
+                # microcosm#2198: Weights hands out read-only values.
+                "microcosm.frame.read_only",
+                "microcosm.frame.shared_columns",
                 "microcosm.graph.canonical",
                 "microcosm.build.transport.evidence_contract",
             ),
