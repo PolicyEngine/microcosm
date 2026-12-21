@@ -183,12 +183,19 @@ UK_TAKE_UP_SIGNAL_OUTPUTS = (
     ("person", UK_UNDER_TWO_USAGE_OUTPUT, UK_UNDER_TWO_USAGE_SIGNAL_KEY),
     ("person", "would_claim_marriage_allowance", "marriage_allowance"),
     ("person", "would_claim_scp", "scp"),
+    # The two purchase flags are drawn from each household's own rate, a
+    # stored column, which is the row's key here (microcosm#1521).
     (
         "household",
         "main_residential_property_purchased_is_first_home",
-        "first_time_buyer_rate",
+        "main_residence_first_purchase_share",
     ),
-    ("household", "property_purchased", "property_purchase_rate"),
+    ("household", "property_purchased", "main_residence_purchase_probability"),
+)
+#: The signal keys that name a stored rate column: the flag's target is the
+#: column's weighted mean, not a contract rate.
+UK_TAKE_UP_SIGNAL_RATE_COLUMNS = frozenset(
+    {"main_residence_first_purchase_share", "main_residence_purchase_probability"}
 )
 
 
@@ -199,7 +206,7 @@ def take_up_signal_outputs(columns: Iterable[str]) -> tuple[tuple[str, str, str]
     calibration (María's ruling of 2026-10-29, microcosm#1095): ``frs_take_up``
     draws the childcare flags and the under-2 usage, ``frs_person_draws`` the
     Marriage Allowance and Scottish Child Payment flags, and
-    ``frs_household_draws`` the property flags.
+    ``property_purchases`` the two purchase flags.
     """
 
     names = set(columns)
@@ -700,6 +707,7 @@ def uk_take_up_signal_gate(
     contract: UKTakeUpContract | None = None,
     maximum_share_deviation: float = 0.05,
     under_two_usage_maximum_share_deviation: float | None = None,
+    diagnostic_outputs: Iterable[str] = (),
 ) -> GateResult:
     """Require non-constant UK stochastic flags near contract target shares.
 
@@ -708,15 +716,42 @@ def uk_take_up_signal_gate(
     9-to-11-month row binds a thin cell of that draw's children, so the
     calibrated weights move the share further from its rates than they move
     any other flag's.
+
+    A flag named in ``diagnostic_outputs`` (``entity.output``) is measured and
+    recorded like every other, but it never fails the gate: what would have
+    failed it is listed under its details' ``diagnostic_findings``. The
+    packaged gate names the two main-home purchase flags (María's ruling of
+    2026-12-21, microcosm#1521). A name the gate does not measure is refused.
     """
 
+    if isinstance(diagnostic_outputs, str):
+        raise ValueError(
+            "diagnostic_outputs must list flags as entity.output, not one string."
+        )
+    diagnostic = frozenset(str(name) for name in diagnostic_outputs)
+    unmeasured = sorted(
+        diagnostic
+        - {f"{entity}.{output}" for entity, output, _ in UK_TAKE_UP_SIGNAL_OUTPUTS}
+    )
+    if unmeasured:
+        raise ValueError(
+            f"diagnostic_outputs names {unmeasured}, which the take-up signal "
+            "gate does not measure."
+        )
     resolved = contract if contract is not None else load_uk_take_up_contract()
     failures: list[str] = []
     details: dict[str, object] = {}
     for entity, output, key in UK_TAKE_UP_SIGNAL_OUTPUTS:
+        name = f"{entity}.{output}"
+        # A diagnostic flag's defects are recorded, never failed on.
+        found: list[str] = []
         measured = _measure_take_up_signal(frame, entity, output, key, resolved)
         if isinstance(measured, str):
-            failures.append(f"{entity}.{output}: {measured}")
+            found.append(f"{name}: {measured}")
+            if name in diagnostic:
+                details[name] = {"diagnostic": True, "diagnostic_findings": found}
+            else:
+                failures.extend(found)
             continue
         share, target = measured.share, measured.target
         bound = (
@@ -725,7 +760,7 @@ def uk_take_up_signal_gate(
             and under_two_usage_maximum_share_deviation is not None
             else maximum_share_deviation
         )
-        details[f"{entity}.{output}"] = {
+        row: dict[str, object] = {
             "weighted_share": share,
             "target": target,
             "absolute_deviation": abs(share - target),
@@ -733,27 +768,31 @@ def uk_take_up_signal_gate(
             "unique_count": measured.unique_count,
             "population_units": int(measured.population.sum()),
         }
+        details[name] = row
         if measured.nested_violations is not None:
             violations = measured.nested_violations
-            details[f"{entity}.{output}"]["extended_without_universal_units"] = (
-                violations
-            )
+            row["extended_without_universal_units"] = violations
             if violations:
-                failures.append(
-                    f"{entity}.{output}: {violations} benefit unit(s) claim the "
+                found.append(
+                    f"{name}: {violations} benefit unit(s) claim the "
                     "extended hours without the universal hours; the universal "
                     "flag is nested under would_claim_extended_childcare."
                 )
         if measured.unique_count < 2:
-            failures.append(
-                f"{entity}.{output}: constant column; stochastic take-up "
+            found.append(
+                f"{name}: constant column; stochastic take-up "
                 "assignment must not collapse to a universal default."
             )
         if abs(share - target) > bound:
-            failures.append(
-                f"{entity}.{output}: weighted share {share:.3f} differs from "
+            found.append(
+                f"{name}: weighted share {share:.3f} differs from "
                 f"contract target {target:.3f} by more than {bound:.3f}."
             )
+        if name in diagnostic:
+            row["diagnostic"] = True
+            row["diagnostic_findings"] = found
+        else:
+            failures.extend(found)
     return GateResult(
         name="take_up_signal",
         passed=not failures,
@@ -934,9 +973,12 @@ def uk_take_up_signal_receipt(
     frame: Frame,
     *,
     outputs: Iterable[tuple[str, str, str]],
-    contract: UKTakeUpContract,
+    contract: UKTakeUpContract | None,
 ) -> dict[str, object]:
     """The drawn flags' shares at the stage's weights, for its stage gate.
+
+    ``contract`` may be None where every output's target is a stored rate
+    column (:data:`UK_TAKE_UP_SIGNAL_RATE_COLUMNS`).
 
     The terminal ``uk_take_up_signal`` gate measures the same flags at the
     calibrated weights; a stage gate reads this receipt so that a draw defect
@@ -1010,9 +1052,15 @@ def uk_take_up_signal_receipt(
 def _target_share(
     table: pd.DataFrame,
     key: str,
-    contract: UKTakeUpContract,
+    contract: UKTakeUpContract | None,
     weights: np.ndarray,
 ) -> float:
+    if key in UK_TAKE_UP_SIGNAL_RATE_COLUMNS:
+        # The flag is drawn from the row's own rate (microcosm#1521).
+        rates = pd.to_numeric(table[key], errors="raise").to_numpy(dtype=float)
+        return float(np.average(rates, weights=weights))
+    if contract is None:
+        raise ValueError(f"The take-up signal target {key!r} needs the contract.")
     if key == "uc_childcare":
         return float(np.average(uc_childcare_rates(table, contract), weights=weights))
     if key == "universal_childcare":
