@@ -361,7 +361,11 @@ which is not in the repo. With the option on, corporation tax after credits
 falls to about 0.946 of HMRC's figure (0.992 in today's base), because once
 large companies' R&D is placed the model's credit doubles and is not tied to
 HMRC's cost of the relief. The default build does not net the credit; it
-still taxes it twice (about £1.25bn), a known fault left for its own step.
+still taxes it twice (about £1.25bn of tax on the credit), so corporation tax
+before credits reads 1.012 to 1.014 of HMRC's figure. That is a known fault
+left for its own opt-in step. With the same rule and floor, that step reaches
+about 1.005 to 1.007, not 1.000; the rest needs the R&D draw to take account
+of profit.
 
 The VAT formula that the steps' saved builds use was written in steps 2 and 3.
 Those lines are kept, word for word, in
