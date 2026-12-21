@@ -308,7 +308,13 @@ class TestStageTransform:
         transform = UKAgeTailStageTransform(stage=self._stage())
         frame = _frame(n_piled=50)
         returned = transform(frame)
-        assert returned is frame
+        # The stage returns a new frame with the reassigned ages, and the frame
+        # it was given keeps its top-coded ones (microcosm#2198).
+        top_coded_ages = [30.0, 55.0] + [float(UK_AGE_TOP_CODE)] * 50
+        assert frame.table("person")["age"].tolist() == top_coded_ages
+        returned_ages = returned.table("person")["age"].to_numpy()
+        assert returned_ages[:2].tolist() == [30.0, 55.0]
+        assert returned_ages[2:].max() > UK_AGE_TOP_CODE
         assert transform.last_result is not None
         assert transform.last_result["piled_persons"] == 50
         assert transform.checkpoint_metadata()["evidence"] is transform.last_result
