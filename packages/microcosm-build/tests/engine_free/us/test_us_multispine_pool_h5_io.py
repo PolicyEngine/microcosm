@@ -866,7 +866,7 @@ def _write_ready_pool(
                 include_zero_weight_clone=include_zero_weight_clone,
             )
         )
-        dag = _canonical_stacked_late_dag_receipt(
+        dag, pool_frame = _canonical_stacked_late_dag_receipt(
             pool_frame,
             immigration_reconciliation=immigration_reconciliation,
         )
@@ -1079,7 +1079,10 @@ def _write_gate_failed_pool(tmp_path: Path) -> Path:
 def _canonical_late_calibration_owner_receipt(
     frame: Frame,
     spec: post_transfer_calibration_runtime.PostTransferCalibrationSpec,
-) -> dict[str, object]:
+) -> tuple[dict[str, object], Frame]:
+    """The owner receipt of ``spec``'s calibration, and ``frame`` with the
+    calibrated target set."""
+
     table = frame.table(spec.entity)
     channel = table[support_channel_column(spec.entity)].astype(str)
     clone_index = pd.to_numeric(
@@ -1113,7 +1116,7 @@ def _canonical_late_calibration_owner_receipt(
         dtype=np.float64,
         copy=True,
     )
-    table[spec.target] = result_values
+    frame = frame.with_columns(spec.entity, **{spec.target: result_values})
     calibration = application.receipt
     scope = calibration["scope"]
     constraint: dict[str, object] = {"constraint": spec.special_constraint}
@@ -1183,7 +1186,7 @@ def _canonical_late_calibration_owner_receipt(
     }
     if spec.special_constraint == "adult_care_qualifying_one_per_tax_unit":
         owner["post_reconciliation"] = {"status": "verified_no_op"}
-    return owner
+    return owner, frame
 
 
 def _canonical_pregnancy_structural_receipt() -> dict[str, object]:
@@ -1219,8 +1222,9 @@ def _canonical_stacked_late_dag_receipt(
     frame: Frame,
     *,
     immigration_reconciliation: dict[str, object],
-) -> dict[str, object]:
-    """Build a signed fixture receipt over the live canonical contracts."""
+) -> tuple[dict[str, object], Frame]:
+    """Build a signed fixture receipt over the live canonical contracts, and
+    the frame with every calibrated target set."""
 
     schedule = stacked_spine_module.CANONICAL_US_LATE_PRODUCER_SCHEDULE
     schedule_receipt = stacked_spine_module._json_ready(
@@ -1351,7 +1355,7 @@ def _canonical_stacked_late_dag_receipt(
             )
         calibrated_keys = sorted(set(group_targets) & set(late_specs))
         for key in calibrated_keys:
-            group_targets[key]["post_transfer_calibration"] = (
+            group_targets[key]["post_transfer_calibration"], frame = (
                 _canonical_late_calibration_owner_receipt(frame, late_specs[key])
             )
         group_receipts[group.name] = {
@@ -1598,7 +1602,7 @@ def _canonical_stacked_late_dag_receipt(
         receipt,
         boundary="canonical stacked H5 fixture",
     )
-    return receipt
+    return receipt, frame
 
 
 def _strip_immigration_transfer_evidence(transfer: dict[str, object]) -> None:

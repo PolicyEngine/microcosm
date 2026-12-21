@@ -4458,7 +4458,7 @@ def test_acs_federal_subset_preserves_existing_draws_and_rejects_bad_donors(
         np.testing.assert_array_equal(
             result.frame.person[federal], result.frame.person[public] / 4
         )
-    donor.table("person")[federal] = donor.person[public] + 1.0
+    donor = donor.with_columns("person", **{federal: donor.person[public] + 1.0})
     with pytest.raises(ValueError, match="taxable_federal_pension_income"):
         transfer((public, federal))
 

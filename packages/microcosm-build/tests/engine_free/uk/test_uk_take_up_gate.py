@@ -136,15 +136,16 @@ def _defects(flag: str):
     """One frame per defect the gate knows, each on ``flag`` alone."""
 
     entity, output = flag.split(".")
-    constant = _frame()
-    constant.table(entity)[output] = True
+    constant = _frame().with_columns(entity, **{output: True})
     if output in MAIN_RESIDENCE_FLAG_COLUMNS:
         # The flag's target is its rate column's mean; all True at a rate of
         # 0.5 is constant and out of band at once.
         return {"constant column": constant}
     out_of_band = _frame()
     column = out_of_band.table(entity)[output]
-    out_of_band.table(entity)[output] = [True] * (len(column) - 1) + [False]
+    out_of_band = out_of_band.with_columns(
+        entity, **{output: [True] * (len(column) - 1) + [False]}
+    )
     return {"constant column": constant, "differs from": out_of_band}
 
 
@@ -191,8 +192,7 @@ def test_a_diagnostic_flag_s_defects_are_recorded_and_never_fail(flag: str) -> N
     assert clean.passed is True
     assert clean.details[flag]["diagnostic_findings"] == []
     other = "benunit.would_claim_targeted_childcare"
-    broken = _frame()
-    broken.table("benunit")["would_claim_targeted_childcare"] = True
+    broken = _frame().with_columns("benunit", would_claim_targeted_childcare=True)
     assert (
         uk_take_up_signal_gate(
             broken, contract=_Contract(), diagnostic_outputs=[flag]
@@ -237,8 +237,7 @@ def test_a_flag_is_diagnostic_at_the_terminal_gate_where_its_stage_gate_is() -> 
     binding = UK_GATE_REGISTRY["take_up_signal"]
     assert set(terminal.parameters) <= binding.parameter_keys
 
-    frame = _frame()
-    frame.table("household")["property_purchased"] = False
+    frame = _frame().with_columns("household", property_purchased=False)
     result = uk_take_up_signal_gate(
         frame, contract=_Contract(), **dict(terminal.parameters)
     )
@@ -348,9 +347,9 @@ class _OffRateContract(_Contract):
 def _off_rate_frame():
     """The fixture with the purchase probability 0.075 above the flag's share."""
 
-    frame = _frame()
-    frame.table("household")[MAIN_RESIDENCE_PROBABILITY_COLUMN] = 0.575
-    return frame
+    return _frame().with_columns(
+        "household", **{MAIN_RESIDENCE_PROBABILITY_COLUMN: 0.575}
+    )
 
 
 def test_take_up_gate_holds_under_two_usage_to_its_own_bound() -> None:
@@ -666,8 +665,14 @@ def test_a_flag_drawn_from_a_stored_rate_is_held_to_the_rate_s_weighted_mean() -
     from microcosm.build.uk_runtime.frs_take_up import uk_take_up_signal_receipt
 
     frame = _frame()
-    household = frame.table("household")
-    household[MAIN_RESIDENCE_PROBABILITY_COLUMN] = np.linspace(0.1, 0.5, len(household))
+    frame = frame.with_columns(
+        "household",
+        **{
+            MAIN_RESIDENCE_PROBABILITY_COLUMN: np.linspace(
+                0.1, 0.5, frame.n("household")
+            )
+        },
+    )
     receipt = uk_take_up_signal_receipt(
         frame, outputs=_stage_signal_outputs()["property_purchases"], contract=None
     )

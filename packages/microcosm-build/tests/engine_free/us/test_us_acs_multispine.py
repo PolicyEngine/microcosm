@@ -751,8 +751,7 @@ def test__given_tiny_frames__then_mapping_transfer_and_pool_interoperate(
 def test_code_free_base_has_zero_federal_pensions_on_both_spines(
     monkeypatch, tmp_path
 ) -> None:
-    base = _base_donor_frame()
-    base.person["taxable_public_pension_income"] = 0.0
+    base = _base_donor_frame().with_columns("person", taxable_public_pension_income=0.0)
     monkeypatch.setattr(
         acs_multispine,
         "build_acs_pums_unit_frame",

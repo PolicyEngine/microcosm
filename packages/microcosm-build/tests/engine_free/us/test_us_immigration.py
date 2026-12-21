@@ -1680,6 +1680,7 @@ class TestCompositionGate:
             person.loc[row, "immigration_status_str"] = "CUBAN_HAITIAN_ENTRANT"
             person.loc[row, "PENATVTY"] = 327
             person.loc[row, "PEINUSYR"] = 24
+        frame = frame.replace_tables(person=person)
 
         gate = us_immigration_composition_gate(
             time_period=TIME_PERIOD,
