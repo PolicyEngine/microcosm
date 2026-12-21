@@ -16,7 +16,9 @@ from scipy.optimize import minimize
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.ledger_targets import (
+    LedgerFactIndex,
     compile_ledger_target_references,
+    reference_fact_selectors,
     restamp_reference_period,
 )
 from microcosm.build.stochastic_assignment import (
@@ -34,7 +36,7 @@ from microcosm.build.uk_runtime.frs_take_up import (
     UK_TAKE_UP_DECLARED_SEEDS,
     nest_universal_childcare,
 )
-from microcosm.build.uk_runtime.ledger_targets import _candidate_facts_for_reference
+from microcosm.build.uk_runtime.ledger_targets import _compile_input
 from microcosm.build.uk_runtime.take_up_contract import (
     UKTakeUpContract,
     load_uk_take_up_contract,
@@ -183,13 +185,17 @@ def compile_childcare_targets(
     unknown = sorted(set(vintage_overrides) - set(declared))
     if unknown:
         raise ValueError(f"unknown childcare vintage override target ids: {unknown}")
+    fact_index = LedgerFactIndex.build(facts)
     specs = []
     for target_id in declared:
         reference = references[target_id]
         period = vintage_overrides.get(target_id, target_period)
         restamped = restamp_reference_period(reference, period)
+        candidates = fact_index.matching_any(reference_fact_selectors(restamped))
         compiled = compile_ledger_target_references(
-            _candidate_facts_for_reference(facts, restamped), [restamped], country="uk"
+            _compile_input(fact_index, restamped, candidates),
+            [restamped],
+            country="uk",
         )
         if len(compiled.specs) != 1:
             raise ValueError(f"{target_id} did not compile to exactly one target")
