@@ -1,14 +1,15 @@
 """Pooled materialize chunks of the US ACS local-area build (tracker task 2.5 · 1).
 
 The local-area release tool (``tools/build_us_acs_local_release.py``) computes
-its target matrix one household chunk at a time. It writes each chunk
-(:class:`LocalMaterializeChunk`), with every column the staging H5 stores for
-its households, to a household batch file of its own
-(:class:`~microcosm.build.us_runtime.household_batch_files.HouseholdBatchFiles`),
-decides the reviewed-null fills from every chunk's null counts and runs the
-nesting checks (tracker task 3.1 · 8), then runs the chunks in worker
-processes of the shared pool (:mod:`microcosm.build.worker_pool`), or in its
-own process from the same files:
+its target matrix one household chunk at a time. It runs the nesting checks,
+writes each chunk (:class:`LocalMaterializeChunk`), with every column the
+staging H5 stores for its households, to a household batch file of its own
+(:class:`~microcosm.build.us_runtime.household_batch_files.HouseholdBatchFiles`)
+and decides the reviewed-null fills from every chunk's null counts, refusing
+a failed fill before a failed nesting check (tracker task 3.1 · 8), then runs
+the chunks in worker processes of the shared pool
+(:mod:`microcosm.build.worker_pool`), or in its own process from the same
+files:
 
 - each worker reads only the files of the chunks it is given, fills each
   chunk's reviewed nulls, runs policyengine-us on it, checks the chunk's

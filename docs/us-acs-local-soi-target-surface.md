@@ -819,15 +819,19 @@ read from a file of its own:
   them, `MICROCOSM_LOCAL_MATERIALIZE_WORKERS=serial` included. Each chunk is
   pickled straight into its file, so its whole pickle is never held in
   memory, and before the first file the store asks for one and a half times
-  the files' estimated size free on the checkpoint directory's disk. The
-  same read counts each chunk's nulls in every column, the take-up columns
-  included, and tries each registered column's fill on it. The reviewed-null
-  fills are then decided from the summed counts, with the whole-frame fill's
-  refusals and `reviewed_null_fills.json` (`decide_reviewed_fills`): a
-  registered column whose fill fails in any chunk stops the stage, the first
-  in fill order, before `reviewed_null_fills.json` is written and before any
-  chunk runs. For several chunks, the nesting checks then run on the frame.
-  Next the stage refuses a staging H5 whose bytes changed while it was read,
+  the files' estimated size free on the checkpoint directory's disk. For
+  several chunks, the nesting checks run on the frame before the first file
+  is written, and a failure is kept, not raised, until the fills are
+  decided, so that a fill refusal comes first, as when the whole frame was
+  filled before the checks; a frame that fails a nesting check therefore has
+  every chunk file written before it is refused. The same read counts each
+  chunk's nulls in every column, the take-up columns included, and tries
+  each registered column's fill on it. The reviewed-null fills are then
+  decided from the summed counts, with the whole-frame fill's refusals and
+  `reviewed_null_fills.json` (`decide_reviewed_fills`): a registered column
+  whose fill fails in any chunk stops the stage, the first in fill order,
+  before `reviewed_null_fills.json` is written and before any chunk runs.
+  Then a kept nesting failure stops it. Next the stage refuses a staging H5 whose bytes changed while it was read,
   closes it and drops every reference to it, so that its decoded text
   columns leave memory before the chunks' pool is planned. It keeps only
   what the steps after the engine pass read (`frame_for_later_steps`): the
