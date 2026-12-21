@@ -2952,7 +2952,7 @@ def _with_structural(spec, rows):
     return spec
 
 
-@pytest.mark.parametrize(("country", "columns"), [("be", 13), ("nz", 16)])
+@pytest.mark.parametrize(("country", "columns"), [("be", 13), ("nz", 17)])
 def test_the_check_file_resource_keeps_the_structural_columns(country, columns) -> None:
     """The packaged check file is the ``checks`` resource (1.1 · 4). Its
     readers return nothing when the resource is missing, so a missed rename
