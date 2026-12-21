@@ -232,6 +232,13 @@ UK_FIRM_SECONDARY_THRESHOLD_GBP = 175.0 * 52
 #: Version of the ``uk_firms.receipt.json`` layout.
 UK_FIRM_BUILD_RECEIPT_SCHEMA_VERSION = 1
 UK_FIRM_TABLE_FILE = "uk_firms.parquet"
+#: The rule text ``rd_credit_netting`` writes into its receipt record.
+UK_FIRM_RD_CREDIT_NETTING_RULE = (
+    "with rd_credit_netting on, right after the R&D draw, "
+    "firm_taxable_trading_profit becomes max(T - 0.2 x "
+    "firm_qualifying_rd_expenditure, 0) on every row (RDX, rdx-seal.md "
+    "section 2; RB2's rule)"
+)
 UK_FIRM_RECEIPT_FILE = "uk_firms.receipt.json"
 #: With consumption_dir: the SIC division x COICOP division shares of
 #: household sales, written beside the table for the consumption match.
@@ -387,6 +394,7 @@ def build_uk_firm_dataset(
     large_firm_stratum: bool = False,
     large_firm_stratum_dir: str | Path | None = None,
     large_firm_stratum_spread: float | None = None,
+    rd_credit_netting: bool = False,
 ) -> dict[str, Any]:
     """Build the UK firm table and its receipt into ``output_dir``.
 
@@ -533,6 +541,15 @@ def build_uk_firm_dataset(
     stays the VAT base (at most 50 million pounds) and the table gains
     ``firm_turnover_outside_vat_base``. The receipt gains
     ``uk_firm_large_firm_stratum``; without the option nothing changes.
+    ``rd_credit_netting`` (step RDX; opt-in, off by default) nets the R&D
+    credit out of profit right after the R&D draw: on every row
+    ``firm_taxable_trading_profit`` becomes ``max(T - 0.2 x
+    firm_qualifying_rd_expenditure, 0)``, the large-firm stratum's rule. It
+    needs ``profit_dir`` and ``rd_tax_credits_dir`` and is refused with
+    ``large_firm_stratum``, which already nets the credit. It is not refused
+    with other options, but only T5-ph's recipe was judged. The receipt
+    gains ``uk_firm_rd_credit_netting`` and ``config.rd_credit_netting``;
+    without the option nothing changes.
     Returns ``table`` (the
     validated policyengine-uk firm table), ``receipt`` (the dict written as
     JSON), ``result`` (the ``UKFirmGenerationResult``), ``table_path`` and
@@ -575,6 +592,16 @@ def build_uk_firm_dataset(
             tax_totals_dir=tax_totals_dir,
             vat_composition_dir=vat_composition_dir,
         )
+    if rd_credit_netting:
+        if large_firm_stratum:
+            raise ValueError(
+                "rd_credit_netting is refused with large_firm_stratum, which "
+                "already nets the R&D credit out of profit."
+            )
+        if profit_dir is None or rd_tax_credits_dir is None:
+            raise ValueError(
+                "rd_credit_netting needs profit_dir and rd_tax_credits_dir."
+            )
     for name, directory in (
         ("public_sector_dir", public_sector_dir),
         ("profit_dir", profit_dir),
@@ -902,6 +929,17 @@ def build_uk_firm_dataset(
         netted_profit, stratum_rd_netting = net_uk_firm_large_firm_stratum_rd_credit(
             firms
         )
+        firms = population.update(
+            firms.assign(firm_taxable_trading_profit=netted_profit)
+        )
+    rd_credit_netting_record = None
+    if rd_credit_netting:
+        # RDX: the same netting, for the base without the stratum.
+        netted_profit, netting = net_uk_firm_large_firm_stratum_rd_credit(firms)
+        rd_credit_netting_record = {
+            **netting,
+            "rule": UK_FIRM_RD_CREDIT_NETTING_RULE,
+        }
         firms = population.update(
             firms.assign(firm_taxable_trading_profit=netted_profit)
         )
@@ -1381,6 +1419,9 @@ def build_uk_firm_dataset(
         )
         if stratum_rd_netting is not None:
             receipt["uk_firm_large_firm_stratum_rd_netting"] = stratum_rd_netting
+    if rd_credit_netting_record is not None:
+        receipt["config"]["rd_credit_netting"] = True
+        receipt["uk_firm_rd_credit_netting"] = rd_credit_netting_record
     receipt = _json_safe(receipt)
     receipt_path = output / UK_FIRM_RECEIPT_FILE
     receipt_path.write_text(
