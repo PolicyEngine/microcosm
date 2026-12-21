@@ -331,7 +331,8 @@ It was judged by a pre-registered rule: 20 draws against the full table's own
 tax totals and reforms. The rule, its tool and the result are in
 PolicyEngine/microcosm#2089.
 
-Large-firm stratum (opt-in; the re-baseline rule's part 1, not yet judged).
+Large-firm stratum (opt-in; judged as step RB2 on seeds 42 to 44 at spread
+1.193, every judged line holding; off by default).
 `uk_runtime/firm_large_firm_stratum.py` (`large_firm_stratum`,
 `large_firm_stratum_dir` and `large_firm_stratum_spread`) draws every ONS
 Table 12 body of 250+ staff as a record at weight 1 from published cells
@@ -340,8 +341,27 @@ with fixed shuffles and no seed. The rest is drawn without ONS's 250+ column
 and solved to the targets the stratum leaves. `firm_turnover` stays the VAT
 base, at most £50m; the rest of a body's turnover is the Microcosm-only
 `firm_turnover_outside_vat_base`. The spread has no default: the rule settles
-it in its part 2. The option is refused with every option outside T5-ph's
-recipe.
+it in its part 2 (1.193 was judged). The option is refused with every option
+outside T5-ph's recipe; a shorter recipe is not refused, but only the full
+recipe was judged.
+
+With the option on, and the profit and R&D options both present, right after
+the R&D draw `firm_taxable_trading_profit` becomes
+`max(T - 0.2 x firm_qualifying_rd_expenditure, 0)`, where `T` is the profit
+worked back from the allotted HMRC liability and 0.2 is policyengine-uk's
+merged-scheme R&D expenditure credit rate. policyengine-uk adds the credit to
+taxable profit, so without this the tax already in `T` would be charged again
+on the credit. Profit cannot go below zero, so where a claimant's credit is
+above `T` the excess stays taxed: corporation tax before credits reads about
+1.006 to 1.007 of HMRC's figure rather than 1.000. The receipt records this
+under `uk_firm_large_firm_stratum_rd_netting`. Its `credit_netted_gbp` is the
+whole credit of all claimants, including the part the floor leaves taxed
+(`credit_left_taxed_gbp`), and its rule text names the step's sealed note,
+which is not in the repo. With the option on, corporation tax after credits
+falls to about 0.946 of HMRC's figure (0.992 in today's base), because once
+large companies' R&D is placed the model's credit doubles and is not tied to
+HMRC's cost of the relief. The default build does not net the credit; it
+still taxes it twice (about £1.25bn), a known fault left for its own step.
 
 The VAT formula that the steps' saved builds use was written in steps 2 and 3.
 Those lines are kept, word for word, in
