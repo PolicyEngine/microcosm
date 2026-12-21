@@ -11,9 +11,9 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.pinned_inputs import read_pinned_columns, verify_pinned_file
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
-from microcosm.build.trace import sha256_file
 from microcosm.build.uk_runtime import copy_id_table
 from microcosm.build.uk_runtime.annuity_trust_column import (
     ANNUITY_AND_TRUST_INCOME_COLUMN,
@@ -1001,35 +1001,30 @@ def _read_pinned_tab(
 ) -> pd.DataFrame:
     """Read a size- and sha256-pinned tab with lower-cased column names.
 
-    ``columns`` (matched case-insensitively) reads only those columns, for wide
-    tabs where a full read costs gigabytes (the WAS round-8 person tab has
-    4,079 columns); every one must be present, and the pins are checked on the
-    whole file first either way.
+    The tab's path is resolved first, so a linked tab reads as the file it
+    links to, and that file is checked against the pins either way
+    (``pinned_inputs.verify_pinned_file``). ``columns`` (matched
+    case-insensitively) reads only those columns, a block of rows at a time
+    (``pinned_inputs.read_pinned_columns``), for wide or long tabs where a
+    full read costs gigabytes (the WAS round-8 person tab has 4,079 columns,
+    the NTS trip tab 1 GB); every one must be present once. The columns read
+    as text are converted afterwards as a whole read's are
+    (:func:`_numeric_columns`).
     """
 
     if not path.exists():
         raise FileNotFoundError(f"FRS spine tab is missing: {path}.")
-    expected_size = int(artifact["size_bytes"])
-    actual_size = path.stat().st_size
-    if actual_size != expected_size:
-        raise ValueError(
-            f"FRS spine tab {path.name} is {actual_size} bytes, "
-            f"not the pinned {expected_size}."
-        )
-    expected_sha = str(artifact["sha256"])
-    actual_sha = sha256_file(path)
-    if actual_sha != expected_sha:
-        raise ValueError(
-            f"FRS spine tab {path.name} hashes to {actual_sha}, "
-            f"not the pinned {expected_sha}."
-        )
+    resolved = Path(path).resolve()
     # The table, not the file name: an older vintage's administrative-data
     # tabs are named job_v2.tab and benefits_v2.tab (microcosm#1765).
     table = str(artifact.get("table") or path.stem)
     derived = _derived_columns(artifact, table)
     derived_names = {rule.column for rule in derived}
     if columns is None:
-        raw = pd.read_csv(path, sep="\t")
+        verify_pinned_file(resolved, artifact)
+        raw = pd.read_csv(resolved, sep="\t")
+        raw.columns = raw.columns.str.lower()
+        converted = raw.apply(pd.to_numeric, errors="coerce")
     else:
         requested = {str(column).lower() for column in columns}
         # A selective read derives only the derived columns it asks for, and
@@ -1038,34 +1033,51 @@ def _read_pinned_tab(
         wanted = (requested - derived_names) | {
             source for rule in derived for source in rule.sources
         }
-        # One pass over the selected columns: pandas' chunked parser
-        # mis-indexes a column whose type changes between chunks under a
-        # callable column filter, and raises IndexError on a long tab (FRS
-        # 2024-25 adult.tab). The values after the numeric conversion below
-        # are the chunked read's wherever that read succeeds.
-        raw = pd.read_csv(
-            path,
-            sep="\t",
-            usecols=lambda column: str(column).lower() in wanted,
-            low_memory=False,
-        )
-    raw.columns = raw.columns.str.lower()
-    if columns is not None:
-        if raw.columns.duplicated().any():
-            duplicates = sorted(set(raw.columns[raw.columns.duplicated()]))
-            raise ValueError(
-                f"{path.name} has duplicate column(s) after lower-casing: {duplicates}."
-            )
-        missing = sorted(wanted - set(raw.columns))
-        if missing:
-            raise ValueError(f"{path.name} is missing required column(s): {missing}.")
-    converted = raw.apply(pd.to_numeric, errors="coerce")
+        raw = read_pinned_columns(resolved, artifact, sorted(wanted))
+        raw.columns = raw.columns.str.lower()
+        converted = _numeric_columns(raw)
     if table == "job" and "salsac" in raw.columns:
         converted["salsac_raw"] = raw["salsac"].astype(str)
     # UCSTART is a month/day/year date, which numeric conversion would blank.
     if table == "benefits" and "ucstart" in raw.columns:
         converted["ucstart_raw"] = raw["ucstart"].astype("string")
     return harmonise_frs_tab(converted, derived)
+
+
+#: The text pandas reads as true or false by default.
+_TRUE_TEXT = frozenset({"True", "true", "TRUE"})
+_FALSE_TEXT = frozenset({"False", "false", "FALSE"})
+
+
+def _numeric_columns(text: pd.DataFrame) -> pd.DataFrame:
+    """Columns read as text, converted as a whole read of the tab converts them.
+
+    A whole read lets pandas type each column, then converts it to numbers
+    with ``errors="coerce"``. A column whose present values are all true or
+    false text is read as bool there, and stays bool when no value is
+    missing; with one missing it holds 1.0, 0.0 and NaN. Every other column's
+    text converts as pandas' own parse would: numbers to numbers, any other
+    text (a field of spaces, a date) to NaN.
+    """
+
+    converted = {}
+    for name in text.columns:
+        values = text[name]
+        present = values.notna()
+        truth_values = values[present]
+        if len(truth_values) and truth_values.isin(_TRUE_TEXT | _FALSE_TEXT).all():
+            is_true = values.isin(_TRUE_TEXT).to_numpy()
+            converted[name] = (
+                pd.Series(is_true, index=values.index)
+                if present.all()
+                else pd.Series(
+                    np.where(present.to_numpy(), is_true.astype(np.float64), np.nan),
+                    index=values.index,
+                )
+            )
+        else:
+            converted[name] = pd.to_numeric(values, errors="coerce")
+    return pd.DataFrame(converted, index=text.index)
 
 
 def mint_vintage_ids(table: pd.DataFrame, vintage_ordinal: int) -> pd.DataFrame:
