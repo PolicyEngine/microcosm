@@ -551,7 +551,7 @@ EXPECTED_HASHES = {
     # modules name us/checks.json.
     # microcosm#2239's lock move to scikit-learn 1.10.0 moves both again: each
     # QRF seed site's rng_version names the installed scikit-learn. No seed
-    # changes, and 1.10.0 imputes the same values as 1.9.1.
+    # changes.
     "seed_map": "6cb16bdd36247300e7d669125c00d81837c208c6f94039ca093d750982d0b986",
     "seed_protocol": "725608ce37fae53c00188ef4d363d21314ec7f622838596fae52bba6fc0db5de",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",

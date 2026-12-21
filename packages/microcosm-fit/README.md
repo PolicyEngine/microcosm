@@ -56,10 +56,19 @@ workspace lock holds 1.10.0. The sign classifier (the
 `HistGradientBoostingClassifier` that decides whether an imputed value is
 zero, positive or negative) is fitted with sample weights. 1.10 computes a
 weighted fit's bin edges with one call per input column (scikit-learn
-PR 34248), where 1.9 made one call per edge and sorted the column each time:
-a weighted fit on 55 columns of 207,692 rows bins them in 0.4 seconds of CPU
-time instead of 40, at the same edges, and imputes the same values as 1.9.1
-(microcosm#2239). 1.9 bins the classifier's inputs at new edges
+PR 34248), where 1.9 made one call per edge and sorted the column each time.
+Above 200,000 rows both versions bin a sample of 200,000 rows drawn in
+proportion to the weights, so the gain is in fits on 200,000 rows or fewer:
+a sign classifier given 207,692 rows and 55 columns fits on the 166,154 it
+does not hold out to stop its boosting, and bins them in 0.4 seconds of CPU
+time instead of 40, at the same edges (microcosm#2239). On the QRF test
+fixtures 1.10.0 imputes the same values as 1.9.1. 1.10 also rewrote
+`LogisticRegression`'s objective, so the multinomial logit in
+`microcosm.fit.categorical` gives probabilities that differ in their last
+bits: on the test fixtures the drawn categories are the same, and a few
+receipt values move by less than 1e-14 of their value. 1.10 deprecates
+`LogisticRegression`'s `C`, which `microcosm.fit.categorical` passes; 1.14
+removes it. 1.9 bins the classifier's inputs at new edges
 (scikit-learn PR 29641), and some tree splits moved, so 1.8 imputes other
 values for the same seed (microcosm#1893).
 

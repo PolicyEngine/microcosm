@@ -123,7 +123,9 @@ _RECORDED_DIGESTS: dict[tuple[str, str], dict[str, dict]] = {
 
 #: Versions of the libraries that compute the draws, which the digests are
 #: checked under: those ``uv.lock`` holds. The digests were recorded under
-#: scikit-learn 1.9.1; 1.10.0 gives the same tables (microcosm#2239).
+#: scikit-learn 1.9.1 and no longer match the current code on macOS arm64
+#: (microcosm#2210). On the same code 1.10.0 gives the tables that 1.9.1
+#: gives (microcosm#2239).
 _RECORDED_DEPENDENCIES = {
     "numpy": "2.4.6",
     "pandas": "3.0.3",

@@ -195,7 +195,9 @@ from test_support.microcosm_build.qrf_raw_priors import (
 
 #: ``table_bytes_digest`` of each output table, from ``transfer_acs_inputs``
 #: with scikit-learn 1.9.1 and quantile-forest 1.5.0 on this fixture, in memory
-#: and banked alike. scikit-learn 1.10.0 gives the same tables (microcosm#2239).
+#: and banked alike. They no longer match the current code on macOS arm64
+#: (microcosm#2210). On the same code scikit-learn 1.10.0 gives the tables
+#: that 1.9.1 gives (microcosm#2239).
 _RECORDED_DIGESTS: dict[tuple[str, str], dict[str, str]] = {
     ("Darwin", "arm64"): {
         "person": "b01028e55f2410eacbd196f1b967d89682d35015eb6f4d37be2dbf3adcf4079b",
@@ -206,7 +208,7 @@ _RECORDED_DIGESTS: dict[tuple[str, str], dict[str, str]] = {
 
 #: Versions of the libraries that compute the draws, which the digests are
 #: checked under: those ``uv.lock`` holds. The digests were recorded under
-#: scikit-learn 1.9.1; 1.10.0 gives the same tables (microcosm#2239).
+#: scikit-learn 1.9.1 (see ``_RECORDED_DIGESTS``).
 _RECORDED_DEPENDENCIES = {
     "numpy": "2.4.6",
     "pandas": "3.0.3",
