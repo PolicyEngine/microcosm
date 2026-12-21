@@ -75,6 +75,10 @@ from microcosm.diagnostics import (
     UK_WITHHELD_PUBLISHED_OPTIONS,
     parse_calibration_diagnostics,
 )
+from microcosm.diagnostics.check_constants import (
+    CHECK_FAIL_CLOSED_DETAIL_KEY_SET,
+    CHECK_OUTCOME_STATUS_SET,
+)
 
 __all__ = [
     "BE_RELEASES",
@@ -692,7 +696,9 @@ _UK_TERMINAL_GATE_DETAIL_FIELDS = {
 # Schema-5 gate-battery verification. Every constant here mirrors the shared
 # executor (microcosm.build.gate_battery) or the committed UK spec by name;
 # the data shard deliberately does not import the build shard, and the
-# build-shard sync tests hold each mirror in lockstep.
+# build-shard sync tests hold each mirror in lockstep. The outcome statuses and
+# the fail-closed detail keys are not mirrored: both shards read them from
+# microcosm.diagnostics.check_constants.
 # ---------------------------------------------------------------------------
 _UK_GATE_BATTERY_SCHEMA_VERSION = 5
 # Attestation 7 carries no HMAC-SHA256 signature fields (6 did): a report is
@@ -710,23 +716,12 @@ _UK_GATE_BATTERY_PHASES = (
     "local.end",
     "local_diagnostic.end",
 )
-_UK_GATE_BATTERY_STATUSES = frozenset(
-    {"passed", "failed", "not_applicable", "evidence_absent", "unreached"}
-)
 _UK_GATE_BATTERY_SHIPPABLE_STATUSES = frozenset({"passed", "not_applicable"})
 # The run policy a report and its attestation carry beside their schema 5 / 7
 # fields when the run used it: ``conditions`` when its manifest uses any, and
 # ``waivers`` when one is in force (GateBatteryRun._run_policy_record). A
 # report of a run with neither has exactly the schema's fields.
 _UK_GATE_BATTERY_RUN_POLICY_FIELDS = frozenset({"conditions", "waivers"})
-# Mirrors gate_battery._FAIL_CLOSED_DETAIL_KEYS: the detail keys only the
-# battery's fail-closed paths write on a failed outcome (the evaluator raised,
-# returned no GateResult or one under another name, or the gate's evidence
-# could not be attested). A waived failure ships only when its details carry
-# none of them: a failure its gate measured, not a gate that could not.
-_UK_GATE_BATTERY_FAIL_CLOSED_DETAIL_KEYS = frozenset(
-    {"evaluation_error", "evidence_error", "returned_type", "returned_gate"}
-)
 # Vintage pins over the committed uk/checks.json: the manifest digest covers
 # phase order and notes, the policy digest the reviewed thresholds, and the
 # fingerprint derives from the manifest digest. Editing the spec moves all
@@ -3358,12 +3353,20 @@ def _check_uk_gate_battery_run_policy(
 
 
 def _uk_gate_battery_fail_closed_keys(outcome: Mapping) -> list[str]:
-    """The fail-closed detail keys an outcome's details carry, sorted."""
+    """The fail-closed detail keys an outcome's details carry, sorted.
+
+    These are ``CHECK_FAIL_CLOSED_DETAIL_KEYS``: the detail keys only the
+    battery's fail-closed paths write on a failed outcome (the evaluator
+    raised, returned no GateResult or one under another name, or the gate's
+    evidence could not be attested). A waived failure ships only when its
+    details carry none of them: a failure its gate measured, not a gate that
+    could not.
+    """
 
     details = outcome.get("details")
     if not isinstance(details, Mapping):
         return []
-    return sorted(_UK_GATE_BATTERY_FAIL_CLOSED_DETAIL_KEYS & set(details))
+    return sorted(CHECK_FAIL_CLOSED_DETAIL_KEY_SET.intersection(details))
 
 
 def _uk_gate_battery_entry_ships(outcome: Mapping, *, waived: bool) -> bool:
@@ -3539,7 +3542,7 @@ def _check_uk_gate_battery_report(
             )
             continue
         status = outcome.get("status")
-        if status not in _UK_GATE_BATTERY_STATUSES:
+        if status not in CHECK_OUTCOME_STATUS_SET:
             failures.append(f"{owner}.status {status!r} is outside the taxonomy.")
             continue
         if status == "unreached":
@@ -6190,7 +6193,7 @@ def _check_uk_dense_gate_report(
             failures.append(f"{file} gate {entry_id!r} must be an object.")
             continue
         status = entry.get("status")
-        if status not in _UK_GATE_BATTERY_STATUSES:
+        if status not in CHECK_OUTCOME_STATUS_SET:
             failures.append(f"{file} gate {entry_id!r} has unknown status {status!r}.")
         expected_criticality = (
             "release_blocking"

@@ -14,6 +14,7 @@ from microcosm.calibrate.graph_evidence import (
     result_summary_data,
     summary_result,
 )
+from microcosm.diagnostics.check_constants import CHECK_OUTCOME_STATUSES
 from microcosm.graph import (
     compile_graph,
     publish_run_evidence,
@@ -178,7 +179,6 @@ def _size_summary(context: ArtifactSummaryContext) -> dict:
     return {"overview": summary}
 
 
-_GATE_STATUSES = ("passed", "failed", "not_applicable", "evidence_absent", "unreached")
 _GATE_ROW_FIELDS = ("id", "gate", "phase", "criticality", "status", "reason")
 _FULL_ENFORCEMENT_FIELDS = (
     "structural_failures",
@@ -199,7 +199,7 @@ def _gate_rows(report: object) -> tuple[list[dict], dict]:
     if not isinstance(outcomes, list):
         raise ValueError("Gate phase report has no outcome list.")
     rows = []
-    counts = dict.fromkeys(_GATE_STATUSES, 0)
+    counts = dict.fromkeys(CHECK_OUTCOME_STATUSES, 0)
     for outcome in outcomes:
         if not isinstance(outcome, dict) or outcome.get("status") not in counts:
             raise ValueError("Gate outcome has an unknown status.")
@@ -241,7 +241,7 @@ def _stage_reports_rows(stage_reports: object) -> tuple[list[dict], dict]:
     if not isinstance(stage_reports, list) or not stage_reports:
         raise ValueError("UK full gate report has no stage reports.")
     rows: list[dict] = []
-    counts = dict.fromkeys(_GATE_STATUSES, 0)
+    counts = dict.fromkeys(CHECK_OUTCOME_STATUSES, 0)
     stages = []
     for report in stage_reports:
         stage_rows, stage_overview = _gate_rows(report)
