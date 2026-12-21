@@ -69,12 +69,24 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # again through the module's attested bytes; no draw changes.
     # microcosm#1712 part B's SNAP state stage moves it again through the
     # seed protocol; without its three new arguments no draw changes.
+    # microcosm#453's child-disability stage moves it again through the seed
+    # protocol: it edits source_runtime and ssi_take_up, which legacy-v1
+    # attests. Its two draws join only legacy-v1.1, which this fixture doesn't
+    # select.
     # The immigration stage's entry clock and its new seed site,
     # immigration_arrival_year_draw (microcosm#776), move the immigration
     # stage's attested bytes and the seed protocol, and the clock's years
     # catalog unit moves the schema-set receipt.
+    # Taking the national gates' thresholds from us/gates.json alone
+    # (microcosm#1585 item 11) moves it again through the seed protocol.
+    # microcosm#2040's regularised sign gate, with microcosm.fit.categorical
+    # now attested, moves it again through the seed protocol.
+    # microcosm#1928's adult-band fence for the L0+refit arm, in ssi_take_up's
+    # docstring, moves it again through the seed protocol.
+    # The capital-gains tail reading its input tables without copying them moves
+    # it again through the seed protocol; no draw changes.
     assert first.spec_sha256 == (
-        '4fff8c489b3f3ec8fc61b60aa38e68bb9d33d20799d0f6b6bd899ffd18a09892'
+        'e85c7760ebe9ffaab1069ac38a466f851d249561f91ef3e79ad16a99bf448c2d'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

@@ -8,7 +8,7 @@ household batches once to files under the build's ``--out``, starts one pool,
 runs its per-batch function on one batch per unit in spawned workers, and
 places each batch's values by ID in batch order. These tests replace the five
 per-batch functions with engine-free stand-ins, in this process and in each
-worker (``test_support.microcosm_build.us_pooled_input_runs``), and require:
+worker (``test_support.microcosm_build.us_pool_stand_ins``), and require:
 
 - each run's output to be byte-identical to the run in this process, at one
   and three workers, on a frame whose rows are out of household order, with
@@ -56,7 +56,7 @@ from test_support.microcosm_build.us_input_batch_loops import (
     aca_target_tables,
     input_loop_identity_frame,
 )
-from test_support.microcosm_build.us_pooled_input_runs import (
+from test_support.microcosm_build.us_pool_stand_ins import (
     CALL_LOG,
     ENVIRONMENT_OPTIONS,
     FAILURES,
@@ -114,10 +114,9 @@ def _stand_ins(builder, monkeypatch):
     monkeypatch.setattr(
         worker_pool_module, "_free_memory_bytes", lambda: PLENTY_OF_FREE_MEMORY
     )
+    # The stand-ins include the ACA run's check for formula-owned columns,
+    # which would otherwise read the installed policyengine-us.
     install_stand_ins(builder, monkeypatch)
-    # The ACA run checks the frame for formula-owned columns against the
-    # installed policyengine-us before any batch; the stand-ins read none.
-    monkeypatch.setattr(builder, "_assert_no_formula_owned_columns", lambda frame: None)
 
 
 def _pooling(builder, out: Path, setting: str, **overrides):
@@ -662,14 +661,34 @@ def test_the_calibration_diagnostics_record_the_input_runs(
     assert "input_run_workers" not in builds[1]
 
 
-def test_the_build_s_runs_place_values_by_id_on_out_of_order_rows(builder) -> None:
-    """The stand-ins' values depend only on IDs, so this checks the placement
-    the pool's tests rely on: the identity frame's person rows are reversed
-    and its group IDs run against household order."""
+def test_the_build_s_runs_place_values_by_id_on_out_of_order_rows(
+    builder, monkeypatch
+) -> None:
+    """Each batch's values land on its own people, which the pool's tests rely
+    on: the identity frame's person rows are reversed and its group IDs run
+    against household order, and the stand-in's values differ from person to
+    person."""
 
+    returned: list[tuple[np.ndarray, np.ndarray]] = []
+    stand_in = builder._december_ssi_batch
+
+    def recorded(batch_frame, **options):
+        person_ids, uncapped = stand_in(batch_frame, **options)
+        returned.append((np.asarray(person_ids), np.asarray(uncapped)))
+        return person_ids, uncapped
+
+    monkeypatch.setattr(builder, "_december_ssi_batch", recorded)
     frame = input_loop_identity_frame()
     person_ids = frame.table("person")["person_id"].to_numpy()
     values = _run(builder, DECEMBER_SSI_RUN, frame)
-    expected = person_ids.astype(np.float64) * 10.25
-    expected[person_ids % 2 == 1] *= -1.0
-    np.testing.assert_array_equal(values, expected)
+    assert len(returned) == 3
+    by_person = {
+        int(person_id): value
+        for batch_ids, batch_values in returned
+        for person_id, value in zip(batch_ids, batch_values, strict=True)
+    }
+    assert sorted(by_person) == sorted(int(person_id) for person_id in person_ids)
+    assert len(set(by_person.values())) > 2
+    np.testing.assert_array_equal(
+        values, [by_person[int(person_id)] for person_id in person_ids]
+    )

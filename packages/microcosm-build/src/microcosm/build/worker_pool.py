@@ -1,8 +1,8 @@
 """A pool of spawned worker processes for household-batched engine work.
 
-The US build runs policyengine-us over its households one batch at a time.
-This pool runs those batches, or any other independent units of work, in
-separate worker processes and hands their results back in unit order, so a
+A build runs a country's engine over its households one batch at a time.
+This pool runs those batches, or any other independent units of a build's
+work, in separate worker processes and hands their results back in unit order, so a
 caller can join them (concatenate arrays, add totals) in exactly the order a
 single process would use and get byte-identical outputs.
 
@@ -11,8 +11,8 @@ How it works:
 * **Spawned workers.** Each worker is a fresh Python process started with the
   ``spawn`` start method. Engine objects never cross between processes; each
   worker builds its own. Workers must be processes, not threads, because every
-  policyengine-us construction sets a back-reference on the engine's shared
-  default rules (``us_runtime/engine_lifecycle.py``).
+  policyengine-core simulation sets a back-reference on its country
+  package's shared default rules (``us_runtime/engine_lifecycle.py``).
 * **Start-up data sent once per worker.** ``initializer(*initargs)`` runs once
   in each worker, and whatever it returns is passed to every unit that worker
   runs as ``unit_function(state, unit)``. ``initargs`` are pickled and sent

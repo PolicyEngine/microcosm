@@ -69,7 +69,11 @@ from microcosm.calibrate import TargetRegistry, calibrate
 from microcosm.frame import WeightKind
 from test_support.microcosm_build import uk_calibration_run as seam
 from test_support.microcosm_build import uk_rowwise_candidate as candidate
-from test_support.microcosm_build.telemetry import share_fake_hub
+from test_support.microcosm_build.telemetry import (
+    share_fake_hub,
+    started_step_ends,
+    steps_without_figures,
+)
 from test_support.microcosm_build.uk_calibration_run import (  # noqa: F401
     _cgt_projection,
 )
@@ -594,6 +598,90 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
         "published",
     ):
         assert phase in phases, phase
+
+
+def test_uk_national_role_records_each_step_s_memory_and_cpu_figures(
+    monkeypatch, tmp_path, fake_telemetry_emitters
+):
+    """Tracker task 3.2 · 2: the calibration plans its run with the survey
+    years and copies its spine's record names, read before the run starts,
+    and records each step's memory and CPU figures: on each step's end event,
+    in the figures file in its build folder's ``build/`` as each step ends,
+    and in its build record, which holds every step that ended before the
+    record's last write."""
+    pytest.importorskip("tables")
+    builder = candidate._load_builder_module()
+    input_h5, _registry, _artifact, _pin = _national_inputs(monkeypatch, tmp_path)
+    out = tmp_path / "national"
+
+    assert (
+        builder.main(_argv(input_h5, out, "--staging-local-only", "--epochs", "5")) == 0
+    )
+
+    [emitter] = fake_telemetry_emitters
+    assert emitter.start_options["record_stage_resources"] is True
+    plan = emitter.start_options["resource_plan"]
+    assert plan["household_recipe"] == {"survey_years": 1, "household_copies": 1}
+    assert "sample" not in plan
+    assert steps_without_figures(emitter.events) == []
+    ended = emitter.completed_stage_resource_use()
+    assert [entry["stage_id"] for entry in ended] == [
+        stage_id for stage_id, _details in started_step_ends(emitter.events)
+    ]
+    assert {"preflight", "calibrating", "build_record_creation"} <= {
+        entry["stage_id"] for entry in ended
+    }
+
+    record = json.loads((out / "build_record.json").read_text())
+    assert record["resource_plan"] == plan
+    block = record["stage_resource_use"]
+    assert block["memory_measure"] == "footprint"
+    recorded = block["stages"]
+    # Rewritten after the dataset's staging step, the last step the national
+    # role starts, has ended: the record holds every step, the first write's
+    # and the ones after it.
+    assert recorded == ended
+    assert recorded[-1]["stage_id"] == "dataset_staging"
+    assert "build_record_creation" in [entry["stage_id"] for entry in recorded]
+    assert block["run_tree_peak_footprint_bytes"] >= max(
+        entry["tree_peak_footprint_bytes"] for entry in recorded
+    )
+    figures = out / "build" / "stage-resource-use" / f"{record['build_id']}.json"
+    assert json.loads(figures.read_text()) == ended
+    # The figures file is no file of the published bundle.
+    _sums_verify(out)
+    sums = (out / "build" / "sha256sums.txt").read_text()
+    assert "stage-resource-use" not in sums and record["build_id"] + ".json" not in sums
+
+
+def test_uk_national_role_keeps_a_failed_step_s_figures_without_an_emitter(
+    monkeypatch, tmp_path, fake_telemetry_emitters
+):
+    """A refused register fails the calibration with no emitter to send to:
+    the failed step's figures still reach the figures file."""
+    pytest.importorskip("tables")
+    from test_support.microcosm_build.telemetry import configure_fake_emitter
+
+    configure_fake_emitter(monkeypatch, modules=())
+    builder = candidate._load_builder_module()
+    input_h5, _registry, _artifact, _pin = _national_inputs(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        full_targets,
+        "compile_uk_target_registry",
+        lambda facts, target_period: SimpleNamespace(
+            registry=None, unsupported=("dwp.uc.households",)
+        ),
+    )
+    out = tmp_path / "national"
+
+    assert builder.main(_argv(input_h5, out, "--no-staging")) == 1
+
+    [emitter] = fake_telemetry_emitters
+    assert not emitter.available
+    [figures] = (out / "build" / "stage-resource-use").iterdir()
+    entries = json.loads(figures.read_text())
+    assert entries == emitter.completed_stage_resource_use()
+    assert entries[-1]["status"] == "failed"
 
 
 def test_uk_national_role_solve_is_the_seam_solve(monkeypatch, tmp_path):

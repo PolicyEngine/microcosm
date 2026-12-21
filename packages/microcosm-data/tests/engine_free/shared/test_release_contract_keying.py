@@ -228,6 +228,7 @@ def test_registering_a_name_outside_the_local_area_grammar_admits_nothing(releas
         engine_class="UKSingleYearDataset",
         engine_package="policyengine-uk",
         release=release_id,
+        staged_bundle_repo="policyengine/populace-uk-private",
     )
     with mock.patch.dict(REGISTRY, {spec.key: spec}):
         assert not publishes_to_build_folder(release_id)

@@ -2580,7 +2580,7 @@ def _build_implementations(
             contract=contract, stage=stages["frs_person_draws"]
         ),
         "frs_household_draws": UKFRSHouseholdDrawsStageTransform(
-            contract=contract, stage=stages["frs_household_draws"]
+            stage=stages["frs_household_draws"]
         ),
         # Each clone's area, local authority and fuel-relief flag, drawn on
         # the toy conditioned supports before the draws, its BRMA in

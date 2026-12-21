@@ -56,11 +56,20 @@ child, and the processes of every worker pool. The module needs a Unix
 system (it reads ``resource``). Footprints and running descendants are read
 on macOS and Linux; on another Unix system no footprint is read and the CPU
 total is this process's and its waited-for children's only.
+
+The background thread reads the tree whether or not a stage is open, so the
+recorder also keeps the run's own peak, ``run_tree_peak_footprint_bytes``,
+which covers the work between stages too. A build that keeps a figures file
+(:class:`StageResourceFile`) adds each ended stage's entry to it, and may
+show the open stage's figures so far in it at each report, so a build that
+is stopped, for lack of memory say, still leaves the figures of every stage
+it ran.
 """
 
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import resource
 import sys
@@ -78,6 +87,8 @@ __all__ = [
     "MEMORY_MEASURE",
     "READING_INTERVAL_SECONDS",
     "REPORT_INTERVAL_SECONDS",
+    "RUNNING_STATUS",
+    "StageResourceFile",
     "StageResourceRecorder",
     "TreeFootprints",
     "descendant_pids",
@@ -107,6 +118,9 @@ FIGURE_NAMES: Final = (
     "footprint_readings",
     "wall_seconds",
 )
+#: The status of an open stage's entry, which a reading listener receives and
+#: a figures file shows until the stage ends.
+RUNNING_STATUS: Final = "running"
 _SECONDS_DIGITS: Final = 3
 _PROC: Final = Path("/proc")
 
@@ -469,9 +483,13 @@ class StageResourceRecorder:
     change; one stage is open at a time. :meth:`start_background_readings`
     starts a thread that reads the tree every ``reading_interval_seconds``
     and, every ``report_interval_seconds`` after a stage started, hands its
-    figures so far to ``report``. Each ended stage becomes an entry of
-    :meth:`completed_stages`, ``{"run_id", "stage_id", "status"}`` and the
-    figures, and is handed to each stage-end listener.
+    figures so far to ``report`` and, as a ``running`` entry, to each reading
+    listener. Each ended stage becomes an entry of :meth:`completed_stages`,
+    ``{"run_id", "stage_id", "status"}`` and the figures, and is handed to
+    each stage-end listener. The listeners are called one at a time, so a
+    stage's running entry never reaches a listener after its ended entry.
+    Every reading, with a stage open or not, counts towards
+    :attr:`run_tree_peak_footprint_bytes`.
 
     A stage's serial number tells one opening of a stage from another, so a
     report read for a stage that has since ended is recognised.
@@ -500,6 +518,11 @@ class StageResourceRecorder:
         self._serial = 0
         self._completed: list[dict[str, Any]] = []
         self._listeners: list[Callable[[dict[str, Any]], None]] = []
+        self._reading_listeners: list[Callable[[dict[str, Any]], None]] = []
+        #: Held while listeners run, apart from ``_lock``, which a listener's
+        #: work never waits for.
+        self._listener_lock = threading.Lock()
+        self._run_tree_peak: int | None = None
         self._finished = False
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -525,6 +548,18 @@ class StageResourceRecorder:
         with self._lock:
             return self._stage is not None and self._stage.serial == serial
 
+    @property
+    def run_tree_peak_footprint_bytes(self) -> int | None:
+        """The largest tree total at any reading of the run, between stages
+        too; ``None`` before any footprint was read."""
+        with self._lock:
+            return self._run_tree_peak
+
+    def _count_in_run(self, reading: TreeFootprints) -> None:
+        """Add ``reading`` to the run's peak; the caller holds ``_lock``."""
+        if reading.readable:
+            self._run_tree_peak = _larger(self._run_tree_peak, reading.tree_bytes)
+
     def start_stage(self, stage_id: str) -> None:
         """Open ``stage_id``, reading the tree's footprint and CPU total.
 
@@ -546,6 +581,7 @@ class StageResourceRecorder:
                 next_report_at=now + self._report_interval,
             )
             stage.add(reading)
+            self._count_in_run(reading)
             self._stage = stage
 
     def end_stage(self, status: str) -> dict[str, Any] | None:
@@ -561,29 +597,23 @@ class StageResourceRecorder:
         reading = self._read_footprints()
         cpu = self._read_cpu()
         now = self._clock()
-        with self._lock:
-            if self._stage is not stage:
-                return None
-            stage.add(reading)
-            figures = stage.figures(cpu, now)
-            entry = {
-                "run_id": self.run_id,
-                "stage_id": stage.stage_id,
-                "status": status,
-                **figures,
-            }
-            self._completed.append(entry)
-            self._stage = None
-            listeners = list(self._listeners)
-        for listener in listeners:
-            try:
-                listener(dict(entry))
-            except Exception as error:  # bookkeeping must never stop the build
-                print(
-                    f"warning: the entry of stage {stage.stage_id!r} could not be "
-                    f"kept ({type(error).__name__}: {error}); the build goes on.",
-                    file=sys.stderr,
-                )
+        with self._listener_lock:
+            with self._lock:
+                if self._stage is not stage:
+                    return None
+                stage.add(reading)
+                self._count_in_run(reading)
+                figures = stage.figures(cpu, now)
+                entry = {
+                    "run_id": self.run_id,
+                    "stage_id": stage.stage_id,
+                    "status": status,
+                    **figures,
+                }
+                self._completed.append(entry)
+                self._stage = None
+                listeners = list(self._listeners)
+            _call_listeners(listeners, entry)
         return figures
 
     def figures_so_far(self, serial: int | None) -> dict[str, Any] | None:
@@ -597,14 +627,16 @@ class StageResourceRecorder:
             return stage.figures(cpu, now)
 
     def take_reading(self) -> None:
-        """Read the tree's footprint into the open stage's peaks."""
+        """Read the tree's footprint into the run's peak, and into the open
+        stage's peaks when the stage open before the read is still open
+        after it: the tree is read outside the lock, so a reading taken
+        while one stage ends and the next starts counts in neither."""
         with self._lock:
             stage = self._stage
-        if stage is None:
-            return
         reading = self._read_footprints()
         with self._lock:
-            if self._stage is stage:
+            self._count_in_run(reading)
+            if stage is not None and self._stage is stage:
                 stage.add(reading)
 
     def due_report(self) -> tuple[str, int] | None:
@@ -636,6 +668,16 @@ class StageResourceRecorder:
         """Hand ``listener`` each stage's entry as the stage ends."""
         with self._lock:
             self._listeners.append(listener)
+
+    def add_reading_listener(self, listener: Callable[[dict[str, Any]], None]) -> None:
+        """Hand ``listener`` the open stage's entry so far at each report.
+
+        The entry's status is :data:`RUNNING_STATUS`. The background thread
+        calls it every ``report_interval_seconds`` after the stage started,
+        never once the stage has ended.
+        """
+        with self._lock:
+            self._reading_listeners.append(listener)
 
     def finish(self) -> None:
         """Open no stage from now on: the run has ended."""
@@ -676,7 +718,7 @@ class StageResourceRecorder:
     def _run(self) -> None:
         while not self._stop.wait(self._reading_interval):
             try:
-                self._read_and_report()
+                self.read_and_report()
             except Exception as error:  # a reading must never stop the build
                 if not self._warned:
                     self._warned = True
@@ -686,15 +728,47 @@ class StageResourceRecorder:
                         file=sys.stderr,
                     )
 
-    def _read_and_report(self) -> None:
+    def read_and_report(self) -> None:
+        """Take one reading and, when a report is due, hand the open stage's
+        figures so far to ``report`` and to each reading listener: what the
+        background thread does at each interval."""
         self.take_reading()
         due = self.due_report()
-        if due is None or self._report is None:
+        if due is None:
             return
         stage_id, serial = due
         figures = self.figures_so_far(serial)
-        if figures is not None:
+        if figures is None:
+            return
+        if self._report is not None:
             self._report(stage_id, serial, figures)
+        with self._listener_lock:
+            with self._lock:
+                listeners = list(self._reading_listeners)
+            if not listeners or not self.is_current(serial):
+                return
+            entry = {
+                "run_id": self.run_id,
+                "stage_id": stage_id,
+                "status": RUNNING_STATUS,
+                **figures,
+            }
+            _call_listeners(listeners, entry)
+
+
+def _call_listeners(
+    listeners: Sequence[Callable[[dict[str, Any]], None]], entry: Mapping[str, Any]
+) -> None:
+    """Hand each listener a copy of ``entry``; a failure warns and goes on."""
+    for listener in listeners:
+        try:
+            listener(dict(entry))
+        except Exception as error:  # bookkeeping must never stop the build
+            print(
+                f"warning: the entry of stage {entry['stage_id']!r} could not be "
+                f"kept ({type(error).__name__}: {error}); the build goes on.",
+                file=sys.stderr,
+            )
 
 
 def stage_resource_use_block(entries: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
@@ -704,3 +778,94 @@ def stage_resource_use_block(entries: Iterable[Mapping[str, Any]]) -> dict[str, 
         "reading_interval_seconds": READING_INTERVAL_SECONDS,
         "stages": [dict(entry) for entry in entries],
     }
+
+
+# ---------------------------------------------------------------------------
+# The per-stage figures file
+# ---------------------------------------------------------------------------
+
+
+class StageResourceFile:
+    """A JSON file of the ended stages' entries, kept as each stage ends.
+
+    The file is a list of entries in the order the stages ended, written
+    whole through a temporary file and a rename, as ``json.dumps(entries,
+    indent=1)``. A build's stage-end listener adds the ended stage
+    (:meth:`add`), or writes every stage that has ended (:meth:`replace`). A
+    build may register :meth:`show_running` as a reading listener: the file
+    then also shows the open stage's figures so far, as a last entry whose
+    status is :data:`RUNNING_STATUS`, which :meth:`entries` and the next write
+    leave out. A build whose stages can run in separate invocations drops a
+    stage's entries before it runs the stage again (:meth:`drop_stages`).
+
+    One object per file: a lock keeps its writes in order between the
+    build's thread and the recorder's.
+    """
+
+    def __init__(self, path: Path | str) -> None:
+        self.path = Path(path)
+        self._lock = threading.Lock()
+
+    def entries(self) -> list[dict[str, Any]]:
+        """The ended stages' entries, or none, with a warning, for a file
+        that cannot be read as a list of entries; none for a missing file."""
+        with self._lock:
+            return self._ended()
+
+    def add(self, entry: Mapping[str, Any]) -> None:
+        """Add an ended stage's entry after the others."""
+        with self._lock:
+            self._write([*self._ended(), dict(entry)])
+
+    def replace(self, entries: Iterable[Mapping[str, Any]]) -> None:
+        """Hold ``entries`` as the ended stages', in place of all it held."""
+        with self._lock:
+            self._write([dict(entry) for entry in entries])
+
+    def show_running(self, entry: Mapping[str, Any]) -> None:
+        """Show the open stage's figures so far after the ended stages'."""
+        with self._lock:
+            self._write([*self._ended(), {**entry, "status": RUNNING_STATUS}])
+
+    def drop_stages(self, stage_ids: Iterable[str]) -> bool:
+        """Remove the named stages' entries; whether any was removed.
+
+        The file is written only when an entry goes.
+        """
+        dropped = set(stage_ids)
+        with self._lock:
+            ended = self._ended()
+            kept = [entry for entry in ended if entry.get("stage_id") not in dropped]
+            if kept == ended:
+                return False
+            self._write(kept)
+            return True
+
+    def _ended(self) -> list[dict[str, Any]]:
+        if not self.path.is_file():
+            return []
+        try:
+            entries = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            entries = error
+        if not isinstance(entries, list) or not all(
+            isinstance(entry, dict) for entry in entries
+        ):
+            print(
+                f"warning: {self.path} holds no list of stage entries "
+                f"({type(entries).__name__}: {entries}); the stages ended before "
+                "this run are not recorded.",
+                file=sys.stderr,
+            )
+            return []
+        return [entry for entry in entries if entry.get("status") != RUNNING_STATUS]
+
+    def _write(self, entries: Sequence[Mapping[str, Any]]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_name(f".{self.path.name}.tmp")
+        try:
+            temporary.write_text(json.dumps(list(entries), indent=1), encoding="utf-8")
+            temporary.replace(self.path)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise

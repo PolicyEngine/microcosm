@@ -2749,9 +2749,14 @@ def _spi_income_uprating_factors(
     moved to 2023-24, which grow on the OBR's savings path from there; a
     savings column it left as it was (a tape that does not gross) grows on
     its engine index from the tape's year. None takes every rebased concept.
-    """
-    from policyengine_uk import CountryTaxBenefitSystem
 
+    The engine's indices are read through the UK donor-aging reader
+    (:func:`microcosm.build.uk_runtime.donor_aging.engine_indices`), which
+    reads a level only where the engine's own growth for the next year
+    confirms it; a level cast back from a later year is recorded under the
+    column's ``levels``.
+    """
+    from microcosm.build.uk_runtime import donor_aging as uk_donor_aging
     from microcosm.build.uk_runtime.hmrc_uprating import (
         UK_OBR_SAVINGS_INCOME_GROWTH_INDEX_CONCEPT,
         uk_obr_savings_income_level,
@@ -2761,9 +2766,7 @@ def _spi_income_uprating_factors(
         raise ValueError("SPI income cannot be rebased before its source year.")
     if set(SPI_INCOME_UPRATING_VARIABLES) != set(SPI_INCOME_QRF_OUTPUT_COLUMNS):
         raise ValueError("Every SPI income output needs an explicit uprating rule.")
-    system = CountryTaxBenefitSystem()
-    source = system.parameters(f"{SPI_DONOR_INCOME_YEAR}-01-01")
-    target = system.parameters(f"{year}-01-01")
+    indices = uk_donor_aging.engine_indices()
     factors = {}
     columns = {}
     for column, variable_name in SPI_INCOME_UPRATING_VARIABLES.items():
@@ -2794,26 +2797,34 @@ def _spi_income_uprating_factors(
             continue
         path = None
         factor = 1.0
+        levels = None
         if variable_name is not None:
-            variable = system.variables.get(variable_name)
-            if variable is None:
+            try:
+                path = indices.variable_index(variable_name)
+            except uk_donor_aging.DonorAgingError as error:
                 raise ValueError(
                     f"Missing SPI uprating variable {variable_name!r} for {column}."
-                )
-            path = getattr(variable, "uprating", None)
+                ) from error
             if not isinstance(path, str) or not path:
                 raise ValueError(f"Unsupported SPI uprating index for {column}.")
-            before, after = source, target
             try:
-                for part in path.split("."):
-                    before, after = getattr(before, part), getattr(after, part)
-            except AttributeError as error:
+                entries = [
+                    indices.read(path, period)
+                    for period in (SPI_DONOR_INCOME_YEAR, year)
+                ]
+            except ValueError as error:
                 raise ValueError(
                     f"Missing SPI uprating parameter {path!r} for {column}."
                 ) from error
-            if not np.isfinite([before, after]).all() or before <= 0 or after <= 0:
+            if not np.isfinite(entries).all() or min(entries) <= 0:
                 raise ValueError(f"SPI uprating index must be positive for {column}.")
+            (before, before_read), (after, after_read) = (
+                indices.level(path, SPI_DONOR_INCOME_YEAR),
+                indices.level(path, year),
+            )
             factor = float(after / before)
+            if "cast_back_from" in before_read or "cast_back_from" in after_read:
+                levels = {"from": before_read, "to": after_read}
         factors[column] = factor
         columns[column] = {
             "variable": variable_name,
@@ -2821,6 +2832,8 @@ def _spi_income_uprating_factors(
             "factor": factor,
             "basis": "model_index" if path else "held_nominal",
         }
+        if levels is not None:
+            columns[column]["levels"] = levels
         if variable_name in SPI_HISTORY_INDEX_DIFFERS_FROM_PROJECTION:
             columns[column]["dataset_projection_index"] = (
                 SPI_HISTORY_INDEX_DIFFERS_FROM_PROJECTION[variable_name]

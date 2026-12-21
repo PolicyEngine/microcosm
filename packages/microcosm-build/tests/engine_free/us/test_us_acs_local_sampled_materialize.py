@@ -38,7 +38,7 @@ from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     load_tool_module,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
+from test_support.microcosm_build.us_pool_stand_ins import (
     materialize_stand_in,
 )
 
@@ -143,6 +143,8 @@ def _staging_frame(
             "SEMP": semp,
             "ADJINC": np.full(person_count, 1_000_000.0),
             "self_employment_income_before_lsr": np.where(reports_semp, semp, 0.0),
+            "taxable_public_pension_income": zeros,
+            "taxable_federal_pension_income": zeros,
             "farm_operations_income": zeros,
             "partnership_self_employment_net_earnings": zeros,
             "sstb_self_employment_income_before_lsr": zeros,
@@ -293,8 +295,26 @@ def _write_staging(directory: Path, frame: Frame) -> Path:
     write_nullable_us_h5(
         frame, path, period=2024, artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND
     )
+    pensions = ["taxable_public_pension_income", "taxable_federal_pension_income"]
     path.with_suffix(".summary.json").write_text(
-        json.dumps({"reviewed_engine_input_nulls": []})
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [],
+                "transfer_coverage": {"registered_inputs": pensions},
+                "orchestration": {
+                    "provenance": {
+                        "imputed_inputs": [
+                            {
+                                "entity": "person",
+                                "column": column,
+                                "unmodeled_recipient_rows": 0,
+                            }
+                            for column in pensions
+                        ]
+                    }
+                },
+            }
+        )
     )
     for name in ("facts.jsonl", "ladder.npz"):
         (directory / name).write_bytes(f"invented {name}".encode())
@@ -302,11 +322,21 @@ def _write_staging(directory: Path, frame: Frame) -> Path:
 
 
 @pytest.fixture(scope="module")
-def small_staging(tmp_path_factory) -> Path:
-    return _write_staging(
-        tmp_path_factory.mktemp("small_staging"),
-        _staging_frame(households_per_stratum=_SMALL_STRATUM),
+def small_staging(tmp_path_factory, module) -> Path:
+    frame = _staging_frame(households_per_stratum=_SMALL_STRATUM)
+    # Put both amounts on an ACS person the 1% draw will retain.
+    drawn, _ = module.cd_surface.sample_staging_frame(
+        frame, fraction=0.01, seed=module.cd_surface.DEFAULT_SAMPLE_SEED
     )
+    person = drawn.table("person")
+    acs_ids = person.loc[person["person_spine"] == ACS_2024_1YR_SPINE, "person_id"]
+    pensioner = frame.table("person")["person_id"] == acs_ids.min()
+    frame = frame.with_columns(
+        "person",
+        taxable_public_pension_income=np.where(pensioner, 800.0, 0.0),
+        taxable_federal_pension_income=np.where(pensioner, 200.0, 0.0),
+    )
+    return _write_staging(tmp_path_factory.mktemp("small_staging"), frame)
 
 
 @pytest.fixture(scope="module")
@@ -377,8 +407,8 @@ def _run_materialize(
 ):
     """Run ``do_materialize`` on the staging fixture with invented targets.
 
-    The target surface, ladder populations, the staging summary's receipt
-    checks and the engine passes are stand-ins; everything before the draw
+    The target surface, ladder populations, staging receipt checks other
+    than pensions and the engine passes are stand-ins. Everything before the draw
     (the loads, the hours and self-employment refusals, ACS take-up and the
     draw) and the population targets, checkpoint and run identity are the
     real code. ``seen`` collects the frame materialize hands to the SSI and
@@ -433,8 +463,7 @@ def _run_materialize(
     monkeypatch.setattr(module, "state_admin_surface", lambda *_a, **_k: surface)
     monkeypatch.setattr(module, "population_ladder_input", lambda *_a, **_k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *_a: None)
-    # The staging summary's receipts of earlier staging steps are not what
-    # these tests check.
+    # Only the pension transfer uses the staging summary's real receipt check.
     for check in (
         "_require_local_immigration",
         "_require_local_work_disability",
@@ -612,6 +641,11 @@ def test_sampled_materialize_hands_on_the_whole_load_frame_and_receipts(
     )
     (handed_on,) = seen
     _assert_same_frame(handed_on, expected_frame)
+    if fraction in (0.01, 1.0):
+        person = handed_on.table("person")
+        pensioners = person.loc[person["taxable_public_pension_income"] > 0]
+        assert pensioners["taxable_public_pension_income"].tolist() == [800.0]
+        assert pensioners["taxable_federal_pension_income"].tolist() == [200.0]
     identity = json.loads((tmp_path / "checkpoint" / "run_identity.json").read_text())
     assert identity["acs_local_take_up"] == _json_ready(expected_take_up)
     assert identity["sampling"] == _json_ready(expected_sampling)

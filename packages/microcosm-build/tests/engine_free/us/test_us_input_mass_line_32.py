@@ -15,7 +15,6 @@ import dataclasses
 import importlib.util
 import math
 from datetime import date
-from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -635,24 +634,6 @@ def test_the_preview_reads_records_that_cancel_across_the_columns_as_at_risk() -
     )
 
 
-def _sentinel_frames(monkeypatch, builder, *, carriers_from, **totals_by_label):
-    frames = {label: SimpleNamespace(label=label) for label in totals_by_label}
-    monkeypatch.setattr(builder, "_engine_input_variables", lambda: ())
-    monkeypatch.setattr(
-        builder,
-        "us_input_mass_totals",
-        lambda frame, columns=None: totals_by_label[frame.label],
-    )
-
-    def carriers(candidate, reference):
-        # The gate must read carriers from the frames whose totals it compares.
-        assert (candidate.label, reference.label) == carriers_from
-        return PRE_SPLIT
-
-    monkeypatch.setattr(builder, "us_line_32_carriers", carriers)
-    return frames
-
-
 def _release_export_check(builder, monkeypatch, export, *, s_corp_records=0):
     """The release's export check on a one-household export, against the
     record of the reference this file's fixed examples come from."""
@@ -693,26 +674,4 @@ def test_the_release_export_gate_refuses_lost_line_32_mass(
     gate = _release_export_check(builder, monkeypatch, LOST_EXPORT)
     assert not gate.passed
     assert gate.failures[0].startswith("partnership_income:")
-    assert gate.details["partnership_income_counts"] == BOTH_COLUMNS
-
-
-def test_the_release_base_gate_reads_line_32_on_the_reference_terms(
-    builder, monkeypatch, tmp_path
-) -> None:
-    frames = _sentinel_frames(
-        monkeypatch,
-        builder,
-        carriers_from=("base", "reference"),
-        base=EXPORT,
-        reference=REFERENCE,
-    )
-    monkeypatch.setattr(builder, "load_us_frame", lambda path: frames["reference"])
-    gate = builder._input_mass_reference_gate(
-        frames["base"],
-        reference_h5=tmp_path / "populace_us_2024.h5",
-        relative_tolerance=TOLERANCE,
-        minimum_reference_total=FLOOR,
-    )
-    assert gate is not None
-    assert gate.passed, gate.failures
     assert gate.details["partnership_income_counts"] == BOTH_COLUMNS

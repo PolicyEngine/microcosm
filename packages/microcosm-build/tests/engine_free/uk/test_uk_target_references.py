@@ -2083,6 +2083,7 @@ def test_current_national_compile_parity_regenerates_and_passes_with_pinned_feed
     from microcosm.build.uk_runtime.battery_bindings import (
         _load_ledger_compile_parity_fixture,
     )
+    from microcosm.build.uk_runtime.ledger_targets import uk_fact_filter
 
     configured = os.environ.get("CHRONICLE_UK_FACTS")
     if not configured:
@@ -2091,12 +2092,16 @@ def test_current_national_compile_parity_regenerates_and_passes_with_pinned_feed
     if path.is_file():
         path = path.parent
     pin = load_uk_chronicle_feed()
+    # The national compiles read only the facts the national references and
+    # their required diagnostics select, as the national build does (3.2 · 3).
     artifact = load_ledger_consumer_artifact(
         path,
         expected_facts_sha256=pin.facts_sha256,
         expected_manifest_sha256=pin.manifest_sha256,
+        keep_fact=uk_fact_filter(national=True, local=False),
     )
     assert artifact.fact_row_count == pin.fact_row_count
+    assert len(artifact.facts) < artifact.fact_row_count
     for spec in RECEIPTS:
         if spec.surface != "national":
             continue

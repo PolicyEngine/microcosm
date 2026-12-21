@@ -1211,14 +1211,13 @@
       "notes": "Stage-time take-up signal gate (María's ruling of 2026-10-29, microcosm#1095): the Marriage Allowance and Scottish Child Payment flags frs_person_draws draws are measured where they are drawn, at the stage's household weights before calibration, against their contract targets within the terminal gate's bounds (0.05; the Scottish Child Payment target is the weighted mean of its under-6 and 6-plus rates). Calibration's drift cannot move them here, so a failure is a draw defect. The bounds are the terminal gate's until a spine build's receipt measures the stage-time deviations. The receipt withholds a share or target whose population rests on fewer than three source households (UKDS disclosure control), which the gate flags unchecked rather than failing (María's ruling of 2026-10-26), as the terminal gate still measures it at the calibrated weights; a synthetic smoke build records a failure without blocking on it (population_fact_check)."
     },
     {
-      "id": "uk_stage_frs_household_draws_take_up_signal",
+      "id": "uk_stage_property_purchases_take_up_signal",
       "gate": "stage_health",
-      "phase": "assembled",
-      "criticality": "release_blocking",
-      "evidence_absent_blocks": true,
+      "phase": "transferred",
+      "criticality": "diagnostic",
       "population_fact_check": true,
       "parameters": {
-        "stage": "frs_household_draws",
+        "stage": "property_purchases",
         "check": "take_up_signal",
         "maximum_share_deviation": 0.05,
         "outputs": [
@@ -1226,7 +1225,7 @@
           "household.property_purchased"
         ]
       },
-      "notes": "Stage-time take-up signal gate (María's ruling of 2026-10-29, microcosm#1095): the two flags frs_household_draws draws (the first-home flag and the main-residence purchase flag) are measured where they are drawn, at the stage's household weights before calibration, against their contract targets within the terminal gate's bounds (0.05). Calibration's drift cannot move them here, so a failure is a draw defect. The bounds are the terminal gate's until a spine build's receipt measures the stage-time deviations. The receipt withholds a share or target whose population rests on fewer than three source households (UKDS disclosure control), which the gate flags unchecked rather than failing (María's ruling of 2026-10-26), as the terminal gate still measures it at the calibrated weights; a synthetic smoke build records a failure without blocking on it (population_fact_check). The TV licence inputs are lcfs_consumption's since microcosm#2040, levelled to the BBC; that stage's receipt records their shares as a diagnostic."
+      "notes": "Stage-time take-up signal check of the two main-home purchase flags, a diagnostic since Mar\u00eda's ruling of 2026-12-21 (microcosm#1521): it records each flag's weighted share beside its target and names a defect, and it blocks nothing. It moved with its two flags from frs_household_draws to property_purchases (microcosm#1521), where Mar\u00eda's ruling of 2026-10-29 (microcosm#1095) had put the check: the first-home flag and the main-residence purchase flag are measured where they are drawn, at the stage's household weights before calibration, against the terminal gate's bound (0.05). Each flag is drawn from the household's own rate (main_residence_first_purchase_share and main_residence_purchase_probability), so its target is the weighted mean of that stored rate, not a flat contract rate. Calibration's drift cannot move them here, so a finding is a draw defect. The receipt withholds a share or target whose population rests on fewer than three source households (UKDS disclosure control), which the check flags unchecked (Mar\u00eda's ruling of 2026-10-26). The terminal uk_take_up_signal gate records the same two flags at the calibrated weights and does not fail on them either (its diagnostic_outputs). The fit of the rates to HMRC's tables is the stage's main_residence report, which no gate judges."
     },
     {
       "id": "uk_stage_childcare_copy_take_up_signal",
@@ -1552,6 +1551,8 @@
           "household.council_tax_band_observed",
           "household.main_residence_land_value",
           "household.main_residence_land_value_supplied",
+          "household.main_residence_purchase_probability",
+          "household.main_residence_first_purchase_share",
           "household.uk_total_corporate_wealth",
           "household.uk_total_private_pension_wealth",
           "household.uk_total_food_and_non_alcoholic_beverages_consumption",
@@ -1586,9 +1587,13 @@
       "criticality": "release_blocking",
       "parameters": {
         "maximum_share_deviation": 0.05,
-        "under_two_usage_maximum_share_deviation": 0.1
+        "under_two_usage_maximum_share_deviation": 0.1,
+        "diagnostic_outputs": [
+          "household.main_residential_property_purchased_is_first_home",
+          "household.property_purchased"
+        ]
       },
-      "notes": "Every contract-driven stochastic flag must be non-constant and have a weighted share within +/-0.05 of its contract target. would_claim_pc is measured by uk_stage_pension_credit_take_up instead (microcosm#1069 R9), would_claim_child_benefit and child_benefit_opts_out by uk_stage_child_benefit_take_up (microcosm#1063), and would_claim_uc by uk_stage_uc_take_up (microcosm#1334): frs_take_up and spi_benefit_coherence draw it at the contract rate, and uc_take_up redraws every entitled unit by award band and family type. would_claim_universal_childcare is nested under would_claim_extended_childcare, so its target is the nested marginal r_e + (1 - r_e) * r_u of the contract's conditional universal rate, and the gate fails on any benefit unit that claims the extended hours without the universal ones. max_free_entitlement_hours_used carries the under-2 usage draw: its share of persons with hours is measured over the children of DfE age 0 or 1 in units that claim the extended hours, against the weighted mean of their ages' contract rates (extended_childcare_age_0_usage, extended_childcare_age_1_usage), within +/-0.10: the DfE working-parent row at 9 to 11 months binds a thin cell of that draw's children, so the calibrated weights move the share from its rates where the spine's own weights hold it to them (ruling of 2026-10-25); tools/report_uk_childcare_realised_take_up.py records the share a file realises. María's ruling of 2026-10-29 (microcosm#1095) keeps this gate release-blocking on the calibrated shares and checks the same flags at their drawing stages too (uk_stage_frs_take_up_signal, uk_stage_frs_person_draws_take_up_signal and uk_stage_frs_household_draws_take_up_signal), at the stages' weights before calibration, so a draw defect fails at its stage apart from calibration's drift."
+      "notes": "Every contract-driven stochastic flag must be non-constant and have a weighted share within +/-0.05 of its contract target. would_claim_pc is measured by uk_stage_pension_credit_take_up instead (microcosm#1069 R9), would_claim_child_benefit and child_benefit_opts_out by uk_stage_child_benefit_take_up (microcosm#1063), and would_claim_uc by uk_stage_uc_take_up (microcosm#1334): frs_take_up and spi_benefit_coherence draw it at the contract rate, and uc_take_up redraws every entitled unit by award band and family type. would_claim_universal_childcare is nested under would_claim_extended_childcare, so its target is the nested marginal r_e + (1 - r_e) * r_u of the contract's conditional universal rate, and the gate fails on any benefit unit that claims the extended hours without the universal ones. max_free_entitlement_hours_used carries the under-2 usage draw: its share of persons with hours is measured over the children of DfE age 0 or 1 in units that claim the extended hours, against the weighted mean of their ages' contract rates (extended_childcare_age_0_usage, extended_childcare_age_1_usage), within +/-0.10: the DfE working-parent row at 9 to 11 months binds a thin cell of that draw's children, so the calibrated weights move the share from its rates where the spine's own weights hold it to them (ruling of 2026-10-25); tools/report_uk_childcare_realised_take_up.py records the share a file realises. María's ruling of 2026-10-29 (microcosm#1095) keeps this gate release-blocking on the calibrated shares and checks the same flags at their drawing stages too (uk_stage_frs_take_up_signal, uk_stage_frs_person_draws_take_up_signal and uk_stage_property_purchases_take_up_signal), at the stages' weights before calibration, so a draw defect fails at its stage apart from calibration's drift. Since microcosm#1521 the two main-home purchase flags (property_purchased and main_residential_property_purchased_is_first_home) are drawn from each household's own rate, so their target here is the weighted mean of that stored rate (main_residence_purchase_probability and main_residence_first_purchase_share) at the same weights, no longer a flat contract rate. Mar\u00eda's ruling of 2026-12-21 makes the check of those two flags a diagnostic: the gate measures and records them (diagnostic_outputs), lists what would have failed under diagnostic_findings, and never fails on them; their stage gate uk_stage_property_purchases_take_up_signal is diagnostic too."
     },
     {
       "id": "uk_brma_enum_domain",
