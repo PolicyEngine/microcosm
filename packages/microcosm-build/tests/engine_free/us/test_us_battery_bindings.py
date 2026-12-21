@@ -80,7 +80,8 @@ SHADOW_SCOPES = ("us_pool",)
 #: Each scope's pinned digests. They move only when the scope's entries,
 #: parameters, phases or the manifest's policy line do. The policy line's
 #: shadow sentence moved every scope's manifest digest and fingerprint
-#: (review of #1635, round 3).
+#: (review of #1635, round 3). The pool's immigration gate and the national
+#: and local gates' humanitarian bands move those three scopes (#779).
 SCOPE_PINS: dict[str, dict[str, str]] = {
     "us_base": {
         # Moved by the child-support channel floor (0.002 to 0.001, #1676),
@@ -101,13 +102,13 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
     "us_pool": {
         # Moved by the policy text's rewrite (review of #2023).
         "gates_manifest_sha256": (
-            "3e2f3a6fa5ec5e03a228ef4fa25dfd66a69c626b6dd2c52e20ea75672e18ccbb"
+            "f8f4b6d559a8cf0cab69733b26faa75f5f814f5327f566da2a6d612b30be98af"
         ),
         "policy_sha256": (
-            "98ff80d5bbe6f7a11f3ee3f63cae5f953fc6607559de22e2f552fe3e1f06d872"
+            "970c413f46fe7330ff19a6083b39d930175a8d26942caac50a5376a625c3f4ab"
         ),
         "spec_fingerprint": (
-            "716d939ae74405570918b28d53d3f3d46ca63cdb750c6a9cb7e752e44aece903"
+            "4e986facbab0a1e1ce352879d600f6b96c219a87c950ab7eab21924ff8f4fab9"
         ),
     },
     "us_national": {
@@ -126,14 +127,18 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # national line's current build on the shared rule (microcosm#2088),
         # then by its values, structural columns and summed term (María's
         # ruling of 16 December 2026).
+        # Moved by the humanitarian immigration target band on
+        # us_national_immigration_composition and the delivered-weight
+        # terminal entry us_national_immigration_composition_export
+        # (microcosm#767).
         "gates_manifest_sha256": (
-            "497ac8b2e46a9bc86f9fa8a0725d048e4ce098c7d694aaeb0e8680887a7633b9"
+            "0c6176a0c7192d7e8343b7209e480f43dc5599aee531f435bb24dcf8eb130718"
         ),
         "policy_sha256": (
-            "94cce5a6dbfb378ca4d162a83fd08908df7592fdb3d58fdc7f58feb1840aba7b"
+            "c10eeaa6577f636a8e7d147d75888e7ef87e1b8510c466614bab0a005c048a28"
         ),
         "spec_fingerprint": (
-            "1bdc8fb8bedacea638e1bfee82bf6cbfb45a6b331472c248d936d87a1c824344"
+            "61e8f1ef3c5be63a9a7c8aacba9705940a3949158d80aacd87b45f78ba17459d"
         ),
     },
     "us_local": {
@@ -149,13 +154,13 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # entry (microcosm#1712 part B), and by the take-up gate's ACS SNAP
         # share band leaving it (review of #2135).
         "gates_manifest_sha256": (
-            "425880e486ced4fde798e6d3c769b4f6fdb2893629792dd3c23ac237099e1990"
+            "c783aaa7ac480372af8dcb2ab9ed61aca76fecd65d7e8b2679fdf453a451faa2"
         ),
         "policy_sha256": (
-            "bcbb6369242dabd5500dbfe5412720c94cc2ee2a102137c0803ab042d2bb0351"
+            "3cda86987a594b206e3f33f0bf316ead79bcf7653c16529a6f6723c2bb131ca7"
         ),
         "spec_fingerprint": (
-            "8b7381e90a04ff7f79861388e5bb35df7d13869c7b4a0584eb3ebe7d1fd36322"
+            "8cb3d0cc4f73ef8d779af6bab3935d97dc9ac6facf1edc9c0516ad4b4ed4abe2"
         ),
     },
 }

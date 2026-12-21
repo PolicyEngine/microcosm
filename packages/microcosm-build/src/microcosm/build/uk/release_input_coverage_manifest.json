@@ -354,7 +354,7 @@
    "source_manifest_sha256": "1dc62d0e183e121581726aea3307a9616f3bab51b387545cc6fdae5d479a5cce",
    "source_vintages": {
     "conditioning_resource": "hmrc_cgt_conditioning_facts.json",
-    "conditioning_resource_sha256": "fa9a6996930b8d169e4d80748ffea8d4f66fd48b4548862b563be77f18fe5c7f",
+    "conditioning_resource_sha256": "e7b539aef477c8f34d99f39590cbdf4a25e16b755bc90e90e351982d9dd07abe",
     "conditioning_surface": "2024-25",
     "hmrc_surface": "2024-25",
     "mapped_build_period": "2024"

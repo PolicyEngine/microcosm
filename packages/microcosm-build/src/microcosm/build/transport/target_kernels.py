@@ -744,12 +744,15 @@ def _interval_tables(bindings: Mapping, intervals: Mapping | None) -> list:
     """The validated tables named by a binding's interval outputs, in order."""
     named = []
     for row in bindings.get("columns", ()):
-        if isinstance(row, Mapping) and "interval" in row:
-            if not isinstance(row["interval"], Mapping):
-                raise ValueError("An interval output names its table and band.")
-            table = row["interval"].get("table")
-            if table not in named:
-                named.append(table)
+        if not isinstance(row, Mapping):
+            continue
+        for key in ("interval", "interval_bands"):
+            if key in row:
+                if not isinstance(row[key], Mapping):
+                    raise ValueError(f"An {key} output names its table and band(s).")
+                table = row[key].get("table")
+                if table not in named:
+                    named.append(table)
     if not named:
         return []
     if intervals is None:

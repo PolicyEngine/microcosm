@@ -276,19 +276,19 @@ def test_current_national_and_local_pins_share_one_reviewed_identity():
     assert (
         national.facts_sha256
         == local["facts_sha256"]
-        == ("7a6a83b0396cce0662f7eadd1db343a6ab8793d2b74814c6bfcbc6ebe12f9297")
+        == ("e34c84290687986acc2148a47326a44cfe8c11f7b511764c6e974915eff57fda")
     )
     assert (
         national.manifest_sha256
         == local["manifest_sha256"]
-        == ("7488dbf86b546eafeacb2b560aeb09ca894353e7f25ee55efad614d62b660397")
+        == ("79177b88641ddbbf7ca524d3b35e90425bd60f2c0ef7f6adb399133243e2f30f")
     )
     assert (
         national.source_commit
         == local["source_commit"]
-        == "e4d46c93112f69da0c9cea5ce89a43bd8adf0cf9"
+        == "5eae9a7bede9ad74341cf53f9c64d5e145391904"
     )
-    assert national.fact_row_count == local["fact_row_count"] == 2160837
+    assert national.fact_row_count == local["fact_row_count"] == 2164583
 
 
 def test_chronicle_source_codec_validates_directory_manifest(tmp_path):

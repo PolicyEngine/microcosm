@@ -204,6 +204,8 @@ _SPINE_BLIND_OPERATOR_MODULES = (
     "adult_care.py",
     "alimony.py",
     "capital_gain_details.py",
+    "child_disability.py",
+    "child_disability_donor.py",
     "child_support.py",
     "childcare.py",
     "disability_benefits.py",

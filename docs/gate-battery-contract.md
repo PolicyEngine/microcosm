@@ -438,10 +438,10 @@ local publication work in #146; they are evaluated in their own
 accounting.
 
 US adoption is in progress (microcosm#1585 item 11), in four steps, and
-`us/gates.json` now declares 149 entries, each US build tool's share of
+`us/gates.json` now declares 151 entries, each US build tool's share of
 them a scope of its own (`us_runtime/gate_scopes.py`): `us_base` (Route
-A's base, 37), `us_pool` (the multispine pool's stacked path, 6),
-`us_national` (the national release, 77) and `us_local` (ACS local, 29). A
+A's base, 37), `us_pool` (the multispine pool's stacked path, 7),
+`us_national` (the national release, 78) and `us_local` (ACS local, 29). A
 scope owns the entries whose id starts with its name, checked
 closed-world. For `us_national_infant_support`, the builder passes the
 release year as `period` so only national PEP age-0 targets with that year

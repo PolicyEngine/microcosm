@@ -75,7 +75,15 @@ import tomllib
 import traceback
 import uuid
 import weakref
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    MutableMapping,
+    Sequence,
+)
 from contextlib import ExitStack, nullcontext
 from datetime import UTC, datetime
 from functools import cache, partial
@@ -163,6 +171,7 @@ from microcosm.build.us_runtime import (
     SIPP_2023_FINANCIAL_ASSET_DONOR_SHA256,
     SIPP_2023_FINANCIAL_ASSET_DONOR_SIZE_BYTES,
     SIPP_2023_TIP_DONOR_SHA256,
+    SIPP_CHILD_DISABILITY_SOURCE_COLUMNS,
     SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
     SIPP_HEAD_START_SOURCE_COLUMNS,
     SIPP_SSI_DISABILITY_SOURCE_COLUMNS,
@@ -189,6 +198,7 @@ from microcosm.build.us_runtime import (
     assert_take_up_treatments_consistent,
     assert_target_parity_manifest_current,
     assert_validation_leaf_registry_current,
+    build_sipp_2023_child_disability_donor,
     build_sipp_2023_financial_asset_donor,
     build_sipp_2023_head_start_donor,
     build_sipp_2023_ssi_disability_donor,
@@ -225,6 +235,7 @@ from microcosm.build.us_runtime import (
     us_alimony_signal_gate,
     us_capital_gain_details_signal_gate,
     us_casualty_loss_signal_gate,
+    us_child_ssi_delivery,
     us_child_support_signal_gate,
     us_childcare_signal_gate,
     us_disability_benefits_signal_gate,
@@ -286,6 +297,7 @@ from microcosm.build.us_runtime import (
     us_weeks_unemployed_signal_gate,
     us_wic_claim_signal_gate,
     us_workers_compensation_signal_gate,
+    with_us_child_disability,
     with_us_childcare_inputs,
     with_us_education_inputs,
     with_us_eligibility_inputs,
@@ -456,6 +468,10 @@ from microcosm.build.us_runtime.household_batches import (
 )
 from microcosm.build.us_runtime.household_pass_inputs import (
     us_household_pass_inputs,
+)
+from microcosm.build.us_runtime.immigration import (
+    us_immigration_controls,
+    us_immigration_humanitarian_draw_mask,
 )
 from microcosm.build.us_runtime.input_mass import (
     us_input_mass_totals,
@@ -967,8 +983,8 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # 11: target-frame checkpoint columns now preserve nullable booleans as
 # canonical bool values plus an explicit uint8 null mask. Older checkpoints
 # cannot attest this lossless physical representation.
-# 12: the identity now carries staged_frame_sha256, a digest of the staged
-# frame handed to the materializer (microcosm#1018), so a staging change that
+# 12: the identity carries staged_frame_sha256, a digest of the staged frame
+# handed to the materializer (microcosm#1018), so a staging change that
 # forgets this bump can no longer reuse stale target columns. Checkpoints
 # written without the digest cannot attest their staged frame.
 # 13: the base simulation runs over household batches and its compilation
@@ -980,7 +996,11 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # credits, floored at zero and rounded to whole dollars
 # (SOI_DIFFERENCE_CONCEPTS), in place of the positive part of income_tax
 # (microcosm#1539).
-TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 15
+# 16: source-aware humanitarian-stock targets materialize from the paired
+# immigration labels and native ASEC/ACS origin/arrival evidence
+# (microcosm#767); earlier checkpoints cannot attest those per-draw
+# calibration columns or mask semantics.
+TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 16
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
 DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
 DEFAULT_US_FISCAL_CALIBRATION_EPOCHS = 1_500
@@ -4076,6 +4096,96 @@ def _selection_mass_protection_specs(
     return tuple(specs)
 
 
+def _humanitarian_immigration_stock_specs(
+    *,
+    time_period: int = PERIOD,
+) -> tuple[TargetSpec, ...]:
+    """Return one positive calibration target per manifest humanitarian draw.
+
+    These are builder-owned preservation targets, not Ledger fiscal facts, so
+    the caller adds them only after the fiscal target-parity gate has checked
+    the feed registry. Values and citations come directly from the same
+    immigration source-stage manifest that assigns the person labels.
+    """
+
+    specs: list[TargetSpec] = []
+    for draw in us_immigration_controls().humanitarian:
+        if draw.target <= 0:
+            continue
+        measure = f"humanitarian_immigration_stock.{draw.label.replace(':', '.')}"
+        metadata = {
+            "materializer": "humanitarian_immigration_stock",
+            "measure_mode": "indicator_sum",
+            "target_role": "humanitarian_immigration_stock",
+            "humanitarian_draw": draw.label,
+            "humanitarian_category": draw.category,
+            "humanitarian_status": draw.status,
+            "issue": "PolicyEngine/microcosm#767",
+        }
+        if draw.origin is not None:
+            metadata["humanitarian_origin"] = draw.origin
+        specs.append(
+            TargetSpec(
+                name=measure,
+                entity="household",
+                value=draw.target,
+                measure=measure,
+                period=time_period,
+                source=draw.source,
+                family="humanitarian_immigration_stock",
+                metadata=metadata,
+            )
+        )
+    return tuple(specs)
+
+
+def _materialize_humanitarian_immigration_stock_targets(
+    *,
+    frame: Frame,
+    household: MutableMapping[str, np.ndarray],
+    target_specs: Sequence[TargetSpec],
+    time_period: int = PERIOD,
+) -> None:
+    """Collapse source-aware humanitarian person indicators to households.
+
+    Every mask is person-local (emitted status plus that person's own source
+    evidence), so the base pass may run this per household batch.
+    """
+
+    humanitarian_specs = [
+        spec
+        for spec in target_specs
+        if spec.metadata.get("materializer") == "humanitarian_immigration_stock"
+    ]
+    if not humanitarian_specs:
+        return
+    controls = us_immigration_controls()
+    draws = {draw.label: draw for draw in controls.humanitarian}
+    if len(draws) != len(controls.humanitarian):
+        raise RuntimeError("Humanitarian immigration controls have duplicate draws.")
+    for spec in humanitarian_specs:
+        draw_label = spec.metadata.get("humanitarian_draw")
+        if draw_label not in draws:
+            raise RuntimeError(
+                f"Humanitarian target {spec.name!r} refers to unknown manifest "
+                f"draw {draw_label!r}."
+            )
+        mask = np.asarray(
+            us_immigration_humanitarian_draw_mask(
+                frame,
+                draws[draw_label],
+                time_period=time_period,
+            ),
+            dtype=bool,
+        )
+        if mask.shape != (frame.n("person"),):
+            raise RuntimeError(
+                f"Humanitarian draw {draw_label!r} returned mask shape "
+                f"{mask.shape}; expected {(frame.n('person'),)}."
+            )
+        household[spec.measure] = _collapse_person(frame, mask.astype(np.float64))
+
+
 # The byte framing of _staged_frame_sha256. It is the first field hashed, so a
 # framing change must rename it and digests under two codecs never compare
 # equal.
@@ -6525,6 +6635,44 @@ def _ssi_person_uncapped_amount(
         input_run_workers=input_run_workers,
     )
     return uncapped
+
+
+def _child_ssi_probe_amounts(
+    frame: Frame,
+    criteria: np.ndarray | None = None,
+    *,
+    maximum_microsim_batch_size: int | None,
+) -> np.ndarray:
+    """Measure December SSI under the probe or fixed medical criteria.
+
+    The default probe qualifies everyone under 15. The fixed check supplies
+    its own person-level criteria. Both include whole households, leaving
+    households with only teens and adults on their original criteria.
+    Frame.select preserves person order, as does the batched SSI calculation.
+    """
+    person = frame.table("person")
+    age = person["age"].to_numpy(dtype=float)
+    household = person["person_household_id"]
+    child_hh = household.isin(household[age < 15]).to_numpy()
+    teen_hh = household.isin(household[(age >= 15) & (age < 18)]).to_numpy()
+    if criteria is None:
+        existing = person["meets_ssi_disability_criteria"].to_numpy(dtype=bool)
+        criteria = existing | (age < 15)
+    amounts = np.zeros(len(person), dtype=np.float64)
+    for mask, has_child in ((child_hh, True), (teen_hh & ~child_hh, False)):
+        if not mask.any():
+            continue
+        subset = frame.select(mask)
+        if has_child:
+            subset = subset.with_columns(
+                "person", meets_ssi_disability_criteria=criteria[mask]
+            )
+        amounts[mask] = _ssi_person_uncapped_amount(
+            subset,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+            refuse_population_aggregates=True,
+        )
+    return amounts
 
 
 def _state_population_target_table(target_specs: tuple) -> pd.DataFrame:
@@ -11135,6 +11283,12 @@ def _base_simulation_household_columns(
         system=system,
         variable="state_income_tax",
         tax_unit_positions=tax_unit_positions,
+    )
+    _materialize_humanitarian_immigration_stock_targets(
+        frame=frame,
+        household=columns,
+        target_specs=target_specs,
+        time_period=PERIOD,
     )
     # Federal Student Aid portfolio targets (microcosm#1074) read the SCF
     # education-debt stage's stored person balances, not an engine variable:
@@ -17605,19 +17759,29 @@ def _telemetry_run_id(args: argparse.Namespace, *, timestamp: datetime) -> str:
     is already stable enough to identify the attempt. Builds that derive their
     release id from the input digest need a separate attempt id so telemetry can
     start before downloading or hashing that input.
+
+    A dry run (``--dry-run-gates-report``) takes the same options as the
+    release it checks, so it adds ``-dry-run`` to the id they give. The
+    telemetry collector refuses a run id that is already registered with
+    another run kind or release id: under one id, the release that follows
+    its dry run would never reach the collector.
     """
 
     if args.staging_run_id:
-        return str(args.staging_run_id)
-    if args.release_id:
-        return str(args.release_id)
-    instant = timestamp.astimezone(UTC)
-    # A sample build's attempts say so, as its build ID does.
-    kind = "sample-build" if getattr(args, "sample_receipt", None) else "build"
-    return (
-        f"populace-us-{kind}-{instant.strftime('%Y%m%dT%H%M%SZ')}-"
-        f"{uuid.uuid4().hex[:8]}"
-    )
+        run_id = str(args.staging_run_id)
+    elif args.release_id:
+        run_id = str(args.release_id)
+    else:
+        instant = timestamp.astimezone(UTC)
+        # A sample build's attempts say so, as its build ID does.
+        kind = "sample-build" if getattr(args, "sample_receipt", None) else "build"
+        run_id = (
+            f"populace-us-{kind}-{instant.strftime('%Y%m%dT%H%M%SZ')}-"
+            f"{uuid.uuid4().hex[:8]}"
+        )
+    if getattr(args, "dry_run_gates_report", None) is not None:
+        return f"{run_id}-dry-run"
+    return run_id
 
 
 #: The releases certification places a national build in (microcosm#1570):
@@ -21945,11 +22109,13 @@ def _with_cps_educational_attainment_stage(
     return base_frame
 
 
-# Shared columns for the SIPP 2023 donor tables and SNAP fill measurement.
+# Union of the columns used by the SIPP 2023 donor tables and the SNAP fill
+# measurement, which all read the full SIPP 2023 file.
 _SIPP_2023_DONOR_SOURCE_COLUMNS = tuple(
     sorted(
         {
             *SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
+            *SIPP_CHILD_DISABILITY_SOURCE_COLUMNS,
             *SIPP_SSI_DISABILITY_SOURCE_COLUMNS,
             *SIPP_HEAD_START_SOURCE_COLUMNS,
             *SIPP_VEHICLE_SOURCE_COLUMNS,
@@ -22318,8 +22484,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         EvidenceContext(artifacts={"target_parity_registry": parity_registry}),
         sample_checks=sample_checks,
     )
-    target_specs = target_registry.specs
-    active_target_registry = TargetRegistry(target_specs, country="us")
+    target_specs = (
+        *target_registry.specs,
+        *_humanitarian_immigration_stock_specs(time_period=PERIOD),
+    )
     # SSI take-up wiring resolves as soon as the registry exists (fail-fast,
     # microcosm#507/#508): the band targets come from the same ledger-fed
     # registry rows the solve enforces, and an invalid delivered-weight
@@ -22790,9 +22958,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    immigration_gate = _national_frame_gate(
+    immigration_gate = _national_gate(
         "us_national_immigration_composition",
-        base_frame,
+        EvidenceContext(frame=base_frame, artifacts={"time_period": PERIOD}),
         sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="immigration_gate",
@@ -23163,10 +23331,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         scf_summary_extract_path,
         require_current=args.scf_summary_extract is None,
     )
-    # The asset blend, SSI criterion, Head Start, vehicle, and filing families
+    # The asset blend, SSI criteria, Head Start, vehicle, and filing families
     # share one immutable full SIPP artifact. Resolve it once and parse it once;
     # each stage builds its donor table from these December rows, which stay in
-    # memory until the last of the five stages. The CLI option's historical name
+    # memory until the last stage. The CLI option's historical name
     # remains stable for existing release invocations.
     sipp_full_donor_path = (
         Path(args.sipp_vehicle_donor)
@@ -23256,12 +23424,34 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     )
     if telemetry is not None:
         telemetry.stage(
+            "child_disability",
+            message="Solving child SSI qualification under baseline December rules.",
+        )
+    base_frame, child_diagnostics = with_us_child_disability(
+        base_frame,
+        seed=args.seed,
+        sipp_donor=build_sipp_2023_child_disability_donor(sipp_december_person_rows),
+        probe_uncapped_ssi=_child_ssi_probe_amounts(
+            base_frame, maximum_microsim_batch_size=args.maximum_microsim_batch_size
+        ),
+        fixed_uncapped_ssi=partial(
+            _child_ssi_probe_amounts,
+            base_frame,
+            maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        ),
+        target=ssi_band_targets["under_18"],
+        reporter_source_ids=ssi_reporter_source_ids,
+        prior_basis=ssi_take_up_prior_basis,
+    )
+    if telemetry is not None:
+        telemetry.stage(
             "ssi_take_up",
             message=(
                 "Assigning SSI take-up once (microcosm#469): ASEC reporter "
                 "anchors plus a seeded Bernoulli draw at the registry's SSA "
                 "age-band priors."
             ),
+            child_disability=child_diagnostics,
             prior_weight_basis=(
                 "current_frame"
                 if ssi_take_up_prior_basis is None
@@ -23294,7 +23484,30 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         targets=ssi_band_targets,
         reporter_source_ids=ssi_reporter_source_ids,
         prior_basis=ssi_take_up_prior_basis,
+        under_18_current_frame=True,
     )
+    # The draw's under-18 basis comes from this pass, where only children
+    # above the cutoff are flagged. Parental deeming divides among eligible
+    # siblings, so it can differ from the solve's probe; record both.
+    child_band = next(
+        band
+        for band in ssi_take_up_stage_diagnostics["age_bands"]
+        if band["age_band"] == "under_18"
+    )
+    child_diagnostics = {
+        **child_diagnostics,
+        "assignment_basis": {
+            "candidate_capacity": child_band["candidate_capacity"],
+            "reporter_candidate_floor": child_band["reporter_candidate_floor"],
+            "assignment_prior": child_band["assignment_prior"],
+            "implied_rate": ssi_band_targets["under_18"]
+            / child_band["candidate_capacity"],
+            "capacity_minus_probe": child_band["candidate_capacity"]
+            - child_diagnostics["reference"]["eligible_under_18"],
+            "reporter_floor_minus_probe": child_band["reporter_candidate_floor"]
+            - child_diagnostics["reference"]["reporter_floor"],
+        },
+    }
     _national_gate(
         "us_national_ssi_take_up",
         EvidenceContext(
@@ -24266,6 +24479,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             reporter_source_ids=ssi_reporter_source_ids,
         )
     )
+    ssi_take_up_diagnostics["child_disability"] = {
+        **child_diagnostics,
+        "release_weights": us_child_ssi_delivery(
+            export_frame,
+            uncapped_ssi=final_uncapped_ssi,
+            target=ssi_band_targets["under_18"],
+        ),
+    }
     # The delivered-weight measurement is written the moment it exists —
     # BEFORE any gate can raise — because this artifact is the retry's
     # prior basis and the forensic record. A simultaneous integrity and
@@ -24403,12 +24624,16 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # gate that crashed stops the green path as before; in degraded mode
     # (microcosm#547) it records a line instead of masking the earlier
     # failures, and its verdict is None, so the downstream gate-failure
-    # evaluation cannot re-destroy the evidence.
+    # evaluation cannot re-destroy the evidence. Blocking export verdicts that
+    # wait for ``us_national_release_gates`` aggregation leave
+    # ``early_terminal_gate_failures`` untouched (preserving single forwarding),
+    # so track them separately to keep later checks in degraded mode.
+    pending_terminal_blocks = False
     health_input_export = _national_batched_gate(
         "us_national_health_input_export",
         EvidenceContext(frame=export_frame),
         sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     health_input_gate: GateResult | None = health_input_export.verdict
     if health_input_export.error is not None:
@@ -24418,11 +24643,13 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "recorded instead of masking earlier failures: "
             f"{health_input_export.error_message}"
         )
+    elif health_input_export.blocks:
+        pending_terminal_blocks = True
     reported_coverage_vintage_export = _national_batched_gate(
         "us_national_reported_coverage_vintage_export",
         EvidenceContext(frame=export_frame),
         sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     reported_coverage_vintage_gate: GateResult | None = (
         reported_coverage_vintage_export.verdict
@@ -24434,17 +24661,45 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "mode; recorded instead of masking earlier failures: "
             f"{reported_coverage_vintage_export.error_message}"
         )
+    elif reported_coverage_vintage_export.blocks:
+        pending_terminal_blocks = True
     # The release checks below read the export frame's verdict only when the
     # battery blocks on it: a sample build records it as information; its
     # diagnostics still read it.
     enforced_reported_coverage_vintage_gate = _national_enforced(
         "us_national_reported_coverage_vintage_export", reported_coverage_vintage_gate
     )
+    # Calibration can redistribute person stocks even though the persisted
+    # labels remain structurally valid, so the composition contract is
+    # checked again at the delivered weights (microcosm#767). The diagnostics
+    # and manifests record this verdict; the release checks read it only when
+    # the battery blocks on it, as for the coverage vintage above.
+    immigration_composition_export = _national_batched_gate(
+        "us_national_immigration_composition_export",
+        EvidenceContext(frame=export_frame, artifacts={"time_period": PERIOD}),
+        sample_checks=sample_checks,
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
+    )
+    final_immigration_gate: GateResult | None = (
+        immigration_composition_export.verdict
+    )
+    if immigration_composition_export.error is not None:
+        final_immigration_gate = None
+        early_terminal_gate_failures.append(
+            "Immigration composition evaluation at delivered weights crashed in "
+            "degraded mode; recorded instead of masking earlier failures: "
+            f"{immigration_composition_export.error_message}"
+        )
+    elif immigration_composition_export.blocks:
+        pending_terminal_blocks = True
+    enforced_final_immigration_gate = _national_enforced(
+        "us_national_immigration_composition_export", final_immigration_gate
+    )
     other_health_insurance_export = _national_batched_gate(
         "us_national_other_health_insurance_export",
         EvidenceContext(frame=export_frame),
         sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     if other_health_insurance_export.error is not None:
         early_terminal_gate_failures.append(
@@ -24463,7 +24718,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         "us_national_esi_premiums_export",
         EvidenceContext(frame=export_frame),
         sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     esi_premiums_export_gate: GateResult | None = esi_premiums_export.verdict
     if esi_premiums_export.error is not None:
@@ -24493,7 +24748,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             },
         ),
         sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     infant_support_gate: GateResult | None = infant_support.verdict
     if infant_support.error is not None:
@@ -24538,7 +24793,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # Degraded-mode guard (microcosm#547): telemetry writes locally and
         # sits in the corridor between SSI collection and the diagnostics
         # write. Green path raises as before.
-        if not early_terminal_gate_failures:
+        if not (early_terminal_gate_failures or pending_terminal_blocks):
             raise
         early_terminal_gate_failures.append(
             "Release-gates telemetry crashed in degraded mode; recorded "
@@ -24584,7 +24839,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # pending, an incumbent load/validation crash must record a line and
         # fall back to the no-incumbent gate shape, not mask the failures
         # and destroy the diagnostics artifact. Green path raises as before.
-        if not early_terminal_gate_failures:
+        if not (early_terminal_gate_failures or pending_terminal_blocks):
             raise
         incumbent_diagnostics = {}
         incumbent_diagnostics_path = None
@@ -24661,7 +24916,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                         "health_input_gate": health_input_gate,
                         "base_population_gate": base_population_gate,
                         "incumbent_diagnostics": incumbent_diagnostics,
-                        "immigration_gate": immigration_gate,
+                        "immigration_gate": enforced_final_immigration_gate,
                         "degenerate_input_gate": enforced_degenerate_input_gate,
                         "ecps_parity_gate": enforced_ecps_parity_gate,
                         "hours_worked_gate": hours_worked_gate,
@@ -24681,7 +24936,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             }
         ),
         sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     if release_gates.error is not None:
         # Degraded-mode guard (microcosm#547): the batch must still form and
@@ -24736,7 +24991,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         target_profile_gate=target_profile_gate,
         health_input_gate=health_input_gate,
         base_population_gate=base_population_gate,
-        immigration_gate=immigration_gate,
+        immigration_gate=final_immigration_gate,
         hours_worked_gate=hours_worked_gate,
         snap_take_up_gate=snap_take_up_gate,
         eligibility_inputs_gate=eligibility_inputs_gate,
@@ -25337,7 +25592,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "ssi_take_up_delivery_gate_result": ssi_take_up_delivery_gate_result,
                 "health_input_gate": health_input_gate,
                 "base_population_gate": base_population_gate,
-                "immigration_gate": immigration_gate,
+                "immigration_gate": final_immigration_gate,
                 "degenerate_input_gate": degenerate_input_gate,
                 "ecps_parity_gate": enforced_ecps_parity_gate,
                 "hours_worked_gate": hours_worked_gate,
@@ -25855,7 +26110,7 @@ def _certify_us_build(
     ssi_take_up_delivery_gate_result = gates["ssi_take_up_delivery_gate_result"]
     health_input_gate = gates["health_input_gate"]
     base_population_gate = gates["base_population_gate"]
-    immigration_gate = gates["immigration_gate"]
+    final_immigration_gate = gates["immigration_gate"]
     degenerate_input_gate = gates["degenerate_input_gate"]
     enforced_ecps_parity_gate = gates["ecps_parity_gate"]
     hours_worked_gate = gates["hours_worked_gate"]
@@ -26321,7 +26576,7 @@ def _certify_us_build(
         health_input_gate=health_input_gate,
         base_population_gate=base_population_gate,
         incumbent_diagnostics=incumbent_diagnostics,
-        immigration_gate=immigration_gate,
+        immigration_gate=final_immigration_gate,
         degenerate_input_gate=degenerate_input_gate,
         ecps_parity_gate=enforced_ecps_parity_gate,
         hours_worked_gate=hours_worked_gate,

@@ -57,6 +57,12 @@ from test_support.microcosm_build.us_batched_target_materialization import (
     ACA_INPUTS,
     _household_with_target_rows,
 )
+from test_support.microcosm_build.us_fiscal_refresh_builder import (
+    load_builder_module as _load_builder_module,
+)
+from test_support.microcosm_build.us_fiscal_refresh_builder import (
+    ssi_prior_final_artifact_payload as _ssi_prior_final_artifact_payload,
+)
 from test_support.microcosm_build.us_national_gate_battery import (
     armed_national_gate_battery,
 )
@@ -78,18 +84,6 @@ def _serial_post_export_scoring(monkeypatch):
     and the stand-in scorer is the serial one (pooled scoring is the default,
     tracker task 1.4 · 7)."""
     monkeypatch.setenv("MICROCOSM_POST_EXPORT_WORKERS", "serial")
-
-
-def _load_builder_module():
-    root = _TEST_PATHS.repository
-    path = root / "tools" / "build_us_fiscal_refresh_release.py"
-    spec = importlib.util.spec_from_file_location(
-        "build_us_fiscal_refresh_release", path
-    )
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(module)
-    return module
 
 
 def _builder_function(builder, name: str):
@@ -205,6 +199,15 @@ def _load_scorer_module():
     return module
 
 
+def _load_release_dry_run_tool():
+    path = _TEST_PATHS.repository / "tools" / "dry_run_us_release_gates.py"
+    spec = importlib.util.spec_from_file_location("dry_run_us_release_gates", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_release_and_fiscal_scorer_signatures_have_no_membership_switches() -> None:
     builder = _load_builder_module()
     scorer = _load_scorer_module()
@@ -249,6 +252,48 @@ def test_telemetry_attempt_id_is_available_before_release_inputs_are_loaded() ->
     )
     assert generated.startswith("populace-us-build-20261005T123000Z-")
     assert len(generated.rsplit("-", 1)[-1]) == 8
+
+
+def test_a_dry_run_and_its_release_have_telemetry_run_ids_of_their_own(
+    tmp_path,
+) -> None:
+    """The telemetry collector refuses a run ID that is already registered
+    with another run kind or release ID, so a release that follows its dry run
+    under one ID would never reach it."""
+    builder = _load_builder_module()
+    dry_run_tool = _load_release_dry_run_tool()
+    started = datetime(2026, 12, 16, 17, 49, 45, tzinfo=UTC)
+    release_id = "populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z"
+    without_ids = [
+        "--ledger-facts",
+        "facts.jsonl",
+        "--out",
+        str(tmp_path / "release"),
+    ]
+
+    def telemetry_run_ids(release_argv: list[str]) -> tuple[str, str]:
+        """The release's telemetry run ID, and that of its dry run."""
+        dry_run_argv = dry_run_tool.build_release_argv(
+            release_argv,
+            json_out=tmp_path / "release-dry-run.json",
+            overrides={},
+            margins={},
+        )
+        release_run_id, dry_run_id = (
+            builder._telemetry_run_id(builder._parse_args(argv), timestamp=started)
+            for argv in (release_argv, dry_run_argv)
+        )
+        return release_run_id, dry_run_id
+
+    with_release_id = [*without_ids, "--release-id", release_id]
+    assert telemetry_run_ids(with_release_id) == (release_id, f"{release_id}-dry-run")
+    assert telemetry_run_ids(
+        [*with_release_id, "--staging-run-id", "staged-attempt"]
+    ) == ("staged-attempt", "staged-attempt-dry-run")
+    generated_release_run_id, generated_dry_run_id = telemetry_run_ids(without_ids)
+    generated = r"populace-us-build-20261216T174945Z-[0-9a-f]{8}"
+    assert re.fullmatch(generated, generated_release_run_id)
+    assert re.fullmatch(f"{generated}-dry-run", generated_dry_run_id)
 
 
 def test_us_emitter_starts_before_dirty_worktree_refusal(monkeypatch) -> None:
@@ -1156,7 +1201,8 @@ def test__given_target_frame_checkpoint__then_builder_round_trips_rows(
         staged_frame_sha256="staged-frame-sha",
     )
     # 12 = the identity carries the staged-frame digest (microcosm#956); 13 =
-    # the batched base pass. Schema 3 stores the target rows and the household
+    # the batched base pass. Versions 14 and 15 revise SOI, and 16 adds the
+    # humanitarian stock columns. Schema 3 stores target rows and household
     # weights instead of the target frame's tables (decision 1.1 · 3).
     assert identity["schema_version"] == 3
     assert (
@@ -1267,10 +1313,10 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
     """A checkpoint stored under a superseded materializer version must not load.
 
     Version 12 adds the staged-frame digest to the identity (microcosm#956)
-    and 13 the batched base pass. The version constant participates in the
-    identity comparison; this pins rejection of the immediately preceding
-    version and the one before it, derived from the current constant so every
-    bump moves the test with it.
+    and 13 the batched base pass. Versions 14 and 15 revise SOI. Version 16
+    adds the source-aware humanitarian stock targets (microcosm#767).
+    Derive both preceding versions from the current constant so each bump
+    checks that the builder rejects both stale identities.
     """
     builder = _load_builder_module()
     monkeypatch.setattr(builder, "US_SCHEMA", small_frame.schema)
@@ -1298,7 +1344,7 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
         staged_frame_sha256="staged-frame-sha",
     )
     current = builder.TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION
-    assert current >= 14  # Version 13 includes non-filers in SOI rows (#1644).
+    assert current >= 16  # SOI revisions (#1644, #1539) and humanitarian stocks (#767).
     assert identity["materializer_version"] == current
     assert identity["soi_population"] == "files_return_for_aca_ptc"
     # The two preceding versions must both miss against the current version.
@@ -1379,105 +1425,6 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
     )
 
     assert loaded_with_basis is None
-
-
-def test_ssi_candidate_amount_uses_december_person_values() -> None:
-    builder = _load_builder_module()
-
-    class FakeSimulation:
-        def calculate(self, variable, *, period, map_to):
-            assert variable == "uncapped_ssi"
-            assert period == "2024-12"
-            assert map_to == "person"
-            return np.asarray([0.0, 125.0, -2.0])
-
-    values = builder._ssi_person_uncapped_amount(
-        SimpleNamespace(),
-        simulation=FakeSimulation(),
-    )
-
-    np.testing.assert_array_equal(values, np.asarray([0.0, 125.0, -2.0]))
-
-
-def _band_spec(value, lower, upper, name, *, role=None, extra=None):
-    """A minimal registry target spec carrying first-class age bounds."""
-    metadata = {
-        "target_role": role,
-        "age_lower_bound": lower,
-        "age_upper_bound": upper,
-        **(extra or {}),
-    }
-    return SimpleNamespace(value=value, metadata=metadata, name=name)
-
-
-def test_ssi_band_targets_from_registry_read_the_ledger_band_specs() -> None:
-    builder = _load_builder_module()
-    role = builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE
-    # The real feed's under-18 fact carries an explicit "age >= 0"
-    # constraint, so its lower bound compiles as "0", not "-inf"; ages are
-    # nonnegative, so both mean the same stratum (PR #477 review finding 1).
-    specs = (
-        _band_spec(1_001_922.0, "0", "18", "under-18", role=role),
-        _band_spec(3_905_779.0, "18", "65", "18-64", role=role),
-        _band_spec(2_382_142.0, "65", "inf", "65-plus", role=role),
-        SimpleNamespace(value=9.0, metadata={"target_role": "other"}, name="unrelated"),
-    )
-    assert builder._ssi_take_up_band_targets_from_registry(specs) == {
-        "under_18": pytest.approx(1_001_922.0),
-        "18_64": pytest.approx(3_905_779.0),
-        "65_plus": pytest.approx(2_382_142.0),
-    }
-
-
-def test_ssi_band_targets_accept_unbounded_lower_edge_spelling() -> None:
-    builder = _load_builder_module()
-    role = builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE
-    specs = (
-        _band_spec(1_001_922.0, "-inf", "18", "under-18", role=role),
-        _band_spec(3_905_779.0, "18", "65", "18-64", role=role),
-        _band_spec(2_382_142.0, "65", "inf", "65-plus", role=role),
-    )
-    assert builder._ssi_take_up_band_targets_from_registry(specs)[
-        "under_18"
-    ] == pytest.approx(1_001_922.0)
-
-
-def test_ssi_band_targets_fail_closed_when_a_band_is_missing() -> None:
-    builder = _load_builder_module()
-    role = builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE
-    specs = (
-        _band_spec(1_001_922.0, "-inf", "18", "under-18", role=role),
-        _band_spec(2_382_142.0, "65", "inf", "65-plus", role=role),
-    )
-    with pytest.raises(RuntimeError, match=r"missing band\(s\) \['18_64'\]"):
-        builder._ssi_take_up_band_targets_from_registry(specs)
-
-
-def test_ssi_band_targets_reject_unrecognized_bounds() -> None:
-    builder = _load_builder_module()
-    role = builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE
-    specs = (_band_spec(1_001_922.0, "-inf", "19", "off-by-one", role=role),)
-    with pytest.raises(RuntimeError, match="unrecognized age bounds"):
-        builder._ssi_take_up_band_targets_from_registry(specs)
-
-
-def test_ssi_band_targets_reject_duplicate_bands() -> None:
-    builder = _load_builder_module()
-    role = builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE
-    specs = (
-        _band_spec(1_001_922.0, "-inf", "18", "under-18", role=role),
-        _band_spec(999_999.0, "-inf", "18", "under-18-again", role=role),
-    )
-    with pytest.raises(RuntimeError, match="duplicate registry targets"):
-        builder._ssi_take_up_band_targets_from_registry(specs)
-
-
-def test_ssi_band_targets_reject_nonpositive_values() -> None:
-    builder = _load_builder_module()
-    role = builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE
-    specs = (_band_spec(0.0, "-inf", "18", "under-18", role=role),)
-    with pytest.raises(RuntimeError, match="finite and positive"):
-        builder._ssi_take_up_band_targets_from_registry(specs)
 
 
 def test__given_stale_target_frame_checkpoint__then_builder_ignores_it(
@@ -3427,6 +3374,7 @@ def test_sipp_person_file_read_covers_every_donor_table_column() -> None:
     for donor_columns in (
         builder.SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
         builder.SIPP_SSI_DISABILITY_SOURCE_COLUMNS,
+        builder.SIPP_CHILD_DISABILITY_SOURCE_COLUMNS,
         builder.SIPP_HEAD_START_SOURCE_COLUMNS,
         builder.SIPP_VEHICLE_SOURCE_COLUMNS,
         builder.SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
@@ -8469,10 +8417,14 @@ def _run_green_register_release(
     [
         "merge",
         "integrity",
+        "ssi_retry",
         "retirement",
         "crash",
         "telemetry",
         "puf_tail",
+        "immigration_drift",
+        "health_input_then_immigration_crash",
+        "immigration_drift_then_other_health_crash",
         "spm_missing_pool",
         "qrf_tail_register",
         "qrf_tail_register_clean",
@@ -8503,6 +8455,9 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     Bernoulli-law violation; that failure reaches the written diagnostics
     and the single terminal batch while the delivery gate passes and every
     later terminal group still runs.
+    ``ssi_retry``: real SSI assignment replaces the artifact's stale child
+    capacity and floor. The release measurement preserves that assignment
+    basis after refitting the weights.
     ``retirement``: an incomplete consume-only retirement surface reports its
     missing leaves through the same written diagnostics and terminal batch,
     while later terminal groups still run.
@@ -8517,6 +8472,20 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     ``puf_tail``: exact-k selection loses the original PUF capital-gains tail;
     the failure is batched while diagnostics and final-weight evidence remain,
     every later terminal group runs, and release artifacts stay suppressed.
+    ``immigration_drift``: the source-frame immigration composition passes, then
+    calibrated weights make the same selected status mix fail on the final
+    export-frame recheck; that final verdict reaches diagnostics and aborts
+    publication.
+    ``health_input_then_immigration_crash``: the export health-input gate
+    returns a blocking verdict (with no earlier failures in
+    ``early_terminal_gate_failures``) and the delivered-weight immigration
+    recheck then crashes; degraded mode must preserve both the crash line and
+    the health-input failure while still writing diagnostics.
+    ``immigration_drift_then_other_health_crash``: the delivered-weight
+    immigration recheck returns a blocking drift verdict (with no earlier
+    failures in ``early_terminal_gate_failures``) and the export other-health
+    check then crashes; degraded mode must preserve both the crash line and the
+    immigration drift while still writing diagnostics.
     ``spm_missing_pool``: a prepared pool without the source role fails at
     the real SPM signal gate before calibration or terminal coverage checks.
     ``qrf_tail_register``: the per-run tail register carries a stale and an
@@ -8582,6 +8551,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     # every other respect, so their only failure is the one they inject.
     stored_input_modes = {"stored_input_refused", "stored_input_premise"}
     infant_support_sample = terminal_mode == "infant_support_sample"
+    ssi_retry = terminal_mode == "ssi_retry"
     green_modes = {
         "qrf_tail_register_green",
         "qrf_tail_register_green_skipped_smoke",
@@ -8596,6 +8566,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "qrf_tail_register",
         "qrf_tail_register_clean",
         *green_modes,
+    }
+    immigration_export_modes = {
+        "immigration_drift",
+        "health_input_then_immigration_crash",
+        "immigration_drift_then_other_health_crash",
     }
     clean_run = terminal_mode == "qrf_tail_register_clean" or green_run
     dry_run_modes = {
@@ -8672,11 +8647,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     )
 
     class FakeFrame:
-        # Household-only, shaped like the real ``Frame`` contract: ``schema``
-        # is always present, and ``table`` raises ``ValueError`` for an entity
-        # the schema does not declare (``Frame.table``). That is what lets the
-        # pre-calibration SPM composition advisory degrade to a notice here
-        # instead of aborting the run before the gate under test.
+        # Household and person only, shaped like the real ``Frame`` contract:
+        # ``schema`` is always present, and ``table`` raises ``ValueError`` for
+        # an entity the schema does not declare (``Frame.table``). That is what
+        # lets the pre-calibration SPM composition advisory degrade to a notice
+        # here instead of aborting the run before the gate under test; the
+        # person table carries the immigration statuses the composition gate
+        # reads.
         schema = EntitySchema(group_entities=("household",))
 
         def n(self, entity):
@@ -8685,21 +8662,45 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
         def table(self, entity):
             if terminal_mode == "spm_missing_pool" and entity == "person":
+                # A prepared pool carries its immigration statuses; only the
+                # SPM source role is missing.
                 return pd.DataFrame(
-                    {"person_id": [1, 2, 3, 4], "age": [30, 40, 16, 17]}
+                    {
+                        "person_id": [1, 2, 3, 4],
+                        "age": [30, 40, 16, 17],
+                        "immigration_status_str": [
+                            "REFUGEE",
+                            "LEGAL_PERMANENT_RESIDENT",
+                            "ASYLEE",
+                            "LEGAL_PERMANENT_RESIDENT",
+                        ],
+                    }
                 )
-            if entity != "household":
+            if entity not in self.schema.entities:
                 raise ValueError(
                     f"Unknown entity {entity!r}; schema declares "
                     f"{list(self.schema.entities)}."
                 )
             size = self.n("household")
-            households = pd.DataFrame(
-                {"household_id": np.arange(1, size + 1, dtype="int64")}
+            if entity == "household":
+                households = pd.DataFrame(
+                    {"household_id": np.arange(1, size + 1, dtype="int64")}
+                )
+                if infant_support_sample:
+                    households["household_source_id"] = [1, 1, 2, 2]
+                return households
+            assert entity == "person"
+            return pd.DataFrame(
+                {
+                    "household_id": np.arange(1, size + 1, dtype="int64"),
+                    "immigration_status_str": [
+                        "REFUGEE",
+                        "LEGAL_PERMANENT_RESIDENT",
+                        "ASYLEE",
+                        "LEGAL_PERMANENT_RESIDENT",
+                    ][:size],
+                }
             )
-            if infant_support_sample:
-                households["household_source_id"] = [1, 1, 2, 2]
-            return households
 
         def weights_for(self, entity):
             assert entity == "household"
@@ -8709,8 +8710,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             )
 
     class FakeExportFrame:
-        # Household-only, shaped like the real ``Frame`` contract for the same
-        # reason ``FakeFrame`` above is: ``schema`` is always present and
+        # Household and person only, shaped like the real ``Frame`` contract for
+        # the same reason ``FakeFrame`` above is: ``schema`` is always present and
         # ``table`` raises ``ValueError`` for an entity the schema does not
         # carry. That is what lets the batched SPM composition gate contribute
         # one "cannot be classified" failure line to this run's report — the
@@ -8730,12 +8731,25 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             )
 
         def table(self, entity):
-            if entity != "household":
+            if entity not in self.schema.entities:
                 raise ValueError(
                     f"Unknown entity {entity!r}; schema declares "
                     f"{list(self.schema.entities)}."
                 )
-            return pd.DataFrame({"household_id": np.asarray([10, 20], dtype="int64")})
+            if entity == "household":
+                return pd.DataFrame(
+                    {"household_id": np.asarray([10, 20], dtype="int64")}
+                )
+            assert entity == "person"
+            return pd.DataFrame(
+                {
+                    "household_id": np.asarray([10, 20], dtype="int64"),
+                    "immigration_status_str": [
+                        "REFUGEE",
+                        "LEGAL_PERMANENT_RESIDENT",
+                    ],
+                }
+            )
 
     if prepared_pool:
         loss_basis = builder._fiscal_target_loss_basis(registry, np.ones(1))
@@ -8818,6 +8832,19 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         argv.append("--no-staging")
     if infant_support_sample:
         argv += ["--sample-receipt", str(receipt)]
+    if ssi_retry:
+        artifact = _ssi_prior_final_artifact_payload()
+        artifact["age_bands"][0].update(
+            target=6.0, candidate_capacity=1.0, reporter_candidate_floor=0.0
+        )
+        prior_path = tmp_path / "prior_ssi.json"
+        prior_path.write_text(json.dumps(artifact))
+        argv += [
+            "--ssi-take-up-prior-weight-basis",
+            str(prior_path),
+            "--ssi-take-up-prior-weight-basis-sha256",
+            hashlib.sha256(prior_path.read_bytes()).hexdigest(),
+        ]
     if terminal_mode == "merge":
         argv.append("--audit-export-targets")
     argv += [
@@ -8982,9 +9009,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         )
     if terminal_mode in {
         "integrity",
+        "ssi_retry",
         "retirement",
         "telemetry",
         "puf_tail",
+        *immigration_export_modes,
         "spm_missing_pool",
         *qrf_tail_register_modes,
     }:
@@ -9587,14 +9616,65 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "with_us_immigration_inputs",
         lambda frame, *, seed, time_period: frame,
     )
+
+    def fake_immigration_composition_gate(frame, *, time_period):
+        assert time_period == builder.PERIOD
+        if "immigration_status_str" not in frame.table("person"):
+            # The SSI retry case exports a two-state SPM frame with no
+            # immigration labels, so there is no composition to drift.
+            return builder.GateResult(
+                name="immigration_composition",
+                passed=True,
+                details={"checked": True},
+            )
+        statuses = frame.table("person")["immigration_status_str"].astype(str)
+        household_weights = frame.weights_for("household")
+        weights = np.asarray(household_weights.values, dtype=np.float64)
+        assert len(statuses) == len(weights)
+        humanitarian = statuses.isin(
+            {"REFUGEE", "ASYLEE", "DEPORTATION_WITHHELD", "CUBAN_HAITIAN_ENTRANT"}
+        ).to_numpy(dtype=bool)
+        humanitarian_share = float(np.average(humanitarian, weights=weights))
+        calls = captured.setdefault("immigration_gate_calls", [])
+        if (
+            terminal_mode == "health_input_then_immigration_crash"
+            and household_weights.kind == WeightKind.CALIBRATED
+        ):
+            raise RuntimeError("immigration exploded [imm-crash-sentinel]")
+        is_final_drift = (
+            terminal_mode
+            in {"immigration_drift", "immigration_drift_then_other_health_crash"}
+            and household_weights.kind == WeightKind.CALIBRATED
+        )
+        calls.append(
+            {
+                "weight_kind": household_weights.kind.value,
+                "weights": weights.tolist(),
+                "statuses": statuses.tolist(),
+                "humanitarian_share": humanitarian_share,
+                "passed": not is_final_drift,
+            }
+        )
+        failure = (
+            "weighted humanitarian status share drifted from 0.500000 to "
+            f"{humanitarian_share:.6f} after calibration "
+            "[final-immigration-sentinel]"
+        )
+        return builder.GateResult(
+            name="immigration_composition",
+            passed=not is_final_drift,
+            failures=(failure,) if is_final_drift else (),
+            details={
+                "checked": True,
+                "weight_kind": household_weights.kind.value,
+                "humanitarian_share": humanitarian_share,
+            },
+        )
+
     monkeypatch.setattr(
         builder,
         "us_immigration_composition_gate",
-        lambda frame: builder.GateResult(
-            name="immigration_composition",
-            passed=True,
-            details={"checked": True},
-        ),
+        fake_immigration_composition_gate,
     )
     monkeypatch.setattr(
         builder,
@@ -9970,6 +10050,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ("build_sipp_2023_financial_asset_donor", "financial_assets"),
         ("build_sipp_2023_ssi_disability_donor", "ssi_disability"),
         ("build_sipp_2023_head_start_donor", "head_start"),
+        ("build_sipp_2023_child_disability_donor", "child_disability"),
         ("build_sipp_2023_vehicle_donor", "vehicles"),
         ("build_sipp_2023_voluntary_filing_donor", "voluntary_filing"),
     ):
@@ -10131,6 +10212,84 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         fake_sipp_head_start_signal_gate,
     )
 
+    child_diagnostics = {
+        "reference": {
+            "capacity": 1_000.0,
+            "reporter_floor": 100.0,
+            "eligible_under_18": 1_010.0,
+        }
+    }
+    child_delivery = {"capacity": 1_200.0, "implied_rate": 0.65}
+    probe_amounts = np.arange(4, dtype=float)
+    fixed_criteria = np.array([True, False, True, False])
+    fixed_amounts = np.where(fixed_criteria, probe_amounts, 0.0)
+
+    def fake_child_probe(frame, criteria=None, *, maximum_microsim_batch_size):
+        assert captured["ssi_disability_gate_called"]
+        captured.setdefault("child_probe_batch_sizes", []).append(
+            maximum_microsim_batch_size
+        )
+        if criteria is not None:
+            assert frame is captured["child_probe_frame"]
+            assert criteria is fixed_criteria
+            return fixed_amounts
+        captured["child_probe_frame"] = frame
+        return probe_amounts
+
+    def fake_with_child_disability(
+        frame,
+        *,
+        seed,
+        sipp_donor,
+        probe_uncapped_ssi,
+        fixed_uncapped_ssi,
+        target,
+        reporter_source_ids,
+        prior_basis,
+    ):
+        assert frame is captured["child_probe_frame"]
+        # The stage takes the build seed: 0 by default, --seed when given.
+        args = sys.argv
+        assert seed == (int(args[args.index("--seed") + 1]) if "--seed" in args else 0)
+        assert isinstance(sipp_donor, pd.DataFrame)
+        assert probe_uncapped_ssi is probe_amounts
+        assert fixed_uncapped_ssi(fixed_criteria) is fixed_amounts
+        assert target == fake_band_targets["under_18"]
+        assert reporter_source_ids == frozenset({"asec-reporter"})
+        if ssi_retry:
+            assert prior_basis.band("under_18").candidate_capacity == 1.0
+            assert prior_basis.band("under_18").reporter_candidate_floor == 0.0
+            captured["retry_basis"] = prior_basis
+            # One child and one adult per household. Only the first child
+            # reports SSI, giving a floor of 2 and capacity of 2 + 7.
+            current = _spm_state_frame(["06", "36"]).with_columns(
+                "person",
+                age=[8, 35, 10, 72],
+                person_source_id=["asec-reporter", "worker", "child", "retiree"],
+                person_support_channel=np.repeat(["asec", "puf_tax_detail"], 2),
+                SSI_VAL=[100.0, 0.0, 0.0, 0.0],
+            )
+            current = current.with_weights(
+                "household",
+                Weights(np.array([2.0, 7.0]), WeightKind.IMPORTANCE),
+                mass=builder.MassChange(factor=9 / 2, reason="SSI retry fixture"),
+            )
+            return current, child_diagnostics
+        assert prior_basis is None
+        captured["child_frame"] = FakeFrame()
+        return captured["child_frame"], child_diagnostics
+
+    def fake_child_delivery(frame, *, uncapped_ssi, target):
+        assert frame is captured["final_ssi_frame"]
+        assert uncapped_ssi is captured["ssi_final_uncapped"]
+        assert target == fake_band_targets["under_18"]
+        return child_delivery
+
+    monkeypatch.setattr(builder, "_child_ssi_probe_amounts", fake_child_probe)
+    monkeypatch.setattr(builder, "with_us_child_disability", fake_with_child_disability)
+    if not ssi_retry:
+        monkeypatch.setattr(builder, "us_child_ssi_delivery", fake_child_delivery)
+
     def fake_ssi_uncapped_amount(
         frame,
         *,
@@ -10145,12 +10304,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         captured.setdefault("ssi_input_run_requests", []).append(input_run_workers)
         captured["ssi_uncapped_stage_called"] = True
         captured["ssi_uncapped_batch_size"] = maximum_microsim_batch_size
-        values = np.zeros(4, dtype=np.float64)
+        assert captured["child_probe_batch_sizes"] == [maximum_microsim_batch_size] * 2
+        values = np.ones(4) if ssi_retry else np.zeros(4, dtype=np.float64)
         captured.setdefault("ssi_uncapped_calls", []).append((frame, values))
         return values
 
     fake_band_targets = {
-        "under_18": 1_001_922.0,
+        "under_18": 6.0 if ssi_retry else 1_001_922.0,
         "18_64": 3_905_779.0,
         "65_plus": 2_382_142.0,
     }
@@ -10176,6 +10336,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             {
                 "age_band": key,
                 "assignment_prior": prior,
+                "candidate_capacity": 1_050.0,
+                "reporter_candidate_floor": 105.0,
                 "prior_basis_candidate_capacity": 1_000.0,
                 "prior_basis_reporter_candidate_floor": 100.0,
             }
@@ -10191,7 +10353,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         targets,
         reporter_source_ids,
         prior_basis=None,
+        under_18_current_frame=False,
     ):
+        assert frame is captured["child_frame"]
+        assert frame is captured["ssi_uncapped_calls"][0][0]
+        assert uncapped_ssi is captured["ssi_uncapped_calls"][0][1]
+        assert under_18_current_frame is True
         captured["ssi_take_up_stage_called"] = True
         captured["ssi_take_up_seed"] = seed
         captured["ssi_take_up_uncapped"] = np.asarray(uncapped_ssi)
@@ -10299,7 +10466,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
     monkeypatch.setattr(builder, "_household_pass_record", fake_household_pass_record)
     monkeypatch.setattr(builder, "_reuse_household_pass", fake_reuse_household_pass)
-    monkeypatch.setattr(builder, "with_us_ssi_take_up", fake_with_ssi_take_up)
+    if not ssi_retry:
+        monkeypatch.setattr(builder, "with_us_ssi_take_up", fake_with_ssi_take_up)
     monkeypatch.setattr(builder, "us_ssi_take_up_gate", fake_ssi_take_up_gate)
     # The digest reads the persisted flag column, which the stub above never
     # writes; the sentinel keeps the checkpoint/cache-identity threading
@@ -10436,6 +10604,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         # corridor call exercises the #547 degraded-mode guard.
         if terminal_mode == "crash" and calls > 1:
             raise RuntimeError("health-input exploded [crash-sentinel]")
+        if terminal_mode == "health_input_then_immigration_crash" and calls > 1:
+            return builder.GateResult(
+                name="health_input_signal",
+                passed=False,
+                failures=("health input flattened [health-block-sentinel]",),
+                details={"checked": True},
+            )
         return builder.GateResult(
             name="health_input_signal",
             passed=True,
@@ -10511,6 +10686,17 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             # Staging call on the base frame passes: the pre-solve gate
             # fails fast by design (nothing to preserve yet). The clean run
             # passes the export-frame call too.
+            return builder.GateResult(
+                name="other_health_insurance_premiums_signal",
+                passed=True,
+                details={"checked": True},
+            )
+        if terminal_mode == "immigration_drift_then_other_health_crash":
+            raise RuntimeError("other-health exploded [other-health-crash-sentinel]")
+        if terminal_mode in {
+            "immigration_drift",
+            "health_input_then_immigration_crash",
+        }:
             return builder.GateResult(
                 name="other_health_insurance_premiums_signal",
                 passed=True,
@@ -10695,6 +10881,15 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                             if "calibration_runtime" in build
                             else {}
                         ),
+                        **(
+                            {
+                                "immigration_composition": build[
+                                    "immigration_composition"
+                                ]
+                            }
+                            if "immigration_composition" in build
+                            else {}
+                        ),
                     }
                 },
                 allow_nan=False,
@@ -10755,6 +10950,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
     def fake_l0_refit_weights(frame, refit_result):
         captured["export_frame_from_l0_refit"] = True
+        if ssi_retry:
+            return frame.with_weights(
+                "household",
+                Weights(refit_result.weights, WeightKind.CALIBRATED),
+                mass=builder.MassChange(factor=47 / 9, reason="SSI retry refit"),
+            )
         return FakeExportFrame()
 
     def fake_final_ssi_diagnostics(
@@ -10797,11 +10998,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "_with_calibrated_weights",
             lambda frame, weights: FakeExportFrame(),
         )
-    monkeypatch.setattr(
-        builder,
-        "us_ssi_take_up_diagnostics",
-        fake_final_ssi_diagnostics,
-    )
+    if not ssi_retry:
+        monkeypatch.setattr(
+            builder,
+            "us_ssi_take_up_diagnostics",
+            fake_final_ssi_diagnostics,
+        )
 
     def fake_ssi_delivery_gate(diagnostics, *, targets, enforcement_fences=None):
         captured["ssi_delivery_gate_called"] = True
@@ -10816,6 +11018,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "integrity",
             "retirement",
             "puf_tail",
+            *immigration_export_modes,
             "qrf_tail_register_clean",
             *green_modes,
         }
@@ -10860,6 +11063,26 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             return []
         if terminal_mode == "crash":
             raise RuntimeError("release-gate evaluation exploded [crash-sentinel]")
+        if terminal_mode == "health_input_then_immigration_crash":
+            health_input_gate = kwargs["health_input_gate"]
+            assert health_input_gate is not None
+            assert not health_input_gate.passed
+            assert kwargs["immigration_gate"] is None
+            return [
+                f"Health input signal failed: {failure}"
+                for failure in health_input_gate.failures
+            ]
+        if terminal_mode in {
+            "immigration_drift",
+            "immigration_drift_then_other_health_crash",
+        }:
+            final_immigration_gate = kwargs["immigration_gate"]
+            assert final_immigration_gate.name == "immigration_composition"
+            assert not final_immigration_gate.passed
+            return [
+                f"Immigration composition failed: {failure}"
+                for failure in final_immigration_gate.failures
+            ]
         if terminal_mode == "retirement":
             # The degraded pre-solve contract (PR #557 round 3): the failing
             # degenerate gate is NOT raised early — the gate object itself
@@ -11029,6 +11252,39 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "Bernoulli-law violation [final-integrity-sentinel]"
             )
             assert "SSI take-up delivery failed:" not in message
+        elif terminal_mode == "immigration_drift":
+            # The drift leads; the only other line is the SPM composition
+            # gate's degraded-mode refusal on the household/person-only fake
+            # export frame, which this cofailure contract expects.
+            assert message == (
+                "Release gates failed: Immigration composition failed: weighted "
+                "humanitarian status share drifted from 0.500000 to 0.255319 "
+                "after calibration [final-immigration-sentinel]; SPM measurement "
+                "composition failed (export frame): the export frame cannot be "
+                "classified, so the rule the engine applies to it cannot be "
+                "checked: Unknown entity 'spm_unit'; schema declares "
+                "['person', 'household']."
+            )
+        elif terminal_mode == "health_input_then_immigration_crash":
+            assert message.startswith(
+                "Release gates failed: Immigration composition evaluation at "
+                "delivered weights crashed in degraded mode; recorded instead "
+                "of masking earlier failures: immigration exploded "
+                "[imm-crash-sentinel]; Health input signal failed: health "
+                "input flattened [health-block-sentinel]"
+            )
+            assert "SSI take-up delivery failed:" not in message
+        elif terminal_mode == "immigration_drift_then_other_health_crash":
+            assert message.startswith(
+                "Release gates failed: Other-health signal evaluation crashed "
+                "in degraded mode; recorded instead of masking earlier "
+                "failures: other-health exploded "
+                "[other-health-crash-sentinel]; Immigration composition "
+                "failed: weighted humanitarian status share drifted from "
+                "0.500000 to 0.255319 after calibration "
+                "[final-immigration-sentinel]"
+            )
+            assert "SSI take-up delivery failed:" not in message
         elif clean_run:
             # The register mismatch is the run's only terminal failure, yet
             # it reaches the batched raise (the old register raise escaped
@@ -11046,14 +11302,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "Release gates failed: SSI take-up delivery failed: "
                 "18_64 delivered over envelope [cofailure-sentinel]"
             )
-        if not clean_run:
+        if terminal_mode not in immigration_export_modes and not clean_run:
             assert (
                 "Other health insurance signal failed on the export frame: "
                 "premiums signal flattened [cofailure-sentinel]" in message
             )
         if clean_run:
             pass
-        elif terminal_mode != "crash":
+        elif terminal_mode not in {"crash", *immigration_export_modes}:
             assert "ctc failed" in message
             if terminal_mode == "telemetry":
                 assert (
@@ -11061,7 +11317,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                     "attach_artifact('calibration_diagnostics') crashed" in message
                 )
                 assert "telemetry-crash-sentinel" in message
-        else:
+        elif terminal_mode == "crash":
             assert "health-input exploded [crash-sentinel]" in message
             assert "release-gate evaluation exploded [crash-sentinel]" in message
             assert "ctc failed" not in message
@@ -11081,8 +11337,58 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     else:  # pragma: no cover - defensive assertion
         raise AssertionError("Expected post-calibration gate failure.")
 
+    if terminal_mode in {
+        "immigration_drift",
+        "immigration_drift_then_other_health_crash",
+    }:
+        immigration_calls = captured["immigration_gate_calls"]
+        assert len(immigration_calls) == 2
+        source_call, final_call = immigration_calls
+        assert source_call["weight_kind"] == "importance"
+        assert source_call["weights"] == [1.0, 1.0, 1.0, 1.0]
+        assert source_call["statuses"] == [
+            "REFUGEE",
+            "LEGAL_PERMANENT_RESIDENT",
+            "ASYLEE",
+            "LEGAL_PERMANENT_RESIDENT",
+        ]
+        assert source_call["humanitarian_share"] == pytest.approx(0.5)
+        assert source_call["passed"] is True
+        assert final_call["weight_kind"] == "calibrated"
+        assert final_call["weights"] == [12.0, 35.0]
+        assert final_call["statuses"] == ["REFUGEE", "LEGAL_PERMANENT_RESIDENT"]
+        assert final_call["humanitarian_share"] == pytest.approx(12.0 / 47.0)
+        assert final_call["passed"] is False
+    elif terminal_mode == "health_input_then_immigration_crash":
+        immigration_calls = captured["immigration_gate_calls"]
+        assert len(immigration_calls) == 1
+        assert immigration_calls[0]["weight_kind"] == "importance"
+        assert immigration_calls[0]["passed"] is True
+
     # A failed build's files are in its own directory (microcosm#1585 item 11).
     release_dir = out / builder.US_BUILD_FILES_DIRECTORY
+    if ssi_retry:
+        assignment, final = captured["ssi_take_up_gate_calls"]
+        stage = assignment["diagnostics"]
+        recorded = json.loads((release_dir / "us_ssi_take_up.json").read_text())
+        assert recorded == final["diagnostics"]
+        assert recorded["child_disability"]["release_weights"]["capacity"] == 47.0
+        basis = builder.ssi_take_up_prior_basis_from_diagnostics(stage)
+        assert basis.band("under_18").candidate_capacity == 9.0
+        assert basis.band("under_18").reporter_candidate_floor == 2.0
+        assert basis.provenance() == captured["retry_basis"].provenance()
+        priors = builder._ssi_assignment_priors_from_diagnostics(stage)
+        assert priors["under_18"] == 4 / 7
+        for key in ("18_64", "65_plus"):
+            delivered = captured["retry_basis"].band(key)
+            assert basis.band(key) == delivered
+            floor = delivered.reporter_candidate_floor
+            assert priors[key] == (fake_band_targets[key] - floor) / (
+                delivered.candidate_capacity - floor
+            )
+        assert builder.ssi_take_up_prior_basis_from_diagnostics(recorded) == basis
+        assert builder._ssi_assignment_priors_from_diagnostics(recorded) == priors
+        return
     written_diagnostics = json.loads(
         (release_dir / "calibration_diagnostics.json").read_text()
     )
@@ -11111,9 +11417,46 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "Bernoulli-law violation [final-integrity-sentinel]"
             in written_diagnostics["build"]["release_gates"]["failures"]
         )
+    elif terminal_mode == "immigration_drift":
+        assert written_diagnostics["build"]["release_gates"]["failures"] == [
+            "Immigration composition failed: weighted humanitarian status share "
+            "drifted from 0.500000 to 0.255319 after calibration "
+            "[final-immigration-sentinel]"
+        ]
+    elif terminal_mode == "health_input_then_immigration_crash":
+        assert written_diagnostics["build"]["release_gates"]["failures"] == [
+            "Immigration composition evaluation at delivered weights crashed "
+            "in degraded mode; recorded instead of masking earlier failures: "
+            "immigration exploded [imm-crash-sentinel]",
+            "Health input signal failed: health input flattened "
+            "[health-block-sentinel]",
+        ]
+        assert written_diagnostics["build"]["immigration_composition"] is None
+    elif terminal_mode == "immigration_drift_then_other_health_crash":
+        assert written_diagnostics["build"]["release_gates"]["failures"] == [
+            "Other-health signal evaluation crashed in degraded mode; "
+            "recorded instead of masking earlier failures: other-health "
+            "exploded [other-health-crash-sentinel]",
+            "Immigration composition failed: weighted humanitarian status share "
+            "drifted from 0.500000 to 0.255319 after calibration "
+            "[final-immigration-sentinel]",
+        ]
     # The SSI retry-basis artifact is written even though the run fails
     # terminally — it IS the remedy input for the next attempt.
-    assert (release_dir / "us_ssi_take_up.json").exists()
+    recorded_child = {
+        **child_diagnostics,
+        "assignment_basis": {
+            "candidate_capacity": 1_050.0,
+            "reporter_candidate_floor": 105.0,
+            "assignment_prior": fake_stage_priors["under_18"],
+            "implied_rate": fake_band_targets["under_18"] / 1_050.0,
+            "capacity_minus_probe": 40.0,
+            "reporter_floor_minus_probe": 5.0,
+        },
+        "release_weights": child_delivery,
+    }
+    recorded_ssi = json.loads((release_dir / "us_ssi_take_up.json").read_text())
+    assert recorded_ssi["child_disability"] == recorded_child
     final_weights_path = release_dir / "final_household_weights.npy"
     final_ids_path = release_dir / "final_household_weight_ids.npy"
     final_weights_metadata = json.loads(
@@ -11135,6 +11478,15 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     cache_context = captured["materialize_kwargs"][
         "target_materialization_cache_context"
     ]
+    active_specs = captured["ssi_band_targets_specs"]
+    assert any(
+        spec.metadata.get("target_role") == "humanitarian_immigration_stock"
+        for spec in active_specs
+    )
+    assert (
+        cache_context["target_registry_version"]
+        == TargetRegistry(active_specs, country="us").version
+    )
     expected_evidence_identity = builder._target_frame_checkpoint_identity(
         base_dataset_sha256=cache_context["base_dataset_sha256"],
         policyengine_us_version=cache_context["policyengine_us_version"],
@@ -11260,6 +11612,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "retirement",
         "telemetry",
         "puf_tail",
+        *immigration_export_modes,
         "qrf_tail_register",
         "qrf_tail_register_clean",
     }:
@@ -11302,6 +11655,29 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "Other health insurance signal failed on the export frame: "
                 "premiums signal flattened [cofailure-sentinel]",
                 "ctc failed",
+            ]
+        elif terminal_mode == "immigration_drift":
+            expected_gate_failures = [
+                "Immigration composition failed: weighted humanitarian status share "
+                "drifted from 0.500000 to 0.255319 after calibration "
+                "[final-immigration-sentinel]"
+            ]
+        elif terminal_mode == "health_input_then_immigration_crash":
+            expected_gate_failures = [
+                "Immigration composition evaluation at delivered weights crashed "
+                "in degraded mode; recorded instead of masking earlier "
+                "failures: immigration exploded [imm-crash-sentinel]",
+                "Health input signal failed: health input flattened "
+                "[health-block-sentinel]",
+            ]
+        elif terminal_mode == "immigration_drift_then_other_health_crash":
+            expected_gate_failures = [
+                "Other-health signal evaluation crashed in degraded mode; "
+                "recorded instead of masking earlier failures: other-health "
+                "exploded [other-health-crash-sentinel]",
+                "Immigration composition failed: weighted humanitarian status "
+                "share drifted from 0.500000 to 0.255319 after calibration "
+                "[final-immigration-sentinel]",
             ]
         elif clean_run:
             # Nothing failed before the terminal tail gate.
@@ -11458,6 +11834,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ("financial_assets", True, {}),
         ("ssi_disability", True, {"time_period": builder.PERIOD}),
         ("head_start", True, {}),
+        ("child_disability", True, {}),
         ("vehicles", True, {}),
         ("voluntary_filing", True, {}),
     ]
@@ -11505,7 +11882,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     gate_calls = captured["ssi_take_up_gate_calls"]
     assert [call["diagnostics"] for call in gate_calls] == [
         fake_stage_diagnostics,
-        {"checked": True},
+        {"checked": True, "child_disability": recorded_child},
     ]
     assert all(call["targets"] == fake_band_targets for call in gate_calls)
     # One-shot regime (microcosm#469): the frozen flags are measured on the
@@ -11607,7 +11984,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "integrity_gate",  # persisted-flag recheck on the export frame
         "delivery_gate",  # enforced-band delivery, after the artifact exists
     ]
-    if terminal_mode not in {"integrity", "retirement", "qrf_tail_register_clean"}:
+    if terminal_mode not in {
+        "integrity",
+        "retirement",
+        *immigration_export_modes,
+        "qrf_tail_register_clean",
+    }:
         # A delivery miss rewrites the final measurement as the retry basis.
         expected_ssi_event_order.append("write:us_ssi_take_up.json")
     assert captured["ssi_event_order"] == expected_ssi_event_order
@@ -15168,6 +15550,275 @@ def test_population_age_targets_materialize_person_age_counts(
     assert np.array_equal(household["ssi_age_8_to_64"], np.asarray([0.0, 1.0]))
     assert len(registry) == 6
     assert compilation["dropped_target_names"] == []
+
+
+def test_humanitarian_stock_specs_follow_positive_manifest_draws(
+    monkeypatch,
+) -> None:
+    builder = _load_builder_module()
+    draws = (
+        SimpleNamespace(
+            label="paroled_one_year:afghanistan",
+            category="paroled_one_year",
+            origin="afghanistan",
+            status="PAROLED_ONE_YEAR",
+            target=75_000.0,
+            source="https://example.test/parole",
+        ),
+        SimpleNamespace(
+            label="refugee",
+            category="refugee",
+            origin=None,
+            status="REFUGEE",
+            target=160_000.0,
+            source="https://example.test/refugee",
+        ),
+        SimpleNamespace(
+            label="deportation_withheld",
+            category="deportation_withheld",
+            origin=None,
+            status="DEPORTATION_WITHHELD",
+            target=0.0,
+            source="https://example.test/withheld",
+        ),
+        SimpleNamespace(
+            label="tps:venezuela",
+            category="tps",
+            origin="venezuela",
+            status="TPS",
+            target=344_335.0,
+            source="https://example.test/tps",
+        ),
+    )
+    monkeypatch.setattr(
+        builder,
+        "us_immigration_controls",
+        lambda: SimpleNamespace(humanitarian=draws),
+    )
+
+    specs = builder._humanitarian_immigration_stock_specs(time_period=2024)
+
+    assert [spec.name for spec in specs] == [
+        "humanitarian_immigration_stock.paroled_one_year.afghanistan",
+        "humanitarian_immigration_stock.refugee",
+        "humanitarian_immigration_stock.tps.venezuela",
+    ]
+    assert [spec.value for spec in specs] == [75_000.0, 160_000.0, 344_335.0]
+    assert [spec.source for spec in specs] == [
+        "https://example.test/parole",
+        "https://example.test/refugee",
+        "https://example.test/tps",
+    ]
+    assert all(spec.period == 2024 for spec in specs)
+    assert all(
+        spec.metadata["materializer"] == "humanitarian_immigration_stock"
+        for spec in specs
+    )
+    assert specs[0].metadata["humanitarian_origin"] == "afghanistan"
+    assert "humanitarian_origin" not in specs[1].metadata
+    # The active-registry content hash therefore binds the manifest controls;
+    # removing even one draw produces a different checkpoint registry id.
+    assert (
+        TargetRegistry(specs, country="us").version
+        != TargetRegistry(specs[:-1], country="us").version
+    )
+
+
+def test_humanitarian_stock_materializer_collapses_source_aware_person_masks(
+    monkeypatch,
+    small_frame,
+) -> None:
+    from microcosm.calibrate import build_constraint_matrix
+
+    builder = _load_builder_module()
+    draws = (
+        SimpleNamespace(
+            label="paroled_one_year:afghanistan",
+            category="paroled_one_year",
+            origin="afghanistan",
+            status="PAROLED_ONE_YEAR",
+            target=1.0,
+            source="fixture",
+        ),
+        SimpleNamespace(
+            label="refugee",
+            category="refugee",
+            origin=None,
+            status="REFUGEE",
+            target=2.0,
+            source="fixture",
+        ),
+    )
+    controls = SimpleNamespace(humanitarian=draws)
+    monkeypatch.setattr(builder, "us_immigration_controls", lambda: controls)
+    observed: list[tuple[str, int]] = []
+
+    def draw_mask(frame, draw, *, time_period):
+        assert frame is small_frame
+        observed.append((draw.label, time_period))
+        return {
+            "paroled_one_year:afghanistan": np.asarray([True, False, False, False]),
+            "refugee": np.asarray([False, True, True, False]),
+        }[draw.label]
+
+    monkeypatch.setattr(builder, "us_immigration_humanitarian_draw_mask", draw_mask)
+    specs = builder._humanitarian_immigration_stock_specs(time_period=2024)
+    household = small_frame.table("household").copy()
+
+    builder._materialize_humanitarian_immigration_stock_targets(
+        frame=small_frame,
+        household=household,
+        target_specs=specs,
+        time_period=2024,
+    )
+
+    np.testing.assert_array_equal(
+        household[
+            "humanitarian_immigration_stock.paroled_one_year.afghanistan"
+        ].to_numpy(),
+        np.asarray([1.0, 0.0]),
+    )
+    np.testing.assert_array_equal(
+        household["humanitarian_immigration_stock.refugee"].to_numpy(),
+        np.asarray([1.0, 1.0]),
+    )
+    assert observed == [
+        ("paroled_one_year:afghanistan", 2024),
+        ("refugee", 2024),
+    ]
+
+    target_frame = Frame(
+        {
+            "person": small_frame.table("person"),
+            "household": household,
+        },
+        small_frame.schema,
+        {"household": small_frame.weights_for("household")},
+        small_frame.strata,
+    )
+    registry, compilation = builder._compile_materialized_target_registry(
+        household.columns,
+        specs,
+    )
+    target_set = registry.to_target_set()
+
+    assert compilation["dropped_target_names"] == []
+    assert tuple(target.row_name for target in target_set) == (
+        "humanitarian_immigration_stock.paroled_one_year.afghanistan@2024",
+        "humanitarian_immigration_stock.refugee@2024",
+    )
+    problem = build_constraint_matrix(target_frame, target_set)
+    assert problem.names == tuple(target.row_name for target in target_set)
+    assert problem.skipped == ()
+    np.testing.assert_array_equal(
+        problem.matrix.toarray(),
+        np.asarray([[1.0, 0.0], [1.0, 1.0]]),
+    )
+    np.testing.assert_array_equal(
+        problem.target_vector,
+        np.asarray([1.0, 2.0]),
+    )
+
+
+def test_dense_and_l0_solvers_consume_compiled_registry_target_set() -> None:
+    import ast
+
+    builder = _load_builder_module()
+    tree = ast.parse(Path(builder.__file__).read_text())
+    main_fn = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_main"
+    )
+
+    for solver_name in ("calibrate", "calibrate_l0_refit"):
+        calls = [
+            node
+            for node in ast.walk(main_fn)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == solver_name
+        ]
+        assert len(calls) == 1
+        assert ast.unparse(calls[0].args[0]) == "target_frame"
+        assert ast.unparse(calls[0].args[1]) == "registry.to_target_set()"
+
+
+def test_main_rechecks_immigration_composition_on_export_for_terminal_gates() -> None:
+    import ast
+
+    builder = _load_builder_module()
+    tree = ast.parse(Path(builder.__file__).read_text())
+    main_fn = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_main"
+    )
+    entry = "us_national_immigration_composition_export"
+
+    def calls_naming_the_entry(helper: str) -> list[ast.Call]:
+        return [
+            node
+            for node in ast.walk(main_fn)
+            if isinstance(node, ast.Call)
+            and getattr(node.func, "id", None) == helper
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and node.args[0].value == entry
+        ]
+
+    # The battery evaluates the recheck at the delivered weights, in the
+    # terminal batch, like every other export-frame entry.
+    (site,) = calls_naming_the_entry("_national_batched_gate")
+    assert ast.unparse(site.args[1]) == (
+        "EvidenceContext(frame=export_frame, artifacts={'time_period': PERIOD})"
+    )
+    assert not [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", None) == "us_immigration_composition_gate"
+    ]
+    # The release checks read the verdict only when the battery blocks on the
+    # entry; the diagnostics and manifests record the measured verdict.
+    (enforced,) = calls_naming_the_entry("_national_enforced")
+    assert ast.unparse(enforced.args[1]) == "final_immigration_gate"
+    # The release checks' parts (beside the target registry) take the
+    # enforced verdict and the build record's gates (beside the SSI delivery
+    # result) the measured one; the dry run grades the pre-solve verdict.
+    by_mapping = {
+        (
+            "release checks"
+            if "target_registry" in keys
+            else "build record"
+            if "ssi_take_up_delivery_gate_result" in keys
+            else "dry run"
+        ): [
+            ast.unparse(value)
+            for key, value in zip(node.keys, node.values, strict=True)
+            if isinstance(key, ast.Constant) and key.value == "immigration_gate"
+        ]
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Dict)
+        and "immigration_gate"
+        in (keys := {key.value for key in node.keys if isinstance(key, ast.Constant)})
+    }
+    assert by_mapping == {
+        "dry run": ["immigration_gate"],
+        "release checks": ["enforced_final_immigration_gate"],
+        "build record": ["final_immigration_gate"],
+    }
+    (diagnostics,) = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", None) == "_write_release_calibration_diagnostics"
+    ]
+    assert [
+        ast.unparse(keyword.value)
+        for keyword in diagnostics.keywords
+        if keyword.arg == "immigration_gate"
+    ] == ["final_immigration_gate"]
 
 
 def test_unknown_ledger_filter_metadata_fails_closed() -> None:
@@ -21442,282 +22093,6 @@ def test_qrf_tail_register_refusal_is_wired_into_the_evidence_certification() ->
     [placed] = _calls_named(certify, "_place_build_for_certification")
     [scored] = _calls_named(certify, "_certify_us_build")
     assert checked.lineno < placed.lineno < scored.lineno
-
-
-# --- SSI take-up delivered-weight prior basis + delivery gate (#507/#508) ---
-
-_SSI_BAND_TARGETS = {
-    "under_18": 1_001_922.0,
-    "18_64": 3_905_779.0,
-    "65_plus": 2_382_142.0,
-}
-
-
-def _ssi_prior_final_artifact_payload() -> dict:
-    """A prior attempt's final us_ssi_take_up.json, schema 2 (Build N shape).
-
-    Contract strings are frozen LITERALS on purpose: this fixture documents
-    what Build N's certified artifact actually carries, so drift in the
-    module constants cannot silently redefine what the loader accepts
-    (microcosm#507 sol review finding 10).
-    """
-
-    bands = [
-        ("under_18", 1_001_922.0, 177_582.0, 60_000.0),
-        ("18_64", 3_905_779.0, 6_000_000.0, 2_500_000.0),
-        ("65_plus", 2_382_142.0, 3_995_000.0, 900_000.0),
-    ]
-    return {
-        "schema_version": 2,
-        "classification": "release_diagnostics",
-        "variable": "takes_up_ssi_if_eligible",
-        "candidate_definition": "uncapped_ssi > 0 at 2024-12",
-        "target_table": "ssa_ssi_federal_payment_recipients_by_age",
-        "target_source": (
-            "https://www.ssa.gov/policy/docs/statcomps/ssi_monthly/2024-12/table01.html"
-        ),
-        "target_period": "2024-12",
-        "target_measure": "Total with—Federal payment",
-        "age_bands": [
-            {
-                "age_band": key,
-                "target": target,
-                "candidate_capacity": capacity,
-                "reporter_candidate_floor": floor,
-            }
-            for key, target, capacity, floor in bands
-        ],
-    }
-
-
-def test_ssi_prior_weight_basis_loads_a_prior_final_artifact(tmp_path) -> None:
-    import hashlib
-
-    builder = _load_builder_module()
-    path = tmp_path / "us_ssi_take_up.json"
-    path.write_text(json.dumps(_ssi_prior_final_artifact_payload()))
-    sha = hashlib.sha256(path.read_bytes()).hexdigest()
-
-    basis = builder._load_ssi_take_up_prior_weight_basis(
-        path, targets=_SSI_BAND_TARGETS, expected_sha256=sha
-    )
-
-    assert basis.kind == "release_artifact"
-    assert basis.source_schema_version == 2
-    assert basis.source_sha256 == sha
-    aged = basis.band("65_plus")
-    assert aged.candidate_capacity == pytest.approx(3_995_000.0)
-    assert aged.reporter_candidate_floor == pytest.approx(900_000.0)
-    assert (
-        builder._load_ssi_take_up_prior_weight_basis(
-            None, targets=_SSI_BAND_TARGETS, expected_sha256=None
-        )
-        is None
-    )
-
-
-def test_ssi_prior_weight_basis_fails_fast_on_bad_artifacts(tmp_path) -> None:
-    import hashlib
-
-    builder = _load_builder_module()
-    valid = tmp_path / "us_ssi_take_up.json"
-    valid.write_text(json.dumps(_ssi_prior_final_artifact_payload()))
-    valid_sha = hashlib.sha256(valid.read_bytes()).hexdigest()
-
-    # The sha256 pin is the trust receipt (microcosm#507 sol review
-    # finding 1): no pin, wrong pin, and a pin without a path all fail fast.
-    with pytest.raises(RuntimeError, match="companion"):
-        builder._load_ssi_take_up_prior_weight_basis(
-            valid, targets=_SSI_BAND_TARGETS, expected_sha256=None
-        )
-    with pytest.raises(RuntimeError, match="not the pinned"):
-        builder._load_ssi_take_up_prior_weight_basis(
-            valid, targets=_SSI_BAND_TARGETS, expected_sha256="ab" * 32
-        )
-    with pytest.raises(RuntimeError, match="requires"):
-        builder._load_ssi_take_up_prior_weight_basis(
-            None, targets=_SSI_BAND_TARGETS, expected_sha256=valid_sha
-        )
-
-    with pytest.raises(RuntimeError, match="does not exist"):
-        builder._load_ssi_take_up_prior_weight_basis(
-            tmp_path / "missing.json",
-            targets=_SSI_BAND_TARGETS,
-            expected_sha256=valid_sha,
-        )
-
-    invalid = tmp_path / "invalid.json"
-    invalid.write_text("{not json")
-    with pytest.raises(RuntimeError, match="not valid JSON"):
-        builder._load_ssi_take_up_prior_weight_basis(
-            invalid,
-            targets=_SSI_BAND_TARGETS,
-            expected_sha256=hashlib.sha256(invalid.read_bytes()).hexdigest(),
-        )
-
-    # A basis measured against a different SSA band target contract must be
-    # refused — one coherent target system (microcosm#508).
-    drifted_payload = _ssi_prior_final_artifact_payload()
-    drifted_payload["age_bands"][2]["target"] = 2_000_000.0
-    drifted = tmp_path / "drifted.json"
-    drifted.write_text(json.dumps(drifted_payload))
-    with pytest.raises(RuntimeError, match="target contract"):
-        builder._load_ssi_take_up_prior_weight_basis(
-            drifted,
-            targets=_SSI_BAND_TARGETS,
-            expected_sha256=hashlib.sha256(drifted.read_bytes()).hexdigest(),
-        )
-
-
-def test_ssi_prior_weight_basis_flag_defaults_to_none(monkeypatch, tmp_path) -> None:
-    builder = _load_builder_module()
-    base_argv = [
-        "build_us_fiscal_refresh_release.py",
-        "--ledger-facts",
-        "facts.jsonl",
-        "--out",
-        "release",
-    ]
-    monkeypatch.setattr(sys, "argv", base_argv)
-    assert builder._parse_args().ssi_take_up_prior_weight_basis is None
-
-    basis_path = tmp_path / "us_ssi_take_up.json"
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            *base_argv,
-            "--ssi-take-up-prior-weight-basis",
-            str(basis_path),
-            "--ssi-take-up-prior-weight-basis-sha256",
-            "ab" * 32,
-        ],
-    )
-    args = builder._parse_args()
-    assert args.ssi_take_up_prior_weight_basis == basis_path
-    assert args.ssi_take_up_prior_weight_basis_sha256 == "ab" * 32
-
-
-def _ssi_delivery_diagnostics(selected: dict[str, float]) -> dict:
-    return {
-        "schema_version": 4,
-        "measurement_phase": "release_final",
-        "age_bands": [
-            {
-                "age_band": key,
-                "target": _SSI_BAND_TARGETS[key],
-                "selected_recipient_weight": selected[key],
-            }
-            for key in _SSI_BAND_TARGETS
-        ],
-    }
-
-
-def test_enforce_ssi_delivery_returns_batch_failures_and_writes_the_basis(
-    tmp_path,
-) -> None:
-    """A delivery miss returns batchable failures instead of raising.
-
-    microcosm#547: the old in-place raise destroyed the failed run's
-    calibration diagnostics and skipped every other terminal gate group.
-    The failures now join the #437 batch; the basis artifact write — the
-    retry remedy — is unchanged.
-    """
-    builder = _load_builder_module()
-    # Build N's measured delivery: 65+ landed 0.98M against 2.38M — the
-    # microcosm#507 collapse — while under-18 stays fenced (#453/#509).
-    diagnostics = _ssi_delivery_diagnostics(
-        {"under_18": 120_000.0, "18_64": 4_100_000.0, "65_plus": 984_000.0}
-    )
-    release_dir = tmp_path / "release"
-    release_dir.mkdir()
-
-    with armed_national_gate_battery(builder, tmp_path / "out"):
-        failures, gate_result = builder._enforce_ssi_take_up_delivery(
-            diagnostics,
-            targets=_SSI_BAND_TARGETS,
-            release_dir=release_dir,
-            telemetry=None,
-        )
-
-    assert failures
-    # The returned gate result is the manifest receipt for this run.
-    assert not gate_result.passed
-    assert all(failure.startswith("SSI take-up deliver") for failure in failures)
-    assert any("--ssi-take-up-prior-weight-basis" in failure for failure in failures)
-    written_path = release_dir / "us_ssi_take_up.json"
-    written = json.loads(written_path.read_text())
-    assert written == diagnostics
-    # The failure itself hands the operator BOTH halves of the retry remedy:
-    # the artifact path and its sha256 pin (a failed attempt never reaches
-    # the release manifest that would otherwise carry the hash).
-    import hashlib
-
-    written_sha = hashlib.sha256(written_path.read_bytes()).hexdigest()
-    assert any(written_sha in failure for failure in failures)
-
-
-def test_enforce_ssi_delivery_passes_in_tolerance_and_writes_nothing(
-    tmp_path,
-) -> None:
-    builder = _load_builder_module()
-    diagnostics = _ssi_delivery_diagnostics(
-        {
-            "under_18": 120_000.0,  # fenced: an 88% miss must not fail
-            "18_64": 3_900_000.0,
-            "65_plus": 2_350_000.0,
-        }
-    )
-    release_dir = tmp_path / "release"
-    release_dir.mkdir()
-
-    with armed_national_gate_battery(builder, tmp_path / "out"):
-        failures, gate_result = builder._enforce_ssi_take_up_delivery(
-            diagnostics,
-            targets=_SSI_BAND_TARGETS,
-            release_dir=release_dir,
-            telemetry=None,
-        )
-
-    assert failures == []
-    assert gate_result.passed
-    # No fences on this sparse-shaped call: full enforcement documented.
-    assert gate_result.details["adjudication_fenced_band_keys"] == []
-    assert not (release_dir / "us_ssi_take_up.json").exists()
-
-
-def test_enforce_ssi_delivery_survives_unwritable_retry_artifact(
-    tmp_path,
-) -> None:
-    """A nonfinite delivery fails the gate AND breaks the retry writer.
-
-    The strict-JSON basis writer (allow_nan=False) raises on the very
-    diagnostics that fail the gate; the reporting crash must not mask the
-    gate failure or destroy the diagnostics artifact downstream
-    (microcosm#547, confirm round 2 finding 1). The failure line tells the
-    retry it must recompute delivery itself.
-    """
-    builder = _load_builder_module()
-    diagnostics = _ssi_delivery_diagnostics(
-        {"under_18": 120_000.0, "18_64": float("nan"), "65_plus": 984_000.0}
-    )
-    release_dir = tmp_path / "release"
-    release_dir.mkdir()
-
-    with armed_national_gate_battery(builder, tmp_path / "out"):
-        failures, gate_result = builder._enforce_ssi_take_up_delivery(
-            diagnostics,
-            targets=_SSI_BAND_TARGETS,
-            release_dir=release_dir,
-            telemetry=None,
-        )
-
-    assert failures
-    assert not gate_result.passed
-    assert failures[0].startswith("SSI take-up delivery failed:")
-    assert any("could NOT be written" in failure for failure in failures)
-    # json.dumps runs before write_text, so no partial artifact exists.
-    assert not (release_dir / "us_ssi_take_up.json").exists()
 
 
 def test_final_medicaid_quarantines_on_ssi_law_violation() -> None:
