@@ -2727,7 +2727,7 @@ def test_a_sample_rerun_with_other_settings_is_refused(tmp_path: Path) -> None:
 
 # ---------------------------------------------------------------------------
 # A release on another run's accepted base (BASE_FROM_RUN), and the sparse cut
-# of build 12693b9db that uses it (tools/route_a/sparse_cut.sh).
+# of build 36d85b031e that uses it (tools/route_a/sparse_cut.sh).
 # ---------------------------------------------------------------------------
 
 
@@ -3049,7 +3049,7 @@ def _sparse_cut(
     release_argv: list[str] | None = None,
     args: tuple[str, ...] = (),
     env: dict[str, str] | None = None,
-    dense_run: str = "run-12693b9db03d",
+    dense_run: str = "run-36d85b031e01",
     dense_files: dict[str, str] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], dict[str, Path]]:
     """Run tools/route_a/sparse_cut.sh, from a git checkout of its own, beside
@@ -3078,7 +3078,7 @@ def _sparse_cut(
         json.dumps(
             {
                 "argv": _DENSE_RELEASE_ARGV if release_argv is None else release_argv,
-                "source_identity": {"build_commit": "12693b9db03d" + "0" * 28},
+                "source_identity": {"build_commit": "36d85b031e01" + "0" * 28},
             }
         )
     )
@@ -3175,7 +3175,7 @@ def test_the_sparse_cut_runs_route_a_on_the_dense_runs_base_and_release_args(
     # The dense run is read, never written.
     assert not (paths["dense"] / "release-checkpoints").exists()
     assert sorted(path.name for path in paths["dense_root"].iterdir()) == [
-        "run-12693b9db03d"
+        "run-36d85b031e01"
     ]
 
 
@@ -3394,10 +3394,10 @@ def test_the_sparse_cut_refuses_before_the_driver_runs(
     if case == "cap-text":
         env["SPARSE_CUT_MAX_WEIGHT_RATIO"] = "10x"
     if case == "relative":
-        env["SPARSE_CUT_FROM_RUN"] = "dense-root/run-12693b9db03d"
+        env["SPARSE_CUT_FROM_RUN"] = "dense-root/run-36d85b031e01"
     if case in ("no-config", "unaccepted"):
         # Another directory than the dense run's, which lacks what it needs.
-        other = tmp_path / "elsewhere" / "run-12693b9db03d"
+        other = tmp_path / "elsewhere" / "run-36d85b031e01"
         (other / "base-sup").mkdir(parents=True)
         (other / "base.sha256").write_text("0" * 64 + "  base.h5\n")
         if case == "no-config":

@@ -813,10 +813,10 @@ absolute path holding `base-sup/ACCEPTED` and `base.sha256`. The run then:
 Give such a run a `RUN_ROOT` of its own, so its log, lock and hand-offs stay
 apart from the earlier run's.
 
-## The sparse cut of build 12693b9db
+## The sparse cut of build 36d85b031e
 
 `sparse_cut.sh` cuts the dense national build
-`populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z` to about 57,240
+`populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z` to about 57,240
 households in one command: Route A on that run's accepted base, the L0+refit
 arm with `--l0-target-records 57240 --fence-ssi-adult-bands`, then
 certification at the certified tier and both preflights, with no stop in
@@ -839,7 +839,7 @@ sets:
   per-target loss weights are set, so a cut with other settings never resumes
   or certifies an earlier cut's build (the digest is the first 8 hex digits
   of the sha256 of the sorted weight entries, so their order does not matter);
-- `BASE_FROM_RUN` to `<RUN_ROOT of the settings>/run-12693b9db03d`;
+- `BASE_FROM_RUN` to `<RUN_ROOT of the settings>/run-36d85b031e01`;
 - `RELEASE_EXTRA_ARGS` to the dense release's extra arguments without
   `--dense-default-dataset`, with the household count, the fence and any
   weight cap and per-target loss weights set, and

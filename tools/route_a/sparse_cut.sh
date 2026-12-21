@@ -1,6 +1,6 @@
 #!/bin/bash
 # The sparse cut of the dense national build
-# populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z, in one command:
+# populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z, in one command:
 # Route A from this checkout on that run's accepted base, the L0+refit arm cut
 # to about 57,240 households, then certification and the two offline
 # preflights, with no stop in between. Nothing is published.
@@ -19,7 +19,7 @@
 #                       are set (SPARSE_CUT_RUN_ROOT overrides); the digest is
 #                       the first 8 hex digits of the sha256 of the sorted
 #                       per-target loss weights
-#   BASE_FROM_RUN       the dense run, <RUN_ROOT of the settings>/run-12693b9db03d
+#   BASE_FROM_RUN       the dense run, <RUN_ROOT of the settings>/run-36d85b031e01
 #                       (SPARSE_CUT_FROM_RUN overrides): no base is built, and
 #                       the release starts from that run's compiled targets
 #   RELEASE_EXTRA_ARGS  the dense release's, without --dense-default-dataset,
@@ -47,7 +47,7 @@ set -u
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 DRIVER=$SCRIPT_DIR/route_a.sh
-DENSE_RUN_NAME=run-12693b9db03d
+DENSE_RUN_NAME=run-36d85b031e01
 USAGE="usage: $0 [--resolve]"
 
 MODE=--certify
