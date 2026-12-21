@@ -41,6 +41,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -93,9 +94,12 @@ from microcosm.build.uk_runtime.firm_employment_allowance_takeup import (
     uk_firm_employment_allowance_takeup_held_out,
 )
 from microcosm.build.uk_runtime.firm_generation import (
+    HMRC_BAND_COLUMNS,
     UKFirmGenerationConfig,
+    UKFirmSourceData,
     generate_uk_firm_population,
     read_uk_firm_source_data,
+    uk_firm_target_values,
 )
 from microcosm.build.uk_runtime.firm_headcount import (
     UK_FIRM_HEADCOUNT_METHOD,
@@ -109,6 +113,18 @@ from microcosm.build.uk_runtime.firm_headcount import (
     uk_firm_bpe_size_band_reconciliation,
     uk_firm_employees,
     uk_firm_small_headcount_diagnostics,
+)
+from microcosm.build.uk_runtime.firm_large_firm_stratum import (
+    UK_FIRM_LARGE_FIRM_STRATUM_KEYS,
+    UKFirmLargeFirmStratum,
+    UKFirmLargeFirmStratumInputs,
+    build_uk_firm_large_firm_stratum,
+    hold_uk_firm_large_firm_stratum_public_staff,
+    read_uk_firm_bpe_large_source,
+    uk_firm_large_firm_government_band_means,
+    uk_firm_large_firm_stratum_final_stop,
+    uk_firm_large_firm_stratum_input_checks,
+    uk_firm_large_firm_stratum_stops,
 )
 from microcosm.build.uk_runtime.firm_legal_status_counts import (
     relabel_uk_firm_legal_status_counts,
@@ -148,8 +164,10 @@ from microcosm.build.uk_runtime.firm_profit import (
     uk_firm_profit_diagnostics,
 )
 from microcosm.build.uk_runtime.firm_public_headcount_by_industry import (
+    UKFirmPublicIndustrySource,
     read_uk_firm_public_industry_source,
     rescale_uk_firm_public_headcount_by_industry,
+    uk_firm_public_industry_class_targets,
 )
 from microcosm.build.uk_runtime.firm_public_sector import (
     UK_FIRM_PUBLIC_SECTOR_STATUS,
@@ -365,6 +383,9 @@ def build_uk_firm_dataset(
     pay_by_size_post_hoc: bool = False,
     light_sample_rows: int | None = None,
     light_sample_seed: int | None = None,
+    large_firm_stratum: bool = False,
+    large_firm_stratum_dir: str | Path | None = None,
+    large_firm_stratum_spread: float | None = None,
 ) -> dict[str, Any]:
     """Build the UK firm table and its receipt into ``output_dir``.
 
@@ -485,6 +506,32 @@ def build_uk_firm_dataset(
     table, last of all, and write ``uk_firms_light.parquet`` and its own
     receipt beside it. The firm table and its receipt are the same with or
     without them.
+    ``large_firm_stratum`` (the re-baseline, ``firm_large_firm_stratum.py``;
+    opt-in, off by default) draws every ONS Table 12 body of 250+ staff as a
+    record at weight 1 from published cells, with no seed, before the solve
+    (``UKFirmGenerationConfig`` is unchanged). It needs
+    ``large_firm_stratum_dir`` (BPE 2025 Tables 2, 5 and 6 at 250+,
+    ``tests/fixtures/uk/firm_bpe_large_2025``), ``large_firm_stratum_spread``
+    (the spread of log turnover per head; no default), ``bpe_dir``,
+    ``sut_industry_dir``, ``public_sector_dir``,
+    ``public_headcount_by_industry_dir`` and Table 12 in ``attributes_dir``;
+    it is refused with ``bpe_turnover``, ``bpe_large_headcount``, the light
+    sample and every option outside T5-ph's recipe (``abs_check_dir``,
+    ``paye_rti_check``, ``rti_section_dir``, ``tax_totals_dir``,
+    ``vat_composition_dir``, and the config's ``bpe_turnover``,
+    ``large_employment_mean`` and ``calibrate_vat_liability_sector``). The
+    rest is drawn and solved to the targets the stratum leaves
+    (``generate_uk_firm_population``'s ``large_firm_stratum``); validation
+    and ``target_diagnostics`` score stratum plus rest against the full
+    targets. The region draw, the profit rank and the attribute fallback
+    counts read full turnover; status stays Table 12's; T3 runs on the other
+    rows only; after the public rescale and T4a, the 250/249 hold
+    (``hold_uk_firm_large_firm_stratum_public_staff``) runs, prints the jobs
+    it moves and each class factor, and stops outside its bounds; a final
+    stop checks the stratum's weight, status and staff band. ``firm_turnover``
+    stays the VAT base (at most 50 million pounds) and the table gains
+    ``firm_turnover_outside_vat_base``. The receipt gains
+    ``uk_firm_large_firm_stratum``; without the option nothing changes.
     Returns ``table`` (the
     validated policyengine-uk firm table), ``receipt`` (the dict written as
     JSON), ``result`` (the ``UKFirmGenerationResult``), ``table_path`` and
@@ -500,6 +547,32 @@ def build_uk_firm_dataset(
         raise ValueError(
             f"The UK firm paybill table is for tax year {UK_FIRM_PAYBILL_TAX_YEAR}; "
             f"config.data_vintage is {config.data_vintage}."
+        )
+    if not large_firm_stratum and (
+        large_firm_stratum_dir is not None or large_firm_stratum_spread is not None
+    ):
+        raise ValueError(
+            "large_firm_stratum_dir and large_firm_stratum_spread need "
+            "large_firm_stratum."
+        )
+    if large_firm_stratum:
+        _check_large_firm_stratum_options(
+            config,
+            attributes_dir,
+            large_firm_stratum_dir=large_firm_stratum_dir,
+            large_firm_stratum_spread=large_firm_stratum_spread,
+            bpe_dir=bpe_dir,
+            sut_industry_dir=sut_industry_dir,
+            public_sector_dir=public_sector_dir,
+            public_headcount_by_industry_dir=public_headcount_by_industry_dir,
+            bpe_turnover=bpe_turnover,
+            bpe_large_headcount=bpe_large_headcount,
+            light_sample_rows=light_sample_rows,
+            abs_check_dir=abs_check_dir,
+            paye_rti_check=paye_rti_check,
+            rti_section_dir=rti_section_dir,
+            tax_totals_dir=tax_totals_dir,
+            vat_composition_dir=vat_composition_dir,
         )
     for name, directory in (
         ("public_sector_dir", public_sector_dir),
@@ -630,17 +703,53 @@ def build_uk_firm_dataset(
             run_config, bpe_turnover=read_uk_firm_bpe_source(bpe_dir)
         )
     source = read_uk_firm_source_data(processed, input_files=run_config.input_files)
-    result = generate_uk_firm_population(source, run_config)
+    stratum = None
+    if large_firm_stratum:
+        stratum = _large_firm_stratum(
+            processed=processed,
+            input_files=run_config.input_files,
+            attributes=attributes,
+            source=source,
+            config=run_config,
+            stratum_dir=Path(large_firm_stratum_dir),
+            spread=float(large_firm_stratum_spread),
+            bpe_dir=bpe_dir,
+            sut_source=sut_source,
+            public_sector_dir=public_sector_dir,
+            public_industry_source=public_industry_source,
+        )
+        result = generate_uk_firm_population(
+            source, run_config, large_firm_stratum=stratum["stratum"]
+        )
+    else:
+        result = generate_uk_firm_population(source, run_config)
     if not recorder.provenance:
         raise RuntimeError("The UK firm rules were never evaluated.")
 
     attribute_source = read_uk_firm_attribute_source_data(attributes)
     population = _FirmPopulation(result.firms)
-    firms = population.update(
-        assign_uk_firm_attributes(
-            result.firms, attribute_source, seed=result.config.seed
+    if stratum is None:
+        firms = population.update(
+            assign_uk_firm_attributes(
+                result.firms, attribute_source, seed=result.config.seed
+            )
         )
-    )
+    else:
+        stratum_ids = np.asarray(result.large_firm_stratum["firm_ids"], np.int64)
+        is_stratum = _stratum_rows(result.firms, stratum_ids)
+        # The region draw reads full turnover (its table has a 50 million
+        # pound band); a stratum record keeps its Table 12 status.
+        drawn = assign_uk_firm_attributes(
+            _full_turnover(result.firms), attribute_source, seed=result.config.seed
+        )
+        status = drawn["ons_legal_status"].to_numpy().copy()
+        status[is_stratum] = result.large_firm_stratum["ons_legal_status"]
+        firms = population.update(
+            drawn.assign(
+                annual_turnover_k=result.firms["annual_turnover_k"],
+                ons_legal_status=status.astype(drawn["ons_legal_status"].dtype),
+            )
+        )
     bpe_source = None
     headcount = None
     if bpe_dir is not None:
@@ -651,11 +760,21 @@ def build_uk_firm_dataset(
         headcount = uk_firm_small_headcount_diagnostics(firms, redrawn, bpe_source)
         firms = population.update(redrawn)
     legal_status_counts_record = None
-    if legal_status_counts:
+    if legal_status_counts and stratum is None:
         firms, legal_status_counts_record = relabel_uk_firm_legal_status_counts(
             firms, attribute_source, seed=result.config.seed
         )
         firms = population.update(firms)
+    elif legal_status_counts:
+        # T3 runs on the other rows only; the stratum's rows come last.
+        is_stratum = _stratum_rows(firms, stratum_ids)
+        relabelled, legal_status_counts_record = relabel_uk_firm_legal_status_counts(
+            firms[~is_stratum], attribute_source, seed=result.config.seed
+        )
+        legal_status_counts_record["large_firm_stratum"] = (
+            "run on the rows outside the stratum only"
+        )
+        firms = population.update(pd.concat([relabelled, firms[is_stratum]]))
     out_of_frame_employment = None
     if out_of_frame_no_employees:
         outside = ~firms["in_frame"].to_numpy(bool)
@@ -696,6 +815,24 @@ def build_uk_firm_dataset(
             before_public_rescale, firms, public_sector_source, public_industry_source
         )
         firms = population.update(firms)
+    stratum_hold = None
+    if stratum is not None:
+        firms, public_industry_record, stratum_hold = (
+            hold_uk_firm_large_firm_stratum_public_staff(
+                firms, stratum_ids, public_industry_record
+            )
+        )
+        firms = population.update(firms)
+        print(
+            f"large-firm stratum hold: {stratum_hold['jobs_moved']:.0f} jobs moved; "
+            "class factors "
+            + ", ".join(
+                f"{key} {value:.4f}"
+                for key, value in stratum_hold["class_factors"].items()
+            ),
+            file=sys.stderr,
+            flush=True,
+        )
     # The rows the paybill and pay split read: with bpe_dir their headcount
     # is employees (employment less the assumed working proprietors).
     pay_rows = firms
@@ -742,7 +879,8 @@ def build_uk_firm_dataset(
         firms = population.update(
             firms.assign(
                 firm_taxable_trading_profit=assign_uk_firm_taxable_profit(
-                    firms, profit_source
+                    firms if stratum is None else _full_turnover(firms),
+                    profit_source,
                 )
             )
         )
@@ -851,6 +989,11 @@ def build_uk_firm_dataset(
                 }
             )
         )
+    stratum_final_stop = None
+    if stratum is not None:
+        stratum_final_stop = uk_firm_large_firm_stratum_final_stop(
+            firms, stratum["stratum"], stratum_ids
+        )
     table = to_policyengine_uk_firm_table(
         firms, threshold_k=float(result.config.vat_threshold)
     )
@@ -862,7 +1005,9 @@ def build_uk_firm_dataset(
     written = pd.read_parquet(table_path, engine="pyarrow")
     validate_uk_firm_table(written)
 
-    fallback = uk_firm_attribute_fallback_counts(firms, attribute_source)
+    fallback = uk_firm_attribute_fallback_counts(
+        firms if stratum is None else _full_turnover(firms), attribute_source
+    )
     validation = result.validation
     receipt: dict[str, Any] = {
         "schema_version": UK_FIRM_BUILD_RECEIPT_SCHEMA_VERSION,
@@ -997,7 +1142,12 @@ def build_uk_firm_dataset(
             "weighted_profit_gbp": float(
                 (weight * table["firm_taxable_trading_profit"]).sum()
             ),
-            "bands": _records(uk_firm_profit_diagnostics(firms, profit_source)),
+            "bands": _records(
+                uk_firm_profit_diagnostics(
+                    firms if stratum is None else _full_turnover(firms),
+                    profit_source,
+                )
+            ),
         }
     if bpe_source is not None:
         receipt["inputs"]["bpe"] = dict(bpe_source.sha256)
@@ -1204,6 +1354,21 @@ def build_uk_firm_dataset(
         receipt["uk_firm_tax_totals"] = uk_firm_tax_totals_record(
             written, tax_totals_source
         )
+    if stratum is not None:
+        receipt["config"]["large_firm_stratum"] = True
+        receipt["config"]["large_firm_stratum_spread"] = float(
+            large_firm_stratum_spread
+        )
+        receipt["inputs"]["bpe_large"] = {
+            stratum["source"].file: stratum["source"].sha256
+        }
+        receipt["uk_firm_large_firm_stratum"] = _large_firm_stratum_record(
+            stratum,
+            result.large_firm_stratum,
+            hold=stratum_hold,
+            final_stop=stratum_final_stop,
+            table=table,
+        )
     receipt = _json_safe(receipt)
     receipt_path = output / UK_FIRM_RECEIPT_FILE
     receipt_path.write_text(
@@ -1226,6 +1391,211 @@ def build_uk_firm_dataset(
             table_path, output, rows=light_sample_rows, seed=light_sample_seed
         )
     return built
+
+
+#: Options outside T5-ph's recipe, refused with ``large_firm_stratum``.
+_LARGE_FIRM_STRATUM_REFUSED = (
+    "bpe_turnover",
+    "bpe_large_headcount",
+    "light_sample_rows",
+    "abs_check_dir",
+    "paye_rti_check",
+    "rti_section_dir",
+    "tax_totals_dir",
+    "vat_composition_dir",
+)
+
+
+def _check_large_firm_stratum_options(
+    config: UKFirmGenerationConfig,
+    attributes_dir: str | Path,
+    *,
+    large_firm_stratum_dir: str | Path | None,
+    large_firm_stratum_spread: float | None,
+    bpe_dir: str | Path | None,
+    sut_industry_dir: str | Path | None,
+    public_sector_dir: str | Path | None,
+    public_headcount_by_industry_dir: str | Path | None,
+    **options: Any,
+) -> None:
+    """Raise ``ValueError`` unless ``large_firm_stratum`` can run as set."""
+
+    refused = [
+        name
+        for name in _LARGE_FIRM_STRATUM_REFUSED
+        if options[name] not in (None, False)
+    ]
+    refused += [
+        f"config.{name}"
+        for name, on in (
+            ("bpe_turnover", config.bpe_turnover is not None),
+            ("large_employment_mean", config.large_employment_mean is not None),
+            ("calibrate_vat_liability_sector", config.calibrate_vat_liability_sector),
+        )
+        if on
+    ]
+    if refused:
+        raise ValueError(f"large_firm_stratum is refused with {', '.join(refused)}.")
+    missing = [
+        name
+        for name, given in (
+            ("large_firm_stratum_dir", large_firm_stratum_dir),
+            ("large_firm_stratum_spread", large_firm_stratum_spread),
+            ("bpe_dir", bpe_dir),
+            ("sut_industry_dir", sut_industry_dir),
+            ("public_sector_dir", public_sector_dir),
+            ("public_headcount_by_industry_dir", public_headcount_by_industry_dir),
+        )
+        if given is None
+    ]
+    if missing:
+        raise ValueError(f"large_firm_stratum needs {', '.join(missing)}.")
+    spread = float(large_firm_stratum_spread)
+    if not math.isfinite(spread) or spread <= 0:
+        raise ValueError("large_firm_stratum_spread must be finite and positive.")
+    if config.data_vintage != "2024-25":
+        raise ValueError(
+            "The UK firm large-firm stratum sources are for tax year 2024-25; "
+            f"config.data_vintage is {config.data_vintage}."
+        )
+    for name in (
+        UK_FIRM_LEGAL_STATUS_EMPLOYMENT_FILE,
+        UK_FIRM_LEGAL_STATUS_TURNOVER_FILE,
+    ):
+        if not (Path(attributes_dir) / name).is_file():
+            raise ValueError(f"large_firm_stratum needs {name} in attributes_dir.")
+
+
+def _large_firm_stratum(
+    *,
+    processed: Path,
+    input_files: Mapping[str, str],
+    attributes: Path,
+    source: UKFirmSourceData,
+    config: UKFirmGenerationConfig,
+    stratum_dir: Path,
+    spread: float,
+    bpe_dir: str | Path,
+    sut_source: Any,
+    public_sector_dir: str | Path,
+    public_industry_source: UKFirmPublicIndustrySource,
+) -> dict[str, Any]:
+    """The stratum from the build's sources, with its stops and input checks."""
+
+    def read(path: Path) -> pd.DataFrame:
+        return pd.read_csv(path, dtype=str)
+
+    bpe_large = read_uk_firm_bpe_large_source(stratum_dir)
+    public = read_uk_firm_public_sector_source(public_sector_dir)
+    hmrc = uk_firm_target_values(config, source)["hmrc_vat_population"]
+    inputs = UKFirmLargeFirmStratumInputs(
+        table12=read(attributes / UK_FIRM_LEGAL_STATUS_EMPLOYMENT_FILE),
+        status_turnover=read(attributes / UK_FIRM_LEGAL_STATUS_TURNOVER_FILE),
+        ons_turnover=read(processed / input_files["ons_turnover"]),
+        ons_employment=read(processed / input_files["ons_employment"]),
+        bpe_large=bpe_large.frame,
+        hmrc_population_sector=read(processed / input_files["hmrc_population_sector"]),
+        sut_input_ratio=dict(sut_source.target_input_ratio),
+        hmrc_band_counts=tuple(float(hmrc[band]) for band in HMRC_BAND_COLUMNS),
+        public_headcount={s: float(public.headcount[s]) for s in (5, 6)},
+        public_class_targets=dict(
+            uk_firm_public_industry_class_targets(public_industry_source, public)[
+                "targets"
+            ]
+        ),
+        government_band_means=uk_firm_large_firm_government_band_means(
+            read_uk_firm_bpe_source(bpe_dir).size_bands
+        ),
+        vintage=config.data_vintage,
+    )
+    built = build_uk_firm_large_firm_stratum(inputs, spread=spread)
+    return {
+        "stratum": built,
+        "source": bpe_large,
+        "stops": uk_firm_large_firm_stratum_stops(built, inputs),
+        "input_checks": uk_firm_large_firm_stratum_input_checks(built, inputs),
+    }
+
+
+def _stratum_rows(firms: pd.DataFrame, stratum_ids: np.ndarray) -> np.ndarray:
+    """The stratum's rows of ``firms``, which must be its last rows, in id order."""
+
+    ids = firms["firm_id"].to_numpy(np.int64)
+    n = len(stratum_ids)
+    if n > len(ids) or not np.array_equal(ids[len(ids) - n :], stratum_ids):
+        raise RuntimeError("The large-firm stratum's rows are not the table's last.")
+    mask = np.zeros(len(ids), dtype=bool)
+    mask[len(ids) - n :] = True
+    return mask
+
+
+def _full_turnover(firms: pd.DataFrame) -> pd.DataFrame:
+    """``firms`` with ``annual_turnover_k`` the stratum's full turnover.
+
+    The VAT base plus ``firm_turnover_outside_vat_base`` (0 outside the
+    stratum), for the steps that read full turnover: the region draw, the
+    profit rank and the attribute fallback counts.
+    """
+
+    turnover = firms["annual_turnover_k"].to_numpy(np.float64)
+    outside = firms["firm_turnover_outside_vat_base"].to_numpy(np.float64)
+    return firms.assign(annual_turnover_k=turnover + outside / 1_000.0)
+
+
+def _large_firm_stratum_record(
+    stratum: Mapping[str, Any],
+    generation: Mapping[str, Any],
+    *,
+    hold: Mapping[str, Any],
+    final_stop: Mapping[str, Any],
+    table: pd.DataFrame,
+) -> dict[str, Any]:
+    built: UKFirmLargeFirmStratum = stratum["stratum"]
+    rows = built.rows
+    weight = table["firm_weight"].to_numpy(np.float64)
+    outside = table["firm_turnover_outside_vat_base"].to_numpy(np.float64)
+    return {
+        "status": "assumed",
+        "rule": "re-baseline part 1: every ONS Table 12 body of 250+ staff, weight 1",
+        "spread": built.spread,
+        "shuffle_keys": list(UK_FIRM_LARGE_FIRM_STRATUM_KEYS),
+        "bodies": len(rows),
+        "bodies_by_kind": {
+            str(k): int(v) for k, v in rows["kind"].value_counts().sort_index().items()
+        },
+        "registered": int(rows["registered"].sum()),
+        "firm_ids": [int(generation["firm_ids"][0]), int(generation["firm_ids"][-1])],
+        "firm_turnover": (
+            "the VAT base, at most 50 million pounds; the rest of full turnover "
+            "is firm_turnover_outside_vat_base"
+        ),
+        "full_turnover_reads": ["region draw", "profit rank", "fallback counts"],
+        "weighted_turnover_outside_vat_base_gbp": math.fsum(weight * outside),
+        "registration_share": {
+            str(k): float(v) for k, v in built.registration_share.items()
+        },
+        "moved_under_ons_cap": {
+            str(k): int(v) for k, v in built.moved_under_cap.items()
+        },
+        "record": built.record,
+        "stops": stratum["stops"],
+        "input_checks": stratum["input_checks"],
+        "target_parts": generation["parts"],
+        "hmrc_band_counts_rest": [
+            float(v) for v in generation["hmrc_band_counts_rest"]
+        ],
+        "leftover_targets": _records(generation["leftover_targets"]),
+        "leftover_target_diagnostics": _records(
+            generation["leftover_target_diagnostics"]
+        ),
+        "calibration": (
+            "calibration losses and the diagnostics file are the leftover "
+            "solve's; validation and target_diagnostics are stratum plus rest "
+            "against the full targets"
+        ),
+        "hold": hold,
+        "final_stop": final_stop,
+    }
 
 
 def _bpe_whole_economy_employees(source: Any) -> float:

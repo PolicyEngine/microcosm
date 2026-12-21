@@ -331,6 +331,18 @@ It was judged by a pre-registered rule: 20 draws against the full table's own
 tax totals and reforms. The rule, its tool and the result are in
 PolicyEngine/microcosm#2089.
 
+Large-firm stratum (opt-in; the re-baseline rule's part 1, not yet judged).
+`uk_runtime/firm_large_firm_stratum.py` (`large_firm_stratum`,
+`large_firm_stratum_dir` and `large_firm_stratum_spread`) draws every ONS
+Table 12 body of 250+ staff as a record at weight 1 from published cells
+(BPE 2025 Tables 2, 5 and 6 at 250+, `tests/fixtures/uk/firm_bpe_large_2025`),
+with fixed shuffles and no seed. The rest is drawn without ONS's 250+ column
+and solved to the targets the stratum leaves. `firm_turnover` stays the VAT
+base, at most £50m; the rest of a body's turnover is the Microcosm-only
+`firm_turnover_outside_vat_base`. The spread has no default: the rule settles
+it in its part 2. The option is refused with every option outside T5-ph's
+recipe.
+
 The VAT formula that the steps' saved builds use was written in steps 2 and 3.
 Those lines are kept, word for word, in
 `uk_runtime/firm_vat_liability_formula.py`.

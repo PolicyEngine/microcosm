@@ -57,6 +57,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.uk_runtime.firm_table import uk_firm_sic_sections
 from microcosm.build.uk_runtime.firm_universe import (
     EMPLOYMENT_BAND_NAMES,
     HMRC_BAND_NAMES,
@@ -75,6 +76,10 @@ __all__ = [
     "build_uk_firm_large_firm_stratum",
     "read_uk_firm_bpe_large_source",
     "uk_firm_large_firm_government_band_means",
+    "UK_FIRM_LARGE_FIRM_STRATUM_HOLD_FACTOR_BOUNDS",
+    "UK_FIRM_LARGE_FIRM_STRATUM_HOLD_MAX_JOBS",
+    "hold_uk_firm_large_firm_stratum_public_staff",
+    "uk_firm_large_firm_stratum_final_stop",
     "uk_firm_large_firm_stratum_hmrc_band_index",
     "uk_firm_large_firm_stratum_input_checks",
     "uk_firm_large_firm_stratum_leftover_values",
@@ -1216,3 +1221,156 @@ def uk_firm_large_firm_stratum_rest_ons_turnover(
             rest.loc[total_rows, band].to_numpy(np.float64) - removed[:, j].sum()
         )
     return rest
+
+
+#: The 250/249 hold's stops (section 6): at most this many weighted jobs
+#: moved, and every T4a status x class factor ``g`` of a cell with rows in
+#: these bounds.
+UK_FIRM_LARGE_FIRM_STRATUM_HOLD_MAX_JOBS = 6_000.0
+UK_FIRM_LARGE_FIRM_STRATUM_HOLD_FACTOR_BOUNDS = (0.9, 1.1)
+_PUBLIC_STATUSES = (5, 6)
+_LARGE_STAFF = 250
+
+
+def _public_classes(firms: pd.DataFrame) -> np.ndarray:
+    # As step T4a classes rows: SIC section O, P or Q, else "other".
+    sections = uk_firm_sic_sections(firms["sic_code"])
+    return np.where(np.isin(sections, ("O", "P", "Q")), sections, "other")
+
+
+def hold_uk_firm_large_firm_stratum_public_staff(
+    firms: pd.DataFrame,
+    stratum_ids: np.ndarray,
+    t4a_record: Mapping[str, Any],
+) -> tuple[pd.DataFrame, dict[str, Any], dict[str, Any]]:
+    """The 250/249 hold after the public rescale and T4a (section 6).
+
+    A stratum record of status 5 or 6 is held at 250 staff or more; every
+    other status 5 or 6 row at 249 or fewer. Returns a copy of ``firms`` with
+    the held ``employment``, step T4a's record with its status and class
+    totals and residuals recomputed after the hold (the values before it kept
+    under ``before_hold``), and the hold's record: the weighted jobs moved
+    and each T4a status x class factor ``g``. Raises ``ValueError`` when the
+    hold moves more than ``UK_FIRM_LARGE_FIRM_STRATUM_HOLD_MAX_JOBS`` jobs or
+    a factor of a cell with rows lies outside
+    ``UK_FIRM_LARGE_FIRM_STRATUM_HOLD_FACTOR_BOUNDS``. Weights and statuses
+    do not move.
+    """
+
+    e = firms["employment"].to_numpy(np.float64)
+    w = firms["firm_weight"].to_numpy(np.float64)
+    status = firms["ons_legal_status"].to_numpy().astype(np.int64)
+    stratum = np.isin(firms["firm_id"].to_numpy(np.int64), stratum_ids)
+    public = np.isin(status, _PUBLIC_STATUSES)
+    held = e.copy()
+    up = stratum & public
+    down = ~stratum & public
+    held[up] = np.maximum(e[up], _LARGE_STAFF)
+    held[down] = np.minimum(e[down], _LARGE_STAFF - 1)
+    moved = math.fsum(w * np.abs(held - e))
+    factors = {
+        key: float(cell["g"])
+        for key, cell in t4a_record["cells"].items()
+        if cell.get("rows", 0) > 0
+    }
+    lo, hi = UK_FIRM_LARGE_FIRM_STRATUM_HOLD_FACTOR_BOUNDS
+    outside = {k: g for k, g in factors.items() if not lo <= g <= hi}
+    hold = {
+        "rule": (
+            "after the public rescale and T4a, a stratum body of status 5 or 6 "
+            "is held at 250 staff or more and any other status 5 or 6 unit at "
+            "249 or fewer"
+        ),
+        "jobs_moved": moved,
+        "jobs_moved_up": math.fsum((w * (held - e))[up]),
+        "jobs_moved_down": math.fsum((w * (e - held))[down]),
+        "rows_moved_up": int(np.sum(held[up] != e[up])),
+        "rows_moved_down": int(np.sum(held[down] != e[down])),
+        "max_jobs": UK_FIRM_LARGE_FIRM_STRATUM_HOLD_MAX_JOBS,
+        "class_factor": "step T4a's status x class factor g, cells with rows",
+        "class_factors": factors,
+        "factor_bounds": [lo, hi],
+    }
+    misses = []
+    if moved > UK_FIRM_LARGE_FIRM_STRATUM_HOLD_MAX_JOBS:
+        misses.append(
+            f"the hold moves {moved:.0f} jobs, more than "
+            f"{UK_FIRM_LARGE_FIRM_STRATUM_HOLD_MAX_JOBS:.0f}"
+        )
+    if outside:
+        misses.append(f"class factors outside {lo} to {hi}: {outside}")
+    if misses:
+        raise ValueError("Large-firm stratum hold stops: " + "; ".join(misses) + ".")
+    result = firms.copy()
+    result["employment"] = held.astype(firms["employment"].dtype)
+    record = dict(t4a_record)
+    classes = _public_classes(firms)
+    statuses_detail = {}
+    for key, entry in t4a_record["statuses_detail"].items():
+        rows = public & (status == int(key))
+        total = math.fsum((w * held)[rows])
+        statuses_detail[key] = {
+            **entry,
+            "weighted_headcount": total,
+            "pin_residual": total - float(entry["target"]),
+            "before_hold": {
+                "weighted_headcount": entry["weighted_headcount"],
+                "pin_residual": entry["pin_residual"],
+            },
+        }
+    per_class = {}
+    for key, entry in t4a_record["classes"].items():
+        rows = public & (classes == key)
+        total = math.fsum((w * held)[rows])
+        per_class[key] = {
+            **entry,
+            "weighted_headcount": total,
+            "residual": total - float(entry["target"]),
+            "before_hold": {
+                "weighted_headcount": entry["weighted_headcount"],
+                "residual": entry["residual"],
+            },
+        }
+    record["statuses_detail"] = statuses_detail
+    record["classes"] = per_class
+    record["large_firm_stratum_hold"] = "status and class totals are after the hold"
+    return result, record, hold
+
+
+def uk_firm_large_firm_stratum_final_stop(
+    firms: pd.DataFrame, stratum: UKFirmLargeFirmStratum, stratum_ids: np.ndarray
+) -> dict[str, Any]:
+    """The closing stop (section 6): nothing moved a stratum record's place.
+
+    Every stratum record is present once, at weight 1, with its Table 12
+    status and 250 staff or more (the ONS 250+ band); a record not of status
+    5 or 6 has exactly its stratum staff (only the public rescale, T4a and
+    the hold may move public staff). Raises ``ValueError`` otherwise.
+    """
+
+    ids = firms["firm_id"].to_numpy(np.int64)
+    order = pd.Series(np.arange(len(ids)), index=ids)
+    if not order.index.is_unique or not np.all(np.isin(stratum_ids, ids)):
+        raise ValueError("Large-firm stratum final stop: stratum records are missing.")
+    at = order.loc[np.asarray(stratum_ids, np.int64)].to_numpy()
+    weight = firms["firm_weight"].to_numpy(np.float64)[at]
+    status = firms["ons_legal_status"].to_numpy().astype(np.int64)[at]
+    staff = firms["employment"].to_numpy(np.float64)[at]
+    expected_status = stratum.rows["ons_legal_status"].to_numpy(np.int64)
+    expected_staff = stratum.rows["staff"].to_numpy(np.float64)
+    private = ~np.isin(expected_status, _PUBLIC_STATUSES)
+    checks = {
+        "weight_one": bool(np.all(weight == 1.0)),
+        "status_kept": bool(np.array_equal(status, expected_status)),
+        "staff_band_250_plus": bool(np.all(staff >= _LARGE_STAFF)),
+        "non_public_staff_kept": bool(
+            np.array_equal(staff[private], expected_staff[private])
+        ),
+        "other_rows_under_250": bool(
+            np.all(np.delete(firms["employment"].to_numpy(np.float64), at) < 250)
+        ),
+    }
+    failed = [name for name, ok in checks.items() if not ok]
+    if failed:
+        raise ValueError(f"Large-firm stratum final stop: {failed} failed.")
+    return checks
