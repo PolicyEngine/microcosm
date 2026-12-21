@@ -3532,8 +3532,19 @@ class _LocalMaterializeWorker:
                 f"{_MATERIALIZE_CHUNK_FILE_LABEL} file {path} does not hold "
                 f"chunk {chunk_index}; the chunk is refused."
             )
+        # A table taken from a frame may be a copy of the frame's
+        # (PolicyEngine/microcosm#2234), so the filled tables go back into a
+        # new frame for the chunk.
+        filled_tables = {}
         for entity, fills in self._fills.items():
-            apply_reviewed_fills(chunk.frame.table(entity), fills)
+            table = chunk.frame.table(entity)
+            apply_reviewed_fills(table, fills)
+            filled_tables[entity] = table
+        if filled_tables:
+            chunk = dataclasses.replace(
+                chunk, frame=chunk.frame.replace_tables(**filled_tables)
+            )
+        del filled_tables
         result = _materialize_chunk(
             self._release_tool,
             self._plan,
