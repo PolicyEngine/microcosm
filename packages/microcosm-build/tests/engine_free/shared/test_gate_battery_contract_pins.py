@@ -20,7 +20,6 @@ from microcosm.build import load_country_spec
 from microcosm.build.check_registry import check_bindings
 from microcosm.build.country_spec import GatesManifest
 from microcosm.build.gate_battery import (
-    _FAIL_CLOSED_DETAIL_KEYS,
     GATE_BATTERY_ATTESTATION_SCHEMA_VERSION,
     GATE_BATTERY_PRODUCER,
     GATE_BATTERY_SCHEMA_VERSION,
@@ -247,14 +246,6 @@ class TestMirrorConstants:
             == GATE_BATTERY_ATTESTATION_SCHEMA_VERSION
         )
         assert data_contract._UK_GATE_BATTERY_PRODUCER == GATE_BATTERY_PRODUCER
-
-    def test_fail_closed_detail_keys_mirror_the_producer(self) -> None:
-        # The verifier ships a waived failure only when its details carry none
-        # of these keys, as the executor's _measured_failure rules.
-        assert (
-            data_contract._UK_GATE_BATTERY_FAIL_CLOSED_DETAIL_KEYS
-            == _FAIL_CLOSED_DETAIL_KEYS
-        )
 
     def test_vintage_pins_mirror_the_committed_spec(self, tmp_path) -> None:
         run = _uk_run(tmp_path)

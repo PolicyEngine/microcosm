@@ -894,6 +894,20 @@ A new model validator also needs an entry in
 document in `test_json_schema_v9.py` (or `test_json_schema.py`) that the schema
 accepts and the models refuse; the diagnostics tests fail until both exist.
 
+## Check results and verification report JSON Schemas
+
+`packages/microcosm-diagnostics/src/microcosm/diagnostics/schemas/check_results.v1.schema.json`
+and `verification_report.v1.schema.json` beside it are generated from
+`CheckResultsV1` and `VerificationReportV1` in `microcosm.diagnostics`. After
+changing either model, regenerate both with
+`uv run --no-sync python tools/generate_check_results_json_schemas.py`. A new
+model validator also needs an entry in `CHECK_RESULTS_V1_JSON_SCHEMA_GAPS` (or
+`VERIFICATION_REPORT_V1_JSON_SCHEMA_GAPS`) and a document in
+`test_check_results_schema.py` (or `test_verification_report_schema.py`) that
+the schema accepts and the models refuse. The check values both files carry
+are defined once, in `microcosm.diagnostics.check_constants`; import them
+rather than spelling them again.
+
 ## Review this guide
 
 Update this guide in the same PR whenever the workspace layout, test

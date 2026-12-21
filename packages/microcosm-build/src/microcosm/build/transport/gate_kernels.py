@@ -94,6 +94,7 @@ import microcosm.build.country_spec as country_spec_module
 import microcosm.build.gate_battery as gate_battery_module
 import microcosm.build.gates as gates_module
 import microcosm.calibrate.artifacts as calibrate_artifacts_module
+import microcosm.diagnostics.check_constants as check_constants_module
 import microcosm.frame.bundle as frame_bundle_module
 import microcosm.frame.schema as frame_schema_module
 from microcosm.build.country_spec import GatesManifest
@@ -798,6 +799,7 @@ class GateBatteryKernel(KernelBase):
             target_kernels.reference_profiles_module,
             target_kernels.reference_selection_module,
             gate_battery_module,
+            check_constants_module,
             gates_module,
             country_spec_module,
             calibrate_artifacts_module,

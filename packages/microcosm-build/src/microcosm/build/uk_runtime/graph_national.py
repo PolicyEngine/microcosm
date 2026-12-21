@@ -761,6 +761,7 @@ class UKNationalProblemKernel(_NationalKernel):
 
     def implementation_hash(self) -> str:
         import microcosm.calibrate.monetary_binding as monetary_binding
+        from microcosm.diagnostics import check_constants
         from microcosm.frame import materialize as frame_materialize
         from microcosm.frame import shared_columns as frame_shared_columns
         from microcosm.frame import table_copies as frame_table_copies
@@ -819,6 +820,7 @@ class UKNationalProblemKernel(_NationalKernel):
                         national_frame,
                         uc_target_measurements,
                         gate_battery,
+                        check_constants,
                         monetary_binding,
                         frame_materialize,
                         frame_shared_columns,
@@ -1177,6 +1179,7 @@ class UKNationalGateKernel(_NationalKernel):
         import microcosm.calibrate.registry as calibrate_registry
         import microcosm.calibrate.solve as calibrate_solve
         import microcosm.calibrate.target as calibrate_target
+        from microcosm.diagnostics import check_constants
         from microcosm.frame import table_copies as frame_table_copies
 
         from .. import declared_registers, gate_battery, gates
@@ -1216,6 +1219,7 @@ class UKNationalGateKernel(_NationalKernel):
                         type(self),
                         sys.modules[__name__],
                         gate_battery,
+                        check_constants,
                         battery_bindings,
                         calibration_run,
                         weighted_integrity,
