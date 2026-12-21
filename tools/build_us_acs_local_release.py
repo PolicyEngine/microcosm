@@ -5061,8 +5061,10 @@ class _TakeUpFrameRuns:
     :meth:`values` and :meth:`aca_tax_units` give the step's engine
     callables. Each call builds the view of the masked persons' households
     from the frame with the columns the step hands it
-    (:func:`take_up_engine_view`), prepares it in place
-    (:func:`_prepass_view_contract`), divides its households into batches of
+    (:func:`take_up_engine_view`), prepares it once
+    (:func:`_prepass_view_contract`) and keeps only the prepared frame, so a
+    column the preparation drops or replaces takes no memory while the
+    engine runs (microcosm#2198), divides its households into batches of
     up to ``hh_chunk`` with the national release tool's checks
     (``household_batch_plan``, with the population-aggregate refusal on for
     every view, since a view holds only part of the population) and runs the
@@ -5124,19 +5126,27 @@ class _TakeUpFrameRuns:
             remove_household_batch_directory(directory, made_parent)
 
     def _view(self, mask, columns, *, entity: str):
+        """The prepared view of the masked persons' households, with the
+        columns the step hands the run. The view it is prepared from is not
+        kept."""
+
         if self._frame is None:
             raise RuntimeError(
                 "A take-up engine callable was called after its step's "
                 "with_frame block ended."
             )
-        return take_up_engine_view(self._frame, mask, columns, entity=entity)
+        return _prepass_view_contract(
+            take_up_engine_view(self._frame, mask, columns, entity=entity),
+            summary_path=self._engine.summary_path,
+        )
 
     def values(self, run: str):
         """The engine callable of ``run`` (December SSI amounts, Medicaid
         eligibility, or the SNAP month share): given a person mask and the
         columns to set, the run's value for each row of its table in the
         view, indexed by that table's ID: each person, or for a SNAP run each
-        SPM unit. The view is freed when it returns."""
+        SPM unit. Only the prepared view is kept while the engine runs, and it
+        is freed when the callable returns."""
 
         entity = _TAKE_UP_RUNS[run].entity
 
@@ -5151,7 +5161,8 @@ class _TakeUpFrameRuns:
         """The ACA step's engine callable: given a person mask, the tax-unit
         columns to set and the target tables, the national release tool's ACA
         source-input table over the view, one row per tax unit with its
-        ``tax_unit_id``. The view is freed when it returns."""
+        ``tax_unit_id``. Only the prepared view is kept while the engine
+        runs, and it is freed when the callable returns."""
 
         def table(mask, columns, tables) -> pd.DataFrame:
             view = self._view(mask, columns, entity="tax_unit")
@@ -5171,7 +5182,6 @@ class _TakeUpFrameRuns:
         started = time.time()
         take_up_run = _TAKE_UP_RUNS[run]
         entity = take_up_run.entity
-        _prepass_view_contract(view, summary_path=engine.summary_path)
         # The view holds the donor households or the ACS households, never
         # the whole population, so a population-aggregate variable (a sum or
         # rank over everyone in the engine) would cover only this view even
@@ -5481,10 +5491,9 @@ def _prepass_view_contract(view, *, summary_path: Path, system=None) -> Frame:
     The classifier of :func:`project_input_only`, without its copy, then the
     reviewed-null fill. The frame it returns shares every column that neither
     step changes with the view, so a pre-pass never holds a second copy of
-    the rows. Its caller keeps the returned frame in place of the view
-    (:func:`_take_up_engine_values`, :func:`_take_up_aca_tax_units` and the
-    SNAP step), so the columns the fill replaces are freed before the engine
-    runs. A column a later materialize stage assigns reads its engine
+    the rows. Its caller keeps the returned frame in place of the view (the
+    take-up steps' engine callables, :class:`_TakeUpFrameRuns`), so the
+    columns the fill replaces are freed before the engine runs. A column a later materialize stage assigns reads its engine
     default where it is still null (:func:`_with_prepass_pending_defaults`).
     Only such a cell needs the policyengine-us tax-benefit system here, so
     ``system`` is built for it alone when not given; otherwise the
