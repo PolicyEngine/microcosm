@@ -14546,3 +14546,278 @@ def test_take_up_runs_get_the_batches_the_whole_frame_gives(
             )
             compared += 1
     assert compared >= 16
+
+
+# ---------------------------------------------------------------------------
+# The target matrix's chunks from the staging file (tracker task 3.1 · 8)
+# ---------------------------------------------------------------------------
+
+#: Each run of :func:`test_sampled_materialize_never_loads_the_whole_staging_frame`:
+#: its sample fraction, workers setting, county setting and --hh-chunk, each
+#: --hh-chunk below the fixture's 400 households. The county configuration
+#: runs at full size, so the county AGI pass reads every household's rows,
+#: chunk by chunk.
+_WHOLE_LOAD_CONFIGURATIONS = {
+    "f001": _MATERIALIZE_CONFIGURATIONS["f001"],
+    "f010": _MATERIALIZE_CONFIGURATIONS["f010"],
+    "f025": _MATERIALIZE_CONFIGURATIONS["f025"],
+    "f100": _MATERIALIZE_CONFIGURATIONS["f100"],
+    "county-f100": (1.0, "serial", True, _MATERIALIZE_CONFIGURATIONS["county-f025"][3]),
+}
+
+
+@requires_pytables
+@pytest.mark.parametrize("configuration", sorted(_WHOLE_LOAD_CONFIGURATIONS))
+def test_sampled_materialize_never_loads_the_whole_staging_frame(
+    configuration, materialize_staging, monkeypatch, tmp_path
+) -> None:
+    """No step of materialize holds every staging column of every household
+    (tracker tasks 3.1 · 7 and 3.1 · 8), at full size either.
+
+    Neither the stage's whole load nor the loaders' whole-load fallback runs
+    (``_load_staging_frame``, ``h5_io.load_legacy_calibrated_us_h5``): the
+    column loader and the household reader load the whole file only when it
+    has a table they cannot read in parts, and this fixture has none. And no
+    read of some households' rows of every column
+    (``LegacyCalibratedUSH5Households.select``) covers every household: the
+    take-up batches, the county AGI pass's chunks and the target matrix's
+    chunks each read some of them.
+    """
+
+    import microcosm.build.us_runtime.h5_io as h5_io
+
+    fraction, workers, county, hh_chunk = _WHOLE_LOAD_CONFIGURATIONS[configuration]
+    loader = h5_io.load_legacy_calibrated_us_h5
+    stored_households = loader(materialize_staging).n("household")
+    assert hh_chunk < stored_households
+    whole_loads: list[str] = []
+    selections: list[tuple[int, int]] = []
+    monkeypatch.setattr(
+        h5_io,
+        "load_legacy_calibrated_us_h5",
+        lambda path, **options: (
+            whole_loads.append(str(path)),
+            loader(path, **options),
+        )[1],
+    )
+    select = h5_io.LegacyCalibratedUSH5Households.select
+
+    def recorded_select(reader, household_positions):
+        selections.append((len(household_positions), reader.n_households))
+        return select(reader, household_positions)
+
+    monkeypatch.setattr(h5_io.LegacyCalibratedUSH5Households, "select", recorded_select)
+
+    def prepare(module) -> None:
+        from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+        stage_load = module._load_staging_frame
+        monkeypatch.setattr(
+            module,
+            "_load_staging_frame",
+            lambda path, **options: (
+                whole_loads.append(str(path)),
+                stage_load(path, **options),
+            )[1],
+        )
+        # A full-size county run refuses a ladder without every county of the
+        # country; the fixture's ladder has four.
+        monkeypatch.setattr(
+            module.county_surface,
+            "REQUIRED_COUNTY_COUNT",
+            len(stand_ins.COUNTY_POPULATIONS),
+        )
+
+    _run_materialize_for_outputs(
+        monkeypatch,
+        materialize_staging,
+        tmp_path / "checkpoint",
+        None,
+        settings=(fraction, workers, county, hh_chunk),
+        prepare=prepare,
+    )
+    assert whole_loads == []
+    assert selections
+    assert all(selected < households for selected, households in selections), selections
+
+
+#: A registered person input of integer type that the chunk test adds to the
+#: staging fixture.
+_REGISTERED_COUNT = "stand_in_registered_count"
+
+
+def _staging_with_a_failing_chunk_fill(directory: Path, monkeypatch) -> Path:
+    """The materialize staging fixture with :data:`_REGISTERED_COUNT`: null on
+    the ACS persons only, a whole number on each donor person but one, and
+    infinite on that one, registered for a fill, whose engine variable is an
+    integer with a default of 0."""
+
+    from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
+    from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+    frame = stand_ins.staging_frame()
+    person = frame.table("person")
+    acs = person["person_spine"].astype(str).eq(ACS_2024_1YR_SPINE).to_numpy()
+    counts = np.where(acs, np.nan, (person["person_id"].to_numpy() % 5) * 1.0)
+    counts[int(np.flatnonzero(~acs)[0])] = np.inf
+    staging = stand_ins.write_staging(
+        directory,
+        frame.replace_tables(person=person.assign(**{_REGISTERED_COUNT: counts})),
+    )
+    summary_path = staging.with_suffix(".summary.json")
+    summary = json.loads(summary_path.read_text())
+    summary["reviewed_engine_input_nulls"].append(
+        {
+            "entity": "person",
+            "column": _REGISTERED_COUNT,
+            "missing_rows": int(acs.sum()),
+        }
+    )
+    summary_path.write_text(json.dumps(summary))
+    monkeypatch.setitem(
+        stand_ins.StandInSystem.variables,
+        _REGISTERED_COUNT,
+        SimpleNamespace(default_value=0, value_type=int),
+    )
+    return staging
+
+
+def _recording_chunk_directories(module, monkeypatch) -> list[Path]:
+    """The matrix chunks' directories the run makes, recorded as it makes
+    them."""
+
+    made: list[Path] = []
+    new_directory = module.new_household_batch_directory
+
+    def recorded(parent, *, prefix, **options):
+        directory = new_directory(parent, prefix=prefix, **options)
+        if prefix == module.MATERIALIZE_CHUNK_DIRECTORY_PREFIX:
+            made.append(Path(directory[0]))
+        return directory
+
+    monkeypatch.setattr(module, "new_household_batch_directory", recorded)
+    return made
+
+
+def _runs_by_population(calls: dict) -> set[tuple[str, bool]]:
+    """Each stand-in's run, with whether it ran on ACS households."""
+
+    return {
+        (event["run"], bool(event["acs_households"]))
+        for events in calls.values()
+        for event in events
+    }
+
+
+@requires_pytables
+def test_a_chunk_fill_that_fails_stops_materialize_before_any_chunk_runs(
+    monkeypatch, tmp_path
+) -> None:
+    """A registered column whose fill fails on the matrix chunks stops the
+    stage once the chunk files are written and counted: before any chunk
+    runs and before the fill manifest is written, and the chunk files are
+    removed (tracker task 3.1 · 8).
+
+    The registered integer input is null on the ACS persons only and
+    infinite on one donor person. Neither take-up set decides a fill that
+    fails: the donor households' batches hold no null of it, and the ACS
+    households' no infinity, so all eight take-up runs run. The chunks hold
+    every household, so their decision fills the column, and the infinity
+    cannot become an integer, as when the whole frame was filled. The county
+    AGI pass, which decides its fills chunk by chunk and would refuse first,
+    does not run in this configuration.
+    """
+
+    from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+    staging = _staging_with_a_failing_chunk_fill(tmp_path / "staging", monkeypatch)
+    log_directory = tmp_path / "calls"
+    log_directory.mkdir()
+    monkeypatch.setenv(stand_ins.CALL_LOG, str(log_directory))
+    recorded: dict[str, list[Path]] = {}
+
+    def prepare(module) -> None:
+        recorded["chunk directories"] = _recording_chunk_directories(
+            module, monkeypatch
+        )
+
+    checkpoint = tmp_path / "checkpoint"
+    with pytest.raises(ValueError, match="non-finite") as refused:
+        _run_materialize_for_outputs(
+            monkeypatch, staging, checkpoint, "f100", prepare=prepare
+        )
+    assert any(_REGISTERED_COUNT in note for note in refused.value.__notes__)
+    take_up_runs = {
+        stand_ins.STAND_IN_RUNS[name]
+        for name in (
+            "_december_ssi_batch",
+            "_medicaid_eligibility_batch",
+            "_aca_source_input_batch",
+            "_snap_eligibility_batch",
+        )
+    }
+    assert _runs_by_population(stand_ins.call_log(log_directory)) == {
+        (run, acs) for run in take_up_runs for acs in (False, True)
+    }
+    assert not (checkpoint / "reviewed_null_fills.json").exists()
+    made = recorded["chunk directories"]
+    assert made
+    assert not any(directory.exists() for directory in made)
+
+
+@requires_pytables
+def test_a_staging_file_that_changes_while_the_chunks_are_written_is_refused(
+    monkeypatch, tmp_path
+) -> None:
+    """The target matrix's chunks are read from the staging file, and a file
+    that changes while they are written is refused before any chunk runs,
+    with the chunk files removed (tracker task 3.1 · 8), as the calibrated
+    export refuses one that changes while it writes
+    (``test_a_staging_file_that_changes_during_the_write_is_refused``).
+
+    Bytes are appended to the staging file once the first chunk has read its
+    rows; the reader reads the other chunks as before, and the check that the
+    file is unchanged, before the reader closes, refuses it.
+    """
+
+    from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+    staging = stand_ins.write_staging(tmp_path / "staging", stand_ins.staging_frame())
+    log_directory = tmp_path / "calls"
+    log_directory.mkdir()
+    monkeypatch.setenv(stand_ins.CALL_LOG, str(log_directory))
+    recorded: dict[str, list] = {"chunk reads": []}
+
+    def prepare(module) -> None:
+        recorded["chunk directories"] = _recording_chunk_directories(
+            module, monkeypatch
+        )
+        prepare_chunks = module.prepare_materialize_chunks
+        with_stored_columns = module._with_stored_columns
+        chunks_started: list[bool] = []
+
+        def recorded_prepare(*arguments, **options):
+            chunks_started.append(True)
+            return prepare_chunks(*arguments, **options)
+
+        def then_change(*arguments, **options):
+            selected = with_stored_columns(*arguments, **options)
+            if chunks_started:
+                recorded["chunk reads"].append(selected.n("household"))
+                if len(recorded["chunk reads"]) == 1:
+                    with open(staging, "ab") as handle:
+                        handle.write(b"appended")
+            return selected
+
+        monkeypatch.setattr(module, "prepare_materialize_chunks", recorded_prepare)
+        monkeypatch.setattr(module, "_with_stored_columns", then_change)
+
+    with pytest.raises(ValueError, match="changed while being read"):
+        _run_materialize_for_outputs(
+            monkeypatch, staging, tmp_path / "checkpoint", "f100", prepare=prepare
+        )
+    assert len(recorded["chunk reads"]) > 1
+    assert recorded["chunk directories"]
+    assert not any(directory.exists() for directory in recorded["chunk directories"])
+    runs = {run for run, _acs in _runs_by_population(stand_ins.call_log(log_directory))}
+    assert stand_ins.CHUNK_ENGINE_RUN not in runs
