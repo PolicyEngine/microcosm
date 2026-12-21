@@ -113,7 +113,7 @@ def _declared_parameters(check: str, *keys: str) -> frozenset[tuple[str, str]]:
     return frozenset(
         (gate["id"], key)
         for gate in _gates()
-        if gate["gate"] == f"uk_stage_{check}"
+        if gate["check"] == f"uk_stage_{check}"
         for key in keys
         if key in gate["parameters"]
     )
