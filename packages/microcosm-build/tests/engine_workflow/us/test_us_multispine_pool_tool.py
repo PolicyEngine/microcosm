@@ -461,7 +461,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # immigration kernel and its frozen legacy schedule move it again.
             # microcosm#1928's adult-band fence for the L0+refit arm, in
             # ssi_take_up's docstring, moves it again through the seed protocol.
-            "spec_sha256": 'c97907eade5a7fac137768d58b76894727cc627117b8a6563bb1e071d96cb7c6',
+            "spec_sha256": '49d1b5a3edbcb5b2e1fc0ed968e2255ce0ba50ef7a18b657486b87ef5f4b9076',
         },
     }
 

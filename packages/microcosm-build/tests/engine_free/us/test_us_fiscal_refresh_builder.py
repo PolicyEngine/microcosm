@@ -986,7 +986,8 @@ def test_l0_ssi_fences_cover_the_enforced_bands_and_cite_the_child_gap() -> None
         assert "L0+refit arm" in text, band
         assert "microcosm#453" in text, band
         assert "populace-us-2024-spm-20260915" in text, band
-        assert "Re-adjudicates when microcosm#453 lands" in text, band
+        assert "microcosm#2166" in text, band
+        assert "re-adjudicates before a build with the stage uses it" in text, band
         assert "the --exact-k arm always does" in text, band
         assert text != builder.US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES[band], band
 

@@ -1,12 +1,14 @@
 #!/bin/bash
-# The sparse cut of the dense national build
-# populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z, in one command:
-# Route A from this checkout on that run's accepted base, the L0+refit arm cut
-# to about 57,240 households, then certification and the two offline
-# preflights, with no stop in between. Nothing is published.
+# The sparse cut of a dense national build, in one command: Route A from this
+# checkout on the dense run's accepted base, the L0+refit arm cut to a
+# household count, then certification and the two offline preflights, with
+# no stop in between. Nothing is published.
 #
-# Run it from a checkout of this commit, on the machine of the dense run:
-#   git fetch origin && git checkout --detach <this commit>
+# Run it on the machine of the dense run, from a checkout of the dense run's
+# commit, so the base and the release code come from one commit:
+#   git fetch origin && git checkout --detach <the dense run's commit>
+#   export SPARSE_CUT_FROM_RUN=<the dense run's directory>
+#   export SPARSE_CUT_HOUSEHOLDS=<household count>
 #   tools/route_a/sparse_cut.sh              # the whole run
 #   tools/route_a/sparse_cut.sh --resolve    # optional: inputs and pins only
 #
@@ -14,17 +16,19 @@
 # this script) and that run's recorded release arguments, and changes only
 # what the cut needs:
 #   COMMIT              this checkout's HEAD; REQUIRE_ON_MAIN=0 (PR-tree run)
-#   RUN_ROOT            a root of its own, <dense run's root>-sparse-cut,
-#                       then -<households>, -x<cap> and -tw<digest> when those
-#                       are set (SPARSE_CUT_RUN_ROOT overrides); the digest is
-#                       the first 8 hex digits of the sha256 of the sorted
+#   RUN_ROOT            a root of its own,
+#                       <dense run's root>-sparse-cut-<households>, then
+#                       -x<cap> and -tw<digest> when those are set
+#                       (SPARSE_CUT_RUN_ROOT overrides); the digest is the
+#                       first 8 hex digits of the sha256 of the sorted
 #                       per-target loss weights
-#   BASE_FROM_RUN       the dense run, <RUN_ROOT of the settings>/run-12693b9db03d
-#                       (SPARSE_CUT_FROM_RUN overrides): no base is built, and
-#                       the release starts from that run's compiled targets
+#   BASE_FROM_RUN       SPARSE_CUT_FROM_RUN (required), the dense run's
+#                       directory, run-<12-character commit> under its
+#                       RUN_ROOT: no base is built, and the release starts
+#                       from that run's compiled targets
 #   RELEASE_EXTRA_ARGS  the dense release's, without --dense-default-dataset,
-#                       with --l0-target-records 57240 (SPARSE_CUT_HOUSEHOLDS
-#                       overrides) and --fence-ssi-adult-bands; with
+#                       with --l0-target-records SPARSE_CUT_HOUSEHOLDS
+#                       (required) and --fence-ssi-adult-bands; with
 #                       SPARSE_CUT_MAX_WEIGHT_RATIO, --max-weight-ratio as
 #                       well (otherwise the release tool's default, 5); with
 #                       SPARSE_CUT_TARGET_LOSS_MULTIPLIERS, space-separated
@@ -47,7 +51,6 @@ set -u
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 DRIVER=$SCRIPT_DIR/route_a.sh
-DENSE_RUN_NAME=run-12693b9db03d
 USAGE="usage: $0 [--resolve]"
 
 MODE=--certify
@@ -73,20 +76,20 @@ setting() {
     printf '%s' "${!1:-}"
   )
 }
-SETTINGS_RUN_ROOT=$(setting RUN_ROOT)
 PYTHON_BIN=$(setting PYTHON)
 : "${PYTHON_BIN:=python3}"
 
-FROM_RUN=${SPARSE_CUT_FROM_RUN:-${SETTINGS_RUN_ROOT:+${SETTINGS_RUN_ROOT%/}/$DENSE_RUN_NAME}}
-[ -n "$FROM_RUN" ] || die "$SETTINGS sets no RUN_ROOT: set SPARSE_CUT_FROM_RUN to the dense run's directory ($DENSE_RUN_NAME)"
+FROM_RUN=${SPARSE_CUT_FROM_RUN:-}
+[ -n "$FROM_RUN" ] || die "set SPARSE_CUT_FROM_RUN to the dense run's directory (run-<12-character commit> under its RUN_ROOT, which holds base-sup/ACCEPTED)"
 case "$FROM_RUN" in /*) ;; *) die "the dense run's directory must be an absolute path, not $FROM_RUN" ;; esac
 FROM_RUN=${FROM_RUN%/}
 if [ ! -f "$FROM_RUN/base-sup/ACCEPTED" ] || [ ! -f "$FROM_RUN/base.sha256" ]; then
-  die "no accepted base at $FROM_RUN: set SPARSE_CUT_FROM_RUN to the dense run's directory ($DENSE_RUN_NAME, which holds base-sup/ACCEPTED)"
+  die "no accepted base at $FROM_RUN: set SPARSE_CUT_FROM_RUN to the dense run's directory (run-<12-character commit>, which holds base-sup/ACCEPTED)"
 fi
 [ -f "$FROM_RUN/release-config.json" ] \
   || die "$FROM_RUN has no release-config.json, the dense release's recorded arguments"
-HOUSEHOLDS=${SPARSE_CUT_HOUSEHOLDS:-57240}
+HOUSEHOLDS=${SPARSE_CUT_HOUSEHOLDS:-}
+[ -n "$HOUSEHOLDS" ] || die "set SPARSE_CUT_HOUSEHOLDS to the household count the cut keeps"
 [[ "$HOUSEHOLDS" =~ ^[1-9][0-9]*$ ]] || die "SPARSE_CUT_HOUSEHOLDS must be a positive household count, not $HOUSEHOLDS"
 # The weight cap: unset, the release tool's default (5) holds.
 RATIO=${SPARSE_CUT_MAX_WEIGHT_RATIO:-}
@@ -149,8 +152,7 @@ fi
 FROM_ROOT=$(dirname -- "$FROM_RUN")
 # A cut with another household count, cap or per-target weights gets a root
 # of its own, so it never resumes or certifies an earlier cut's build.
-SUFFIX=-sparse-cut
-[ "$HOUSEHOLDS" = 57240 ] || SUFFIX+="-$HOUSEHOLDS"
+SUFFIX=-sparse-cut-$HOUSEHOLDS
 [ -z "$RATIO" ] || SUFFIX+="-x$RATIO"
 [ -z "$TW_DIGEST" ] || SUFFIX+="-tw$TW_DIGEST"
 NEW_ROOT=${SPARSE_CUT_RUN_ROOT:-$FROM_ROOT$SUFFIX}
@@ -274,8 +276,9 @@ case $rc in
   4) say "built and certified, but the release-gate preflight is BLOCKED; hand-off $NEW_ROOT/ROUTE_A_BLOCKED.json" ;;
   *) say "stopped (exit $rc): $NEW_ROOT/ROUTE_A_FAILED and $NEW_ROOT/route_a.log say where" ;;
 esac
-# The runbook's evidence command (docs/us-national-build-runbook.md, step 6)
-# on this run's root: logs and JSON, no H5, npz, checkpoint or artifact.
+# The runbook's evidence command (docs/national-build-runbook.md, "Sending the
+# evidence") on this run's root: logs and JSON, no H5, npz, checkpoint or
+# artifact.
 out="$HOME/route-a-sparse-cut-evidence-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
 if ( cd "$NEW_ROOT" && find . -type f \( -name '*.json' -o -name '*.jsonl' -o -name '*.ndjson' -o -name '*.log' -o -name '*.series.csv' -o -name '*.sha256' -o -name '*.key' -o -name ACCEPTED -o -name 'ROUTE_A_*' -o -name '*.STOPPED' -o -name '*.BLOCKED' -o -name '*.env' \) -not -path '*/artifacts/*' -not -path '*checkpoints*' -print0 | tar -czf "$out" --null -T - ); then
   say "evidence: $out"

@@ -895,9 +895,9 @@ assert set(US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES) == set(
     "on the dense arm too."
 )
 # The L0+refit arm's fence, passed only with --fence-ssi-adult-bands. The 51
-# state SSI recipient totals count children, and the build cannot deliver
-# most under-18 recipients until the child disability stage lands
-# (microcosm#453 / PR #509): about 80% of the band is missing, on build
+# state SSI recipient totals count children, and a build without the child
+# disability stage (microcosm#453 / PR #509) cannot deliver most under-18
+# recipients: about 80% of the band is missing, on build
 # 12693b9db's dense frame and on the current default alike. A solve that hits
 # the state totals then fills the gap with adult recipients, so the adult
 # bands cannot both land: build 12693b9db's dense frame delivered 18-64 at
@@ -906,17 +906,21 @@ assert set(US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES) == set(
 # state totals 10.8% short. The sparse cut of build 12693b9db (microcosm#1928,
 # 7 December 2026) accepts the same child gap as the current default, so its adult
 # bands' misses ship in the scorecard with this text instead of failing the
-# build. RE-ADJUDICATES when microcosm#453 lands.
+# build. The stage reached main on 18 December 2026 (microcosm#2166), after
+# the builds this fence was decided for: it RE-ADJUDICATES before a build that
+# carries the stage uses it.
 _US_L0_SSI_FENCE_ADJUDICATION = (
     "Fenced for the L0+refit arm by --fence-ssi-adult-bands (microcosm#1928, "
-    "7 December 2026): until the child disability stage lands (microcosm#453), the "
-    "build cannot deliver most under-18 SSI recipients, and a solve that "
-    "hits the 51 state SSI recipient totals, which count children, fills "
-    "that gap with adult recipients. The current default, "
-    "populace-us-2024-spm-20260915, carries the same child gap. This band's "
-    "miss ships in the scorecard as a known boundary — never as an enforced "
-    "contract. Re-adjudicates when microcosm#453 lands. Without the flag the "
-    "L0+refit arm keeps hard enforcement; the --exact-k arm always does."
+    "7 December 2026), for builds without the child disability stage "
+    "(microcosm#453): such a build cannot deliver most under-18 SSI "
+    "recipients, and a solve that hits the 51 state SSI recipient totals, "
+    "which count children, fills that gap with adult recipients. The "
+    "current default, populace-us-2024-spm-20260915, carries the same child "
+    "gap. This band's miss ships in the scorecard as a known boundary — "
+    "never as an enforced contract. The stage reached main in "
+    "microcosm#2166; the fence re-adjudicates before a build with the stage "
+    "uses it. Without the flag the L0+refit arm keeps hard enforcement; the "
+    "--exact-k arm always does."
 )
 US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES: dict[str, str] = {
     "18_64": _US_L0_SSI_FENCE_ADJUDICATION,
@@ -1888,9 +1892,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "and 65+ as --dense-default-dataset does, so a delivery miss "
             "there ships in the scorecard, with the adjudication text, "
             "instead of failing the build. The state SSI recipient totals "
-            "count children, whom the build cannot deliver until "
-            "microcosm#453 lands, so a solve that hits them fills the gap "
-            "with adult recipients. The build and release manifests record "
+            "count children, whom a build without the child disability stage "
+            "(microcosm#453) cannot deliver, so a solve that hits them fills "
+            "the gap with adult recipients; the fence was decided for such "
+            "builds and re-adjudicates before a build with the stage "
+            "(microcosm#2166) uses it. The build and release manifests record "
             "the fenced bands. The builder refuses it with "
             "--dense-default-dataset, which fences these bands already, and "
             "with --exact-k, which keeps hard enforcement."

@@ -2912,7 +2912,7 @@ def test_a_sample_rerun_with_other_settings_is_refused(tmp_path: Path) -> None:
 
 # ---------------------------------------------------------------------------
 # A release on another run's accepted base (BASE_FROM_RUN), and the sparse cut
-# of build 12693b9db that uses it (tools/route_a/sparse_cut.sh).
+# of a dense build that uses it (tools/route_a/sparse_cut.sh).
 # ---------------------------------------------------------------------------
 
 
@@ -3233,13 +3233,15 @@ def _sparse_cut(
     *,
     release_argv: list[str] | None = None,
     args: tuple[str, ...] = (),
-    env: dict[str, str] | None = None,
+    env: dict[str, str | None] | None = None,
     dense_run: str = "run-12693b9db03d",
     dense_files: dict[str, str] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], dict[str, Path]]:
     """Run tools/route_a/sparse_cut.sh, from a git checkout of its own, beside
     a stand-in driver, on a fixture dense run under ``dense-root``, with
-    ``dense_files`` (relative path: text) written into that run."""
+    ``dense_files`` (relative path: text) written into that run. The script
+    is given that run and 57,240 households unless ``env`` sets them; a
+    ``None`` in ``env`` leaves its variable unset."""
 
     checkout = tmp_path / "checkout"
     tools = checkout / "tools" / "route_a"
@@ -3282,13 +3284,18 @@ def _sparse_cut(
     )
     home = tmp_path / "home"
     home.mkdir()
+    chosen = {
+        "SPARSE_CUT_FROM_RUN": str(dense),
+        "SPARSE_CUT_HOUSEHOLDS": "57240",
+        **(env or {}),
+    }
     result = subprocess.run(
         ["bash", str(tools / "sparse_cut.sh"), *args],
         env={
             "PATH": os.environ["PATH"],
             "HOME": str(home),
             "ROUTE_A_ENV": str(settings),
-            **(env or {}),
+            **{name: value for name, value in chosen.items() if value is not None},
         },
         capture_output=True,
         text=True,
@@ -3319,7 +3326,7 @@ def test_the_sparse_cut_runs_route_a_on_the_dense_runs_base_and_release_args(
 ) -> None:
     result, paths = _sparse_cut(tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
-    new_root = Path(f"{paths['dense_root']}-sparse-cut")
+    new_root = Path(f"{paths['dense_root']}-sparse-cut-57240")
     settings = _stub_settings(result.stdout)
     assert settings["COMMIT"] == str(paths["head"])
     assert settings["REQUIRE_ON_MAIN"] == "0"
@@ -3439,11 +3446,11 @@ def test_the_sparse_cut_sets_the_weight_cap_on_a_root_of_its_own(
         "--max-weight-ratio",
         "10",
     ]
-    # Another count and cap: a root of their own, beside the default cut's.
+    # A cap: a root of its own, beside the same count's uncapped cut.
     new_root = Path(f"{paths['dense_root']}-sparse-cut-100000-x10")
     assert settings["RUN_ROOT"] == str(new_root)
     assert (new_root / "route_a.sparse_cut.env").is_file()
-    assert not Path(f"{paths['dense_root']}-sparse-cut").exists()
+    assert not Path(f"{paths['dense_root']}-sparse-cut-100000").exists()
 
     # Unset, the dense release's own cap passes through untouched.
     uncapped, paths = _sparse_cut(tmp_path / "b", release_argv=argv)
@@ -3457,7 +3464,7 @@ def test_the_sparse_cut_sets_the_weight_cap_on_a_root_of_its_own(
         "57240",
         "--fence-ssi-adult-bands",
     ]
-    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut"
+    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-57240"
 
 
 _INCOME_TAX_ROW = (
@@ -3517,7 +3524,7 @@ def test_the_sparse_cut_passes_target_loss_weights_on_a_root_of_its_own(
     )
     assert reordered.returncode == 0, reordered.stdout + reordered.stderr
     settings = _stub_settings(reordered.stdout)
-    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-tw{digest}"
+    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-57240-tw{digest}"
     assert settings["RELEASE_EXTRA_ARGS"].split()[-4:] == [
         "--target-loss-multiplier",
         "b@2024=2",
@@ -3531,7 +3538,7 @@ def test_the_sparse_cut_passes_target_loss_weights_on_a_root_of_its_own(
     assert unweighted.returncode == 0, unweighted.stdout + unweighted.stderr
     settings = _stub_settings(unweighted.stdout)
     assert "old@2024=9" in settings["RELEASE_EXTRA_ARGS"].split()
-    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut"
+    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-57240"
 
 
 @pytest.mark.parametrize(
@@ -3541,6 +3548,8 @@ def test_the_sparse_cut_passes_target_loss_weights_on_a_root_of_its_own(
         ("no-config", "has no release-config.json"),
         ("unaccepted", "no accepted base at"),
         ("same-root", "needs a RUN_ROOT of its own"),
+        ("no-from-run", "set SPARSE_CUT_FROM_RUN to the dense run's directory"),
+        ("no-households", "set SPARSE_CUT_HOUSEHOLDS to the household count"),
         ("households", "SPARSE_CUT_HOUSEHOLDS must be a positive household count"),
         ("cap-one", "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1"),
         ("cap-text", "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1"),
@@ -3557,7 +3566,7 @@ def test_the_sparse_cut_refuses_before_the_driver_runs(
     tmp_path: Path, case: str, message: str
 ) -> None:
     argv = list(_DENSE_RELEASE_ARGV)
-    env: dict[str, str] = {}
+    env: dict[str, str | None] = {}
     weights = {
         "weights-format": "b@2024",
         "weights-period": "b=4",
@@ -3573,6 +3582,10 @@ def test_the_sparse_cut_refuses_before_the_driver_runs(
         argv.append("/path with spaces.h5")
     if case == "same-root":
         env["SPARSE_CUT_RUN_ROOT"] = str(tmp_path / "dense-root")
+    if case == "no-from-run":
+        env["SPARSE_CUT_FROM_RUN"] = None
+    if case == "no-households":
+        env["SPARSE_CUT_HOUSEHOLDS"] = None
     if case == "households":
         env["SPARSE_CUT_HOUSEHOLDS"] = "57k"
     if case == "cap-one":

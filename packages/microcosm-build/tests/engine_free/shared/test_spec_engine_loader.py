@@ -84,7 +84,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # microcosm#1928's adult-band fence for the L0+refit arm, in ssi_take_up's
     # docstring, moves it again through the seed protocol.
     assert first.spec_sha256 == (
-        'bc0b4ac7f0cf62f97449d334d23e19d08aed0406a28090ecb45157ef333bc8a6'
+        'af8c677549e3a56cc16d8db32d8da8c98edf209ef4639c861f52f331073ef8f2'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

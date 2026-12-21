@@ -1714,8 +1714,9 @@ def us_ssi_take_up_delivery_gate(
     row. The L0+refit arm (neither ``--exact-k`` nor
     ``--dense-default-dataset``) passes its own adult-band fences only with
     ``--fence-ssi-adult-bands``: the state SSI recipient totals count
-    children the build cannot deliver until microcosm#453 lands, so a solve
-    that hits them fills the gap with adult recipients. Without that flag it
+    children that a build without child_disability cannot deliver
+    (microcosm#453), so a solve that hits them fills the gap with adult
+    recipients. Without that flag it
     keeps hard enforcement, and the ``--exact-k`` arm always does.
     """
 

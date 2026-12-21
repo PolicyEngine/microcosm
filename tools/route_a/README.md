@@ -812,6 +812,10 @@ absolute path holding `base-sup/ACCEPTED` and `base.sha256`. The run then:
 
 - builds no base and reads none of the base's raw inputs, so the input check
   and `--resolve` list only the release's inputs;
+- keeps the base as the earlier run's base stage made it: a base-stage change
+  merged since (for example the PUF donor aging and its donor-level pin,
+  microcosm#2147) does not reach it, so the release is not what the current
+  commit would build from scratch, and nothing refuses such a run;
 - checks that the base H5 still hashes to the digest the earlier run recorded
   in `base.sha256`, and stops otherwise;
 - links the earlier run's compiled target frame
@@ -828,33 +832,37 @@ absolute path holding `base-sup/ACCEPTED` and `base.sha256`. The run then:
 Give such a run a `RUN_ROOT` of its own, so its log, lock and hand-offs stay
 apart from the earlier run's.
 
-## The sparse cut of build 12693b9db
+## The sparse cut of a dense build
 
-`sparse_cut.sh` cuts the dense national build
-`populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z` to about 57,240
-households in one command: Route A on that run's accepted base, the L0+refit
-arm with `--l0-target-records 57240 --fence-ssi-adult-bands`, then
+`sparse_cut.sh` cuts a dense national build to a household count in one
+command: Route A on that run's accepted base, the L0+refit arm with
+`--l0-target-records <households> --fence-ssi-adult-bands`, then
 certification at the certified tier and both preflights, with no stop in
-between. Nothing is published. Run it from a checkout of its commit, on the
-machine that holds the dense run:
+between. Nothing is published. Run it on the machine that holds the dense
+run, from a checkout of the dense run's commit, so the base and the release
+code come from one commit (from a later commit, the release runs on a base
+that commit's base stage did not make; see "Building on another run's base"):
 
 ```bash
-git fetch origin && git checkout --detach <commit>
-bash tools/route_a/sparse_cut.sh
+git fetch origin && git checkout --detach <the dense run's commit>
+SPARSE_CUT_FROM_RUN=<the dense run's directory> SPARSE_CUT_HOUSEHOLDS=<count> \
+  bash tools/route_a/sparse_cut.sh
 ```
 
-It reads the dense run's settings (`ROUTE_A_ENV`, or `route_a.env` beside the
-script) and that run's recorded release arguments (`release-config.json`), and
-sets:
+`SPARSE_CUT_FROM_RUN` is the dense run's directory (`run-<12-character
+commit>` under its `RUN_ROOT`) and `SPARSE_CUT_HOUSEHOLDS` the household
+count; without either, the script stops before anything runs. It reads the
+dense run's settings (`ROUTE_A_ENV`, or `route_a.env` beside the script) and
+that run's recorded release arguments (`release-config.json`), and sets:
 
 - `COMMIT` to the checkout's `HEAD`, with `REQUIRE_ON_MAIN=0` and an empty
   `PREFLIGHT_COMMIT` (the build commit);
-- `RUN_ROOT` to `<the dense run's root>-sparse-cut`, followed by
-  `-<households>`, `-x<cap>` and `-tw<digest>` when the count, the cap or
-  per-target loss weights are set, so a cut with other settings never resumes
-  or certifies an earlier cut's build (the digest is the first 8 hex digits
-  of the sha256 of the sorted weight entries, so their order does not matter);
-- `BASE_FROM_RUN` to `<RUN_ROOT of the settings>/run-12693b9db03d`;
+- `RUN_ROOT` to `<the dense run's root>-sparse-cut-<households>`, followed by
+  `-x<cap>` and `-tw<digest>` when the cap or per-target loss weights are
+  set, so a cut with other settings never resumes or certifies an earlier
+  cut's build (the digest is the first 8 hex digits of the sha256 of the
+  sorted weight entries, so their order does not matter);
+- `BASE_FROM_RUN` to `SPARSE_CUT_FROM_RUN`;
 - `RELEASE_EXTRA_ARGS` to the dense release's extra arguments without
   `--dense-default-dataset` and without the retired
   `--export-input-mass-reference-h5`, with the household count, the fence and
@@ -864,8 +872,7 @@ sets:
 - `ROUTE_A_CERTIFY=1` at the `certified` tier, with the release-gate dry run on.
 
 The settings it runs with are written to `<RUN_ROOT>/route_a.sparse_cut.env`.
-`SPARSE_CUT_FROM_RUN`, `SPARSE_CUT_RUN_ROOT` and `SPARSE_CUT_HOUSEHOLDS` override
-the dense run's directory, the new root and the household count.
+`SPARSE_CUT_RUN_ROOT` overrides the new root.
 `SPARSE_CUT_MAX_WEIGHT_RATIO` passes `--max-weight-ratio` to the release, in
 place of any the dense release set; unset, the release tool's default of 5
 holds. The L0+refit arm applies it to both stages, and the refit measures it
@@ -890,22 +897,28 @@ script packs the run's logs and JSON (no H5, npz, checkpoint or artifact) into
 code is the driver's.
 
 The household count is a search. The L0 penalty starts at the fixed
-`--l0-refit-lambda-share` penalty and moves until the selection keeps 57,240
-households within 5%, in at most 10 selection solves; the refit then
-calibrates the households kept. `default_dataset.l0_budget_search` in the
-build's `build_record.json` lists each penalty tried and the households it
-kept. Under mass conservation and a weight cap of c, the kept households must
-carry at least 1/c of the base's weight (a fifth at the default 5x), so the
-search can settle above the count when fewer households cannot carry it.
+`--l0-refit-lambda-share` penalty and moves until the selection keeps the
+count within 5%, in at most 10 selection solves, or the search ends at the
+closest count it reached; the refit then calibrates the households kept. The
+release takes the count the search ends at: the 5% band is where the search
+stops early, not a gate, and certification judges the fit, not the count.
+`default_dataset.l0_budget_search` in the build's `build_record.json` lists
+each penalty tried and the households it kept, and its `stopped_on` says why
+the search stopped. Under mass conservation and a weight cap of c, the kept
+households must carry at least 1/c of the base's weight (a fifth at the
+default 5x), so the search can settle above the count when fewer households
+cannot carry it.
 
 `--fence-ssi-adult-bands` fences the adult SSI recipient bands (18-64 and 65+)
 on the L0+refit arm, as `--dense-default-dataset` does on the dense arm: their
 misses ship in the SSI scorecard as known boundaries and do not fail the
-build. Until the child disability stage lands (microcosm#453), the build cannot
+build. A build without the child disability stage (microcosm#453) cannot
 deliver most under-18 SSI recipients, and a solve that hits the 51 state SSI
 recipient totals, which count children, fills that gap with adult recipients.
 The current default, `populace-us-2024-spm-20260915`, carries the same child
-gap. Without the flag the L0+refit arm keeps hard enforcement, and the
+gap. The fence was decided for such builds; the stage reached main on 18
+December 2026 (microcosm#2166), and the fence re-adjudicates before a build
+with the stage uses it. Without the flag the L0+refit arm keeps hard enforcement, and the
 `--exact-k` arm always does.
 
 ## Staging and the Build progress tab

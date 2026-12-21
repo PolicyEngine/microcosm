@@ -64,13 +64,17 @@ The SSI take-up delivery gate holds the 18-64 and 65+ recipient bands within
 `--fence-ssi-adult-bands`, and the `--exact-k` arm never does. A fenced band's
 miss ships in the SSI scorecard and does not fail the build. The L0+refit fence
 was decided on 7 December 2026 for the sparse cut of build 12693b9db
-(microcosm#1928, `tools/route_a/sparse_cut.sh`). Until the child disability stage lands
-(microcosm#453), the build cannot deliver most under-18 recipients. A solve
-that hits the 51 state SSI recipient totals, which count children, fills that
-gap with adult recipients. The current default, `populace-us-2024-spm-20260915`,
-carries the same child gap. `--l0-target-records` sets the L0+refit arm's
+(microcosm#1928, `tools/route_a/sparse_cut.sh`), for builds without the child
+disability stage (microcosm#453). Such a build cannot deliver most under-18
+recipients, and a solve that hits the 51 state SSI recipient totals, which
+count children, fills that gap with adult recipients. The current default,
+`populace-us-2024-spm-20260915`, carries the same child gap. The stage reached
+main on 18 December 2026 (microcosm#2166); the fence re-adjudicates before a
+build with the stage uses it. `--l0-target-records` sets the L0+refit arm's
 household count: the L0 penalty is searched, in at most 10 selection solves,
-until the selection keeps that many households within 5%.
+until the selection keeps that many households within 5%. The release takes
+the count the search ends at; the 5% band is where the search stops early,
+not a gate.
 
 ## Build, then certify
 
