@@ -80,6 +80,8 @@ __all__ = [
     "UK_FIRM_LARGE_FIRM_STRATUM_HOLD_MAX_JOBS",
     "hold_uk_firm_large_firm_stratum_public_staff",
     "uk_firm_large_firm_stratum_final_stop",
+    "UK_FIRM_LARGE_FIRM_STRATUM_RDEC_RATE",
+    "net_uk_firm_large_firm_stratum_rd_credit",
     "uk_firm_large_firm_stratum_hmrc_band_index",
     "uk_firm_large_firm_stratum_input_checks",
     "uk_firm_large_firm_stratum_leftover_values",
@@ -1346,6 +1348,66 @@ def hold_uk_firm_large_firm_stratum_public_staff(
     record["classes"] = per_class
     record["large_firm_stratum_hold"] = "status and class totals are after the hold"
     return result, record, hold
+
+
+#: RB2 (``rb2-seal.md``, section 6): the merged-scheme R&D expenditure
+#: credit rate the netting takes out of profit. It is the rule copies'
+#: ``RDEC_RATE`` at policyengine-uk ``14babd3d8``
+#: (``corporation_tax.rd_relief.expenditure_credit.rate``).
+UK_FIRM_LARGE_FIRM_STRATUM_RDEC_RATE = 0.2
+
+
+def net_uk_firm_large_firm_stratum_rd_credit(
+    firms: pd.DataFrame,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """RB2's netting: profit less the R&D credit, floored at zero (section 6).
+
+    With the stratum on and the profit and R&D options both present, right
+    after the R&D draw, ``firm_taxable_trading_profit`` becomes
+    ``max(T - 0.2 x firm_qualifying_rd_expenditure, 0)`` on every row, in
+    double precision from the values as built. ``T`` is the profit step's
+    figure, worked back from its allotted HMRC liability. policyengine-uk
+    adds the credit to taxable profit, so without this the tax already in
+    ``T`` is charged again on the credit. Only claimants have R&D spending,
+    so no other row changes. The floor holds because the table has no losses:
+    where the credit is above ``T`` the excess stays taxed (a named limit).
+
+    Returns the new profit in row order and the netting record: credit
+    netted, profit before and after (weighted), and the rows, weighted
+    claimants and credit left taxed where the floor binds.
+    """
+
+    profit = firms["firm_taxable_trading_profit"].to_numpy(np.float64)
+    rd = firms["firm_qualifying_rd_expenditure"].to_numpy(np.float64)
+    w = firms["firm_weight"].to_numpy(np.float64)
+    if np.any(rd < 0) or np.any(profit < 0):
+        raise ValueError("RB2 netting needs non-negative profit and R&D spending.")
+    credit = UK_FIRM_LARGE_FIRM_STRATUM_RDEC_RATE * rd
+    netted = np.maximum(profit - credit, 0.0)
+    claim = rd > 0
+    binds = credit > profit
+    record = {
+        "rule": (
+            "with the large-firm stratum on, right after the R&D draw, "
+            "firm_taxable_trading_profit becomes max(T - 0.2 x "
+            "firm_qualifying_rd_expenditure, 0) on every row (RB2, "
+            "rb2-seal.md section 6)"
+        ),
+        "rdec_rate": UK_FIRM_LARGE_FIRM_STRATUM_RDEC_RATE,
+        "claimant_rows": int(claim.sum()),
+        "claimants_weighted": math.fsum(w[claim]),
+        "credit_netted_gbp": math.fsum(w * credit),
+        "weighted_profit_before_gbp": math.fsum(w * profit),
+        "weighted_profit_after_gbp": math.fsum(w * netted),
+        "floor_binds_rows": int(binds.sum()),
+        "floor_binds_weighted": math.fsum(w[binds]),
+        "credit_left_taxed_gbp": math.fsum((w * (credit - profit))[binds]),
+        "profit_bands_note": (
+            "uk_firm_profit.bands is the profit step's allotment, from before "
+            "this netting"
+        ),
+    }
+    return netted, record
 
 
 def uk_firm_large_firm_stratum_final_stop(

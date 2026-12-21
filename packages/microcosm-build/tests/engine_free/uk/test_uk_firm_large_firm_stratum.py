@@ -37,8 +37,10 @@ from microcosm.build.uk_runtime.firm_generation import (
 from microcosm.build.uk_runtime.firm_headcount import read_uk_firm_bpe_source
 from microcosm.build.uk_runtime.firm_large_firm_stratum import (
     UK_FIRM_LARGE_FIRM_STRATUM_ID_START,
+    UK_FIRM_LARGE_FIRM_STRATUM_RDEC_RATE,
     build_uk_firm_large_firm_stratum,
     hold_uk_firm_large_firm_stratum_public_staff,
+    net_uk_firm_large_firm_stratum_rd_credit,
     read_uk_firm_bpe_large_source,
     uk_firm_large_firm_government_band_means,
     uk_firm_large_firm_stratum_final_stop,
@@ -121,7 +123,14 @@ def generated(paths, stratum):
     }
 
 
-def _build(paths: dict[str, Path], output: Path, *, on: bool, seed: int = 42):
+def _build(
+    paths: dict[str, Path],
+    output: Path,
+    *,
+    on: bool,
+    seed: int = 42,
+    rd: bool = False,
+):
     rules = _StandardRateDouble()
     options = (
         {
@@ -151,6 +160,7 @@ def _build(paths: dict[str, Path], output: Path, *, on: bool, seed: int = 42):
             public_headcount_by_industry_dir=paths["public_industry"],
             bpe_mid_headcount=True,
             out_of_frame_no_employees=True,
+            rd_tax_credits_dir=FIXTURES / "firm_rd_tax_credits_2024_25" if rd else None,
             **options,
         )
     built["stderr"] = stderr.getvalue()
@@ -756,3 +766,104 @@ def test_the_option_needs_table_12(paths, tmp_path) -> None:
     )
     with pytest.raises(ValueError, match="ons_legal_status_employment.csv"):
         _refused_call(paths, tmp_path, attributes_dir=attributes)
+
+
+# RB2 (rb2-seal.md, section 6): the R&D credit netted out of profit.
+
+
+def test_the_rd_credit_rate_is_the_rule_copies_rate() -> None:
+    from microcosm.build.uk_runtime.firm_tax_doubles import RDEC_RATE
+
+    assert UK_FIRM_LARGE_FIRM_STRATUM_RDEC_RATE == RDEC_RATE == 0.2
+
+
+def test_the_netting_formula_and_its_floor() -> None:
+    firms = pd.DataFrame(
+        {
+            "firm_taxable_trading_profit": [1_000_000.0, 50_000.0, 0.0, 300.0],
+            "firm_qualifying_rd_expenditure": [2_000_000.0, 1_000_000.0, 0.0, 0.0],
+            "firm_weight": [1.0, 2.0, 5.0, 3.0],
+        }
+    )
+    netted, record = net_uk_firm_large_firm_stratum_rd_credit(firms)
+    # 1,000,000 - 0.2 x 2,000,000 = 600,000; 50,000 - 200,000 floors at 0.
+    np.testing.assert_array_equal(netted, [600_000.0, 0.0, 0.0, 300.0])
+    assert record["claimant_rows"] == 2
+    assert record["claimants_weighted"] == 3.0
+    assert record["credit_netted_gbp"] == 400_000.0 + 2 * 200_000.0
+    assert record["floor_binds_rows"] == 1
+    assert record["floor_binds_weighted"] == 2.0
+    assert record["credit_left_taxed_gbp"] == 2 * 150_000.0
+    assert record["weighted_profit_before_gbp"] == 1_000_000 + 100_000 + 900
+    assert record["weighted_profit_after_gbp"] == 600_000 + 900
+    # The input frame is not changed.
+    assert firms["firm_taxable_trading_profit"].iloc[0] == 1_000_000.0
+
+
+def test_the_netting_refuses_negative_inputs() -> None:
+    firms = pd.DataFrame(
+        {
+            "firm_taxable_trading_profit": [-1.0],
+            "firm_qualifying_rd_expenditure": [0.0],
+            "firm_weight": [1.0],
+        }
+    )
+    with pytest.raises(ValueError, match="non-negative"):
+        net_uk_firm_large_firm_stratum_rd_credit(firms)
+
+
+@pytest.fixture(scope="module")
+def rd_builds(paths, tmp_path_factory):
+    return {
+        "on": _build(paths, tmp_path_factory.mktemp("rd_on") / "out", on=True, rd=True),
+        "off": _build(
+            paths, tmp_path_factory.mktemp("rd_off") / "out", on=False, rd=True
+        ),
+    }
+
+
+def _by_id(table: pd.DataFrame) -> pd.DataFrame:
+    return table.set_index("firm_id").sort_index()
+
+
+def test_with_the_option_on_profit_is_netted_of_the_credit(builds, rd_builds):
+    # Neither draw reads the other's output, so the build without R&D gives T.
+    before = _by_id(builds["on"]["table"])
+    after = _by_id(rd_builds["on"]["table"])
+    assert before.index.equals(after.index)
+    t = before["firm_taxable_trading_profit"].to_numpy(np.float64)
+    rd = after["firm_qualifying_rd_expenditure"].to_numpy(np.float64)
+    assert (rd > 0).any()
+    expected = np.maximum(t - UK_FIRM_LARGE_FIRM_STRATUM_RDEC_RATE * rd, 0.0)
+    np.testing.assert_array_equal(
+        after["firm_taxable_trading_profit"].to_numpy(np.float64), expected
+    )
+    # Rows that are not claimants keep their profit.
+    untouched = rd == 0
+    np.testing.assert_array_equal(
+        after["firm_taxable_trading_profit"].to_numpy(np.float64)[untouched],
+        t[untouched],
+    )
+    record = rd_builds["on"]["receipt"]["uk_firm_large_firm_stratum_rd_netting"]
+    weight = after["firm_weight"].to_numpy(np.float64)
+    assert math.isclose(
+        record["weighted_profit_after_gbp"], float((weight * expected).sum())
+    )
+    assert record["claimant_rows"] == int((rd > 0).sum())
+    assert record["rdec_rate"] == 0.2
+    # The stratum record itself does not move.
+    assert (
+        rd_builds["on"]["receipt"]["uk_firm_large_firm_stratum"]["bodies"]
+        == builds["on"]["receipt"]["uk_firm_large_firm_stratum"]["bodies"]
+    )
+
+
+def test_with_the_option_off_profit_is_not_netted(builds, rd_builds) -> None:
+    receipt = rd_builds["off"]["receipt"]
+    assert "uk_firm_large_firm_stratum_rd_netting" not in receipt
+    before = _by_id(builds["off"]["table"])
+    after = _by_id(rd_builds["off"]["table"])
+    assert before.index.equals(after.index)
+    pd.testing.assert_series_equal(
+        after["firm_taxable_trading_profit"], before["firm_taxable_trading_profit"]
+    )

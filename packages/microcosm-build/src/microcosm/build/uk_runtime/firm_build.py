@@ -120,6 +120,7 @@ from microcosm.build.uk_runtime.firm_large_firm_stratum import (
     UKFirmLargeFirmStratumInputs,
     build_uk_firm_large_firm_stratum,
     hold_uk_firm_large_firm_stratum_public_staff,
+    net_uk_firm_large_firm_stratum_rd_credit,
     read_uk_firm_bpe_large_source,
     uk_firm_large_firm_government_band_means,
     uk_firm_large_firm_stratum_final_stop,
@@ -895,6 +896,15 @@ def build_uk_firm_dataset(
                 firm_is_sme=rd_draw.is_sme,
             )
         )
+    stratum_rd_netting = None
+    if stratum is not None and profit_source is not None and rd_source is not None:
+        # RB2: the R&D credit netted out of profit, inside the option only.
+        netted_profit, stratum_rd_netting = net_uk_firm_large_firm_stratum_rd_credit(
+            firms
+        )
+        firms = population.update(
+            firms.assign(firm_taxable_trading_profit=netted_profit)
+        )
     rateable_value_source = None
     if rateable_value_dir is not None:
         rateable_value_source = read_uk_firm_rateable_value_source(rateable_value_dir)
@@ -1369,6 +1379,8 @@ def build_uk_firm_dataset(
             final_stop=stratum_final_stop,
             table=table,
         )
+        if stratum_rd_netting is not None:
+            receipt["uk_firm_large_firm_stratum_rd_netting"] = stratum_rd_netting
     receipt = _json_safe(receipt)
     receipt_path = output / UK_FIRM_RECEIPT_FILE
     receipt_path.write_text(
