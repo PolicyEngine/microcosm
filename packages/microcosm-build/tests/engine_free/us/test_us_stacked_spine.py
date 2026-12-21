@@ -558,6 +558,7 @@ def test_finalize_preserve_nulls_rejects_numeric_boolean_materialization() -> No
     column = US_QBI_BOOLEAN_OUTPUT_COLUMNS[0]
     person = cloned.table("person")
     person[column] = np.zeros(len(person), dtype=np.float64)
+    cloned = cloned.replace_tables(person=person)
     tax_unit = cloned.table("tax_unit")
     detail_tax_units = tax_unit[support_clone_index_column("tax_unit")].eq(1)
     predictions = pd.DataFrame(
@@ -838,7 +839,7 @@ def test_acs_universe_application_rejects_unreceipted_preexisting_zero() -> None
 
 def test_strict_recipient_predictors_reject_cross_grain_source_collision() -> None:
     cloned = _cloned_acs_earnings_universe_fixture()
-    cloned.table("tax_unit")["employment_income"] = 777.0
+    cloned = cloned.with_columns("tax_unit", employment_income=777.0)
     donor = pd.DataFrame(
         {
             "employment_income": [45_000.0, 8_000.0],
@@ -869,6 +870,7 @@ def test_strict_recipient_predictors_reject_infinite_feature() -> None:
     row = person.index[candidate][0]
     person.loc[row, "employment_income_before_lsr"] = np.inf
     person.loc[row, "WAGP"] = np.inf
+    cloned = cloned.replace_tables(person=person)
     donor = pd.DataFrame(
         {
             "employment_income": [45_000.0, 8_000.0],
@@ -900,7 +902,9 @@ def test_strict_recipient_predictors_require_raw_acs_universe_authority(
     predictor: str,
 ) -> None:
     cloned = _cloned_acs_earnings_universe_fixture()
-    cloned.table("person").drop(columns=[raw_source], inplace=True)
+    cloned = cloned.replace_tables(
+        person=cloned.table("person").drop(columns=[raw_source])
+    )
     donor_source = predictor.removeprefix("puf_predictor_")
     donor = pd.DataFrame(
         {
@@ -952,6 +956,7 @@ def test_strict_recipient_predictors_reject_acs_universe_mismatch(
     person.loc[row, "age"] = age
     person.loc[row, "employment_income_before_lsr"] = value
     person.loc[row, "WAGP"] = value
+    cloned = cloned.replace_tables(person=person)
     donor = pd.DataFrame(
         {
             "employment_income": [45_000.0, 8_000.0],
@@ -993,6 +998,7 @@ def test_acs_universe_age_rule_mutations_fail_closed_by_rule_id(
     person.loc[row, "age"] = row_age
     person.loc[row, "employment_income_before_lsr"] = value
     person.loc[row, "WAGP"] = value
+    frame = frame.replace_tables(person=person)
     monkeypatch.setattr(
         universe_module,
         "ACS_PUMS_EARNINGS_MINIMUM_AGE",
@@ -1030,6 +1036,7 @@ def test_strict_recipient_predictors_reject_null_filing_status_before_coercion(
     tax_unit["filing_status_input"] = "SINGLE"
     puf_mask = tax_unit[support_clone_index_column("tax_unit")].eq(1)
     tax_unit.loc[tax_unit.index[puf_mask][0], "filing_status_input"] = np.nan
+    cloned = cloned.replace_tables(tax_unit=tax_unit)
     donor = pd.DataFrame(
         {
             "puf_predictor_filing_status_code": [1.0, 2.0],
@@ -2358,6 +2365,7 @@ def test_gap_fill_rejects_honestly_accounted_undeclared_residual(
         person.loc[row, "unemployment_compensation"] = np.nan
         return replace(
             result,
+            frame=result.frame.replace_tables(person=person),
             imputed_inputs=tuple(
                 replace(
                     record,
@@ -6348,10 +6356,12 @@ def test_universe_receipt_affecting_acs_identity_changes_input_surface(
         tax_unit.loc[tax_unit["tax_unit_id"].eq(previous_id), "tax_unit_id"] = (
             replacement_id
         )
+        changed = changed.replace_tables(person=person, tax_unit=tax_unit)
     else:
         person.loc[structural_row, column] = (
             int(person.loc[structural_row, column]) + 10_000
         )
+        changed = changed.replace_tables(person=person)
 
     baseline_input, baseline_receipt = identities(baseline)
     changed_input, changed_receipt = identities(changed)
@@ -7461,6 +7471,7 @@ def test_run_stacked_puf_pass_receipts_raw_child_universe_application() -> None:
         "SEMP",
     ):
         person.loc[structural_rows, column] = np.nan
+    gap_filled = gap_filled.replace_tables(person=person)
     donor = pd.DataFrame(
         {
             "employment_income": [45_000.0, 8_000.0, 70_000.0, 22_000.0],

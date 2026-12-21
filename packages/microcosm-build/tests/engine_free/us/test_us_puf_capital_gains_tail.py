@@ -817,6 +817,7 @@ def test_transfer_reconciliation_reads_materialized_frame(
         tail = person[support_clone_index_column("person")].eq(2)
         position = person.index[tail][0]
         person.loc[position, "short_term_capital_gains"] += 1.0
+        transferred = transferred.replace_tables(person=person)
         return transferred, receipt
 
     monkeypatch.setattr(tail_module, "_clone_and_transfer", corrupt_clone)
@@ -843,6 +844,7 @@ def test_transfer_reconciliation_reads_materialized_lineage(
         applied = tax_unit[PUF_CAPITAL_GAINS_TAIL_APPLIED_COLUMN].astype(bool)
         position = tax_unit.index[applied][0]
         tax_unit.loc[position, PUF_CAPITAL_GAINS_TAIL_DONOR_AGI_BAND_COLUMN] += 1
+        transferred = transferred.replace_tables(tax_unit=tax_unit)
         return transferred, receipt
 
     monkeypatch.setattr(tail_module, "_clone_and_transfer", corrupt_clone)

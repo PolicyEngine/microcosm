@@ -459,8 +459,10 @@ class TestUKSurfaceAdapter:
         )
         assert passing.passed
 
-        frame.table("benunit").loc[0, "would_claim_uc"] = False
-        frame.table("benunit").loc[1, "uc_reported_capital"] = -1.0
+        changed_benunit = frame.table("benunit")
+        changed_benunit.loc[0, "would_claim_uc"] = False
+        changed_benunit.loc[1, "uc_reported_capital"] = -1.0
+        frame = frame.replace_tables(benunit=changed_benunit)
         failing = UK_BINDINGS["uk_column_implication"].evaluate(
             EvidenceContext(frame=frame), entry.parameters
         )
@@ -491,8 +493,8 @@ class TestUKSurfaceAdapter:
             if gate.id == "uk_uc_capital_coherence"
         )
         parameters = {**dict(entry.parameters), "threshold": 100.0}
-        frame.table("person")["universal_credit_reported"] = 500.0
-        frame.table("benunit")["would_claim_uc"] = False
+        frame = frame.with_columns("person", universal_credit_reported=500.0)
+        frame = frame.with_columns("benunit", would_claim_uc=False)
 
         failing = UK_BINDINGS["uk_column_implication"].evaluate(
             EvidenceContext(frame=frame), parameters
@@ -523,8 +525,9 @@ class TestUKSurfaceAdapter:
             for gate in load_country_spec("uk").gates.gates
             if gate.id == "uk_uc_capital_coherence"
         )
-        frame.table("benunit")["uc_reported_capital"] = -0.5
-        frame.table("benunit")["frs_benunit_capital"] = -0.5
+        frame = frame.with_columns(
+            "benunit", uc_reported_capital=-0.5, frs_benunit_capital=-0.5
+        )
 
         failing = UK_BINDINGS["uk_column_implication"].evaluate(
             EvidenceContext(frame=frame), entry.parameters
@@ -557,8 +560,9 @@ class TestUKSurfaceAdapter:
             for gate in load_country_spec("uk").gates.gates
             if gate.id == "uk_uc_capital_coherence"
         )
-        frame.table("benunit")["uc_reported_capital"] = -1.000005
-        frame.table("benunit")["frs_benunit_capital"] = -1.000005
+        frame = frame.with_columns(
+            "benunit", uc_reported_capital=-1.000005, frs_benunit_capital=-1.000005
+        )
 
         failing = UK_BINDINGS["uk_column_implication"].evaluate(
             EvidenceContext(frame=frame), entry.parameters
@@ -606,9 +610,13 @@ class TestUKSurfaceAdapter:
             assert rule["valuation"] == 0.9
 
         # The carrier alone, without the property, fails on both columns.
-        frame.table("benunit").loc[0, "uc_reported_capital"] = 0.0
-        frame.table("benunit").loc[0, "pension_credit_reported_capital"] = 0.0
-        failing = evaluate(context, entry.parameters)
+        changed_benunit = frame.table("benunit")
+        changed_benunit.loc[0, "uc_reported_capital"] = 0.0
+        changed_benunit.loc[0, "pension_credit_reported_capital"] = 0.0
+        failing = evaluate(
+            EvidenceContext(frame=frame.replace_tables(benunit=changed_benunit)),
+            entry.parameters,
+        )
         assert not failing.passed
         share_failures = [
             failure
@@ -688,8 +696,12 @@ class TestUKSurfaceAdapter:
         assert passing.passed, passing.failures
 
         # The property it would hold is refused on a reporting unit.
-        frame.table("benunit").loc[0, "uc_reported_capital"] = 36_000.0
-        failing = evaluate(context, entry.parameters)
+        benunit = frame.table("benunit")
+        benunit.loc[0, "uc_reported_capital"] = 36_000.0
+        failing = evaluate(
+            EvidenceContext(frame=frame.replace_tables(benunit=benunit)),
+            entry.parameters,
+        )
         assert not failing.passed
         columns = failing.details["capital_columns"]
         assert columns["benunit.uc_reported_capital"]["same_source_mismatch_count"] == 1
@@ -720,8 +732,10 @@ class TestUKSurfaceAdapter:
         context = EvidenceContext(frame=frame)
 
         assert evaluate(context, entry.parameters).passed
-        frame.table("benunit").loc[1, "uc_reported_capital"] = expected + 1.0
-        assert not evaluate(context, entry.parameters).passed
+        benunit = frame.table("benunit")
+        benunit.loc[1, "uc_reported_capital"] = expected + 1.0
+        changed = EvidenceContext(frame=frame.replace_tables(benunit=benunit))
+        assert not evaluate(changed, entry.parameters).passed
 
     def test_uc_column_implication_binding_refuses_a_drifted_property_rule(
         self,

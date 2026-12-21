@@ -77,7 +77,7 @@ def test_the_role_is_never_default_filled(case, tmp_path_factory) -> None:
             fill()
         assert not isinstance(exc.value, _MODULE.DeclaredSourceInputNullError)
     else:
-        fills, _ = fill()
+        frame, fills, _ = fill()
         assert {item["column"] for item in fills} <= {RENT}
         assert not frame.person[RENT].isna().any()
     assert frame.person[NATIVE_SPM_ROLE].tolist() == role

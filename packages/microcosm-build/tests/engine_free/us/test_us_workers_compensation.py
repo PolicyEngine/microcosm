@@ -306,9 +306,11 @@ def test_signal_gate_rejects_missing_default_and_invalid_surfaces() -> None:
     ):
         candidate = with_us_workers_compensation(_frame(), seed=0, time_period=2024)
         if replacement is None:
-            candidate.table("person").drop(columns=[_OUTPUT], inplace=True)
+            candidate = candidate.replace_tables(
+                person=candidate.table("person").drop(columns=[_OUTPUT])
+            )
         else:
-            candidate.table("person")[_OUTPUT] = replacement
+            candidate = candidate.with_columns("person", **{_OUTPUT: replacement})
         candidates.append(candidate)
 
     assert all(
@@ -324,7 +326,9 @@ def test_signal_gate_rejects_either_dead_support_channel(dead_channel: str) -> N
     assert us_workers_compensation_signal_gate(expanded).passed
 
     channel = expanded.table("person")["person_support_channel"]
-    expanded.table("person").loc[channel == dead_channel, _OUTPUT] = 0.0
+    person = expanded.table("person")
+    person.loc[channel == dead_channel, _OUTPUT] = 0.0
+    expanded = expanded.replace_tables(person=person)
     gate = us_workers_compensation_signal_gate(expanded)
 
     assert not gate.passed
@@ -345,6 +349,7 @@ def test_signal_gate_reconciles_physical_asec_rows_in_stacked_pool() -> None:
         "person_support_clone_index"
     ].eq(1)
     person.loc[asec_clone.idxmax(), _OUTPUT] = 1.0
+    frame = frame.replace_tables(person=person)
     transferred_clone = us_workers_compensation_signal_gate(frame)
     assert transferred_clone.passed, transferred_clone.failures
     assert transferred_clone.details["source_mismatch_count"] == 0
@@ -353,6 +358,7 @@ def test_signal_gate_reconciles_physical_asec_rows_in_stacked_pool() -> None:
         "person_support_clone_index"
     ].eq(0)
     person.loc[asec_native.idxmax(), _OUTPUT] = 1.0
+    frame = frame.replace_tables(person=person)
     mismatch = us_workers_compensation_signal_gate(frame)
     assert not mismatch.passed
     assert mismatch.details["source_mismatch_count"] == 1
@@ -361,6 +367,7 @@ def test_signal_gate_reconciles_physical_asec_rows_in_stacked_pool() -> None:
         asec_native.idxmax(), "WC_VAL"
     ]
     person.loc[asec_clone.idxmax(), "WC_VAL"] = np.nan
+    frame = frame.replace_tables(person=person)
     invalid_source = us_workers_compensation_signal_gate(frame)
     assert not invalid_source.passed
     assert invalid_source.details["source_invalid"] == 1
@@ -372,6 +379,7 @@ def test_signal_gate_preserves_legacy_asec_puf_source_scope() -> None:
     person = legacy.table("person")
     puf = person["person_support_channel"].eq("puf_tax_detail")
     person.loc[puf, "WC_VAL"] = np.nan
+    legacy = legacy.replace_tables(person=person)
 
     gate = us_workers_compensation_signal_gate(legacy)
 

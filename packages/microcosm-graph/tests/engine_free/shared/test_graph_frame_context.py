@@ -989,7 +989,7 @@ def test_a_retained_mutating_observer_changes_nothing(tmp_path: Path) -> None:
     def observe(node_id: str, population) -> None:
         retained.append(population)
         for entity in population.frame.entities:
-            table = population.frame.table(entity)
+            table = population.frame._tables[entity]
             for column in table.columns:
                 table.loc[:, column] = table[column].iloc[0]
         for record in population.frame.mass_log:

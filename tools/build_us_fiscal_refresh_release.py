@@ -5661,7 +5661,7 @@ class _InputRunWorker:
             with automatic_gc_suspended():
                 batch_frame = self._batches[unit.batch]
                 if unit.columns is not None:
-                    _set_input_run_unit_columns(batch_frame, unit)
+                    batch_frame = _with_input_run_unit_columns(batch_frame, unit)
                 values = _input_run_batch_function(unit.run)(
                     batch_frame,
                     batch=unit.batch + 1,
@@ -5684,20 +5684,22 @@ class _InputRunWorker:
         return InputRunUnitResult(values=values, failure=None, worker_pid=os.getpid())
 
 
-def _set_input_run_unit_columns(batch_frame: Frame, unit: InputRunUnit) -> None:
-    """Set each of ``unit``'s cells on its table of ``batch_frame``, in place,
-    in the batch's row order; cells whose length is not the table's are
-    refused (:exc:`RuntimeError`, which the worker returns as the unit's
-    failure)."""
+def _with_input_run_unit_columns(batch_frame: Frame, unit: InputRunUnit) -> Frame:
+    """``batch_frame`` with each of ``unit``'s cells set on its table, in the
+    batch's row order (:meth:`Frame.with_columns`, so the batch frame's
+    tables, which are read-only, are not written into); cells whose length
+    is not the table's are refused (:exc:`RuntimeError`, which the worker
+    returns as the unit's failure)."""
     for table_name, cells_by_column in unit.columns.items():
-        table = batch_frame.table(table_name)
+        rows = len(batch_frame.table(table_name))
         for column, cells in cells_by_column.items():
-            if len(cells) != len(table):
+            if len(cells) != rows:
                 raise RuntimeError(
                     f"{unit.describe()} carries {len(cells)} {column} cell(s) "
-                    f"for the {len(table)} row(s) of its {table_name} table."
+                    f"for the {rows} row(s) of its {table_name} table."
                 )
-            table[column] = cells
+        batch_frame = batch_frame.with_columns(table_name, **cells_by_column)
+    return batch_frame
 
 
 def _describe_input_run_unit(index: int, unit: InputRunUnit) -> str:

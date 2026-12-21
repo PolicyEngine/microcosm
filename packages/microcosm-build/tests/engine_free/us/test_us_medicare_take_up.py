@@ -160,6 +160,7 @@ class TestFrameStageAndGate:
         person = stacked.table("person")
         asec = person["person_support_channel"].eq("asec")
         person.loc[person.index[asec][0], _SOURCE] = np.nan
+        stacked = stacked.replace_tables(person=person)
         failed = us_medicare_take_up_signal_gate(stacked)
         assert not failed.passed
         assert any("MCARE" in failure for failure in failed.failures)

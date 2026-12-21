@@ -25,6 +25,7 @@ from microcosm.frame import (
     WeightKind,
     Weights,
 )
+from microcosm.frame.shared_columns import memory_owner
 
 
 def _pipeline() -> StagePipeline:
@@ -429,7 +430,8 @@ def test_expected_identity_check_finds_input_ids_rewritten_in_place() -> None:
     original = _source_frame()
     recorded = frame_identity(original)
     built_before_rewrite = _with_income(original, [4.0, 5.0, 6.0])
-    original.table("person")["source_row_id"] = np.array([5, 6, 7], dtype=np.int32)
+    original._tables["person"]["source_row_id"] = np.array([5, 6, 7], dtype=np.int32)
+    original.revalidate()
     carries_rewrite = _with_income(original, [1.0, 2.0, 3.0])
 
     assert_unchanged_identity(original, carries_rewrite, stage="in_place")
@@ -493,10 +495,7 @@ def test_complete_names_a_shared_column_written_raw_before_the_identity_check(
     result = loaded.frame.with_columns(
         "person", income=np.array([7.0, 8.0, 9.0], dtype=np.float64)
     )
-    input_ids = loaded.frame.table("person")["person_id"].to_numpy()
-    owner = input_ids
-    while isinstance(owner.base, np.ndarray):
-        owner = owner.base
+    owner = memory_owner(loaded.frame.table("person")["person_id"].to_numpy())
     assert np.shares_memory(owner, result.table("person")["person_id"].to_numpy())
     assert owner.flags.writeable
     owner += 1_000

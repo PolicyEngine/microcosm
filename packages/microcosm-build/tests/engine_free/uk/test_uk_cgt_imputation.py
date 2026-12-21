@@ -445,7 +445,7 @@ class TestImputation:
         frame = _frame(2, gains=[1_000.0, 2_000.0], incomes=[20_000.0, 30_000.0])
         # A frame cannot be built with a person naming no household, so the
         # stored table is edited in place and the seam's revalidation skipped.
-        frame.table("person").loc[1, "person_household_id"] = 434_343
+        frame._tables["person"].loc[1, "person_household_id"] = 434_343
         monkeypatch.setattr(
             cgt_imputation, "validate_uk_national_frame", lambda frame: None
         )

@@ -199,6 +199,10 @@ _CALIBRATION_DECODE = (
     "microcosm.calibrate.matrix",
     "microcosm.calibrate.target",
     "microcosm.frame.weights",
+    # Weights hands out its values as read-only arrays (frame.read_only),
+    # over frame.shared_columns' read-only memory (microcosm#2198).
+    "microcosm.frame.read_only",
+    "microcosm.frame.shared_columns",
 )
 _SCHEMA = "microcosm.frame.schema"
 #: Each kernel's source modules, in ``source_hash`` order: this module first,

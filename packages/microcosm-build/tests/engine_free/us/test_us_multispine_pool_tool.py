@@ -700,6 +700,7 @@ def test_geography_assignment_receipt_rejects_divergent_clone_geography(
         household.index[0], source_column
     ]
     household.loc[household.index[1], "congressional_district_geoid"] = 602
+    assigned = assigned.replace_tables(household=household)
     receipt = _fixture_geography_assignment_receipt(pool_tool, assigned)
     receipt["target_universe"] = (
         pool_tool._target_congressional_district_universe_receipt((601, 602))
@@ -733,7 +734,7 @@ def test_geography_assignment_receipt_rejects_coherent_valid_target_rewrite(
     receipt["target_universe"] = (
         pool_tool._target_congressional_district_universe_receipt((601, 602))
     )
-    assigned.table("household")["congressional_district_geoid"] = 602
+    assigned = assigned.with_columns("household", congressional_district_geoid=602)
 
     with pytest.raises(
         ValueError,

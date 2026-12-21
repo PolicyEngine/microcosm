@@ -735,7 +735,7 @@ def test_a_column_type_the_row_range_write_does_not_store_is_refused(
 ) -> None:
     builder = _load_builder_module()
     frame = _staging_frame()
-    frame.table("person")["odd_column"] = values
+    frame = frame.with_columns("person", odd_column=values)
     output = tmp_path / "staging.h5"
 
     with pytest.raises(TypeError, match="person.odd_column"):
@@ -751,7 +751,7 @@ def test_a_household_weight_column_on_the_household_table_is_refused(
 ) -> None:
     builder = _load_builder_module()
     frame = _staging_frame()
-    frame.table("household")["household_weight"] = 1.0
+    frame = frame.with_columns("household", household_weight=1.0)
 
     with pytest.raises(RuntimeError, match="household_weight"):
         builder._write_dataset(frame, tmp_path / "staging.h5", period=2024)

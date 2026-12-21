@@ -159,6 +159,7 @@ def test_a_null_role_fails_rather_than_reading_as_false():
         "is_spm_independent_minor_role"
     ].astype(object)
     person.loc[0, "is_spm_independent_minor_role"] = None
+    frame = frame.replace_tables(person=person)
 
     result = check_release_spm_measurement(frame, engine_scopes_universe=False)
 
@@ -207,7 +208,7 @@ def _with_role_encoding(encode):
     person["is_spm_independent_minor_role"] = encode(
         person["is_spm_independent_minor_role"].astype(bool)
     )
-    return frame
+    return frame.replace_tables(person=person)
 
 
 @pytest.mark.parametrize("encoding", sorted(_ACCEPTED_ROLE_ENCODINGS))
@@ -256,13 +257,14 @@ def test_a_bytes_encoded_declaration_reads_as_its_member_name():
     frame = attach_spm_universe_status(release_frame(_MEASURABLE)).frame
     units = frame.table("spm_unit")
     units[UNIVERSE_INPUT] = [value.encode() for value in units[UNIVERSE_INPUT]]
+    frame = frame.replace_tables(spm_unit=units)
 
     assert check_release_spm_measurement(frame, engine_scopes_universe=True).passed
 
 
 def test_an_undeclarable_universe_fails_with_the_producers_code():
     frame = release_frame(_MEASURABLE)
-    frame.table("household")["household_spine"] = "puf_tax_detail"
+    frame = frame.with_columns("household", household_spine="puf_tax_detail")
 
     result = check_release_spm_measurement(frame, engine_scopes_universe=False)
 
@@ -291,7 +293,7 @@ def test_a_universe_refusal_names_no_record():
 
 def test_an_unjoinable_membership_fails_without_naming_an_id():
     frame = release_frame(_MEASURABLE)
-    frame.table("person").loc[0, "person_spm_unit_id"] = 555_444_333
+    frame._tables["person"].loc[0, "person_spm_unit_id"] = 555_444_333
 
     result = check_release_spm_measurement(frame, engine_scopes_universe=False)
 
