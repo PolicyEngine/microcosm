@@ -1045,8 +1045,6 @@ def _read_pinned_tab(
 
 
 #: The text pandas reads as true or false by default.
-_TRUE_TEXT = frozenset({"True", "true", "TRUE"})
-_FALSE_TEXT = frozenset({"False", "false", "FALSE"})
 
 
 def _numeric_columns(text: pd.DataFrame) -> pd.DataFrame:
@@ -1054,8 +1052,9 @@ def _numeric_columns(text: pd.DataFrame) -> pd.DataFrame:
 
     A whole read lets pandas type each column, then converts it to numbers
     with ``errors="coerce"``. A column whose present values are all true or
-    false text is read as bool there, and stays bool when no value is
-    missing; with one missing it holds 1.0, 0.0 and NaN. Every other column's
+    false text, in any capitals, is read as bool there, and stays bool when
+    no value is missing; with one missing it holds 1.0, 0.0 and NaN. Text
+    with spaces around it is not true or false text. Every other column's
     text converts as pandas' own parse would: numbers to numbers, any other
     text (a field of spaces, a date) to NaN.
     """
@@ -1064,9 +1063,10 @@ def _numeric_columns(text: pd.DataFrame) -> pd.DataFrame:
     for name in text.columns:
         values = text[name]
         present = values.notna()
-        truth_values = values[present]
-        if len(truth_values) and truth_values.isin(_TRUE_TEXT | _FALSE_TEXT).all():
-            is_true = values.isin(_TRUE_TEXT).to_numpy()
+        lowered = values.str.lower()
+        truth_values = lowered[present]
+        if len(truth_values) and truth_values.isin(("true", "false")).all():
+            is_true = (lowered == "true").fillna(False).to_numpy(dtype=bool)
             converted[name] = (
                 pd.Series(is_true, index=values.index)
                 if present.all()

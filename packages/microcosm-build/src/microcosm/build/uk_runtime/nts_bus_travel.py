@@ -607,41 +607,10 @@ def clean_nts_travel_tables(
     hh = _lower(household)
     ind = _lower(individual)
     tr = _lower(trip)
-    _require(
-        hh,
-        (
-            columns.household_id,
-            columns.survey_year,
-            columns.region,
-            columns.income_band,
-            columns.cars,
-            columns.household_size,
-            columns.household_weight,
-        ),
-        "household",
-    )
-    _require(
-        ind,
-        (
-            columns.individual_id,
-            columns.household_id,
-            columns.age_band,
-            columns.sex,
-            *(() if columns.frequency is None else (columns.frequency,)),
-        ),
-        "individual",
-    )
-    _require(
-        tr,
-        (
-            columns.trip_id,
-            columns.individual_id,
-            columns.main_mode,
-            columns.trip_weight,
-            columns.short_walk_multiplier,
-        ),
-        "trip",
-    )
+    # The columns each table must hold are the ones its tab is read for.
+    _require(hh, columns.tab_columns(UK_NTS_HOUSEHOLD_TAB_ROLE), "household")
+    _require(ind, columns.tab_columns(UK_NTS_INDIVIDUAL_TAB_ROLE), "individual")
+    _require(tr, columns.tab_columns(UK_NTS_TRIP_TAB_ROLE), "trip")
     years = pd.to_numeric(hh[columns.survey_year], errors="coerce")
     hh = hh.loc[years.isin(columns.survey_years)].copy()
     if hh.empty:
@@ -756,20 +725,8 @@ def clean_nts_travel_tables(
         # inherits its trip's weight and is classed by how it was paid for.
         stg = _lower(stage)
         tkt = _lower(ticket)
-        _require(
-            stg,
-            (
-                columns.stage_id,
-                columns.stage_trip_id,
-                columns.stage_individual_id,
-                columns.stage_ticket_id,
-                columns.stage_mode,
-                columns.stage_boardings,
-                columns.stage_fare_cost,
-            ),
-            "stage",
-        )
-        _require(tkt, (columns.ticket_id, columns.ticket_special), "ticket")
+        _require(stg, columns.tab_columns(UK_NTS_STAGE_TAB_ROLE), "stage")
+        _require(tkt, columns.tab_columns(UK_NTS_TICKET_TAB_ROLE), "ticket")
         stg = stg.loc[
             stg[columns.stage_individual_id].isin(person[columns.individual_id])
         ].copy()
