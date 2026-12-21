@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 import io
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
@@ -1047,12 +1046,13 @@ def _read_pinned_tab(
 
 
 #: Integer text of 16 or more digits. ``pd.to_numeric`` converts some such
-#: text to a float one or two steps from the one pandas' typed read of the
-#: file gives, so a column holding any is converted by that typed read.
+#: text to a different float than pandas' typed read of the file gives (from
+#: 17 digits on), so a column holding any is converted by that typed read.
 _LONG_INTEGER_TEXT = r"^\s*[+-]?\d{16,}\s*$"
 
-#: Characters a one-column re-read would take as a field or row boundary.
-_BOUNDARY_TEXT = r"[\t\r\n]"
+#: Characters that make a value need quotes when it is written as one field:
+#: a tab or line break would end the field, and a quote would start one.
+_TEXT_NEEDING_QUOTES = r'[\t\r\n"]'
 
 
 def _typed_read_of_text(values: pd.Series) -> pd.Series:
@@ -1061,18 +1061,22 @@ def _typed_read_of_text(values: pd.Series) -> pd.Series:
     The column's text is read again, one value per row, by the same parser
     with the same type rules (``low_memory=False``, as the old selective read
     used), then converted to numbers with ``errors="coerce"``. A missing value
-    is an empty row. A value holding a tab or a line break is not a number,
-    so it is read as other text that is not a number.
+    is an empty row. A value holding a tab, a line break or a quote is written
+    in quotes, with its quotes doubled, so the parser reads the same text as
+    in the file: ``"\t5"`` still reads as 5.
     """
 
     text = values.astype(object).where(values.notna(), "")
-    text = text.where(~values.fillna("").str.contains(_BOUNDARY_TEXT), "x")
+    needs_quotes = values.fillna("").str.contains(_TEXT_NEEDING_QUOTES)
+    if needs_quotes.any():
+        text[needs_quotes] = text[needs_quotes].map(
+            lambda value: '"' + value.replace('"', '""') + '"'
+        )
     parsed = pd.read_csv(
         io.StringIO("\n".join(text.tolist()) + "\n"),
         header=None,
         names=["value"],
         sep="\t",
-        quoting=csv.QUOTE_NONE,
         skip_blank_lines=False,
         low_memory=False,
     )["value"]
@@ -1081,10 +1085,11 @@ def _typed_read_of_text(values: pd.Series) -> pd.Series:
 
 
 def _numeric_columns(text: pd.DataFrame) -> pd.DataFrame:
-    """Columns read as text, converted as a whole read of the tab converts them.
+    """Columns read as text, converted as a typed read of the tab converts them.
 
-    A whole read lets pandas type each column, then converts it to numbers
-    with ``errors="coerce"``. A column whose present values are all true or
+    The typed read is pandas' read of the tab in one pass
+    (``low_memory=False``, as the old selective read used): it types each
+    column, then converts it to numbers with ``errors="coerce"``. A column whose present values are all true or
     false text, in any capitals, is read as bool there, and stays bool when
     no value is missing; with one missing it holds 1.0, 0.0 and NaN. Text
     with spaces around it is not true or false text. Every other column's
