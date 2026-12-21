@@ -495,6 +495,7 @@ _SPI_COPY_ID_STAGES = frozenset({"spi_support_channel", "spi_income_band_donors"
 #: way.
 _COPY_ID_TABLE_NAME_ONLY_STAGES = frozenset(
     {
+        "aps_occupation",
         "company_cars",
         "etb_services",
         "etb_vat",

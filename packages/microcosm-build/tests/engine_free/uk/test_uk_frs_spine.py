@@ -5166,7 +5166,7 @@ def test_refuses_size_mismatch(tmp_path: Path) -> None:
     with (tmp_path / "adult.tab").open("a", encoding="utf-8") as stream:
         stream.write("\n")
 
-    with pytest.raises(ValueError, match="not the pinned"):
+    with pytest.raises(ValueError, match="differs from the registered"):
         build_uk_frs_spine_frame(tmp_path, stage=stage)
 
 
@@ -5182,7 +5182,7 @@ def test_refuses_sha_mismatch(tmp_path: Path) -> None:
         if artifact["table"] == "adult"
     )
 
-    with pytest.raises(ValueError, match="hashes to"):
+    with pytest.raises(ValueError, match="sha256 differs from the registered pin"):
         build_uk_frs_spine_frame(tmp_path, stage=stage)
 
 
@@ -5194,7 +5194,7 @@ def test_read_pinned_tab_refuses_a_zero_placeholder_pin(tmp_path) -> None:
     tab = tmp_path / "trip_eul_2002-2024.tab"
     tab.write_text("TripID\tW5\n1\t1.0\n", encoding="utf-8")
     placeholder = {"sha256": "0" * 64, "size_bytes": 0}
-    with pytest.raises(ValueError, match="not the pinned"):
+    with pytest.raises(ValueError, match="differs from the registered 0"):
         read_pinned_tab(tab, placeholder)
 
 
@@ -5223,7 +5223,7 @@ def test_read_pinned_tab_reads_only_the_declared_columns(tmp_path) -> None:
         ValueError, match=r"missing required column\(s\): \['flisavr8'\]"
     ):
         read_pinned_tab(tab, pins, columns=("CASER8", "FLISAVR8"))
-    with pytest.raises(ValueError, match="not the pinned"):
+    with pytest.raises(ValueError, match="sha256 differs from the registered pin"):
         read_pinned_tab(tab, {**pins, "sha256": "f" * 64}, columns=("CASER8",))
 
 
@@ -5255,6 +5255,110 @@ def test_read_pinned_tab_selects_columns_of_a_long_mixed_type_tab(tmp_path) -> N
     assert len(table) == rows
     assert table["mixed"].iloc[0] == 1
     assert np.isnan(table["mixed"].iloc[-1])
+
+
+def _pinned_tab_file(path: Path, lines: list[str]) -> dict[str, object]:
+    """Write ``lines`` as a tab and return the pins of its bytes."""
+
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    payload = path.read_bytes()
+    return {
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "size_bytes": len(payload),
+    }
+
+
+def test_a_selective_read_converts_each_column_as_a_whole_read_does(
+    tmp_path: Path,
+) -> None:
+    """The named columns, read as text in blocks of rows and converted once
+    joined, equal the same columns of a whole read, types included: a
+    true-or-false column without blanks is bool, one with a blank holds 1.0,
+    0.0 and NaN, a field of spaces is NaN, and a column whose values turn to
+    text in a later block reads."""
+
+    from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
+
+    rows = 45_000  # more than two of the reader's blocks of rows
+    lines = ["SERNUM\tAmount\tTRUTH\tGappy\tLATE\tSPACED\tEMPTY\tUNUSED"]
+    for row in range(rows):
+        amount = "" if row % 9_000 == 4 else f"{row}.25"
+        truth = "True" if row % 3 else "FALSE"
+        gappy = "" if row == 30_000 else ("true" if row % 2 else "False")
+        late = "x" if row == rows - 1 else str(row % 7)
+        spaced = " " if row % 11 == 0 else str(row % 5)
+        lines.append(f"{row}\t{amount}\t{truth}\t{gappy}\t{late}\t{spaced}\t\tjunk")
+    tab = tmp_path / "survey.tab"
+    pins = _pinned_tab_file(tab, lines)
+
+    chosen = read_pinned_tab(
+        tab,
+        pins,
+        columns=("late", "SERNUM", "amount", "truth", "gappy", "spaced", "empty"),
+    )
+    whole = read_pinned_tab(tab, pins)
+
+    assert list(chosen.columns) == [
+        "sernum",
+        "amount",
+        "truth",
+        "gappy",
+        "late",
+        "spaced",
+        "empty",
+    ]
+    pd.testing.assert_frame_equal(chosen, whole[list(chosen.columns)])
+    assert chosen["truth"].dtype == bool
+    assert chosen["gappy"].dtype == np.float64
+    assert set(chosen["gappy"].dropna()) == {0.0, 1.0}
+    assert chosen["gappy"].isna().sum() == 1
+    assert np.isnan(chosen["late"].iloc[-1])
+    assert chosen["spaced"].isna().sum() == len(range(0, rows, 11))
+
+
+def test_a_selective_read_keeps_the_text_of_salsac_and_ucstart(
+    tmp_path: Path,
+) -> None:
+    """The job tab's SALSAC and the benefits tab's UCSTART keep their text
+    beside the numeric conversion, which blanks a date."""
+
+    from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
+
+    job = tmp_path / "job.tab"
+    job_pins = _pinned_tab_file(job, ["SERNUM\tSALSAC\tUGROSS", "1\t1\t300", "2\t \t0"])
+    benefits = tmp_path / "benefits.tab"
+    benefit_pins = _pinned_tab_file(
+        benefits, ["SERNUM\tUCSTART\tBENEFIT", "1\t03/01/2024\t95", "2\t\t4"]
+    )
+
+    chosen_job = read_pinned_tab(job, job_pins, columns=("sernum", "salsac"))
+    chosen_benefits = read_pinned_tab(
+        benefits, benefit_pins, columns=("sernum", "ucstart")
+    )
+
+    assert chosen_job["salsac_raw"].tolist() == ["1", " "]
+    assert chosen_benefits["ucstart_raw"].iloc[0] == "03/01/2024"
+    assert pd.isna(chosen_benefits["ucstart_raw"].iloc[1])
+    assert chosen_benefits["ucstart"].isna().all()
+
+
+def test_a_linked_tab_reads_as_the_file_it_links_to(tmp_path: Path) -> None:
+    """The pin check refuses a link, so the reader resolves the tab's path
+    first: a build that links its tabs reads them as before."""
+
+    from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
+
+    store = tmp_path / "store"
+    store.mkdir()
+    target = store / "blob"
+    pins = _pinned_tab_file(target, ["SERNUM\tAGE", "1\t40", "2\t50"])
+    link = tmp_path / "adult.tab"
+    link.symlink_to(target)
+
+    pd.testing.assert_frame_equal(
+        read_pinned_tab(link, pins), read_pinned_tab(target, pins)
+    )
+    assert read_pinned_tab(link, pins, columns=["age"])["age"].tolist() == [40, 50]
 
 
 def test_refuses_nan_in_produced_weight_column(tmp_path: Path) -> None:
