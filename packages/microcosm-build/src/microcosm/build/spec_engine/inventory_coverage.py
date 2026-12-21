@@ -549,8 +549,8 @@ EXPECTED_HASHES = {
     # moves both seed digests again: its attested bytes change; no draw does.
     # One check file per country (microcosm#2174) moves both again: attested
     # modules name us/checks.json.
-    "seed_map": '74d381402d11d85a3f8737e09e655111a979cc968c0153d5fa48fc47cceee692',
-    "seed_protocol": 'c51c800846add930394149df49bc41457bf8fa6fadaa617c9cb86090d6ee62d8',
+    "seed_map": 'd8475ce739b8bd3f5f947fcc44665224cffd7a7cac9fefc3cc1eee590b4938f9',
+    "seed_protocol": 'feefa743d80b9b411eee48e81bd036bcfb896f44ce49e36f1c75734f82ea0da9',
     "source_manifest": 'cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e',
     "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

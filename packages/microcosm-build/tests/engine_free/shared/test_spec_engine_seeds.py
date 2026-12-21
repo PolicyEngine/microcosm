@@ -632,7 +632,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # modules name us/checks.json.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == 'efeb7c7d96da9aa11a4aa8cb7ee82f8395f62770f8629834d6d5952f91425321'
+        == '976e919af0247c72b8f59b3f5306ee997407cd1a2519008f4b884424e08c4070'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
