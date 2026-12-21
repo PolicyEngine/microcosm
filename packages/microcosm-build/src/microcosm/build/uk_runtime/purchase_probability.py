@@ -139,6 +139,7 @@ __all__ = [
     "PURCHASER_FACTS_RECORD_SETS",
     "PURCHASER_FACTS_RESOURCE",
     "OUTSIDE_SDLT_REGIONS",
+    "SHARE_BELOW_WINDOW_CHECK",
     "MainHomeCharges",
     "MainResidenceDraws",
     "MainResidenceRates",
@@ -256,6 +257,12 @@ OUTSIDE_SDLT_REGIONS = "england_and_northern_ireland_mean_of_price_band_and_age_
 FIRST_PURCHASE_CLAIM_WINDOW = (250_000.0, 625_000.0)
 #: The period whose SDLT schedule the receipts checks charge at: the facts'.
 CHARGES_PERIOD = FACTS_BUILD_PERIOD
+#: The check that measures what the first purchase share decides below the
+#: claim window, where Tables 9a and 9d do not observe it. The weight solve's
+#: SDLT target is charged at the calibration year's schedule, which can charge
+#: homes there that the facts' year did not (from 1 April 2025 the nil-rate
+#: band is GBP 125,000 and first-time buyers pay nothing up to GBP 300,000).
+SHARE_BELOW_WINDOW_CHECK = "expected_sdlt_below_claim_window"
 
 #: The two main-home charges on an array of prices: as a first-time buyer and
 #: as any other buyer. The build passes the engine's own schedule
@@ -1033,6 +1040,8 @@ def main_residence_purchase_report(
     additional_dwellings: str = ADDITIONAL_DWELLINGS,
     claim_window: tuple[float, float] = FIRST_PURCHASE_CLAIM_WINDOW,
     charges: MainHomeCharges | None = None,
+    calibration_charges: MainHomeCharges | None = None,
+    calibration_year: int | None = None,
     thresholds: PurchaseCheckThresholds = CHECK_THRESHOLDS,
     rates: MainResidenceRates | None = None,
 ) -> dict[str, object]:
@@ -1045,10 +1054,18 @@ def main_residence_purchase_report(
     (other weights, the solved ones) the price band totals are held to
     ``drift_gap`` and the age and region cells are measured. ``charges``
     gives the two main-home charges at :data:`CHARGES_PERIOD`'s schedule;
-    without it the receipts checks are not evaluated. The two purchase draws
+    without it the receipts checks are not evaluated. ``calibration_charges``
+    gives the same two charges at ``calibration_year``'s schedule, the one
+    the weight solve's SDLT target is charged at; with it the report measures
+    what the first purchase share decides in the price bands at or below the
+    claim window (:data:`SHARE_BELOW_WINDOW_CHECK`). The two purchase draws
     are read only where ``households`` carries them.
     """
 
+    if (calibration_charges is None) != (calibration_year is None):
+        raise ValueError("The calibration year and its charges go together.")
+    if calibration_year is not None and type(calibration_year) is not int:
+        raise ValueError("The calibration year must be a year.")
     low, high = _claim_window(claim_window)
     rows = _layout(households, reference_ages, weights, sources, columns)
     weights, band, age, region_code = (
@@ -1170,6 +1187,7 @@ def main_residence_purchase_report(
         "expected_against_realised_draw",
     )
     drawn = {columns.purchased, columns.first_home} <= set(households.columns)
+    facts_charges: tuple[np.ndarray, np.ndarray] | None = None
     if charges is None:
         for name in receipts_checks:
             checks[name] = {
@@ -1180,6 +1198,7 @@ def main_residence_purchase_report(
         first_charge, other_charge = (
             np.asarray(charge, dtype=float) for charge in charges(value)
         )
+        facts_charges = first_charge, other_charge
         receipts = (
             first_expected * first_charge + (expected - first_expected) * other_charge
         )
@@ -1234,6 +1253,84 @@ def main_residence_purchase_report(
                 "reason": "the households carry no purchase draw",
             }
 
+    # What the first purchase share decides at or below the claim window,
+    # at the calibration year's schedule. The rows are those of the price
+    # bands that lie wholly at or below the window, so the figures break down
+    # the same rows as the price band table.
+    whole_below = np.zeros(bands, dtype=bool)
+    whole_below[: len(PRICE_BAND_UPPER_BOUNDS)] = (
+        np.asarray(PRICE_BAND_UPPER_BOUNDS) <= low
+    )
+    below = reported & whole_below[band]
+    if calibration_charges is None:
+        checks[SHARE_BELOW_WINDOW_CHECK] = {
+            "status": "not_evaluated",
+            "reason": "no charge schedule of the calibration year was supplied",
+        }
+    elif not below.any():
+        checks[SHARE_BELOW_WINDOW_CHECK] = {
+            "status": "not_evaluated",
+            "reason": "no reported household is in a price band at or below "
+            "the claim window",
+        }
+    else:
+        first_due, other_due = (
+            np.asarray(charge, dtype=float) for charge in calibration_charges(value)
+        )
+        others_expected = expected - first_expected
+        # The three figures are sums of three parts: what every buyer owes as
+        # a first-time buyer, and what the relief saves the first purchases
+        # and the other purchases. A figure is given only where no part, and
+        # no part of the gap to the facts' schedule, is carried by one or two
+        # source households, so no two figures differ by so few. A part is
+        # carried where its purchases are positive and its charge is not nil
+        # to the penny.
+        parts = [
+            (expected, first_due),
+            (first_expected, other_due - first_due),
+            (others_expected, other_due - first_due),
+        ]
+        if facts_charges is not None:
+            parts += [
+                (first_expected, first_due - facts_charges[0]),
+                (others_expected, other_due - facts_charges[1]),
+            ]
+        thin = any(
+            0
+            < len(
+                np.unique(
+                    source_code[below & (bought > 0) & (np.round(charge, 2) != 0)]
+                )
+            )
+            < UK_DISCLOSURE_FLOOR
+            for bought, charge in parts
+        )
+
+        def due(amounts: np.ndarray) -> float | str:
+            return UK_WITHHELD if thin else round(float(amounts[below].sum()), -3)
+
+        checks[SHARE_BELOW_WINDOW_CHECK] = {
+            "compares": (
+                "expected main-home SDLT in the price bands at or below the "
+                "claim window, at the calibration year's schedule: with the "
+                "fitted first purchase share, with no first purchase and with "
+                "first purchases only"
+            ),
+            "threshold": None,
+            "calibration_year": calibration_year,
+            "price_bands": [
+                PRICE_BAND_IDS[index] for index in np.flatnonzero(whole_below)
+            ],
+            "households": households_in(below),
+            "expected_purchases": round(float(expected[below].sum())),
+            "with_the_fitted_share": due(
+                first_expected * first_due + others_expected * other_due
+            ),
+            "with_no_first_purchase": due(expected * other_due),
+            "with_first_purchases_only": due(expected * first_due),
+            "status": "measured",
+        }
+
     # The purchase draw's buyers beside the expected ones, in England and
     # Northern Ireland, where the households carry the draw.
     realised_purchases: object = None
@@ -1252,10 +1349,16 @@ def main_residence_purchase_report(
     in_window = reported & (value > low) & (value <= high)
     window_carriers = len(np.unique(source_code[in_window]))
     window_expected = float(expected[in_window].sum())
+    # Table 7's purchases before the additional dwellings are taken out, so
+    # the report shows how far the main-home figure rests on that allocation.
+    with_dwellings = facts.main_home_purchases("included")
     by_price_band = [
         {
             "price_band": PRICE_BAND_IDS[index],
             "published_purchases": round(float(purchases[index])),
+            "published_purchases_with_additional_dwellings": round(
+                float(with_dwellings[index])
+            ),
             "expected_purchases": UK_WITHHELD
             if held_bands[index] and not band_shown[index]
             else round(float(expected_by_band[index])),
@@ -1278,6 +1381,7 @@ def main_residence_purchase_report(
             "first_purchase_claim_window": [low, high],
             "minimum_consideration": HMRC_SDLT_MINIMUM_CONSIDERATION,
             "charges_period": CHARGES_PERIOD if charges is not None else None,
+            "calibration_year": calibration_year,
         },
         "weights": "the_fit's" if fitted_here else "other_than_the_fit's",
         "counted_in": "distinct_source_households",
@@ -1302,6 +1406,9 @@ def main_residence_purchase_report(
             if reported_weight > 0
             else None,
             "published_purchases": round(float(purchases[band_shown].sum())),
+            "published_purchases_with_additional_dwellings": round(
+                float(with_dwellings[band_shown].sum())
+            ),
             "expected_purchases": round(float(expected_by_band.sum())),
             "realised_purchases": realised_purchases,
             "by_price_band": by_price_band,

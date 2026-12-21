@@ -75,6 +75,25 @@ _SCHEDULE = MainHomeChargeSchedule(
     other_buyer_thresholds=(0.0, 100_000.0, 1_000_000.0),
     other_buyer_rates=(0.0, 0.03, 0.08),
 )
+#: A second invented schedule, for the calibration year: it charges the
+#: lowest price band, with a lower relief than the first one's.
+_CALIBRATION = MainHomeChargeSchedule(
+    period=pp.CHARGES_PERIOD + 1,
+    first_buyer_thresholds=(0.0, 200_000.0),
+    first_buyer_rates=(0.0, 0.05),
+    first_buyer_maximum=400_000.0,
+    other_buyer_thresholds=(0.0, 125_000.0, 250_000.0),
+    other_buyer_rates=(0.0, 0.02, 0.05),
+)
+_CALIBRATED = {
+    "calibration_charges": _CALIBRATION.charges,
+    "calibration_year": _CALIBRATION.period,
+}
+_SHARE_FIGURES = (
+    "with_the_fitted_share",
+    "with_no_first_purchase",
+    "with_first_purchases_only",
+)
 
 
 def _facts(**changes) -> pp.PurchaserFacts:
@@ -394,6 +413,7 @@ def test_the_reports_figures_cover_one_set_of_rows_with_no_small_cell(
         facts,
         minimum_sources=minimum,
         charges=_SCHEDULE.charges,
+        **_CALIBRATED,
     )
     report = out.report
     assert report["counted_in"] == "distinct_source_households"
@@ -454,6 +474,18 @@ def test_the_reports_figures_cover_one_set_of_rows_with_no_small_cell(
         else:
             assert entry["expected_purchases"] == 0
     assert _near(probability["published_purchases"], published[shown_bands].sum())
+    # Table 7's purchases with the additional dwellings stand beside the main
+    # home's, band by band and over the same bands.
+    with_dwellings = facts.main_home_purchases("included")
+    for index, entry in enumerate(probability["by_price_band"]):
+        assert entry["published_purchases_with_additional_dwellings"] == round(
+            float(with_dwellings[index])
+        )
+        assert entry["published_purchases"] == round(float(published[index]))
+    assert _near(
+        probability["published_purchases_with_additional_dwellings"],
+        with_dwellings[shown_bands].sum(),
+    )
     assert _near(probability["expected_purchases"], expected[reported].sum())
     assert _near(probability["weighted_households"], weights[reported].sum())
 
@@ -497,6 +529,57 @@ def test_the_reports_figures_cover_one_set_of_rows_with_no_small_cell(
         receipts[reported & stated].sum(),
         unit=1000.0,
     )
+
+    # What the share decides at or below the claim window, at the calibration
+    # year's schedule: three sums over the reported rows of the price bands
+    # wholly at or below the window. They are given only where no part that
+    # tells two of them apart, or tells them from the facts' schedule, is
+    # carried by one or two source households.
+    check = report["checks"][pp.SHARE_BELOW_WINDOW_CHECK]
+    whole = [
+        index for index, upper in enumerate(pp.PRICE_BAND_UPPER_BOUNDS) if upper <= low
+    ]
+    rows = reported & np.isin(band, whole)
+    if not rows.any():
+        assert check["status"] == "not_evaluated" and check["reason"]
+    else:
+        due_first, due_other = _CALIBRATION.charges(value)
+        firsts = expected * share
+        others = expected - firsts
+        parts = [
+            (expected, due_first),
+            (firsts, due_other - due_first),
+            (others, due_other - due_first),
+            (firsts, due_first - first),
+            (others, due_other - other),
+        ]
+        thin = any(
+            0
+            < _carriers(sources, rows & (bought > 0) & (np.round(charge, 2) != 0))
+            < UK_DISCLOSURE_FLOOR
+            for bought, charge in parts
+        )
+        figures = dict(
+            zip(
+                _SHARE_FIGURES,
+                (
+                    firsts * due_first + others * due_other,
+                    expected * due_other,
+                    expected * due_first,
+                ),
+                strict=True,
+            )
+        )
+        assert check["status"] == "measured" and check["threshold"] is None
+        assert check["calibration_year"] == _CALIBRATION.period
+        assert check["price_bands"] == [pp.PRICE_BAND_IDS[index] for index in whole]
+        assert _banded(check["households"])
+        assert _near(check["expected_purchases"], expected[rows].sum())
+        for name, amounts in figures.items():
+            if thin:
+                assert check[name] == UK_WITHHELD
+            else:
+                assert _near(check[name], amounts[rows].sum(), unit=1000.0)
 
     # The flat draw's total is shown only where three or more paid.
     paid = (
@@ -575,6 +658,7 @@ def test_the_checks_judge_nothing(frame, minimum, gap) -> None:
         facts,
         minimum_sources=minimum,
         charges=_SCHEDULE.charges,
+        **_CALIBRATED,
         thresholds=pp.PurchaseCheckThresholds(gap, gap, gap, gap),
     )
     assert np.array_equal(judged.probability, plain.probability)
@@ -583,6 +667,7 @@ def test_the_checks_judge_nothing(frame, minimum, gap) -> None:
         "expected_receipts_by_price_band",
         "expected_receipts_by_region",
         "expected_against_realised_draw",
+        pp.SHARE_BELOW_WINDOW_CHECK,
     )
     assert set(plain.report["checks"]) == set(judged.report["checks"])
     assert set(receipts) < set(plain.report["checks"])
@@ -592,6 +677,91 @@ def test_the_checks_judge_nothing(frame, minimum, gap) -> None:
         assert check["status"] in _STATUSES
         if gap is None:
             assert check["status"] in {"measured", "not_evaluated"}
+
+
+@settings(max_examples=100, deadline=None)
+@given(frame=_frames(), minimum=_MINIMUMS)
+def test_the_share_alone_moves_the_charge_below_the_window_between_its_bounds(
+    frame, minimum
+) -> None:
+    """At or below the claim window the report gives the expected SDLT at the
+    calibration year's schedule three times. Where the relief never raises a
+    charge, the fitted share's figure lies between the two others, and it is
+    the one of no first purchase at a share of 0 and the one of first
+    purchases only at a share of 1."""
+
+    households, ages, weights, sources = frame
+    facts = _facts()
+    out = _purchases(households, ages, weights, sources, facts, minimum_sources=minimum)
+
+    def check(share: np.ndarray) -> dict:
+        return pp.main_residence_purchase_report(
+            households,
+            ages,
+            weights,
+            sources,
+            facts,
+            out.probability,
+            share,
+            charges=_SCHEDULE.charges,
+            **_CALIBRATED,
+        )["checks"][pp.SHARE_BELOW_WINDOW_CHECK]
+
+    fitted, none, every = (
+        check(share)
+        for share in (
+            out.first_purchase_share,
+            np.zeros(len(weights)),
+            np.ones(len(weights)),
+        )
+    )
+    assert {fitted["status"], none["status"], every["status"]} <= {
+        "measured",
+        "not_evaluated",
+    }
+    assert fitted["status"] == none["status"] == every["status"]
+    if fitted["status"] == "not_evaluated":
+        return
+    for one in (fitted, none, every):
+        shown = [one[name] != UK_WITHHELD for name in _SHARE_FIGURES]
+        assert all(shown) or not any(shown)
+    if fitted["with_the_fitted_share"] != UK_WITHHELD:
+        assert (
+            fitted["with_first_purchases_only"]
+            <= fitted["with_the_fitted_share"]
+            <= fitted["with_no_first_purchase"]
+        )
+    if none["with_the_fitted_share"] != UK_WITHHELD:
+        assert none["with_the_fitted_share"] == none["with_no_first_purchase"]
+    if every["with_the_fitted_share"] != UK_WITHHELD:
+        assert every["with_the_fitted_share"] == every["with_first_purchases_only"]
+
+
+def test_the_calibration_year_and_its_charges_go_together() -> None:
+    households, people, weights = _fixed_tables()
+    plain = leaf.household_purchase_report(households, people, weights, _facts())[
+        "checks"
+    ][pp.SHARE_BELOW_WINDOW_CHECK]
+    assert plain["status"] == "not_evaluated" and plain["reason"]
+    ages = np.full(len(households), 40.0)
+    sources = np.arange(len(households))
+    probability = np.zeros(len(households))
+    for options, message in (
+        ({"calibration_year": _CALIBRATION.period}, "go together"),
+        ({"calibration_charges": _CALIBRATION.charges}, "go together"),
+        ({**_CALIBRATED, "calibration_year": "2031"}, "must be a year"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            pp.main_residence_purchase_report(
+                households,
+                ages,
+                weights,
+                sources,
+                _facts(),
+                probability,
+                probability,
+                **options,
+            )
 
 
 @settings(max_examples=100, deadline=None)
@@ -1141,7 +1311,11 @@ def test_the_leaf_changes_no_weight_and_no_column_and_writes_its_report(
     }
 
     graph = leaf.add_uk_purchase_report_leaf(
-        root, population="root", facts=facts, engine_identity="an-engine"
+        root,
+        population="root",
+        facts=facts,
+        engine_identity="an-engine",
+        calibration_year=_CALIBRATION.period,
     )
     node = graph.node(leaf.NODE_ID)
     assert node.structural is StructuralDelta.NONE
@@ -1149,8 +1323,9 @@ def test_the_leaf_changes_no_weight_and_no_column_and_writes_its_report(
     assert node.outputs == ()
     registry = KernelRegistry()
     registry.register(create)
+    schedules = {schedule.period: schedule for schedule in (_SCHEDULE, _CALIBRATION)}
     leaf.register_uk_purchase_report_kernel(
-        registry, facts=lambda: facts, charge_schedule=lambda period: _SCHEDULE
+        registry, facts=lambda: facts, charge_schedule=schedules.__getitem__
     )
     source = tmp_path / "fixture.txt"
     source.write_text("main-home purchase report fixture")
@@ -1167,7 +1342,12 @@ def test_the_leaf_changes_no_weight_and_no_column_and_writes_its_report(
         )
 
     expected = leaf.household_purchase_report(
-        households, people, weights, facts, charge_schedule=_SCHEDULE
+        households,
+        people,
+        weights,
+        facts,
+        charge_schedule=_SCHEDULE,
+        calibration_charge_schedule=_CALIBRATION,
     )
     out = tmp_path / "out"
     full_build_cli._materialize_evidence(manifest, store, out)
@@ -1177,8 +1357,17 @@ def test_the_leaf_changes_no_weight_and_no_column_and_writes_its_report(
     assert report["weights"] == leaf.SOLVED_WEIGHTS
     assert report["report_only"] is True
     assert report["parameters"]["charge_schedule"] == _SCHEDULE.payload()
+    assert report["parameters"]["calibration_charge_schedule"] == (
+        _CALIBRATION.payload()
+    )
     checks = report["checks"]
     assert {check["status"] for check in checks.values()} <= _STATUSES
+    # The fixed tables hold the lowest price band, which the second schedule
+    # charges, so the share's check is measured at the calibration year.
+    assert checks[pp.SHARE_BELOW_WINDOW_CHECK]["status"] == "measured"
+    assert checks[pp.SHARE_BELOW_WINDOW_CHECK]["calibration_year"] == (
+        _CALIBRATION.period
+    )
     # At the solved weights the purchases no longer hold by construction:
     # the price band totals are held to the drift threshold, and the age and
     # region cells are measured.
@@ -1220,6 +1409,14 @@ def test_the_node_binds_the_facts_and_the_engine_and_the_kernel_refuses_other_fa
     assert node(engine_identity="an-engine").params["charges_period"] == (
         pp.CHARGES_PERIOD
     )
+    # The calibration year is bound with the engine, and it re-keys the leaf.
+    assert plain.params["calibration_year"] is None
+    assert node(calibration_year=2031).params["calibration_year"] is None
+    bound = node(engine_identity="an-engine", calibration_year=2031).params
+    assert bound["calibration_year"] == 2031
+    assert bound != node(engine_identity="an-engine").params
+    with pytest.raises(ValueError, match="must be a year"):
+        node(calibration_year="2031")
     assert (
         node(thresholds=pp.PurchaseCheckThresholds(None, None, None, None)).params
         != plain.params
@@ -1244,7 +1441,11 @@ def test_a_missing_charge_schedule_never_fails_the_leaf(failure) -> None:
     root, _ = _fixed_root()
     facts = _facts()
     node = leaf.add_uk_purchase_report_leaf(
-        root, population="root", facts=facts, engine_identity="an-engine"
+        root,
+        population="root",
+        facts=facts,
+        engine_identity="an-engine",
+        calibration_year=_CALIBRATION.period,
     ).node(leaf.NODE_ID)
     households, people, weights = _fixed_tables()
 
@@ -1260,7 +1461,10 @@ def test_a_missing_charge_schedule_never_fails_the_leaf(failure) -> None:
     report = json.loads(result.artifacts["report"])
     assert report["parameters"]["charge_schedule"] is None
     assert report["parameters"]["charge_schedule_unavailable"]
+    assert report["parameters"]["calibration_charge_schedule"] is None
+    assert report["parameters"]["calibration_charge_schedule_unavailable"]
     assert report["checks"]["expected_receipts_by_region"]["status"] == "not_evaluated"
+    assert report["checks"][pp.SHARE_BELOW_WINDOW_CHECK]["status"] == "not_evaluated"
     assert report["checks"]["purchases_by_price_band"]["status"] in _STATUSES
     assert result.receipt["report_only"] is True
     assert set(result.receipt["checks"].values()) <= _STATUSES

@@ -29,6 +29,12 @@ The report compares, in England and Northern Ireland:
   records;
 * the purchases and the SDLT of the drawn flag with the expected ones.
 
+It also measures what the first purchase share decides in the price bands at
+or below the claim window, where HMRC's claims do not observe it: the
+expected main-home SDLT there at the calibration year's schedule (the year
+the weight solve's SDLT target is charged at), with the fitted share, with no
+first purchase and with first purchases only.
+
 The node binds the engine's identity, so another engine re-keys the leaf. A
 graph composed without an engine identity, and a run whose engine gives no
 schedule, record the receipts checks as not evaluated: a missing schedule
@@ -212,6 +218,7 @@ def add_uk_purchase_report_leaf(
     columns: Mapping[tuple[str, str], str] | None = None,
     facts: PurchaserFacts | None = None,
     engine_identity: str | None = None,
+    calibration_year: int | None = None,
     thresholds: PurchaseCheckThresholds = CHECK_THRESHOLDS,
     required: bool = True,
 ) -> Graph:
@@ -228,9 +235,16 @@ def add_uk_purchase_report_leaf(
     node's parameters bind the facts' digests, every declared constant, the
     thresholds and ``engine_identity``, the engine whose main-home schedule
     the receipts checks charge at (None for no such checks), so a change to
-    any of them re-keys the leaf and no node of the solve.
+    any of them re-keys the leaf and no node of the solve. With
+    ``calibration_year``, the year the weight solve's SDLT target is charged
+    at, the report also charges the price bands at or below the claim window
+    at that year's schedule.
     """
 
+    if calibration_year is not None and type(calibration_year) is not int:
+        raise ValueError(
+            "The main-home purchase report's calibration year must be a year."
+        )
     if columns is None:
         columns = population_columns(graph, population)
     missing = _missing_inputs(columns, DEFAULT_COLUMNS)
@@ -267,6 +281,7 @@ def add_uk_purchase_report_leaf(
             "receipts_total_gap": thresholds.receipts_total_gap,
             "engine_identity": engine_identity,
             "charges_period": None if engine_identity is None else CHARGES_PERIOD,
+            "calibration_year": None if engine_identity is None else calibration_year,
         },
         artifact_outputs=(ArtifactOutput("report", REPORT_TYPE),),
         description=(
@@ -286,6 +301,7 @@ def household_purchase_report(
     *,
     columns: PurchaseColumns = DEFAULT_COLUMNS,
     charge_schedule: MainHomeChargeSchedule | None = None,
+    calibration_charge_schedule: MainHomeChargeSchedule | None = None,
     thresholds: PurchaseCheckThresholds = CHECK_THRESHOLDS,
     additional_dwellings: str = ADDITIONAL_DWELLINGS,
     claim_window: tuple[float, float] = FIRST_PURCHASE_CLAIM_WINDOW,
@@ -297,7 +313,8 @@ def household_purchase_report(
     flags, one row per household; ``people`` holds each person's household,
     age and reference person flag; ``weights`` are the solved household
     weights in the households' row order. The report records
-    ``charge_schedule``, the schedule its receipts checks charged at.
+    ``charge_schedule``, the schedule its receipts checks charged at, and
+    ``calibration_charge_schedule``, the calibration year's.
     """
 
     ids = households[_HOUSEHOLD_ID].to_numpy()
@@ -320,11 +337,22 @@ def household_purchase_report(
         additional_dwellings=additional_dwellings,
         claim_window=claim_window,
         charges=None if charge_schedule is None else charge_schedule.charges,
+        calibration_charges=None
+        if calibration_charge_schedule is None
+        else calibration_charge_schedule.charges,
+        calibration_year=None
+        if calibration_charge_schedule is None
+        else calibration_charge_schedule.period,
         thresholds=thresholds,
     )
     report["weights"] = SOLVED_WEIGHTS
     report["parameters"]["charge_schedule"] = (
         None if charge_schedule is None else charge_schedule.payload()
+    )
+    report["parameters"]["calibration_charge_schedule"] = (
+        None
+        if calibration_charge_schedule is None
+        else calibration_charge_schedule.payload()
     )
     return report
 
@@ -350,15 +378,15 @@ class UKPurchaseReportKernel(KernelBase):
         )
 
     def _schedule(
-        self, params: Mapping[str, object]
+        self, params: Mapping[str, object], key: str
     ) -> tuple[MainHomeChargeSchedule | None, str | None]:
-        """The engine's schedule for the node's period, or why there is
-        none. The schedule feeds report-only checks, so a failure to read it
-        is recorded and never raised."""
+        """The engine's schedule for the node's period under ``key``, or why
+        there is none. The schedule feeds report-only checks, so a failure to
+        read it is recorded and never raised."""
 
-        if params["engine_identity"] is None:
+        if params["engine_identity"] is None or params.get(key) is None:
             return None, None
-        period = int(params["charges_period"])
+        period = int(params[key])
         try:
             schedule = self._charge_schedule(period)
         except (ImportError, ValueError) as error:
@@ -412,13 +440,17 @@ class UKPurchaseReportKernel(KernelBase):
         people = pd.DataFrame(
             {column: person[column].copy(deep=True) for column in person.columns}
         )
-        schedule, unavailable = self._schedule(params)
+        schedule, unavailable = self._schedule(params, "charges_period")
+        calibration, calibration_unavailable = self._schedule(
+            params, "calibration_year"
+        )
         report = household_purchase_report(
             households,
             people,
             context.weights[_HOUSEHOLD].values,
             facts,
             charge_schedule=schedule,
+            calibration_charge_schedule=calibration,
             thresholds=PurchaseCheckThresholds(
                 drift_gap=params["drift_gap"],
                 receipts_cell_gap=params["receipts_cell_gap"],
@@ -429,6 +461,10 @@ class UKPurchaseReportKernel(KernelBase):
         )
         if unavailable is not None:
             report["parameters"]["charge_schedule_unavailable"] = unavailable
+        if calibration_unavailable is not None:
+            report["parameters"]["calibration_charge_schedule_unavailable"] = (
+                calibration_unavailable
+            )
         return KernelResult(
             columns={},
             artifacts={"report": canonical_json(report)},

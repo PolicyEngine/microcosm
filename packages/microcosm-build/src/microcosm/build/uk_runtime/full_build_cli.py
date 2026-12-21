@@ -1686,11 +1686,14 @@ def prepare_full_build(
     # the land leaf and under the same rules: after the solve and its gates,
     # and refused here where the population lacks a column it reads, unless
     # the same leave allows a build without it. It writes no column; its
-    # receipts checks charge at this engine's main-home SDLT schedule.
+    # receipts checks charge at this engine's main-home SDLT schedule, and
+    # its check of the first purchase share at the calibration year's, the
+    # one the solve's SDLT target is charged at.
     graph = add_uk_purchase_report_leaf(
         graph,
         population=full.population,
         engine_identity=engine_identity,
+        calibration_year=int(config.calibration_year),
         required=not allow_no_household_land,
     )
     bindings = {

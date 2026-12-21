@@ -456,6 +456,9 @@ def test_the_packaged_dense_line_composes_the_leaves_that_read_the_home(
     # The node binds the engine whose schedule its report charges at, and the
     # leaf is no ancestor of the calibrated gates, so the solve does not see it.
     assert node.params["engine_identity"]
+    # It also binds the solve's year, whose schedule the report's check of
+    # the first purchase share charges at.
+    assert node.params["calibration_year"] == args._calibration_year
     ids = [n.id for n in prepared.full.graph.nodes]
     assert ids.index(household_land_leaf.NODE_ID) < ids.index(node.id)
     assert node.id not in {

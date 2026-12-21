@@ -51,8 +51,10 @@ the clone count times the spine's design weights, as it fits its other kinds
 0's rates are those of a one-clone spine.
 
 **The solve.** The `obr.sdlt` target binds on the SDLT of the drawn buyers, so
-the weight solve reads the new flag and moves with it. The solved weights are
-not the weights of the fit. A report after the solve measures the drift (see
+the weight solve reads the new flag and moves with it. The engine charges that
+SDLT at the calibration year's schedule (2025), not at the tables' (see
+[known limits](#known-limits)). The solved weights are not the weights of the
+fit. A report after the solve measures the drift (see
 [the report after the solve](#the-report-after-the-solve)).
 
 **What no longer exists.** `frs_household_draws` writes the Warm Home Discount
@@ -139,9 +141,10 @@ first purchases of the homes in that window (weight × probability × share)
 reproduce both tables. Every eligible household takes the share of its age
 band and region, whatever its home's value:
 
-- below the window the tables do not observe the share, so the share fitted in
-  the window stands in for it; no SDLT is due there in 2024-25, but a reform
-  that charges those homes reads it;
+- at or below £250,000 the tables do not observe the share, so the share
+  fitted in the window stands in for it. No SDLT was due there in 2024-25. The
+  calibration year's schedule does charge those homes, so the stand-in share
+  decides who pays there (see [known limits](#known-limits));
 - above £625,000 the relief does not apply, so the share changes no charge
   there under 2024-25 rules.
 
@@ -227,12 +230,20 @@ and none stops a build or its publication.
 | `expected_receipts_by_price_band` | Expected main-home SDLT with individuals' receipts (Table 8a) less the households' receipts on additional dwellings | not evaluated | 25% per band, 10% in total |
 | `expected_receipts_by_region` | Expected main-home SDLT with Table 5a's regional receipts at individuals' main-home share of each price band | not evaluated | 25% per region, 10% in total |
 | `expected_against_realised_draw` | Total expected main-home SDLT with the drawn buyers', at the same weights and schedule | not evaluated | measured only |
+| `expected_sdlt_below_claim_window` | Expected main-home SDLT in the price bands at or below the claim window, at the calibration year's schedule: with the fitted share, with no first purchase and with first purchases only | not evaluated | measured only |
 
 At the stage's weights the purchases hold by construction where nothing is
 pooled or capped, so the first three checks test the fit. At the solved
 weights they measure how far the solve moved the weights of each cell. The
 receipts hold at neither. They test the top of the home value distribution and
 the first purchase share.
+
+**With and without the additional dwellings.** Each price band's row gives
+HMRC's purchases twice: the main home's (`published_purchases`) and Table 7's
+before the additional dwellings are taken out
+(`published_purchases_with_additional_dwellings`). So the report shows how far
+the main-home figure rests on that allocation (see
+[known limits](#known-limits)).
 
 Two limits of the receipts reference:
 
@@ -245,11 +256,14 @@ Two limits of the receipts reference:
 main-home SDLT schedule for 2024
 (`gov.hmrc.stamp_duty.residential.purchase.main`), which the kernel reads at
 run time through `uk_runtime.sdlt_main_home_charges`. No rate is copied into
-Microcosm. `tests/engine/uk/test_uk_sdlt_main_home_charges.py` holds the
-schedule's arithmetic to the engine's own variable. The spine stage reads no
-engine, so its report does not evaluate the receipts checks. If the engine
-gives no schedule after the solve, the three receipts checks read
-`not_evaluated` and the report says why.
+Microcosm. The check `expected_sdlt_below_claim_window` charges at the same
+node's schedule for the calibration year, which the dense line passes to the
+leaf; that is the schedule the solve's SDLT target is charged at.
+`tests/engine/uk/test_uk_sdlt_main_home_charges.py` holds the schedule's
+arithmetic to the engine's own variable, at both years. The spine stage reads
+no engine, so its report does not evaluate these checks. If the engine gives
+no schedule after the solve, the checks that need it read `not_evaluated` and
+the report says why.
 
 **Refusals.** The dense line refuses a population without a column the report
 reads when the graph is composed, before any node runs. Only a request with
@@ -273,6 +287,10 @@ Neither report holds a household's value.
   set aside.
 - The drawn buyers' figures are withheld where one or two source households
   carry them.
+- The three figures of `expected_sdlt_below_claim_window` cover the reported
+  rows of whole price bands. They are withheld together where one or two
+  source households carry a part that tells two of them apart, or that tells
+  them from the same rows' figure at the facts' schedule.
 - The margin checks give a count of cells and the largest gap. They give no
   cell's figure. With more than one clone the stage's report gives clone 0's
   figures and, over the clones, the largest gap and the largest deviation of
@@ -331,6 +349,64 @@ report leaf through any chain of imports
 - `tests/engine/uk/test_uk_sdlt_main_home_charges.py`: the schedule against
   the installed policyengine-uk.
 
+## Known limits
+
+The review of microcosm#2225 raised these three. María ruled on each on 21
+December 2026: the note states them and the report measures the first and the
+third.
+
+**1. The first purchase share at or below £250,000 decides baseline SDLT.**
+The release's year is 2025, and the engine's 2025 schedule is the one in force
+from 1 April 2025: other buyers pay 2% from £125,000, and first-time buyers pay
+nothing up to £300,000 (the relief stops at £500,000). The `obr.sdlt` target
+binds at that schedule. So between £125,000 and £250,000 the share decides who
+pays, up to £2,500 a purchase.
+
+The 2024-25 tables do not observe the share there, and the share fitted on
+£250,001 to £625,000 stands in. It is probably too low for the cheaper homes,
+so SDLT on them is probably too high. HMRC's 2025 to 2026 edition shows the
+size of what the 2024-25 claims miss: the claims rose 79% from 155,400, and
+the relief went from 15% to 28% of residential transactions, partly because
+first-time buyers between £125,000 and £250,000 now need the claim
+([HMRC's commentary](https://www.gov.uk/government/statistics/uk-stamp-tax-statistics/annual-stamp-tax-statistics-2025-to-2026-commentary)).
+
+The report after the solve gives the size on a real build:
+`expected_sdlt_below_claim_window` charges those homes at the calibration
+year's schedule with the fitted share, with no first purchase and with first
+purchases only. The 2025-26 edition's claims run from £125,001 to £500,000, so
+a move to it observes most of the range.
+
+**2. 2024-25 holds purchases that buyers brought forward.** Buyers completed
+in March 2025, ahead of the threshold changes of 1 April 2025; HMRC's monthly
+property transactions show the peak in March and the fall in April, and its
+2025 to 2026 edition says that year's 4% fall in residential transactions
+could be due to it. So Table 7's purchases and the relief claims are probably above a steady
+year's, and both rates with them. The level of SDLT does not follow from the
+rates: `obr.sdlt` holds it to OBR's figure. The 2025-26 edition has the
+opposite dip, so neither year is a steady one.
+
+**3. The main-home purchases rest on the allocation of additional dwellings.**
+The stage's note says that its allocation of the higher rates' transactions to
+households probably overstates households' purchases. The main home takes
+those purchases out of Table 7 band by band, so an overstatement there lowers
+the main-home probability. The share taken out, from HMRC's 2024-25 tables
+and the stage's allocation:
+
+| Price band | Table 7's purchases | Taken out | Main home | Share taken out |
+| --- | ---: | ---: | ---: | ---: |
+| £250,000 or less | 388,106 | 65,376 | 322,730 | 16.8% |
+| £250,001 to £500,000 | 374,549 | 53,500 | 321,049 | 14.3% |
+| £500,001 to £1m | 134,562 | 24,238 | 110,324 | 18.0% |
+| £1m to £1.5m | 17,656 | 4,671 | 12,985 | 26.5% |
+| £1.5m to £2m | 5,389 | 1,763 | 3,626 | 32.7% |
+| Over £2m | 4,878 | 2,292 | 2,586 | 47.0% |
+| All | 925,140 | 151,840 | 773,300 | 16.4% |
+
+These figures do not depend on the spine. The dependence is largest above £1
+million, where the homes are 2.5% of the main-home purchases and pay 40% of
+the main-home receipts. The report gives both purchase figures for each price
+band.
+
 ## Not in this change
 
 - LBTT and LTT tables: owners in Scotland and Wales take the mean of the
@@ -341,5 +417,10 @@ report leaf through any chain of imports
 - Any engine change. No engine formula reads the two rates.
 - A local turnover tilt: within a region, price band and age band, every area
   has the same probability.
-- The 2025-26 edition of the tables. The thresholds changed on 1 April 2025,
-  so the claim window and the charges' period move with it.
+- The 2025-26 edition of the tables, which HMRC published on 11 December
+  2026. The thresholds changed on 1 April 2025, so the claim window and the
+  charges' period move with it.
+- A draw that controls the number of buyers in a price band, and a target on
+  expected SDLT in place of the drawn buyers'. María's ruling of 21 December
+  2026 keeps the draw and the target, and decides after a build has measured
+  `expected_against_realised_draw`.
