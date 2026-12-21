@@ -838,12 +838,15 @@ def test_sampled_materialize_grades_its_staging_checks_as_full_size_does(
     saved = {"subset_10": outcomes_of("subset_10", 0.10)}
     saved["subset_100"] = outcomes_of("subset_100", 1.0)
     whole_load = module._load_staging_frame
+
+    def load_whole(path, _columns, *, column_prefixes=None, **options):
+        # The whole load holds every column, so it needs no prefixes of the
+        # columns to load (tracker task 3.1 · 8).
+        del column_prefixes
+        return whole_load(path, **options)
+
     with monkeypatch.context() as whole:
-        whole.setattr(
-            module,
-            "_load_staging_columns",
-            lambda path, _columns, **options: whole_load(path, **options),
-        )
+        whole.setattr(module, "_load_staging_columns", load_whole)
         saved["whole"] = outcomes_of("whole", 1.0)
     assert set(saved["subset_10"]) == set(_STAGING_CHECKS)
     assert {row["status"] for row in saved["subset_10"].values()} == {"passed"}
