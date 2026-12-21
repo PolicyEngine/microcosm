@@ -5232,7 +5232,7 @@ def test_read_pinned_tab_selects_columns_of_a_long_mixed_type_tab(tmp_path) -> N
 
     pandas' chunked parser mis-indexes such a column under a callable column
     filter and raises IndexError (FRS 2024-25 adult.tab did), so a selective
-    read takes one pass.
+    read names its columns by position and reads them as text.
     """
 
     import hashlib
@@ -5314,6 +5314,35 @@ def test_a_selective_read_converts_each_column_as_a_whole_read_does(
     assert chosen["gappy"].isna().sum() == 1
     assert np.isnan(chosen["late"].iloc[-1])
     assert chosen["spaced"].isna().sum() == len(range(0, rows, 11))
+
+
+def test_a_selective_read_reads_true_or_false_text_in_any_capitals(
+    tmp_path: Path,
+) -> None:
+    """pandas reads true or false in any capitals as bool, so a selective
+    read does too; text with spaces around it stays text, which converts to
+    NaN."""
+
+    from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
+
+    tab = tmp_path / "survey.tab"
+    pins = _pinned_tab_file(
+        tab,
+        [
+            "SERNUM\tMIXED\tGAPPY\tPADDED",
+            "1\ttRuE\tfAlSe\t true",
+            "2\tFaLsE\t\tfalse ",
+            "3\tTRUE\tTrUe\tTrue",
+        ],
+    )
+
+    chosen = read_pinned_tab(tab, pins, columns=("mixed", "gappy", "padded"))
+    whole = read_pinned_tab(tab, pins)
+
+    pd.testing.assert_frame_equal(chosen, whole[list(chosen.columns)])
+    assert chosen["mixed"].tolist() == [True, False, True]
+    assert chosen["gappy"].tolist()[::2] == [0.0, 1.0]
+    assert chosen["padded"].isna().all()
 
 
 def test_a_selective_read_keeps_the_text_of_salsac_and_ucstart(
