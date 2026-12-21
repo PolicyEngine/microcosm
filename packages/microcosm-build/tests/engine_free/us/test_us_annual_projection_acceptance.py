@@ -478,7 +478,8 @@ def test_recheck_both_measures_files_after_simulation(
     ("edit", "check", "reason"),
     [
         ("reorder", "schema", "order"),
-        ("retype", "schema", "dtypes"),
+        ("retype", "schema", "person.age int64 to float64"),
+        ("narrow", "schema", "employment_income_before_lsr float64 to float32"),
         ("period", "year", "2025"),
         ("attribute", "schema", "root_attributes"),
         ("weight", "demographics", "achieved"),
@@ -504,6 +505,9 @@ def test_repinned_h5_still_has_to_pass_its_checks(inputs, capsys, edit, check, r
                 people = people[people.columns[::-1]]
             elif edit == "retype":
                 people["age"] = people.age.astype("float64")
+            elif edit == "narrow":
+                column = "employment_income_before_lsr"
+                people[column] = people[column].astype("float32")
             elif edit == "income":
                 people["employment_income_before_lsr"] *= 2
             elif edit == "loss":
@@ -514,6 +518,34 @@ def test_repinned_h5_still_has_to_pass_its_checks(inputs, capsys, edit, check, r
             store.put("person", people, format="fixed")
     _repin(inputs)
     _refused(inputs, capsys, check, reason)
+
+
+_PROMOTED = {
+    "employment_income_before_lsr": "float32",
+    "self_employment_income_before_lsr": "int64",
+}
+
+
+@pytest.mark.parametrize(
+    "sample", [{"person_dtypes": _PROMOTED}], indirect=True, ids=["float32-int64"]
+)
+def test_factored_columns_may_only_widen_to_float64(inputs, capsys):
+    assert runner.main(inputs["argv"]) == 0
+    years = read_json(inputs["evidence"])["years"]
+    assert "promoted" not in years["2024"]["checks"]["schema"]
+    for year in ("2026", "2027"):
+        assert years[year]["checks"]["schema"]["promoted"] == [
+            {"entity": "person", "column": name, "base": dtype}
+            for name, dtype in _PROMOTED.items()
+        ]
+
+    # The base's own dtype is no longer enough once the column is factored.
+    with pd.HDFStore(inputs["candidate"] / f"{projected_key(2026)}.h5", "a") as store:
+        people = store["person"]
+        store.put("person", people.astype(_PROMOTED), format="fixed")
+    _repin(inputs)
+    evidence = _refused(inputs, capsys, "schema", "in 2 columns")
+    assert evidence["years"]["2027"]["checks"]["schema"]["status"] == "passed"
 
 
 @pytest.mark.parametrize("limit", [0.5, math.nextafter(0.5, 0)])

@@ -18,7 +18,12 @@ def _signed_uprating(columns, years, *, system):
 
 
 def acceptance_inputs(
-    tmp_path: Path, monkeypatch, *, full_support=False, raking: str | None = None
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    full_support=False,
+    raking: str | None = None,
+    person_dtypes: dict[str, str] | None = None,
 ) -> dict:
     """Use the assembler fixture's gates and the builder fixture's population."""
     root = tmp_path / "package"
@@ -36,6 +41,10 @@ def acceptance_inputs(
             for female in (False, True)
         )
     frame = aging.local_frame(households)
+    if person_dtypes:
+        for column, dtype in person_dtypes.items():
+            frame.person[column] = frame.person[column].astype(dtype)
+        assert dict(frame.person.dtypes[list(person_dtypes)]) == person_dtypes
     ssa = aging.write_ssa_csv(tmp_path / "ssa.csv")
     # Give the household with a gain different growth from the one with a loss.
     # The two are in different states and counties, so both share limits matter.

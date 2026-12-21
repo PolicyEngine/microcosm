@@ -381,7 +381,37 @@ def _base_schema(args, base, schema):
                 raise ValueError(f"Base {name} differs from schema manifest")
 
 
-def _schema(path: Path, year: int, entry: dict, schema: dict, original: dict | None):
+def _check_dtypes(schema: dict, original: dict, factors: dict) -> None:
+    """Require the base's dtypes, with float64 for each factored column.
+
+    The builder scales through ``apply_scale``, which returns float64 whatever
+    the base stores. Any other change of dtype is refused.
+    """
+    schema["promoted"] = promoted = []
+    wrong = []
+    for entity, columns in schema["columns"].items():
+        for name, stored, base in zip(
+            columns, schema["dtypes"][entity], original["dtypes"][entity], strict=True
+        ):
+            if stored != ("float64" if name in factors else base):
+                wrong.append(f"{entity}.{name} {base} to {stored}")
+            elif stored != base:
+                promoted.append({"entity": entity, "column": name, "base": base})
+    if wrong:
+        raise ValueError(
+            f"Stored dtypes differ from the base in {len(wrong)} columns, "
+            f"starting with {', '.join(wrong[:5])}"
+        )
+
+
+def _schema(
+    path: Path,
+    year: int,
+    entry: dict,
+    schema: dict,
+    original: dict | None,
+    receipt: dict | None = None,
+):
     from microcosm.build.us_runtime import h5_io
 
     schema["metadata"] = h5_io.read_nullable_us_h5_metadata(path)
@@ -412,9 +442,11 @@ def _schema(path: Path, year: int, entry: dict, schema: dict, original: dict | N
     if schema["rows"] != entry["rows"]:
         raise ValueError("Stored row counts differ from the manifest")
     if original is not None:
-        for field in ("dtypes", "root_attributes", "rows", "columns"):
+        for field in ("root_attributes", "rows", "columns"):
             if schema[field] != original[field]:
                 raise ValueError(f"Stored {field} differ from the base")
+        factors = (receipt or {}).get("factors")
+        _check_dtypes(schema, original, factors if isinstance(factors, dict) else {})
     return tables
 
 
@@ -449,7 +481,12 @@ def _measure_files(args, manifest, paths, receipts, evidence):
 
         with _check(checks, "schema") as schema:
             tables = _schema(
-                path, year, manifest["artifacts"][row["dataset"]], schema, base_schema
+                path,
+                year,
+                manifest["artifacts"][row["dataset"]],
+                schema,
+                base_schema,
+                receipts.get(year),
             )
             if year == base_year:
                 _base_schema(args, evidence["base"], schema)

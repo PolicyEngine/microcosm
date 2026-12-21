@@ -139,8 +139,9 @@ written. That covers ids, memberships, every geography column (`state_fips`,
 the person attributes: age, relationships, work indicators, industry and
 occupation. A factor on a geography column, on `age` or `is_female`, on an
 `is_*` flag, on `worked_last_year`, or on a relationship, industry or
-occupation column is refused. A factored
-integer column is stored as float64 in projected years. Record IDs do not
+occupation column is refused. The builder
+stores every factored column as float64 in projected years, including one
+the base stores as an integer or as float32. Record IDs do not
 track individual lives across years.
 
 **Age cells.** The local frame mixes single-year ACS ages with CPS-coded
@@ -256,8 +257,11 @@ step.
    its receipts. It cannot establish whether the target method is right.
    The runner checks the H5 and receipt digests, stored and native-loader
    years, all six fixed tables, column order, dtypes, row counts, metadata and root
-   attributes. It requires **identical dtypes** even when the builder
-   promotes a factored integer to float64. It counts people at their
+   attributes. A projected year must store each factored column as
+   float64, which is what the builder's `apply_scale` returns, and every
+   other column in the base's dtype. The evidence lists each factored
+   column that the base stores in another dtype under `schema.promoted`.
+   The runner counts people at their
    household weights, derives targets from the pinned population series
    and checks every original cell against the receipt, including cells
    pooled by raking. It checks carried columns exactly, applies each year's
