@@ -11,7 +11,10 @@ from pathlib import Path
 import numpy as np
 
 from microcosm.build.gates import ledger_compile_parity_signed_differences
-from microcosm.build.ledger_artifact import consumer_fact_schema_versions_of
+from microcosm.build.ledger_artifact import (
+    LedgerConsumerArtifact,
+    load_ledger_consumer_artifact,
+)
 from microcosm.build.uk_runtime.chronicle_feed import (
     require_uk_chronicle_feed_subset_row_contracts,
 )
@@ -22,6 +25,7 @@ from microcosm.build.uk_runtime.ledger_targets import (
     align_uk_national_registry_parity_fixture,
     compile_uk_local_target_registry,
     compile_uk_target_registry,
+    uk_fact_filter,
 )
 
 UK_PACKAGE = "microcosm.build.uk"
@@ -797,12 +801,20 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def _load_jsonl(path: Path) -> list[dict]:
-    # Stream the lines: the feed is several GB, and reading it whole held its
-    # text and every line beside the parsed rows. Both compiles read every
-    # row, so the parsed rows are still kept.
-    with path.open(encoding="utf-8") as handle:
-        return [json.loads(line) for line in handle if line.strip()]
+def _read_feed(path: Path, surface: str) -> LedgerConsumerArtifact:
+    """The feed's rows that the surface's compiles select, read one at a time.
+
+    The feed is several GB; the UK builds keep the same rows for the same
+    compiles. ``all`` keeps the rows of both surfaces.
+    """
+
+    return load_ledger_consumer_artifact(
+        path,
+        keep_fact=uk_fact_filter(
+            national=surface in {"all", "national"},
+            local=surface in {"all", "local"},
+        ),
+    )
 
 
 def _load_fixture(resource: str) -> dict:
@@ -1242,12 +1254,11 @@ def _fixture_for_receipt(spec: ParityReceiptSpec) -> dict:
 
 def main() -> None:
     args = _parse_args()
-    facts = _load_jsonl(args.ledger_facts)
-    # The rows of a subset of the pinned feed: each row contract must be one
-    # the committed pin lists and chronicle_epoch declares.
-    require_uk_chronicle_feed_subset_row_contracts(
-        consumer_fact_schema_versions_of(facts)
-    )
+    artifact = _read_feed(args.ledger_facts, args.surface)
+    # The rows of the pinned feed: each row contract, over every row read, must
+    # be one the committed pin lists and chronicle_epoch declares.
+    require_uk_chronicle_feed_subset_row_contracts(artifact.fact_schema_versions)
+    facts = list(artifact.facts)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     for spec in RECEIPTS:
         if args.surface != "all" and spec.surface != args.surface:
