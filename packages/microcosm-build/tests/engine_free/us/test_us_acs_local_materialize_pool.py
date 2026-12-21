@@ -301,7 +301,9 @@ class _PooledRuns:
             self.module, "project_input_only", lambda frame, **options: (frame, {})
         )
         monkeypatch.setattr(
-            self.module, "fill_reviewed_nulls", lambda *args, **options: None
+            self.module,
+            "fill_reviewed_nulls",
+            lambda frame, *args, **options: (frame, [], []),
         )
         self.specs = _layout_specs(self.sparse_tests, self.fixtures)
         self.household_ids = (
