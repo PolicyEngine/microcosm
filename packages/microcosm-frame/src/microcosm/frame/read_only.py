@@ -386,21 +386,31 @@ def _frozen_values(values: ExtensionArray) -> ExtensionArray:
     stored = getattr(copied, "_ndarray", None)
     if isinstance(stored, np.ndarray):  # datetime, timedelta and period arrays
         return copied._from_backing_data(read_only_array(stored, contiguous=False))
-    for attribute in ("_data", "_mask", "sp_values"):
+    for attribute in _BACKING_ATTRIBUTES:
         _set_read_only(getattr(copied, attribute, None))
     return copied
 
 
+#: Where extension arrays that have no view keep their values: masked arrays
+#: in ``_data`` and ``_mask``, sparse arrays in ``sp_values``, and interval
+#: arrays their bounds in ``_left`` and ``_right``.
+_BACKING_ATTRIBUTES = ("_data", "_mask", "sp_values", "_left", "_right")
+
+
 def _set_read_only(array: object) -> None:
-    if isinstance(array, np.ndarray):
-        array.setflags(write=False)
+    """Mark ``array``, or the NumPy array a datetime array keeps, read-only."""
+
+    backing = getattr(array, "_ndarray", array)
+    if isinstance(backing, np.ndarray):
+        backing.setflags(write=False)
 
 
 def _freeze_series(series: pd.Series) -> None:
     """Make every discoverable backing buffer read-only in place."""
 
     extension = series.array
-    for attribute in ("_data", "_mask", "_ndarray"):
+    _set_read_only(extension)
+    for attribute in _BACKING_ATTRIBUTES:
         _set_read_only(getattr(extension, attribute, None))
     try:
         _set_read_only(series.to_numpy(copy=False))

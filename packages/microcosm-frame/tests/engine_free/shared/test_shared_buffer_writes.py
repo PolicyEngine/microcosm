@@ -262,7 +262,7 @@ _REVIEWED_HELPERS: dict[tuple[str, str], str] = {
     (
         "packages/microcosm-frame/src/microcosm/frame/read_only.py",
         "_frozen_values",
-    ): "9b09294f7303",
+    ): "04fc982be0e5",
 }
 
 _MAKES_ARRAY_WRITABLE = "makes-array-writable"
