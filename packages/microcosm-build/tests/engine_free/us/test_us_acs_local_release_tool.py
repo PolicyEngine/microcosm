@@ -4813,6 +4813,7 @@ _FILL_INPUTS = {
     "is_snap_abawd_discretionary_exempt": (False, bool),
     "employer_sponsored_insurance_premiums": (0.0, float),
     "tax_unit_childcare_expenses": (0.0, float),
+    "household_vehicles_owned": (0, int),
 }
 #: The registered null counts; childcare's differs from the fixture's, which
 #: the fill manifest records as a warning.
@@ -4824,6 +4825,7 @@ _FILL_REGISTER = {
     ("person", "marital_status_input"): 3,
     ("person", "immigration_status_input"): 1,
     ("tax_unit", "tax_unit_childcare_expenses"): 9,
+    ("household", "household_vehicles_owned"): 2,
 }
 
 
@@ -4867,6 +4869,9 @@ def _batch_fill_frame():
     person["employer_sponsored_insurance_premiums"] = number * 100.0
     tax_unit = frame.table("tax_unit")
     tax_unit["tax_unit_childcare_expenses"] = with_nulls(number * 10.0, range(4, 12))
+    frame.table("household")["household_vehicles_owned"] = with_nulls(
+        number % 2, (3, 8)
+    )
     return frame
 
 
@@ -4884,19 +4889,19 @@ def _write_fill_register(path: Path, register) -> Path:
     return path
 
 
-def _fill_engine() -> dict:
+def _fill_engine(inputs=_FILL_INPUTS) -> dict:
     """The engine adapter and tax-benefit system the batch-fill tests pass."""
 
     from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
 
     return {
         "engine": SimpleNamespace(
-            variables=lambda: [*_FILL_INPUTS, NATIVE_SPM_ROLE],
+            variables=lambda: [*inputs, NATIVE_SPM_ROLE],
         ),
         "system": SimpleNamespace(
             variables={
                 name: SimpleNamespace(default_value=default, value_type=value_type)
-                for name, (default, value_type) in _FILL_INPUTS.items()
+                for name, (default, value_type) in inputs.items()
             }
         ),
     }
@@ -4907,10 +4912,10 @@ def _household_batches(frame) -> list:
     return [frame.select(np.isin(household - 1, batch)) for batch in _FILL_BATCHES]
 
 
-def _fill_in_batches(module, batches, summary_path, manifest_path):
+def _fill_in_batches(module, batches, summary_path, manifest_path, inputs=_FILL_INPUTS):
     """Count each batch's nulls, decide the fills once, then fill each batch."""
 
-    rules = module.read_reviewed_null_rules(summary_path, **_fill_engine())
+    rules = module.read_reviewed_null_rules(summary_path, **_fill_engine(inputs))
     counts = [
         module.count_reviewed_nulls(
             entity,
@@ -4960,6 +4965,7 @@ def test_nulls_counted_and_filled_in_batches_match_the_whole_frame_fill(
         ("person", "marital_status_input"),
         ("person", "own_children_in_household"),
         ("person", "rental_income"),
+        ("household", "household_vehicles_owned"),
         ("tax_unit", "tax_unit_childcare_expenses"),
     ]
     assert decision.drift_warnings == drift
@@ -5047,6 +5053,76 @@ def test_a_never_default_filled_null_is_refused_before_a_failing_conversion(
     )
 
 
+#: Columns whose type the fill changes before converting them, with the
+#: variable's default and type, and what filling the whole column raises.
+_TYPE_CHANGING_FILLS = {
+    "datetime-under-a-flag": ("datetime", False, bool, None),
+    "datetime-under-an-integer": ("datetime", 0, int, TypeError),
+    "text-categories-under-an-integer": ("category", 0, int, TypeError),
+    "infinity-under-an-integer-defaulting-to-false": (
+        "float",
+        False,
+        int,
+        OverflowError,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_TYPE_CHANGING_FILLS))
+def test_a_batch_without_nulls_converts_as_the_whole_column_does(
+    case, tmp_path
+) -> None:
+    """Filling the whole column, which holds a null, can change its type (to
+    object) before the conversion to the variable's type, so the values it
+    converts differ from the stored ones. Batches without a null, and a batch
+    of nulls only, must end as the whole column does: the same values, or the
+    same refusal."""
+
+    module = _load_tool_module()
+    stored, default, value_type, refusal = _TYPE_CHANGING_FILLS[case]
+    frame = _batch_fill_frame()
+    row = np.arange(_FILL_HOUSEHOLDS)
+    if stored == "datetime":
+        values = pd.Series(pd.to_datetime(row, unit="D"))
+    elif stored == "category":
+        values = pd.Series(["a"] * _FILL_HOUSEHOLDS, dtype="category")
+    else:
+        values = pd.Series(np.where(row == 1, np.inf, 1.0))
+    # The second batch holds only nulls; the others none.
+    values[4:8] = None
+    frame.table("person")["type_changing_input"] = values
+    inputs = {**_FILL_INPUTS, "type_changing_input": (default, value_type)}
+    register = {**_FILL_REGISTER, ("person", "type_changing_input"): 4}
+    summary = _write_fill_register(tmp_path / "summary.json", register)
+    batches = _household_batches(frame)
+
+    def outcome(fill):
+        try:
+            fill()
+        except Exception as error:
+            return type(error), str(error)
+        return None
+
+    in_batches = outcome(
+        lambda: _fill_in_batches(
+            module, batches, summary, tmp_path / "batches.json", inputs
+        )
+    )
+    whole = outcome(
+        lambda: module.fill_reviewed_nulls(
+            frame, summary, tmp_path / "whole.json", quiet=True, **_fill_engine(inputs)
+        )
+    )
+
+    assert (whole or (None,))[0] is refusal
+    assert in_batches == whole
+    if refusal is None:
+        for batch, expected in zip(batches, _household_batches(frame), strict=True):
+            pd.testing.assert_frame_equal(
+                batch.table("person"), expected.table("person"), check_exact=True
+            )
+
+
 def test_a_kept_fill_failure_holds_none_of_the_counted_rows(tmp_path) -> None:
     """Counting keeps a column's failing fill until the decision raises it,
     without the traceback of any exception in its chain, whose frames hold
@@ -5072,6 +5148,9 @@ def test_a_kept_fill_failure_holds_none_of_the_counted_rows(tmp_path) -> None:
         failure = failure.__cause__ or failure.__context__
     assert len(chain) == 2
     assert [error.__traceback__ for error in chain] == [None, None]
+    assert chain[0].__notes__ == [
+        "Raised by the reviewed-null fill of person.own_children_in_household."
+    ]
 
 
 def test_an_infinite_value_in_a_column_without_nulls_is_kept(tmp_path) -> None:
