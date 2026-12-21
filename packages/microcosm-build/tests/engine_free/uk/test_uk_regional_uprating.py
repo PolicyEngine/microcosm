@@ -143,6 +143,8 @@ def test_regional_property_uprating_keeps_the_total_the_sum_of_its_components():
             "main_residence_value": [100.0, 0.0],
             "owned_land": [10.0, 4.0],
             "other_residential_property_value": [30.0, 5.0],
+            # The buy-to-let part of it (microcosm#1521).
+            "buy_to_let_property_value": [12.0, 2.0],
             "non_residential_property_value": [10.0, 1.0],
             "property_wealth": [150.0, 10.0],
         }
@@ -166,6 +168,37 @@ def test_regional_property_uprating_keeps_the_total_the_sum_of_its_components():
         1.0,
         10.0,
     ]
+    assert uprated["buy_to_let_property_value"].tolist() == [36.0, 2.0]
+
+
+def test_the_buy_to_let_part_moves_with_its_total_and_stays_within_it() -> None:
+    """The factor scales the buy-to-let part of other residential property
+    with its total (microcosm#1521): on every row, owner or not, the part
+    keeps its share of the total and never passes it."""
+
+    import numpy as np
+
+    household = _random_household()
+    rng = np.random.default_rng(1521)
+    # Whole, none and partial shares of the total.
+    share = np.where(
+        rng.uniform(size=len(household)) < 0.2,
+        rng.choice([0.0, 1.0], len(household)),
+        rng.uniform(size=len(household)),
+    )
+    household["buy_to_let_property_value"] = (
+        share * household["other_residential_property_value"]
+    )
+
+    uprated = uprate_household_property_by_region(household, _RESOURCE)
+
+    part = uprated["buy_to_let_property_value"].to_numpy()
+    total = uprated["other_residential_property_value"].to_numpy()
+    assert ((part >= 0.0) & (part <= total)).all()
+    assert (part[share == 1.0] == total[share == 1.0]).all()
+    assert part == pytest.approx(share * total)
+    moved = total != household["other_residential_property_value"].to_numpy()
+    assert moved.any() and not moved.all()
 
 
 def _legacy_uprate(household: pd.DataFrame, resource: dict) -> pd.DataFrame:

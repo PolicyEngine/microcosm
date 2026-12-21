@@ -36,8 +36,8 @@ from microcosm.build.us_runtime.puf_capital_gains_tail import (
     PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS,
 )
 from microcosm.build.us_runtime.puf_support import (
-    PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_PERSON_LEAVES,
 )
 from microcosm.build.us_runtime.us_late_overlap_ownership import (
     US_LATE_OVERLAP_OWNERSHIP_TARGETS,
@@ -348,7 +348,7 @@ def test_canonical_us_late_registry_has_exact_producer_surface() -> None:
 
     assert len(registry) == 38
     assert len(groups) == 19
-    assert sum(len(group.targets) for group in groups) == 71
+    assert sum(len(group.targets) for group in groups) == 72
     assert {contract.kind for contract in registry.values()} == {
         "primary_puf",
         "acs_earnings_universe",
@@ -356,10 +356,10 @@ def test_canonical_us_late_registry_has_exact_producer_surface() -> None:
         "late_transfer",
         "source_finalizer",
     }
-    assert len(registry[US_LATE_PRIMARY_PUF_STAGE].inputs) == 121
+    assert len(registry[US_LATE_PRIMARY_PUF_STAGE].inputs) == 122
     primary_outputs = registry[US_LATE_PRIMARY_PUF_STAGE].outputs
-    assert len(primary_outputs) == 100
-    assert sum(output.coverage_scope == "puf_clone" for output in primary_outputs) == 65
+    assert len(primary_outputs) == 101
+    assert sum(output.coverage_scope == "puf_clone" for output in primary_outputs) == 66
     assert (
         sum(output.coverage_scope == "whole_pool" for output in primary_outputs) == 34
     )
@@ -442,16 +442,16 @@ def test_late_overlap_ownership_exhausts_every_permitted_dual_write() -> None:
         *(("tax_unit", column) for column in PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS),
     }
     recipient_owned = {
-        *(("person", column) for column in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS),
+        *(("person", column) for column in PUF_TAX_DETAIL_PERSON_LEAVES),
         *(("tax_unit", column) for column in PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS),
     } - tail_owned
     declared = set(US_LATE_OVERLAP_OWNERSHIP_TARGETS)
 
-    assert len(primary) == 65
-    assert len(source_writes) == 35
-    assert len(source_writes & transfer) == 29
-    assert len(transfer) == 71
-    assert len(recipient_owned) == 60
+    assert len(primary) == 66
+    assert len(source_writes) == 36
+    assert len(source_writes & transfer) == 30
+    assert len(transfer) == 72
+    assert len(recipient_owned) == 61
     assert (
         callback_passthroughs
         == {
@@ -558,7 +558,7 @@ def test_primary_puf_inventory_declares_exact_read_before_write_surface() -> Non
         for requirement in US_LATE_PRIMARY_PUF_INPUT_INVENTORY.requirements
     }
 
-    assert len(requirements) == 116
+    assert len(requirements) == 117
     assert tuple(
         (item.entity, item.column, item.value_kind)
         for item in requirements["filing_status"].alternatives[0]
@@ -569,10 +569,10 @@ def test_primary_puf_inventory_declares_exact_read_before_write_surface() -> Non
         for label in requirements
         if label.startswith("person_output_allocation_basis:")
     }
-    assert allocation_basis == set(PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS)
+    assert allocation_basis == set(PUF_TAX_DETAIL_PERSON_LEAVES)
     assert all(
         requirements[f"person_output_allocation_basis:{column}"].optional
-        for column in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+        for column in PUF_TAX_DETAIL_PERSON_LEAVES
     )
     tax_unit_passthrough = {
         label.removeprefix("tax_unit_output_passthrough:")
@@ -588,7 +588,7 @@ def test_primary_puf_inventory_declares_exact_read_before_write_surface() -> Non
 
     primary = CANONICAL_US_LATE_PRODUCER_REGISTRY[US_LATE_PRIMARY_PUF_STAGE]
     contract_inputs = {item.column: item for item in primary.inputs}
-    for column in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS:
+    for column in PUF_TAX_DETAIL_PERSON_LEAVES:
         label = f"person_output_allocation_basis:{column}"
         requirement = requirements[label]
         assert tuple(
@@ -807,7 +807,8 @@ def test_canonical_us_late_schedule_is_import_validated_and_byte_stable() -> Non
         "virtual_resource_binding": ("exact_kind_specific_semantic_payload_and_sha256"),
         "top_binding": (
             "entry_and_output_frame_sha256_execution_chain_source_"
-            "completion_and_nineteen_transfer_groups"
+            "completion_nineteen_transfer_groups_and_constrained_"
+            "immigration_reconciliation"
         ),
         "transition_authority": {
             "authority_id": "us_stacked_late_producer_transition",
@@ -821,7 +822,7 @@ def test_canonical_us_late_schedule_is_import_validated_and_byte_stable() -> Non
     assert receipt["producer_count"] == 38
     assert receipt["source_producer_count"] == 16
     assert receipt["transfer_group_count"] == 19
-    assert receipt["transfer_target_count"] == 71
+    assert receipt["transfer_target_count"] == 72
     assert receipt["order"][:2] == [
         US_LATE_ACS_EARNINGS_UNIVERSE_STAGE,
         US_LATE_PRIMARY_PUF_STAGE,
@@ -923,6 +924,72 @@ def test_every_transfer_declares_predictors_and_optional_absence_receipts() -> N
         )
 
 
+def test_immigration_transfer_declares_source_scoped_raw_evidence() -> None:
+    producer = transfer_producer_name("person", "source_operator_immigration")
+    inventory = US_LATE_TRANSFER_INPUT_INVENTORIES[producer]
+    by_label = {
+        requirement.label: requirement for requirement in inventory.requirements
+    }
+    expected = {
+        "immigration_asec_citizenship": ("PRCITSHP", "asec_source"),
+        "immigration_asec_origin": ("PENATVTY", "asec_source"),
+        "immigration_asec_arrival": ("PEINUSYR", "asec_source"),
+        "immigration_acs_citizenship": ("CIT", "acs_source"),
+        "immigration_acs_origin": ("POBP", "acs_source"),
+        "immigration_acs_arrival": ("YOEP", "acs_source"),
+    }
+
+    assert set(expected) <= set(by_label)
+    for label, (column, scope) in expected.items():
+        requirement = by_label[label]
+        assert requirement.required_scope == scope
+        assert requirement.optional is False
+        value_kind = "column_present" if column == "YOEP" else "finite_numeric"
+        assert requirement.alternatives == (
+            (ProducerInputColumn("person", column, value_kind),),
+        )
+
+    expected_lineage = {
+        ("person_id",),
+        ("source_person_id", "source_year"),
+        ("source_household_id", "source_person_id", "source_year"),
+    }
+    transfer_lineage = by_label["immigration_stable_person_lineage"]
+    assert transfer_lineage.required_scope is None
+    assert {
+        tuple(column.column for column in alternative)
+        for alternative in transfer_lineage.alternatives
+    } == expected_lineage
+
+    source_inventory = US_LATE_SOURCE_INPUT_INVENTORIES["with_us_immigration_inputs"]
+    source_lineage = next(
+        requirement
+        for requirement in source_inventory.requirements
+        if requirement.label == "stable_source_identity"
+    )
+    assert {
+        tuple(column.column for column in alternative)
+        for alternative in source_lineage.alternatives
+    } == expected_lineage
+
+    contract = CANONICAL_US_LATE_PRODUCER_REGISTRY[producer]
+    effective = {
+        item.column: item
+        for item in contract.inputs
+        if item.column.startswith("@effective:immigration_")
+    }
+    assert set(effective) == {
+        *(f"@effective:{label}" for label in expected),
+        "@effective:immigration_stable_person_lineage",
+    }
+    for label, (_column, scope) in expected.items():
+        assert effective[f"@effective:{label}"].required_scope == scope
+    assert (
+        effective["@effective:immigration_stable_person_lineage"].required_scope
+        == "whole_pool"
+    )
+
+
 def test_every_transfer_declares_complete_cross_grain_validation_surface() -> None:
     entities = (
         "person",
@@ -973,12 +1040,19 @@ def test_every_transfer_declares_complete_cross_grain_validation_surface() -> No
 
 
 def test_every_origin_exclusive_raw_input_has_its_native_scope() -> None:
+    # The loader keeps the ACS immigration evidence optional (microcosm#1020);
+    # the late immigration producer still reads it as ACS-only raw input
+    # (microcosm#767), so it carries the ACS scope like the required columns.
+    acs_immigration_evidence = ("CIT", "POBP", "YOEP")
+    assert set(acs_immigration_evidence) <= set(acs_pums_module._PERSON_OPTIONAL)
     acs_raw_inputs = {
         *(("household", column) for column in acs_pums_module._HOUSEHOLD_FRAME_COLUMNS),
         *(("person", column) for column in acs_pums_module._PERSON_REQUIRED),
+        *(("person", column) for column in acs_immigration_evidence),
     }
     asec_person_raw_columns = {
         "A_HSCOL",
+        "A_LFSR",
         "A_MJOCC",
         "CAID",
         "CHAMPVA",
@@ -1047,6 +1121,12 @@ def test_every_origin_exclusive_raw_input_has_its_native_scope() -> None:
                 "PERIDNUM",
             }
         },
+        ("person", "PRCITSHP"): 2,
+        ("person", "PENATVTY"): 2,
+        ("person", "PEINUSYR"): 2,
+        ("person", "CIT"): 1,
+        ("person", "POBP"): 1,
+        ("person", "YOEP"): 1,
     }
 
     observed: Counter[tuple[str, str, str]] = Counter()
@@ -1068,15 +1148,15 @@ def test_every_origin_exclusive_raw_input_has_its_native_scope() -> None:
     assert observed == Counter(
         {(*key, required_scope[key]): count for key, count in expected_counts.items()}
     )
-    assert sum(observed.values()) == 101
-    assert sum(count for key, count in observed.items() if key[2] == "acs_source") == 43
+    assert sum(observed.values()) == 108
+    assert sum(count for key, count in observed.items() if key[2] == "acs_source") == 46
     assert (
-        sum(count for key, count in observed.items() if key[2] == "asec_source") == 58
+        sum(count for key, count in observed.items() if key[2] == "asec_source") == 62
     )
     assert receipts[("household", "TYPEHUGQ")] == set()
 
     execution_identity = acs_transfer_module.acs_transfer_execution_contract_identity()
-    assert execution_identity["schema_version"] == 2
+    assert execution_identity["schema_version"] == 3
     assert execution_identity["housing"]["head_source_precedence"] == [
         {"source": "is_household_head", "head_codes": [True]},
         {"source": "A_EXPRRP", "head_codes": [1, 2]},
@@ -1281,8 +1361,7 @@ def test_source_numeric_input_audit_is_fully_executable() -> None:
             "A_MARITL",
             "A_SPOUSE",
             "A_HSCOL",
-            "WSAL_VAL",
-            "SEMP_VAL",
+            "A_LFSR",
             "MCARE",
             "CAID",
             "IHSFLG",
@@ -1337,7 +1416,7 @@ def test_source_numeric_input_audit_is_fully_executable() -> None:
         } == {"finite_numeric"}
 
 
-def test_late_target_dependency_kinds_partition_52_numeric_17_boolean_2_string() -> (
+def test_late_target_dependency_kinds_partition_53_numeric_17_boolean_2_string() -> (
     None
 ):
     string_targets = {"ssn_card_type", "immigration_status_str"}
@@ -1374,7 +1453,7 @@ def test_late_target_dependency_kinds_partition_52_numeric_17_boolean_2_string()
             }
     numeric_targets = set(observed) - boolean_targets - string_targets
     assert (len(numeric_targets), len(boolean_targets), len(string_targets)) == (
-        52,
+        53,
         17,
         2,
     )

@@ -1,10 +1,12 @@
-"""The resource plan a US build command runs under, recorded as run metadata.
+"""The resource plan a build command runs under, recorded as run metadata.
 
-Tracker task 1.8 · 4. Each run of a US build command (the national release's
-build and certification, the local-area release, the base and the ACS staging
-command) records what it was allowed to use and the counts it set, once per
-run, so a later planner (tracker task 2.6) can size workers from measured
-costs and the plan they ran under:
+Tracker tasks 1.8 · 4 and 3.2 · 1. Each run of a build command that records
+one (the national release's build and certification, the local-area release,
+the base and the ACS staging command; the household build and the
+calibration are to record one too, with their household recipe) records what
+it was allowed to use and the counts it set, once per run, so a planner
+(tracker task 2.6) can size workers from measured costs
+(:mod:`microcosm.build.stage_cost_model`) and the plan they ran under:
 
 - ``machine``: the memory and cores the build may plan with
   (:func:`microcosm.build.host_resources.resource_budget`), and where each
@@ -15,8 +17,10 @@ costs and the plan they ran under:
 - ``threads``: ``MICROCOSM_THREADS`` and the value of every thread variable the
   build commands fill (``tools/us_build_thread_environment.py``), as the
   libraries read them, ``None`` when unset;
-- ``qrf``: the QRF fit jobs and prediction workers, as the primary-QRF worker
-  would start with them, and how each was found;
+- ``qrf``: the QRF fit jobs and prediction workers, as the QRF would start
+  with them, and how each was found
+  (:mod:`microcosm.build.qrf_thread_controls`, which the primary-QRF
+  worker's binding reads too);
 - ``batch_size``: the command's batch or chunk option and its value;
 - ``post_export_workers``: the pooled-stage planner's plan for post-export
   scoring (:mod:`microcosm.build.pool_planner`, tracker task 2.6 · 2), when
@@ -26,7 +30,13 @@ costs and the plan they ran under:
   run records none;
 - ``household_limit``: the cap a smoke run put on the households it read,
   with the option that set it (:class:`HouseholdLimit`); a run without one
-  records none.
+  records none;
+- ``household_recipe``: when the command passes one, the survey years and
+  the copies of each household its households were made from
+  (:class:`HouseholdRecipe`), which key its figures in the cost model; a
+  command that passes none records none.
+
+Building a plan loads no country's build module, so any build can call it.
 
 The plan is run metadata (decision 1.1 · 1): no output and no output
 comparison depends on it. It goes in the run's first telemetry event
@@ -51,6 +61,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from microcosm.build import host_resources
+from microcosm.build.qrf_thread_controls import audit_thread_controls
 
 __all__ = [
     "INVOCATION_PLANS_SCHEMA_VERSION",
@@ -59,6 +70,7 @@ __all__ = [
     "THREAD_VARIABLES",
     "BatchSize",
     "HouseholdLimit",
+    "HouseholdRecipe",
     "InvocationPlans",
     "SampleSize",
     "invocation_plans",
@@ -71,7 +83,8 @@ __all__ = [
 RESOURCE_PLAN_SCHEMA_VERSION: Final = 1
 INVOCATION_PLANS_SCHEMA_VERSION: Final = 1
 
-#: The one thread count of the US build commands.
+#: The one thread count of the build commands that fill
+#: :data:`THREAD_VARIABLES` from it.
 THREAD_SETTING: Final = "MICROCOSM_THREADS"
 #: The variables the build commands fill from the thread count
 #: (``FILLED_VARIABLES`` in ``tools/us_build_thread_environment.py``, which a
@@ -179,6 +192,45 @@ class HouseholdLimit:
         return {"option": self.option, "households": self.households}
 
 
+def _whole_number_of_one_or_more(value: object) -> bool:
+    return not isinstance(value, bool) and isinstance(value, int) and value >= 1
+
+
+@dataclass(frozen=True)
+class HouseholdRecipe:
+    """What a build's households were made from: the survey years read and
+    the copies made of each household.
+
+    The per-stage cost model (tracker task 3.2 · 1) keys the figures of a
+    build that records one by both: steps before the copies are made cost by
+    the survey years, and later ones by years times copies, so 15 copies of
+    one year and 5 copies of three years are different builds.
+
+    Attributes:
+        survey_years: How many survey years were read, 1 or more.
+        household_copies: How many copies were made of each household, 1 or
+            more.
+    """
+
+    survey_years: int
+    household_copies: int
+
+    def __post_init__(self) -> None:
+        for name in ("survey_years", "household_copies"):
+            value = getattr(self, name)
+            if not _whole_number_of_one_or_more(value):
+                raise ValueError(
+                    f"A household recipe's {name} is a whole number of 1 or more, "
+                    f"not {value!r}."
+                )
+
+    def record(self) -> dict[str, object]:
+        return {
+            "survey_years": self.survey_years,
+            "household_copies": self.household_copies,
+        }
+
+
 def _setting_source(
     options: object | None,
     attribute: str,
@@ -198,10 +250,8 @@ def _setting_source(
 
 def _qrf_workers() -> dict[str, object]:
     """The QRF fit jobs and prediction workers this process would start the
-    primary-QRF worker with; a setting the QRF would refuse is recorded as the
-    refusal, since the plan never stops a build."""
-    from microcosm.build.us_runtime.worker_identity import audit_thread_controls
-
+    QRF with; a setting the QRF would refuse is recorded as the refusal, since
+    the plan never stops a build."""
     try:
         return audit_thread_controls()
     except ValueError as error:
@@ -217,6 +267,7 @@ def resource_plan(
     post_export_workers: Mapping[str, object] | None = None,
     sample: SampleSize | None = None,
     household_limit: HouseholdLimit | None = None,
+    household_recipe: HouseholdRecipe | None = None,
 ) -> dict[str, object]:
     """The plan of one run, as JSON-ready run metadata.
 
@@ -237,6 +288,9 @@ def resource_plan(
             full-size run records none.
         household_limit: The cap a smoke run put on the households it read;
             a run without one records none.
+        household_recipe: The survey years and household copies the build's
+            households were made from; a command that passes none records
+            none.
     """
     environment = os.environ if environment is None else environment
     plan: dict[str, object] = {
@@ -281,6 +335,8 @@ def resource_plan(
         plan["sample"] = sample.record()
     if household_limit is not None:
         plan["household_limit"] = household_limit.record()
+    if household_recipe is not None:
+        plan["household_recipe"] = household_recipe.record()
     return plan
 
 

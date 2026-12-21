@@ -98,14 +98,25 @@ All machine locations come from the settings file:
 | `STORAGE`, `EDU` | Processed ASEC/PUF/ACS inputs and the pooled years' three ASEC Census person archives (see "ASEC pool") |
 | `FEED`, `LADDER`, `SSI`, `SCF` | Pinned Ledger feed, block ladder, SSI prior basis and SCF summary extract |
 | `AGENT_SECRET` | Credential helper executable used by the release wrapper |
-| `EXPORT_MASS_REF_H5`, `QRF_TAIL_EXCLUSIONS` | Export-mass reference and optional tail exclusion register |
+| `QRF_TAIL_EXCLUSIONS` | Optional tail exclusion register |
+| `REFERENCE_BUILD` | Optional: a listed build of the national line for the export input-mass check to compare with, in place of its current build |
 
 Choose a pushed `COMMIT`; the example deliberately leaves it empty, and run
 the driver from a checkout of it: the driver loads itself and its helpers
 from the directory it runs in, and the commit check refuses a copy that
-differs from `tools/route_a/` at `COMMIT`. With `EXPORT_MASS_REF_H5` set,
-the input check also reads that file, which no setting pins, so a
-reference it cannot read stops the run before the base. By default
+differs from `tools/route_a/` at `COMMIT`. The export input-mass check
+compares the export with the national line's current build, as the Hub's
+`releases.json` names it (microcosm#2088). The run resolves that build once,
+before the base, with `tools/resolve_us_reference.py` at `COMMIT`, and keeps
+it in `$RUN_ROOT/reference`: `input_mass_reference.json`, which the preflight,
+the dry run and the release read, and `reference.json`, which names the build
+and the record's SHA-256. A Hub failure stops the run in minutes. A rerun,
+`--rebuild` included, keeps that reference; the rerun key hashes the record,
+and a record changed after resolution stops the run. `REFERENCE_BUILD` names
+a listed build instead, recorded as pinned; to change it, use a fresh
+`RUN_ROOT`. `--resolve` says which reference the run keeps or will resolve.
+`EXPORT_MASS_REF_H5`, which named a file by hand with no pin, is retired: a
+settings file that sets it is refused. By default
 the build commit must be reachable from `origin/main`, carry the SPM role stage,
 pin the expected feed and ASEC inputs, carry the expected district crosswalk,
 and declare the driver's base and release flags. `PREFLIGHT_COMMIT` defaults to
@@ -131,7 +142,8 @@ The run:
 
 - hashes only the base H5 it samples and the release's own inputs (the
   Ledger feed, the SSI prior basis, the SCF extract, and the QRF tail register
-  and export-mass reference when set), not the base stage's raw inputs;
+  when set), not the base stage's raw inputs, and resolves its export
+  input-mass reference as a full build does;
 - needs, at the build commit, `tools/sample_us_base_households.py` declaring
   `--base`, `--fraction`, `--seed` and `--out`, and a release parser that
   declares `--sample-receipt`;
@@ -255,8 +267,7 @@ release ID are replaced by placeholders before comparing; for a run with no
 side record, any path to a worktree route_a.sh made becomes `<worktree>`. A
 SHA-256 equal to the digest of a file in the side's build folder becomes
 `<sha256 of PATH>`, naming that file, which is compared itself: the release
-records digests of files that hold its release ID, such as the report of its
-release checks evaluated a second way in `gate_battery_shadow/`. The fields that hold run metadata or fingerprints of how
+records digests of files that hold its release ID. The fields that hold run metadata or fingerprints of how
 the build works (run IDs, times, commits, code digests, the full target-set
 digest, the target caches under `build.target_compilation`, and the
 target-frame code versions in a failed build's `final_household_weights.json`)
@@ -462,10 +473,12 @@ first and set what its blockers name:
     district drawn from SOI return counts, then a block within it.
   - `block_v1` draws one 2020 census block per household within its CPS ASEC
     source geography, and takes every other geography from that block. The
-    base then drops `--ledger-facts`, `--assign-congressional-districts` and
+    base then drops `--assign-congressional-districts` and
     `--congressional-district-seed`, and passes
     `--location-rule block_v1 --location-seed 0`. `--resolve` also checks that
-    the base tool at the commit declares those two flags.
+    the base tool at the commit declares those two flags. It keeps
+    `--ledger-facts`: under both rules the base ages the PUF donor to the
+    target year from the feed (microcosm#1248).
   - The driver refuses any other value. `block_v1` needs a block ladder that
     carries each block's PUMA (see **Block ladder**).
   - `block_v1` is for a base that the driver builds itself. The Modal base
@@ -481,8 +494,9 @@ first and set what its blockers name:
     Rebuild the ladder with it and set the three settings to the new file.
 
 The example retains the historical d122 dense whole-base national/state
-settings, batch size 2000 and export-mass reference from the published run.
-Those are operator settings, not a new waiver. It no longer sets the d490 tail
+settings and batch size 2000 from the published run. Those are operator
+settings, not a new waiver. The published run's hand-set export-mass
+reference is gone: the run resolves its own. It no longer sets the d490 tail
 register: since 17 November 2026 the release decides the QRF tail gate at base
 (pre-calibration) weights, so a register measured at final weights would read
 as stale. Pass `QRF_TAIL_EXCLUSIONS` only for a register measured at base
@@ -556,8 +570,8 @@ overnight chain is alive, unless `EARLY_START_AFTER_HEAVY=1` and its log records
 | `prefetch` | Fetches the ASEC unemployment archive, SCF summary/full extracts, SIPP financial-assets/tips donors and ORG donor through the release's fetch helpers. Exit 0 is required before release. An initial failure lets the base proceed; release retries it. |
 | `sample` | With `--sample` only, in place of `base` and `preflight-base`: runs `tools/sample_us_base_households.py --base <SAMPLE_BASE_H5> --fraction <SAMPLE_FRACTION> --seed <SAMPLE_SEED> --out <run>/sample` without the HF credential variables. Requires exit 0 and `<run>/sample/sample_receipt.json`; the sample, named as the base H5 is, is then hashed as the base is. Kept on a rerun only for the same command and `SAMPLE_BASE_SHA` (`<run>/sample-base.sha256`). |
 | `base` | Runs `build_us_puf_support_base.py --stage all` on the pinned raw inputs, with seed 0, 32 estimators, target year 2024, district assignment/crosswalk and block ladder. Requires exit 0 and the expected H5, then hashes it. |
-| `preflight-base` | Runs `preflight_us_release_gates.py` on that H5 and the pinned feed, with the configured new-lineage mode and optional export-mass reference. Accepts 0 (clean) or 2 (AT-RISK); `RELEASE_DESPITE_PREFLIGHT_FAIL=1` also accepts 1 here. |
-| `release-dry-run` | With `ROUTE_A_DRY_RUN=1`, the default, and before the release starts: runs `tools/dry_run_us_release_gates.py --release-config <run>/release-config.json`, which replays the release's base load, input stages and pre-solve gates and grades every data-dependent register at base weights, with the release stage's launcher. Accepts 0 (clean) or 2 (AT-RISK only); 1, a certain failure, stops the run before the release. It holds for the release settings it checked: `<run>/release-dry-run.key` is their digest without the build ID, recorded as the dry run starts, and other settings dry-run again, also when the dry run was finished by the supervisor of an earlier, stopped driver. |
+| `preflight-base` | Runs `preflight_us_release_gates.py` on that H5 and the pinned feed, with the configured new-lineage mode and the run's export input-mass reference record. Accepts 0 (clean) or 2 (AT-RISK); `RELEASE_DESPITE_PREFLIGHT_FAIL=1` also accepts 1 here. |
+| `release-dry-run` | With `ROUTE_A_DRY_RUN=1`, the default, and before the release starts: runs `tools/dry_run_us_release_gates.py --release-config <run>/release-config.json`, which replays the release's base load, input stages and pre-solve gates and grades every data-dependent register at base weights, with the release stage's launcher. Accepts 0 (clean) or 2 (AT-RISK only); 1, a certain failure, stops the run before the release. It holds for the release settings it checked: `<run>/release-dry-run.key` is their digest without the build ID, recorded as the dry run starts, and other settings dry-run again, also when the dry run was finished by the supervisor of an earlier, stopped driver. The dry run reports to telemetry under the release ID with `-dry-run` added. |
 | `release` | Runs `build_us_fiscal_refresh_release.py --base-h5` with the feed, SSI basis, SCF extract and configured release arguments; its `--release-id` is the build ID. Accepts exit 0, or 3 for a build that failed its release gates once its H5 and record were written, and requires `<release-out>/build_record.json`. Staging telemetry is enabled for this stage. Without `--certify` the run ends here with `ROUTE_A_BUILT.json`. |
 | `certify` | With `--certify` only: runs `tools/certify_build.py <release-out>`, with `--evidence-release` (and `--evidence-failure-owners`) when `ROUTE_A_CERTIFY_TIER=evidence`; the commit check, before any stage and on every run, since each build is certified at its commit later, requires `tools/certify_build.py` and the certification parser at the build commit, declaring them. A commit from before `tools/certify_build.py` existed is refused. Certification stages where its build staged, in a run of its own, so with `ROUTE_A_STAGING=1` it gets the release stage's staging credential; with `ROUTE_A_STAGING=0` it runs as the release stage does, online without the HF credential variables, and with `--no-staging`. Requires exit 0 and `<release-out>/releases/<release>/release_manifest.json`, `<release>` being `microcosm-us-2024-national` or, at the evidence tier, `microcosm-us-2024-evidence`. |
 | `probe-sample`, `probe` | With `--probe` only, on an accepted build: `tools/sample_us_export_households.py` draws a 5% household sample of the written H5 into `<run>/probe/subsample`, and `tools/probe_us_post_export.py` runs certification's post-export checks on it into `<run>/probe/report`, without the QRF tail and stored-input stages. A build that passed its gates is the probe's reference (its build directory). A failed build is none, nor is one whose certification found gates failing (`certification_failures.json`, counting only attempts on its own record), so their fit and target surface come from the record. Both require exit 0, and the run then stops. |
@@ -710,7 +724,7 @@ settings it was built with: with others, which its
 `release-sup/COMMAND.json` tells apart, it stops and names `--rebuild`.
 It also compares `<run>/release-inputs.key`, the digest of what the
 release read by path when it was launched (the base H5, the release's
-pinned inputs and the export input-mass reference), so a file replaced
+pinned inputs and the export input-mass reference record), so a file replaced
 in place under the same path stops it too. The dry run's settings key
 carries the same digest.
 `--rebuild` moves the accepted release, its probe and its
@@ -738,8 +752,9 @@ The following preserves the argv order and values in the historical
 `run-4b57d15a287c/release-config.json`, replacing only machine paths with
 variables. `W` is that run's build worktree, `RUN` its run directory,
 `QRF_TAIL_EXCLUSIONS` its `qrf_tail_exclusions_routea_d490_20260930.json`, and
-`EXPORT_MASS_REF_H5` its `populace_us_2024.h5` reference. Its config environment
-was `PYTHONUNBUFFERED=1`.
+`EXPORT_MASS_REF_H5` its `populace_us_2024.h5` reference, a setting since
+retired: a run now resolves its reference (microcosm#2088). Its config
+environment was `PYTHONUNBUFFERED=1`.
 
 ```bash
 RID=populace-us-2024-0fb05b6-4b57d15a287c-20260930T150401Z
@@ -846,4 +861,6 @@ For a newer committed feed/crosswalk, set `FEED_SHA`, `FEED_BYTES` and
 `CROSSWALK_SHA` together with the corresponding paths after checking the chosen
 commit. Historical defaults remain unchanged. `BASE_LEDGER_FACTS` and its SHA
 can intentionally retain the old base-only feed while the release uses main's
-new pin. An actual machine-local `route_a.env` must stay outside Git.
+new pin. Since microcosm#1248 the base ages the PUF donor from that feed, so a
+base feed other than the release's gives the donor other anchors than the
+targets. An actual machine-local `route_a.env` must stay outside Git.

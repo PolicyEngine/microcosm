@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from microcosm.build.donor_aging import DonorAgingPlan
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.stochastic_assignment import (
@@ -22,10 +23,11 @@ from microcosm.build.uk_runtime.bus_support_pricing import (
     bus_support_pricing_operation,
     price_bus_support,
 )
-from microcosm.build.uk_runtime.donor_uprating import (
-    apply_donor_uprating,
-    donor_uprating_factors,
-    uprating_operation,
+from microcosm.build.uk_runtime.donor_aging import (
+    age_uk_donor,
+    declared_plan_name,
+    donor_aging_columns_view,
+    resolve_uk_donor_aging_plan,
 )
 from microcosm.build.uk_runtime.etb_vat import UK_ETB_FAMILY_ROLE_COUNTS
 from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
@@ -57,6 +59,8 @@ from microcosm.frame import Frame
 from microcosm.frame.rules import assert_rules_engine_country
 
 ETB_SERVICES_WEEKS_IN_YEAR = 52
+#: ``donor.attrs`` key of the donor aging receipt.
+UK_ETB_SERVICES_DONOR_AGING_RECEIPT = "donor_aging"
 UK_ETB_SERVICES_PREDICTORS = (
     "is_adult",
     "is_child",
@@ -137,7 +141,7 @@ class UKETBServicesResult:
     frame: Frame
     support_clip: UKSupportClipReceipt
     nhs_cells: dict[str, object] = field(default_factory=dict)
-    donor_uprating: dict[str, object] | None = None
+    donor_aging: dict[str, object] | None = None
     bus_support_pricing: dict[str, object] | None = None
     gate_outcomes: dict[str, str] = field(default_factory=dict)
 
@@ -147,8 +151,8 @@ class UKETBServicesResult:
             "support_clip": self.support_clip.evidence(),
             "nhs_cells": dict(self.nhs_cells),
         }
-        if self.donor_uprating is not None:
-            evidence["donor_uprating"] = dict(self.donor_uprating)
+        if self.donor_aging is not None:
+            evidence["donor_aging"] = dict(self.donor_aging)
         if self.bus_support_pricing is not None:
             evidence["bus_support_pricing"] = dict(self.bus_support_pricing)
         if self.gate_outcomes:
@@ -192,12 +196,12 @@ class UKETBServicesStageTransform:
                 _require_path(self.etb_tab_path), self.stage.artifacts[0]
             )
         )
-        uprating_factors, uprating_receipt = etb_donor_uprating(self.stage)
+        aging = etb_donor_aging_plan(self.stage)
         donor = clean_etb_services_table(
             raw,
             year=config["year"],
             weeks_in_year=config["weeks_in_year"],
-            uprating=uprating_factors,
+            aging=aging,
         )
         predictors = recipient_predictors(frame, self.engine)
         outcomes: dict[str, str] = {}
@@ -262,7 +266,7 @@ class UKETBServicesStageTransform:
             frame=result,
             support_clip=clip_result.receipt,
             nhs_cells=nhs_cells,
-            donor_uprating=uprating_receipt,
+            donor_aging=donor.attrs.get(UK_ETB_SERVICES_DONOR_AGING_RECEIPT),
             bus_support_pricing=pricing_receipt,
             gate_outcomes=outcomes,
         )
@@ -278,14 +282,12 @@ class UKETBServicesStageTransform:
         return {"evidence": self.last_result.evidence()}
 
 
-def etb_donor_uprating(
-    stage: SourceStageSpec,
-) -> tuple[dict[str, float], dict[str, object] | None]:
-    """The stage's declared donor uprating factors and receipt (none if undeclared)."""
+def etb_donor_aging_plan(stage: SourceStageSpec) -> DonorAgingPlan | None:
+    """The stage's declared donor aging plan, resolved (none if undeclared)."""
 
-    parameters = uprating_operation(stage)
+    parameters = donor_aging_columns_view(stage)
     if parameters is None:
-        return {}, None
+        return None
     declared = {
         str(spec.get("resource"))
         for spec in parameters["columns"].values()
@@ -293,10 +295,10 @@ def etb_donor_uprating(
     }
     if declared - set(UK_ETB_SERVICES_VENDORED_RESOURCES):
         raise ValueError(
-            "etb_services uprating may only read "
+            "etb_services donor aging may only read "
             f"{sorted(UK_ETB_SERVICES_VENDORED_RESOURCES)}; declared {sorted(declared)}."
         )
-    return donor_uprating_factors(parameters)
+    return resolve_uk_donor_aging_plan(str(declared_plan_name(stage)))
 
 
 def clean_etb_services_table(
@@ -304,8 +306,13 @@ def clean_etb_services_table(
     *,
     year: int | str | None = None,
     weeks_in_year: int = ETB_SERVICES_WEEKS_IN_YEAR,
-    uprating: dict[str, float] | None = None,
+    aging: DonorAgingPlan | None = None,
 ) -> pd.DataFrame:
+    """Return the ETB services donor, aged by ``aging`` when it is given.
+
+    ``aging`` must declare every column but the weight; its receipt is under
+    ``attrs[UK_ETB_SERVICES_DONOR_AGING_RECEIPT]``.
+    """
     data = raw.replace(r"^\s*$", np.nan, regex=True).copy()
     if "year" not in data:
         raise ValueError("ETB services donor is missing 'year'.")
@@ -351,8 +358,14 @@ def clean_etb_services_table(
     train["dfe_education_spending"] = data["educ"] * weeks_in_year
     train["rail_subsidy_spending"] = data["rail"] * weeks_in_year
     train["bus_subsidy_spending"] = data["bussub"] * weeks_in_year
-    if uprating:
-        train = apply_donor_uprating(train, uprating)
+    if aging is not None:
+        train, receipt = age_uk_donor(
+            train,
+            plan=aging,
+            weights=train["weight"].to_numpy(dtype=float),
+            columns=[column for column in train.columns if column != "weight"],
+        )
+        train.attrs[UK_ETB_SERVICES_DONOR_AGING_RECEIPT] = receipt
     return train
 
 

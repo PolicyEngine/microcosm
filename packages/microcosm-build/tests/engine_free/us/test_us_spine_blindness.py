@@ -125,6 +125,10 @@ _SOURCE_SPINE_PROVENANCE_OWNERS = frozenset(
         # recorded re-application and report-only gate (#1720); exact
         # boundary functions are pinned below.
         "acs_local_aca_take_up.py",
+        # Local-lane ACS-row SNAP take-up from the national state stage,
+        # recorded re-application and release gate (#1712 part B); the
+        # exact boundary function is pinned below.
+        "acs_local_snap_take_up.py",
         # Local-lane ACS-unit voluntary-filing fill (#1720); the exact
         # boundary function is pinned below.
         "acs_local_voluntary_filing.py",
@@ -200,6 +204,8 @@ _SPINE_BLIND_OPERATOR_MODULES = (
     "adult_care.py",
     "alimony.py",
     "capital_gain_details.py",
+    "child_disability.py",
+    "child_disability_donor.py",
     "child_support.py",
     "childcare.py",
     "disability_benefits.py",
@@ -306,6 +312,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Legacy local-lane ACA take-up and plan-ratio assignment and its
         # report-only gate (#1720); outside the registry.
         "acs_local_aca_take_up.py",
+        # Local-lane SNAP take-up from the national state stage and its
+        # release gate (#1712 part B); outside the registry.
+        "acs_local_snap_take_up.py",
         # Legacy local-lane native FS receipt anchor and release gate (#1022);
         # outside the registry.
         "acs_local_receipt_anchors.py",
@@ -335,6 +344,13 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # families' call; tag-free (it selects donor rows through
         # resolve_acs_donor_channel). Outside the registry.
         "acs_local_tax_scale_predictors.py",
+        # Local-lane SNAP asset call of the shared transfer (#1712): the three
+        # liquid assets drawn again on the ACS-only frame after the shared
+        # calls, in a family that also reads household SNAP receipt (donor
+        # receives_snap, ACS FS) from temporary columns its result drops;
+        # tag-free (it selects donor rows through resolve_acs_donor_channel).
+        # Outside the registry.
+        "acs_local_snap_asset_predictors.py",
         # Local-lane voluntary-filing fill of ACS tax units with the donor's
         # SIPP model (#1720); outside the registry.
         "acs_local_voluntary_filing.py",
@@ -491,7 +507,17 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # no population treatment.
         "household_batches.py",
         "immigration.py",
+        # Infant-support release signal (microcosm#1888): grades the age-0
+        # persons' count and records their effective sample size on the
+        # export frame at release weights; reads no spine or support-channel
+        # column and applies no population treatment.
+        "infant_support.py",
         "input_mass.py",
+        # The national export input-mass check's declarations, its current-
+        # build reference record and receipts on the shared rule
+        # (microcosm#2088): weighted totals of input columns, and a count of
+        # nonzero records per column; no population treatment.
+        "input_mass_reference.py",
         # The units and worker plan of the release's population-wide input
         # runs in the shared worker pool; reads no frame and treats no
         # population.
@@ -542,6 +568,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "public_assistance_type_source.py",
         "puf_aggregate_records.py",
         "puf_capital_gains_tail.py",
+        # The PUF donor's declared aging to the build year (microcosm#1248);
+        # it ages donor columns and treats no population.
+        "puf_donor_aging.py",
         "puf_donor_io.py",  # Bounded donor artifact I/O; no population treatment.
         "puf_e01000_reconciliation.py",
         "puf_interest_components.py",
@@ -635,6 +664,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # frame for scoring projection methods; never a build stage, and it
         # treats no release population.
         "survey_backcast.py",
+        # The survey backcast's registered pass rule over the harness's rows and
+        # standard errors; reads no frame and treats no population.
+        "survey_backcast_verdict.py",
         # Engine-free Social Security rows over committed SSA captures and
         # published constants; reads no frame and treats no population.
         "social_security_rows.py",
@@ -4035,6 +4067,37 @@ def test_acs_local_aca_take_up_provenance_is_limited_to_reviewed_boundaries() ->
     assert not _source_spine_accesses(ast.unparse(remaining))
 
 
+def test_acs_local_snap_take_up_provenance_is_limited_to_reviewed_boundaries() -> None:
+    """Pin the ACS-row SNAP take-up boundary (#1712 part B).
+
+    The state targets, month shares, draw keys, state sums, receipt grading
+    and digest read no origin tag. Only ``_origin_masks`` does, four times:
+    it refuses incomplete tags on the SPM-unit, person and household tables
+    and an unknown spine, and picks the ACS SPM units for the stage, the
+    recorded re-application, the assignment export and the gate, and the
+    ACS persons for the stage.
+    """
+
+    source = (_US_RUNTIME / "acs_local_snap_take_up.py").read_text()
+    boundaries = ("_origin_masks",)
+    assert tuple(
+        sorted(caller for caller, _line in _function_callers(source, "spine_column"))
+    ) == tuple(sorted(boundaries * 4))
+    tree = ast.parse(source)
+    remaining = ast.Module(
+        body=[
+            node
+            for node in tree.body
+            if not (
+                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name in boundaries
+            )
+        ],
+        type_ignores=[],
+    )
+    assert not _source_spine_accesses(ast.unparse(remaining))
+
+
 def test_acs_local_receipt_anchors_provenance_is_limited_to_reviewed_boundaries() -> (
     None
 ):
@@ -4216,8 +4279,11 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # sidecar that cps_carried.py splits public and private pensions from
         # (#1068).
         # 89 adds acs_bedrooms.py, which the pool calls before cloning.
-        assert len(runtime_graph) == 89, (
-            f"{tool.name} must reach the pinned 89-module runtime graph; "
+        # 91 adds puf_donor_aging.py, which ages the PUF donor
+        # (microcosm#1248), and target_aging.py, whose projection factors the
+        # donor shares with the targets.
+        assert len(runtime_graph) == 91, (
+            f"{tool.name} must reach the pinned 91-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (

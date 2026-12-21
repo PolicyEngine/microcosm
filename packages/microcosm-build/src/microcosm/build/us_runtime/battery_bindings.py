@@ -12,11 +12,12 @@ to the battery's ``(context, parameters)`` call:
   value;
 - a threshold the gate reads from a module constant is *pinned*: the entry
   declares it, and the binding fails the entry closed unless the declared
-  value equals today's constant. The gate functions stay as they are in this
-  pull request, which adds code and removes nothing (about 25 of their modules
-  are attested by the US seed protocol, so editing them would move its pins).
-  The flip (PR 3) removes the constants and turns each pinned threshold into
-  a routed keyword;
+  value equals today's constant. Once the national release decided through
+  the battery (PR 3d), the constants no tool read in code any more were
+  removed: their gates take those thresholds as required keywords, with no
+  default, so the entry is their only source (:func:`us_declared_thresholds`
+  gives them to a caller outside the battery). A constant that code still
+  reads stays, pinned, until that code decides through the battery too;
 - the gate's own result name is re-minted under the declared one, as
   :class:`~microcosm.build.gate_battery.EvaluatorBinding` does.
 
@@ -54,18 +55,38 @@ from microcosm.build.gates import GateResult
 
 __all__ = [
     "FRAME",
+    "GATE_RETURN_VALUE",
+    "GateReturnValue",
     "ToolNamespace",
     "USCheckBinding",
     "USGateSpec",
     "RETURNS",
-    "us_flag_overrides",
     "declared_value",
     "resolve_reference",
     "us_check_binding",
+    "us_declared_thresholds",
+    "us_entry_thresholds",
 ]
 
 #: The argument source that means "the phase's frame", not an artifact.
 FRAME = "frame"
+
+#: The artifact under which a site hands the battery a :class:`GateReturnValue`
+#: to keep what its gate returned beside the verdict (a receipt, a surface, the
+#: details the site writes), so the site needs no second evaluation.
+GATE_RETURN_VALUE = "gate_return_value"
+
+
+class GateReturnValue:
+    """What one gate returned, kept for the site that evaluated it.
+
+    ``returned`` stays False when the gate refused, raised or did not run.
+    """
+
+    def __init__(self) -> None:
+        self.value: object = None
+        self.returned = False
+
 
 _TOOL = "tool"
 
@@ -167,9 +188,8 @@ class USGateSpec:
             binding reads one as a failure whose line is its message, as
             the shadow reads today's.
         flags: Routed parameter to the tool's argparse destination that
-            sets it per run. The entry declares the parser's default; a
-            build that passes another value is a runtime override, which
-            the shadow records and explains.
+            also sets it per run. The entry declares the parser's default,
+            and the battery grades the entry at the declared value.
         failure_lines: For a ``mapping`` gate, the reference of the function
             that gives the mapping's failure lines, passing or failing, as
             today's verdict reads them, for a gate whose own ``failures`` do
@@ -411,6 +431,9 @@ class USCheckBinding:
             )
         except spec.refusals as refusal:
             return GateResult(name=self.name, passed=False, failures=(str(refusal),))
+        kept = context.artifacts.get(GATE_RETURN_VALUE)
+        if isinstance(kept, GateReturnValue):
+            kept.value, kept.returned = value, True
         value = _verdict_of(
             spec,
             value,
@@ -500,34 +523,26 @@ def _verdict_of(
     )
 
 
-def us_flag_overrides(
-    gates: Any, specs: Sequence[USGateSpec], args: Any
-) -> dict[str, dict[str, dict[str, object]]]:
-    """The declared thresholds this build's flags overrode, by entry id.
+def us_entry_thresholds(gates: Any, entry_id: str) -> dict[str, object]:
+    """The thresholds one entry of ``gates`` declares, as its gate takes them.
 
-    For each ``stage_health`` entry whose gate routes a flag-set threshold,
-    a parsed value that differs from the declared one is an override.
+    A stage that records a threshold its entry's gate grades against (a
+    receipt's share band, say) reads it here when the check file is the
+    threshold's only source, so the receipt holds the value the battery
+    hands the gate.
     """
 
-    by_check = {spec.check: spec for spec in specs}
-    overrides: dict[str, dict[str, dict[str, object]]] = {}
-    for entry in gates.gates:
-        if entry.gate != "stage_health":
-            continue
-        spec = by_check.get(entry.parameters.get("check"))
-        if spec is None:
-            continue
-        for key, destination in spec.flags.items():
-            if not hasattr(args, destination):
-                continue
-            runtime = getattr(args, destination)
-            declared = entry.parameters.get(key)
-            if not _same(declared, runtime):
-                overrides.setdefault(entry.id, {})[key] = {
-                    "declared": declared_value(declared),
-                    "runtime": declared_value(runtime),
-                }
-    return overrides
+    entries = [entry for entry in gates.gates if entry.id == entry_id]
+    if len(entries) != 1:
+        raise ValueError(
+            f"the check file declares {len(entries)} entries {entry_id!r}; "
+            "expected one."
+        )
+    return {
+        key: _routed(value)
+        for key, value in entries[0].parameters.items()
+        if key != "check"
+    }
 
 
 def us_check_binding(
@@ -571,22 +586,29 @@ def _frame_check(
     legacy_name: str,
     gate: str,
     module: str,
-    *constants: str,
+    *thresholds: str,
 ) -> USGateSpec:
-    """A signal gate over the stage frame, called as the tool calls it."""
+    """A signal gate over the stage frame, called as the tool calls it.
+
+    A threshold named in lower case is a keyword the gate takes, routed from
+    the entry parameter of that name; one named as a module constant is
+    pinned to it.
+    """
 
     return USGateSpec(
         check=check,
         legacy_name=legacy_name,
         gate=f"tool:{gate}",
         positional=(FRAME,),
-        pinned=_pins(module, *constants),
+        parameters=frozenset(name for name in thresholds if name.islower()),
+        pinned=_pins(module, *(name for name in thresholds if not name.islower())),
     )
 
 
 #: The frame signal gates both the base builder and the national release
-#: run, keyed by check: (legacy name, gate function, module, pinned
-#: constants). Each tool calls its own global of the same name.
+#: run, keyed by check: (legacy name, gate function, module, thresholds: the
+#: keywords it takes, and the module constants it still reads). Each tool
+#: calls its own global of the same name.
 _SHARED_FRAME_SIGNALS: Mapping[str, tuple[str, str, str, tuple[str, ...]]] = (
     MappingProxyType(
         {
@@ -595,23 +617,23 @@ _SHARED_FRAME_SIGNALS: Mapping[str, tuple[str, str, str, tuple[str, ...]]] = (
                 "us_relationship_inputs_signal_gate",
                 "relationship_inputs",
                 (
-                    "_HOUSEHOLD_HEAD_SHARE_BAND",
-                    "_SEPARATED_SHARE_BAND",
-                    "_SURVIVING_SPOUSE_SHARE_BAND",
-                    "_UNMARRIED_PARTNER_SHARE_BAND",
+                    "household_head_share_band",
+                    "separated_share_band",
+                    "surviving_spouse_share_band",
+                    "unmarried_partner_share_band",
                 ),
             ),
             "spm_independence_role_signal": (
                 "spm_independence_role_signal",
                 "us_spm_independence_role_signal_gate",
                 "spm_independence_role",
-                ("_ROLE_SHARE_BAND", "_MINOR_ROLE_SHARE_BAND"),
+                ("role_share_band", "minor_role_share_band"),
             ),
             "medicare_take_up_input_signal": (
                 "medicare_take_up_input_signal",
                 "us_medicare_take_up_signal_gate",
                 "medicare_take_up",
-                ("_WEIGHTED_ENROLLED_SHARE_BAND", "_CHANNEL_ENROLLED_SHARE_BAND"),
+                ("weighted_enrolled_share_band", "channel_enrolled_share_band"),
             ),
             "housing_inputs_signal": (
                 "housing_inputs_signal",
@@ -624,17 +646,17 @@ _SHARED_FRAME_SIGNALS: Mapping[str, tuple[str, str, str, tuple[str, ...]]] = (
                 "us_eligibility_inputs_signal_gate",
                 "eligibility_inputs",
                 (
-                    "_DISABLED_SHARE_BAND",
-                    "_FULL_TIME_STUDENT_SHARE_BAND",
-                    "_PARENT_SHARE_BAND",
-                    "_VETERANS_BENEFITS_SHARE_BAND",
+                    "disabled_share_band",
+                    "full_time_student_share_band",
+                    "parent_share_band",
+                    "veterans_benefits_share_band",
                 ),
             ),
             "pregnancy_signal": (
                 "pregnancy_signal",
                 "us_pregnancy_signal_gate",
                 "pregnancy",
-                ("_PREGNANT_SHARE_BAND",),
+                ("pregnant_share_band",),
             ),
             "wic_claim_input_signal": (
                 "wic_claim_input_signal",
@@ -653,8 +675,8 @@ _SHARED_FRAME_SIGNALS: Mapping[str, tuple[str, str, str, tuple[str, ...]]] = (
                 "us_prior_year_income_signal_gate",
                 "prior_year_income",
                 (
-                    "_PREVIOUS_YEAR_AVAILABLE_SHARE_BAND",
-                    "_SELF_EMPLOYMENT_NONZERO_SHARE_BAND",
+                    "previous_year_available_share_band",
+                    "self_employment_nonzero_share_band",
                 ),
             ),
             "prior_year_income_source_reconciliation": (
@@ -668,22 +690,22 @@ _SHARED_FRAME_SIGNALS: Mapping[str, tuple[str, str, str, tuple[str, ...]]] = (
                 "us_qbi_inputs_signal_gate",
                 "qbi_inputs",
                 (
-                    "_BOOLEAN_SHARE_BANDS",
-                    "_NUMERIC_NONZERO_SHARE_BANDS",
-                    "_INVARIANT_ATOL",
+                    "boolean_share_bands",
+                    "numeric_nonzero_share_bands",
+                    "invariant_atol",
                 ),
             ),
             "farm_business_income_signal": (
                 "farm_business_income_signal",
                 "us_farm_business_income_signal_gate",
                 "farm_business_income",
-                ("_NONZERO_SHARE_BANDS",),
+                ("nonzero_share_bands",),
             ),
             "domestic_production_ald_signal": (
                 "domestic_production_ald_signal",
                 "us_domestic_production_ald_signal_gate",
                 "domestic_production",
-                ("_DOMESTIC_PRODUCTION_ALD_POSITIVE_SHARE_BAND",),
+                ("domestic_production_ald_positive_share_band",),
             ),
             "child_support_inputs_signal": (
                 "child_support_inputs_signal",
@@ -708,33 +730,33 @@ _SHARED_FRAME_SIGNALS: Mapping[str, tuple[str, str, str, tuple[str, ...]]] = (
                 "us_weeks_unemployed_signal_gate",
                 "weeks_unemployed",
                 (
-                    "_CHANNEL_POSITIVE_SHARE_BANDS",
-                    "_CHANNEL_WEIGHTED_MEAN_WEEKS_BANDS",
+                    "channel_positive_share_bands",
+                    "channel_weighted_mean_weeks_bands",
                 ),
             ),
             "educator_expense_signal": (
                 "educator_expense_signal",
                 "us_educator_expense_signal_gate",
                 "educator_expenses",
-                ("_OVERALL_POSITIVE_SHARE_BAND", "_PUF_POSITIVE_SHARE_BAND"),
+                ("overall_positive_share_band", "puf_positive_share_band"),
             ),
             "form_4952_election_signal": (
                 "form_4952_election_signal",
                 "us_form_4952_election_signal_gate",
                 "form_4952",
-                ("_OVERALL_POSITIVE_SHARE_BAND", "_PUF_POSITIVE_SHARE_BAND"),
+                ("overall_positive_share_band", "puf_positive_share_band"),
             ),
             "salt_refund_income_signal": (
                 "salt_refund_income_signal",
                 "us_salt_refund_income_signal_gate",
                 "salt_refund_income",
-                ("_OVERALL_POSITIVE_SHARE_BAND", "_PUF_POSITIVE_SHARE_BAND"),
+                ("overall_positive_share_band", "puf_positive_share_band"),
             ),
             "capital_gain_details_signal": (
                 "capital_gain_details_signal",
                 "us_capital_gain_details_signal_gate",
                 "capital_gain_details",
-                ("_SIGNAL_BANDS",),
+                ("signal_bands",),
             ),
             "childcare_inputs_signal": (
                 "childcare_inputs_signal",
@@ -758,19 +780,19 @@ _SHARED_FRAME_SIGNALS: Mapping[str, tuple[str, str, str, tuple[str, ...]]] = (
                 "alimony_inputs_signal",
                 "us_alimony_signal_gate",
                 "alimony",
-                ("_NONZERO_SHARE_BAND",),
+                ("nonzero_share_band",),
             ),
             "casualty_loss_signal": (
                 "casualty_loss_signal",
                 "us_casualty_loss_signal_gate",
                 "casualty_losses",
-                ("_CASUALTY_LOSS_NONZERO_SHARE_BAND",),
+                ("casualty_loss_nonzero_share_band",),
             ),
             "misc_itemized_signal": (
                 "misc_itemized_signal",
                 "us_misc_itemized_signal_gate",
                 "misc_itemized",
-                ("_MISC_ITEMIZED_NONZERO_SHARE_BAND",),
+                ("misc_itemized_nonzero_share_band",),
             ),
             "retirement_contributions_signal": (
                 "retirement_contributions_signal",
@@ -782,7 +804,7 @@ _SHARED_FRAME_SIGNALS: Mapping[str, tuple[str, str, str, tuple[str, ...]]] = (
                 "retirement_distributions_signal",
                 "us_retirement_distributions_signal_gate",
                 "retirement_distributions",
-                ("_NONZERO_SHARE_BANDS",),
+                ("nonzero_share_bands",),
             ),
             "education_inputs_signal": (
                 "education_inputs_signal",
@@ -870,6 +892,21 @@ _PUMA_LADDER_KEYWORDS = frozenset(
     {"assign_tract", "nyc_share_bounds", "nyc_share_of_new_york_bounds"}
 )
 
+#: The pool and the national release call the same gate for their own period.
+_IMMIGRATION_COMPOSITION = USGateSpec(
+    check="immigration_composition",
+    legacy_name="immigration_composition",
+    gate="tool:us_immigration_composition_gate",
+    positional=(FRAME,),
+    arguments={"time_period": "time_period"},
+    pinned=_pins(
+        "immigration",
+        "_NON_CITIZEN_SHARE_BAND",
+        "_UNDOCUMENTED_ANCHOR_RELATIVE_BAND",
+        "_HUMANITARIAN_TARGET_RELATIVE_BAND",
+    ),
+)
+
 
 def _us_pool_specs() -> tuple[USGateSpec, ...]:
     return (
@@ -919,6 +956,7 @@ def _us_pool_specs() -> tuple[USGateSpec, ...]:
                 "_MASS_RTOL",
             ),
         ),
+        _IMMIGRATION_COMPOSITION,
     )
 
 
@@ -929,15 +967,8 @@ def _tool_pins(*constants: str) -> dict[str, str]:
 
 
 #: Frame signal gates only the national release runs: (check, legacy name,
-#: gate, module, pinned constants).
+#: gate, module, thresholds as :data:`_SHARED_FRAME_SIGNALS` gives them).
 _NATIONAL_FRAME_SIGNALS: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] = (
-    (
-        "immigration_composition",
-        "immigration_composition",
-        "us_immigration_composition_gate",
-        "immigration",
-        ("_NON_CITIZEN_SHARE_BAND", "_UNDOCUMENTED_ANCHOR_RELATIVE_BAND"),
-    ),
     (
         "take_up_signal",
         "take_up_signal",
@@ -964,14 +995,14 @@ _NATIONAL_FRAME_SIGNALS: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] 
         "snap_discretionary_exemption_signal",
         "us_snap_discretionary_exemption_signal_gate",
         "snap_discretionary_exemption",
-        ("_EXEMPT_SHARE_BAND",),
+        ("exempt_share_band",),
     ),
     (
         "ssi_disability_criteria_signal",
         "ssi_disability_criteria_signal",
         "us_ssi_disability_criteria_signal_gate",
         "ssi_disability_criteria",
-        ("_TRUE_SHARE_BAND",),
+        ("true_share_band",),
     ),
     (
         "sipp_head_start_signal",
@@ -992,28 +1023,28 @@ _NATIONAL_FRAME_SIGNALS: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] 
         "scf_education_debt_signal",
         "us_scf_education_debt_signal_gate",
         "scf_education_debt",
-        ("_BORROWER_HOUSEHOLD_SHARE_BAND",),
+        ("borrower_household_share_band",),
     ),
     (
         "cps_educational_attainment_signal",
         "cps_educational_attainment_signal",
         "us_cps_educational_attainment_signal_gate",
         "educational_attainment",
-        ("_LESS_THAN_HIGH_SCHOOL_SHARE_BAND", "_BACHELORS_OR_HIGHER_SHARE_BAND"),
+        ("less_than_high_school_share_band", "bachelors_or_higher_share_band"),
     ),
     (
         "sipp_vehicles_signal",
         "sipp_vehicles_signal",
         "us_sipp_vehicles_signal_gate",
         "sipp_vehicles",
-        ("_OWNED_NONZERO_SHARE_BAND", "_VALUE_NONZERO_SHARE_BAND"),
+        ("_OWNED_NONZERO_SHARE_BAND", "value_nonzero_share_band"),
     ),
     (
         "voluntary_filing_signal",
         "voluntary_filing_signal",
         "us_voluntary_filing_signal_gate",
         "voluntary_filing",
-        ("_TRUE_SHARE_BAND",),
+        ("true_share_band",),
     ),
     (
         "sipp_tips_signal",
@@ -1116,6 +1147,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             "wic_claim_input_signal",
             "esi_premiums_signal",
         ),
+        _IMMIGRATION_COMPOSITION,
         *(
             _frame_check(check, legacy, gate, module, *constants)
             for check, legacy, gate, module, constants in _NATIONAL_FRAME_SIGNALS
@@ -1133,7 +1165,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             legacy_name="reported_coverage_vintage_signal",
             gate="tool:us_reported_coverage_vintage_signal_gate",
             positional=(FRAME,),
-            pinned=_pins("cps_carried", "US_REPORTED_COVERAGE_VINTAGE_GATE_MIN_ROWS"),
+            parameters=frozenset({"us_reported_coverage_vintage_gate_min_rows"}),
         ),
         USGateSpec(
             check="scf_wealth_signal",
@@ -1141,17 +1173,18 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             gate="tool:us_scf_wealth_signal_gate",
             positional=(FRAME,),
             arguments={"require_sipp_blend": "scf_require_sipp_blend"},
-            pinned=_pins(
-                "scf_wealth",
-                "_BANK_NONZERO_SHARE_BAND",
-                "_STOCK_NONZERO_SHARE_BAND",
-                "_BOND_NONZERO_SHARE_BAND",
-                "_NET_WORTH_NONZERO_SHARE_BAND",
-                "_NET_WORTH_POSITIVE_SHARE_BAND",
-                "_NET_WORTH_NEGATIVE_SHARE_BAND",
-                "_SCF_SOURCE_SHARE_BAND",
-                "_BANK_LOW_TAIL_THRESHOLD",
+            parameters=frozenset(
+                {
+                    "bank_nonzero_share_band",
+                    "stock_nonzero_share_band",
+                    "bond_nonzero_share_band",
+                    "net_worth_nonzero_share_band",
+                    "net_worth_positive_share_band",
+                    "net_worth_negative_share_band",
+                    "scf_source_share_band",
+                }
             ),
+            pinned=_pins("scf_wealth", "_BANK_LOW_TAIL_THRESHOLD"),
         ),
         USGateSpec(
             check="ssi_take_up",
@@ -1181,22 +1214,6 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             gate="tool:us_snap_state_take_up_gate",
             positional=("snap_state_take_up_diagnostics",),
             parameters=frozenset({"tolerance"}),
-        ),
-        USGateSpec(
-            check="input_mass_parity",
-            legacy_name="input_mass_parity",
-            gate="tool:us_input_mass_parity_gate",
-            positional=("candidate_input_mass_totals", "reference_input_mass_totals"),
-            arguments={
-                "carriers": "input_mass_carriers",
-                "candidate_name": "input_mass_candidate_name",
-                "reference_name": "input_mass_reference_name",
-            },
-            parameters=frozenset({"relative_tolerance", "minimum_reference_total"}),
-            flags={
-                "relative_tolerance": "input_mass_relative_tolerance",
-                "minimum_reference_total": "input_mass_minimum_reference_total",
-            },
         ),
         USGateSpec(
             check="degenerate_input_signal",
@@ -1256,7 +1273,6 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
                     "base_population_gate",
                     "incumbent_diagnostics",
                     "immigration_gate",
-                    "input_mass_reference_gate",
                     "degenerate_input_gate",
                     "ecps_parity_gate",
                     "hours_worked_gate",
@@ -1266,6 +1282,10 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
                     "reported_coverage_vintage_gate",
                     "snap_discretionary_exemption_gate",
                     "target_registry",
+                    # A sample build's record of the checks it reports as
+                    # information, which takes the target-fit parts; None on
+                    # a full build.
+                    "sample_checks",
                 )
             },
             # The cap on a critical target that improves on the incumbent. Each
@@ -1309,19 +1329,55 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             ),
         ),
         USGateSpec(
+            # The export frame at the release weights, the calibrated target
+            # surface (for the PEP age-0 target) and the base frame, whose
+            # weights give the starting ESS (microcosm#1888).
+            check="infant_support_signal",
+            legacy_name="infant_support_signal",
+            gate="tool:us_infant_support_signal_gate",
+            positional=(FRAME,),
+            arguments={
+                "target_registry": "target_registry",
+                "starting_frame": "base_frame",
+                "period": "period",
+            },
+            parameters=frozenset({"age_0_target_relative_tolerance"}),
+        ),
+        USGateSpec(
+            # The current build of the national line, on the shared rule
+            # (microcosm#2088): every value is pinned, so the declared values
+            # and the values the gate reads move together.
             check="export_input_mass_parity",
             legacy_name="input_mass_parity",
             gate="tool:_export_input_mass_gate",
-            positional=(FRAME, "base_frame"),
+            positional=(FRAME, "export_input_mass_reference"),
             arguments={
-                "reference_frame": "export_input_mass_reference_frame",
-                "reference_name": "export_input_mass_reference_name",
                 "reviewed_exclusions": "export_input_mass_reviewed_exclusions",
             },
-            parameters=frozenset({"relative_tolerance", "minimum_reference_total"}),
-            flags={
-                "relative_tolerance": "input_mass_relative_tolerance",
-                "minimum_reference_total": "input_mass_minimum_reference_total",
+            pinned={
+                parameter: f"{_US}.input_mass_reference:{constant}"
+                for parameter, constant in (
+                    ("reference", "US_INPUT_MASS_REFERENCE_NAME"),
+                    (
+                        "reference_registry",
+                        "US_INPUT_MASS_REFERENCE_REGISTRY_DECLARATION",
+                    ),
+                    ("relative_tolerance", "US_EXPORT_INPUT_MASS_RELATIVE_TOLERANCE"),
+                    (
+                        "minimum_reference_total",
+                        "US_EXPORT_INPUT_MASS_MINIMUM_REFERENCE_TOTAL",
+                    ),
+                    (
+                        "maximum_relative_drop",
+                        "US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP",
+                    ),
+                    (
+                        "reviewed_exclusions_resource",
+                        "US_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE",
+                    ),
+                    ("structural_columns", "US_INPUT_MASS_STRUCTURAL_COLUMNS"),
+                    ("comparison_terms", "US_INPUT_MASS_TERMS_DECLARATION"),
+                )
             },
         ),
         USGateSpec(
@@ -1348,6 +1404,15 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
     )
 
 
+#: The receipt-accounting tolerances the ACS local lane's SSI and Medicaid
+#: and ACA take-up gates both take as keywords: how far a receipt residual
+#: may sit from its count minus the donor contribution, and a saturated
+#: delivery from its capacity.
+_LOCAL_TAKE_UP_TOLERANCES = frozenset(
+    {"residual_relative_tolerance", "saturated_relative_tolerance"}
+)
+
+
 def _us_local_specs() -> tuple[USGateSpec, ...]:
     refuses = (SystemExit,)
     return (
@@ -1369,7 +1434,9 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             # The tool calls the gate at its default tolerance.
             pinned=_pins("acs_inputs", "ACS_SELF_EMPLOYMENT_IDENTITY_TOLERANCE"),
             refusals=refuses,
-            returns="receipt",
+            # The refusal returns the passing gate, whose details package
+            # records for the bytes it ships.
+            returns="result",
         ),
         USGateSpec(
             check="ssi_medicaid_take_up_signal",
@@ -1377,16 +1444,11 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             gate="tool:acs_local_ssi_medicaid_take_up_signal_gate",
             positional=(FRAME,),
             arguments={"receipt": "ssi_medicaid_receipt"},
-            pinned={
-                **_pins(
-                    "acs_local_ssi_medicaid_take_up",
-                    "_RESIDUAL_RELATIVE_TOLERANCE",
-                    "_SATURATED_RELATIVE_TOLERANCE",
-                    "ACS_LOCAL_SSI_BAND_RELATIVE_TOLERANCE",
-                ),
-                # The receipt's Medicaid re-grade runs at the gate's default.
-                **_pins("medicaid_take_up", "US_MEDICAID_ENROLLMENT_TOLERANCE"),
-            },
+            # The lane's own tolerances: the check file is their only source.
+            parameters=_LOCAL_TAKE_UP_TOLERANCES
+            | {"acs_local_ssi_band_relative_tolerance"},
+            # The receipt's Medicaid re-grade runs at the gate's default.
+            pinned=_pins("medicaid_take_up", "US_MEDICAID_ENROLLMENT_TOLERANCE"),
         ),
         # microcosm#1720: report-only, so the entry is diagnostic and the
         # tool never stops on its verdict.
@@ -1396,12 +1458,20 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             gate="tool:acs_local_aca_take_up_signal_gate",
             positional=(FRAME,),
             arguments={"receipt": "aca_receipt"},
-            pinned=_pins(
-                "acs_local_aca_take_up",
-                "_RESIDUAL_RELATIVE_TOLERANCE",
-                "_SATURATED_RELATIVE_TOLERANCE",
-                "ACS_LOCAL_ACA_RETURNS_RELATIVE_TOLERANCE",
-            ),
+            parameters=_LOCAL_TAKE_UP_TOLERANCES
+            | {"acs_local_aca_returns_relative_tolerance"},
+        ),
+        # microcosm#1712 part B: the national SNAP stage on the ACS rows.
+        USGateSpec(
+            check="snap_take_up_signal",
+            legacy_name="acs_local_snap_take_up_signal",
+            gate="tool:acs_local_snap_take_up_signal_gate",
+            positional=(FRAME,),
+            arguments={"receipt": "snap_receipt"},
+            # The lane's own threshold: the check file is its only source.
+            parameters=frozenset({"residual_relative_tolerance"}),
+            # The receipt's state re-grade runs at the national tolerance.
+            pinned=_pins("snap_state_take_up", "US_SNAP_CASELOAD_TOLERANCE"),
         ),
         # The calibrated artifact's gates at finalize, and package's re-checks.
         USGateSpec(
@@ -1440,16 +1510,20 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             legacy_name="acs_local_take_up_signal",
             gate="tool:acs_local_take_up_signal_gate",
             positional=(FRAME,),
+            # The lane's own thresholds: the check file is their only source.
+            parameters=frozenset(
+                {
+                    "medicare_aged_share_floor",
+                    "discretionary_share_factors",
+                    "head_start_share_factors",
+                }
+            ),
             pinned={
-                **_pins(
-                    "acs_local_take_up",
-                    "_MEDICARE_AGED_SHARE_FLOOR",
-                    "_SHARE_BANDS",
-                    "_DISCRETIONARY_SHARE_FACTORS",
-                ),
-                # Head Start: the ACS share's factors around the donor's, and
-                # the donor share's own band, as the national entry pins it.
-                **_pins("acs_local_vehicles_head_start", "_HEAD_START_SHARE_FACTORS"),
+                # The share bands (TANF's): the shared take-up bands, which
+                # other entries pin too.
+                **_pins("acs_local_take_up", "_SHARE_BANDS"),
+                # The donor Head Start share's own band, as the national entry
+                # pins it.
                 **_pins("sipp_head_start", "_ELIGIBLE_TAKE_UP_SHARE_BAND"),
             },
         ),
@@ -1458,13 +1532,9 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             legacy_name="acs_local_immigration_signal",
             gate="tool:acs_local_immigration_signal_gate",
             positional=(FRAME,),
-            # The ACS spine's non-citizen band, and the whole file's
-            # composition gate, as the national entry pins them.
-            pinned=_pins(
-                "immigration",
-                "_NON_CITIZEN_SHARE_BAND",
-                "_UNDOCUMENTED_ANCHOR_RELATIVE_BAND",
-            ),
+            arguments={"time_period": "time_period"},
+            # The ACS spine's non-citizen band and the whole file's gate.
+            pinned=_IMMIGRATION_COMPOSITION.pinned,
         ),
         USGateSpec(
             check="work_disability_signal",
@@ -1569,13 +1639,15 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             # A blocking collapse records its counts but no failure line.
             failure_lines="tool:district_ess_collapse_failures",
         ),
+        # Package's two publisher checks return the gate entry the release's
+        # gate summary records, so the binding keeps it as the verdict.
         USGateSpec(
             check="stored_inputs",
             legacy_name="stored_inputs",
             gate="tool:_require_stored_inputs",
             positional=("calibrated_h5",),
             refusals=refuses,
-            returns="receipt",
+            returns="mapping",
         ),
         USGateSpec(
             check="work_experience_inputs",
@@ -1592,7 +1664,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             gate="tool:_require_spm_measurement",
             positional=(FRAME,),
             refusals=refuses,
-            returns="receipt",
+            returns="mapping",
         ),
     )
 
@@ -1629,3 +1701,53 @@ def us_gate_registry(scope: str, *, tool: ToolNamespace) -> dict[str, GateBindin
     """
 
     return us_check_binding("stage_health", us_gate_specs(scope), tool=tool)
+
+
+def us_declared_thresholds(entry_id: str) -> dict[str, object]:
+    """An entry's thresholds in ``us/gates.json``, as its gate takes them.
+
+    The battery routes each threshold a gate takes as a keyword from the
+    entry's parameter of the same name, and a gate whose module constant
+    went (microcosm#1585 item 11, PR 3d) has no default left in code. A
+    caller outside the battery, such as a receipt script or a test, calls
+    the gate with these to evaluate it at the declared values. A threshold
+    the binding pins to a constant is not among them: the gate reads it.
+
+    Raises:
+        ValueError: No entry has ``entry_id``, or its ``check`` names no
+            gate of its scope.
+    """
+
+    from microcosm.build.us_runtime.gate_scopes import (
+        US_GATE_SCOPES,
+        us_gates_manifest,
+    )
+
+    entry = next(
+        (gate for gate in us_gates_manifest().gates if gate.id == entry_id), None
+    )
+    if entry is None:
+        raise ValueError(f"us/gates.json declares no entry {entry_id!r}.")
+    scope = next(
+        (
+            name
+            for name, owner in US_GATE_SCOPES.items()
+            if entry_id.startswith(owner.prefix)
+        ),
+        None,
+    )
+    check = entry.parameters.get("check")
+    spec = (
+        None
+        if scope is None
+        else next((spec for spec in us_gate_specs(scope) if spec.check == check), None)
+    )
+    if spec is None:
+        raise ValueError(
+            f"{entry_id}: check {check!r} names no gate of scope {scope!r}."
+        )
+    return {
+        key: _routed(entry.parameters[key])
+        for key in sorted(spec.parameters)
+        if key in entry.parameters
+    }

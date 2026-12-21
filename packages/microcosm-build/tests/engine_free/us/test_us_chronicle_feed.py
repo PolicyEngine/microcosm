@@ -34,8 +34,8 @@ from test_support.paths import paths_for
 _TEST_PATHS = paths_for("microcosm-build")
 
 _ROOT = _TEST_PATHS.repository
-_CHRONICLE_COMMIT = "00151520f356529d93725ccda1167d9fa2cb6454"
-_FACTS_SHA256 = "0211cf41883fa865e0c63e5d45a607fde498cf842c9ccca2c6978ee753017fc0"
+_CHRONICLE_COMMIT = "b3e7b412fafea1b480a7741db7e59079f85ea02f"
+_FACTS_SHA256 = "cff73fb0f2caab31e68c05b13b24a802f83dc5342258697c70c6866aee921817"
 _SCHEMA_SHA256 = "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970"
 
 
@@ -58,7 +58,7 @@ def test_pin_records_the_rebuilt_bare_feed() -> None:
     assert pin.source_repo == "PolicyEngine/chronicle"
     assert pin.source_commit == _CHRONICLE_COMMIT
     assert pin.scope == "us_fiscal_targets"
-    assert pin.fact_row_count == 82695
+    assert pin.fact_row_count == 83816
     assert pin.facts_sha256 == _FACTS_SHA256
     assert pin.consumer_fact_schema_versions == ("chronicle.consumer_fact.v5",)
     assert pin.consumer_fact_schema_sha256 == _SCHEMA_SHA256
@@ -270,7 +270,9 @@ def test_scope_names_every_pinned_pair_once() -> None:
     # chronicle#472 and chronicle#473 (microcosm#1760). The district targets
     # (microcosm#1731) added 441 at the same commit: the district file's three
     # AGI classes from $100,000 up, the 437 ACS S0101 district age record sets
-    # and the ACS B11001 district households record set.
+    # and the ACS B11001 district households record set. The re-pin to
+    # Chronicle b3e7b412 (microcosm#2147) keeps the pairs: its new rows are in
+    # record sets already in the scope.
     assert len(scope["pairs"]) == 1200 == raw["pair_count"]
     # 62 package runs, plus the B4923C package in its three years (#454),
     # plus the six packages/ed_fsa packages at build year 2026 (#1074). The

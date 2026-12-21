@@ -34,7 +34,7 @@ from microcosm.fit import (
 from microcosm.fit.qrf import (
     _GATE_BALANCE_TOLERANCE,
     _fit_gate_calibration,
-    _make_gate,
+    _fit_gate_classifier,
     _stratified_folds,
 )
 
@@ -109,7 +109,13 @@ def test_an_unknown_gate_calibration_is_refused() -> None:
 
 
 def test_cross_fitted_gate_draws_a_rare_class_at_its_held_out_rate() -> None:
-    """Off the training rows the in-sample gate under-predicts; cross-fitting does not."""
+    """Off the training rows both gates draw a rare class near its rate.
+
+    The gate stops boosting on held-out rows before it memorises the rare
+    rows, so the in-sample gate no longer under-predicts the class off them:
+    scikit-learn's default classifier drew it at under 60% of its rate here
+    (microcosm#2040).
+    """
     table, columns = _rare_positive_table()
     train, held_out = table.iloc[:2000], table.iloc[2000:]
     weights = held_out["weight"].to_numpy()
@@ -124,7 +130,7 @@ def test_cross_fitted_gate_draws_a_rare_class_at_its_held_out_rate() -> None:
         )
         for calibration in (IN_SAMPLE, CROSS_FITTED)
     }
-    assert means[IN_SAMPLE] < 0.6 * rate
+    assert means[IN_SAMPLE] == pytest.approx(rate, rel=0.25)
     assert means[CROSS_FITTED] == pytest.approx(rate, rel=0.25)
 
 
@@ -438,35 +444,30 @@ def test_the_calibration_balances_every_class(seed, classes, scale, n) -> None:
 @PROPERTY
 @given(seed=st.integers(0, 2**31 - 2), n=st.integers(30, 90))
 def test_the_default_gate_is_the_in_sample_classifier(seed, n) -> None:
-    """The default path fits exactly the classifier it always did, groups unused."""
+    """The default path fits one classifier on its rows; groups only set its held-out rows."""
     table = _two_class_table(n, seed=seed % 1000)
     x = table.loc[:, ["x", "z"]].to_numpy()
     labels = (table["target"].to_numpy() > 0).astype(int)
+    weights = table["weight"].to_numpy()
     default = RegimeGatedQRF(n_estimators=2, seed=seed).fit(
         table, ["x", "z"], ["target"], weights="weight"
     )
     gate = default._target_models["target"].gate
     assert type(gate) is HistGradientBoostingClassifier
-    fresh = _make_gate(gate.random_state).fit(
-        x, labels, sample_weight=table["weight"].to_numpy()
-    )
+    fresh = _fit_gate_classifier(gate.random_state, x, labels, weights)
     np.testing.assert_array_equal(gate.predict_proba(x), fresh.predict_proba(x))
     assert default.gate_outcomes() == {"target": GateOutcome.IN_SAMPLE}
+    groups = np.arange(n) // 3
     grouped = RegimeGatedQRF(n_estimators=2, seed=seed).fit(
-        table,
-        ["x", "z"],
-        ["target"],
-        weights="weight",
-        groups=np.arange(n) // 3,
+        table, ["x", "z"], ["target"], weights="weight", groups=groups
     )
-    uniforms = {
-        "quantiles": {"target": np.linspace(0.0, 0.99, n)},
-        "sign_uniforms": {"target": np.random.default_rng(seed).random(n)},
-    }
-    pd.testing.assert_frame_equal(
-        default.predict_from_uniforms(table, **uniforms),
-        grouped.predict_from_uniforms(table, **uniforms),
+    grouped_gate = grouped._target_models["target"].gate
+    assert grouped_gate.random_state == gate.random_state
+    fresh_grouped = _fit_gate_classifier(gate.random_state, x, labels, weights, groups)
+    np.testing.assert_array_equal(
+        grouped_gate.predict_proba(x), fresh_grouped.predict_proba(x)
     )
+    assert grouped.gate_outcomes() == {"target": GateOutcome.IN_SAMPLE}
 
 
 @PROPERTY
@@ -486,8 +487,9 @@ def test_grouped_folds_never_split_a_group(seed, groups, classes) -> None:
 
 
 def test_a_grouped_chain_locks_its_grouping() -> None:
-    table = _two_class_table(60, seed=4)
-    table["household"] = np.arange(60) // 3
+    # Enough rows that each fold gate has leaves of the gate's minimum size.
+    table = _two_class_table(300, seed=4)
+    table["household"] = np.arange(300) // 3
     model = RegimeGatedQRF(n_estimators=2, seed=9, gate_calibration=CROSS_FITTED)
     ungrouped = model.start_chain(table, ["x", "z"], ["target"], weights="weight")
     assert "groups_sha256" not in ungrouped.to_dict()

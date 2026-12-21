@@ -15,7 +15,6 @@ import enum
 import importlib.util
 import json
 import pickle
-import tracemalloc
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -31,6 +30,10 @@ from test_support.microcosm_build.frame_contents import (
     platform_independent_floats,
     with_platform_independent_floats,
     with_receipts,
+)
+from test_support.microcosm_build.traced_memory import traced_peak_bytes
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    armed_local_gate_battery,
 )
 from test_support.paths import paths_for
 
@@ -59,6 +62,8 @@ class _MaritalStatus(enum.Enum):
 _INPUTS = {
     "age": (0, int),
     "employment_income": (0.0, float),
+    "taxable_public_pension_income": (0.0, float),
+    "taxable_federal_pension_income": (0.0, float),
     "rental_income": (0.0, float),
     "own_children_in_household": (0, int),
     "has_marketplace_health_coverage": (False, bool),
@@ -105,6 +110,8 @@ def _staging_frame(
     acs_household = household_ids % 3 != 0
     acs_person = np.repeat(acs_household, members)
     spine = np.where(acs_person, "acs_2024_1yr", "asec_puf")
+    # The first person in household 2 survives the development sample.
+    pensioner = np.arange(persons) == members[0]
 
     def with_nulls(values, rate):
         values = np.asarray(values, dtype=np.float64).copy()
@@ -128,6 +135,8 @@ def _staging_frame(
         "person_spine": pd.array(spine, dtype=_STRINGS),
         "age": generator.integers(0, 90, persons),
         "employment_income": generator.normal(30_000, 9_000, persons),
+        "taxable_public_pension_income": np.where(pensioner, 800.0, 0.0),
+        "taxable_federal_pension_income": np.where(pensioner, 200.0, 0.0),
         "rental_income": with_nulls(generator.normal(500, 100, persons), 0.4),
         "own_children_in_household": with_nulls(generator.integers(0, 3, persons), 0.3),
         "has_marketplace_health_coverage": nullable_flags(0.5),
@@ -273,6 +282,7 @@ def _install_stand_ins(
     inputs=None,
     formula_owned=None,
 ):
+    from microcosm.build.gates import GateResult
     from microcosm.data import stored_inputs
 
     inputs = _INPUTS if inputs is None else inputs
@@ -312,9 +322,26 @@ def _install_stand_ins(
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
         "_require_local_hours",
-        "_require_acs_self_employment_identity",
     ):
         monkeypatch.setattr(module, name, lambda *a, **k: None)
+    # Its gate battery binding reads the passing gate the check returns.
+    monkeypatch.setattr(
+        module,
+        "_require_acs_self_employment_identity",
+        lambda *a, **k: GateResult(name="acs_self_employment_identity", passed=True),
+    )
+    # The calibrate stage arms the gate battery its write's checks go through
+    # (microcosm#1585 item 11); each write here arms its own, as each
+    # calibrate run does.
+    write = module._write_calibrated_artifact
+
+    def write_under_a_gate_battery(args, *positional, **keywords):
+        with armed_local_gate_battery(module, args.checkpoint_dir):
+            return write(args, *positional, **keywords)
+
+    monkeypatch.setattr(
+        module, "_write_calibrated_artifact", write_under_a_gate_battery
+    )
     monkeypatch.setattr(
         module, "_recorded_take_up", lambda identity: {"seed": 7, "assigned_sha256": ""}
     )
@@ -334,6 +361,13 @@ def _install_stand_ins(
         lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
     )
     monkeypatch.setattr(module, "_with_recorded_aca_take_up", lambda frame, *a: frame)
+    # microcosm#1712 part B: and the recorded ACS SNAP take-up.
+    monkeypatch.setattr(
+        module,
+        "_recorded_snap_take_up",
+        lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
+    )
+    monkeypatch.setattr(module, "_with_recorded_snap_take_up", lambda frame, *a: frame)
     monkeypatch.setattr(
         module,
         "_resample_like_materialize",
@@ -361,12 +395,26 @@ def _run_inputs(
         period=module.PERIOD,
         artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
     )
+    pensions = ["taxable_public_pension_income", "taxable_federal_pension_income"]
     (tmp_path / "staging.summary.json").write_text(
         json.dumps(
             {
                 "reviewed_limitations": [],
                 "reviewed_engine_input_nulls": _register(frame, registered),
-                "orchestration": {"max_households": None},
+                "transfer_coverage": {"registered_inputs": pensions},
+                "orchestration": {
+                    "max_households": None,
+                    "provenance": {
+                        "imputed_inputs": [
+                            {
+                                "entity": "person",
+                                "column": column,
+                                "unmodeled_recipient_rows": 0,
+                            }
+                            for column in pensions
+                        ]
+                    },
+                },
             }
         )
     )
@@ -417,6 +465,7 @@ def _whole_frame_reference(module, args, weights, out_path: Path, manifest: Path
     frame = module._resample_like_materialize(frame, identity)
     frame = module._with_recorded_ssi_medicaid_take_up(frame, None, None)
     frame = module._with_recorded_aca_take_up(frame, None, None)
+    frame = module._with_recorded_snap_take_up(frame, None, None)
     frame = module.county_surface.apply_recorded_support(
         frame, identity, args.checkpoint_dir
     )
@@ -504,6 +553,10 @@ def test_streamed_calibrated_h5_decodes_as_the_whole_frame_write(
         pd.HDFStore(tmp_path / "reference.h5", mode="r") as reference,
     ):
         assert sorted(streamed.keys()) == sorted(reference.keys())
+        person = read_frame_table(streamed, "person")
+        pensioner = person.loc[person["person_household_id"] == 2].iloc[0]
+        assert pensioner["taxable_public_pension_income"] == 800.0
+        assert pensioner["taxable_federal_pension_income"] == 200.0
         for entity in (
             "person",
             "household",
@@ -689,19 +742,19 @@ def _traced_peaks(module, monkeypatch, tmp_path: Path, *, extra_float_columns: i
     module._write_calibrated_artifact(
         args, weights, _run_identity(module, args), {}, code=code
     )
-    tracemalloc.start()
-    try:
-        module._write_calibrated_artifact(
+    streamed_peak, _ = traced_peak_bytes(
+        lambda: module._write_calibrated_artifact(
             args, weights, _run_identity(module, args), {}, code=code
         )
-        _, streamed_peak = tracemalloc.get_traced_memory()
-        tracemalloc.reset_peak()
-        _whole_frame_reference(
-            module, args, weights, tmp_path / "reference.h5", tmp_path / "fills.json"
-        )
-        _, whole_frame_peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
+    )
+    whole_frame_peak, _ = traced_peak_bytes(
+        _whole_frame_reference,
+        module,
+        args,
+        weights,
+        tmp_path / "reference.h5",
+        tmp_path / "fills.json",
+    )
     return streamed_peak, whole_frame_peak, person_bytes
 
 
@@ -1132,14 +1185,20 @@ def test_the_real_take_up_step_gives_the_same_result_on_the_narrow_load(
     whole-frame load."""
 
     from microcosm.build.us_runtime.acs_local_take_up import (
-        with_acs_local_take_up_inputs,
+        with_acs_local_take_up_inputs as take_up_step,
     )
     from microcosm.build.us_runtime.h5_io import (
         LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
         load_legacy_calibrated_us_h5,
         write_nullable_us_h5,
     )
+    from test_support.microcosm_build.us_local_gate_thresholds import (
+        with_declared_thresholds,
+    )
 
+    with_acs_local_take_up_inputs = with_declared_thresholds(
+        take_up_step, "us_local_take_up"
+    )
     module = _load_tool_module()
     spec = importlib.util.spec_from_file_location(
         "acs_local_take_up_fixtures",
@@ -1314,20 +1373,22 @@ def test_the_column_labels_name_is_kept(tmp_path, monkeypatch) -> None:
 # ---------------------------------------------------------------------------
 # Frames are built without copying every table (2.2 · 5).
 
-#: Digests of the fixture's frames and files, measured before the release
-#: tool stopped copying every table: ``frame_contents_sha256`` of the
-#: projection that drops the formula-owned columns, of the lean checkpoint
-#: load and of the staging frame the calibrated write loads, and
-#: ``h5_datasets_sha256`` of the calibrated H5 it writes. The fixture's
+#: Digests of the fixture's frames and files: ``frame_contents_sha256`` of
+#: the projection that drops the formula-owned columns, of the lean
+#: checkpoint load and of the staging frame the calibrated write loads, and
+#: ``h5_datasets_sha256`` of the calibrated H5 it writes. They were first
+#: measured before the release tool stopped copying every table, then
+#: re-measured on the current tool when microcosm#2173 added the two pension
+#: columns to the fixture, so they now pin the current output. The fixture's
 #: floats and calibrated weights are rounded with
 #: ``platform_independent_floats``, so the digests hold on macOS and Linux.
-_PROJECTED_SHA256 = "18fd6b0b3e255cc83081397a491d34f713ea802894ddb70cb3aebbd3f8067c12"
-_LEAN_FRAME_SHA256 = "f141f551e81e91888c1de56f8829610d82e67c18dc77da11898d81dee99f6a73"
+_PROJECTED_SHA256 = "395950376457a9b9ad7b0a89330cbd3a4355e0c8aa5aca3d9ad240b868e58c02"
+_LEAN_FRAME_SHA256 = "9c6eba948d5ea2a1ae4876d7bc793b99b939df30e82327300404be71c61ee96a"
 _CALIBRATED_WRITE_FRAME_SHA256 = (
-    "b662a5dbfee8b3b039c8dbc16e99d1d1d45038e952957ca48dea40dadab30ba3"
+    "8260b2d9f1d967d67cef41f00052c39ab1222c62ebc83702809881cbf79d8ac1"
 )
 _CALIBRATED_H5_DATASETS_SHA256 = (
-    "f36d3ae50408143134e3ccf3e981743b3499ce14bed0849506e7f3e0d65f16f3"
+    "b812ddf5e9c9eec44b09a4a0b86e702e32350dbd582f1fac2ae77b55c2a3ca5d"
 )
 
 

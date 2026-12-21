@@ -136,7 +136,21 @@ mkdir -p "$RUN_ROOT"
 LOG=$RUN_ROOT/route_a.log
 : "${COMMIT:=}" "${REQUIRE_ON_MAIN:=1}" "${REQUIRE_SPM_ROLE:=1}" "${PREFLIGHT_COMMIT:=}"
 : "${PREFLIGHT_NEW_LINEAGE_ARGS:=}" "${EARLY_START_AFTER_HEAVY:=0}" "${PRUNE_BASE_CHECKPOINTS:=0}"
-: "${RELEASE_DESPITE_PREFLIGHT_FAIL:=0}" "${RELEASE_EXTRA_ARGS:=}" "${EXPORT_MASS_REF_H5:=}"
+: "${RELEASE_DESPITE_PREFLIGHT_FAIL:=0}" "${RELEASE_EXTRA_ARGS:=}" "${REFERENCE_BUILD:=}"
+# The export input-mass check compares the export with the national line's
+# current build (microcosm#2088). The run resolves it once, from the Hub's
+# releases.json, with the build commit's resolver, and keeps it here: a rerun,
+# --rebuild included, compares with the build the run started with, and a
+# fresh RUN_ROOT resolves again. REFERENCE_BUILD names a listed build
+# instead, which the record marks as pinned. EXPORT_MASS_REF_H5 named a file
+# by hand, with no pin, so a settings file that still sets it is refused.
+[ -z "${EXPORT_MASS_REF_H5:-}" ] || { echo "EXPORT_MASS_REF_H5 is retired: the run resolves its export input-mass reference from the Hub's releases.json (tools/resolve_us_reference.py). Remove it, and --export-input-mass-reference-h5 from RELEASE_EXTRA_ARGS; set REFERENCE_BUILD to compare with another listed build" >&2; exit 64; }
+[[ -z $REFERENCE_BUILD || $REFERENCE_BUILD =~ ^[A-Za-z0-9._-]+$ ]] || { echo "REFERENCE_BUILD must be a build ID of microcosm-us-2024-national" >&2; exit 64; }
+REFERENCE_DIR=$RUN_ROOT/reference
+EXPORT_MASS_REF_RECORD=$REFERENCE_DIR/input_mass_reference.json
+EXPORT_MASS_REF_SHA=
+REFERENCE_RESOLVER=tools/resolve_us_reference.py
+REFERENCE_RESOLVER_FLAGS="--output-dir${REFERENCE_BUILD:+ --build}"
 : "${RESOURCE_WAIT_HOURS:=12}"
 # 1 stops after the base, the base preflight and the release config, before
 # the multi-day release, so the operator can dry-run the release's gates on
@@ -198,13 +212,17 @@ esac
 # per-block PUMA array (#1047).
 : "${LADDER_SHA:=6840b990acdfa2003d7723da5595e3cfff7205a4fa3d8d6206ed835c85c3f233}"
 : "${LADDER_BYTES:=18991218}"
-# The base stage reads the feed only for the SOI congressional-district return
-# counts. On 2026-09-23 the pinned feed and the 2026-09-16 base feed
-# (consumer_facts_builde_aging_v5.jsonl, a5d34d4a...) gave the same 436-row
-# distribution through main's congressional_district_distribution_from_ledger_facts;
-# after the vintage crosswalk, 73 weights differ by at most 2.2e-16 relative.
-# Both stages default to this feed. Explicit BASE_LEDGER_FACTS and its SHA can
-# retain a different base feed while the release follows its committed pin.
+# The base stage reads the feed to age the PUF donor to the target year
+# (us/puf_donor_aging.json, microcosm#1248) and, under the legacy location
+# rule, for the SOI congressional-district return counts. On 2026-09-23 the
+# pinned feed and the 2026-09-16 base feed (consumer_facts_builde_aging_v5.jsonl,
+# a5d34d4a...) gave the same 436-row distribution through main's
+# congressional_district_distribution_from_ledger_facts; after the vintage
+# crosswalk, 73 weights differ by at most 2.2e-16 relative.
+# Both stages default to this feed, so the donor's anchors and the release's
+# targets come from one feed. Explicit BASE_LEDGER_FACTS and its SHA can
+# retain a different base feed while the release follows its committed pin;
+# the donor then ages from that feed.
 BASE_LEDGER_FACTS=${BASE_LEDGER_FACTS:-$FEED}
 BASE_LEDGER_FACTS_SHA=${BASE_LEDGER_FACTS_SHA:-$FEED_SHA}
 # d713 (Max 2026-10-03): the next certified build uses the Connecticut-fixed ladder from microcosm#1072
@@ -239,7 +257,7 @@ BASE_FLAGS="--stage --checkpoint-dir --asec-h5 --asec-h5-sha256 --puf-h5 --puf-s
 # block_v1 passes two more flags. Checking them only then keeps a legacy build
 # of a commit from before #1047 free of a blocker.
 [ "$LOCATION_RULE" = block_v1 ] && BASE_FLAGS="$BASE_FLAGS --location-rule --location-seed"
-RELEASE_FLAGS="--base-h5 --ledger-facts --ledger-facts-sha256 --qrf-tail-concentration-exclusions --ssi-take-up-prior-weight-basis --ssi-take-up-prior-weight-basis-sha256 --scf-summary-extract --out --release-id --checkpoint-root --seed"
+RELEASE_FLAGS="--base-h5 --ledger-facts --ledger-facts-sha256 --qrf-tail-concentration-exclusions --ssi-take-up-prior-weight-basis --ssi-take-up-prior-weight-basis-sha256 --scf-summary-extract --export-input-mass-reference-record --out --release-id --checkpoint-root --seed"
 [ "$ROUTE_A_STAGING" = 0 ] && RELEASE_FLAGS="$RELEASE_FLAGS --no-staging"
 [ "$MODE" = sample ] && RELEASE_FLAGS="$RELEASE_FLAGS --sample-receipt"
 # --sample's household sampler, and the flags the driver passes it, which its
@@ -249,7 +267,7 @@ HOUSEHOLD_SAMPLER_FLAGS="--base --fraction --seed --out"
 for extra in $RELEASE_EXTRA_ARGS; do
   case "$extra" in --*) RELEASE_FLAGS="$RELEASE_FLAGS ${extra%%=*}" ;; esac
 done
-PREFLIGHT_FLAGS="--base-h5 --ledger-facts --ledger-facts-sha256 --release-manifest --json-out"
+PREFLIGHT_FLAGS="--base-h5 --ledger-facts --ledger-facts-sha256 --export-input-mass-reference-record --release-manifest --json-out"
 # The flags certify_command passes beside the build directory, which the
 # certification parser (_certify_parser) at the build commit must declare.
 CERTIFY_FLAGS=
@@ -281,7 +299,6 @@ release_ledger_facts|$FEED|$FEED_SHA|$FEED_BYTES|us/chronicle_feed.json facts_sh
 ${TAIL:+qrf_tail_exclusions|$TAIL|${QRF_TAIL_EXCLUSIONS_SHA:-9bd497dc0d03dd793b53a228979e99408e62fdd2430bdd0d04df5fc7576e6229}|-|operator-supplied register; the release records its sha in diagnostics}
 ssi_take_up_prior_basis|$SSI|$SSI_SHA|4782|--ssi-take-up-prior-weight-basis-sha256
 scf_summary_extract|$SCF|ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a|34487960|us/source_stages.json, us_runtime/scf_wealth.py (the Fed's 2026-11-18 reissue of its 2026-10-09 republication, microcosm#1368)
-${EXPORT_MASS_REF_H5:+export_input_mass_reference|$EXPORT_MASS_REF_H5|-|-|no pin: read here so the rerun key can hash it (release_inputs_key)}
 EOF
 }
 
@@ -289,7 +306,7 @@ EOF
 # It builds no base, so the base stage's raw inputs are not hashed.
 sample_input_rows() {
   printf 'sample_base_h5|%s|%s|-|SAMPLE_BASE_SHA\n' "$SAMPLE_BASE_H5" "$SAMPLE_BASE_SHA"
-  input_rows | awk -F'|' '$1 == "release_ledger_facts" || $1 == "qrf_tail_exclusions" || $1 == "ssi_take_up_prior_basis" || $1 == "scf_summary_extract" || $1 == "export_input_mass_reference"'
+  input_rows | awk -F'|' '$1 == "release_ledger_facts" || $1 == "qrf_tail_exclusions" || $1 == "ssi_take_up_prior_basis" || $1 == "scf_summary_extract"'
 }
 
 log() { echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
@@ -574,6 +591,17 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
       COMMIT_BLOCKERS+=("$HOUSEHOLD_SAMPLER at $full does not declare every flag the driver passes ($HOUSEHOLD_SAMPLER_FLAGS)")
     fi
   fi
+  # Every run resolves its export input-mass reference with the commit's own
+  # resolver, with these flags (microcosm#2088).
+  # shellcheck disable=SC2086 # flags are a whitespace-separated option list
+  if ! git -C "$MAIN" cat-file -e "$full:$REFERENCE_RESOLVER" 2>/dev/null; then
+    COMMIT_BLOCKERS+=("$REFERENCE_RESOLVER is absent at $full, so the run cannot resolve its export input-mass reference (microcosm#2088)")
+  elif git -C "$MAIN" show "$full:$REFERENCE_RESOLVER" | \
+      "$PYTHON" "$SCRIPT_DIR/check_flags.py" $REFERENCE_RESOLVER_FLAGS 2>/dev/null; then
+    COMMIT_NOTES+=("$REFERENCE_RESOLVER at $full declares every flag the driver passes")
+  else
+    COMMIT_BLOCKERS+=("$REFERENCE_RESOLVER at $full does not declare every flag the driver passes ($REFERENCE_RESOLVER_FLAGS)")
+  fi
   if git -C "$MAIN" cat-file -e "$full:$SPM_ROLE_REL" 2>/dev/null; then
     COMMIT_NOTES+=("SPM independence role stage (#959) present at $full")
   elif [ "$REQUIRE_SPM_ROLE" = 1 ]; then
@@ -636,10 +664,37 @@ refuse_bad_release_args() {
       --selection-mass-protection|--evidence-release|--evidence-failure-owners|--allow-*|\
       --skip-reform-coverage-smoke|--skip-out-of-sample-reforms|--no-target-materialization-cache|\
       --exact-k*|--pool-manifest*|--staging-*|--no-staging|--release-id|--out|--checkpoint-root|--base-h5|--ledger-facts*|\
-      --sample-receipt)
+      --sample-receipt|--export-input-mass-reference-*)
         fail "RELEASE_EXTRA_ARGS may not carry $a (it would make the run not a release, or it is set by the driver)" ;;
     esac
   done
+}
+
+# One value of the reference's resolution record, by a dotted key.
+reference_record_field() {  # $1 = key, such as reference.build
+  "$PYTHON" - "$REFERENCE_DIR/reference.json" "$1" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    value = json.load(handle)
+for key in sys.argv[2].split("."):
+    value = value[key]
+print(value)
+PY
+}
+
+# --resolve: the reference the run keeps, or the one a run resolves at start.
+report_reference() {
+  local label
+  if [ -f "$REFERENCE_DIR/reference.json" ]; then
+    label=$(reference_record_field input_mass_reference.label 2>/dev/null) || label="an unreadable resolution record"
+    log "export input-mass reference: kept in $REFERENCE_DIR ($label); the run compares with it"
+  elif [ -n "$REFERENCE_BUILD" ]; then
+    log "export input-mass reference: none kept; the run resolves the listed build $REFERENCE_BUILD into $REFERENCE_DIR at its start, before the base"
+  else
+    log "export input-mass reference: none kept; the run resolves the national line's current build into $REFERENCE_DIR at its start, before the base"
+  fi
 }
 
 report_resolution() {  # $1 = label of the ref checked
@@ -652,13 +707,14 @@ report_resolution() {  # $1 = label of the ref checked
 
 # The base's location arguments for LOCATION_RULE, into BASE_LOCATION_ARGS.
 # Call it once W is set. legacy keeps the published run's flags and order.
-# block_v1 drops the SOI district draw (--ledger-facts,
-# --assign-congressional-districts and its seed), because the base refuses
-# them beside --location-rule block_v1. It keeps the vintage crosswalk, which
-# the release checks, and the block ladder, which the draw samples.
+# block_v1 drops the SOI district draw (--assign-congressional-districts and
+# its seed), because the base refuses them beside --location-rule block_v1. It
+# keeps the feed, which ages the PUF donor, the vintage crosswalk, which the
+# release checks, and the block ladder, which the draw samples.
 base_location_args() {
   if [ "$LOCATION_RULE" = block_v1 ]; then
-    BASE_LOCATION_ARGS=(--congressional-district-vintage-crosswalk "$W/$CROSSWALK_REL"
+    BASE_LOCATION_ARGS=(--ledger-facts "$BASE_LEDGER_FACTS"
+      --congressional-district-vintage-crosswalk "$W/$CROSSWALK_REL"
       --location-rule block_v1 --location-seed 0 --block-ladder-artifact "$LADDER")
   else
     BASE_LOCATION_ARGS=(--ledger-facts "$BASE_LEDGER_FACTS"
@@ -705,6 +761,7 @@ release_command() {
     ${TAIL:+--qrf-tail-concentration-exclusions "$TAIL"}
     --ssi-take-up-prior-weight-basis "$SSI" --ssi-take-up-prior-weight-basis-sha256 "$SSI_SHA"
     --scf-summary-extract "$SCF"
+    --export-input-mass-reference-record "$EXPORT_MASS_REF_RECORD"
     --out "$REL_OUT" --release-id "$RID" --checkpoint-root "$REL_CKPT" --seed 0
     ${sample[@]+"${sample[@]}"} ${staging[@]+"${staging[@]}"} ${extra[@]+"${extra[@]}"})
 }
@@ -798,19 +855,16 @@ release_ran() {  # the release argv
 
 # The digest of what the release reads by path, beside its command: the
 # base H5, the release's pinned inputs (verified against their files before
-# the release starts) and the export input-mass reference, which no setting
-# pins. The command alone cannot tell a file replaced in place under the
-# same path, such as a QRF tail register edited with a new
-# QRF_TAIL_EXCLUSIONS_SHA (review of #1681).
+# the release starts) and the export input-mass reference record the run
+# resolved (resolve_export_mass_reference). The command alone cannot tell a
+# file replaced in place under the same path, such as a QRF tail register
+# edited with a new QRF_TAIL_EXCLUSIONS_SHA (review of #1681).
 release_inputs_key() {
-  local reference=none
-  if [ -n "$EXPORT_MASS_REF_H5" ] && [ -f "$EXPORT_MASS_REF_H5" ]; then
-    reference=$(sha_of "$EXPORT_MASS_REF_H5") || return 1
-  fi
+  [[ $EXPORT_MASS_REF_SHA =~ ^[0-9a-f]{64}$ ]] || return 1
   {
     printf 'base_h5|%s\n' "$BASE_SHA"
     input_rows | awk -F'|' '$1 == "release_ledger_facts" || $1 == "qrf_tail_exclusions" || $1 == "ssi_take_up_prior_basis" || $1 == "scf_summary_extract" { print $1 "|" $3 }'
-    printf 'export_input_mass_reference|%s\n' "$reference"
+    printf 'export_input_mass_reference|%s\n' "$EXPORT_MASS_REF_SHA"
   } | openssl dgst -sha256 -r | cut -c1-64
 }
 
@@ -883,6 +937,7 @@ if [ "$MODE" = resolve ]; then
   verify_inputs
   check_commit "$REF" "$PREF"
   report_resolution "$REF"
+  report_reference
   log "free disk $(( $(free_bytes) / GIB )) GiB; chain: $(grep -E '^[0-9-]{10} [0-9:]{8} ' "$CHAIN_LOG" | tail -1)"
   [ ${#INPUT_PROBLEMS[@]} = 0 ] || exit 2
   exit 0
@@ -1199,6 +1254,50 @@ PROBE_LAUNCHER=(/usr/bin/env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN -u HUGGINGFAC
 # run it. So is its stored-input stage, which the build ran on the written H5.
 PROBE_STAGES=take_up_participation,reform_coverage_smoke,reform_validation,demographics,source_coverage
 
+# --- 2a. The export input-mass reference (microcosm#2088): the national
+# line's current build, as the Hub's releases.json names it, or the listed
+# build REFERENCE_BUILD names. The build commit's resolver writes its record
+# under REFERENCE_DIR once per run, before the base, so a Hub failure stops
+# the run in minutes; the preflight, the dry run and the release read that
+# record, and the rerun key hashes it. A run that only certifies or probes an
+# accepted build resolves none: it compares the record its build read. ---
+resolve_export_mass_reference() {
+  local recorded build selection
+  if [ ! -f "$REFERENCE_DIR/reference.json" ]; then
+    [ "$CERTIFY_ONLY" = 0 ] \
+      || fail "export input-mass reference: $REFERENCE_DIR holds none, so the accepted build's release inputs cannot be compared; the run that built it resolved one there"
+    if [ -n "$REFERENCE_BUILD" ]; then
+      log "export input-mass reference: resolving the listed build $REFERENCE_BUILD into $REFERENCE_DIR"
+    else
+      log "export input-mass reference: resolving the national line's current build into $REFERENCE_DIR"
+    fi
+    (cd "$W" && "${PROBE_LAUNCHER[@]}" "$PY" -B "$REFERENCE_RESOLVER" --output-dir "$REFERENCE_DIR" \
+      ${REFERENCE_BUILD:+--build "$REFERENCE_BUILD"}) >>"$LOG" 2>&1 \
+      || fail "export input-mass reference: $REFERENCE_RESOLVER refused or failed (see $LOG)"
+  fi
+  [ -f "$EXPORT_MASS_REF_RECORD" ] \
+    || fail "export input-mass reference: $REFERENCE_DIR holds a resolution record but no $EXPORT_MASS_REF_RECORD"
+  EXPORT_MASS_REF_SHA=$(sha_of "$EXPORT_MASS_REF_RECORD") \
+    || fail "export input-mass reference: cannot read $EXPORT_MASS_REF_RECORD to hash it"
+  recorded=$(reference_record_field input_mass_reference.sha256) \
+    || fail "export input-mass reference: $REFERENCE_DIR/reference.json cannot be read"
+  build=$(reference_record_field reference.build) \
+    || fail "export input-mass reference: $REFERENCE_DIR/reference.json names no build"
+  selection=$(reference_record_field reference.selection) \
+    || fail "export input-mass reference: $REFERENCE_DIR/reference.json names no selection"
+  [ "$EXPORT_MASS_REF_SHA" = "$recorded" ] \
+    || fail "export input-mass reference: $EXPORT_MASS_REF_RECORD has sha256 $EXPORT_MASS_REF_SHA, not the $recorded its resolution recorded, so it changed after the run resolved it: restore it, or use a fresh RUN_ROOT"
+  # A run keeps the reference it started with: a changed REFERENCE_BUILD
+  # needs a fresh RUN_ROOT.
+  if [ -n "$REFERENCE_BUILD" ] && [ "$build" != "$REFERENCE_BUILD" ]; then
+    fail "export input-mass reference: REFERENCE_BUILD is $REFERENCE_BUILD, but the run resolved $build ($selection); a run keeps its reference: use a fresh RUN_ROOT, or set REFERENCE_BUILD=$build"
+  elif [ -z "$REFERENCE_BUILD" ] && [ "$selection" = pinned ]; then
+    fail "export input-mass reference: the run resolved the pinned build $build, and REFERENCE_BUILD is unset; a run keeps its reference: set REFERENCE_BUILD=$build, or use a fresh RUN_ROOT"
+  fi
+  log "export input-mass reference: $build ($selection); record $EXPORT_MASS_REF_RECORD sha256 $EXPORT_MASS_REF_SHA"
+}
+resolve_export_mass_reference
+
 # --rebuild: the accepted build and its probe are set aside, and stay on disk
 # under their build ID, so this run builds the release again on the accepted
 # base, under a new build ID: after a build whose gates failed, or with
@@ -1381,7 +1480,8 @@ fi
 # required (tools/preflight_us_release_gates.py:273-277). ---
 PF_BLOCKED=0
 PF_COMMON=(--base-h5 "$BASE_H5" --ledger-facts "$FEED" --ledger-facts-sha256 "$FEED_SHA")
-[ -n "$EXPORT_MASS_REF_H5" ] && PF_COMMON+=(--export-input-mass-reference-h5 "$EXPORT_MASS_REF_H5")
+# The preflight runs offline, so it reads the run's resolved copy.
+[ -f "$EXPORT_MASS_REF_RECORD" ] && PF_COMMON+=(--export-input-mass-reference-record "$EXPORT_MASS_REF_RECORD")
 if [ "$MODE" = sample ]; then
   log "preflight-base: not run (--sample runs no release-gate preflight; the dry run below checks the release's gates on the sample)"
 elif [ -z "$PREFLIGHT_NEW_LINEAGE_ARGS" ]; then

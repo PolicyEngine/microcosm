@@ -1,13 +1,17 @@
-"""The per-stage cost model the US build plans from (tracker task 2.6 · 1).
+"""The per-stage cost model the builds plan from (tracker tasks 2.6 · 1 and
+3.2 · 1).
 
 The model is package data, :data:`MODEL_FILENAME` beside this module. It holds
 one entry per telemetry stage that recent builds ran: its pipeline, its run
-kind (``release``, ``certification``, ``build`` ...), its stage ID, the sample
-fraction the run built at (1.0 for a full-size run), and, for a pooled stage,
-the batch band of its batches (up to :data:`SMALL_BATCH_HOUSEHOLDS`
-households, or more). Each entry keeps the readings of the
-:data:`RUNS_KEPT` newest runs that measured the stage, newest first, and each
-figure the planner reads is the largest over them, with the run it came from:
+kind (``release``, ``certification``, ``build``, ``spine`` ...), its stage ID,
+the sample fraction the run built at (1.0 for a full-size run), for a build
+whose resource plan records a ``household_recipe`` the survey years it read
+and the copies it made of each household (``None`` for a build whose plan
+records none), and, for a pooled stage, the batch band of its batches (up to
+:data:`SMALL_BATCH_HOUSEHOLDS` households, or more). Each entry keeps the
+readings of the :data:`RUNS_KEPT` newest runs that measured the stage, newest
+first, and each figure the planner reads is the largest over them, with the
+run it came from:
 
 - ``tree_peak``: the largest memory of the run's whole process tree while the
   stage ran;
@@ -15,6 +19,11 @@ figure the planner reads is the largest over them, with the run it came from:
   pooled stage, the process that runs the pool);
 - ``worker_peak``: for a pooled stage, the largest memory any one worker
   reached;
+- ``one_worker_peak``: the largest total, at one reading of the process
+  tree, of the build's own process and its largest child process at that
+  reading: what the build process and one worker held at the same moment
+  (tracker task 3.1 · 2). Only the build's own figures when a stage ends
+  measure it, so a reading from before them has none;
 - ``cpu_seconds``: the CPU time the stage used, user and system;
 - ``wall_seconds``: the stage's elapsed time.
 
@@ -27,7 +36,7 @@ belongs to the planner that reads it.
 Readings from every machine are merged; each reading records its machine
 (operating system, memory, cores) and the thread count it ran with.
 :mod:`microcosm.build.stage_cost_readings` reads them from the telemetry
-collector, and ``tools/refresh_us_stage_cost_model.py`` merges a refresh into
+collector, and ``tools/refresh_stage_cost_model.py`` merges a refresh into
 the packaged file for a person to commit.
 
 The module imports only the standard library, so the planner and Route A's
@@ -82,7 +91,10 @@ __all__ = [
 ]
 
 MODEL_KIND: Final = "microcosm_stage_cost_model"
-SCHEMA_VERSION: Final = 1
+#: Schema 2 added ``survey_years`` and ``household_copies`` to each entry's
+#: key (tracker task 3.2 · 1), and schema 3 ``one_worker_peak`` to every
+#: reading (tracker task 3.1 · 2); an earlier schema is refused.
+SCHEMA_VERSION: Final = 3
 MODEL_FILENAME: Final = "stage_cost_model.json"
 
 #: How many runs' readings each entry keeps: its figures are the largest over
@@ -120,6 +132,7 @@ FIGURE_NAMES: Final = (
     "tree_peak",
     "main_process_peak",
     "worker_peak",
+    "one_worker_peak",
     "cpu_seconds",
     "wall_seconds",
 )
@@ -133,13 +146,20 @@ MACHINE_FIELDS: Final = (
     "logical_cpus",
     "memory_total_bytes",
 )
-_PEAK_FIGURES: Final = ("tree_peak", "main_process_peak", "worker_peak")
+_PEAK_FIGURES: Final = (
+    "tree_peak",
+    "main_process_peak",
+    "worker_peak",
+    "one_worker_peak",
+)
 _MODEL_KEYS: Final = ("kind", "schema_version", "runs_kept", "entries")
 _ENTRY_KEYS: Final = (
     "pipeline",
     "run_kind",
     "stage",
     "sample_fraction",
+    "survey_years",
+    "household_copies",
     "batch_band",
     "pooled",
     "unmeasured",
@@ -156,6 +176,7 @@ _READING_KEYS: Final = (
     "tree_peak",
     "main_process_peak",
     "worker_peak",
+    "one_worker_peak",
     "cpu_seconds",
     "wall_seconds",
 )
@@ -194,7 +215,7 @@ class StageKey:
     """What one entry describes.
 
     Attributes:
-        pipeline: The telemetry pipeline, such as ``us_fiscal_refresh``.
+        pipeline: The telemetry pipeline whose runs the readings come from.
         run_kind: The telemetry run kind, such as ``release``.
         stage: The telemetry stage ID; for a worker pool the pooled-stage
             planner plans, the planner's stage name (``post_export_scoring``,
@@ -203,6 +224,12 @@ class StageKey:
             for a full-size run.
         batch_band: For a pooled stage, :data:`SMALL_BATCHES` or
             :data:`LARGE_BATCHES`; ``None`` otherwise.
+        survey_years: For a build whose plan records a household recipe,
+            how many survey years it read; ``None`` for a build whose plan
+            records none.
+        household_copies: For a build whose plan records a household recipe,
+            how many copies it made of each household; ``None`` exactly when
+            ``survey_years`` is.
     """
 
     pipeline: str
@@ -210,15 +237,21 @@ class StageKey:
     stage: str
     sample_fraction: float
     batch_band: str | None
+    survey_years: int | None = None
+    household_copies: int | None = None
 
-    def sort_key(self) -> tuple[str, str, str, float, str]:
+    def sort_key(self) -> tuple[str, str, str, float, int, int, str]:
         """The entries' order in the model: by pipeline, run kind and stage,
-        a full-size run's before a sample's, then the small batch band."""
+        a full-size run's before a sample's, then by survey years and
+        household copies (an entry with neither first), then the
+        small batch band."""
         return (
             self.pipeline,
             self.run_kind,
             self.stage,
             -self.sample_fraction,
+            0 if self.survey_years is None else self.survey_years,
+            0 if self.household_copies is None else self.household_copies,
             "" if self.batch_band is None else str(BATCH_BANDS.index(self.batch_band)),
         )
 
@@ -227,6 +260,10 @@ class StageKey:
         words = [self.pipeline, self.run_kind, self.stage]
         if self.sample_fraction != 1.0:
             words.append(f"sample {self.sample_fraction:g}")
+        if self.survey_years is not None:
+            words.append(f"survey years {self.survey_years}")
+        if self.household_copies is not None:
+            words.append(f"household copies {self.household_copies}")
         if self.batch_band is not None:
             words.append(f"batches {self.batch_band}")
         return " ".join(words)
@@ -255,8 +292,9 @@ class StageReading:
 
     ``machine`` holds :data:`MACHINE_FIELDS`; ``threads`` is the run's
     ``MICROCOSM_THREADS`` as its resource plan recorded it; ``batch_size``
-    the largest batch a pooled stage ran with. A figure the run did not
-    measure is ``None``.
+    the largest batch a pooled stage ran with; ``one_worker_peak`` the
+    build process and its largest child at one reading, for a pooled stage
+    or any other. A figure the run did not measure is ``None``.
     """
 
     run_id: str
@@ -269,6 +307,7 @@ class StageReading:
     tree_peak: Peak | None
     main_process_peak: Peak | None
     worker_peak: Peak | None
+    one_worker_peak: Peak | None
     cpu_seconds: CpuTime | None
     wall_seconds: float | None
 
@@ -336,24 +375,43 @@ class StageCostModel:
         run_kind: str,
         sample_fraction: float = 1.0,
         maximum_batch_size: int | None = None,
+        survey_years: int | None = None,
+        household_copies: int | None = None,
     ) -> StageCost | None:
         """The entry of ``stage`` in runs of ``pipeline`` and ``run_kind`` at
-        ``sample_fraction``; for a pooled stage, the one of the batch band of
-        ``maximum_batch_size`` (:func:`batch_band`). ``None`` when the model
-        has none."""
+        ``sample_fraction``, of ``survey_years`` and ``household_copies``
+        (``None`` for a build that records no household recipe); for a pooled
+        stage, the one of the batch band of ``maximum_batch_size``
+        (:func:`batch_band`). ``None`` when the model has none."""
         fraction = float(sample_fraction)
-        unpooled = StageKey(pipeline, run_kind, stage, fraction, None)
+        unpooled = StageKey(
+            pipeline, run_kind, stage, fraction, None, survey_years, household_copies
+        )
         pooled = StageKey(
-            pipeline, run_kind, stage, fraction, batch_band(maximum_batch_size)
+            pipeline,
+            run_kind,
+            stage,
+            fraction,
+            batch_band(maximum_batch_size),
+            survey_years,
+            household_copies,
         )
         for entry in self.entries:
             if entry.key in (unpooled, pooled):
                 return entry
         return None
 
-    def newest_run_started_at(self) -> str | None:
-        """The start of the newest run any entry keeps a reading of."""
-        readings = [reading for entry in self.entries for reading in entry.readings]
+    def newest_run_started_at(self, *, household_recipe: bool) -> str | None:
+        """The start of the newest run any entry keeps a reading of, among
+        the entries that name survey years and household copies when
+        ``household_recipe`` is true, or among those that name neither when
+        it is false."""
+        readings = [
+            reading
+            for entry in self.entries
+            if (entry.key.survey_years is not None) == household_recipe
+            for reading in entry.readings
+        ]
         if not readings:
             return None
         return max(readings, key=StageReading.newness).run_started_at
@@ -516,6 +574,7 @@ def _reading(value: object, where: str, *, pooled: bool) -> StageReading:
             fields["main_process_peak"], f"{where} main_process_peak"
         ),
         worker_peak=_peak(fields["worker_peak"], f"{where} worker_peak"),
+        one_worker_peak=_peak(fields["one_worker_peak"], f"{where} one_worker_peak"),
         cpu_seconds=_cpu(fields["cpu_seconds"], f"{where} cpu_seconds"),
         wall_seconds=_seconds(
             fields["wall_seconds"], f"{where} wall_seconds", optional=True
@@ -552,6 +611,17 @@ def _check_key(key: StageKey, pooled: bool, where: str) -> None:
         )
     if not pooled and key.batch_band is not None:
         raise _refuse(where, "has a batch_band, but its stage is not pooled")
+    recipe = (key.survey_years, key.household_copies)
+    if recipe != (None, None) and not all(
+        not isinstance(number, bool) and isinstance(number, int) and number >= 1
+        for number in recipe
+    ):
+        raise _refuse(
+            where,
+            f"survey_years {key.survey_years!r} and household_copies "
+            f"{key.household_copies!r} are not both whole numbers of 1 or more, "
+            "nor both null",
+        )
 
 
 def _check_readings(
@@ -577,11 +647,19 @@ def _entry(value: object, index: int, *, runs_kept: int) -> StageCost:
         stage=fields["stage"],
         sample_fraction=fraction,
         batch_band=fields["batch_band"],
+        survey_years=fields["survey_years"],
+        household_copies=fields["household_copies"],
     )
     pooled = fields["pooled"]
     _check_key(key, pooled, where)
     key = StageKey(
-        key.pipeline, key.run_kind, key.stage, float(fraction), key.batch_band
+        key.pipeline,
+        key.run_kind,
+        key.stage,
+        float(fraction),
+        key.batch_band,
+        key.survey_years,
+        key.household_copies,
     )
     where = f"entry {index} ({key.describe()})"
     if not isinstance(fields["readings"], list):
@@ -601,10 +679,17 @@ def _entry(value: object, index: int, *, runs_kept: int) -> StageCost:
 
 def _sorted_entries(entries: Iterable[StageCost], where: str) -> tuple[StageCost, ...]:
     ordered = sorted(entries, key=lambda entry: entry.key.sort_key())
-    seen: dict[tuple[str, str, str, float], bool] = {}
+    seen: dict[tuple[str, str, str, float, int | None, int | None], bool] = {}
     for entry in ordered:
         key = entry.key
-        stage = (key.pipeline, key.run_kind, key.stage, key.sample_fraction)
+        stage = (
+            key.pipeline,
+            key.run_kind,
+            key.stage,
+            key.sample_fraction,
+            key.survey_years,
+            key.household_copies,
+        )
         if stage in seen and (not entry.pooled or not seen[stage]):
             raise _refuse(where, f"holds {key.describe()} twice")
         seen[stage] = entry.pooled
@@ -683,6 +768,7 @@ def _reading_document(reading: StageReading) -> dict[str, object]:
         "tree_peak": _peak_document(reading.tree_peak),
         "main_process_peak": _peak_document(reading.main_process_peak),
         "worker_peak": _peak_document(reading.worker_peak),
+        "one_worker_peak": _peak_document(reading.one_worker_peak),
         "cpu_seconds": (
             None
             if reading.cpu_seconds is None
@@ -707,6 +793,8 @@ def model_document(model: StageCostModel) -> dict[str, object]:
                 "run_kind": entry.key.run_kind,
                 "stage": entry.key.stage,
                 "sample_fraction": entry.key.sample_fraction,
+                "survey_years": entry.key.survey_years,
+                "household_copies": entry.key.household_copies,
                 "batch_band": entry.key.batch_band,
                 "pooled": entry.pooled,
                 "unmeasured": entry.unmeasured,

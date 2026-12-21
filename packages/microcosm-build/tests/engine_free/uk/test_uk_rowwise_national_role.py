@@ -389,7 +389,7 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     assert run_config["doctrine_overrides"] == {
         "epochs": {"default": 1500, "effective": 5}
     }
-    assert run_config["doctrine"]["target_weight_rule"] == "loss_family_equal"
+    assert run_config["doctrine"]["target_weight_rule"] == "loss_family_sized"
     assert run_config["doctrine"]["seed"] == 0
     assert run_config["allow_unpinned_feed"] is False
     assert run_config["chronicle_feed_pin"] == pin.to_dict()
@@ -536,7 +536,7 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     assert manifest["parameters"]["n_clones"] is None
     assert manifest["parameters"]["doctrine"]["clone_count"] is None
     assert (
-        manifest["parameters"]["doctrine"]["target_weight_rule"] == "loss_family_equal"
+        manifest["parameters"]["doctrine"]["target_weight_rule"] == "loss_family_sized"
     )
     assert manifest["fit"]["national_by_family"][0]["family"] == "dwp_universal_credit"
     assert manifest["gate"]["scope"] == list(UK_CALIBRATION_GATE_SCOPE)
@@ -698,14 +698,14 @@ def test_uk_national_role_records_doctrine_overrides(monkeypatch, tmp_path):
     assert record["run_config"]["doctrine_overrides"] == {
         "epochs": {"default": 1500, "effective": 5},
         "target_loss_cap": {"default": 10.0, "effective": 4.0},
-        "target_weight_rule": {"default": "loss_family_equal", "effective": "uniform"},
+        "target_weight_rule": {"default": "loss_family_sized", "effective": "uniform"},
     }
     assert record["run_config"]["doctrine"]["target_weight_rule"] == "uniform"
     assert record["run_config"]["doctrine"]["target_loss_cap"] == 4.0
     manifest = json.loads((out / "build" / builder.MANIFEST_FILENAME).read_text())
     assert manifest["solve"]["target_weight_rule"] == "uniform"
     assert manifest["solve"]["target_weight_rule_override"] == {
-        "default": "loss_family_equal",
+        "default": "loss_family_sized",
         "effective": "uniform",
     }
     operations = json.loads((out / "build" / "operations.json").read_text())
@@ -1253,7 +1253,7 @@ def test_uk_national_dry_run_prints_the_plan_and_writes_nothing(
     assert plan["targets"]["active"] == plan["targets"]["compiled"] == 2
     assert plan["targets"]["register_sha256"] == registry.version
     assert plan["doctrine"]["epochs"] == 1500
-    assert plan["doctrine"]["target_weight_rule"] == "loss_family_equal"
+    assert plan["doctrine"]["target_weight_rule"] == "loss_family_sized"
     assert plan["doctrine_overrides"] == {}
     assert plan["parameters"]["release_role"] == "national"
     assert plan["engine"] == "not_run"

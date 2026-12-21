@@ -785,8 +785,8 @@ identical constraint matrix and the identical calibrated weights.
 
 The engine pass runs its household chunks (`--hh-chunk`, each in engine
 batches of `--batch` households) in worker processes of the shared pool
-(`microcosm.build.worker_pool`), unless `MICROCOSM_LOCAL_MATERIALIZE_WORKERS`
-is `serial` (tracker task 2.5 · 1):
+(`microcosm.build.worker_pool`, tracker task 2.5 · 1), unless the chunks'
+plan runs them in the materialize process (below):
 
 - **Preparation.** The materialize process prepares the frame as a serial run
   does (the input projection, the reviewed-null fill and, for several chunks,
@@ -818,31 +818,37 @@ is `serial` (tracker task 2.5 · 1):
   running chunk stops the run, so where a serial run reports an earlier
   chunk's error, a pooled run can report a later chunk's; neither writes
   outputs.
-- **How many workers** (`plan_local_materialize_workers` in
-  `microcosm.build.us_runtime.local_materialize_pool`), with the figures of
-  pooled post-export scoring: unset, blank or `auto` gives
-  min(cores − 1, ⌊(budget − 6 GiB) ÷ W⌋) workers, at least one, where the
-  budget is `--memory-budget` (75% of memory by default) and W, one worker's
-  planned peak, is 6 GiB for `--batch` of 2,000 or fewer and 8 GiB otherwise.
-  At the default `--batch` of 5,000 that is 2 workers on a 32 GiB machine;
-  the Modal stage (4 CPUs, 128 GiB) gives 3. A machine without room for one
-  worker is refused before the staging inputs are hashed, unless the variable
-  names a number of workers or `serial`. Each worker is capped at
-  max(W, (budget − 6 GiB) ÷ planned workers) of memory footprint (the planned
-  count, before it is lowered to the number of chunks) and replaced after 2
-  chunks, and inherits the materialize process's thread variables. New chunks
-  and worker starts, first starts and replacements, wait while the machine's
-  free memory, less what busy workers may still grow by to reach W each, is
-  below W, as in the build's other pools (tracker task 2.6 · 3); when no
-  worker is starting or running a chunk, the next one goes out anyway, so at
-  worst the chunks run one at a time. A worker replaced after its second
-  chunk may then still be exiting, and holding its memory, when its
-  replacement starts. The 6 GiB for the materialize process
-  while the workers run and the per-worker W are plan figures from
-  post-export scoring, not measurements of this stage.
-- **Records.** The stage prints the plan when it starts, and one line when
-  the pool starts holding chunks for lack of free memory and one when it
-  stops.
+- **How many workers.** The pooled-stage planner plans the chunks' pool
+  once the frame is prepared, before any chunk file is written, with its
+  `materialize_chunks` stage (`LOCAL_AREA_STAGES` in
+  `microcosm.build.pool_planner`, tracker task 3.1 · 2), as the release
+  build plans its input runs: one unit per chunk, and W, one worker's
+  planned peak, for the largest engine batch (`--batch` households, or the
+  largest chunk when smaller). Until a build measures the stage, W is
+  post-export scoring's interim figure: 6 GiB for batches of 2,000 or fewer
+  households, 8 GiB above. The room is the budget (`--memory-budget`, 75% of
+  memory by default) less the materialize process's footprint at that
+  moment and 1 GiB for the chunks' results. Unset, blank or `auto` gives
+  min(cores − 1, ⌊room ÷ W⌋, chunks) workers; a number of workers set in
+  `MICROCOSM_LOCAL_MATERIALIZE_WORKERS` is used as given, at most one per
+  chunk; `serial` runs the chunks in the materialize process. One chunk, no
+  room for one worker, or a footprint that cannot be read also runs them
+  there, and the plan says why. A setting that is not one stops the stage
+  before the staging inputs are hashed. Each worker is capped at
+  max(W, room ÷ workers) of memory footprint, with the worker count after
+  it is lowered to the number of chunks, so a run of few chunks gives each
+  worker a larger share of the room; each is replaced after 2 chunks, and
+  inherits the materialize process's thread variables. New
+  chunks and worker starts, first starts and replacements, wait while the
+  machine's free memory, less what busy workers may still grow by to reach
+  W each, is below W, as in the build's other pools (tracker task 2.6 · 3);
+  when no worker is starting or running a chunk, the next one goes out
+  anyway, so at worst the chunks run one at a time. A worker replaced after
+  its second chunk may then still be exiting, and holding its memory, when
+  its replacement starts.
+- **Records.** The stage prints the chunks' plan when it is made, and one
+  line when the pool starts holding chunks for lack of free memory and one
+  when it stops.
   `materialize_rss.json` → `materialize_workers` records the plan and, for a
   pooled run, the chunk count, the materialize process's footprint when the
   pool started and the pool's report; a pooled run's `chunk_stats` entries
@@ -853,6 +859,12 @@ is `serial` (tracker task 2.5 · 1):
   `materialize_peak_rss_gb` is the materialize process's own peak; in a
   pooled run it leaves out the workers, whose footprints are in
   `chunk_stats` and the pool's report.
+  The plan records the most households of one engine batch as
+  `maximum_batch_size`. The chunks' pool and the SSI, Medicaid and SNAP
+  take-up runs' pools also send their plan, and once closed their report, to
+  telemetry as progress of the `materialize` stage under `pool_records`, by
+  their stage's name, which the per-stage cost model reads
+  (`docs/stage-cost-model.md`, tracker task 3.1 · 2).
 
 ### SSI and Medicaid take-up runs in the worker pool
 
@@ -861,9 +873,9 @@ persons (microcosm#1022). That step runs policyengine-us four times, one run
 after another: December `uncapped_ssi` and `is_medicaid_eligible` over the
 donor households, then over the ACS households, the Medicaid run with the SSI
 take-up the step has just assigned. Each run computes its households in
-batches of up to `--hh-chunk` households. Unless
-`MICROCOSM_LOCAL_MATERIALIZE_WORKERS` is `serial`, each run's batches run in
-worker processes of the shared pool (tracker task 2.5 · 2):
+batches of up to `--hh-chunk` households. Unless a run's plan runs them in
+the materialize process (below), each run's batches run in worker processes
+of the shared pool (tracker task 2.5 · 2):
 
 - **Batch files.** The materialize process prepares each view as a serial run
   does (the input projection and the reviewed-null fill), then writes each
@@ -892,28 +904,32 @@ worker processes of the shared pool (tracker task 2.5 · 2):
   in a fresh worker. So where batches fail at the same time, a pooled run
   can end with a later batch's error where a serial run reports an earlier
   batch's refusal; neither writes outputs.
-- **How many workers** (`plan_local_take_up_workers` in
-  `microcosm.build.us_runtime.local_take_up_pool`), planned for each run once
-  its view is prepared, before its batch files are written. A number of
-  workers set in `MICROCOSM_LOCAL_MATERIALIZE_WORKERS` is used as given.
-  Otherwise min(cores − 1, ⌊(budget − P) ÷ W⌋) workers run, where P is the
-  materialize process's memory footprint at that moment (which holds the
-  staging frame and the view) and W one worker's planned
-  peak: 6 GiB for `--hh-chunk` of 2,000 or fewer, 8 GiB up to 5,000 and 16 GiB
-  above (Anthony, 7 December 2026). The 16 GiB is a planning figure, not a
-  measurement: no run has measured one worker at the default 40,000
-  households. Where the budget leaves no room for one worker beside the
-  materialize process, the run's batches run in that process, as a serial
-  run does. Each worker is capped at max(W, (budget − P) ÷ workers) and
-  replaced after 2 batches. New batches and worker starts, first starts and
-  replacements, wait while the machine's free memory, less what busy workers
-  may still grow by to reach W each, is below W, as in materialize's pool and
-  the build's other pools (tracker task 2.6 · 3; Anthony, 11 December 2026);
-  when no worker is starting or running a batch, the next one goes out
-  anyway, so at worst a run's batches run one at a time.
-- **Records.** Each run prints its plan, saying whether its planned peak
-  is within the budget or above it (an operator's count of workers can plan
-  above it), and one line naming the run when its pool starts holding
+- **How many workers.** The pooled-stage planner plans each run's pool once
+  its view is prepared, before its batch files are written, with its
+  local-area stage of the run's pass (`december_ssi_amounts` or
+  `medicaid_eligibility` in `LOCAL_AREA_STAGES`, tracker task 3.1 · 2): one
+  unit per batch, and W, one worker's planned peak, for the largest batch's
+  households. Until a build measures the stage, W is 6 GiB for batches of
+  2,000 or fewer households and 16 GiB above. The 16 GiB is a planning
+  figure, not a measurement: no run has measured one worker at the default
+  40,000 households. The room is the budget less the materialize process's
+  footprint at that moment (which holds the staging frame and the view) and
+  1 GiB for the run's results. `MICROCOSM_LOCAL_MATERIALIZE_WORKERS` sets the
+  workers as for the chunks: min(cores − 1, ⌊room ÷ W⌋, batches) for `auto`,
+  a number as given (at most one per batch), or `serial`. One batch, no room
+  for one worker, or a footprint that cannot be read runs the run's batches
+  in the materialize process, as a serial run does. Each worker is capped at
+  max(W, room ÷ workers), with the worker count after it is lowered to the
+  number of batches, and replaced after 2 batches. New batches and
+  worker starts, first starts and replacements, wait while the machine's
+  free memory, less what busy workers may still grow by to reach W each, is
+  below W, as in materialize's pool and the build's other pools (tracker
+  task 2.6 · 3; Anthony, 11 December 2026); when no worker is starting or
+  running a batch, the next one goes out anyway, so at worst a run's batches
+  run one at a time.
+- **Records.** Each run prints its plan, saying how much of the budget the
+  materialize process's footprint and the run's results leave (an
+  operator's count of workers can plan above it), and one line naming the run when its pool starts holding
   batches for lack of free memory and one when it stops. The receipt's
   `engine_prepass` (`run_identity.json` → `acs_local_ssi_medicaid_take_up`)
   records, under `engine_runs`, each run's variable, household and person
@@ -930,6 +946,26 @@ worker processes of the shared pool (tracker task 2.5 · 2):
   `peak_worker_memory_bytes`, the largest footprint of any worker.
   `engine_prepass.peak_rss_gb` is the materialize process's own peak; in a
   pooled run it leaves out the workers.
+
+### SNAP take-up runs in the same pool
+
+After the ACA take-up, materialize assigns SNAP take-up to the ACS SPM units
+(microcosm#1712 part B, `acs_local_snap_take_up`). That step runs
+policyengine-us twice: `snap_benefit_month_share`, each SPM unit's share of
+2024's twelve months with a positive `snap_if_takes_up`, over the donor
+households, then over the ACS households. The runs use the pool as the SSI and
+Medicaid runs do. Their batch files go to `<checkpoint>/snap_take_up_batches/`
+and are removed when the step ends. Each worker runs the national release
+tool's `_snap_eligibility_batch` with `benefit_month_share`, and the
+materialize process places each batch's values by SPM unit, so
+`acs_local_snap_take_up.npz` and `assigned_sha256` are the serial step's,
+byte for byte. Workers are planned, capped, replaced and held for free memory
+as above, with the planner's local-area stage `snap_eligibility`, the name
+the release build gives its SNAP eligibility run, and the take-up runs'
+interim figures (tracker task 3.1 · 2). The receipt's `engine_prepass`
+(`run_identity.json` → `acs_local_snap_take_up`) records the runs under
+`engine_runs`, and each run sends its plan and report to telemetry under
+`pool_records`, as the SSI and Medicaid runs do.
 
 ## Where the chosen mode is recorded
 
@@ -968,16 +1004,20 @@ record one of the four modes, before any release directory exists.
   sha256, the run-identity digest, the solver settings and a digest of the
   calibrated weights, which `calibration_summary.json` also records;
   `spine_qa.json` records the run-identity digest and the sha256 of the bytes
-  it loaded. Before any release directory exists, finalize and package
+  it loaded, and the sha256 of each SNAP report QA writes beside it
+  (`us_snap_caseload_composition_holdout.json` and `us_snap_state_fit.json`,
+  microcosm#1712). Before any release directory exists, finalize and package
   refuse an H5 whose bytes are not the export's, an export and summary that
   describe different weights (a recalibration that stopped part way), and QA
-  evidence from another materialization or of other bytes. The H5's path is
-  not compared; its sha binds the bytes wherever they are reached from.
+  evidence from another materialization or of other bytes; package also
+  refuses a recorded SNAP report whose bytes changed. The H5's path is not
+  compared; its sha binds the bytes wherever they are reached from.
 - A new materialize deletes the previous calibration outputs, consumer
-  export, spine QA and gate report. A solve deletes the previous summary,
-  diagnostics, consumer export, null-fill manifest and spine QA (keeping the
-  resume weights) before it starts; a calibrated H5 or gate report left from
-  before fails the sha checks above. The "already complete" shortcut also
+  export, spine QA with its SNAP reports, and gate report. A solve deletes
+  the previous summary, diagnostics, consumer export, null-fill manifest and
+  spine QA with its SNAP reports (keeping the resume weights) before it
+  starts; a calibrated H5 or gate report left from before fails the sha
+  checks above. The "already complete" shortcut also
   requires the summary to record the saved weights' digest.
 - Materialize refuses a district row without a positive ladder district and
   state population, since the pro-rata baseline could not score it.

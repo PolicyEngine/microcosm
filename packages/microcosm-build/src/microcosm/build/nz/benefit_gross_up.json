@@ -386,10 +386,30 @@
           "entity": "person",
           "column": "nz_super_annual_gross_transfer_cents",
           "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "jobseeker_support_annual_gross_transfer_nzd",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "sole_parent_support_annual_gross_transfer_nzd",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "supported_living_payment_annual_gross_transfer_nzd",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "nz_super_annual_gross_transfer_nzd",
+          "dtype": "float64"
         }
       ],
       "params": {
-        "declaration": "{\"entity\":\"person\",\"exposure\":{\"central\":1,\"convention\":\"full_year_stock_equivalent\"},\"transfers\":[{\"flag_column\":\"receives_jobseeker_support\",\"output_column\":\"jobseeker_support_annual_gross_transfer_cents\",\"source_basis\":\"annual_gross_cents\",\"source_column\":\"jobseeker_support_annual_gross_cents\"},{\"flag_column\":\"receives_sole_parent_support\",\"output_column\":\"sole_parent_support_annual_gross_transfer_cents\",\"source_basis\":\"annual_gross_cents\",\"source_column\":\"sole_parent_support_annual_gross_cents\"},{\"flag_column\":\"receives_supported_living_payment\",\"output_column\":\"supported_living_payment_annual_gross_transfer_cents\",\"source_basis\":\"annual_gross_cents\",\"source_column\":\"supported_living_payment_annual_gross_cents\"},{\"flag_column\":\"receives_nz_super\",\"output_column\":\"nz_super_annual_gross_transfer_cents\",\"source_basis\":\"weekly_before_tax_cents\",\"source_column\":\"nz_super_weekly_amount_before_tax_cents\",\"source_tax_basis\":\"before_tax\"}],\"weeks_per_year\":52}"
+        "declaration": "{\"entity\":\"person\",\"exposure\":{\"central\":1,\"convention\":\"full_year_stock_equivalent\"},\"transfers\":[{\"flag_column\":\"receives_jobseeker_support\",\"output_column\":\"jobseeker_support_annual_gross_transfer_cents\",\"source_basis\":\"annual_gross_cents\",\"source_column\":\"jobseeker_support_annual_gross_cents\",\"unit_exposure\":\"full_year_stock_equivalent\",\"unit_output_column\":\"jobseeker_support_annual_gross_transfer_nzd\",\"unit_scale\":100},{\"flag_column\":\"receives_sole_parent_support\",\"output_column\":\"sole_parent_support_annual_gross_transfer_cents\",\"source_basis\":\"annual_gross_cents\",\"source_column\":\"sole_parent_support_annual_gross_cents\",\"unit_exposure\":\"full_year_stock_equivalent\",\"unit_output_column\":\"sole_parent_support_annual_gross_transfer_nzd\",\"unit_scale\":100},{\"flag_column\":\"receives_supported_living_payment\",\"output_column\":\"supported_living_payment_annual_gross_transfer_cents\",\"source_basis\":\"annual_gross_cents\",\"source_column\":\"supported_living_payment_annual_gross_cents\",\"unit_exposure\":\"full_year_stock_equivalent\",\"unit_output_column\":\"supported_living_payment_annual_gross_transfer_nzd\",\"unit_scale\":100},{\"flag_column\":\"receives_nz_super\",\"output_column\":\"nz_super_annual_gross_transfer_cents\",\"source_basis\":\"weekly_before_tax_cents\",\"source_column\":\"nz_super_weekly_amount_before_tax_cents\",\"source_tax_basis\":\"before_tax\",\"unit_exposure\":\"full_year_stock_equivalent\",\"unit_output_column\":\"nz_super_annual_gross_transfer_nzd\",\"unit_scale\":100}],\"weeks_per_year\":52}"
       }
     }
   ]

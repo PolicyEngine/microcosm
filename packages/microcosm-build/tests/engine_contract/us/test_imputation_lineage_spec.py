@@ -132,10 +132,17 @@ def test_complete_bundle_family_inventory(spec: dict[str, object]) -> None:
         "late_producer_dag": 19,
     }
     assert targets == {
-        "gap_fill_stacked_spine": 50,
+        "gap_fill_stacked_spine": 51,
         "primary_puf_qrf": 65,
-        "late_producer_dag": 71,
+        "late_producer_dag": 72,
     }
+    early_id = "early/asec_survey_to_acs/person/puf_tax_itemization"
+    early = next(row for row in spec["families"] if row["id"] == early_id)
+    assert [
+        split["after_target"]
+        for split in spec["chaining"]["split_after"]
+        if split["family"] == early_id
+    ] == [early["targets"][index]["name"] for index in (7, 15)]
     for family in spec["families"]:
         keys = [(target["entity"], target["name"]) for target in family["targets"]]
         assert len(keys) == len(set(keys)), family["id"]
@@ -145,12 +152,12 @@ def test_dashboard_compiles_the_packaged_bundle_without_a_mirror_spec() -> None:
     payload = emit()
     assert payload["spec_binding"]["spec_sha256"] == payload["spec_sha256"]
     assert payload["counts"] == {
-        "imputed_variables": 186,
+        "imputed_variables": 188,
         "families": 33,
         "computed_producers": 38,
         "boolean": 45,
-        "amount": 135,
+        "amount": 137,
         "categorical": 5,
-        "value_kinds": {"amount": 135, "category": 5, "count": 1, "flag": 45},
+        "value_kinds": {"amount": 137, "category": 5, "count": 1, "flag": 45},
     }
     assert len(payload["known_gaps"]) == 1

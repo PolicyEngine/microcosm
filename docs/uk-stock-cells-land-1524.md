@@ -372,7 +372,8 @@ every home is 9.8% above ONS's land under dwellings. Target (a) fixes the
 buildings to E46Y, so wherever the sales-based value is above ONS's implied
 dwelling value, the difference lands in land. Which route anchors the level
 is open on PolicyEngine/uk-land-value-tax#20; these figures are for that
-choice.
+choice. `uk_runtime.land_level_comparison` sets the routes side by side on
+one stock date and price basis ([the comparison note](uk-land-level-comparison-1521.md)).
 
 ### Coverage
 
@@ -432,3 +433,12 @@ does not select.
 `--check` rebuilds and fails if a committed resource differs; the build date
 alone is not a difference. A full build takes about 12 minutes and peaks near
 12 GiB of memory.
+
+## Each household's main home
+
+The [household land overlay](uk-household-land-overlay-1521.md) gives each
+owner in England and Wales that G8 reads at its cell the cell's land per home,
+capped at a share of its home's value. Its variants are the cell's land share
+× the home's value, and the share at the home's value decile, read at G8's
+point. Other eligible owners receive a regional share. The overlay note
+describes the checks and the remaining dense build work.

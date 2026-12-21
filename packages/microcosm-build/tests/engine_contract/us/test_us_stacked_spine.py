@@ -37,6 +37,9 @@ def test_puf_finalize_masks_earnings_allocation_to_age_15_plus() -> None:
         tax_unit_outputs=(),
         absent_cells=PUF_ABSENT_CELLS_PRESERVE_NULLS,
         tail_bound_diagnostics=[],
+        # This test checks placement in mixed units; the donor-level pin would
+        # scale the unit totals to the donor's level (test_us_puf_donor_level_pin).
+        donor_level_pin_outputs=(),
     )
     finalized_person = finalized.table("person")
     acs = finalized_person[support_channel_column("person")].eq("acs")

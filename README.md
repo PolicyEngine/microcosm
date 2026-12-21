@@ -227,13 +227,35 @@ whose `--release-role` builds either the national or the dense line;
 `tools/build_uk_rowwise_candidate.py` is a stub over the same driver) stage
 version 2 staging run files to `policyengine/populace-uk-staging` under the
 same switch. The build command also **stages the finished dataset bundle** it built,
-national, dense or exact-count, under `staged/<run_id>/` in the
-private `policyengine/populace-uk-private` repository so the team can inspect
-it without publishing it (the build's emitter uploads it): `releases/` and `releases.json` are untouched, the
+national, dense or exact-count, under `staged/<run_id>/` in the repository
+its release's dataset registry entry names (`DatasetSpec.staged_bundle_repo`)
+so the team can inspect it without publishing it (the build's emitter uploads
+it): `releases/` and `releases.json` are untouched, the
 release contract is not consulted, and a `releasable: false` size run stages
-like any other. Fetch a bundle with `tools/fetch_uk_staged_dataset.py`;
-re-stage a finished run directory with `tools/stage_uk_rowwise_candidate.py`.
+like any other. Re-stage a finished run directory with
+`tools/stage_uk_rowwise_candidate.py`.
 See [docs/uk-staging-operations.md](docs/uk-staging-operations.md).
+
+A build folder of any release, as the US national, US local-area and UK
+builders write it (`<out>/releases/<release>/`), is staged as one bundle
+with `microcosm-stage-release-build`:
+
+```bash
+uv run microcosm-stage-release-build <out>/releases/<release> \
+  [--artifact-root <artifact-root>] [--run-id <run ID>] [--local-only]
+```
+
+It hands every file the folder's release manifest lists, with its role, to a
+short-lived emitter of its own, under `staged/<run ID>/` (the run ID is the
+build's name unless `--run-id` names another) in the release's
+`staged_bundle_repo`, or the repository `--repo-id` names. No check runs, and
+the build folder is never written: `staged_manifest.json`, `sha256sums.txt`
+and the delivery record `staged_dataset.json` go to `<out>/staged/<run ID>/`
+(or `--sidecar-dir`). The emitter uploads with the machine's Hugging Face
+credential, which must be able to write the destination; the command checks
+that first. Fetch a staged bundle of any release, checking every digest, with
+`tools/fetch_staged_bundle.py --release <release> --run-id <run ID>`
+(`--repo-id` names the repository directly).
 
 See [SYSTEM_REQUIREMENTS.md](SYSTEM_REQUIREMENTS.md) for the measured memory,
 disk, and CPU footprint of developing and building locally (and what to budget
@@ -251,7 +273,7 @@ knowable defect surfaces:
 uv run python tools/preflight_us_release_gates.py \
   --base-h5 out/base-m/base_populace_us_2024_puf_support.h5 \
   --selection-source-manifest inputs/buildm_keogh_swap_selection_source.json \
-  --export-input-mass-reference-h5 forensics/populace_us_2024.h5
+  --export-input-mass-reference-record runs/<run>/reference/input_mass_reference.json
 ```
 
 It is read-only against the H5 artifacts and reports, per check, `PASS` /
@@ -265,11 +287,13 @@ AT-RISK only, `0` clean):
    structural zero after the solve. Direct-column targets are checked;
    engine-derived measures are marked *not statically checkable* (pass
    `--ledger-facts` to compile the target surface).
-3. **Export-mass parity risk** — each export-mass column's pool mass at *base*
-   weights against its reference band, honoring the release tool's
-   `US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS` register (reused, never
-   re-declared). A column out of band pre-solve is flagged for review. Against
-   a reference where no record holds `s_corp_income`, the pool's
+3. **Export-mass parity risk** — the release's export input-mass check, run
+   with the pool at *base* weights as its candidate, against the run's
+   reference record: the national line's current build, which route A
+   resolves at `--resolve` (microcosm#2088). It uses the values `us/gates.json`
+   pins and the receipts `us/input_mass_reviewed_exclusions.json` holds for
+   that build. A column the check fails pre-solve is flagged for review.
+   Against a reference where no record holds `s_corp_income`, the pool's
    `partnership_income` counts both columns when a pool record with nonzero
    weight holds it, as the export gate's candidate does, and the check's
    details then name both columns.
@@ -374,9 +398,12 @@ never as a release refusal. The checks:
   is AT-RISK when an owner matches the build's degraded-mode line, because
   with other terminal failures on record an evidence certification ships it.
 - **`export_input_mass`** runs the export input-mass gate with the staged
-  frame standing in for the export. It classifies the
-  `US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS` register as the gate does: `used`,
-  `below_reference_floor` or `unused`. The gate and this check read a reference
+  frame standing in for the export, against the run's current-build record
+  (`--export-input-mass-reference-record`; without one the check is SKIPPED).
+  Each column's verdict comes from the gate's drift table. It classifies the
+  receipts `us/input_mass_reviewed_exclusions.json` holds for that build as the
+  gate does: `used`, `below_reference_floor` or `unused`. The gate and this
+  check read a reference
   where no record holds `s_corp_income` as one from before microcosm#1261 split
   Schedule E line 32: they count `partnership_income` plus `s_corp_income` as
   the candidate's `partnership_income`, and the gate's details name both

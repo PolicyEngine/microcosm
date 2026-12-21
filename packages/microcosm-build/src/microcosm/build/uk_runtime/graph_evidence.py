@@ -456,6 +456,7 @@ class UKSpineGateKernel(KernelBase):
             atomic_geography,
             atomic_support_conditioning,
             gates,
+            input_mass,
             source_lineage,
             stage_evidence,
         )
@@ -485,7 +486,9 @@ class UKSpineGateKernel(KernelBase):
         # frame_table_copies, microcosm#1746) and the evidence it decodes
         # (stage_evidence); the
         # battery and the gate registry (gate_battery, battery_bindings,
-        # gates); the stage-health checks (stage_health, the independent
+        # gates, with the structural columns the shared input-mass check
+        # skips on both sides, input_mass; microcosm#931, microcosm#2088);
+        # the stage-health checks (stage_health, the independent
         # review of microcosm#1420, finding 5), with the receipt bands of the
         # take-up checks both phases declare (receipt_counts); the enum
         # gate's nation partition (council_tax_constants, the region tier);
@@ -522,6 +525,7 @@ class UKSpineGateKernel(KernelBase):
                         battery_bindings,
                         stage_health,
                         gates,
+                        input_mass,
                         stage_evidence,
                         graph_kernels,
                         national_frame,

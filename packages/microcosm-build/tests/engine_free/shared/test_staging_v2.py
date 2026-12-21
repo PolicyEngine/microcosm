@@ -1089,33 +1089,39 @@ def test_typed_artifacts_reject_one_scalar_individual_record(tmp_path):
         )
 
 
-def test_staged_dataset_cli_follows_the_staging_mode_switch(monkeypatch):
+def test_staged_dataset_cli_follows_the_staging_mode_switch():
+    """The staged-dataset repository has no default of its own: the caller
+    fills an unset value from the release's registry entry. Remote staging
+    refuses an unset or empty value."""
     telemetry_repository = StagingRepositoryConfig(
         default_repo_id="example/default-staging",
         repo_id_environment_variable="EXAMPLE_STAGING_REPO_ID",
     )
-    dataset_repository = StagingRepositoryConfig(
-        default_repo_id="example/default-private",
-        repo_id_environment_variable="EXAMPLE_STAGED_DATASET_REPO_ID",
-    )
-    monkeypatch.setenv("EXAMPLE_STAGED_DATASET_REPO_ID", "example/configured-private")
 
-    def parse(argv):
+    def parser_and_args(argv):
         parser = argparse.ArgumentParser()
         add_staging_arguments(parser, repository=telemetry_repository)
-        add_staged_dataset_arguments(parser, repository=dataset_repository)
-        args = parser.parse_args(argv)
+        add_staged_dataset_arguments(parser)
+        return parser, parser.parse_args(argv)
+
+    def parse(argv):
+        parser, args = parser_and_args(argv)
         validate_staging_arguments(parser, args)
         validate_staged_dataset_arguments(parser, args)
         return args
 
-    args = parse([])
-    assert args.staged_dataset_repo_id == "example/configured-private"
-    assert args.no_staged_dataset is False
+    _parser, unset = parser_and_args([])
+    assert unset.staged_dataset_repo_id is None
+    assert unset.no_staged_dataset is False
+    named = parse(["--staged-dataset-repo-id", "example/named"])
+    assert named.staged_dataset_repo_id == "example/named"
+    assert parse(["--staging-local-only"]).staged_dataset_repo_id is None
     assert parse(["--no-staged-dataset"]).no_staged_dataset is True
     assert parse(
         ["--staging-local-only", "--staged-dataset-repo-id", ""]
     ).staging_local_only
+    with pytest.raises(SystemExit):
+        parse([])
     with pytest.raises(SystemExit):
         parse(["--no-staging", "--no-staged-dataset"])
     with pytest.raises(SystemExit):

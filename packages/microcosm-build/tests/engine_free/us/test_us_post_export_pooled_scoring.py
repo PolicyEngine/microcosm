@@ -984,6 +984,8 @@ def _unmeasured_cost_model():
                     "run_kind": "certification",
                     "stage": "post_export_scoring",
                     "sample_fraction": 1.0,
+                    "survey_years": None,
+                    "household_copies": None,
                     "batch_band": band,
                     "pooled": True,
                     "unmeasured": "No run in this test measured it.",
@@ -2076,6 +2078,27 @@ def _use_probes(monkeypatch, *, passing: bool):
     return probes
 
 
+class _SmokeStageError(RuntimeError):
+    """The error a test's smoke stage raises in place of its result.
+
+    No smoke result stops certification (microcosm#2088), so a test that
+    needs certification stopped at the smoke's place raises this from it, as
+    an engine error there would."""
+
+
+def _stop_certification_at_the_smoke(builder, monkeypatch) -> None:
+    """Make the smoke stage raise :class:`_SmokeStageError` once it has
+    scored. Install it after the plan's dry run, which runs the check on a
+    recording seam."""
+    checked_gate = builder.us_reform_coverage_smoke_gate
+
+    def stopping_gate(**arguments):
+        checked_gate(**arguments)
+        raise _SmokeStageError("the smoke stage stopped")
+
+    monkeypatch.setattr(builder, "us_reform_coverage_smoke_gate", stopping_gate)
+
+
 def _record_for_certification(builder, plan, fit, tmp_path: Path, **settings):
     """What ``_certify_us_build`` reads of a build record, for the fixture plan.
 
@@ -2174,37 +2197,33 @@ def _engine_events(log: Path) -> list[dict]:
 
 
 @pytest.mark.parametrize(
-    ("evidence_release", "refusal"),
-    [
-        (False, "Release gates failed: Reform coverage smoke failed"),
-        (True, "Evidence release refused"),
-    ],
-    ids=["certified", "evidence_unowned"],
+    "evidence_release", [False, True], ids=["certified", "evidence"]
 )
-def test_a_failed_check_that_stops_certification_stops_the_pools_workers(
+def test_an_error_that_stops_certification_stops_the_pools_workers(
     builder,
     pooled_reforms,
     tmp_path,
     monkeypatch,
     evidence_release,
-    refusal,
 ) -> None:
     """The reform-coverage check's reform units are the first units the pool
     runs, after the baseline passes, which run in the certifying process
-    before the pool starts. When the check fails and that
-    stops certification (the certified tier, or a failure no evidence owner
-    matches), certification closes the scorer before its refusal leaves
-    ``_certify_us_build``: the reform-validation unit a worker had already
-    started is killed at once, not left to run until the process exits, and
-    the scorer's batch files and the batch parent it made are removed."""
-    probes = _use_probes(monkeypatch, passing=False)
+    before the pool starts. When the check's stage raises as its last result
+    comes back, which stops certification at either tier, certification
+    closes the scorer before the error leaves ``_certify_us_build``: the
+    reform-validation unit a worker had already started is killed at once,
+    not left to run until the process exits, and the scorer's batch files and
+    the batch parent it made are removed. A probe below its floor stops
+    nothing (microcosm#2088), so here the stage raises."""
+    probes = _use_probes(monkeypatch, passing=True)
     probe_ids = [probe.id for probe in probes]
     plan, fit = _release_plan(builder)
     log = tmp_path / "engine-log"
     log.mkdir()
     monkeypatch.setenv(ENGINE_LOG, str(log))
     # Every reform other than the check's waits for a file nobody writes, so
-    # reform validation's first unit is still running when the check fails.
+    # reform validation's first unit is still running when the check's stage
+    # raises.
     monkeypatch.setenv(
         WAIT_FOR_OTHER_REFORMS,
         json.dumps({"file": str(tmp_path / "never-written"), "except": probe_ids}),
@@ -2215,8 +2234,8 @@ def test_a_failed_check_that_stops_certification_stops_the_pools_workers(
     def gate_once_reform_validation_started(**arguments):
         # The pool hands reform validation's first unit to the worker as the
         # check's last result comes back; wait until the worker has built
-        # that unit's first engine before the check's result is returned.
-        result = checked_gate(**arguments)
+        # that unit's first engine before the check's stage raises.
+        checked_gate(**arguments)
         deadline = time.monotonic() + 60
         while not any(
             event["event"] == "construct" and event["reform"] not in (None, *probe_ids)
@@ -2225,7 +2244,7 @@ def test_a_failed_check_that_stops_certification_stops_the_pools_workers(
             assert time.monotonic() < deadline, "reform validation never started"
             time.sleep(0.05)
         decided.append(time.monotonic())
-        return result
+        raise _SmokeStageError("the smoke stage stopped")
 
     # After the plan's dry run, which runs the check on a recording seam.
     monkeypatch.setattr(
@@ -2234,7 +2253,7 @@ def test_a_failed_check_that_stops_certification_stops_the_pools_workers(
     children_before = _child_processes()
     opened: list = []
     try:
-        with pytest.raises(RuntimeError, match=refusal):
+        with pytest.raises(_SmokeStageError, match="the smoke stage stopped"):
             _certify_with(
                 builder,
                 monkeypatch,
@@ -2282,7 +2301,8 @@ def test_a_failed_check_that_stops_certification_stops_the_pools_workers(
         execution = scorer.execution_record()
         assert execution["report"]["units_completed"] == len(probes)
         release_dir = tmp_path / "release"
-        assert (release_dir / "reform_coverage_smoke.json").exists()
+        # The stage raised before it wrote its file.
+        assert not (release_dir / "reform_coverage_smoke.json").exists()
         assert not (release_dir / "reform_validation.json").exists()
     finally:
         _close_opened(builder, opened)
@@ -2380,9 +2400,10 @@ def test_an_error_closing_the_scorer_does_not_replace_the_one_that_stopped_it(
 ) -> None:
     """If closing the scorer after an error raises an ``Exception`` too,
     certification prints that second error, even one that cannot be turned
-    into text, and raises the first, the check's refusal."""
-    _use_probes(monkeypatch, passing=False)
+    into text, and raises the first, the stage's error."""
+    _use_probes(monkeypatch, passing=True)
     plan, fit = _release_plan(builder)
+    _stop_certification_at_the_smoke(builder, monkeypatch)
 
     def failing_close():
         raise close_error_type(*close_error_arguments)
@@ -2396,7 +2417,7 @@ def test_an_error_closing_the_scorer_does_not_replace_the_one_that_stopped_it(
 
     opened: list = []
     try:
-        with pytest.raises(RuntimeError, match="Release gates failed"):
+        with pytest.raises(_SmokeStageError, match="the smoke stage stopped"):
             _certify_with(
                 builder,
                 monkeypatch,
@@ -2430,8 +2451,9 @@ def test_a_warning_that_cannot_be_written_does_not_replace_the_error(
     """If closing the scorer after an error raises, and the warning about it
     cannot be written either (standard error's reader has gone), the error
     that stopped certification is still the one raised."""
-    _use_probes(monkeypatch, passing=False)
+    _use_probes(monkeypatch, passing=True)
     plan, fit = _release_plan(builder)
+    _stop_certification_at_the_smoke(builder, monkeypatch)
 
     def failing_close():
         raise OSError("the batch directory is gone")
@@ -2447,7 +2469,7 @@ def test_a_warning_that_cannot_be_written_does_not_replace_the_error(
     try:
         with monkeypatch.context() as broken:
             broken.setattr(sys, "stderr", _BrokenStream())
-            with pytest.raises(RuntimeError, match="Release gates failed"):
+            with pytest.raises(_SmokeStageError, match="the smoke stage stopped"):
                 _certify_with(
                     builder,
                     monkeypatch,
@@ -2471,8 +2493,9 @@ def test_an_interrupt_while_closing_the_scorer_is_raised(
     first SIGTERM) is raised in place of that error, which it carries as its
     context: certification then ends as an interrupted run. The batch files
     the interrupted close left are removed before the interrupt is raised."""
-    _use_probes(monkeypatch, passing=False)
+    _use_probes(monkeypatch, passing=True)
     plan, fit = _release_plan(builder)
+    _stop_certification_at_the_smoke(builder, monkeypatch)
 
     def interrupted_close():
         raise BuildTerminatedError()
@@ -2495,8 +2518,7 @@ def test_an_interrupt_while_closing_the_scorer_is_raised(
                 _certification(builder, tmp_path, evidence_release=False),
                 opened,
             )
-        assert isinstance(raised.value.__context__, RuntimeError)
-        assert "Release gates failed" in str(raised.value.__context__)
+        assert isinstance(raised.value.__context__, _SmokeStageError)
         [scorer] = opened
         assert not scorer.batch_directory.exists()
         assert not (
@@ -2597,26 +2619,29 @@ def test_a_stage_error_kills_the_units_still_running(
 
 
 @pytest.mark.parametrize(
-    ("evidence_release", "settings", "owners"),
+    ("evidence_release", "settings"),
     [
-        (False, {"allow_reform_coverage_smoke_failures": True}, ()),
-        (True, {}, (("Reform coverage smoke failed", "PolicyEngine/microcosm#368"),)),
+        (False, {}),
+        (True, {}),
+        (False, {"allow_reform_coverage_smoke_failures": True}),
     ],
-    ids=["allowed", "evidence_owned"],
+    ids=["certified", "evidence_with_no_owner", "allow_option"],
 )
-def test_a_failed_check_that_does_not_stop_certification_cancels_nothing(
+def test_no_smoke_result_stops_certification(
     builder,
     pooled_reforms,
     tmp_path,
     monkeypatch,
     evidence_release,
     settings,
-    owners,
 ) -> None:
-    """A failed check that certification goes on past (the allow option, or an
-    evidence-tier failure with an owner) cancels nothing: every later stage
-    is scored in the pool and writes its file."""
-    _use_probes(monkeypatch, passing=False)
+    """The reform-coverage smoke is a diagnostic at either tier
+    (microcosm#2088). With every probe below its floor and no owner for any,
+    certification goes on and cancels nothing: every later stage is scored in
+    the pool and writes its file, the smoke's file lists each probe below its
+    floor with ``enforced`` false, and the build's register of certification
+    failures gains nothing. The old allow option changes nothing."""
+    probes = _use_probes(monkeypatch, passing=False)
     plan, fit = _release_plan(builder)
 
     def finished(**arguments):
@@ -2633,12 +2658,7 @@ def test_a_failed_check_that_does_not_stop_certification_cancels_nothing(
                     builder, plan, tmp_path / "scoring", 1, batch_parent=batch_parent
                 ),
                 _record_for_certification(builder, plan, fit, tmp_path, **settings),
-                _certification(
-                    builder,
-                    tmp_path,
-                    evidence_release=evidence_release,
-                    owners=owners,
-                ),
+                _certification(builder, tmp_path, evidence_release=evidence_release),
                 opened,
             )
         release_dir = tmp_path / "release"
@@ -2652,9 +2672,11 @@ def test_a_failed_check_that_does_not_stop_certification_cancels_nothing(
         }
         smoke = json.loads((release_dir / "reform_coverage_smoke.json").read_text())
         assert smoke["reform_coverage_smoke"]["passed"] is False
-        assert smoke["enforced"] is not settings.get(
-            "allow_reform_coverage_smoke_failures", False
-        )
+        assert smoke["enforced"] is False
+        assert len(smoke["reform_coverage_smoke"]["failures"]) == len(probes)
+        assert not (
+            tmp_path / "build" / builder.US_CERTIFICATION_FAILURES_FILENAME
+        ).exists()
         # One worker ran every unit once: none was killed and run again.
         [scorer] = opened
         report = scorer.execution_record()["report"]
@@ -2684,8 +2706,9 @@ def test_batch_files_a_failed_close_left_are_removed_at_once(
     removes the batch files and the batch folder before raising the error
     that stopped it, and leaves no worker running; it does not leave them
     for the exit handler."""
-    _use_probes(monkeypatch, passing=False)
+    _use_probes(monkeypatch, passing=True)
     plan, fit = _release_plan(builder)
+    _stop_certification_at_the_smoke(builder, monkeypatch)
 
     def unfinishable_reform():
         raise OSError("the open reform could not be finished")
@@ -2716,7 +2739,7 @@ def test_batch_files_a_failed_close_left_are_removed_at_once(
     children_before = _child_processes()
     opened: list = []
     try:
-        with pytest.raises(RuntimeError, match="Release gates failed"):
+        with pytest.raises(_SmokeStageError, match="the smoke stage stopped"):
             _certify_with(
                 builder,
                 monkeypatch,
@@ -2757,8 +2780,9 @@ def test_an_error_removing_the_batch_files_does_not_replace_the_raised_one(
     ``Exception`` as well, certification prints it and still raises what it
     would have raised: the error that stopped it after an ordinary close
     error, the interrupt after an interrupted close."""
-    _use_probes(monkeypatch, passing=False)
+    _use_probes(monkeypatch, passing=True)
     plan, fit = _release_plan(builder)
+    _stop_certification_at_the_smoke(builder, monkeypatch)
 
     def failing_close():
         raise close_error_type()
@@ -2791,7 +2815,7 @@ def test_an_error_removing_the_batch_files_does_not_replace_the_raised_one(
         stopping_error = (
             raised.value if raised_type is RuntimeError else raised.value.__context__
         )
-        assert "Release gates failed" in str(stopping_error)
+        assert isinstance(stopping_error, _SmokeStageError)
         assert "OSError: the batch folder cannot be removed" in capsys.readouterr().err
     finally:
         for scorer, real_removal in zip(opened, real_removals, strict=True):

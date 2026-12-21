@@ -13,6 +13,7 @@ import pytest
 
 import microcosm.build.us_runtime as us_runtime
 from microcosm.build.source_runtime import run_source_stage
+from microcosm.build.us_runtime import acs_local_aca_take_up as aca_stage
 from microcosm.build.us_runtime.aca_take_up import (
     classify_aca_fpl_band,
     load_cms_aca_oep_2024_unsubsidized_state_targets,
@@ -24,7 +25,6 @@ from microcosm.build.us_runtime.acs_local_aca_take_up import (
     ACS_LOCAL_ACA_TAKE_UP_GATE_NAME,
     ACS_LOCAL_ACA_TAKE_UP_ISSUE,
     acs_local_aca_take_up_assignment,
-    acs_local_aca_take_up_signal_gate,
     with_acs_local_aca_take_up,
     with_recorded_acs_local_aca_take_up,
 )
@@ -37,6 +37,15 @@ from test_support.microcosm_build.frame_contents import (
     frame_contents_sha256,
     with_platform_independent_floats,
     with_receipts,
+)
+from test_support.microcosm_build.us_local_gate_thresholds import (
+    with_declared_thresholds,
+)
+
+#: The gate at the tolerances the ACA take-up entry of us/gates.json
+#: declares, their only source.
+acs_local_aca_take_up_signal_gate = with_declared_thresholds(
+    aca_stage.acs_local_aca_take_up_signal_gate, "us_local_aca_take_up_materialize"
 )
 
 TAKE_UP = "takes_up_aca_if_eligible"

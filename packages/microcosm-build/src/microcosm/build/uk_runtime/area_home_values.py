@@ -120,10 +120,12 @@ __all__ = [
     "METHOD_VERSION",
     "MSOA_COLUMN",
     "REGIONAL_REFERENCE_ARTIFACT_ROLE",
+    "SUPPORT_CHANNEL_COLUMN",
     "UKAreaHomeValues",
     "UKAreaHomeValuesLocaliser",
     "UKAreaHomeValuesReread",
     "UKAreaHomeValuesResources",
+    "UKHomeValueCellKeys",
     "UKHomeValueCells",
     "UKHomeValuesRead",
     "area_home_values_declared",
@@ -131,6 +133,7 @@ __all__ = [
     "cell_rank_groups",
     "clone_zero_rows",
     "home_value_band_available",
+    "home_value_cell_keys",
     "home_value_keys",
     "load_area_home_values_resources",
     "load_committed_area_home_values_resources",
@@ -228,6 +231,9 @@ _SUPPORT_BRANCH = next(
     if branch.name == "spi_support_channel"
 )
 _CHANNEL_COLUMN = _SUPPORT_BRANCH.marker
+#: The household column whose SPI marker :func:`home_value_band_available`
+#: reads, for a caller that applies the band rule to its own columns.
+SUPPORT_CHANNEL_COLUMN = _CHANNEL_COLUMN
 #: The household columns the step reads, besides ``source_household_id``,
 #: the true source its evidence counts by, the support channel the factor's
 #: mean leaves SPI rows out of, and the clone index the evidence counts clone
@@ -427,6 +433,37 @@ class UKHomeValueCells:
     sha256: str
 
 
+@dataclass(frozen=True)
+class UKHomeValueCellKeys:
+    """A value block's cells as :func:`home_value_keys` reads them.
+
+    ``keys`` holds each row's ``"<msoa>|<band>"`` in the block's row order and
+    ``owner_homes`` each row's owner-occupied homes (private count × owner
+    share), which a cell must hold to be read.
+    """
+
+    keys: pd.Index = field(repr=False)
+    owner_homes: np.ndarray = field(repr=False)
+
+
+def home_value_cell_keys(values: StockCellValues) -> UKHomeValueCellKeys:
+    """The keys and owner-occupied homes of the parsed value block ``values``.
+
+    This is the index :func:`load_home_value_cells` builds, for a caller that
+    holds the parsed block, such as the household land overlay
+    (microcosm#1521).
+    """
+
+    keys = pd.Index(
+        np.char.add(
+            np.char.add(values.msoa.astype(str), "|"), values.band.astype(str)
+        ).astype(object)
+    )
+    return UKHomeValueCellKeys(
+        keys=keys, owner_homes=values.private_count * values.owner_share
+    )
+
+
 #: Value blocks already parsed, by their bytes' SHA-256: the copy hold and
 #: the stage read the same 14 MB block, which takes a second to parse.
 _CELLS_BY_SHA256: dict[str, UKHomeValueCells] = {}
@@ -446,15 +483,11 @@ def load_home_value_cells(payload: bytes) -> UKHomeValueCells:
     basis_year = json.loads(payload.decode("utf-8")).get("basis_year")
     if isinstance(basis_year, bool) or not isinstance(basis_year, int):
         raise ValueError(f"{CELLS_RESOURCE} declares no integer basis_year.")
-    keys = pd.Index(
-        np.char.add(
-            np.char.add(values.msoa.astype(str), "|"), values.band.astype(str)
-        ).astype(object)
-    )
+    index = home_value_cell_keys(values)
     cells = UKHomeValueCells(
         values=values,
-        keys=keys,
-        owner_homes=values.private_count * values.owner_share,
+        keys=index.keys,
+        owner_homes=index.owner_homes,
         basis_year=int(basis_year),
         sha256=digest,
     )
@@ -621,7 +654,7 @@ def home_value_keys(
     msoa_code: np.ndarray,
     council_tax_band: np.ndarray,
     band_available: np.ndarray,
-    cells: UKHomeValueCells,
+    cells: UKHomeValueCells | UKHomeValueCellKeys,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Each row's cell of the value block and the source it would read.
 

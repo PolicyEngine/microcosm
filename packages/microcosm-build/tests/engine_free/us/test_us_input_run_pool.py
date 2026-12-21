@@ -32,7 +32,7 @@ import itertools
 import numpy as np
 import pytest
 
-from microcosm.build import host_resources, stage_cost_model
+from microcosm.build import host_resources, pool_planner, stage_cost_model
 from microcosm.build.pool_planner import (
     INPUT_RUN_STAGES,
     INTERIM,
@@ -78,6 +78,7 @@ def _plan(
     batch=2_000,
     model=EMPTY_MODEL,
     sample_fraction=1.0,
+    stages=None,
 ):
     return pool_module.plan_input_run_workers(
         run,
@@ -89,6 +90,7 @@ def _plan(
         usable_cores=cores,
         model=model,
         sample_fraction=sample_fraction,
+        **({} if stages is None else {"stages": stages}),
     )
 
 
@@ -118,6 +120,7 @@ def _measured_model(run: str, worker_bytes: int, sample_fraction: float = 1.0):
             "measure": "footprint",
             "source": "pool_report",
         },
+        "one_worker_peak": None,
         "cpu_seconds": None,
         "wall_seconds": None,
     }
@@ -132,6 +135,8 @@ def _measured_model(run: str, worker_bytes: int, sample_fraction: float = 1.0):
                     "run_kind": "release",
                     "stage": run,
                     "sample_fraction": sample_fraction,
+                    "survey_years": None,
+                    "household_copies": None,
                     "batch_band": stage_cost_model.SMALL_BATCHES,
                     "pooled": True,
                     "unmeasured": None,
@@ -195,6 +200,46 @@ def test_each_run_is_a_stage_the_planner_plans_when_it_starts() -> None:
         assert _plan(run=run).stage is INPUT_RUN_STAGES[run]
     with pytest.raises(ValueError, match="no_such_run"):
         _plan(run="no_such_run")
+
+
+def test_the_stages_keyword_plans_the_local_area_build_s_pools() -> None:
+    """Tracker task 3.1 · 2: ``stages`` is the mapping the run's stage is
+    looked up in, the national input runs by default; the local-area release
+    tool plans its pools with the planner's local-area stages. The
+    build process's figure stays its footprint plus 1 GiB for the results."""
+    local_area_stages = pool_planner.LOCAL_AREA_STAGES
+    setting = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
+    chunks = _plan(
+        run="materialize_chunks", stages=local_area_stages, batches=9, batch=5_000
+    )
+    assert chunks.stage is local_area_stages["materialize_chunks"]
+    assert chunks.parent_at_start.reserved == (("its results", GIB),)
+    assert chunks.parent_peak.bytes == 21 * GIB
+    assert chunks.worker_peak.bytes == 8 * GIB
+    assert chunks.max_units_per_worker == 2
+    # 96 GiB less 21 GiB: nine 8 GiB workers, one per chunk.
+    assert chunks.workers == 9
+    ssi = _plan(
+        run="december_ssi_amounts", stages=local_area_stages, batches=9, batch=40_000
+    )
+    assert ssi.stage is local_area_stages["december_ssi_amounts"]
+    assert (ssi.workers, ssi.worker_peak.bytes) == (4, 16 * GIB)
+    # The local-area setting applies, the national one does not.
+    counted = _plan(
+        {setting: "3", VARIABLE: "serial"},
+        run="medicaid_eligibility",
+        stages=local_area_stages,
+    )
+    assert (counted.serial, counted.workers) == (False, 3)
+    assert counted.chosen_by == f"{setting}=3"
+    assert (
+        _plan(run="december_ssi_amounts").stage
+        is (INPUT_RUN_STAGES["december_ssi_amounts"])
+    )
+    with pytest.raises(ValueError, match="'materialize_chunks' is not one of"):
+        _plan(run="materialize_chunks")
+    with pytest.raises(ValueError, match="'aca_source_inputs' is not one of"):
+        _plan(run="aca_source_inputs", stages=local_area_stages)
 
 
 def test_the_planner_plans_the_build_process_and_its_results() -> None:

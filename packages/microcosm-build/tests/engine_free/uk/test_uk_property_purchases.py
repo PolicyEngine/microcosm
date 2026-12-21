@@ -499,6 +499,12 @@ def _frame(n: int = 300, seed: int = 3, time_period: str = "2024"):
             "non_residential_property_value": np.where(
                 rng.random(n) < 0.4, rng.lognormal(12.4, 0.9, n), 0.0
             ),
+            # The main home the stage draws a purchase of (microcosm#1521).
+            "tenure_type": pd.array(
+                np.where(rng.random(n) < 0.7, "OWNED_OUTRIGHT", "RENT_PRIVATELY"),
+                dtype="string",
+            ),
+            "main_residence_value": rng.lognormal(12.5, 0.6, n),
         }
     )
     benunit = pd.DataFrame({"benunit_id": np.arange(1, n + 1, dtype="int64")})
@@ -507,7 +513,8 @@ def _frame(n: int = 300, seed: int = 3, time_period: str = "2024"):
             "person_id": np.arange(1, n + 1, dtype="int64"),
             "person_household_id": np.arange(1, n + 1, dtype="int64"),
             "person_benunit_id": np.arange(1, n + 1, dtype="int64"),
-            "age": np.full(n, 50, dtype="int64"),
+            "age": rng.integers(20, 85, n).astype("int64"),
+            "is_household_head": np.ones(n, dtype=bool),
         }
     )
     return uk_national_frame(
@@ -540,8 +547,13 @@ def test_the_stage_writes_both_purchases_and_conserves_mass() -> None:
     frame = _frame()
     result = pp.impute_property_purchases(frame, targets=_frame_targets())
     household = result.frame.table("household")
-    for column in pp.PROPERTY_PURCHASES_OUTPUT_COLUMNS:
-        assert column in household.columns
+    # The stage appends its outputs in the declared order, which is the order
+    # the graph appends a node's outputs in: a frame's identity covers the
+    # order of its columns.
+    assert list(household.columns) == [
+        *frame.table("household").columns,
+        *pp.PROPERTY_PURCHASES_OUTPUT_COLUMNS,
+    ]
     assert np.all(
         household["additional_residential_property_purchased"]
         <= household["other_residential_property_value"] + 1e-6
@@ -551,7 +563,7 @@ def test_the_stage_writes_both_purchases_and_conserves_mass() -> None:
         <= household["non_residential_property_value"] + 1e-6
     )
     # Both kinds buy: positive prices, and the fit reaches its targets.
-    for column in pp.PROPERTY_PURCHASES_OUTPUT_COLUMNS:
+    for column in pp.PROPERTY_PURCHASE_PRICE_COLUMNS:
         assert (household[column] > 0).any(), column
     for kind in result.evidence()["kinds"]:
         assert kind["fitted_transactions"] > 0
@@ -698,6 +710,8 @@ def _copies_frame():
             "region": pd.array(["LONDON"] * n, dtype="string"),
             "other_residential_property_value": np.full(n, 200_000.0),
             "non_residential_property_value": np.zeros(n),
+            "tenure_type": pd.array(["OWNED_OUTRIGHT"] * n, dtype="string"),
+            "main_residence_value": np.full(n, 300_000.0),
         }
     )
     return uk_national_frame(
@@ -707,6 +721,7 @@ def _copies_frame():
                 "person_household_id": ids,
                 "person_benunit_id": ids,
                 "age": np.full(n, 50, dtype="int64"),
+                "is_household_head": np.ones(n, dtype=bool),
                 # The node's shape anchor, the preceding stage's receipts.
                 "property_rental_income": np.zeros(n),
             }

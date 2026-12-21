@@ -50,6 +50,9 @@ from microcosm.build.us_runtime.puf_source_schedule_e import (
     PUF_SCHEDULE_E_PARTNERSHIP_LEGS,
     PUF_SCHEDULE_E_S_CORP_LEGS,
     SCHEDULE_E_DONOR_OUTPUTS,
+    SCHEDULE_E_PASSIVE_PARTNERSHIP_PART,
+    SCHEDULE_E_PASSIVE_PARTS,
+    SCHEDULE_E_PASSIVE_S_CORP_PART,
     processed_puf_tax_unit_partnership_s_corp_income,
     schedule_e_line_32_rounding_bound,
     schedule_e_partnership_s_corp_columns,
@@ -618,6 +621,54 @@ def test_alignment_preserves_each_aggregate_rows_weighted_totals() -> None:
         assert legs["weighted_loss_returns"] == pytest.approx(
             float(weights[values < 0].sum())
         )
+
+
+def test_alignment_splits_the_passive_subset_by_entity_on_request() -> None:
+    """The parts sum to the passive subset, and each bucket keeps its totals.
+
+    The donor's aging reads the parts so each entity's passive part ages with
+    its entity (microcosm#1248). The outputs and the receipt do not change.
+    """
+
+    source, processed = _source_and_processed()
+    receipt: dict[str, object] = {}
+    receipt_with_parts: dict[str, object] = {}
+
+    baseline = _align(source, processed, receipt=receipt)
+    aligned = _align(source, processed, receipt=receipt_with_parts, passive_parts=True)
+
+    assert tuple(aligned) == (*SCHEDULE_E_DONOR_OUTPUTS, *SCHEDULE_E_PASSIVE_PARTS)
+    for output in SCHEDULE_E_DONOR_OUTPUTS:
+        np.testing.assert_array_equal(aligned[output], baseline[output])
+    assert receipt_with_parts == receipt
+    partnership = aligned[SCHEDULE_E_PASSIVE_PARTNERSHIP_PART]
+    s_corporation = aligned[SCHEDULE_E_PASSIVE_S_CORP_PART]
+    np.testing.assert_array_equal(
+        partnership[:30], (source["E25940"] - source["E25920"]).to_numpy()[:30]
+    )
+    np.testing.assert_array_equal(
+        s_corporation[:30], (source["E26170"] - source["E26160"]).to_numpy()[:30]
+    )
+    np.testing.assert_allclose(
+        partnership + s_corporation,
+        aligned["passive_partnership_s_corp_income"],
+        rtol=1e-12,
+        atol=1e-9,
+    )
+    weights = processed["household_weight"]
+    starts = np.cumsum([30, 20, 23, 39])
+    stops = np.cumsum([50, 23, 39, 20])
+    for index in range(len(_AGGREGATE_LEGS)):
+        rows = slice(int(starts[index]), int(stops[index]))
+        population = float(source["S006"].iloc[30 + index]) / 100.0
+        row = source.iloc[30 + index]
+        for part, per_return in (
+            (partnership, row["E25940"] - row["E25920"]),
+            (s_corporation, row["E26170"] - row["E26160"]),
+        ):
+            assert float(weights[rows] @ part[rows]) == pytest.approx(
+                population * per_return, rel=1e-12, abs=1e-6
+            )
 
 
 def test_alignment_is_bit_deterministic() -> None:
