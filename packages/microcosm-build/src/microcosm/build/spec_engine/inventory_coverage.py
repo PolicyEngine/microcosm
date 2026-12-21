@@ -545,8 +545,8 @@ EXPECTED_HASHES = {
     # draws and the immigration stage gains cited humanitarian stock targets.
     # One check file per country (microcosm#2174) moves both again: attested
     # modules name us/checks.json.
-    "seed_map": 'ce644977aeb0e619e9e3b4b19190cc5843601304171083da2124bc6002e63421',
-    "seed_protocol": '431aa48a290cf73bfc058542a92edb1e80c3e82d4abfc0bf3030f4690a921da8',
+    "seed_map": '7adaea22b8c747f52a894c2a5de008c2248d0f24436b4d0d2256a315e5fddd47',
+    "seed_protocol": '469d5a5fac8eef767f08e09db21532bb12d6c85c17575c0f42d98d94a17ec929',
     "source_manifest": 'cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e',
     "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

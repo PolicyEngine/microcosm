@@ -461,7 +461,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # immigration kernel and its frozen legacy schedule move it again.
             # One check file per country (microcosm#2174) moves it again: the
             # package declares us/checks.json, and attested modules name it.
-            "spec_sha256": '8f37e60f604172adee1179928fdfe560641c38892692cd6b17c9005c4800f6c7',
+            "spec_sha256": 'a406e9f182996bf88e23e1df93fde6a76ab27b4450b247f2b684d4c10b92dcfa',
         },
     }
 
