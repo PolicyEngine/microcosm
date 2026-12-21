@@ -5307,7 +5307,7 @@ def test_a_selective_read_converts_each_column_as_a_whole_read_does(
         "spaced",
         "empty",
     ]
-    pd.testing.assert_frame_equal(chosen, whole[list(chosen.columns)])
+    pd.testing.assert_frame_equal(chosen, whole[list(chosen.columns)], check_exact=True)
     assert chosen["truth"].dtype == bool
     assert chosen["gappy"].dtype == np.float64
     assert set(chosen["gappy"].dropna()) == {0.0, 1.0}
@@ -5339,10 +5339,41 @@ def test_a_selective_read_reads_true_or_false_text_in_any_capitals(
     chosen = read_pinned_tab(tab, pins, columns=("mixed", "gappy", "padded"))
     whole = read_pinned_tab(tab, pins)
 
-    pd.testing.assert_frame_equal(chosen, whole[list(chosen.columns)])
+    pd.testing.assert_frame_equal(chosen, whole[list(chosen.columns)], check_exact=True)
     assert chosen["mixed"].tolist() == [True, False, True]
     assert chosen["gappy"].tolist()[::2] == [0.0, 1.0]
     assert chosen["padded"].isna().all()
+
+
+def test_a_selective_read_converts_long_integer_text_as_a_whole_read_does(
+    tmp_path: Path,
+) -> None:
+    """Integer text of 17 or more digits converts to the same float as in a
+    whole read, to the last bit: in a column with a blank (the whole read
+    types it as float), beyond 2**64, and beside a decimal."""
+
+    from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
+
+    with_blank = ["92532813112654177", "123456789012345678", "-987654321098765432"]
+    beyond_uint64 = [str(2**70), str(2**65 + 1), "123456789012345678901234"]
+    beside_decimal = ["9007199254740993", "1.5", "99999999999999999"]
+    lines = ["SERNUM\tWITH_BLANK\tBEYOND\tDECIMAL\tSMALL"]
+    for row in range(3):
+        lines.append(
+            f"{row}\t{with_blank[row]}\t{beyond_uint64[row]}\t{beside_decimal[row]}\t{row}"
+        )
+    lines.append("3\t\t1\t2\t3")
+    tab = tmp_path / "survey.tab"
+    pins = _pinned_tab_file(tab, lines)
+
+    chosen = read_pinned_tab(
+        tab, pins, columns=("with_blank", "beyond", "decimal", "small")
+    )
+    whole = read_pinned_tab(tab, pins)
+
+    pd.testing.assert_frame_equal(chosen, whole[list(chosen.columns)], check_exact=True)
+    assert chosen["with_blank"].iloc[0] == float(92532813112654177)
+    assert chosen["beyond"].iloc[0] == float(2**70)
 
 
 def test_a_selective_read_keeps_the_text_of_salsac_and_ucstart(
