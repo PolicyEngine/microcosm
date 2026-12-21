@@ -762,24 +762,6 @@
         "status": "failed",
         "waived": false
       },
-      "uk_stage_frs_household_draws_take_up_signal": {
-        "blocking": true,
-        "criticality": "release_blocking",
-        "details": {
-          "evaluation_error": {
-            "message": "frs_household_draws.take_up_signal must be an object.",
-            "type": "ValueError"
-          }
-        },
-        "evidence_sha256": "c6f7db8ac58200ba5ea91c836fcefff3884270fdf58999672b525fdb0e6366ac",
-        "failures": [
-          "Gate evaluation failed closed with ValueError: frs_household_draws.take_up_signal must be an object."
-        ],
-        "phase": "assembled",
-        "reason": null,
-        "status": "failed",
-        "waived": false
-      },
       "uk_stage_frs_person_draws_apprentices": {
         "blocking": true,
         "criticality": "release_blocking",
@@ -1252,6 +1234,24 @@
         "failures": [
           "property_purchases: the receipt draws kinds [], not ['additional_residential', 'non_residential'].",
           "property_purchases: the receipt carries no individuals' shares."
+        ],
+        "phase": "transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_property_purchases_take_up_signal": {
+        "blocking": false,
+        "criticality": "diagnostic",
+        "details": {
+          "evaluation_error": {
+            "message": "property_purchases.take_up_signal must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "50ab6c89228e6babee1d89b10bb810d5372c671a154daae6c8835e22ff1a9706",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: property_purchases.take_up_signal must be an object."
         ],
         "phase": "transferred",
         "reason": null,
@@ -2839,6 +2839,19 @@
         "status": "failed",
         "waived": false
       },
+      "us_national_immigration_composition_export": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_immigration_composition_gate: stand-in failure."
+        ],
+        "phase": "terminal",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
       "us_national_infant_support": {
         "blocking": false,
         "criticality": "release_blocking",
@@ -3432,6 +3445,19 @@
         "status": "failed",
         "waived": false
       },
+      "us_pool_immigration_composition": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_immigration_composition_gate: stand-in failure."
+        ],
+        "phase": "terminal",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
       "us_pool_puma_ladder": {
         "blocking": true,
         "criticality": "release_blocking",
@@ -3476,5 +3502,5 @@
     }
   },
   "procedure": "Run with main's code at recorded_at, before microcosm.build.check_registry existed, and its own name tables. Each US scope's tool loaded, its gates replaced with test_support.microcosm_build.check_outcomes.install_stand_in_gates, and every phase run with comparison_outcomes on us_comparison_context; the UK file run the same way on uk_comparison_context, with its real gates.",
-  "recorded_at": "0b5704a00d3754bd92a1e9e94e09b88e559e8edb"
+  "recorded_at": "5206bef34f41f0d23ac16e37890bfc527ec8b7f4"
 }

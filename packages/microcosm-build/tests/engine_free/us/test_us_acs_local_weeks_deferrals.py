@@ -468,8 +468,10 @@ def test_a_donor_without_a_column_or_the_asec_role_is_refused() -> None:
 #: before the pass stopped copying every table. Changes merged into main
 #: after it was first measured change the fixture's earlier steps, which
 #: moves it; main's code, which copies every table, gives the same value.
+#: microcosm#2180's regularised sign gate moves it again: the fixture's
+#: earlier steps draw through the gate.
 _WEEKS_DEFERRALS_RESULT_SHA256 = (
-    "ffdf8e7d201db0774824d4eadd17fe2474fae6a32da86dd0740fa651cb097ce2"
+    "c906bf4cac6a5ee6adf01dbb22ad34558ca39e516b2c5e5156d64e99608ec15b"
 )
 
 
@@ -501,7 +503,9 @@ def _weeks_deferrals_transfer_and_result(
 
     def recorded_pass(*args, **kwargs):
         result = real_pass(*args, **kwargs)
-        results.append(result)
+        # The build's pool empties the frame it takes, which is the pass's
+        # result here; a new frame sharing its tables keeps what it returned.
+        results.append(result.frame.replace_tables())
         return result
 
     monkeypatch.setattr(
@@ -512,7 +516,7 @@ def _weeks_deferrals_transfer_and_result(
     (transfer,) = transfers
     (before_pass,) = transferred_sha256
     (result,) = results
-    return transfer.frame, before_pass, result.frame
+    return transfer.frame, before_pass, result
 
 
 def test_weeks_deferrals_result_shares_the_transfers_unchanged_columns(

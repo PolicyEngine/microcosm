@@ -1965,7 +1965,7 @@ def test_clone_lineage_reaches_every_stage_counting_before_the_copies() -> None:
     source column wherever the frame carries it and refuses the clone index
     without it, but a node given neither counts every clone as a source of
     its own, and the source column's check passes such a stage: this rule
-    catches it. frs_take_up, frs_person_draws and frs_household_draws are
+    catches it. frs_take_up, frs_person_draws and property_purchases are
     among the stages it holds, so it is not vacuous."""
 
     from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
@@ -1979,7 +1979,7 @@ def test_clone_lineage_reaches_every_stage_counting_before_the_copies() -> None:
     roster = [stage.stage for stage in load_country_spec("uk").sources.stages]
     after = roster[roster.index(GEOGRAPHIC_EXPAND_STAGE_NAME) + 1 :]
     counting = [stage for stage in after if _counts_before_copies(walks[stage][2])]
-    assert {"frs_take_up", "frs_person_draws", "frs_household_draws"} <= set(counting)
+    assert {"frs_take_up", "frs_person_draws", "property_purchases"} <= set(counting)
     lineage = {SOURCE_HOUSEHOLD_ID_COLUMN, ladder_clone_index_column("household")}
     unread = {
         stage: sorted(lineage - _household_inputs(graph.node(walks[stage][0])))
@@ -2148,6 +2148,9 @@ def _uk_graph_kernels() -> MappingProxyType:
     from microcosm.build.uk_runtime.inspection_export import (
         register_uk_inspection_export_kernel,
     )
+    from microcosm.build.uk_runtime.purchase_report_leaf import (
+        register_uk_purchase_report_kernel,
+    )
 
     registry = uk_registry(graph=uk_spine_graph())
     register_spine_gate_kernel(
@@ -2162,6 +2165,7 @@ def _uk_graph_kernels() -> MappingProxyType:
     )
     register_uk_terminal_kernels(registry)
     register_uk_household_land_kernel(registry)
+    register_uk_purchase_report_kernel(registry)
     register_uk_full_certification_kernel(registry)
     register_uk_inspection_export_kernel(registry)
     register_uk_national_kernels(registry, resolver_factory=None)

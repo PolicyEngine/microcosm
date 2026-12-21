@@ -2592,7 +2592,13 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
         name="uk_take_up_signal",
         evaluator=_evaluate_take_up_signal,
         parameter_keys=frozenset(
-            {"maximum_share_deviation", "under_two_usage_maximum_share_deviation"}
+            {
+                "maximum_share_deviation",
+                "under_two_usage_maximum_share_deviation",
+                # microcosm#1521: the flags measured and recorded, never
+                # failed on.
+                "diagnostic_outputs",
+            }
         ),
         legacy_names=frozenset({"take_up_signal"}),
     ),

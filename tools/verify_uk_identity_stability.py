@@ -261,7 +261,7 @@ def e4_identity_receipt(
             person_t, claiming=claiming, contract=contract
         )
         person_draws.index = person_t["person_id"].to_numpy()
-        household_draws = derive_frs_household_draws(household_t, contract=contract)
+        household_draws = derive_frs_household_draws(household_t)
         household_draws.index = household_t["household_id"].to_numpy()
         return {
             "benunit": take_up,

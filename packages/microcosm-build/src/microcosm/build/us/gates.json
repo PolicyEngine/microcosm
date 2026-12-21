@@ -861,6 +861,27 @@
       "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: the terminal by-origin battery. It marks today, as the completeness gate does. Its first four thresholds are the ones us/spec/battery.yaml mirrors."
     },
     {
+      "id": "us_pool_immigration_composition",
+      "gate": "us_immigration_composition",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "non_citizen_share_band": [
+          0.03,
+          0.12
+        ],
+        "undocumented_anchor_relative_band": [
+          0.5,
+          1.6
+        ],
+        "humanitarian_target_relative_band": [
+          0.35,
+          1.5
+        ]
+      },
+      "notes": "The stacked US multispine pool (tools/build_us_multispine_pool.py) checks immigration composition on the persistent frame for the pool period. A failure marks the pool gate_failed alongside the other terminal gates."
+    },
+    {
       "id": "us_national_validation_input_coverage",
       "gate": "us_validation_input_coverage",
       "phase": "preflight",
@@ -1363,6 +1384,10 @@
         "undocumented_anchor_relative_band": [
           0.5,
           1.6
+        ],
+        "humanitarian_target_relative_band": [
+          0.35,
+          1.5
         ]
       },
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): immigration composition after its stage. Raises at once today."
@@ -2039,6 +2064,27 @@
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): reported coverage vintage again, on the export frame. Joins the terminal batch, which raises before the H5 write."
     },
     {
+      "id": "us_national_immigration_composition_export",
+      "gate": "us_immigration_composition",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "non_citizen_share_band": [
+          0.03,
+          0.12
+        ],
+        "undocumented_anchor_relative_band": [
+          0.5,
+          1.6
+        ],
+        "humanitarian_target_relative_band": [
+          0.35,
+          1.5
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): immigration composition again, at the delivered weights on the export frame (microcosm#767). Joins the terminal batch, which records the refusal, writes diagnostics, the H5 and the build record, and then raises."
+    },
+    {
       "id": "us_national_other_health_insurance_export",
       "gate": "us_other_health_insurance_premiums_signal",
       "phase": "terminal",
@@ -2385,6 +2431,10 @@
         "undocumented_anchor_relative_band": [
           0.5,
           1.6
+        ],
+        "humanitarian_target_relative_band": [
+          0.35,
+          1.5
         ]
       },
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): immigration labels and entry clocks. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."

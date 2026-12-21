@@ -42,7 +42,7 @@ from microcosm.build.transport.compose import (
     SKELETON_KERNELS,
     validate_transport_activation,
 )
-from microcosm.build.transport.money_kernels import MONEY_NORMALIZE
+from microcosm.build.transport.money_kernels import MONEY_MINOR_UNITS, MONEY_NORMALIZE
 from microcosm.build.transport.registry import register_transport_population_kernels
 from microcosm.graph import (
     SOURCE_CODECS,
@@ -843,3 +843,205 @@ def test_a_published_projection_factor_normalizes_through_the_kernel(tmp_path):
     }
     with pytest.raises(ValueError, match="replay differs"):
         MONEY_NORMALIZE.run(_context(feed, factor_context=forged))
+
+
+def test_annual_transfers_unit_output_column_emits_float64_dollars():
+    from microcosm.build.transport.money_kernels import MONEY_ANNUAL_TRANSFERS
+
+    declaration = {
+        "entity": "person",
+        "weeks_per_year": 52,
+        "exposure": {"central": 1, "convention": "full_year_stock_equivalent"},
+        "transfers": [
+            {
+                "flag_column": "receives_benefit",
+                "source_column": "annual_gross_cents",
+                "source_basis": "annual_gross_cents",
+                "output_column": "annual_transfer_cents",
+                "unit_output_column": "annual_transfer_nzd",
+                "unit_scale": 100,
+            }
+        ],
+    }
+    node = Node(
+        id="annual_transfers",
+        kernel="money.annual_transfers@1",
+        inputs=(Slice("person", ("receives_benefit", "annual_gross_cents")),),
+        outputs=(
+            Owned("person", "annual_transfer_cents", "int64"),
+            Owned("person", "annual_transfer_nzd", "float64"),
+        ),
+        params={
+            "declaration": json.dumps(
+                declaration, sort_keys=True, separators=(",", ":")
+            )
+        },
+    )
+    table = pd.DataFrame(
+        {
+            "person_id": np.array([10, 20], dtype=np.int64),
+            "receives_benefit": [True, False],
+            "annual_gross_cents": np.array([2500075, 1999900], dtype=np.int64),
+        }
+    )
+    ctx = KernelContext(
+        node=node,
+        tables={"person": table},
+        weights={"person": np.ones(2)},
+        strata={},
+        rng=None,
+        artifacts={},
+        sources={},
+        params=node.params,
+    )
+    result = MONEY_ANNUAL_TRANSFERS.run(ctx)
+    assert result.columns["person", "annual_transfer_cents"].tolist() == [2500075, 0]
+    assert result.columns["person", "annual_transfer_nzd"].tolist() == [25000.75, 0.0]
+    assert result.columns["person", "annual_transfer_nzd"].dtype == np.float64
+
+    # Under VEX sub-annual exposure (0.75), unit_exposure='full_year_stock_equivalent'
+    # keeps full-year fiscal dollars while cents reflects 0.75 spell exposure.
+    vex_decl = copy.deepcopy(declaration)
+    vex_decl["exposure"]["central"] = "0.75"
+    vex_decl["transfers"][0]["unit_exposure"] = "full_year_stock_equivalent"
+    vex_node = replace(
+        node,
+        params={
+            "declaration": json.dumps(vex_decl, sort_keys=True, separators=(",", ":"))
+        },
+    )
+    vex_ctx = replace(ctx, node=vex_node, params=vex_node.params)
+    vex_result = MONEY_ANNUAL_TRANSFERS.run(vex_ctx)
+    assert vex_result.columns["person", "annual_transfer_cents"].tolist() == [
+        1875056,
+        0,
+    ]
+    assert vex_result.columns["person", "annual_transfer_nzd"].tolist() == [
+        25000.75,
+        0.0,
+    ]
+
+
+def _minor_units_context(*, with_universe=True, **options):
+    declaration = {
+        "entity": "person",
+        "columns": [
+            {
+                "source_column": "employment_income",
+                "output_column": "employment_income_cents",
+                "quantum": "0.01",
+                "rounding": "half_even",
+                **options,
+            }
+        ],
+    }
+    outputs = [Owned("person", "employment_income_cents", "int64")]
+    if with_universe:
+        universe = "employment_income_universe_status"
+        declaration["columns"][0].setdefault("universe_output_column", universe)
+        outputs.append(Owned("person", universe, "string"))
+    node = Node(
+        id="nz.earnings.cents",
+        kernel=MONEY_MINOR_UNITS.ref,
+        population="nz.central",
+        inputs=(Slice("person", ("employment_income",)),),
+        outputs=tuple(outputs),
+        params={
+            "declaration": json.dumps(
+                declaration, sort_keys=True, separators=(",", ":")
+            ),
+            "measurement_id": "ird_wage_salary_ty2027_v1",
+        },
+    )
+    table = pd.DataFrame(
+        {"person_id": [1, 2, 3], "employment_income": [0.0, 50_000.25, 0.004]}
+    )
+    return KernelContext(
+        node=node,
+        tables={"person": table},
+        weights={},
+        strata=pd.Series(dtype=object),
+        rng=np.random.default_rng(0),
+        artifacts={},
+        sources={},
+        params=node.params,
+    )
+
+
+@pytest.mark.parametrize("include_zero", [True, False])
+def test_minor_units_can_include_rounded_zero_in_the_universe(include_zero):
+    result = MONEY_MINOR_UNITS.run(_minor_units_context(include_zero=include_zero))
+    zero_status = "included" if include_zero else "excluded"
+    assert result.columns["person", "employment_income_universe_status"].tolist() == [
+        zero_status,
+        "included",
+        zero_status,
+    ]
+    assert result.receipt["columns"][0]["include_zero"] is include_zero
+
+
+@pytest.mark.parametrize("value", [None, 0, 1, "false"])
+def test_minor_units_requires_a_boolean_include_zero(value):
+    with pytest.raises(ValueError, match="include_zero must be a boolean"):
+        MONEY_MINOR_UNITS.run(_minor_units_context(include_zero=value))
+
+
+def test_minor_units_requires_a_universe_column_for_include_zero():
+    with pytest.raises(
+        ValueError, match="include_zero requires universe_output_column"
+    ):
+        MONEY_MINOR_UNITS.run(
+            _minor_units_context(with_universe=False, include_zero=True)
+        )
+
+
+def test_money_minor_units_emits_universe_status_and_accepts_measurement_id():
+    ctx = _minor_units_context()
+    node = ctx.node
+    result = MONEY_MINOR_UNITS.run(ctx)
+    assert result.columns["person", "employment_income_cents"].tolist() == [
+        0,
+        5_000_025,
+        0,
+    ]
+    assert result.columns["person", "employment_income_universe_status"].tolist() == [
+        "excluded",
+        "included",
+        "excluded",
+    ]
+    assert (
+        str(result.columns["person", "employment_income_universe_status"].dtype)
+        == "string"
+    )
+    assert result.receipt["measurement_id"] == "ird_wage_salary_ty2027_v1"
+
+    # Negative minor units stay "included" so negative_income_policy ("refuse" vs
+    # "floor_zero") on the downstream interval table governs them.
+    neg_table = pd.DataFrame({"person_id": [1, 2], "employment_income": [-500.0, 0.0]})
+    neg_result = MONEY_MINOR_UNITS.run(replace(ctx, tables={"person": neg_table}))
+    assert neg_result.columns["person", "employment_income_cents"].tolist() == [
+        -50_000,
+        0,
+    ]
+    assert neg_result.columns[
+        "person", "employment_income_universe_status"
+    ].tolist() == ["included", "excluded"]
+
+    # Column name collision between output_column and universe_output_column refuses.
+    with pytest.raises(ValueError, match="unique sources and outputs"):
+        MONEY_MINOR_UNITS.run(
+            _minor_units_context(universe_output_column="employment_income_cents")
+        )
+
+    # Empty measurement_id refuses.
+    empty_id_node = replace(
+        node,
+        params={
+            "declaration": node.params["declaration"],
+            "measurement_id": "   ",
+        },
+    )
+    with pytest.raises(ValueError, match="nonempty text"):
+        MONEY_MINOR_UNITS.run(
+            replace(ctx, node=empty_id_node, params=empty_id_node.params)
+        )

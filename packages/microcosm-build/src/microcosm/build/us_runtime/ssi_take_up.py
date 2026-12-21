@@ -41,8 +41,10 @@ microcosm#477) — and :func:`us_ssi_take_up_delivery_gate` hard-fails the
 release when an enforced band's delivered recipients miss the ledger target
 beyond :data:`US_SSI_TAKE_UP_BAND_DELIVERY_RELATIVE_TOLERANCE`, forcing
 threshold recomputation exactly once from the failed attempt's delivered
-weights. The under-18 band stays honestly fenced (scorecard-only) until the
-SIPP child qualifying-disability stage lands (microcosm#453/#509).
+weights. Once child_disability has set the child medical cutoff, the
+under-18 band's basis is measured on the assignment frame, even on retry.
+Its delivery stays fenced pending release-weight evidence
+(microcosm#453/#509).
 
 The band targets are the SSA federal-payment universe (Σ = 7,289,843 in
 December 2024). The separate SSA by-area 7,404,820 count is the broader
@@ -61,7 +63,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from fractions import Fraction
 from importlib.resources import files
 from pathlib import Path
 
@@ -225,11 +228,8 @@ def _finite_float(value: object) -> float:
 #: :data:`US_SSI_TAKE_UP_BAND_DELIVERY_RELATIVE_TOLERANCE` of the ledger
 #: target on release weights, or the release fails
 #: (:func:`us_ssi_take_up_delivery_gate`). ``under_18`` is deliberately
-#: fenced: certified support carries no child qualifying-disability signal
-#: yet (Build N candidate capacity 177,582 against the 1,001,922 target), so
-#: enforcing it would reward saturation, not truth. The fence lifts as a
-#: deliberate roster edit when the SIPP child-disability stage lands
-#: (microcosm#453 / PR #509) — never as a side effect.
+#: fenced until child_disability demonstrates delivery on release weights
+#: (microcosm#453 / PR #509). Lifting it requires a deliberate roster edit.
 US_SSI_TAKE_UP_ENFORCED_BAND_KEYS: tuple[str, ...] = ("18_64", "65_plus")
 
 #: Relative envelope for the enforced-band delivery gate. Builds with
@@ -395,14 +395,14 @@ _ASSIGN_PARAMETERS: dict[str, object] = {
         "65_plus": "age >= 65",
     },
     "rate_derivation": (
-        "(band_target - basis_reporter_candidate_floor) / "
-        "(basis_candidate_capacity - basis_reporter_candidate_floor) over "
-        "uncapped_ssi > 0 candidates, so anchored-plus-drawn mass expects "
-        "the target; basis = this frame's weights, or a prior attempt's "
-        "delivered-weight us_ssi_take_up.json diagnostics "
-        "(microcosm#507/#508); zero once the reporter floor meets the "
-        "target; min(basis_reporter_candidate_floor / capacity, 1) once "
-        "capacity cannot subsample the target"
+        "(band_target - basis_reporter_candidate_floor) / (basis_candidate_capacity - "
+        "basis_reporter_candidate_floor) over uncapped_ssi > 0 candidates. After "
+        "child_disability, the under-18 basis is the assignment pass, including "
+        "retries, and requires reporter floor <= target < capacity. Adult bands use "
+        "this frame or a prior attempt's delivered-weight us_ssi_take_up.json "
+        "diagnostics (microcosm#507/#508). The prior is zero when the floor meets the "
+        "target. Adult bands otherwise use the reporter share if capacity cannot "
+        "exceed the target."
     ),
     "rate_target_role": "ssa_ssi_age_band_recipients",
     "target_source": SSI_TAKE_UP_SSA_SOURCE_URL,
@@ -542,14 +542,33 @@ def us_ssi_take_up_reporter_source_ids(frame: Frame) -> frozenset[str]:
     return reporter_ids
 
 
+def _mass(weights: np.ndarray) -> Fraction:
+    """Sum binary weights exactly, rounding only when reporting a total."""
+
+    return sum((Fraction(float(w)) for w in weights), Fraction())
+
+
+def _under_18_row_basis(rows: pd.DataFrame) -> SSITakeUpBandPriorBasis:
+    """Round each child total once, before support copies are grouped."""
+
+    candidate = rows["age_band"].eq("under_18") & rows["candidate"]
+    anchored = candidate & rows["anchor"]
+    return SSITakeUpBandPriorBasis(
+        key="under_18",
+        candidate_capacity=float(_mass(rows.loc[candidate, "weight"].to_numpy())),
+        reporter_candidate_floor=float(_mass(rows.loc[anchored, "weight"].to_numpy())),
+    )
+
+
 def _source_table(
     frame: Frame,
     *,
     uncapped_ssi: np.ndarray,
     seed: int,
     reporter_source_ids: Collection[str] | None = None,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Return row- and source-person-grain tables for assignment."""
+    under_18_current_frame: bool = False,
+) -> tuple[pd.DataFrame, pd.DataFrame, SSITakeUpPriorBasis]:
+    """Return row and source tables and the basis on this frame's weights."""
 
     if frame.schema != US_SCHEMA:
         raise ValueError("US SSI take-up requires the US schema.")
@@ -656,6 +675,7 @@ def _source_table(
             f"identity {lineage_key}; duplicate examples {examples}."
         )
     rows["candidate_weight"] = rows["weight"].where(rows["candidate"], 0.0)
+    child = _under_18_row_basis(rows) if under_18_current_frame else None
 
     source = (
         rows.groupby("source_id", sort=True)
@@ -686,10 +706,14 @@ def _source_table(
         _stable_source_draw(str(source_id), seed=int(seed))
         for source_id in source.index
     ]
-    return rows, source
+    return rows, source, _current_frame_prior_basis(source, child=child)
 
 
-def _band_prior(target: float, capacity: float, reporter_floor: float) -> float:
+def _band_prior(
+    target: float | Fraction,
+    capacity: float | Fraction,
+    reporter_floor: float | Fraction,
+) -> float:
     """Return the documented Bernoulli prior for one SSA age band.
 
     Reporter anchors are selected unconditionally, so the expected delivered
@@ -720,15 +744,20 @@ def _band_prior(target: float, capacity: float, reporter_floor: float) -> float:
     if reporter_floor >= target:
         return 0.0
     if capacity <= target:
-        return min(reporter_floor / capacity, 1.0)
-    return (target - reporter_floor) / (capacity - reporter_floor)
+        return float(min(reporter_floor / capacity, 1.0))
+    return float((target - reporter_floor) / (capacity - reporter_floor))
 
 
-def _current_frame_prior_basis(source: pd.DataFrame) -> SSITakeUpPriorBasis:
+def _current_frame_prior_basis(
+    source: pd.DataFrame, *, child: SSITakeUpBandPriorBasis | None
+) -> SSITakeUpPriorBasis:
     """The default basis: capacity/floor measured on this frame's weights."""
 
     bands = []
     for target_definition in US_SSI_TAKE_UP_AGE_TARGETS:
+        if child is not None and target_definition.key == child.key:
+            bands.append(child)
+            continue
         in_band = source["age_band"].eq(target_definition.key)
         candidate = in_band & source["candidate_weight"].gt(0.0)
         anchored = in_band & source["anchor"].astype(bool)
@@ -756,6 +785,7 @@ def _age_band_diagnostics(
     targets: Mapping[str, float],
     assignment_priors: Mapping[str, float],
     prior_basis: SSITakeUpPriorBasis,
+    current_basis: SSITakeUpPriorBasis,
 ) -> list[dict[str, object]]:
     """Summarize one existing source-grain assignment on current weights.
 
@@ -777,10 +807,9 @@ def _age_band_diagnostics(
         in_band = source["age_band"].eq(key)
         candidate = in_band & source["candidate_weight"].gt(0.0)
         anchored = in_band & source["anchor"].astype(bool)
-        capacity = float(source.loc[candidate, "candidate_weight"].sum())
-        reporter_floor = float(
-            source.loc[candidate & anchored, "candidate_weight"].sum()
-        )
+        current_band = current_basis.band(key)
+        capacity = current_band.candidate_capacity
+        reporter_floor = current_band.reporter_candidate_floor
         selected_recipient_weight = float(
             source.loc[candidate & selected, "candidate_weight"].sum()
         )
@@ -999,8 +1028,8 @@ def ssi_take_up_prior_basis_from_artifact(
             # would only take the reporter-rate fallback and miss again.
             # Fail at load (before the expensive solve) so the capacity
             # defect gets investigated instead of iterated (sol review
-            # finding 5). Fenced bands keep the fallback: under-18 is
-            # EXPECTED to saturate until microcosm#453/#509 lands.
+            # finding 5). National assignment remeasures the under-18
+            # band on the assignment pass, including on retry.
             raise ValueError(
                 "US SSI take-up prior basis artifact delivered candidate "
                 f"capacity {capacity!r} at or below the {target!r} target "
@@ -1090,6 +1119,7 @@ def _assign_sources(
     *,
     targets: Mapping[str, float],
     prior_basis: SSITakeUpPriorBasis,
+    current_basis: SSITakeUpPriorBasis,
 ) -> tuple[pd.Series, list[dict[str, object]], dict[str, float]]:
     """Assign one flag per source identity; return diagnostics and priors."""
 
@@ -1123,6 +1153,7 @@ def _assign_sources(
         targets=targets,
         assignment_priors=priors,
         prior_basis=prior_basis,
+        current_basis=current_basis,
     )
     return selected, bands, priors
 
@@ -1209,6 +1240,7 @@ def with_us_ssi_take_up(
     targets: Mapping[str, float],
     reporter_source_ids: Collection[str] | None = None,
     prior_basis: SSITakeUpPriorBasis | None = None,
+    under_18_current_frame: bool = False,
 ) -> tuple[Frame, dict[str, object]]:
     """Recompute SSI take-up and return the frame plus band diagnostics.
 
@@ -1219,22 +1251,59 @@ def with_us_ssi_take_up(
     default current-frame capacity basis with a prior attempt's
     delivered-weight measurements (microcosm#507/#508), read via
     :func:`ssi_take_up_prior_basis_from_artifact`; the draw still happens
-    exactly once, against whichever basis is documented.
+    exactly once.
+
+    ``under_18_current_frame`` measures the under-18 band's capacity and
+    reporter floor on this frame even when ``prior_basis`` is a
+    delivered-weight artifact. The national builder sets it after
+    child_disability has fixed the child medical cutoff: an artifact from an
+    earlier attempt would carry another child capacity, and SSI's parental
+    deeming makes each child's financial eligibility depend on which
+    siblings qualify, so only this frame's measurement keeps the band's
+    expected count at its target. This requires capacity above the target
+    and a reporter floor at or below it. An equal floor leaves a zero
+    nonreporter prior.
     """
 
     us_ssi_take_up_stage_spec()
     normalized_targets = _normalize_targets(targets)
-    rows, source = _source_table(
+    rows, source, current_basis = _source_table(
         frame,
         uncapped_ssi=np.asarray(uncapped_ssi, dtype=np.float64),
         seed=int(seed),
         reporter_source_ids=reporter_source_ids,
+        under_18_current_frame=under_18_current_frame,
     )
-    resolved_basis = (
-        _current_frame_prior_basis(source) if prior_basis is None else prior_basis
-    )
+    resolved_basis = current_basis if prior_basis is None else prior_basis
+    if under_18_current_frame:
+        child = current_basis.band("under_18")
+        target = normalized_targets["under_18"]
+        if child.reporter_candidate_floor > target:
+            raise ValueError(
+                "US SSI under-18 reporter floor "
+                f"{child.reporter_candidate_floor!r} exceeds the {target!r} "
+                "target after child_disability "
+                f"(candidate capacity {child.candidate_capacity!r})."
+            )
+        if child.candidate_capacity <= target:
+            raise ValueError(
+                "US SSI under-18 candidate capacity "
+                f"{child.candidate_capacity!r} is not above the "
+                f"{target!r} target after child_disability."
+            )
+        if prior_basis is not None:
+            resolved_basis = replace(
+                prior_basis,
+                bands=tuple(
+                    child if band.key == "under_18" else band
+                    for band in prior_basis.bands
+                ),
+            )
     selected, bands, priors = _assign_sources(
-        source, targets=normalized_targets, prior_basis=resolved_basis
+        source,
+        targets=normalized_targets,
+        prior_basis=resolved_basis,
+        current_basis=current_basis,
     )
     assigned = rows["source_id"].map(selected).to_numpy(dtype=bool)
     diagnostics = _diagnostics(
@@ -1303,7 +1372,7 @@ def us_ssi_take_up_diagnostics(
     if not pd.api.types.is_bool_dtype(output.dtype) or output.isna().any():
         raise ValueError("US SSI take-up diagnostics require a complete boolean flag.")
     assigned = output.to_numpy(dtype=bool)
-    rows, source = _source_table(
+    rows, source, current_basis = _source_table(
         frame,
         uncapped_ssi=np.asarray(uncapped_ssi, dtype=np.float64),
         seed=int(seed),
@@ -1322,6 +1391,7 @@ def us_ssi_take_up_diagnostics(
         targets=normalized_targets,
         assignment_priors=normalized_priors,
         prior_basis=prior_basis,
+        current_basis=current_basis,
     )
     return _diagnostics(
         frame,
@@ -1628,7 +1698,7 @@ def us_ssi_take_up_delivery_gate(
     ``us_ssi_take_up.json``, recomputing the thresholds exactly once from
     the delivered weights. There is no in-build reconcile loop and no
     per-target knob (microcosm#492). The under-18 band stays fenced pending
-    microcosm#453/#509 and is reported in the details, never enforced.
+    evidence for child_disability on release weights (microcosm#453/#509).
 
     ``enforcement_fences`` fences normally-enforced bands for one builder
     arm with a documented adjudication (the under-18 pattern extended).
@@ -1737,12 +1807,9 @@ def us_ssi_take_up_delivery_gate(
                         fence_text
                         if fence_text is not None
                         else (
-                            "Fenced pending the SIPP child "
-                            "qualifying-disability stage (microcosm#453 / PR "
-                            "#509): certified support cannot truthfully "
-                            "carry the child band yet, so its miss ships in "
-                            "the scorecard — never as "
-                            "saturation-as-success."
+                            "Fenced until the SIPP child_disability stage "
+                            "(microcosm#453 / PR #509) demonstrates acceptable "
+                            "under-18 delivery on release weights."
                         )
                     ),
                 }

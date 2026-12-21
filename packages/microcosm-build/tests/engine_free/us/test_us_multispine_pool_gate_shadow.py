@@ -117,6 +117,16 @@ def _cold_legacy_rule_run(pool, *, legacy_terminal=None):
         legacy_terminal or (lambda: tool["by_origin_battery"](frame, tail_manifest={})),
         terminal,
     )
+    current = object()
+    shadow_gate(
+        "us_pool_immigration_composition",
+        lambda: pool.us_immigration_composition_gate(
+            current, time_period=pool.POOL_TIME_PERIOD
+        ),
+        EvidenceContext(
+            frame=current, artifacts={"time_period": pool.POOL_TIME_PERIOD}
+        ),
+    )
     return 0
 
 
@@ -125,8 +135,18 @@ def test_the_stacked_path_finishes_its_shadow_beside_the_pool(
 ) -> None:
     args = SimpleNamespace(out=tmp_path / "pools" / "stacked.h5")
     _stand_in_gates(monkeypatch, pool)
+    observed = []
+
+    def immigration(frame, *, time_period):
+        observed.append((frame, time_period))
+        return GateResult(name="immigration_composition", passed=True)
+
+    monkeypatch.setattr(pool, "us_immigration_composition_gate", immigration)
     with pool._armed_pool_gate_shadow(args):
         assert _cold_legacy_rule_run(pool) == 0
+    legacy, battery = observed
+    assert legacy == battery
+    assert legacy[1] == pool.POOL_TIME_PERIOD
     directory = tmp_path / "pools" / "stacked.gate_battery_shadow"
     assert pool._pool_gate_shadow_directory(args) == directory.resolve()
     report, comparison = shadow_file_paths(directory, "us_pool")
@@ -134,6 +154,11 @@ def test_the_stacked_path_finishes_its_shadow_beside_the_pool(
     assert payload["run_completed"] is True
     assert payload["verdict_difference"] is False
     assert payload["phases_recorded"] == ["assembled", "transferred", "terminal"]
+    assert [row["id"] for row in payload["entries"] if row["phase"] == "terminal"] == [
+        "us_pool_stacked_completeness",
+        "us_pool_by_origin_battery",
+        "us_pool_immigration_composition",
+    ]
     assert json.loads(report.read_text())["shippable"] is False
 
 
@@ -166,18 +191,19 @@ def test_a_terminal_difference_is_recorded_without_failing_the_build(
     assert "scope 'us_pool' disagrees with today's gates" in capsys.readouterr().err
 
 
-def test_a_marked_terminal_failure_is_a_match(tmp_path, monkeypatch, pool) -> None:
-    # The terminal pair marks today: the build publishes a gate_failed pool and
-    # returns 1. The battery fails it too, which is the same verdict.
+@pytest.mark.parametrize("check", ["stacked_completeness", "immigration_composition"])
+def test_a_marked_terminal_failure_is_a_match(
+    tmp_path, monkeypatch, pool, check
+) -> None:
+    # A terminal failure marks the pool gate_failed and the tool returns 1.
+    # The battery fails it too, which is the same verdict.
     args = SimpleNamespace(out=tmp_path / "stacked.h5")
-    _stand_in_gates(monkeypatch, pool, failing={"us_stacked_completeness"})
+    _stand_in_gates(monkeypatch, pool, failing={f"us_{check}"})
     with pool._armed_pool_gate_shadow(args):
         _cold_legacy_rule_run(pool)
     _, comparison = shadow_file_paths(pool._pool_gate_shadow_directory(args), "us_pool")
     payload = json.loads(comparison.read_text())
     assert payload["verdict_difference"] is False
-    (completeness,) = [
-        row for row in payload["entries"] if row["id"] == "us_pool_stacked_completeness"
-    ]
-    assert completeness["legacy"]["status"] == "failed"
-    assert completeness["battery"]["status"] == "failed"
+    (failed,) = [row for row in payload["entries"] if row["id"] == f"us_pool_{check}"]
+    assert failed["legacy"]["status"] == "failed"
+    assert failed["battery"]["status"] == "failed"

@@ -176,13 +176,13 @@ UK_GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
 #: The schema-4 report's attestation schema: no HMAC-SHA256 signature fields.
 UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 UK_GATE_BATTERY_POLICY_SHA256 = (
-    "6b0e62ed05eb9b99366ddb7f215f6ba2e3568709234832599a1a0f59f5f125b3"
+    "5a3bde4f99db9aae463c7d174003b696759ae6099d4c437158fb4fe20e9368bc"
 )
 UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "1da47b4aa7e4e76aebbd181c098ddf8e121a65a59f575a767064ce0cb6543f95"
+    "983f2cac4cc4b543767cca3e808ec4023f840e75f894b7acd93b4ce6b30ba4c7"
 )
 UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "2140442a40ddb141e121b746f827d28e08d664199605d4956b1c02fb244ca926"
+    "bd41cacd01162c8640a7f6443f5ee4374a67706f81969c9c4e0917fa77df2765"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
     "d0bd6ef71b9c74582d9c022d4bcb81ffbe51e7d6ed6ad9868cda0e771167ca31"
@@ -198,6 +198,9 @@ UK_DIAGNOSTIC_ENTRY_IDS = frozenset(
         "uk_high_value_homes_support",
         # microcosm#1717: the report-only decile fit of the LCFS spending.
         "uk_stage_lcfs_consumption_decile_fit",
+        # microcosm#1521: the report-only take-up check of the two main-home
+        # purchase flags (María's ruling of 2026-12-21).
+        "uk_stage_property_purchases_take_up_signal",
     }
 )
 UK_GATE_BATTERY_ENTRIES = {
@@ -427,9 +430,9 @@ UK_GATE_BATTERY_ENTRIES = {
         "assembled",
         None,
     ),
-    "uk_stage_frs_household_draws_take_up_signal": (
+    "uk_stage_property_purchases_take_up_signal": (
         "uk_stage_take_up_signal",
-        "assembled",
+        "transferred",
         None,
     ),
     "uk_stage_childcare_copy_take_up_signal": (
@@ -1463,7 +1466,7 @@ def _gate_battery_payload(
         "uk_council_tax_reduction_within_bill": "council_tax_localise",
         "uk_stage_frs_take_up_signal": "frs_take_up",
         "uk_stage_frs_person_draws_take_up_signal": "frs_person_draws",
-        "uk_stage_frs_household_draws_take_up_signal": "frs_household_draws",
+        "uk_stage_property_purchases_take_up_signal": "property_purchases",
         "uk_stage_childcare_copy_take_up_signal": "childcare_copy_take_up",
         "uk_stage_age_tail_targets": "age_tail",
         "uk_stage_frs_relationships_composition": "frs_relationships",

@@ -907,6 +907,137 @@ def test_cps_carried_derivations_create_leaf_inputs_not_aggregates() -> None:
     assert pd.api.types.is_bool_dtype(person["receives_wic"])
 
 
+def test_cps_carried_medicaid_at_interview_reads_now_caid_not_now_mcaid() -> None:
+    """Microcosm #1412: NOW_MCAID includes CHIP (NOW_PCHIP) and other means-tested
+    coverage (NOW_OTHMT); Medicaid at interview must map from NOW_CAID alone."""
+    person = pd.DataFrame(
+        {
+            "person_id": np.asarray([1, 2, 3, 4, 5], dtype="int64"),
+            "person_household_id": np.asarray([1, 2, 3, 4, 5], dtype="int64"),
+            "person_tax_unit_id": np.asarray([10, 20, 30, 40, 50], dtype="int64"),
+            "person_spm_unit_id": np.asarray([100, 200, 300, 400, 500], dtype="int64"),
+            "person_family_id": np.asarray(
+                [1000, 2000, 3000, 4000, 5000], dtype="int64"
+            ),
+            "person_marital_unit_id": np.asarray(
+                [10000, 20000, 30000, 40000, 50000], dtype="int64"
+            ),
+            "A_AGE": [30, 8, 45, 6, 40],
+            "A_SEX": [2, 1, 2, 2, 1],
+            "OI_VAL": [0.0, 0.0, 0.0, 0.0, 0.0],
+            "OI_OFF": [0, 0, 0, 0, 0],
+            # Row 1: Medicaid only; Row 2: CHIP only; Row 3: other means-tested only;
+            # Row 4: both Medicaid and CHIP; Row 5: none.
+            "NOW_CAID": [1, 2, 2, 1, 2],
+            "NOW_PCHIP": [2, 1, 2, 1, 2],
+            "NOW_OTHMT": [2, 2, 1, 2, 2],
+            "NOW_MCAID": [1, 1, 1, 1, 2],
+        }
+    )
+    ids = person["person_household_id"].to_numpy()
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame({"household_id": ids}),
+            "tax_unit": pd.DataFrame({"tax_unit_id": ids * 10}),
+            "spm_unit": pd.DataFrame({"spm_unit_id": ids * 100}),
+            "family": pd.DataFrame({"family_id": ids * 1000}),
+            "marital_unit": pd.DataFrame({"marital_unit_id": ids * 10000}),
+        },
+        US_SCHEMA,
+        {"household": Weights(np.ones(len(ids), dtype=np.float64), WeightKind.DESIGN)},
+    )
+
+    derived = derive_us_cps_carried_inputs(frame).table("person")
+
+    assert derived["has_medicaid_health_coverage_at_interview"].tolist() == [
+        True,
+        False,
+        False,
+        True,
+        False,
+    ]
+    assert derived["has_other_means_tested_health_coverage_at_interview"].tolist() == [
+        False,
+        False,
+        True,
+        False,
+        False,
+    ]
+
+
+def test_cps_carried_medicaid_at_interview_refuses_now_mcaid_without_now_caid() -> None:
+    """Fail closed when NOW_MCAID is present without NOW_CAID, while preserving
+    minimal frames, post-#1412 pooled frames, and idempotent re-entry."""
+
+    def _frame_from(extra: dict[str, object]) -> Frame:
+        n = len(next(iter(extra.values())))
+        ids = np.arange(1, n + 1, dtype="int64")
+        person = pd.DataFrame(
+            {
+                "person_id": ids,
+                "person_household_id": ids,
+                "person_tax_unit_id": ids * 10,
+                "person_spm_unit_id": ids * 100,
+                "person_family_id": ids * 1000,
+                "person_marital_unit_id": ids * 10000,
+                "OI_VAL": np.zeros(n, dtype=np.float64),
+                "OI_OFF": np.zeros(n, dtype="int64"),
+                **extra,
+            }
+        )
+        return Frame(
+            {
+                "person": person,
+                "household": pd.DataFrame({"household_id": ids}),
+                "tax_unit": pd.DataFrame({"tax_unit_id": ids * 10}),
+                "spm_unit": pd.DataFrame({"spm_unit_id": ids * 100}),
+                "family": pd.DataFrame({"family_id": ids * 1000}),
+                "marital_unit": pd.DataFrame({"marital_unit_id": ids * 10000}),
+            },
+            US_SCHEMA,
+            {"household": Weights(np.ones(n, dtype=np.float64), WeightKind.DESIGN)},
+        )
+
+    # Stale frame carrying NOW_MCAID without NOW_CAID must fail closed.
+    with pytest.raises(ValueError, match="NOW_CAID"):
+        derive_us_cps_carried_inputs(_frame_from({"NOW_MCAID": [1, 2]}))
+
+    # Pre-#1412 pooled frame: older vintage has NOW_MCAID with NaN NOW_CAID.
+    with pytest.raises(ValueError, match="NOW_CAID"):
+        derive_us_cps_carried_inputs(
+            _frame_from({"NOW_MCAID": [1, 2, 1], "NOW_CAID": [np.nan, np.nan, 1]})
+        )
+
+    # Post-#1412 pooled frame: older vintage restored NOW_CAID (no NOW_MCAID),
+    # newer vintage carries both.
+    pooled = derive_us_cps_carried_inputs(
+        _frame_from({"NOW_MCAID": [np.nan, np.nan, 1], "NOW_CAID": [1, 2, 2]})
+    )
+    assert pooled.table("person")[
+        "has_medicaid_health_coverage_at_interview"
+    ].tolist() == [True, False, False]
+
+    # Minimal synthetic frame with neither column still defaults to False.
+    minimal = derive_us_cps_carried_inputs(_frame_from({"A_AGE": [30, 40]}))
+    assert minimal.table("person")[
+        "has_medicaid_health_coverage_at_interview"
+    ].tolist() == [False, False]
+
+    # Pre-existing derived flag is preserved even if NOW_MCAID is present.
+    idempotent = derive_us_cps_carried_inputs(
+        _frame_from(
+            {
+                "NOW_MCAID": [1, 2],
+                "has_medicaid_health_coverage_at_interview": [False, True],
+            }
+        )
+    )
+    assert idempotent.table("person")[
+        "has_medicaid_health_coverage_at_interview"
+    ].tolist() == [False, True]
+
+
 def test_cps_carried_derives_reported_enrollment_by_spm_unit() -> None:
     derived = derive_us_cps_carried_inputs(_raw_asec_predictor_frame())
     spm_unit = derived.table("spm_unit")
@@ -2261,11 +2392,9 @@ def test_finalize_pins_signed_person_leg_levels_to_loss_heavy_donor(
     assert {leg["status"] for leg in pin["legs"].values()} == {"pinned"}
 
 
-def test_regime_gated_qrf_farm_net_flips_and_calibration_restores_the_source_sign() -> (
-    None
-):
+def test_regime_gated_qrf_farm_draw_is_restored_to_the_source_legs() -> None:
     """End-to-end: fit the chain's real QRF on a faithful loss-heavy Schedule-F
-    donor, show the raw draw regresses the net toward balance, and confirm the
+    donor, show the raw draw misses the donor's signed legs, and confirm the
     donor-level pin restores each leg's level per carrier. The legs' carrier
     rates stay the draw's: calibration sets counts (microcosm#1248, R13)."""
 
@@ -2353,16 +2482,16 @@ def test_regime_gated_qrf_farm_net_flips_and_calibration_restores_the_source_sig
     raw_pos, raw_neg = _per_weight_legs(
         raw_holder["raw"], tax_unit_weight[puf_tax_unit]
     )
-    raw_net = raw_pos + raw_neg
-    # The defect: the raw QRF draw regresses the net toward a balance point far
-    # from the loss-heavy source. The dominant loss leg collapses and the
-    # positive leg inflates, so the imputed net badly mis-tracks the donor --
-    # it flips outright on base-m, and here it lands near or past zero. These
-    # are mechanism properties (robust across solver builds); the exact draw is
-    # not, which is why the fix pins the mass rather than trusting the draw.
-    assert raw_neg > donor_neg  # the loss leg collapses (less negative)
-    assert raw_pos > donor_pos  # the positive leg inflates
-    assert abs(raw_net) < 0.5 * abs(donor_net)  # net regresses toward balance
+    # The raw QRF draw misses the donor's legs. By how much, and in which
+    # direction, is no property of the draw: here the sign does not depend on
+    # the predictors, the weights are very unequal and both legs are
+    # heavy-tailed, so each leg moves by tens of percent from one seed or sign
+    # gate to the next (microcosm#2180). That is why the fix pins each leg's
+    # level per carrier rather than trusting the draw. The test needs only that
+    # the pin has work to do.
+    assert raw_pos != pytest.approx(donor_pos, rel=0.1) or raw_neg != pytest.approx(
+        donor_neg, rel=0.1
+    )
 
     values, weights = _puf_channel_tax_unit_totals(imputed, (column,))
     donor_levels = _per_carrier_levels(farm, donor_weight)

@@ -709,7 +709,8 @@ def _donor() -> Frame:
 
 
 def _pooled(acs: Frame) -> Frame:
-    return with_optional_acs_spine(_donor(), acs, acs_share=0.5)
+    # The join takes its ACS frame over; the shared fixtures stay whole.
+    return with_optional_acs_spine(_donor(), acs.replace_tables(), acs_share=0.5)
 
 
 @pytest.fixture(scope="module")

@@ -723,13 +723,13 @@ _UK_GATE_BATTERY_FAIL_CLOSED_DETAIL_KEYS = frozenset(
 # fingerprint derives from the manifest digest. Editing the spec moves all
 # three here in the same reviewed change.
 _UK_GATE_BATTERY_POLICY_SHA256 = (
-    "6b0e62ed05eb9b99366ddb7f215f6ba2e3568709234832599a1a0f59f5f125b3"
+    "5a3bde4f99db9aae463c7d174003b696759ae6099d4c437158fb4fe20e9368bc"
 )
 _UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "1da47b4aa7e4e76aebbd181c098ddf8e121a65a59f575a767064ce0cb6543f95"
+    "983f2cac4cc4b543767cca3e808ec4023f840e75f894b7acd93b4ce6b30ba4c7"
 )
 _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "2140442a40ddb141e121b746f827d28e08d664199605d4956b1c02fb244ca926"
+    "bd41cacd01162c8640a7f6443f5ee4374a67706f81969c9c4e0917fa77df2765"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -917,9 +917,9 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
         "uk_stage_take_up_signal",
         "assembled",
     ),
-    "uk_stage_frs_household_draws_take_up_signal": (
+    "uk_stage_property_purchases_take_up_signal": (
         "uk_stage_take_up_signal",
-        "assembled",
+        "transferred",
     ),
     "uk_stage_childcare_copy_take_up_signal": (
         "uk_stage_take_up_signal",
@@ -988,6 +988,7 @@ _UK_GATE_BATTERY_DIAGNOSTIC_IDS = frozenset(
         "uk_high_value_homes_benchmarks",
         "uk_high_value_homes_support",
         "uk_stage_lcfs_consumption_decile_fit",
+        "uk_stage_property_purchases_take_up_signal",
     }
 )
 #: The entries whose bindings contribute an evidence digest; their keys are
@@ -1057,7 +1058,7 @@ _UK_GATE_BATTERY_EVIDENCE_IDS = frozenset(
         "uk_council_tax_reduction_within_bill",
         "uk_stage_frs_take_up_signal",
         "uk_stage_frs_person_draws_take_up_signal",
-        "uk_stage_frs_household_draws_take_up_signal",
+        "uk_stage_property_purchases_take_up_signal",
         "uk_stage_childcare_copy_take_up_signal",
         "uk_stage_age_tail_targets",
         "uk_stage_frs_relationships_composition",
@@ -1363,7 +1364,7 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
             "uk_stage_frs_person_draws_apprentices",
             "uk_stage_frs_take_up_signal",
             "uk_stage_frs_person_draws_take_up_signal",
-            "uk_stage_frs_household_draws_take_up_signal",
+            "uk_stage_property_purchases_take_up_signal",
             "uk_stage_childcare_copy_take_up_signal",
             "uk_stage_frs_relationships_composition",
             "uk_stage_high_value_home_support_mass",
@@ -1446,10 +1447,10 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
 _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     "spine": {
         "gates_manifest_sha256": (
-            "d54a8b547bbba798f446f67515669696172241263646555686280d32b27cfcdf"
+            "e0051ba53eebde9a8f2ae93f50445b54b836a4891697096ec09d83db10625a9d"
         ),
         "policy_sha256": (
-            "a074f0e5c2efb25e6ff078bd7990de6d1217de59850374b3d183d7a792055de3"
+            "5561628d36e594ef5c052c29fcc704963ce6b71e4f972ce4f6b989edc79e41d1"
         ),
     },
     "calibration_seam": {
@@ -1462,10 +1463,10 @@ _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     },
     "release_cut": {
         "gates_manifest_sha256": (
-            "467779797a4a3406ca799b7758fef0708d66ae3e7d351f1716c92fa4d033f28d"
+            "e2649b0b5e3d10b2404072cc360df86a96a846fd4348cd132f861688b43d33b3"
         ),
         "policy_sha256": (
-            "de7d59159544318a881612aad31675bd4f83d8586ff2930ad8e14955f36b6cf1"
+            "f9a1b3c5a0887b4ffb5bbd4fbfbe7b1f19c805fa7e5cc688b37b259fd576a187"
         ),
     },
 }

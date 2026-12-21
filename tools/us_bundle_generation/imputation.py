@@ -884,6 +884,15 @@ def _normalise_transfer_execution(
         )
     )
     adult_care.pop("enabled")
+    humanitarian_immigration = deepcopy(
+        dict(
+            _mapping_like(
+                post_transfer["humanitarian_immigration"],
+                "humanitarian-immigration post-transfer contract",
+            )
+        )
+    )
+    humanitarian_immigration.pop("enabled")
     entry_clock = deepcopy(
         dict(
             _mapping_like(
@@ -931,6 +940,17 @@ def _normalise_transfer_execution(
                 ]
             },
             "contract": adult_care,
+        },
+        "humanitarian_immigration": {
+            "activation": {
+                "all_targets": list(
+                    _array_like(
+                        result["immigration_status_targets"],
+                        "immigration status targets",
+                    )
+                )
+            },
+            "contract": humanitarian_immigration,
         },
         "immigration_clock_age_bound": {
             "activation": {"all_targets": [str(entry_clock["target"])]},
@@ -2076,18 +2096,18 @@ def _split_after() -> list[dict[str, object]]:
         for name, family in families.items()
         if entity == "person" and name == "puf_tax_itemization"
     )
-    result.insert(
-        0,
+    width = DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT
+    return [
         {
             "family": "early/asec_survey_to_acs/person/puf_tax_itemization",
-            "after_target": early_puf[DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT - 1],
+            "after_target": early_puf[boundary - 1],
             "reason": (
                 "Declared eight-target QRF memory boundary matching the "
                 "constants-era ACS transfer maximum."
             ),
-        },
-    )
-    return result
+        }
+        for boundary in range(width, len(early_puf), width)
+    ] + result
 
 
 def _assert_invariants(
@@ -2103,17 +2123,16 @@ def _assert_invariants(
     for family in families:
         by_stage.setdefault(str(family["stage"]), []).append(family)
     expected = {
-        # microcosm#1068 adds taxable_public_pension_income and
-        # tax_exempt_public_pension_income to the early gap-fill surface and
-        # taxable_public_pension_income to primary_puf_qrf.
-        "gap_fill_stacked_spine": (13, 50),
+        # The federal pension subset travels with taxable public pensions.
+        # The primary producer derives it outside the QRF chain (#2173).
+        "gap_fill_stacked_spine": (13, 51),
         # policyengine-us#9605 retired the PUF QRF's two tax-unit
         # first/second_home_mortgage_interest outputs (one of them late).
         "primary_puf_qrf": (1, 65),
         "late_producer_dag": (19, 72),
     }
     expected_dtypes = {
-        "gap_fill_stacked_spine": {"bool": 20, "float": 29, "int": 1},
+        "gap_fill_stacked_spine": {"bool": 20, "float": 30, "int": 1},
         "primary_puf_qrf": {"bool": 8, "float": 55, "int": 2},
         "late_producer_dag": {"bool": 17, "float": 52, "int": 1, "str": 2},
     }
@@ -2178,7 +2197,11 @@ def _assert_invariants(
     # +1 compiled output, +1 optional-absence receipt).
     # years_since_us_entry adds one input, one authored output and two
     # compiled outputs (microcosm#776).
-    expected_graph_counts = (2768, 93, 230, 35, 0, 215)
+    # The federal pension share adds one optional allocation input, one
+    # authored primary output, one compiled output, one retirement input
+    # and one optional-absence receipt (microcosm#2173). The humanitarian
+    # immigration statuses add six producer inputs (microcosm#767).
+    expected_graph_counts = (2775, 94, 231, 36, 0, 216)
     if graph_counts != expected_graph_counts:
         raise RuntimeError(
             "US producer graph input/output/absence counts changed: "

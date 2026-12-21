@@ -24,6 +24,7 @@ from microcosm.build.reference_intervals import (
     validate_interval_document,
 )
 from microcosm.build.reference_profiles import resolve_reference_profiles
+from microcosm.build.transport import compose
 from microcosm.calibrate import Target, TargetSet
 from microcosm.calibrate.matrix import build_constraint_matrix
 from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
@@ -45,15 +46,14 @@ def _packaged_bindings():
 
 
 def _bindings():
-    """NZ's packaged bindings without their interval outputs.
-
-    The stand-in income band indicators need the effective interval document
-    (the ``intervals`` argument), which these tests don't pass. The interval
-    tests below cover interval outputs on their own fixture.
-    """
+    """Keep only the packaged measurements present on the synthetic frame."""
     bindings = _packaged_bindings()
+    bindings["required_inputs"].pop("family", None)
+    bindings["input_domains"].pop("family", None)
     bindings["columns"] = [
-        entry for entry in bindings["columns"] if "interval" not in entry
+        entry
+        for entry in bindings["columns"]
+        if "interval" not in entry and "interval_bands" not in entry
     ]
     return bindings
 
@@ -82,7 +82,9 @@ def _tables():
                 "parent_1_person_id": [pd.NA] * 8,
                 "parent_2_person_id": [pd.NA] * 8,
                 "age": [0, 14, 15, 39, 40, 64, 65, 120],
+                "sex": ["female", "male"] * 4,
                 "region_code": ["01"] * 6 + ["99"] * 2,
+                "person_ta_code": ["001"] * 6 + ["067"] * 2,
             }
         ),
         "household": pd.DataFrame(
@@ -114,7 +116,9 @@ def _replace_people(tables, ages):
             "parent_1_person_id": [pd.NA] * len(ages),
             "parent_2_person_id": [pd.NA] * len(ages),
             "age": ages,
+            "sex": ["female"] * len(ages),
             "region_code": ["01"] * len(ages),
+            "person_ta_code": ["001"] * len(ages),
         }
     )
 
@@ -122,8 +126,10 @@ def _replace_people(tables, ages):
 def test_packaged_interval_outputs_need_the_effective_interval_document():
     bindings = _packaged_bindings()
     assert any("interval" in entry for entry in bindings["columns"])
+    tables = _tables()
+    tables["family"] = pd.DataFrame({"family_id": range(8)})
     with pytest.raises(ValueError, match="need the effective interval document"):
-        prepare_calibration_columns(_tables(), bindings)
+        prepare_calibration_columns(tables, bindings)
 
 
 def test_prepared_columns_partition_age_and_canonical_tenure_on_a_real_frame():
@@ -245,7 +251,9 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
         "parent_1_person_id": pd.NA,
         "parent_2_person_id": pd.NA,
         "age": 20,
+        "sex": "male",
         "region_code": "01",
+        "person_ta_code": "001",
     }
     tables["person"] = pd.concat(
         [tables["person"], pd.DataFrame([youngest])], ignore_index=True
@@ -257,17 +265,33 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
         "supported_living_payment",
     ):
         tables["person"][f"receives_{program}"] = True
-    frame = _frame(prepare_calibration_columns(tables, _bindings()))
-    root = paths_for("microcosm-build").package / "src/microcosm/build/nz"
-    profiles = json.loads((root / "reference_profiles.json").read_text())
-    effective, _, _ = resolve_reference_profiles(
-        json.loads((root / "target_references.json").read_text()),
-        profiles,
+        tables["person"][f"{program}_annual_gross_transfer_nzd"] = 1.0
+    tables["person"]["receives_any_main_benefit"] = True
+    tables["person"]["winter_energy_payment_amount_per_winter_period"] = 1.0
+    tables["person"]["person_family_id"] = tables["person"]["person_household_id"]
+    tables["family"] = pd.DataFrame(
+        {
+            "family_id": tables["household"]["household_id"],
+            "family_household_id": tables["household"]["household_id"],
+            "family_tax_credit_paid": 1.0,
+            "in_work_tax_credit_paid": 1.0,
+            "best_start_tax_credit_paid": 1.0,
+        }
+    )
+    spec = compose.load_transport_spec("nz")
+    resources = spec["resources"]
+    effective, intervals, _ = resolve_reference_profiles(
+        resources["target_references"],
+        resources["reference_profiles"],
         {},
-        json.loads((root / profiles["interval_resource"]).read_text()),
-        factor_context=json.loads(
-            (root / profiles["factor_context_resource"]).read_text()
-        ),
+        resources["reference_intervals"],
+        factor_context=resources["reference_aging"],
+    )
+    prepared = prepare_calibration_columns(tables, _bindings(), intervals=intervals)
+    frame = Frame(
+        prepared,
+        EntitySchema(group_entities=("household", "family")),
+        {"household": Weights(np.ones(len(prepared["household"])), WeightKind.DESIGN)},
     )
     references = [
         ref
@@ -289,7 +313,7 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
     )
     problem = build_constraint_matrix(frame, targets, "household")
     assert not problem.skipped
-    assert len(problem.names) == len(references) == 157
+    assert len(problem.names) == len(references) == 509
 
 
 def test_household_size_indicators_partition_all_regions_and_include_nine_people():
@@ -318,12 +342,20 @@ def test_household_size_indicators_partition_all_regions_and_include_nine_people
                 "parent_1_person_id": [pd.NA] * len(memberships),
                 "parent_2_person_id": [pd.NA] * len(memberships),
                 "age": [30] * len(memberships),
+                "sex": ["female"] * len(memberships),
                 "region_code": [household_regions[index] for index in memberships],
+                "person_ta_code": ["001"] * len(memberships),
             }
         ),
     }
     prepared = prepare_calibration_columns(tables, bindings)["household"]
-    columns = [row["name"] for row in bindings["columns"] if "_size_" in row["name"]]
+    columns = [
+        row["name"]
+        for row in bindings["columns"]
+        if row["name"].startswith("household_region_")
+        and "_size_" in row["name"]
+        and not row["name"].endswith("_5_plus_indicator")
+    ]
     assert len(columns) == 136
     assert prepared["household_size"].tolist() == sizes
     np.testing.assert_array_equal(prepared[columns].sum(axis=1), np.ones(len(sizes)))
@@ -503,7 +535,9 @@ def test_census_family_multiplicity_prepares_all_three_types_and_youngest_genera
                 40,
                 10,
             ],
+            "sex": ["female"] * 18,
             "region_code": ["01"] * 18,
+            "person_ta_code": ["001"] * 18,
         }
     )
     # Add household 5 (two unrelated flatmates)
@@ -515,7 +549,9 @@ def test_census_family_multiplicity_prepares_all_three_types_and_youngest_genera
             "parent_1_person_id": [pd.NA, pd.NA],
             "parent_2_person_id": [pd.NA, pd.NA],
             "age": [25, 26],
+            "sex": ["female", "male"],
             "region_code": ["01", "01"],
+            "person_ta_code": ["001", "001"],
         }
     )
     tables = {
@@ -1245,9 +1281,23 @@ def _nz_raw_tables(draw, defect):
                         max_size=people,
                     )
                 ),
+                "sex": draw(
+                    st.lists(
+                        st.sampled_from(domains["person"]["sex"]["values"]),
+                        min_size=people,
+                        max_size=people,
+                    )
+                ),
                 "region_code": draw(
                     st.lists(
                         st.sampled_from(domains["person"]["region_code"]["values"]),
+                        min_size=people,
+                        max_size=people,
+                    )
+                ),
+                "person_ta_code": draw(
+                    st.lists(
+                        st.sampled_from(domains["person"]["person_ta_code"]["values"]),
                         min_size=people,
                         max_size=people,
                     )
@@ -1367,3 +1417,81 @@ def test_interval_outputs_agree_with_the_frozen_legacy(entity, rows):
     tables = _interval_tables(pd.array(amounts, dtype=object), list(statuses), entity)
     live = _outcome(prepare_calibration_columns, tables, bindings, intervals=intervals)
     assert live == _outcome(_legacy_prepare(), tables, bindings, intervals=intervals)
+
+
+def test_interval_bands_combines_multiple_bands_with_predicates():
+    intervals, bindings = _interval_contract(entity="person")
+    table = intervals["tables"][0]
+    band_ids = [band["id"] for band in table["bands"]]
+    bindings["required_inputs"]["person"].append("age")
+    bindings["input_domains"]["person"]["age"] = {"kind": "nonnegative_integer"}
+    bindings["columns"].append(
+        {
+            "entity": "person",
+            "name": "adult_upper_bands",
+            "interval_bands": {"table": table["id"], "bands": band_ids[1:]},
+            "predicates": [{"column": "age", "operator": "ge", "value": 30}],
+        }
+    )
+    tables = _interval_tables(
+        pd.array([0, 50_000, 150_000, 150_000], dtype=object),
+        ["included", "included", "included", "included"],
+        "person",
+    )
+    tables["person"]["age"] = [40, 40, 25, 40]
+    prepared = prepare_calibration_columns(tables, bindings, intervals=intervals)
+    # Row 0 is in nil band (excluded from band_ids[1:]); row 1 is age 40 in band 1;
+    # row 2 is in band 2 but age 25 (< 30); row 3 is age 40 in band 2.
+    assert prepared["person"]["adult_upper_bands"].tolist() == [
+        False,
+        True,
+        False,
+        True,
+    ]
+    # Duplicate or undeclared bands refuse.
+    bad = copy.deepcopy(bindings)
+    bad["columns"][-1]["interval_bands"]["bands"] = [band_ids[1], band_ids[1]]
+    with pytest.raises(ValueError, match="duplicate/undeclared bands"):
+        prepare_calibration_columns(tables, bad, intervals=intervals)
+    # Unsupported keys refuse.
+    bad_key = copy.deepcopy(bindings)
+    bad_key["columns"][-1]["extra"] = 1
+    with pytest.raises(ValueError, match="unsupported keys"):
+        prepare_calibration_columns(tables, bad_key, intervals=intervals)
+    # Unscaled source-period table refuses under interval_bands.
+    unscaled = copy.deepcopy(intervals)
+    unscaled["tables"][0]["source_period"] = 2024
+    unscaled["tables"][0]["target_period"] = 2027
+    unscaled["tables"][0].pop("scaling", None)
+    unscaled["tables"][0].pop("source_first_lower_cut_cents", None)
+    with pytest.raises(ValueError, match="scale it to its target period"):
+        prepare_calibration_columns(tables, bindings, intervals=unscaled)
+    # calibration_predicate_mask refuses interval_bands (receipt strata cannot read intervals).
+    with pytest.raises(ValueError, match="must use predicates"):
+        calibration_predicate_mask(
+            tables, bindings, entity="person", name="adult_upper_bands"
+        )
+    # CalibrationPrepareKernel._interval_tables tracks tables referenced only by interval_bands.
+    from microcosm.build.transport.target_kernels import (
+        _interval_tables as kernel_interval_tables,
+    )
+
+    only_ib = copy.deepcopy(bindings)
+    only_ib["columns"] = [only_ib["columns"][-1]]
+    tracked = kernel_interval_tables(only_ib, intervals)
+    assert [t.id for t in tracked] == [table["id"]]
+    # validate_transport_activation refuses an interval_bands + predicates column as a receipt stratum filter.
+    from microcosm.build.transport.compose import (
+        load_transport_spec,
+        validate_transport_activation,
+    )
+
+    nz_spec = copy.deepcopy(load_transport_spec("nz"))
+    stratified = next(
+        p
+        for p in nz_spec["resources"]["receipt_contract"]["receipts"]["programs"]
+        if p.get("strata")
+    )
+    stratified["strata"][0]["filter"] = "ird_age_20_24_income_40k_60k_indicator"
+    with pytest.raises(ValueError, match="must name calibration_bindings predicates"):
+        validate_transport_activation(nz_spec)

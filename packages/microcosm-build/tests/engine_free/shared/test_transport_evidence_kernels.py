@@ -58,6 +58,7 @@ from microcosm.build.transport.evidence_contract import (
     INPUT_CLOSURE_REF,
     INPUT_CLOSURE_TYPE,
     binding_relation_inputs,
+    binding_view_entities,
     checked_header,
     closure_partition,
     decode_donor_receipt,
@@ -73,7 +74,6 @@ from microcosm.build.transport.evidence_kernels import (
 )
 from microcosm.build.transport.gate_kernels import GateBatteryKernel, _graph_evidence
 from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
-from microcosm.frame.adapters.axiom import axiom_concept_mapping
 from microcosm.frame.adapters.axiom_input_surface import (
     load_axiom_input_surface,
 )
@@ -150,7 +150,8 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         "microcosm.fit.donors",
         "microcosm.fit.held_out",
         # The pool imports the bedroom draw, which reads the donor vintage
-        # from the ACS PUMS loader.
+        # from the ACS PUMS loader. The immigration transfer also reads
+        # ACS_2024_1YR_VINTAGE from that loader (microcosm#767).
         "microcosm.build.us_runtime.acs_bedrooms",
         "microcosm.build.us_runtime.acs_pums",
         # microcosm#880: us_runtime.asec_pool carries the Census household
@@ -241,6 +242,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1683: microcosm.frame.bundle imports the shared-column
         # check, so a binding that reaches the frame bundle reaches it.
         "microcosm.frame.shared_columns",
+        # microcosm#2139: us_runtime.acs_inputs selects rows of a pooled
+        # table's named columns with this module's selected_rows.
+        "microcosm.frame.table_rows",
         # microcosm#1888: the us_runtime package imports the infant-support
         # release signal.
         "microcosm.build.us_runtime.infant_support",
@@ -293,6 +297,10 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # bounded raking for static aging, so a binding that imports the
         # package reaches it.
         "microcosm.calibrate.raking",
+        # microcosm#453: the us_runtime package imports the child-disability
+        # stage and its SIPP donor module.
+        "microcosm.build.us_runtime.child_disability",
+        "microcosm.build.us_runtime.child_disability_donor",
         # microcosm#1248: us_runtime.puf_support imports the shared donor
         # aging kernel, and us_runtime.puf_donor_io the PUF donor's declared
         # aging, which imports the kernel too.
@@ -975,7 +983,10 @@ def _nz():
     )
     bindings = json.loads((NZ / "axiom_rules_bindings.json").read_text())
     surface = load_axiom_input_surface(NZ_SURFACE)
-    return closure, bindings, surface, axiom_concept_mapping("nz")
+    mapping = ConceptMapping.from_dict(
+        json.loads((NZ / "concept_mapping.json").read_text())
+    )
+    return closure, bindings, surface, mapping
 
 
 def _nz_partition(closure=None, bindings=None, surface=None, mapping=None, **kwargs):
@@ -1016,20 +1027,32 @@ class TestClosurePartition:
                 "knob_targeted": 2,
                 "defaulted": 20,
             },
-            "family_tax_credits": {**zero, "encoded": 2, "unreached": 15},
+            "family_tax_credits": {**zero, "encoded": 9, "defaulted": 8},
+            "family_tax_credits_best_start": {**zero, "encoded": 13, "defaulted": 8},
+            "individual_credits": {
+                **zero,
+                "encoded": 5,
+                "defaulted": 6,
+                "unreached": 36,
+            },
+            "winter_energy_payment": {**zero, "encoded": 7, "defaulted": 12},
+            "acc_earners_levy": {**zero, "encoded": 1, "unreached": 5},
             "income_tax_schedule_1": {**zero, "encoded": 1},
         }
-        assert sum(len(row["roots"]) for row in rows.values()) == 158
+        assert sum(len(row["roots"]) for row in rows.values()) == 251
+        assert all(not row["unexpected"] for row in rows.values())
         assert rows["family_tax_credits"]["unmapped_entity"] == [
             "Child.best_start_abatement_days",
             "Child.best_start_child_care_fraction",
             "Child.best_start_entitlement_days",
             "Child.best_start_family_scheme_income_for_relationship_period",
         ]
-        assert rows["family_tax_credits"]["encoded"]["graph_node"] == [
-            "Family.family_tax_credit_eldest_dependent_child_care_units",
-            "Family.family_tax_credit_subsequent_dependent_child_care_units",
-        ]
+        family = rows["family_tax_credits"]
+        child = rows["family_tax_credits_best_start"]
+        assert child["unmapped_entity"] == []
+        assert child["encoded"]["graph_node"] == sorted(
+            family["unmapped_entity"] + family["encoded"]["graph_node"]
+        )
 
     def test_the_check_equals_input_closure_check_on_the_reduced_surface(self) -> None:
         # Differential: the producer's check is InputClosure.check on the
@@ -1039,7 +1062,9 @@ class TestClosurePartition:
             surface,
             mapping,
             unreached_refs(bindings["bindings"]),
-            bindings["entity_names"].values(),
+            set(bindings["entity_names"].values()).union(
+                *(binding_view_entities(row) for row in bindings["bindings"])
+            ),
         )
         assert closure.check(reduced_mapping, reduced_surface) == ()
         assert _nz_partition()["check"] == []
@@ -1103,14 +1128,14 @@ class TestClosurePartition:
         [
             (lambda d: d.update(sha256="0" * 64), "re-verify the unreached roots"),
             (
-                lambda d: d.update(outputs=["in_work_tax_credit_before_abatement"]),
+                lambda d: d.update(
+                    outputs=["independent_earner_tax_credit_before_status"]
+                ),
                 "differ from the binding's variables",
             ),
             (lambda d: d["names"].append("not_a_live_root"), "not a live root"),
             (
-                lambda d: d["names"].append(
-                    "family_tax_credit_eldest_dependent_child_care_units"
-                ),
+                lambda d: d["names"].append("independent_earner_tax_credit_net_income"),
                 "the closure also closes",
             ),
         ],
@@ -1118,14 +1143,14 @@ class TestClosurePartition:
     def test_a_wrong_unreached_declaration_is_refused(self, edit, match) -> None:
         _, bindings, *_ = _nz()
         bindings = copy.deepcopy(bindings)
-        row = next(r for r in bindings["bindings"] if r["id"] == "family_tax_credits")
+        row = next(r for r in bindings["bindings"] if r["id"] == "individual_credits")
         edit(row["unreached_roots"])
         with pytest.raises(ValueError, match=match):
             _nz_partition(bindings=bindings)
 
     def test_a_module_with_imports_refuses_its_unreached_declaration(self) -> None:
         with pytest.raises(ValueError, match="declares imports"):
-            _nz_partition(module_imports={"family_tax_credits": True})
+            _nz_partition(module_imports={"individual_credits": True})
         assert evidence_contract.module_declares_imports(
             b"format: x\nimports:\n  - a\n"
         )
@@ -1277,6 +1302,9 @@ class TestClosurePartition:
         expected_relation: dict[str, set[str]] = {}
         expected_gap: dict[str, set[str]] = {}
         for row in rows:
+            # These synthetic programs exercise relation inputs. The
+            # registry forbids using relations and views on one binding.
+            row.pop("views", None)
             module = surface.modules[row["rulespec_path"]]
             programs: dict[str, set[str]] = {}
             for entity, names in module.inputs.items():
@@ -2148,59 +2176,52 @@ class TestCompositionChecks:
                     _Graph([_create(kernel), _receipt_declaration(**updates)])
                 )
 
-    def test_a_bridge_component_requesting_an_unverified_output_is_refused(
-        self,
+    @staticmethod
+    def _individual_credits_component(spec, *, nested=False):
+        params = next(
+            node["params"]
+            for node in spec["resources"]["transport_graph"]["nodes"]
+            if node["id"] == "nz.tax.after_ietc"
+        )
+        assert params["engine_ref"]["binding"] == "individual_credits"
+        if nested:
+            # The live IETC call reuses Schedule 1 from the frame. Also check
+            # the guard on a request embedded in a second component.
+            params["components"] = [copy.deepcopy(params)]
+            return params["components"][0]
+        return params
+
+    @pytest.mark.parametrize("nested", [False, True])
+    def test_a_component_requesting_an_unverified_output_is_refused(
+        self, nested
     ) -> None:
         spec = compose.load_transport_spec("nz")
         compose._check_unreached_requests(spec)
-        # A bridge component, nested in a scenario's components, asks the
-        # family tax credits binding for an output its review never verified.
         mutant = copy.deepcopy(spec)
-        scenario = next(
-            item
-            for item in mutant["resources"]["scenarios"]["scenarios"]
-            for node in item.get("nodes", ())
-            if "components" in node.get("params", {})
-        )
-        component = next(
-            component
-            for node in scenario["nodes"]
-            for component in node.get("params", {}).get("components", ())
-            if component["engine_ref"]["binding"] == "family_tax_credits"
-        )
-        component["variables"] = ["in_work_tax_credit_before_abatement"]
-        with pytest.raises(ValueError, match="in_work_tax_credit_before_abatement"):
+        component = self._individual_credits_component(mutant, nested=nested)
+        component["variables"] = ["payroll_donation_credit"]
+        with pytest.raises(ValueError, match="payroll_donation_credit"):
             compose._check_unreached_requests(mutant)
 
     def test_a_literal_engine_reference_is_refused_too(self) -> None:
-        # C2: the component writes the prepared engine reference itself
-        # instead of {"binding": ...}; the check matches that spelling too.
-        refs = {"family_tax_credits": "synthetic:family_tax_credits"}
+        # A component that uses the prepared engine reference must stay
+        # within the same verified output set as a binding selector.
+        refs = {"individual_credits": "synthetic:individual_credits"}
         spec = compose.load_transport_spec("nz")
         compose._check_unreached_requests(spec, refs)
         mutant = copy.deepcopy(spec)
-        component = next(
-            component
-            for item in mutant["resources"]["scenarios"]["scenarios"]
-            for node in item.get("nodes", ())
-            for component in node.get("params", {}).get("components", ())
-            if component["engine_ref"]["binding"] == "family_tax_credits"
-        )
-        component["engine_ref"] = refs["family_tax_credits"]
+        component = self._individual_credits_component(mutant)
+        component["engine_ref"] = refs["individual_credits"]
         compose._check_unreached_requests(mutant, refs)
-        component["variables"] = [
-            *component["variables"],
-            "in_work_tax_credit_before_abatement",
-        ]
-        with pytest.raises(ValueError, match="in_work_tax_credit_before_abatement"):
+        component["variables"].append("payroll_donation_credit")
+        with pytest.raises(ValueError, match="payroll_donation_credit"):
             compose._check_unreached_requests(mutant, refs)
-        # A JSON-escaped spelling of the literal is the same request.
-        component["engine_ref"] = json.dumps(refs["family_tax_credits"])
-        with pytest.raises(ValueError, match="in_work_tax_credit_before_abatement"):
+        component["engine_ref"] = json.dumps(refs["individual_credits"])
+        with pytest.raises(ValueError, match="payroll_donation_credit"):
             compose._check_unreached_requests(mutant, refs)
 
     def test_composition_refuses_the_literal_spelling(self) -> None:
-        # C2 through compose_transport_graph, which runs the check before it
+        # Through compose_transport_graph, which runs the check before it
         # composes anything.
         import importlib.util
 
@@ -2210,20 +2231,10 @@ class TestCompositionChecks:
         module_spec.loader.exec_module(module)
         spec, config = module._nz_composition_spec_and_config()
         mutant = copy.deepcopy(spec)
-        literal = config.engine_refs["family_tax_credits"]
-        for item in mutant["resources"]["scenarios"]["scenarios"]:
-            for node in item.get("nodes", ()):
-                for component in node.get("params", {}).get("components", ()):
-                    if component["engine_ref"] == {
-                        **component["engine_ref"],
-                        "binding": "family_tax_credits",
-                    }:
-                        component["engine_ref"] = literal
-                        component["variables"] = [
-                            *component["variables"],
-                            "in_work_tax_credit_before_abatement",
-                        ]
-        with pytest.raises(ValueError, match="in_work_tax_credit_before_abatement"):
+        component = self._individual_credits_component(mutant)
+        component["engine_ref"] = config.engine_refs["individual_credits"]
+        component["variables"].append("payroll_donation_credit")
+        with pytest.raises(ValueError, match="payroll_donation_credit"):
             compose.compose_transport_graph(mutant, config)
 
     def _closure_graph(self, slices, relation):
@@ -2906,6 +2917,7 @@ H34_STRUCTURAL = (
     ("household", "as_area"),
     ("household", "as_area_alt"),
     ("person", "region_code"),
+    ("person", "person_ta_code"),
 )
 H44_REFUSED = (
     "person.employment_income",
@@ -2967,19 +2979,39 @@ class TestSupportRoster:
         for row in roster:
             counts[row["class"]] = counts.get(row["class"], 0) + 1
         assert counts == {
-            "closure_default": 92,
-            "derived": 326,
+            "closure_default": 118,
+            "derived": 599,
             # Rule 1 (d3058): mortgage principal is pending, so no node reads
             # it and the roster leaves it out.
             "normalized": 10,
             "copied": 3,
             "quantile_mapped": 2,
-            "structural": 6,
+            "structural": 5,
         }
         classes = {(row["entity"], row["column"]): row["class"] for row in roster}
         assert ("household", "mortgage_principal") not in classes
         assert classes["household", "rent"] == "quantile_mapped"
         assert classes["person", "liquid_financial_assets"] == "normalized"
+        assert classes["person", "receives_any_main_benefit"] == "derived"
+        for col in (
+            "family_tax_credit_paid",
+            "in_work_tax_credit_paid",
+            "best_start_tax_credit_paid",
+        ):
+            assert classes["family", col] == "derived"
+        assert ("family", "minimum_family_tax_credit_paid") not in classes
+        assert (
+            classes["family", "in_work_tax_credit_allowed_children_count"] == "derived"
+        )
+        for credit in ("wff", "ftc", "iwtc", "bstc", "mftc"):
+            assert ("family", f"receives_{credit}") not in classes
+        assert ("family", "wff_family_scheme_income_cents") not in classes
+        assert ("family", "wff_family_scheme_income_universe_status") not in classes
+        assert classes["person", "individual_income_tax_after_ietc"] == "derived"
+        assert (
+            classes["person", "winter_energy_payment_amount_per_winter_period"]
+            == "derived"
+        )
         derived = [row for row in roster if row["class"] == "derived"]
         for row in derived:
             missing = {
