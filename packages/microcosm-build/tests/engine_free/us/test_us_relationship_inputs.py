@@ -236,7 +236,9 @@ class TestFrameAndGate:
         assert summary["households_with_more_than_one_unmarried_partner"] == 0
         assert us_relationship_inputs_signal_gate(result).passed
 
-        result.table("person").loc[1, _HEAD] = True
+        person = result.table("person")
+        person.loc[1, _HEAD] = True
+        result = result.replace_tables(person=person)
         gate = us_relationship_inputs_signal_gate(result)
         assert not gate.passed
         assert any("exactly one" in failure for failure in gate.failures)
@@ -265,6 +267,7 @@ class TestFrameAndGate:
         # Marking household 3's head (row 4) as a partner makes a head who is
         # also a partner and a household with two partners; both fail.
         person.loc[4, _UNMARRIED_PARTNER] = True
+        result = result.replace_tables(person=person)
         gate = us_relationship_inputs_signal_gate(result)
         assert not gate.passed
         assert any("also marked as the unmarried" in f for f in gate.failures)
@@ -273,6 +276,7 @@ class TestFrameAndGate:
         # Ten partners in 100 people is outside the 1-5% band.
         person[_UNMARRIED_PARTNER] = False
         person.loc[list(range(1, 20, 2)), _UNMARRIED_PARTNER] = True
+        result = result.replace_tables(person=person)
         gate = us_relationship_inputs_signal_gate(result)
         assert not gate.passed
         assert gate.details["unmarried_partner_share"] == pytest.approx(0.10)
@@ -311,12 +315,14 @@ class TestFrameAndGate:
             person[_UNMARRIED_PARTNER].tolist(), dtype=object
         )
         person.loc[0, _UNMARRIED_PARTNER] = None
+        result = result.replace_tables(person=person)
         assert not _relationship_surface_carries_signal(result)
         gate = us_relationship_inputs_signal_gate(result)
         assert not gate.passed
         assert any("null value" in f for f in gate.failures)
 
         person[_UNMARRIED_PARTNER] = [int(v) for v in (result.table("person")[_HEAD])]
+        result = result.replace_tables(person=person)
         assert not _relationship_surface_carries_signal(result)
         gate = us_relationship_inputs_signal_gate(result)
         assert not gate.passed
@@ -329,6 +335,7 @@ class TestFrameAndGate:
         )
         nullable_int.iloc[0] = pd.NA
         person[_UNMARRIED_PARTNER] = nullable_int
+        result = result.replace_tables(person=person)
         assert not _relationship_surface_carries_signal(result)
         gate = us_relationship_inputs_signal_gate(result)
         assert not gate.passed
@@ -347,6 +354,7 @@ class TestFrameAndGate:
             index=person.index,
         )
         person[_UNMARRIED_PARTNER] = categorical_bad
+        result = result.replace_tables(person=person)
         assert not _relationship_surface_carries_signal(result)
         gate = us_relationship_inputs_signal_gate(result)
         assert not gate.passed

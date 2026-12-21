@@ -13737,7 +13737,8 @@
       "weights",
       "streams",
       "additional_residential_targets",
-      "non_residential_targets"
+      "non_residential_targets",
+      "main_residence"
      ],
      "properties": {
       "kind": {
@@ -13816,6 +13817,99 @@
       },
       "non_residential_targets": {
        "type": "string"
+      },
+      "main_residence": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "method",
+        "outputs",
+        "eligibility",
+        "purchaser_age",
+        "probability",
+        "first_purchase_share",
+        "outside_fit_regions",
+        "additional_dwellings",
+        "minimum_source_households",
+        "probability_cap",
+        "first_purchase_claim_window",
+        "weights",
+        "draws",
+        "targets"
+       ],
+       "properties": {
+        "method": {
+         "type": "string"
+        },
+        "outputs": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "eligibility": {
+         "type": "string"
+        },
+        "purchaser_age": {
+         "type": "string"
+        },
+        "probability": {
+         "type": "string"
+        },
+        "first_purchase_share": {
+         "type": "string"
+        },
+        "outside_fit_regions": {
+         "type": "string"
+        },
+        "additional_dwellings": {
+         "type": "string"
+        },
+        "minimum_source_households": {
+         "type": "integer"
+        },
+        "probability_cap": {
+         "type": "number"
+        },
+        "first_purchase_claim_window": {
+         "type": "array",
+         "items": {
+          "type": "number"
+         },
+         "minItems": 2,
+         "maxItems": 2
+        },
+        "weights": {
+         "type": "string"
+        },
+        "draws": {
+         "type": "object",
+         "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "below",
+           "salt",
+           "seed"
+          ],
+          "properties": {
+           "below": {
+            "type": "string"
+           },
+           "salt": {
+            "type": "string"
+           },
+           "seed": {
+            "type": "integer"
+           }
+          }
+         },
+         "minProperties": 1
+        },
+        "targets": {
+         "type": "string"
+        }
+       }
       }
      }
     },

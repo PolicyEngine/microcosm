@@ -419,7 +419,7 @@ def unreviewed_mentions(mentions: set[str], reviewed: set[str]) -> set[str]:
 #: Selector fields that name one Ledger fact. The compiler resolves a
 #: reference's ledger_fact_key and ledger_source_record_id through one index
 #: over a fact's aggregate, semantic, plain and legacy fact keys and its source
-#: record id (ledger_targets._ledger_fact_index), so identifiers are compared
+#: record id (ledger_targets.LedgerFactIndex.build), so identifiers are compared
 #: across fields.
 _IDENTIFIER_SELECTOR_FIELDS = (
     "aggregate_fact_key",
@@ -4647,7 +4647,7 @@ class TestReportingClassifiers:
         ]
         support = next(
             row
-            for row in _load("gates.json")["gates"]
+            for row in _load("checks.json")["checks"]
             if row["id"] == "reported_cell_support"
         )
         for row in zeros:
@@ -4662,7 +4662,7 @@ class TestReportingClassifiers:
     ) -> None:
         from microcosm.build.gates import exported_nonzero_gate
 
-        gates = _load("gates.json")["gates"]
+        gates = _load("checks.json")["checks"]
         entry = next(row for row in gates if row["id"] == "exported_nonzero")
         exemptions = entry["parameters"]["exemptions"]
         assert isinstance(exemptions, dict) and exemptions

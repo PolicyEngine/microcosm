@@ -32,7 +32,7 @@ from test_support.microcosm_build.us_acs_local_release_tool import (
     armed_local_gate_battery,
     passing_self_employment_identity,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
+from test_support.microcosm_build.us_pool_stand_ins import (
     materialize_stand_in,
 )
 from test_support.paths import paths_for

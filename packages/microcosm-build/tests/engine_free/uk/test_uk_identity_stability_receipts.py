@@ -240,10 +240,12 @@ class TestE7Receipt:
         household = frame.table("household")
         household["household_is_spi_income_band_donor"] = [False, True]
         household["household_support_clone_index"] = [0, 2]
+        frame = frame.replace_tables(household=household)
         receipt = tool.e7_identity_receipt(frame, permutation_seed=7)
         assert receipt["matches_stored_columns"] is True
 
         household["household_support_clone_index"] = [0, 1]
+        frame = frame.replace_tables(household=household)
         receipt = tool.e7_identity_receipt(frame, permutation_seed=7)
         assert receipt["matches_stored_columns"] is False
 
@@ -279,6 +281,7 @@ class TestE7Receipt:
         frame = _frame()
         household = frame.table("household")
         household.loc[household.index[-1], "household_support_channel"] = "frs"
+        frame = frame.replace_tables(household=household)
         receipt = tool.e7_identity_receipt(frame, permutation_seed=7)
         assert receipt["matches_stored_columns"] is False
 
@@ -372,7 +375,7 @@ class TestE6Receipt:
             time_period="2024",
             weight_kind=WeightKind.DESIGN,
         )
-        disaggregate_uk_age_top_code(
+        frame, _ = disaggregate_uk_age_top_code(
             frame,
             band_populations={
                 ("MALE", "80_84"): 1.0,
@@ -3890,8 +3893,6 @@ class _E4Contract:
         "marriage_allowance": 0.5,
         "scp_under_6": 0.97,
         "scp_6_plus": 0.85,
-        "first_time_buyer_rate": 0.5,
-        "property_purchase_rate": 0.5,
         "tax_free_childcare_spend_routed_share": 0.593,
         "apprentice_stock_19_to_24": 0.43,
     }
@@ -4147,9 +4148,7 @@ def _e4_chain(clones: int, contract: _E4Contract | None = None) -> SimpleNamespa
     )
     for column in FRS_PERSON_DRAW_OUTPUT_COLUMNS:
         person[column] = drawn[column].to_numpy()
-    households = add_frs_household_draws(
-        _with_tables(taken, person=person), contract=contract
-    )
+    households = add_frs_household_draws(_with_tables(taken, person=person))
     # area_brma's own function, on its one engine call over the whole frame,
     # with the scenario's invented count table for Northern Ireland.
     layer, layer_sha256 = load_committed_brma_layer()

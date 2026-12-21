@@ -212,7 +212,10 @@ from microcosm.build.stage_cost_model import (
     StageCostModelError,
     load_stage_cost_model,
 )
-from microcosm.build.stage_resource_use import stage_resource_use_block
+from microcosm.build.stage_resource_use import (
+    StageResourceFile,
+    stage_resource_use_block,
+)
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
 from microcosm.build.us_runtime.acs_local_aca_take_up import (
@@ -377,22 +380,32 @@ from microcosm.build.us_runtime.gate_enforcement import (
     current_gate_enforcement,
     gate_battery_report_path,
     stage_outcomes_path,
+    us_part_manifest,
 )
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
 from microcosm.build.us_runtime.hours_worked import (
     US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
+)
+from microcosm.build.us_runtime.household_batch_files import (
+    HouseholdBatchFileError,
+    HouseholdBatchFiles,
+    new_household_batch_directory,
+    remove_household_batch_directory,
+    remove_leftover_batch_directories,
 )
 from microcosm.build.us_runtime.household_batches import (
     INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
     assert_group_entities_nest_in_households,
     assert_medicaid_claiming_tax_units_local,
-    automatic_gc_suspended,
     checked_batch_engine,
-    collect_batch_garbage,
-    collect_pass_garbage,
     household_batch_plan,
     household_position_batches,
     select_households_by_position,
+)
+from microcosm.build.us_runtime.input_run_pool import (
+    DECEMBER_SSI_RUN,
+    MEDICAID_ELIGIBILITY_RUN,
+    SNAP_ELIGIBILITY_RUN,
+    InputRunUnit,
 )
 from microcosm.build.us_runtime.medicare_take_up import (
     US_MEDICARE_TAKE_UP_OUTPUT_COLUMNS,
@@ -423,6 +436,7 @@ from microcosm.build.us_runtime.snap_fill_asset_propensity import (
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
 )
+from microcosm.build.us_runtime.take_up_engine_view import take_up_engine_view
 from microcosm.calibrate import StoredTargetRows
 from microcosm.calibrate.target_rows import household_values
 from microcosm.data import build_checks
@@ -445,6 +459,10 @@ from microcosm.data.us_engine_variables import (
     SOI_FILER_VARIABLE,
     require_soi_filer_inputs,
 )
+from microcosm.frame.adapters.engine_release import (
+    collect_batch_garbage,
+    collect_pass_garbage,
+)
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -452,11 +470,6 @@ if TYPE_CHECKING:
     from microcosm.build.us_runtime.household_batches import HouseholdBatchPlan
     from microcosm.build.us_runtime.local_materialize_pool import (
         LocalMaterializeChunkResult,
-        MaterializeChunkFiles,
-    )
-    from microcosm.build.us_runtime.local_take_up_pool import (
-        LocalTakeUpBatch,
-        LocalTakeUpBatchResult,
     )
     from microcosm.build.worker_pool import WorkerPoolSettings
     from microcosm.calibrate.registry import TargetSpec
@@ -2045,6 +2058,10 @@ def fill_reviewed_nulls(
     PolicyEngine-US adapter and tax-benefit system. ``quiet`` logs nothing,
     for a pass over one household chunk of the frame, whose null counts
     never match the register's.
+
+    Returns the frame with the filled columns, the fills recorded in the
+    manifest and the warnings about null counts that differ from the
+    register's. ``frame`` itself is unchanged.
     """
 
     _refuse_denied_default_fills(
@@ -2069,6 +2086,7 @@ def fill_reviewed_nulls(
 
     context = _reviewed_null_context(summary_path, engine=engine, system=system)
     fills, drift_warnings, violations = [], [], []
+    filled_tables = {}
     for entity in frame.entities:
         table = frame.table(entity)
         tag = spine_column(entity)
@@ -2092,6 +2110,7 @@ def fill_reviewed_nulls(
             table[column] = _filled_values(
                 table[column], outcome.fill_value, outcome.value_type
             )
+            filled_tables[entity] = table
             fills.append(outcome.entry)
             if outcome.drift is not None:
                 drift_warnings.append(outcome.drift)
@@ -2105,7 +2124,9 @@ def fill_reviewed_nulls(
         period=period,
         quiet=quiet,
     )
-    return fills, drift_warnings
+    if filled_tables:
+        frame = frame.replace_tables(**filled_tables)
+    return frame, fills, drift_warnings
 
 
 def _refuse_denied_default_fills(null_rows: dict[tuple[str, str], int]) -> None:
@@ -2405,23 +2426,73 @@ def _needs_county_soi_support(args, geographies) -> bool:
     )
 
 
-def _soi_agi_by_household(frame, simulation, period: int) -> np.ndarray:
-    """Mask each tax unit before the same household sum as the state SOI row."""
+def _soi_filed_agi(simulation, period: int) -> tuple[np.ndarray, np.ndarray]:
+    """Each tax unit's ID and its AGI where it files a return, 0 where it does
+    not, as the state SOI row masks it."""
 
-    import build_us_fiscal_refresh_release as fiscal
-
-    ids = np.asarray(simulation.calculate("tax_unit_id", period))
-    if not np.array_equal(ids, frame.table("tax_unit")["tax_unit_id"].to_numpy()):
-        raise RuntimeError("The AGI pass's tax_unit_id order differs from the frame.")
+    tax_unit_ids = np.asarray(simulation.calculate("tax_unit_id", period))
     filers = np.asarray(simulation.calculate(SOI_FILER_VARIABLE, period), dtype=bool)
     agi = np.asarray(
         simulation.calculate("adjusted_gross_income", period), dtype=np.float64
     )
+    return tax_unit_ids, agi * filers
+
+
+def _household_soi_agi(
+    frame, tax_unit_ids: np.ndarray, filed_agi: np.ndarray
+) -> np.ndarray:
+    """Sum each tax unit's filed AGI into its household, as the state SOI row
+    does; refuse tax units in another order than the frame's."""
+
+    import build_us_fiscal_refresh_release as fiscal
+
+    if not np.array_equal(
+        tax_unit_ids, frame.table("tax_unit")["tax_unit_id"].to_numpy()
+    ):
+        raise RuntimeError("The AGI pass's tax_unit_id order differs from the frame.")
     return fiscal._collapse_tax_unit(
-        agi * filers,
+        filed_agi,
         fiscal._tax_unit_to_household_positions(frame),
         frame.n("household"),
     )
+
+
+def _soi_agi_by_household(frame, simulation, period: int) -> np.ndarray:
+    """Mask each tax unit before the same household sum as the state SOI row."""
+
+    return _household_soi_agi(frame, *_soi_filed_agi(simulation, period))
+
+
+def _soi_agi_batch(
+    part, *, period: int, batch: int, batches: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """One household batch of the county AGI pass on policyengine-us.
+
+    Returns the household IDs and tax-unit IDs the engine read, in its order,
+    and each tax unit's filed AGI (:func:`_soi_filed_agi`). The engine is
+    checked for population aggregates and released before this returns.
+    :func:`_chunked_soi_agi` checks both ID orders against the batch frame.
+    """
+
+    import build_us_fiscal_refresh_release as fiscal
+    from policyengine_us import Microsimulation
+
+    simulation = Microsimulation(
+        dataset=fiscal._dataset_from_frame(
+            part, assert_no_formula_owned_columns=False, period_only=True
+        )
+    )
+    with checked_batch_engine(
+        simulation,
+        refuse_population_aggregates=True,
+        batch=batch,
+        batches=batches,
+        work="county SOI AGI",
+        remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    ):
+        household_ids = np.asarray(simulation.calculate("household_id", period))
+        tax_unit_ids, filed_agi = _soi_filed_agi(simulation, period)
+    return household_ids, tax_unit_ids, filed_agi
 
 
 def _household_agi(
@@ -2456,7 +2527,7 @@ def _household_agi(
 
     def prepare(chunk):
         projected, _held = project_input_only(chunk, period=period)
-        fill_reviewed_nulls(
+        projected, _fills, _drift = fill_reviewed_nulls(
             projected,
             summary_path,
             manifest_path=None,
@@ -2480,9 +2551,12 @@ def _household_agi(
 
 
 def _chunked_soi_agi(frame, *, period, hh_chunk, batch, prepare_chunk=None):
-    """Run bounded simulations for R2 or the pre-check's already filled frame."""
-    import build_us_fiscal_refresh_release as fiscal
-    from policyengine_us import Microsimulation
+    """Run bounded simulations for R2 or the pre-check's already filled frame.
+
+    Each batch runs in :func:`_soi_agi_batch`; this checks that the engine
+    read the batch's households and tax units in the frame's order before
+    summing each tax unit's filed AGI into its household.
+    """
 
     if min(hh_chunk, batch) <= 0:
         raise ValueError("--hh-chunk and --batch must be positive for county SOI AGI.")
@@ -2515,26 +2589,15 @@ def _chunked_soi_agi(frame, *, period, hh_chunk, batch, prepare_chunk=None):
                 if len(batches) == 1
                 else select_households_by_position(chunk, rows)
             )
-            simulation = Microsimulation(
-                dataset=fiscal._dataset_from_frame(
-                    part, assert_no_formula_owned_columns=False, period_only=True
-                )
+            batch_household_ids, tax_unit_ids, filed_agi = _soi_agi_batch(
+                part, period=period, batch=number, batches=len(batches)
             )
-            with checked_batch_engine(
-                simulation,
-                refuse_population_aggregates=True,
-                batch=number,
-                batches=len(batches),
-                work="county SOI AGI",
-                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
-            ):
-                got = np.asarray(simulation.calculate("household_id", period))
-                if not np.array_equal(got, household_ids[low + rows]):
-                    raise RuntimeError(
-                        "The AGI pass's household_id order differs from the frame."
-                    )
-                agi[low + rows] = _soi_agi_by_household(part, simulation, period)
-            del simulation, part
+            if not np.array_equal(batch_household_ids, household_ids[low + rows]):
+                raise RuntimeError(
+                    "The AGI pass's household_id order differs from the frame."
+                )
+            agi[low + rows] = _household_soi_agi(part, tax_unit_ids, filed_agi)
+            del batch_household_ids, tax_unit_ids, filed_agi, part
             collect_batch_garbage()
         del chunk
         collect_pass_garbage()
@@ -2607,8 +2670,8 @@ def _check_split_district_rows(
 
 
 #: The SHA-256 of the bytes this tool runs. A materialize pool worker loads
-#: the tool itself and refuses one whose bytes differ
-#: (``local_materialize_pool.local_release_tool``).
+#: the tool itself, with the release tools' shared worker loader, and refuses
+#: one whose bytes differ (``target_compilation_pool.start_release_tool_worker``).
 _LOCAL_TOOL_SHA256 = (
     globals().get("__loaded_sha256__")
     or hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
@@ -2847,14 +2910,27 @@ def _household_chunk(
     )
 
 
+#: The start of the name of each pooled materialize run's chunk directory in
+#: the checkpoint directory; the fixed directory of runs before tracker task
+#: 3.1 · 4a has this name.
+MATERIALIZE_CHUNK_DIRECTORY_PREFIX = "materialize_chunks"
+#: How the chunk files name the work and the process that wrote them in a
+#: refusal (``HouseholdBatchFiles``).
+_MATERIALIZE_CHUNK_FILE_LABEL = "The materialize stage's engine pass"
+_MATERIALIZE_CHUNK_FILE_WRITER = "materialize process"
+
+
 class _MaterializeChunks:
     """Prepared household chunks of one materialize run.
 
-    Made by :func:`prepare_materialize_chunks`. A context manager: entering it
-    removes chunk files an earlier run left in the chunk directory and, in a
-    pooled run, writes this run's chunk files and drops the prepared frame;
-    leaving it removes the chunk files, also when the run fails. So a chunk
-    file exists only inside the context.
+    Made by :func:`prepare_materialize_chunks`. A context manager: in a
+    pooled run, entering it writes each chunk to a household batch file of
+    its own (``HouseholdBatchFiles``), in a new directory inside
+    ``batch_parent`` whose name starts with
+    :data:`MATERIALIZE_CHUNK_DIRECTORY_PREFIX`, and drops the prepared frame;
+    leaving it removes that directory, also when the run fails. So a chunk
+    file exists only inside the context. (``do_materialize`` removes the
+    directories a killed run left before its first step.)
     """
 
     def __init__(
@@ -2862,7 +2938,7 @@ class _MaterializeChunks:
         *,
         projected: Frame,
         pooled: bool,
-        chunk_directory: Path | None,
+        batch_parent: Path | None,
         household_ids: np.ndarray,
         person_position: np.ndarray,
         plan: cd_surface.DistrictSplitPlan,
@@ -2875,8 +2951,9 @@ class _MaterializeChunks:
     ) -> None:
         self._projected: Frame | None = projected
         self._pooled = pooled
-        self._chunk_directory = chunk_directory
-        self._files: MaterializeChunkFiles | None = None
+        self._batch_parent = batch_parent
+        self._files: HouseholdBatchFiles | None = None
+        self._directory: tuple[Path, Path | None] | None = None
         self._household_ids = household_ids
         self._person_position = person_position
         self._plan = plan
@@ -2900,38 +2977,35 @@ class _MaterializeChunks:
         self._report_pool(MATERIALIZE_CHUNKS_STAGE, {"plan": self._workers.record()})
 
     def __enter__(self) -> _MaterializeChunks:
-        from microcosm.build.us_runtime.local_materialize_pool import (
-            MaterializeChunkFiles,
-            remove_chunk_files,
-        )
-
         self._report_plan()
-        if self._chunk_directory is None:
-            return self
         if not self._pooled:
-            remove_chunk_files(self._chunk_directory)
             return self
-        # ``write`` removes earlier chunk files first, and its own if it fails.
-        self._files = MaterializeChunkFiles.write(
-            self._chunk_directory,
-            (
-                _household_chunk(
-                    self._projected,
-                    self._household_ids,
-                    self._person_position,
-                    chunk_index,
-                    low,
-                    self._hh_chunk,
-                )
-                for chunk_index, low in enumerate(
-                    range(0, len(self._household_ids), self._hh_chunk)
-                )
-            ),
+        self._directory = new_household_batch_directory(
+            self._batch_parent, prefix=MATERIALIZE_CHUNK_DIRECTORY_PREFIX
         )
+        directory = self._directory[0]
         try:
+            self._files = HouseholdBatchFiles(
+                directory,
+                (
+                    _household_chunk(
+                        self._projected,
+                        self._household_ids,
+                        self._person_position,
+                        chunk_index,
+                        low,
+                        self._hh_chunk,
+                    )
+                    for chunk_index, low in enumerate(
+                        range(0, len(self._household_ids), self._hh_chunk)
+                    )
+                ),
+                label=_MATERIALIZE_CHUNK_FILE_LABEL,
+                writer=_MATERIALIZE_CHUNK_FILE_WRITER,
+            )
             log(
                 f"materialize: wrote {len(self._files)} chunk file(s) of up to "
-                f"{self._hh_chunk:,} households to {self._chunk_directory}"
+                f"{self._hh_chunk:,} households to {directory}"
             )
             self._projected = None
             gc.collect()
@@ -2944,10 +3018,13 @@ class _MaterializeChunks:
         self.close()
 
     def close(self) -> None:
-        """Drop the prepared frame and remove the chunk files."""
+        """Drop the prepared frame and remove the chunk files' directory."""
         self._projected = None
-        if self._files is not None:
-            self._files.remove()
+        self._files = None
+        if self._directory is not None:
+            directory, made_parent = self._directory
+            self._directory = None
+            remove_household_batch_directory(directory, made_parent)
 
     @staticmethod
     def frame_after_chunks(frame):
@@ -3010,9 +3087,9 @@ class _MaterializeChunks:
     def _materialize_in_pool(self) -> MaterializedSurface:
         import build_us_fiscal_refresh_release as release_tool
 
-        from microcosm.build.us_runtime.local_materialize_pool import (
-            materialize_local_chunk,
-            start_local_materialize_worker,
+        from microcosm.build.us_runtime.target_compilation_pool import (
+            run_release_tool_unit,
+            start_release_tool_worker,
         )
         from microcosm.build.worker_pool import (
             WorkerPool,
@@ -3028,14 +3105,20 @@ class _MaterializeChunks:
             f"materialize: {n_chunks} chunk(s) in up to {settings.workers} pool "
             "worker(s)"
         )
+        # Each worker loads this tool with the release tools' shared loader,
+        # which refuses other bytes, and builds its _LocalMaterializeWorker;
+        # the worker calls the run's worker_setup with the national release
+        # tool, so the loader is given none.
         with WorkerPool(
             settings,
-            unit_function=materialize_local_chunk,
-            initializer=start_local_materialize_worker,
+            unit_function=run_release_tool_unit,
+            initializer=start_release_tool_worker,
             initargs=(
                 __name__,
                 str(Path(__file__).resolve()),
                 _LOCAL_TOOL_SHA256,
+                None,
+                "_LocalMaterializeWorker",
                 self._files.files,
                 self._specs,
                 self._batch,
@@ -3088,7 +3171,11 @@ class _MaterializeChunks:
 
 class _LocalMaterializeWorker:
     """A materialize pool worker's state: its chunk files, the district split
-    plan and the engine settings (``start_local_materialize_worker`` makes it)."""
+    plan and the engine settings. The release tools' shared worker loader
+    (``target_compilation_pool.start_release_tool_worker``) builds one in
+    each worker; each chunk is one :meth:`run`. ``worker_setup``, an
+    importable function or ``None``, is called with the national release
+    tool, whose functions the chunks run, before the first chunk."""
 
     def __init__(
         self,
@@ -3100,24 +3187,39 @@ class _LocalMaterializeWorker:
     ) -> None:
         import build_us_fiscal_refresh_release as release_tool
 
-        from microcosm.build.us_runtime.local_materialize_pool import (
-            MaterializeChunkFiles,
-        )
-
         if worker_setup is not None:
             worker_setup(release_tool)
         self._release_tool = release_tool
-        self._chunks = MaterializeChunkFiles(files)
+        self._chunks = HouseholdBatchFiles.written(
+            files,
+            label=_MATERIALIZE_CHUNK_FILE_LABEL,
+            writer=_MATERIALIZE_CHUNK_FILE_WRITER,
+        )
         self._plan = cd_surface.plan_district_split(specs)
         self._batch = batch
         self._refuse = refuse_population_aggregates
 
-    def materialize(self, chunk_index: int) -> LocalMaterializeChunkResult:
-        """Read chunk ``chunk_index``'s file, and only it, and materialize it."""
+    def run(self, chunk_index: int) -> LocalMaterializeChunkResult:
+        """Read chunk ``chunk_index``'s file, and only it, and materialize it.
+
+        A file whose bytes changed, or that holds another chunk, is refused
+        (``HouseholdBatchFileError``)."""
+        from microcosm.build.us_runtime.local_materialize_pool import (
+            LocalMaterializeChunk,
+        )
         from microcosm.build.worker_pool import process_memory_bytes
 
         started = time.time()
         chunk = self._chunks[chunk_index]
+        if (
+            not isinstance(chunk, LocalMaterializeChunk)
+            or chunk.chunk_index != chunk_index
+        ):
+            path = self._chunks.files[chunk_index][0]
+            raise HouseholdBatchFileError(
+                f"{_MATERIALIZE_CHUNK_FILE_LABEL} file {path} does not hold "
+                f"chunk {chunk_index}; the chunk is refused."
+            )
         result = _materialize_chunk(
             self._release_tool,
             self._plan,
@@ -3145,7 +3247,7 @@ def prepare_materialize_chunks(
     summary_path: Path | None = None,
     fills_manifest_path: Path | None = None,
     workers: _LocalPoolPlanning | None = None,
-    chunk_directory: Path | None = None,
+    batch_parent: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
     report_pool: Callable[[str, dict[str, object]], None] | None = None,
 ) -> _MaterializeChunks:
@@ -3161,17 +3263,17 @@ def prepare_materialize_chunks(
     households. Then:
 
     - with a pooled plan, entering the returned context writes each chunk's
-      households, persons and groups to a file of its own in
-      ``chunk_directory`` (``MaterializeChunkFiles``) and drops the prepared
-      frame; ``materialize()`` runs the chunks in the shared worker pool,
-      each worker reading only its chunks' files;
+      households, persons and groups to a household batch file of its own
+      (``HouseholdBatchFiles``), in a new directory inside ``batch_parent``
+      (the checkpoint directory in a build), and drops the prepared frame;
+      ``materialize()`` runs the chunks in the shared worker pool, each worker
+      reading only its chunks' files;
     - otherwise (no ``workers``, or a plan that runs the chunks in this
       process: the setting's ``serial``, one chunk, or no room for one
       worker) the prepared frame is kept and ``materialize()`` runs the
       chunks in this process, as before.
 
-    Returns a context manager. Entering it first removes chunk files an
-    earlier run left in ``chunk_directory``; leaving it removes this run's,
+    Returns a context manager. Leaving it removes the chunk files' directory,
     also when the run fails. Inside it, the caller replaces its own frame
     with ``frame_after_chunks(frame)``, so only the columns the steps after
     the engine pass read stay in memory while the chunks run::
@@ -3193,10 +3295,10 @@ def prepare_materialize_chunks(
 
     import build_us_fiscal_refresh_release as release_tool
 
-    if workers is not None and chunk_directory is None:
+    if workers is not None and batch_parent is None:
         raise ValueError(
-            "Materialize chunks planned for the pool need a chunk_directory "
-            "for their chunk files."
+            "Materialize chunks planned for the pool need a batch_parent for "
+            "the directory of their chunk files."
         )
     projected, dropped = project_input_only(base_frame, period=period)
     del base_frame
@@ -3214,7 +3316,7 @@ def prepare_materialize_chunks(
             )
         )
     if summary_path is not None:
-        fill_reviewed_nulls(
+        projected, _fills, _drift = fill_reviewed_nulls(
             projected,
             summary_path,
             manifest_path=fills_manifest_path,
@@ -3257,7 +3359,7 @@ def prepare_materialize_chunks(
     return _MaterializeChunks(
         projected=projected,
         pooled=chunk_plan is not None and not chunk_plan.serial,
-        chunk_directory=None if chunk_directory is None else Path(chunk_directory),
+        batch_parent=None if batch_parent is None else Path(batch_parent),
         household_ids=household_ids,
         person_position=person_position,
         plan=plan,
@@ -3281,7 +3383,7 @@ def materialize_chunked(
     summary_path: Path | None = None,
     fills_manifest_path: Path | None = None,
     workers: _LocalPoolPlanning | None = None,
-    chunk_directory: Path | None = None,
+    batch_parent: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
 ) -> MaterializedSurface:
     """Household-chunked production materialization into a sparse matrix.
@@ -3321,7 +3423,7 @@ def materialize_chunked(
         summary_path=summary_path,
         fills_manifest_path=fills_manifest_path,
         workers=workers,
-        chunk_directory=chunk_directory,
+        batch_parent=batch_parent,
         worker_setup=worker_setup,
     ) as chunks:
         del base_frame
@@ -3784,20 +3886,20 @@ def load_lean_frame(checkpoint_h5: Path):
 
 
 # ---------------------------------------------------------------------------
-# Gate battery (us/gates.json, scope us_local)
+# Gate battery (the local part of us/checks.json)
 # ---------------------------------------------------------------------------
 
 
-#: This tool's scope of us/gates.json. Its gate battery decides the tool's
+#: This tool's part of us/checks.json. Its gate battery decides the tool's
 #: gates (microcosm#1585 item 11, PR 3c): each gate site evaluates its entry
 #: through the battery, which stops the stage only when its rule blocks under
 #: the run's posture, condition and waivers.
-US_LOCAL_GATE_SCOPE = "us_local"
-#: The stages that evaluate the scope's entries, in order. Each arms its own
+US_LOCAL_PART = "local"
+#: The tool stages that evaluate the part's entries, in order. Each arms its own
 #: battery, which first takes the outcomes the earlier stages saved; each but
 #: package saves its own when it completes. qa evaluates none.
 _LOCAL_GATE_STAGES = ("materialize", "calibrate", "finalize", "package")
-#: The gate functions the scope's bindings call through this module's globals
+#: The gate functions the part's bindings call through this module's globals
 #: (``tool:<name>`` in ``us_runtime.battery_bindings``). The battery looks each
 #: name up when it evaluates, so a stand-in a test puts in its place is the
 #: gate the battery calls; this tuple only keeps every one of them imported
@@ -3845,9 +3947,9 @@ _FINALIZE_GATE_ENTRIES: Mapping[str, str] = MappingProxyType(
         ),
     }
 )
-#: The --allow-* flags that waive one of this scope's entries, by argparse
+#: The --allow-* flags that waive one of this part's entries, by argparse
 #: destination: (destination, flag, entry ids), each entry declared
-#: ``waivable`` in us/gates.json. A waived entry's failure that its gate
+#: ``waivable`` in us/checks.json. A waived entry's failure that its gate
 #: measured is recorded ``failed``, beside the flag, and does not stop the
 #: stage; a gate that could not measure still stops it. Each stage process
 #: applies the flags it runs with.
@@ -3872,7 +3974,7 @@ def _local_gate_waivers(args) -> dict[str, tuple[str, ...]]:
 
 
 def _local_gate_conditions(args) -> dict[str, bool]:
-    """The run's value of the condition the scope's entries apply under.
+    """The run's value of the condition the part's entries apply under.
 
     The block location applies when the staging run drew household blocks:
     its summary records the ``block_v1`` location rule. A summary that is
@@ -3919,7 +4021,7 @@ def _local_gate_battery_report_path(args) -> Path:
     manifest take in.
     """
 
-    return gate_battery_report_path(Path(args.checkpoint_dir), US_LOCAL_GATE_SCOPE)
+    return gate_battery_report_path(Path(args.checkpoint_dir), US_LOCAL_PART)
 
 
 def _local_stage_outcomes_path(args, stage: str) -> Path:
@@ -3929,25 +4031,25 @@ def _local_stage_outcomes_path(args, stage: str) -> Path:
 
 
 def _local_entry_thresholds(entry_id: str) -> dict[str, object]:
-    """The thresholds one ``us_local`` entry declares in us/gates.json.
+    """The thresholds one ``local`` entry declares in us/checks.json.
 
     The check file is the only source of the lane's own thresholds: a stage
     that records one in its receipt reads it here, from the entry whose gate
     grades against it, and the battery hands that gate the same value.
     """
 
-    return us_entry_thresholds(us_scoped_gate_manifest(US_LOCAL_GATE_SCOPE), entry_id)
+    return us_entry_thresholds(us_part_manifest(US_LOCAL_PART), entry_id)
 
 
 def _local_gate_battery(args, stage: str) -> USGateEnforcement:
-    """One stage's gate battery: the ``us_local`` scope, deciding."""
+    """One tool stage's gate battery: the ``local`` part, deciding."""
 
     return USGateEnforcement(
-        us_scoped_gate_manifest(US_LOCAL_GATE_SCOPE),
-        scope=US_LOCAL_GATE_SCOPE,
+        us_part_manifest(US_LOCAL_PART),
+        part=US_LOCAL_PART,
         release_id=US_LOCAL_RELEASE_ID,
         report_path=_local_gate_battery_report_path(args),
-        registry=us_gate_registry(US_LOCAL_GATE_SCOPE, tool=globals()),
+        registry=us_gate_registry(US_LOCAL_PART, tool=globals()),
         release_candidate=_local_gate_release_candidate(args, stage),
         conditions=_local_gate_conditions(args),
         waivers=_local_gate_waivers(args),
@@ -4019,7 +4121,7 @@ def _local_gate_stage(stage: str):
 def _gate_battery() -> USGateEnforcement:
     """The battery armed for this stage's gate sites."""
 
-    return current_gate_enforcement(US_LOCAL_GATE_SCOPE)
+    return current_gate_enforcement(US_LOCAL_PART)
 
 
 def _site_verdict(outcome: GateOutcome) -> GateResult:
@@ -4755,21 +4857,19 @@ def _recorded_take_up(identity: dict) -> dict:
     return receipt
 
 
-def _acs_engine_values(
-    view, *, variable: str, summary_path: Path, hh_chunk: int
-) -> np.ndarray:
+def _acs_engine_values(view, *, variable: str, hh_chunk: int) -> np.ndarray:
     """One household-batched engine pass over a pre-pass view (microcosm#1022).
 
     The stage calls this on the donor households first, to measure the donor
     rows' pooled contribution that sets each ACS residual target, then on the
-    ACS households. The view gets materialize's own engine-pass contract
-    (input-schema projection plus reviewed-null fill), then the fiscal lane's
-    batched helper evaluates ``variable`` in chunks of ``hh_chunk``
-    households, so the pre-pass holds one chunk's simulation at a time. The
-    view is the stage's own copy of those households, so both contract steps
-    edit it in place (the classifier of :func:`project_input_only`, without
-    its copy): the pre-pass never holds a second copy of the rows, and the
-    donor view (about 5% of persons) is freed before the ACS view is built.
+    ACS households. Its caller has given the view materialize's own
+    engine-pass contract (:func:`_prepass_view_contract`: input-schema
+    projection plus reviewed-null fill), on the view it built for this call
+    (:func:`_take_up_engine_values`) or the step built (SNAP). The fiscal
+    lane's batched helper evaluates ``variable`` in chunks of ``hh_chunk``
+    households, so the pre-pass holds one chunk's simulation at a time. Each
+    view is freed when its call returns, so the donor views (about 5% of
+    persons) are gone before an ACS view is built.
     """
 
     import build_us_fiscal_refresh_release as release_tool
@@ -4777,7 +4877,6 @@ def _acs_engine_values(
     run = _TAKE_UP_ENGINE_FUNCTIONS[variable]
     helper = getattr(release_tool, run.loop)
     started = time.time()
-    _prepass_view_contract(view, summary_path=summary_path)
     # The view holds the donor households or the ACS households, never the
     # whole population, so a population-aggregate variable (a sum or rank
     # over everyone in the engine) would cover only this view even when it
@@ -4799,30 +4898,22 @@ def _acs_engine_values(
     return values
 
 
-#: The stage of the pooled-stage planner that plans each take-up engine run's
-#: pool, and that the run's records name, by the variable it computes
-#: (``LOCAL_AREA_STAGES`` in ``microcosm.build.pool_planner``, tracker task
-#: 3.1 · 2): named as the release build names the run of the same pass.
-_TAKE_UP_STAGES = {
-    "uncapped_ssi": "december_ssi_amounts",
-    "is_medicaid_eligible": "medicaid_eligibility",
-    # microcosm#1712 part B: the SNAP take-up step's runs, which compute with
-    # the national SNAP eligibility run's per-batch function.
-    ACS_LOCAL_SNAP_MONTH_SHARE_VARIABLE: "snap_eligibility",
-}
-
-
 class _TakeUpEngineFunction:
     """One take-up engine run of the national release tool.
 
-    ``loop`` is its batch loop over a whole view and ``batch`` its per-batch
-    function, which returns the batch's ids and their values; ``pass_name``
-    names the pass in refusals; ``dtype`` is the values' dtype. The values
-    are for each row of ``entity``: each person, or each SPM unit for the
-    SNAP month share (microcosm#1712 part B), in the view's order of that
-    table. ``options`` are the keyword arguments both functions take. (A
-    plain class: the tests load this tool by path without registering it in
-    ``sys.modules``, where ``dataclasses`` looks up annotations.)
+    ``loop`` is its batch loop over a whole view. ``input_run`` names the
+    national input run (``input_run_pool``) whose per-batch function a pooled
+    run's workers call; it returns the batch's ids and their values. The
+    pooled-stage planner's local-area stage of the same name plans the run's
+    pool (``LOCAL_AREA_STAGES`` in ``microcosm.build.pool_planner``, tracker
+    task 3.1 · 2), and ``report_pool`` receives the run's records under that
+    name. ``pass_name`` names the pass in refusals; ``dtype`` is the values'
+    dtype. The values are for each row of ``entity``: each person, or each
+    SPM unit for the SNAP month share (microcosm#1712 part B), in the view's
+    order of that table. ``options`` are the keyword arguments both the loop
+    and the per-batch function take. (A plain class: the tests load this
+    tool by path without registering it in ``sys.modules``, where
+    ``dataclasses`` looks up annotations.)
     """
 
     _NOUNS = {"person": "persons", "spm_unit": "SPM units"}
@@ -4830,7 +4921,7 @@ class _TakeUpEngineFunction:
     def __init__(
         self,
         loop: str,
-        batch: str,
+        input_run: str,
         pass_name: str,
         dtype,
         *,
@@ -4840,11 +4931,10 @@ class _TakeUpEngineFunction:
         if entity not in self._NOUNS:
             raise ValueError(f"A take-up engine run has no entity {entity!r}.")
         self.loop = loop
-        self.batch = batch
+        self.input_run = input_run
         self.pass_name = pass_name
         self.dtype = dtype
         self.entity = entity
-        self.id_column = f"{entity}_id"
         self.noun = self._NOUNS[entity]
         self.options = MappingProxyType(dict(options or {}))
 
@@ -4853,13 +4943,13 @@ class _TakeUpEngineFunction:
 _TAKE_UP_ENGINE_FUNCTIONS = {
     "uncapped_ssi": _TakeUpEngineFunction(
         "_ssi_person_uncapped_amount",
-        "_december_ssi_batch",
+        DECEMBER_SSI_RUN,
         "_DECEMBER_SSI_PASS",
         np.float64,
     ),
     "is_medicaid_eligible": _TakeUpEngineFunction(
         "_medicaid_person_eligibility",
-        "_medicaid_eligibility_batch",
+        MEDICAID_ELIGIBILITY_RUN,
         "_MEDICAID_ELIGIBILITY_PASS",
         np.bool_,
     ),
@@ -4868,7 +4958,7 @@ _TAKE_UP_ENGINE_FUNCTIONS = {
     # (microcosm#1713).
     ACS_LOCAL_SNAP_MONTH_SHARE_VARIABLE: _TakeUpEngineFunction(
         "_snap_spm_unit_eligibility",
-        "_snap_eligibility_batch",
+        SNAP_ELIGIBILITY_RUN,
         "_SNAP_ELIGIBILITY_PASS",
         np.float64,
         entity="spm_unit",
@@ -4876,11 +4966,20 @@ _TAKE_UP_ENGINE_FUNCTIONS = {
     ),
 }
 
-#: The directory in the checkpoint directory that holds the take-up step's
-#: batch files while its pooled runs read them.
+#: The start of the name of each batch directory the SSI and Medicaid
+#: take-up step's pooled runs make in the checkpoint directory; the fixed
+#: directory of runs before tracker task 3.1 · 4a has this name.
 TAKE_UP_BATCH_DIRECTORY = "ssi_medicaid_take_up_batches"
 #: Likewise for the SNAP take-up step's runs (microcosm#1712 part B).
 SNAP_TAKE_UP_BATCH_DIRECTORY = "snap_take_up_batches"
+#: The start of the name of every batch directory materialize's steps make in
+#: the checkpoint directory: ``do_materialize`` removes the directories with
+#: these names that a killed run left. A step with a name of its own adds it.
+MATERIALIZE_BATCH_DIRECTORY_PREFIXES = (
+    TAKE_UP_BATCH_DIRECTORY,
+    SNAP_TAKE_UP_BATCH_DIRECTORY,
+    MATERIALIZE_CHUNK_DIRECTORY_PREFIX,
+)
 
 
 class _WrittenTakeUpView:
@@ -4961,44 +5060,55 @@ class _TakeUpEngineRuns:
     """The engine runs of a take-up step (tracker task 2.5 · 2): the SSI and
     Medicaid step's, and the SNAP step's (microcosm#1712 part B).
 
-    ``values(view, variable=...)`` is what a step's engine callables call.
-    Each call prepares the view in place, as a serial run does, and computes
-    ``variable`` for each of its persons, or for each of its SPM units for
-    the SNAP month share (:data:`_TAKE_UP_ENGINE_FUNCTIONS`):
+    ``prepared_view(view)`` is what each view is prepared with, once, before
+    any engine run over it: the SSI and Medicaid step's engine callables
+    prepare the view each builds from the frame, the person mask and the
+    columns the step hands it (:func:`_take_up_engine_values`), and the SNAP
+    step prepares each view it builds. ``values(view, variable=...)`` is what
+    they then call with the prepared view. It computes ``variable`` for each
+    of its persons, or for each of its SPM units for the SNAP month share
+    (:data:`_TAKE_UP_ENGINE_FUNCTIONS`):
 
     - with no ``workers`` request (as in tests of the step), the national
       release tool's batch loop runs in this process
       (:func:`_acs_engine_values`);
-    - otherwise each run's pool is planned once its view is prepared, before
+    - otherwise each run's pool is planned when the run starts, before
       any batch file is written, by the pooled-stage planner's local-area
-      stage of the run's pass (:data:`_TAKE_UP_STAGES`, tracker task
-      3.1 · 2), from the materialize stage's request
-      (:class:`_LocalPoolPlanning`), this process's footprint at that moment,
-      the view's household batches of up to ``hh_chunk`` households and the
-      largest batch's households. A plan that runs the batches in this
-      process (the setting's ``serial``, one batch, or no room for one
-      worker) runs the batch loop here, as does a view with no households,
-      which is not planned. A pooled plan
-      writes each household batch of the view to a file of its own in
-      ``batch_directory`` (``MaterializeChunkFiles``), unless the files of the
-      last view written hold the same view, divided the same way: the
-      Medicaid run reuses the files its view's SSI run wrote, and its jobs
-      carry each batch's SSI take-up cells as the view holds them now. The
-      batches run in the shared worker pool; their values are placed by
-      person, or by SPM unit, as the batch loop places them.
+      stage of the national input run it is
+      (``_TakeUpEngineFunction.input_run``, tracker task 3.1 · 2), from the
+      materialize stage's request (:class:`_LocalPoolPlanning`), this
+      process's footprint at that moment, the view's household batches of up
+      to ``hh_chunk`` households and the largest batch's households. A plan
+      that runs the batches in this process (the setting's ``serial``, one
+      batch, or no room for one worker) runs the batch loop here, as does a
+      view with no households, which is not planned. A pooled plan
+      writes each household batch of the view to a household batch file of
+      its own (``HouseholdBatchFiles``), in a new directory inside
+      ``batch_parent`` whose name starts with ``batch_directory_prefix``,
+      unless the files of the last view written hold the same view, divided
+      the same way: the Medicaid run's view differs from its SSI run's only
+      in the SSI take-up cells, so it reuses the files the SSI run wrote, and
+      its units carry each batch's SSI take-up cells as the view holds them
+      now (``InputRunUnit.columns``). The batches run in the
+      national release tool's pooled runner (``_run_input_batches_in_pool``)
+      as the national input run of the variable (December SSI amounts,
+      Medicaid eligibility or SNAP eligibility), in that run's workers
+      (tracker task 3.1 · 4a); their values are placed by person, or by SPM
+      unit, as the batch loop places them.
 
-    A context manager: entering it removes batch files an earlier run left in
-    ``batch_directory``, and leaving it removes this run's, also when the step
-    fails. ``records`` holds, as run metadata, each run's variable, households,
-    persons, plan and wall time, and for a pooled run its batch count, whether
-    it wrote or reused the batch files, the pool's report, each batch's
-    figures and each worker's peak.
+    A context manager: leaving it removes the last view's batch directory,
+    also when the step fails. ``do_materialize`` removes the directories a
+    killed run left before its first step, so ``batch_directory_prefix`` must
+    be one of :data:`MATERIALIZE_BATCH_DIRECTORY_PREFIXES`, the names it
+    removes; any other is refused with ``ValueError``. ``records`` holds, as run
+    metadata, each run's variable, households, persons, plan and wall time,
+    and for a pooled run its batch count, whether it wrote or reused the
+    batch files, its pool's worker count and the pool's report.
 
     With a request and ``report_pool``, each run hands ``report_pool`` its
-    stage's name (:data:`_TAKE_UP_STAGES`) and ``{"plan": ...}`` once it is
-    planned, before any batch file is written, and, for a pooled plan, its
-    plan and the pool's report (``pool_report_record``) once the pool has
-    closed (tracker task 3.1 · 2).
+    stage's name and ``{"plan": ...}`` once it is planned, before any batch
+    file is written, and, for a pooled plan, its plan and the pool's report
+    (``pool_report_record``) once the pool has closed (tracker task 3.1 · 2).
     """
 
     def __init__(
@@ -5007,61 +5117,64 @@ class _TakeUpEngineRuns:
         summary_path: Path,
         hh_chunk: int,
         workers: _LocalPoolPlanning | None = None,
-        batch_directory: Path | None = None,
+        batch_parent: Path | None = None,
+        batch_directory_prefix: str = TAKE_UP_BATCH_DIRECTORY,
         worker_setup: Callable[[ModuleType], None] | None = None,
         report_pool: Callable[[str, dict[str, object]], None] | None = None,
     ) -> None:
-        if workers is not None and batch_directory is None:
+        if workers is not None and batch_parent is None:
             raise ValueError(
-                "Take-up engine runs planned for the pool need a batch_directory "
-                "for their batch files."
+                "Take-up engine runs planned for the pool need a batch_parent "
+                "for the directories of their batch files."
+            )
+        if batch_directory_prefix not in MATERIALIZE_BATCH_DIRECTORY_PREFIXES:
+            raise ValueError(
+                f"batch_directory_prefix {batch_directory_prefix!r} isn't in "
+                "MATERIALIZE_BATCH_DIRECTORY_PREFIXES, so materialize would "
+                "never remove the batch directories a killed run left."
             )
         self._summary_path = summary_path
         self._hh_chunk = hh_chunk
         self._workers = workers
-        self._batch_directory = (
-            None if batch_directory is None else Path(batch_directory)
-        )
+        self._batch_parent = None if batch_parent is None else Path(batch_parent)
+        self._batch_directory_prefix = batch_directory_prefix
         self._worker_setup = worker_setup
         self._report_pool = report_pool
-        self._files: MaterializeChunkFiles | None = None
+        self._files: HouseholdBatchFiles | None = None
+        self._directory: tuple[Path, Path | None] | None = None
         self._written: _WrittenTakeUpView | None = None
         self.records: list[dict[str, object]] = []
 
     def __enter__(self) -> _TakeUpEngineRuns:
-        from microcosm.build.us_runtime.local_materialize_pool import (
-            remove_chunk_files,
-        )
-
-        if self._batch_directory is not None:
-            remove_chunk_files(self._batch_directory)
         return self
 
     def __exit__(self, *exc_info: object) -> None:
         self._remove_files()
 
     def _remove_files(self) -> None:
-        if self._files is not None:
-            self._files.remove()
         self._files = None
         self._written = None
+        if self._directory is not None:
+            directory, made_parent = self._directory
+            self._directory = None
+            remove_household_batch_directory(directory, made_parent)
+
+    def prepared_view(self, view) -> Frame:
+        """The frame every engine run over ``view`` is given."""
+
+        return _prepass_view_contract(view, summary_path=self._summary_path)
 
     def values(self, view, *, variable: str) -> np.ndarray:
         """``variable`` for each of ``view``'s persons, in its person order, or
-        for each of its SPM units, in its SPM-unit order."""
+        for each of its SPM units, in its SPM-unit order. ``view`` is what
+        :meth:`prepared_view` returned."""
 
         if self._workers is None:
-            return _acs_engine_values(
-                view,
-                variable=variable,
-                summary_path=self._summary_path,
-                hh_chunk=self._hh_chunk,
-            )
+            return _acs_engine_values(view, variable=variable, hh_chunk=self._hh_chunk)
         import build_us_fiscal_refresh_release as release_tool
 
         started = time.time()
         run = _TAKE_UP_ENGINE_FUNCTIONS[variable]
-        _prepass_view_contract(view, summary_path=self._summary_path)
         work = f"Engine pre-pass {variable}"
         # The batches the run's loop makes, counted without its checks, which
         # the loop runs (or, for a pooled run, ``household_batch_plan`` below).
@@ -5076,13 +5189,13 @@ class _TakeUpEngineRuns:
             None
             if not batch_sizes
             else self._workers.plan(
-                _TAKE_UP_STAGES[variable],
+                run.input_run,
                 units=len(batch_sizes),
                 maximum_batch_size=max(batch_sizes),
             )
         )
         if self._report_pool is not None and plan is not None:
-            self._report_pool(_TAKE_UP_STAGES[variable], {"plan": plan.record()})
+            self._report_pool(run.input_run, {"plan": plan.record()})
         record: dict[str, object] = {
             "variable": variable,
             "households": int(view.n("household")),
@@ -5093,8 +5206,7 @@ class _TakeUpEngineRuns:
             record["entity"] = run.entity
             record[f"{run.entity}s"] = int(view.n(run.entity))
         if plan is None or plan.serial:
-            # The same calls as a run without a plan, after the same
-            # preparation (which leaves a prepared view as it is).
+            # The same calls as a run without a plan.
             values = getattr(release_tool, run.loop)(
                 view,
                 maximum_microsim_batch_size=self._hh_chunk,
@@ -5120,13 +5232,11 @@ class _TakeUpEngineRuns:
         )
         return values
 
-    def _write_files(self, view, batches) -> None:
-        """Write each batch of ``view`` to its own file; remove the last view's."""
+    def _write_files(self, view, batches, *, input_run: str) -> None:
+        """Write each batch of ``view`` to its own file, in a new directory;
+        remove the last view's."""
 
-        from microcosm.build.us_runtime.local_materialize_pool import (
-            LocalMaterializeChunk,
-            MaterializeChunkFiles,
-        )
+        import build_us_fiscal_refresh_release as release_tool
 
         self._remove_files()
         person_ids = view.table("person")["person_id"].to_numpy().copy()
@@ -5152,8 +5262,8 @@ class _TakeUpEngineRuns:
                 )
             return positions.astype(np.int64)
 
-        def chunks():
-            for batch_index, household_positions in enumerate(batches):
+        def batch_frames():
+            for household_positions in batches:
                 batch_frame = select_households_by_position(view, household_positions)
                 batch_person_positions.append(
                     batch_positions(batch_frame, "person", person_positions)
@@ -5161,14 +5271,21 @@ class _TakeUpEngineRuns:
                 batch_spm_unit_positions.append(
                     batch_positions(batch_frame, "spm_unit", spm_unit_positions)
                 )
-                yield LocalMaterializeChunk(
-                    chunk_index=batch_index,
-                    low=int(household_positions[0]),
-                    household_ids=household_ids[household_positions],
-                    frame=batch_frame,
-                )
+                yield batch_frame
+                del batch_frame
 
-        self._files = MaterializeChunkFiles.write(self._batch_directory, chunks())
+        # Recorded before any file is written, so that leaving the step
+        # removes the directory also when a write fails.
+        self._directory = new_household_batch_directory(
+            self._batch_parent, prefix=self._batch_directory_prefix
+        )
+        directory = self._directory[0]
+        self._files = HouseholdBatchFiles(
+            directory,
+            batch_frames(),
+            label=release_tool._input_run_batch_file_label(input_run),
+            writer=release_tool._INPUT_RUN_BATCH_FILE_WRITER,
+        )
         self._written = _WrittenTakeUpView(
             person_ids=person_ids,
             household_ids=household_ids,
@@ -5180,7 +5297,7 @@ class _TakeUpEngineRuns:
         )
         log(
             f"take-up engine pre-pass: wrote {len(self._files)} batch file(s) of "
-            f"up to {self._hh_chunk:,} households to {self._batch_directory}"
+            f"up to {self._hh_chunk:,} households to {directory}"
         )
 
     def _values_in_pool(
@@ -5195,209 +5312,84 @@ class _TakeUpEngineRuns:
     ) -> np.ndarray:
         import build_us_fiscal_refresh_release as release_tool
 
-        from microcosm.build.us_runtime.local_take_up_pool import (
-            LocalTakeUpBatch,
-            local_take_up_batch_values,
-            start_local_take_up_worker,
-        )
-        from microcosm.build.worker_pool import WorkerPool, pool_report_record
+        from microcosm.build.worker_pool import pool_report_record
 
+        run = _TAKE_UP_ENGINE_FUNCTIONS[variable]
         batches = batch_plan.batches
         reused = self._written is not None and self._written.matches(view, batches)
         if not reused:
-            self._write_files(view, batches)
+            self._write_files(view, batches, input_run=run.input_run)
         written = self._written
         n_batches = len(batches)
-        jobs = []
+        units = []
         person = view.table("person")
         for batch_index in range(n_batches):
-            cells = None
+            columns = None
             if reused and ACS_LOCAL_SSI_TAKE_UP_COLUMN in person:
-                cells = person[ACS_LOCAL_SSI_TAKE_UP_COLUMN].array.take(
-                    written.batch_person_positions[batch_index]
-                )
-            jobs.append(
-                LocalTakeUpBatch(
-                    batch_index=batch_index, batches=n_batches, ssi_take_up=cells
+                # The SSI take-up the step assigned after the files were
+                # written, in the batch's person order.
+                columns = {
+                    "person": {
+                        ACS_LOCAL_SSI_TAKE_UP_COLUMN: person[
+                            ACS_LOCAL_SSI_TAKE_UP_COLUMN
+                        ].array.take(written.batch_person_positions[batch_index])
+                    }
+                }
+            units.append(
+                InputRunUnit(
+                    run=run.input_run,
+                    batch=batch_index,
+                    n_batches=n_batches,
+                    refuse_population_aggregates=(
+                        batch_plan.refuse_population_aggregates
+                    ),
+                    columns=columns,
                 )
             )
         del person
-        run = _TAKE_UP_ENGINE_FUNCTIONS[variable]
         ids = written.ids(run.entity)
         values = np.zeros(len(ids), dtype=run.dtype)
-        settings = _local_pool_settings(plan, units=n_batches)
-        batch_stats: list[dict[str, object]] = []
-        with WorkerPool(
-            settings,
-            unit_function=local_take_up_batch_values,
-            initializer=start_local_take_up_worker,
-            initargs=(
-                __name__,
-                str(Path(__file__).resolve()),
-                _LOCAL_TOOL_SHA256,
-                self._files.files,
-                variable,
-                batch_plan.refuse_population_aggregates,
-                self._worker_setup,
-            ),
-            describe_unit=lambda _position, job: (
-                f"{work} batch {job.batch_index + 1}/{n_batches}"
-            ),
-            # One line when the pool starts holding batches for lack of free
-            # memory and one when it stops, as the build's other pools print
-            # (tracker task 2.6 · 3).
-            report_hold=functools.partial(release_tool._print_pool_hold, work),
-        ) as pool:
-            for result in pool.map(jobs):
-                if result.refusal is not None:
-                    # The engine refused the batch in a worker: raised here,
-                    # as the serial loop raises it, so the step ends with its
-                    # own message.
-                    raise ValueError(result.refusal)
-                positions = written.batch_positions(run.entity)[result.batch_index]
-                if not np.array_equal(result.ids, ids[positions]) or len(
-                    result.values
-                ) != len(positions):
-                    raise RuntimeError(
-                        f"{work} batch {result.batch_index + 1}/{n_batches} "
-                        f"returned values for other {run.noun} than its view's."
-                    )
-                values[positions] = result.values
-                stat: dict[str, object] = {
-                    "batch": result.batch_index + 1,
-                    "of": n_batches,
-                    "persons": len(written.batch_person_positions[result.batch_index]),
-                }
-                if run.entity != "person":
-                    stat[f"{run.entity}s"] = len(positions)
-                stat.update(
-                    wall_s=round(result.wall_seconds, 1),
-                    worker_pid=result.worker_pid,
-                    worker_footprint_gb=_gigabytes(result.footprint_bytes),
-                    worker_peak_gb=_gigabytes(result.peak_footprint_bytes),
+        placed_batches = 0
+
+        def place(batch_result) -> None:
+            nonlocal placed_batches
+            batch_ids, batch_values = batch_result
+            positions = written.batch_positions(run.entity)[placed_batches]
+            if not np.array_equal(np.asarray(batch_ids), ids[positions]) or len(
+                batch_values
+            ) != len(positions):
+                raise RuntimeError(
+                    f"{work} batch {placed_batches + 1}/{n_batches} returned "
+                    f"values for other {run.noun} than its view's."
                 )
-                batch_stats.append(stat)
-                del result
-            report = pool.report()
+            values[positions] = batch_values
+            placed_batches += 1
+
+        settings = _local_pool_settings(plan, units=n_batches)
+        # The national runner prints the run's line, and one line when the
+        # pool starts holding batches for lack of free memory and one when it
+        # stops (tracker task 2.6 · 3), naming the national run.
+        report = release_tool._run_input_batches_in_pool(
+            self._files,
+            units,
+            place,
+            run=run.input_run,
+            settings=settings,
+            worker_setup=self._worker_setup,
+            arguments=run.options,
+        )
         if self._report_pool is not None:
             self._report_pool(
-                _TAKE_UP_STAGES[variable],
+                run.input_run,
                 {"plan": plan.record(), "pool": pool_report_record(report)},
             )
-        collect_pass_garbage()
-        # Each worker's peak: the largest of its batches' peaks (Anthony, 7
-        # December 2026); None for a worker whose footprint cannot be read.
-        worker_peaks: dict[str, float | None] = {}
-        for stat in batch_stats:
-            worker = str(stat["worker_pid"])
-            known = [
-                peak
-                for peak in (worker_peaks.get(worker), stat["worker_peak_gb"])
-                if peak is not None
-            ]
-            worker_peaks[worker] = max(known) if known else None
         record.update(
             batches=n_batches,
             batch_files="reused" if reused else "written",
             pool_workers=settings.workers,
             pool=dataclasses.asdict(report),
-            batch_stats=batch_stats,
-            worker_peak_gb=worker_peaks,
         )
         return values
-
-
-class _TakeUpEngineWorker:
-    """A take-up pool worker's state: one run's batch files, the variable and
-    the refusal setting (``start_local_take_up_worker`` makes it)."""
-
-    def __init__(
-        self,
-        files: Sequence[tuple[str, str]],
-        variable: str,
-        refuse_population_aggregates: bool,
-        worker_setup: Callable[[ModuleType], None] | None,
-    ) -> None:
-        import build_us_fiscal_refresh_release as release_tool
-
-        from microcosm.build.us_runtime.local_materialize_pool import (
-            MaterializeChunkFiles,
-        )
-
-        if worker_setup is not None:
-            worker_setup(release_tool)
-        self._release_tool = release_tool
-        self._batches = MaterializeChunkFiles(files)
-        self._run = _TAKE_UP_ENGINE_FUNCTIONS[variable]
-        self._refuse = refuse_population_aggregates
-
-    def values(self, job: LocalTakeUpBatch) -> LocalTakeUpBatchResult:
-        """Read batch ``job.batch_index``'s file, and only it, set the SSI
-        take-up cells the job carries, and compute the run's variable with
-        the national release tool's per-batch function; the result carries
-        the person IDs (for the SNAP month share, the SPM unit IDs) that
-        function returns with its values.
-
-        A ``ValueError`` from the engine (a refusal, such as an engine that
-        computed a population-wide sum) comes back as the result's
-        ``refusal``: the materialize process raises it, so the step ends with
-        the serial step's message, and the pool does not retry a batch that
-        would be refused again.
-        """
-
-        from microcosm.build.us_runtime.local_take_up_pool import (
-            FootprintPeakSampler,
-            LocalTakeUpBatchResult,
-        )
-        from microcosm.build.worker_pool import process_memory_bytes
-
-        started = time.time()
-        function = getattr(self._release_tool, self._run.batch)
-        values = None
-        refusal = None
-        with FootprintPeakSampler() as footprint, automatic_gc_suspended():
-            frame = self._batches[job.batch_index].frame
-            person = frame.table("person")
-            if job.ssi_take_up is not None:
-                if len(job.ssi_take_up) != len(person):
-                    raise RuntimeError(
-                        f"Take-up batch {job.batch_index + 1}/{job.batches} "
-                        f"carries {len(job.ssi_take_up)} SSI take-up cell(s) for "
-                        f"{len(person)} person(s)."
-                    )
-                person[ACS_LOCAL_SSI_TAKE_UP_COLUMN] = job.ssi_take_up
-            ids = frame.table(self._run.entity)[self._run.id_column].to_numpy().copy()
-            try:
-                batch_ids, batch_values = function(
-                    frame,
-                    refuse_population_aggregates=self._refuse,
-                    batch=job.batch_index + 1,
-                    batches=job.batches,
-                    **self._run.options,
-                )
-            except ValueError as error:
-                refusal = str(error)
-            else:
-                ids = np.asarray(batch_ids).copy()
-                values = np.asarray(batch_values)
-            del frame, person
-        collect_batch_garbage()
-        return LocalTakeUpBatchResult(
-            batch_index=job.batch_index,
-            ids=ids,
-            values=values,
-            wall_seconds=time.time() - started,
-            worker_pid=os.getpid(),
-            footprint_bytes=process_memory_bytes(os.getpid()),
-            peak_footprint_bytes=footprint.peak_bytes,
-            refusal=refusal,
-        )
-
-
-def _gigabytes(count: int | None) -> float | None:
-    """A byte count in gigabytes (10^9 bytes), to two decimals."""
-
-    return None if count is None else round(count / 1e9, 2)
 
 
 #: Never-default columns that a later materialize stage assigns on ACS rows:
@@ -5418,14 +5410,15 @@ def _prepass_pending_nulls(view) -> bool:
     return False
 
 
-def _with_prepass_pending_defaults(view, system) -> dict[str, int]:
-    """Read a pending column's null cells at the engine default, in place.
+def _with_prepass_pending_defaults(view, system) -> tuple[Frame, dict[str, int]]:
+    """Read a pending column's null cells at the engine default.
 
     Only a pre-pass view gets this: the cells read what the reviewed fill
     gave them before their stage existed (for the ACA inputs, take-up
     ``True``, a ratio of ``1.0`` and no price response), and the stage fills
     them before materialize's engine pass, whose fill refuses a null there.
-    Returns the cells read so, by column. Both pre-passes read these ACS
+    Returns the view with those cells filled, and how many there were, by
+    column. Both pre-passes read these ACS
     cells at their defaults before the ACA stage assigns them; from
     policyengine-us 2.180.7 Medicaid's adult-group child-coverage test reads
     takes_up_aca_if_eligible, so the pre-passes' Medicaid read sees the
@@ -5433,6 +5426,7 @@ def _with_prepass_pending_defaults(view, system) -> dict[str, int]:
     """
 
     read: dict[str, int] = {}
+    filled_columns: dict[str, dict[str, pd.Series]] = {}
     for entity, column in _PREPASS_PENDING_COLUMNS:
         table = view.table(entity)
         if column not in table.columns:
@@ -5447,18 +5441,23 @@ def _with_prepass_pending_defaults(view, system) -> dict[str, int]:
             filled = filled.astype(bool)
         elif value_type is float:
             filled = filled.astype(np.float64)
-        table[column] = filled
+        filled_columns.setdefault(entity, {})[column] = filled
         read[f"{entity}.{column}"] = int(missing.sum())
-    return read
+    for entity, columns in filled_columns.items():
+        view = view.with_columns(entity, **columns)
+    return view, read
 
 
-def _prepass_view_contract(view, *, summary_path: Path, system=None) -> None:
-    """Materialize's engine-pass contract on a pre-pass view, in place.
+def _prepass_view_contract(view, *, summary_path: Path, system=None) -> Frame:
+    """The frame that materialize's engine-pass contract makes of a pre-pass view.
 
     The classifier of :func:`project_input_only`, without its copy, then the
-    reviewed-null fill. The view is the stage's own copy of its households,
-    so both steps edit it in place: a pre-pass never holds a second copy of
-    the rows. A column a later materialize stage assigns reads its engine
+    reviewed-null fill. The frame it returns shares every column that neither
+    step changes with the view, so a pre-pass never holds a second copy of
+    the rows. Its caller keeps the returned frame in place of the view
+    (:func:`_take_up_engine_values`, :func:`_take_up_aca_tax_units` and the
+    SNAP step), so the columns the fill replaces are freed before the engine
+    runs. A column a later materialize stage assigns reads its engine
     default where it is still null (:func:`_with_prepass_pending_defaults`).
     Only such a cell needs the policyengine-us tax-benefit system here, so
     ``system`` is built for it alone when not given; otherwise the
@@ -5469,30 +5468,39 @@ def _prepass_view_contract(view, *, summary_path: Path, system=None) -> None:
     """
 
     formula_owned = _formula_owned_columns(view)
+    projected_tables = {}
     for entity in view.entities:
         table = view.table(entity)
         held = sorted(set(table.columns) & formula_owned)
+        for column in held:
+            # ``drop`` would copy the columns that stay in the same pandas
+            # block, while the stage still holds the view. ``del`` copies
+            # nothing; the dropped column's memory stays with the block's.
+            del table[column]
         if held:
-            table.drop(columns=held, inplace=True)
+            projected_tables[entity] = table
+    if projected_tables:
+        view = view.replace_tables(**projected_tables)
     if system is None and _prepass_pending_nulls(view):
         from policyengine_us import CountryTaxBenefitSystem
 
         system = CountryTaxBenefitSystem()
     if system is not None:
-        pending = _with_prepass_pending_defaults(view, system)
+        view, pending = _with_prepass_pending_defaults(view, system)
         if pending:
             log(f"pre-pass reads pending cells at the engine default: {pending}")
-    fill_reviewed_nulls(view, summary_path, period=PERIOD, system=system)
+    view, _fills, _drift = fill_reviewed_nulls(
+        view, summary_path, period=PERIOD, system=system
+    )
+    return view
 
 
-def _acs_engine_aca_tax_units(
-    view, target_tables, *, summary_path: Path, hh_chunk: int
-) -> pd.DataFrame:
+def _acs_engine_aca_tax_units(view, target_tables, *, hh_chunk: int) -> pd.DataFrame:
     """The fiscal lane's ACA tax-unit table over a pre-pass view (#1720).
 
     The ACA stage calls this on the donor households, then on the ACS
     households, as :func:`_acs_engine_values` serves the SSI and Medicaid
-    stage: the same in-place contract, then the fiscal lane's own batched
+    stage: over a view with the same contract, the fiscal lane's own batched
     ``_aca_source_tax_unit_table_batched`` in chunks of ``hh_chunk``
     households, one chunk's simulation at a time, with the same refusal of
     population aggregates on every view.
@@ -5502,7 +5510,6 @@ def _acs_engine_aca_tax_units(
     from policyengine_us import Microsimulation
 
     started = time.time()
-    _prepass_view_contract(view, summary_path=summary_path)
     table = release_tool._aca_source_tax_unit_table_batched(
         view,
         target_tables,
@@ -5518,6 +5525,28 @@ def _acs_engine_aca_tax_units(
     return table
 
 
+def _take_up_engine_values(frame, engine: _TakeUpEngineRuns, *, variable: str):
+    """The SSI and Medicaid step's engine callable for ``variable``.
+
+    Given a person mask and the person columns to set, it builds the view of
+    the masked persons' households from ``frame`` with those columns
+    (:func:`take_up_engine_view`), prepares it once
+    (:meth:`_TakeUpEngineRuns.prepared_view`), has ``engine`` compute
+    ``variable`` for each of the prepared view's persons, and returns the
+    values by person ID. Only the prepared view is kept while the engine
+    runs, and it is freed when the callable returns.
+    """
+
+    def values(mask, columns) -> pd.Series:
+        view = engine.prepared_view(
+            take_up_engine_view(frame, mask, columns, entity="person")
+        )
+        person_ids = np.array(view.table("person")["person_id"].to_numpy(), copy=True)
+        return pd.Series(engine.values(view, variable=variable), index=person_ids)
+
+    return values
+
+
 def _with_local_ssi_medicaid_take_up(
     frame,
     *,
@@ -5526,7 +5555,7 @@ def _with_local_ssi_medicaid_take_up(
     summary_path: Path,
     hh_chunk: int,
     workers: _LocalPoolPlanning | None = None,
-    batch_directory: Path | None = None,
+    batch_parent: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
     report_pool: Callable[[str, dict[str, object]], None] | None = None,
 ):
@@ -5539,12 +5568,17 @@ def _with_local_ssi_medicaid_take_up(
     and CMS counts on the pooled weights, measured with the same two engine
     passes over the donor households (microcosm#1060 review).
 
+    The step hands each engine callable a person mask and the columns to
+    set; the callable builds its view from ``frame`` with them
+    (:func:`_take_up_engine_values`).
+
     With ``workers``, the materialize stage's request to plan its pools
     (:class:`_LocalPoolPlanning`), each engine run's pool is planned when the
     run starts and, when the plan pools it, the run's batches run in the
-    shared worker pool, from batch files in ``batch_directory``
-    (:class:`_TakeUpEngineRuns`); the receipt's ``engine_prepass`` records
-    each run's plan and pool as ``engine_runs``.
+    national release tool's pooled runner, from batch files in a directory of
+    their own inside ``batch_parent`` (:class:`_TakeUpEngineRuns`); the
+    receipt's ``engine_prepass`` records each run's plan and pool as
+    ``engine_runs``.
     ``worker_setup``, a module-level function, is called in each pool worker
     with the national release tool before its first batch; tests install a
     stand-in engine with it. With ``workers``, each engine run hands
@@ -5558,7 +5592,7 @@ def _with_local_ssi_medicaid_take_up(
         summary_path=summary_path,
         hh_chunk=hh_chunk,
         workers=workers,
-        batch_directory=batch_directory,
+        batch_parent=batch_parent,
         worker_setup=worker_setup,
         report_pool=report_pool,
     ) as engine:
@@ -5572,9 +5606,11 @@ def _with_local_ssi_medicaid_take_up(
                 ssi_band_targets=targets["ssi_band_targets"],
                 medicaid_state_targets=targets["medicaid_state_targets"],
                 medicaid_substitutions=targets["medicaid_substitutions"],
-                uncapped_ssi=lambda view: engine.values(view, variable="uncapped_ssi"),
-                medicaid_eligibility=lambda view: engine.values(
-                    view, variable="is_medicaid_eligible"
+                uncapped_ssi=_take_up_engine_values(
+                    frame, engine, variable="uncapped_ssi"
+                ),
+                medicaid_eligibility=_take_up_engine_values(
+                    frame, engine, variable="is_medicaid_eligible"
                 ),
             )
         except ValueError as exc:
@@ -5686,6 +5722,31 @@ def _with_recorded_ssi_medicaid_take_up(frame, receipt: dict, path: Path):
         ) from exc
 
 
+def _take_up_aca_tax_units(frame, *, summary_path: Path, hh_chunk: int):
+    """The ACA step's engine callable.
+
+    Given a person mask, the tax-unit columns to set and the target tables,
+    it builds the view of the masked persons' households from ``frame`` with
+    those columns (:func:`take_up_engine_view`), prepares it once
+    (:func:`_prepass_view_contract`) and returns the fiscal lane's ACA
+    tax-unit table over the prepared view, with each row's ``tax_unit_id``
+    (:func:`_acs_engine_aca_tax_units`). Only the prepared view is kept while
+    the engine runs, and it is freed when the callable returns.
+    """
+
+    def table(mask, columns, tables) -> pd.DataFrame:
+        return _acs_engine_aca_tax_units(
+            _prepass_view_contract(
+                take_up_engine_view(frame, mask, columns, entity="tax_unit"),
+                summary_path=summary_path,
+            ),
+            tables,
+            hh_chunk=hh_chunk,
+        )
+
+    return table
+
+
 def _with_local_aca_take_up(
     frame, *, seed: int, targets: dict, summary_path: Path, hh_chunk: int
 ):
@@ -5700,11 +5761,15 @@ def _with_local_aca_take_up(
     pooled weights, measured with one more household-batched engine pass
     over the donor households, then one over the ACS households.
 
-    The grade is report-only: its entry in us/gates.json is diagnostic, so
+    The grade is report-only: its entry in us/checks.json is diagnostic, so
     the gate battery records it and never stops the stage on it. It goes
     into the receipt, a failure is logged, and the stage goes on; a grade
     that cannot run is recorded as a failure, with the battery's line. Only
     an input the stage cannot run on stops it.
+
+    The step hands its engine callable a person mask and the tax-unit columns
+    to set; the callable builds its view from ``frame`` with them
+    (:func:`_take_up_aca_tax_units`).
     """
 
     started = time.time()
@@ -5713,8 +5778,8 @@ def _with_local_aca_take_up(
             frame,
             seed=seed,
             target_tables=targets["target_tables"],
-            aca_tax_units=lambda view, tables: _acs_engine_aca_tax_units(
-                view, tables, summary_path=summary_path, hh_chunk=hh_chunk
+            aca_tax_units=_take_up_aca_tax_units(
+                frame, summary_path=summary_path, hh_chunk=hh_chunk
             ),
             period=PERIOD,
         )
@@ -5929,7 +5994,7 @@ def _with_local_snap_take_up(
     summary_path: Path,
     hh_chunk: int,
     workers: _LocalPoolPlanning | None = None,
-    batch_directory: Path | None = None,
+    batch_parent: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
     report_pool: Callable[[str, dict[str, object]], None] | None = None,
 ):
@@ -5950,10 +6015,11 @@ def _with_local_snap_take_up(
 
     It owns the final value of ``takes_up_snap_if_eligible`` on ACS rows:
     the engine-free stage's national-rate draw only fills the column for the
-    pre-pass. ``workers``, ``batch_directory`` and ``worker_setup`` run the
+    pre-pass. ``workers``, ``batch_parent`` and ``worker_setup`` run the
     pre-passes as the SSI/Medicaid step runs its own
-    (:func:`_with_local_ssi_medicaid_take_up`), each planned by the
-    pooled-stage planner's local-area stage ``snap_eligibility``; with
+    (:func:`_with_local_ssi_medicaid_take_up`), in batch directories whose
+    names start with :data:`SNAP_TAKE_UP_BATCH_DIRECTORY`, each planned by
+    the pooled-stage planner's local-area stage ``snap_eligibility``; with
     ``workers``, each run hands ``report_pool`` its plan and, once its pool
     has closed, the pool's report (:class:`_TakeUpEngineRuns`, tracker task
     3.1 · 2).
@@ -5973,7 +6039,8 @@ def _with_local_snap_take_up(
         summary_path=summary_path,
         hh_chunk=hh_chunk,
         workers=workers,
-        batch_directory=batch_directory,
+        batch_parent=batch_parent,
+        batch_directory_prefix=SNAP_TAKE_UP_BATCH_DIRECTORY,
         worker_setup=worker_setup,
         report_pool=report_pool,
     ) as engine:
@@ -5988,6 +6055,7 @@ def _with_local_snap_take_up(
                 fill_propensity=targets["fill_propensity"],
                 fill_propensity_source=targets["fill_propensity_source"],
                 reviewed_income_nulls=reviewed_income_nulls,
+                prepare_engine_view=engine.prepared_view,
             )
         except ValueError as exc:
             raise SystemExit(
@@ -6295,11 +6363,23 @@ def _local_materialize_workers(args) -> _LocalPoolPlanning:
 
 @_local_gate_stage("materialize")
 def do_materialize(
-    args, *, report_pool: Callable[[str, dict[str, object]], None] | None = None
+    args,
+    *,
+    worker_setup: Callable[[ModuleType], None] | None = None,
+    report_pool: Callable[[str, dict[str, object]], None] | None = None,
 ) -> None:
-    """The ``materialize`` stage. ``report_pool``, when given, receives each
-    of the stage's pools' plan and, once the pool has closed, its report
-    (``main`` sends them to telemetry, tracker task 3.1 · 2)."""
+    """Run the ``materialize`` stage for ``args``.
+
+    ``worker_setup``, a module-level function, goes to the SSI and Medicaid
+    and the SNAP take-up steps and to the engine pass's chunks: each pool
+    worker calls it with the national release tool before its first batch or
+    chunk. A build passes none; tests install stand-in engines with it.
+
+    ``report_pool``, when given, receives each of the stage's pools' plan
+    and, once the pool has closed, its report (``main`` sends them to
+    telemetry, tracker task 3.1 · 2).
+    """
+
     from scipy import sparse
 
     from microcosm.build.us_runtime import target_nesting
@@ -6425,6 +6505,20 @@ def do_materialize(
     # engine pass materializes the Medicaid enrollment targets, and record the
     # assignment for the consumer export.
     args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    # Tracker task 3.1 · 4a: the take-up runs and the engine pass write their
+    # batch files in new directories in the checkpoint directory and remove
+    # them when they return or raise. A killed run leaves them; they are
+    # removed here, before the first step writes any, with the fixed
+    # directories that runs before that task wrote, whose names the same
+    # prefixes match. Only directories are removed.
+    for prefix in MATERIALIZE_BATCH_DIRECTORY_PREFIXES:
+        for leftover in remove_leftover_batch_directories(
+            args.checkpoint_dir, prefix=prefix
+        ):
+            log(
+                f"materialize: removed the batch directory {leftover} an "
+                "earlier run left"
+            )
     # Tracker task 2.5 · 2: its engine runs plan their pool workers from the
     # same setting as the chunks, with this process's footprint and
     # --hh-chunk.
@@ -6435,7 +6529,8 @@ def do_materialize(
         summary_path=summary_path,
         hh_chunk=args.hh_chunk,
         workers=materialize_workers,
-        batch_directory=args.checkpoint_dir / TAKE_UP_BATCH_DIRECTORY,
+        batch_parent=args.checkpoint_dir,
+        worker_setup=worker_setup,
         report_pool=report_pool,
     )
     del ssi_medicaid_targets
@@ -6476,7 +6571,8 @@ def do_materialize(
         summary_path=summary_path,
         hh_chunk=args.hh_chunk,
         workers=materialize_workers,
-        batch_directory=args.checkpoint_dir / SNAP_TAKE_UP_BATCH_DIRECTORY,
+        batch_parent=args.checkpoint_dir,
+        worker_setup=worker_setup,
         report_pool=report_pool,
     )
     del snap_targets
@@ -6525,7 +6621,8 @@ def do_materialize(
         summary_path=summary_path,
         fills_manifest_path=args.checkpoint_dir / "reviewed_null_fills.json",
         workers=materialize_workers,
-        chunk_directory=args.checkpoint_dir / "materialize_chunks",
+        batch_parent=args.checkpoint_dir,
+        worker_setup=worker_setup,
         report_pool=report_pool,
     ) as chunks:
         frame = chunks.frame_after_chunks(frame)
@@ -8120,7 +8217,7 @@ def _staging_frame_for_calibrated_write(staging: _StagingRead):
         {"household": Weights(household_weights, WeightKind.CALIBRATED)},
     )
     refuse_denied_frame(frame, consumer=_CALIBRATED_EXPORT_CONSUMER)
-    canonicalize_frame_string_dtypes(
+    frame = canonicalize_frame_string_dtypes(
         frame, boundary=_STAGING_LOAD_BOUNDARY, in_place=True
     )
     _check_unloaded_person_objects(staging.readers["person"], listed)
@@ -8517,6 +8614,7 @@ def _streamed_calibrated_tables(
     )
     context = _reviewed_null_context(_staging_summary_path(args))
     fills, drift_warnings, violations = [], [], []
+    filled_tables = {}
     # fill_reviewed_nulls raised the first fill that failed, in its column
     # order, before writing the manifest. A copied column is filled as it is
     # written, so its fill is tried here first, and the first failure in that
@@ -8547,6 +8645,7 @@ def _streamed_calibrated_tables(
                     table[column] = _filled_values(
                         table[column], outcome.fill_value, outcome.value_type
                     )
+                    filled_tables[entity] = table
                 except Exception as error:
                     fill_failures[(entity, column)] = error
             else:
@@ -8569,6 +8668,9 @@ def _streamed_calibrated_tables(
         manifest_path=args.checkpoint_dir / "consumer_reviewed_null_fills.json",
         period=PERIOD,
     )
+
+    if filled_tables:
+        projected = projected.replace_tables(**filled_tables)
 
     # microcosm#1263: the donor's retired stored inputs, on the loaded person
     # columns, which hold every retired and live WIC and Part B column.
@@ -13739,7 +13841,7 @@ def do_package(
         else resource_plans
     )
     stage_resource_use = stage_resource_use_block(
-        _stage_resource_entries(args.checkpoint_dir)
+        _stage_resource_file(args.checkpoint_dir).entries()
     )
     build_manifest = {
         "build_id": build_id,
@@ -14457,42 +14559,11 @@ STAGE_RESOURCE_USE_FILENAME = "stage_resource_use.json"
 _STAGES_IN_ORDER = ("materialize", "calibrate", "qa", "finalize", "package")
 
 
-def _stage_resource_entries(checkpoint_dir: Path) -> list[dict]:
-    """The checkpoint's stage entries, in the order the stages ended.
-
-    They are run metadata: a file that can't be read, or holds anything but
-    a list of entries, warns and counts as none, and no stage stops for it.
-    """
-    path = checkpoint_dir / STAGE_RESOURCE_USE_FILENAME
-    if not path.is_file():
-        return []
-    try:
-        entries = json.loads(path.read_text())
-    except (OSError, ValueError) as error:
-        entries = error
-    if isinstance(entries, list) and all(isinstance(entry, dict) for entry in entries):
-        return entries
-    print(
-        f"warning: {path} holds no list of stage entries "
-        f"({type(entries).__name__}: {entries}); the stages ended before this "
-        "run are not recorded.",
-        file=sys.stderr,
-    )
-    return []
-
-
-def _write_stage_resource_entries(checkpoint_dir: Path, entries: list[dict]) -> None:
-    path = checkpoint_dir / STAGE_RESOURCE_USE_FILENAME
-    staged = path.with_name(f".{path.name}.tmp")
-    staged.write_text(json.dumps(entries, indent=1))
-    staged.replace(path)
-
-
-def _add_stage_resource_entry(checkpoint_dir: Path, entry: dict) -> None:
-    """Keep an ended stage's entry in the checkpoint."""
-    _write_stage_resource_entries(
-        checkpoint_dir, [*_stage_resource_entries(checkpoint_dir), entry]
-    )
+def _stage_resource_file(checkpoint_dir: Path) -> StageResourceFile:
+    """The checkpoint's figures file. A file that can't be read, or holds
+    anything but a list of entries, warns and counts as none, and no stage
+    stops for it: the entries are run metadata."""
+    return StageResourceFile(checkpoint_dir / STAGE_RESOURCE_USE_FILENAME)
 
 
 def _report_local_pool(telemetry, stage_name: str, record: dict[str, object]) -> None:
@@ -14532,18 +14603,15 @@ def _start_local_stage(telemetry, args, stage: str) -> None:
     entries of ``stage`` and of every stage after it, which this run replaces,
     are dropped first.
     """
-    replaced = set(_STAGES_IN_ORDER[_STAGES_IN_ORDER.index(stage) :])
-    entries = _stage_resource_entries(args.checkpoint_dir)
-    kept = [entry for entry in entries if entry.get("stage_id") not in replaced]
-    if kept != entries:
-        try:
-            _write_stage_resource_entries(args.checkpoint_dir, kept)
-        except OSError as error:
-            print(
-                f"warning: {STAGE_RESOURCE_USE_FILENAME} could not be rewritten "
-                f"({type(error).__name__}: {error}); the stage runs.",
-                file=sys.stderr,
-            )
+    replaced = _STAGES_IN_ORDER[_STAGES_IN_ORDER.index(stage) :]
+    try:
+        _stage_resource_file(args.checkpoint_dir).drop_stages(replaced)
+    except OSError as error:
+        print(
+            f"warning: {STAGE_RESOURCE_USE_FILENAME} could not be rewritten "
+            f"({type(error).__name__}: {error}); the stage runs.",
+            file=sys.stderr,
+        )
     telemetry.transition_stage(stage)
 
 
@@ -14646,8 +14714,9 @@ def main(argv: list[str] | None = None) -> int:
     ) as telemetry:
         args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         if telemetry.stage_resources is not None:
+            # No reading listener: the manifests hold ended stages only.
             telemetry.stage_resources.add_stage_end_listener(
-                functools.partial(_add_stage_resource_entry, args.checkpoint_dir)
+                _stage_resource_file(args.checkpoint_dir).add
             )
         invocation = InvocationPlans(
             args.checkpoint_dir / RESOURCE_PLANS_FILENAME,

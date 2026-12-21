@@ -2409,11 +2409,11 @@ def documents():
         }
         | {ENTITLED_PAYMENT}
     )
-    gates = read("gates")
-    (formula_gate,) = (
-        row for row in gates["gates"] if row["gate"] == "formula_owned_export"
+    checks = read("checks")
+    (formula_check,) = (
+        row for row in checks["checks"] if row["check"] == "formula_owned_export"
     )
-    formula_gate["parameters"]["formula_owned_columns"] = export[
+    formula_check["parameters"]["formula_owned_columns"] = export[
         "formula_owned_excluded"
     ]
     export["entity_slices"] = {"export": roster, "gates": roster}
@@ -2446,8 +2446,8 @@ def documents():
                 inputs=population,
                 params={
                     "country": "nz",
-                    **document("gates", "gates"),
-                    "phase": "terminal",
+                    **document("gates", "checks"),
+                    "phase": "build.end",
                     "release_candidate": False,
                     "entities": list(ENTITIES),
                     "weight_entity": "household",
@@ -2547,7 +2547,7 @@ def documents():
         "geography_assignment.json": assignment,
         "money_normalization_hold_fixed.json": hold,
         "export_contract.json": export,
-        "gates.json": gates,
+        "checks.json": checks,
         "transport_graph.json": graph,
         "earnings_bands.json": earnings_bands_document(),
         "income_measurements.json": income_measurements_document(),

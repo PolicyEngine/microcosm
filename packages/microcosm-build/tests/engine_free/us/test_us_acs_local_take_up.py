@@ -48,7 +48,7 @@ from test_support.microcosm_build.us_local_gate_thresholds import (
 )
 
 #: The stage and its gate at the thresholds the take-up entry of
-#: us/gates.json declares, their only source.
+#: us/checks.json declares, their only source.
 with_acs_local_take_up_inputs = with_declared_thresholds(
     take_up_stage.with_acs_local_take_up_inputs, "us_local_take_up"
 )

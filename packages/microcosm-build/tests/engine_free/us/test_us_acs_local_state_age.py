@@ -59,7 +59,7 @@ from test_support.microcosm_build.us_fiscal_targets import (
     _dynamic_ledger_fact,
     packaged_reference_facts,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
+from test_support.microcosm_build.us_pool_stand_ins import (
     materialize_stand_in,
 )
 from test_support.paths import paths_for

@@ -34,7 +34,7 @@ from microcosm.frame import (
     WeightKind,
     Weights,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
+from test_support.microcosm_build.us_pool_stand_ins import (
     with_fractional_fake_values,
 )
 from test_support.paths import paths_for
@@ -220,7 +220,9 @@ def _install_fake_materialization(module, fixtures, release, monkeypatch):
     monkeypatch.setattr(
         module, "project_input_only", lambda frame, **options: (frame, {})
     )
-    monkeypatch.setattr(module, "fill_reviewed_nulls", lambda *args, **options: None)
+    monkeypatch.setattr(
+        module, "fill_reviewed_nulls", lambda frame, *args, **options: (frame, [], [])
+    )
     return ledger
 
 

@@ -761,7 +761,7 @@ def us_reported_coverage_vintage_signal_gate(
     year-only key would let ACS signal mask a missing ASEC recode), else
     ``source_year`` alone. Every group with at least
     ``us_reported_coverage_vintage_gate_min_rows`` person rows (its entry's,
-    in ``us/gates.json``) must have, for every reported-coverage input, a boolean-like
+    in ``us/checks.json``) must have, for every reported-coverage input, a boolean-like
     column with no nulls and at least one reporter. Provenance must be
     present: a missing ``source_year`` column, null source years, or an
     empty person table fail the gate rather than collapsing into one group.

@@ -191,18 +191,18 @@ def _minimal_package(**overrides) -> dict[str, dict]:
             "schema_version": 1,
             "country": "xx",
             "policy": "spec-only test package",
-            "resources": ["gates.json"],
+            "resources": ["checks.json"],
         },
-        "gates.json": {
+        "checks.json": {
             "version": 1,
             "country": "xx",
             "policy": "test gates",
-            "phases": ["terminal"],
-            "gates": [
+            "stages": [{"name": "build.end"}],
+            "checks": [
                 {
                     "id": "fit",
-                    "gate": "per_family_fit",
-                    "phase": "terminal",
+                    "check": "per_family_fit",
+                    "stage": "build.end",
                     "criticality": "release_blocking",
                 }
             ],
@@ -288,7 +288,7 @@ class TestArmenianPackage:
             "source_stages.json",
             "geography_spine.json",
             "target_references.json",
-            "gates.json",
+            "checks.json",
             "release_contract.json",
         }
         assert set(spec.resource_hashes) == set(spec.resources) | {
@@ -561,7 +561,7 @@ class TestBelgianPackage:
             "reference_intervals.json",
             "reference_inventory.json",
             "reference_profiles.json",
-            "gates.json",
+            "checks.json",
             "release_contract.json",
             "unit_declarations.json",
             "mass_references.json",
@@ -1009,8 +1009,8 @@ class TestBelgianPackage:
         )
 
     def test_gates_declare_their_phase_order(self, spec) -> None:
-        assert spec.gates.phases == ("terminal",)
-        assert {gate.phase for gate in spec.gates.gates} == {"terminal"}
+        assert spec.gates.phases == ("build.end",)
+        assert {gate.phase for gate in spec.gates.gates} == {"build.end"}
 
     def test_fingerprint_is_stable_across_loads(self, spec) -> None:
         assert load_country_spec("be").fingerprint == spec.fingerprint
@@ -1138,13 +1138,16 @@ class TestUKCountryPackage:
             # The declared aging of every UK imputation donor.
             "donor_aging.json",
             "chronicle_feed.json",
-            "gates.json",
+            "checks.json",
             "brma_private_rented_households.json",
             "calibration_measure_exclusions.json",
             "hmrc_cgt_conditioning_facts.json",
             "hmrc_cgt_asset_type_facts.json",
             "hmrc_property_rental_income_facts.json",
             "hmrc_stamp_tax_facts.json",
+            # microcosm#1521: HMRC's purchases by the purchaser's age and by
+            # region, which the purchase probability leaf reads after the solve.
+            "hmrc_stamp_tax_purchaser_facts.json",
             "hmrc_isa_statistics_facts.json",
             "hmrc_benefits_in_kind_facts.json",
             # microcosm#1095: no spine stage reads it since the dense band node
@@ -1360,13 +1363,16 @@ class TestExistingPackagesGeneralize:
             # The declared aging of every UK imputation donor.
             "donor_aging.json",
             "chronicle_feed.json",
-            "gates.json",
+            "checks.json",
             "brma_private_rented_households.json",
             "calibration_measure_exclusions.json",
             "hmrc_cgt_conditioning_facts.json",
             "hmrc_cgt_asset_type_facts.json",
             "hmrc_property_rental_income_facts.json",
             "hmrc_stamp_tax_facts.json",
+            # microcosm#1521: HMRC's purchases by the purchaser's age and by
+            # region, which the purchase probability leaf reads after the solve.
+            "hmrc_stamp_tax_purchaser_facts.json",
             "hmrc_isa_statistics_facts.json",
             "hmrc_benefits_in_kind_facts.json",
             # microcosm#1095: no spine stage reads it since the dense band node
@@ -1566,7 +1572,7 @@ class TestResolvedCountrySpecSeam:
         files = _minimal_package()
         files["country_package.json"]["resources"] = [
             {
-                "path": "gates.json",
+                "path": "checks.json",
                 "kind": "legacy_json",
                 "schema_id": "legacy_json",
             },
@@ -1587,7 +1593,7 @@ class TestResolvedCountrySpecSeam:
 
         spec = load_country_spec(package_dir)
 
-        assert spec.resources == ("gates.json", "spec/bundle.yaml")
+        assert spec.resources == ("checks.json", "spec/bundle.yaml")
         assert spec.gates is not None
         assert spec.resource_rows[1] == CountryResourceRow(
             path="spec/bundle.yaml",
@@ -1596,7 +1602,7 @@ class TestResolvedCountrySpecSeam:
         )
         assert set(spec.resource_hashes) == {
             "country_package.json",
-            "gates.json",
+            "checks.json",
             "spec/bundle.yaml",
         }
         assert spec.resolved_spec is not None
@@ -1648,7 +1654,7 @@ class TestResolvedCountrySpecSeam:
         )
         spec = load_country_spec(_write_package(tmp_path, files))
 
-        assert set(spec.resource_hashes) == {"country_package.json", "gates.json"}
+        assert set(spec.resource_hashes) == {"country_package.json", "checks.json"}
         assert all("lock.json" not in resource for resource in spec.resources)
 
     @pytest.mark.parametrize(
@@ -1701,7 +1707,7 @@ class TestResolvedCountrySpecSeam:
     def test_duplicate_typed_paths_are_refused(self, tmp_path) -> None:
         files = _minimal_package()
         row = {
-            "path": "gates.json",
+            "path": "checks.json",
             "kind": "legacy_json",
             "schema_id": "legacy_json",
         }
@@ -1714,7 +1720,7 @@ class TestResolvedCountrySpecSeam:
 class TestUKGatesManifest:
     """The UK battery declared as data (microcosm#611 increment 1).
 
-    Every threshold in ``uk/gates.json`` is pinned against the module
+    Every threshold in ``uk/checks.json`` is pinned against the module
     constant the legacy battery still runs on, so spec and code cannot
     drift apart during the migration window (the constants retire when
     the national build swaps onto the battery executor).
@@ -1724,13 +1730,16 @@ class TestUKGatesManifest:
     def manifest(self):
         return load_country_spec("uk").gates
 
-    def test_declares_the_uk_phases_in_order(self, manifest) -> None:
+    def test_declares_the_uk_stages_in_order(self, manifest) -> None:
         assert manifest is not None
         assert manifest.phases == (
-            "preflight",
-            "assembled",
-            "transferred",
-            "terminal",
+            "spine.assembled",
+            "spine.transferred",
+            "calibration.end",
+            "national.preflight",
+            "national.end",
+            "local.end",
+            "local_diagnostic.end",
         )
 
     def test_declares_the_full_june_battery(self, manifest) -> None:
@@ -1795,7 +1804,7 @@ class TestUKGatesManifest:
             "uk_stage_frs_person_draws_apprentices",
             "uk_stage_frs_take_up_signal",
             "uk_stage_frs_person_draws_take_up_signal",
-            "uk_stage_frs_household_draws_take_up_signal",
+            "uk_stage_property_purchases_take_up_signal",
             "uk_stage_childcare_copy_take_up_signal",
             "uk_stage_isa_subscriptions_invariants",
             "uk_stage_isa_subscriptions",
@@ -1812,6 +1821,7 @@ class TestUKGatesManifest:
             "uk_uc_capital_coherence",
             "uk_support",
             "uk_aggregate_admin",
+            "uk_calibration_aggregate_admin",
             "uk_export_surface",
             "uk_take_up_signal",
             "uk_brma_enum_domain",
@@ -1843,12 +1853,15 @@ class TestUKGatesManifest:
         ]
         # PR #870 review: the four local fit/weight gates are release-blocking
         # like the rest of the battery; the only diagnostic entries are the
-        # microcosm#1240 high-value homes benchmarks and support reports and
-        # the microcosm#1717 decile fit of the LCFS spending.
+        # microcosm#1240 high-value homes benchmarks and support reports,
+        # the microcosm#1717 decile fit of the LCFS spending and the
+        # microcosm#1521 take-up check of the two main-home purchase flags
+        # (María's ruling of 2026-12-21).
         diagnostic: set[str] = {
             "uk_high_value_homes_benchmarks",
             "uk_high_value_homes_support",
             "uk_stage_lcfs_consumption_decile_fit",
+            "uk_stage_property_purchases_take_up_signal",
         }
         assert {
             gate.id for gate in manifest.gates if gate.criticality == "diagnostic"
@@ -1948,7 +1961,8 @@ class TestUKGatesManifest:
             "uk_stage_frs_person_draws_apprentices",
             "uk_stage_frs_take_up_signal",
             "uk_stage_frs_person_draws_take_up_signal",
-            "uk_stage_frs_household_draws_take_up_signal",
+            # uk_stage_property_purchases_take_up_signal is a diagnostic
+            # (microcosm#1521), so an absent receipt does not block it.
             "uk_stage_childcare_copy_take_up_signal",
             "uk_stage_isa_subscriptions_invariants",
             "uk_stage_isa_subscriptions",
@@ -1978,13 +1992,13 @@ class TestUKGatesManifest:
             ("uk_local_authority_enum_domain", "local_authority"),
         ):
             entry = entries[gate_id]
-            assert entry.phase == "transferred"
+            assert entry.phase == "spine.transferred"
             assert entry.gate == "enum_domain"
             assert entry.parameters == {"columns": (column,)}
             assert entry.criticality == "release_blocking"
         assert "uk_local_brma_enum_domain" in entries["uk_brma_enum_domain"].notes
         ladder = entries["uk_geography_ladder"]
-        assert (ladder.gate, ladder.phase) == ("spine_agreement", "transferred")
+        assert (ladder.gate, ladder.phase) == ("spine_agreement", "spine.transferred")
         assert ladder.population_fact_check is True
 
     def test_gate_names_are_country_neutral(self, manifest) -> None:
@@ -2099,7 +2113,7 @@ class TestSizeDependentEntries:
     @staticmethod
     def _load_entry(tmp_path, size_dependent, **entry_keys) -> GateSelectionSpec:
         files = _minimal_package()
-        entry = files["gates.json"]["gates"][0]
+        entry = files["checks.json"]["checks"][0]
         entry["size_dependent"] = size_dependent
         entry.update(entry_keys)
         (loaded,) = load_country_spec(_write_package(tmp_path, files)).gates.gates
@@ -2193,7 +2207,7 @@ class TestSizeDependentEntries:
             GateSelectionSpec(
                 id="fit",
                 gate="per_family_fit",
-                phase="terminal",
+                phase="build.end",
                 criticality="release_blocking",
                 size_dependent={"classification": "unclear", "reason": _SIZE_REASON},
             )
@@ -2201,7 +2215,7 @@ class TestSizeDependentEntries:
             GateSelectionSpec(
                 id="fit",
                 gate="per_family_fit",
-                phase="terminal",
+                phase="build.end",
                 criticality="release_blocking",
                 not_applicable="reviewed: no surface yet",
                 size_dependent=SizeDependence(
@@ -2220,28 +2234,28 @@ class TestRefusals:
 
     def test_missing_declared_resource_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["country_package.json"]["resources"] = ["gates.json", "absent.json"]
+        files["country_package.json"]["resources"] = ["checks.json", "absent.json"]
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(FileNotFoundError, match="absent.json"):
             load_country_spec(package_dir)
 
     def test_country_mismatch_in_a_resource_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["country"] = "yy"
+        files["checks.json"]["country"] = "yy"
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="declares country 'yy'"):
             load_country_spec(package_dir)
 
     def test_unknown_gate_function_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["gate"] = "vibes"
+        files["checks.json"]["checks"][0]["check"] = "vibes"
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="unknown gate function 'vibes'"):
             load_country_spec(package_dir)
 
     def test_non_bool_evidence_absent_blocks_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["evidence_absent_blocks"] = "yes"
+        files["checks.json"]["checks"][0]["evidence_absent_blocks"] = "yes"
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="evidence_absent_blocks must be"):
             load_country_spec(package_dir)
@@ -2250,7 +2264,7 @@ class TestRefusals:
         self, tmp_path
     ) -> None:
         files = _minimal_package()
-        entry = files["gates.json"]["gates"][0]
+        entry = files["checks.json"]["checks"][0]
         entry.pop("parameters", None)
         entry["not_applicable"] = "reviewed: no surface yet"
         entry["evidence_absent_blocks"] = True
@@ -2260,66 +2274,67 @@ class TestRefusals:
 
     def test_all_diagnostic_gates_are_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["criticality"] = "diagnostic"
+        files["checks.json"]["checks"][0]["criticality"] = "diagnostic"
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="release_blocking"):
             load_country_spec(package_dir)
 
-    def test_gate_without_a_phase_is_refused(self, tmp_path) -> None:
+    def test_check_without_a_stage_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        del files["gates.json"]["gates"][0]["phase"]
+        del files["checks.json"]["checks"][0]["stage"]
         package_dir = _write_package(tmp_path, files)
-        with pytest.raises(ValueError, match="phase must be a non-empty string"):
+        with pytest.raises(ValueError, match="stage must be a non-empty string"):
             load_country_spec(package_dir)
 
-    def test_unknown_gate_phase_is_refused(self, tmp_path) -> None:
+    def test_a_stage_name_without_its_part_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["phase"] = "someday"
+        files["checks.json"]["checks"][0]["stage"] = "someday"
         package_dir = _write_package(tmp_path, files)
-        with pytest.raises(ValueError, match="unknown phase 'someday'"):
+        with pytest.raises(ValueError, match="stage name 'someday' must be part.step"):
             load_country_spec(package_dir)
 
-    def test_missing_phase_order_is_refused(self, tmp_path) -> None:
+    def test_missing_stage_order_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        del files["gates.json"]["phases"]
+        del files["checks.json"]["stages"]
         package_dir = _write_package(tmp_path, files)
-        with pytest.raises(ValueError, match="phases must be a non-empty list"):
+        with pytest.raises(ValueError, match="stages must be a non-empty list"):
             load_country_spec(package_dir)
 
-    def test_gate_phase_outside_the_declared_order_is_refused(self, tmp_path) -> None:
+    def test_check_stage_outside_the_declared_order_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["phase"] = "preflight"
+        files["checks.json"]["checks"][0]["stage"] = "build.preflight"
         package_dir = _write_package(tmp_path, files)
-        with pytest.raises(ValueError, match="not in the declared phase order"):
+        with pytest.raises(ValueError, match="not in the declared stages"):
             load_country_spec(package_dir)
 
-    def test_duplicate_phases_are_refused(self, tmp_path) -> None:
+    def test_duplicate_stages_are_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["phases"] = ["terminal", "terminal"]
+        files["checks.json"]["stages"] = [{"name": "build.end"}, {"name": "build.end"}]
         package_dir = _write_package(tmp_path, files)
-        with pytest.raises(ValueError, match="duplicate phase"):
+        with pytest.raises(ValueError, match="duplicate stage"):
             load_country_spec(package_dir)
 
     def test_unknown_gate_entry_key_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["paramters"] = {"within": 0.1}
+        files["checks.json"]["checks"][0]["paramters"] = {"within": 0.1}
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(
-            ValueError, match=r"gate entry 'fit' has unknown keys \['paramters'\]"
+            ValueError,
+            match=r"checks.json entry 'fit' has unknown keys \['paramters'\]",
         ):
             load_country_spec(package_dir)
 
     def test_not_applicable_with_parameters_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["not_applicable"] = "no surface yet"
-        files["gates.json"]["gates"][0]["parameters"] = {"within": 0.1}
+        files["checks.json"]["checks"][0]["not_applicable"] = "no surface yet"
+        files["checks.json"]["checks"][0]["parameters"] = {"within": 0.1}
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="mutually exclusive"):
             load_country_spec(package_dir)
 
     def test_empty_not_applicable_reason_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["not_applicable"] = "  "
+        files["checks.json"]["checks"][0]["not_applicable"] = "  "
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(
             ValueError, match="not_applicable must be a non-empty string"

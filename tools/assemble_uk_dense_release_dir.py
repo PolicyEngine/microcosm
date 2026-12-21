@@ -285,10 +285,21 @@ def _signed_exclusion_limitations(
     input-mass register's reasons cite national totals and percentages.
     """
 
-    report = _mapping(full_report.get("report"), "full gate report.report")
-    outcomes = report.get("outcomes")
-    if not isinstance(outcomes, list):
-        raise SystemExit("error: full gate report.report.outcomes must be a list")
+    stage_reports = full_report.get("stage_reports")
+    if not isinstance(stage_reports, list):
+        raise SystemExit("error: full gate report.stage_reports must be a list")
+    outcomes = []
+    for index, stage_report in enumerate(stage_reports):
+        stage_report = _mapping(
+            stage_report, f"full gate report.stage_reports[{index}]"
+        )
+        stage_outcomes = stage_report.get("outcomes")
+        if not isinstance(stage_outcomes, list):
+            raise SystemExit(
+                f"error: full gate report.stage_reports[{index}].outcomes must "
+                "be a list"
+            )
+        outcomes.extend(stage_outcomes)
     limitations: list[dict[str, object]] = []
     for outcome in outcomes:
         if not isinstance(outcome, Mapping):

@@ -58,6 +58,24 @@ into its own folder of that release without making it current, and the same
 command with `--promote` makes it the release's current build. Only that
 promotion, in the national release, makes a build the certified default.
 
+The SSI take-up delivery gate holds the 18-64 and 65+ recipient bands within
+5% of their targets. The dense arm (`--dense-default-dataset`) fences both bands
+(microcosm#566/#567). The L0+refit arm fences them only with
+`--fence-ssi-adult-bands`, and the `--exact-k` arm never does. A fenced band's
+miss ships in the SSI scorecard and does not fail the build. The L0+refit fence
+was decided on 7 December 2026 for the sparse cut of build 12693b9db
+(microcosm#1928, `tools/route_a/sparse_cut.sh`), for builds without the child
+disability stage (microcosm#453). Such a build cannot deliver most under-18
+recipients, and a solve that hits the 51 state SSI recipient totals, which
+count children, fills that gap with adult recipients. The current default,
+`populace-us-2024-spm-20260915`, carries the same child gap. The stage reached
+main on 18 December 2026 (microcosm#2166); the fence re-adjudicates before a
+build with the stage uses it. `--l0-target-records` sets the L0+refit arm's
+household count: the L0 penalty is searched, in at most 10 selection solves,
+until the selection keeps that many households within 5%. The release takes
+the count the search ends at; the 5% band is where the search stops early,
+not a gate.
+
 ## Build, then certify
 
 A US national build and its certification are two steps (microcosm#1585 item
@@ -432,9 +450,9 @@ build's (`populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z`, 7,540
 age-0 records) is 1,476.
 
 A failure joins the release-gate failures, so only the evidence tier, with an
-owner for the line, certifies such a build. A sample build records the signal
-as information, since it fits the count with about a twentieth of the full
-file's age-0 records. The dry run lists it among the gates it cannot preview.
+owner for the line, certifies such a build. A sample build records the failure
+and goes on, since it fits the count with about a twentieth of the full file's
+age-0 records. The dry run lists it among the gates it cannot preview.
 
 ## What stands between main and that build
 
@@ -1427,16 +1445,20 @@ It differs from a full build in these ways:
   full build's default and a third of the sampled households, so every
   batched step runs in at least three batches. An explicit value above that
   third, or `0`, is refused.
-- Checks. 35 checks are recorded as information instead of failing the
-  build: the 25 whose verdict can change with about twenty times fewer
-  households, and the 10 whose dependence on the household count the code
-  does not settle (the full-file value that decides them is not recorded).
-  `US_SAMPLE_INFORMATIONAL_CHECKS` in the release tool lists them, each with
-  its reason. Every other check fails a sample build as it fails a full one.
-  Each recorded check's verdict and failure lines go to the build record,
-  not to `terminal_gate_failures`, and a check before the solve does not stop
-  the build. The battery still evaluates every entry, and its report's
-  `waivers` names `--sample-receipt` beside each entry the receipt waives.
+- Checks. A measured failure of an entry of `us/checks.json` that declares
+  `size_dependent` is recorded and does not fail the build. 33 entries of the
+  `national` part do, each with its reason: 23 whose verdict can change with
+  about twenty times fewer households, and 10 of class `unclear`, whose
+  dependence on the household count the code does not settle (the full-file
+  value that decides them is not recorded). Every other entry fails a sample
+  build as it fails a full one, and so does a declared entry whose gate
+  crashes instead of measuring. The battery evaluates every entry, and its report
+  carries the sampled fraction (`reduced_build`) and, on each failure the
+  build went on past, the entry's class and reason (`reduced_build_record`);
+  none joins `terminal_gate_failures`. Two messages the tool writes itself
+  follow an entry's declaration: the line that leaves Medicaid unevaluated
+  after a failed final SSI take-up check (`us_national_ssi_take_up_final`),
+  and the QRF tail register's lines (`us_national_qrf_tail_concentration`).
 - Build ID. The default ID is `populace-us-2024-sample-<digest>-<commit>-<time>`,
   and a `--release-id` must contain `-sample-`. No build without the flag may
   use an ID containing `-sample-`. Telemetry run IDs begin
@@ -1444,23 +1466,25 @@ It differs from a full build in these ways:
 - Dry run. `--dry-run-gates-report`, which
   `tools/dry_run_us_release_gates.py` adds to the release's own arguments,
   runs on a sample build. It grades every check as for a full build, but
-  marks each group of recorded checks `SKIPPED`, keeping its failure and
-  at-risk text and its graded status (`details.sample_build`), so its exit
-  code reflects only the checks that fail a sample build. Six groups
+  marks each group whose entries all declare `size_dependent` as `SKIPPED`,
+  keeping its failure and at-risk text, and its graded status and each
+  entry's reason in `details.sample_build`, so its exit code reflects only
+  the checks that fail a sample build. Six groups
   (`qrf_tail_register`, `export_input_mass`, `degenerate_input_register`,
   `ecps_parity_register`, `input_coverage_register` and
-  `zero_support_preview`) hold only recorded checks. The recorded
+  `zero_support_preview`) are such groups. The
   reported-coverage vintage result leaves `pre_solve_battery` for
   `pre_solve_battery_recorded_on_sample`, and the
   export re-grade of the reported-coverage vintage leaves
   `export_signal_regrades` for `export_signal_regrades_recorded_on_sample`.
   A check the dry run could not evaluate, or a QRF tail register it could
   not read, still fails it, as either fails the build. The report's
-  `inputs.sample` names the sample and the checks the build recorded before
-  the dry run stopped, with their results; those include recorded checks no
-  group grades. Like a full build's dry run, it adds `-dry-run` to the
-  telemetry run ID its options give (the release ID, when there is one), so
-  that the release that follows has a telemetry run ID of its own.
+  `inputs.sample` names the sample. The failures the build let through
+  before the dry run stopped are in its battery report, in
+  `<report stem>.gate_battery/`. Like a full build's dry run, it adds
+  `-dry-run` to the telemetry run ID its options give (the release ID, when
+  there is one), so that the release that follows has a telemetry run ID of
+  its own.
 - Options refused. `--sample-receipt` requires `--base-h5` and `--no-staging`
   (the staging contract records full runs only), and refuses
   `--pool-manifest`, `--exact-k`, `--evidence-release` (no tier certifies a
@@ -1473,10 +1497,11 @@ It differs from a full build in these ways:
 The build record's `sample` section names the receipt (path and SHA-256),
 the sampled and full bases' SHA-256, the fraction and seed, the sampled
 households and source households, the batch size, the state targets it kept
-and dropped (each dropped target with its source-household count), and the
-recorded checks: each one's verdict, failure lines and reason, the ones that
-failed, and the ones the build did not reach. A build without the flag writes
-no `sample` key, and its outputs are unchanged.
+and dropped (each dropped target with its source-household count), and
+`size_dependent_lines`: the Medicaid and QRF tail register messages the build
+let through, each with the entry it follows and that entry's class and reason.
+The entries' own verdicts are in the gate battery's report. A build without the
+flag writes no `sample` key.
 
 No tier certifies a sample build: `tools/certify_build.py`
 refuses it with or without `--evidence-release`. Its files start no later

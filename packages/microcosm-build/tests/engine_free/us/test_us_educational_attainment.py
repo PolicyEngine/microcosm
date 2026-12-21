@@ -31,7 +31,7 @@ from test_support.microcosm_build.us_stored_input_register import (
     _load_builder_module,
 )
 
-# The battery calls the gate at the thresholds us/gates.json declares.
+# The battery calls the gate at the thresholds us/checks.json declares.
 _attainment_gate = at_declared_thresholds(
     ea.us_cps_educational_attainment_signal_gate,
     "us_national_cps_educational_attainment",

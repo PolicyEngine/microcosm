@@ -770,7 +770,9 @@ def _materialize_frame(frame, concept_specs, *, summary_path: Path | None, batch
     projected, dropped = acs.project_input_only(frame, period=PERIOD)
     projected, formula_derived = _drop_all_null_formula_inputs(projected)
     if summary_path is not None:
-        acs.fill_reviewed_nulls(projected, summary_path, period=PERIOD)
+        projected, _fills, _drift = acs.fill_reviewed_nulls(
+            projected, summary_path, period=PERIOD
+        )
     target_frame, target_rows, registry, compilation = tool._materialize_target_frame_and_rows(
         projected,
         tuple(concept_specs),

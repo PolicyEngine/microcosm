@@ -372,6 +372,7 @@ def test_nullable_boolean_masked_storage_bits_are_canonical(
         ),
         index=false_person.index,
     )
+    false_hidden = false_hidden.replace_tables(person=false_person)
     true_person["missing_nullable_boolean"] = pd.Series(
         pd.arrays.BooleanArray(
             np.asarray([True, True, False], dtype=np.bool_),
@@ -379,6 +380,7 @@ def test_nullable_boolean_masked_storage_bits_are_canonical(
         ),
         index=true_person.index,
     )
+    true_hidden = true_hidden.replace_tables(person=true_person)
     first_path = tmp_path / "hidden-false.h5"
     second_path = tmp_path / "hidden-true.h5"
 
@@ -671,7 +673,9 @@ def test_frame_checkpoint_rejects_unsupported_dtype_without_replacing_destinatio
     unsupported: pd.Series,
 ) -> None:
     frame = _checkpoint_frame()
-    frame.person["unsupported"] = unsupported.set_axis(frame.person.index)
+    frame = frame.with_columns(
+        "person", unsupported=unsupported.set_axis(frame.person.index)
+    )
     destination = tmp_path / "checkpoint.h5"
     destination.write_bytes(b"previous-good-checkpoint")
 
@@ -709,6 +713,7 @@ def test_string_dtype_restores_python_storage_under_pyarrow_default(
     person["canonical_label"] = pd.Series(
         ["alpha", "beta", "gamma"], index=person.index, dtype=canonical
     )
+    frame = frame.replace_tables(person=person)
     path = tmp_path / "strings.h5"
     write_frame_checkpoint(path, frame)
 
@@ -1354,7 +1359,9 @@ def test_older_checkpoint_schemas_cannot_smuggle_nullable_integer(
         if schema_version == 2
         else _nullable_boolean_checkpoint_frame()
     )
-    frame.person["nullable_integer"] = pd.array([0, pd.NA, 2], dtype="Int64")
+    frame = frame.with_columns(
+        "person", nullable_integer=pd.array([0, pd.NA, 2], dtype="Int64")
+    )
     write_frame_checkpoint(path, frame)
     h5py = pytest.importorskip("h5py")
     with h5py.File(path, "r+") as h5:
@@ -1428,13 +1435,17 @@ def test_nullable_integer_hidden_storage_is_canonical_without_mutation(
     array = pd.arrays.IntegerArray(
         np.array([0, 987, 2**53 + 1], dtype="int64"), np.array([False, True, False])
     )
-    frame.person["nullable_integer"] = pd.Series(
-        array, index=frame.person.index, copy=False
+    frame = frame.with_columns(
+        "person",
+        nullable_integer=pd.Series(array, index=frame.person.index, copy=False),
     )
     write_frame_checkpoint(first, frame)
     assert frame.person["nullable_integer"].array._data[1] == 987
-    frame.person["nullable_integer"] = pd.Series(
-        [0, pd.NA, 2**53 + 1], dtype="Int64", index=frame.person.index
+    frame = frame.with_columns(
+        "person",
+        nullable_integer=pd.Series(
+            [0, pd.NA, 2**53 + 1], dtype="Int64", index=frame.person.index
+        ),
     )
     write_frame_checkpoint(second, frame)
     assert first.read_bytes() == second.read_bytes()

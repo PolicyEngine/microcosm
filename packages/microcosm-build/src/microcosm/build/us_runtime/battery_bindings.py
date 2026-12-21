@@ -43,9 +43,11 @@ import importlib
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import cache
 from types import MappingProxyType, ModuleType
 from typing import Any
 
+from microcosm.build.country_spec import GatesManifest, load_gates_manifest
 from microcosm.build.gate_battery import (
     DEFAULT_REGISTRY,
     EvidenceContext,
@@ -92,7 +94,7 @@ _TOOL = "tool"
 
 
 def declared_value(value: object) -> object:
-    """``value`` as a ``gates.json`` entry declares it (JSON's data model)."""
+    """``value`` as a ``checks.json`` entry declares it (JSON's data model)."""
 
     if isinstance(value, Mapping):
         return {str(key): declared_value(item) for key, item in value.items()}
@@ -562,7 +564,7 @@ def us_check_binding(
 
 
 # ---------------------------------------------------------------------------
-# The four scopes' gates
+# The four parts' gates
 # ---------------------------------------------------------------------------
 
 _US = "microcosm.build.us_runtime"
@@ -1271,7 +1273,6 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
                     "target_profile_gate",
                     "health_input_gate",
                     "base_population_gate",
-                    "incumbent_diagnostics",
                     "immigration_gate",
                     "degenerate_input_gate",
                     "ecps_parity_gate",
@@ -1281,16 +1282,38 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
                     "pregnancy_gate",
                     "reported_coverage_vintage_gate",
                     "snap_discretionary_exemption_gate",
-                    "target_registry",
-                    # A sample build's record of the checks it reports as
-                    # information, which takes the target-fit parts; None on
-                    # a full build.
-                    "sample_checks",
                 )
+            },
+            returns="failures",
+        ),
+        USGateSpec(
+            check="release_zero_support_targets",
+            legacy_name="release_zero_support_targets",
+            gate="tool:_release_zero_support_target_failures",
+            positional=("calibration_result", "target_compilation"),
+            arguments={"target_registry": "release_gates_target_registry"},
+            returns="failures",
+        ),
+        USGateSpec(
+            check="release_critical_target_fit",
+            legacy_name="release_critical_target_fit",
+            gate="tool:_release_critical_target_fit_failures",
+            positional=("calibration_result",),
+            arguments={
+                "incumbent_diagnostics": "release_gates_incumbent_diagnostics",
+                "target_registry": "release_gates_target_registry",
             },
             # The cap on a critical target that improves on the incumbent. Each
             # target's own tolerance sits in the critical-target register.
             pinned=_tool_pins("US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR"),
+            returns="failures",
+        ),
+        USGateSpec(
+            check="release_soi_table_1_4_national_dollar_fit",
+            legacy_name="release_soi_table_1_4_national_dollar_fit",
+            gate="tool:_release_soi_table_1_4_national_dollar_fit_failures",
+            positional=("calibration_result",),
+            arguments={"target_registry": "release_gates_target_registry"},
             returns="failures",
         ),
         USGateSpec(
@@ -1669,30 +1692,31 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
     )
 
 
-_SCOPE_SPECS: Mapping[str, Callable[[], tuple[USGateSpec, ...]]] = MappingProxyType(
+#: Each part of ``us/checks.json`` to the gates its tool's entries name.
+_PART_SPECS: Mapping[str, Callable[[], tuple[USGateSpec, ...]]] = MappingProxyType(
     {
-        "us_base": _us_base_specs,
-        "us_pool": _us_pool_specs,
-        "us_national": _us_national_specs,
-        "us_local": _us_local_specs,
+        "base": _us_base_specs,
+        "pool": _us_pool_specs,
+        "national": _us_national_specs,
+        "local": _us_local_specs,
     }
 )
 
 
-def us_gate_specs(scope: str) -> tuple[USGateSpec, ...]:
-    """The gates a scope's ``stage_health`` entries name by ``check``."""
+def us_gate_specs(part: str) -> tuple[USGateSpec, ...]:
+    """The gates a part's ``stage_health`` entries name by ``check``."""
 
     try:
-        build = _SCOPE_SPECS[scope]
+        build = _PART_SPECS[part]
     except KeyError:
         raise ValueError(
-            f"no US gate specs for scope {scope!r}; declared: {sorted(_SCOPE_SPECS)}."
+            f"no US gate specs for part {part!r}; declared: {sorted(_PART_SPECS)}."
         ) from None
     return build()
 
 
-def us_gate_registry(scope: str, *, tool: ToolNamespace) -> dict[str, GateBinding]:
-    """A fresh registry for one tool's scope.
+def us_gate_registry(part: str, *, tool: ToolNamespace) -> dict[str, GateBinding]:
+    """A fresh registry for one tool's part.
 
     ``tool`` is the build tool's live ``globals()``, whose names the bindings
     call, so the gate a site calls is the gate the battery calls. Resolves
@@ -1700,11 +1724,18 @@ def us_gate_registry(scope: str, *, tool: ToolNamespace) -> dict[str, GateBindin
     gate runs.
     """
 
-    return us_check_binding("stage_health", us_gate_specs(scope), tool=tool)
+    return us_check_binding("stage_health", us_gate_specs(part), tool=tool)
+
+
+@cache
+def _us_gates() -> GatesManifest:
+    """The committed ``us/checks.json``, read once per process."""
+
+    return load_gates_manifest("us")
 
 
 def us_declared_thresholds(entry_id: str) -> dict[str, object]:
-    """An entry's thresholds in ``us/gates.json``, as its gate takes them.
+    """An entry's thresholds in ``us/checks.json``, as its gate takes them.
 
     The battery routes each threshold a gate takes as a keyword from the
     entry's parameter of the same name, and a gate whose module constant
@@ -1714,38 +1745,18 @@ def us_declared_thresholds(entry_id: str) -> dict[str, object]:
     the binding pins to a constant is not among them: the gate reads it.
 
     Raises:
-        ValueError: No entry has ``entry_id``, or its ``check`` names no
-            gate of its scope.
+        ValueError: No entry has ``entry_id``, or its ``parameters.check``
+            names no gate of its part.
     """
 
-    from microcosm.build.us_runtime.gate_scopes import (
-        US_GATE_SCOPES,
-        us_gates_manifest,
-    )
-
-    entry = next(
-        (gate for gate in us_gates_manifest().gates if gate.id == entry_id), None
-    )
+    entry = next((gate for gate in _us_gates().gates if gate.id == entry_id), None)
     if entry is None:
-        raise ValueError(f"us/gates.json declares no entry {entry_id!r}.")
-    scope = next(
-        (
-            name
-            for name, owner in US_GATE_SCOPES.items()
-            if entry_id.startswith(owner.prefix)
-        ),
-        None,
-    )
+        raise ValueError(f"us/checks.json declares no entry {entry_id!r}.")
+    part = entry.phase.partition(".")[0]
     check = entry.parameters.get("check")
-    spec = (
-        None
-        if scope is None
-        else next((spec for spec in us_gate_specs(scope) if spec.check == check), None)
-    )
+    spec = next((spec for spec in us_gate_specs(part) if spec.check == check), None)
     if spec is None:
-        raise ValueError(
-            f"{entry_id}: check {check!r} names no gate of scope {scope!r}."
-        )
+        raise ValueError(f"{entry_id}: check {check!r} names no gate of part {part!r}.")
     return {
         key: _routed(entry.parameters[key])
         for key in sorted(spec.parameters)

@@ -463,7 +463,7 @@ def _solve_weekly_nets(nets, ids):
         _context(frame, cents, weighted_entities=("household",))
     )
     for (entity, column), values in result.columns.items():
-        frame.table(entity)[column] = values.to_numpy()
+        frame = frame.with_columns(entity, **{column: values.to_numpy()})
     node = _node(rows["nz.gross_up.jobseeker_support"], spec, engine_ref)
     kernel = SimulateSolveZeroKernel({engine_ref: ScheduleFixtureEngine()})
     solved = kernel.run(_context(frame, node, weighted_entities=("household",)))

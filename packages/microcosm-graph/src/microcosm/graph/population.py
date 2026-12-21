@@ -616,7 +616,8 @@ def _assert_cached_expand_strata(
     if not after_ids.equals(expected_ids):
         raise PopulationError(f"Cached EXPAND node {node.id!r} reordered person ids.")
     entrant_strata = _cached_entrant_strata(before, node, lineage, receipt)
-    expected = before.strata.astype(object).tolist()
+    before_strata = before.strata
+    expected = before_strata.astype(object).tolist()
     entrant_positions: list[int] = []
     for target, source in zip(person_lineage.index, person_lineage.array, strict=True):
         if pd.isna(source):
@@ -625,7 +626,7 @@ def _assert_cached_expand_strata(
             expected.append(entrant_strata.loc[target])
             continue
         source_position = before_ids.get_loc(source)
-        expected.append(before.strata.iloc[source_position])
+        expected.append(before_strata.iloc[source_position])
     actual = after.strata.astype(object).reset_index(drop=True)
     if not actual.equals(pd.Series(expected, dtype=object)):
         raise PopulationError(
@@ -1438,12 +1439,15 @@ def _patch_expand(
 
     lineage = _validate_expand_lineage(before, node, result.expand)
 
+    # Each ``table`` or ``strata`` access builds a new pandas object, so the
+    # loops over columns and added persons below read these.
+    source_tables = {entity: before.table(entity) for entity in before.entities}
+    source_strata = before.strata
     lineage_positions: dict[str, np.ndarray] = {}
     target_ids: dict[str, pd.Index] = {}
-    for entity in before.entities:
+    for entity, source_table in source_tables.items():
         id_column = before.schema.entity_id_column(entity)
         entity_lineage = lineage[entity]
-        source_table = before.table(entity)
         source_ids = pd.Index(
             source_table[id_column].to_numpy(copy=True), name=id_column
         )
@@ -1502,7 +1506,7 @@ def _patch_expand(
             dtype,
             label=f"EXPAND node {node.id!r} cell {entity}.{column}",
         )
-        source_table = before.table(entity)
+        source_table = source_tables[entity]
         if column in source_table:
             carried_dtype = token_for_dtype(source_table[column].dtype)
             if dtype != carried_dtype:
@@ -1519,9 +1523,8 @@ def _patch_expand(
         aligned_cells[coordinate] = aligned
 
     tables: dict[str, pd.DataFrame] = {}
-    for entity in before.entities:
+    for entity, source_table in source_tables.items():
         id_column = before.schema.entity_id_column(entity)
-        source_table = before.table(entity)
         positions = lineage_positions[entity]
         addition_positions = positions[len(source_table) :]
         if len(source_table):
@@ -1589,28 +1592,28 @@ def _patch_expand(
     person_positions = lineage_positions[person]
     if entrant_strata is None:
         strata = pd.Series(
-            before.strata.iloc[person_positions].array.copy(),
+            source_strata.iloc[person_positions].array.copy(),
             index=tables[person].index,
-            name=before.strata.name,
-            dtype=before.strata.dtype,
+            name=source_strata.name,
+            dtype=source_strata.dtype,
         )
     else:
         additions: list[object] = []
         entrant_values = iter(entrant_strata.array)
-        for source_position in person_positions[len(before.table(person)) :]:
+        for source_position in person_positions[len(source_tables[person]) :]:
             additions.append(
                 next(entrant_values)
                 if source_position < 0
-                else before.strata.iloc[source_position]
+                else source_strata.iloc[source_position]
             )
         strata = pd.concat(
             [
-                before.strata.astype(object).reset_index(drop=True),
+                source_strata.astype(object).reset_index(drop=True),
                 pd.Series(additions, dtype=object),
             ],
             ignore_index=True,
         )
-        strata.name = before.strata.name
+        strata.name = source_strata.name
     frame = Frame(
         tables,
         before.schema,
@@ -1670,6 +1673,9 @@ def expand_writes_receipt(
         else frozenset()
     )
 
+    before_columns = {
+        entity: before.table(entity).columns for entity in before.entities
+    }
     writes: dict[str, list[str]] = {}
     for entity, column, _ in sorted(cells):
         coordinate = (entity, column)
@@ -1679,14 +1685,14 @@ def expand_writes_receipt(
             classes.append("entrant")
         if (
             (~source_is_null).any()
-            and column in before.table(entity)
+            and column in before_columns[entity]
             and (
                 coordinate in rewrite_coordinates
                 or coordinate in copied_membership_rewrites
             )
         ):
             classes.append("copied-rewrite")
-        if column not in before.table(entity) and after.n(entity):
+        if column not in before_columns[entity] and after.n(entity):
             classes.append("new-column")
         if classes:
             writes[f"{entity}.{column}"] = classes

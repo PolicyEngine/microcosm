@@ -227,7 +227,7 @@ def test_am_generation_zero_views_come_from_the_country_spec_seam() -> None:
     assert spec.release_contract is not None
     assert not spec.release_contract.artifact_repo_private
     assert {row.path for row in spec.resource_rows if row.kind == "legacy_json"} == {
-        "gates.json",
+        "checks.json",
         "geography_spine.json",
         "release_contract.json",
         "source_stages.json",
@@ -246,7 +246,7 @@ def test_ca_generation_zero_views_come_from_the_country_spec_seam() -> None:
     # PR 1 of the d3930 TRANSPORT test ships no release contract.
     assert spec.release_contract is None
     assert {row.path for row in spec.resource_rows if row.kind == "legacy_json"} == {
-        "gates.json",
+        "checks.json",
         "geography_spine.json",
         "mass_references.json",
         "source_stages.json",
@@ -275,7 +275,7 @@ def test_be_generation_zero_views_still_come_from_the_country_spec_seam() -> Non
         "chronicle_feed.json",
         "concept_mapping.json",
         "donor_profile.json",
-        "gates.json",
+        "checks.json",
         "geography_assignment.json",
         "geography_spine.json",
         "holdout_references.json",
@@ -332,7 +332,7 @@ def test_nz_generation_zero_views_come_from_the_country_spec_seam() -> None:
         "export_replay_bindings.json",
         "family_reconciliation.json",
         "gap_annualisation.json",
-        "gates.json",
+        "checks.json",
         "geography_assignment.json",
         "geography_spine.json",
         "holdout_comparator_bindings.json",
