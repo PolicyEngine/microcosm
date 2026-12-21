@@ -108,6 +108,8 @@ def _raw_scf_summary() -> pd.DataFrame:
             "bussefarminc": np.where(
                 rng.random(n) < 0.15, rng.normal(5_000.0, 20_000.0, n), 0.0
             ),
+            # Draw last so the existing predictors and targets keep their values.
+            "savbnd": np.where(rng.random(n) < 0.07, rng.gamma(1.0, 3_000.0, n), 0.0),
         }
     )
 

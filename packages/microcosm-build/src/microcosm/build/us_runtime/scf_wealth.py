@@ -19,18 +19,19 @@ three-leaf vector from either the Federal Reserve Survey of Consumer Finances
 restores the realistic low liquid-asset mass absent from the SCF-only stage.
 
 The SCF side uses the public summary extract (``rscfp2022.dta``) and the
-regime-gated weighted QRF (``microcosm.fit.QRF``). Its targets exactly match
-archived commit ``42ed5d45`` (``utils/asset_imputation.py``):
+regime-gated weighted QRF (``microcosm.fit.QRF``). Its targets follow archived
+commit ``42ed5d45`` (``utils/asset_imputation.py``) with savings bonds added:
 
 - ``bank_account_assets`` ← SCF ``liq`` (checking, savings, money-market,
   call accounts).
-- ``stock_assets`` ← SCF ``stocks`` + ``nmmf`` (directly-held stock plus
-  stock/non-money-market mutual funds — the one code-level summation the
-  canonical pipeline applies).
+- ``stock_assets`` ← SCF ``stocks`` + ``nmmf`` (directly held stock and
+  non-money-market mutual funds, including bond funds).
 - ``bond_assets`` ← SCF ``bond`` (directly held tax-exempt, mortgage-backed,
-  U.S. government and agency, and corporate and foreign bonds). Bond funds
-  are in ``nmmf``, so they land in ``stock_assets``; U.S. savings bonds are
-  the SCF's separate ``savbnd``, which this stage does not read.
+  U.S. government and agency, and corporate and foreign bonds) + ``savbnd``
+  (U.S. savings bonds, X3902). SIPP's ``TVAL_BOND`` already includes savings
+  bonds in government securities. SCF records face values, which can differ
+  from redemption values. The archive kept savings bonds in a separate
+  net-worth component. Here they enter just this one liquid-asset leaf.
 
 The SCF QRFs share eight predictors: age, sex, race, marriage, own children,
 employment income, interest/dividend income, and Social Security/pension
@@ -121,6 +122,7 @@ from microcosm.build.us_runtime.sipp_financial_assets import (
     SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
     SIPP_FINANCIAL_ASSET_TARGET_ALLOCATION_COLUMNS,
     SIPP_FINANCIAL_ASSET_TARGET_SOURCE_COLUMNS,
+    household_head_carrier_mask,
     impute_us_sipp_financial_assets,
     recipient_household_snap_reported,
 )
@@ -181,8 +183,9 @@ FINANCIAL_ASSET_BLEND_AUDIT_KEY = "sipp_scf_financial_asset_blend"
 #: households reporting SNAP always take the SIPP draw (#1712), and the record
 #: counts them. That change and version 2's were each first written as version
 #: 2 on separate branches, so a version 2 record can lack either one; it is
-#: redrawn.
-_FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION = 3
+#: redrawn. Version 4 counts SCF savings bonds and carries both draws on
+#: the declared head. Older draws can differ even with identical predictors.
+_FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION = 4
 
 #: The Federal Reserve SCF 2022 public summary extract (SAS/Stata ``.dta``
 #: inside a zip). The stage is fit on this fixed-vintage public file; the
@@ -204,7 +207,7 @@ SCF_2022_SUMMARY_EXTRACT_MEMBER = "rscfp2022.dta"
 #: pins are that reissue, checked against the Federal Reserve download on
 #: 2026-11-30 (3,668,441-byte zip, 34,487,960-byte member). Compared through
 #: :func:`read_scf_2022_summary_extract` with the original 2022-dollar member
-#: on the 16 columns the wealth and auto-loan loaders read: the same 22,975
+#: on the 16 columns the wealth and auto-loan loaders read then: the same 22,975
 #: rows in the same (y1, yy1) order; the weight and the five demographic
 #: columns equal; and the eight dollar columns, converted back to 2022
 #: dollars, within 3.5e-16 relative of the original wherever the original is
@@ -244,6 +247,7 @@ SCF_2022_SUMMARY_EXTRACT_DOLLAR_COLUMNS: tuple[str, ...] = (
     "stocks",
     "nmmf",
     "bond",
+    "savbnd",
     "networth",
     "wageinc",
     "intdivinc",
@@ -279,12 +283,11 @@ US_SCF_WEALTH_NONCONSTANT_HOUSEHOLD_COLUMNS: tuple[str, ...] = (
     US_SCF_NET_WORTH_OUTPUT_COLUMNS
 )
 
-#: Each output column and the SCF summary-extract components it sums
-#: (retired pipeline @ 42ed5d45, ``utils/asset_imputation.py``).
+#: Each liquid-asset leaf sums disjoint SCF summary-extract components.
 SCF_FINANCIAL_ASSET_TARGET_COMPONENTS: dict[str, tuple[str, ...]] = {
     "bank_account_assets": ("liq",),
     "stock_assets": ("stocks", "nmmf"),
-    "bond_assets": ("bond",),
+    "bond_assets": ("bond", "savbnd"),
 }
 SCF_NET_WORTH_TARGET_COMPONENTS: dict[str, tuple[str, ...]] = {
     "net_worth": ("networth",),
@@ -1156,6 +1159,18 @@ def require_pinned_scf_2022_summary_extract(
     return digest
 
 
+def _scf_financial_asset_targets(raw: pd.DataFrame) -> pd.DataFrame:
+    """Clean sentinels per component and floor each leaf after summing."""
+
+    targets = pd.DataFrame(index=raw.index)
+    for output, components in SCF_FINANCIAL_ASSET_TARGET_COMPONENTS.items():
+        total = np.zeros(len(raw), dtype=np.float64)
+        for component in components:
+            total += _replace_sentinels(raw[component]).to_numpy(dtype=np.float64)
+        targets[output] = np.maximum(total, 0.0)
+    return targets
+
+
 def load_scf_2022_financial_asset_donor(
     path: str | Path, *, expected_member_sha256: str | None = None
 ) -> pd.DataFrame:
@@ -1183,12 +1198,7 @@ def load_scf_2022_financial_asset_donor(
         path, expected_member_sha256=expected_member_sha256
     )
     required = {
-        "liq",
-        "stocks",
-        "nmmf",
-        "bond",
-        "networth",
-        "bussefarminc",
+        *SCF_2022_SUMMARY_EXTRACT_DOLLAR_COLUMNS,
         *_SCF_SUMMARY_PREDICTOR_SOURCE_COLUMNS,
     }
     missing = sorted(required - set(raw.columns))
@@ -1197,15 +1207,7 @@ def load_scf_2022_financial_asset_donor(
             f"SCF 2022 summary extract missing required column(s): {missing}."
         )
 
-    donor = pd.DataFrame(index=raw.index)
-    # Targets: component sums, sentinel-cleaned, floored at zero.
-    for output, components in SCF_FINANCIAL_ASSET_TARGET_COMPONENTS.items():
-        total = np.zeros(len(raw), dtype=np.float64)
-        for component in components:
-            total = total + _replace_sentinels(raw[component]).to_numpy(
-                dtype=np.float64
-            )
-        donor[output] = np.maximum(total, 0.0)
+    donor = _scf_financial_asset_targets(raw)
     # SCF networth is already the complete signed balance-sheet aggregate.
     # Preserve negative values: they are indebted-household source signal, not
     # missing-value sentinels.
@@ -1307,27 +1309,9 @@ US_SCF_WEALTH_REQUIRED_SOURCE_COLUMNS: tuple[str, ...] = (
 
 
 def _household_head_mask(person: pd.DataFrame) -> np.ndarray:
-    """One reference person (household head) per household.
+    """Use the same reference person for SCF draws, SIPP draws and the audit."""
 
-    The head is the lowest-line-number person within each household (the CPS
-    householder is line 1); ties/absent line numbers fall back to the first
-    row. This mirrors the retired pipeline's reference-person rule (the first
-    person of each household).
-    """
-
-    household = pd.to_numeric(person[_HOUSEHOLD_ID_COLUMN], errors="coerce").to_numpy()
-    lineno = pd.to_numeric(person["A_LINENO"], errors="coerce").fillna(9_999).to_numpy()
-    position = np.arange(len(person))
-    # Sort by household, then line number, then original position; the first
-    # row of each household group in that order is its head.
-    order = np.lexsort((position, lineno, household))
-    ordered_household = household[order]
-    is_first_in_group = np.empty(len(person), dtype=bool)
-    is_first_in_group[0] = True
-    is_first_in_group[1:] = ordered_household[1:] != ordered_household[:-1]
-    mask = np.zeros(len(person), dtype=bool)
-    mask[order[is_first_in_group]] = True
-    return mask
+    return household_head_carrier_mask(person)
 
 
 def _household_head_predictor_table(person: pd.DataFrame) -> pd.DataFrame:
@@ -1690,9 +1674,9 @@ def _financial_assets_carry_signal(person: pd.DataFrame) -> bool:
     Nonfinite values mark a corrupted surface and force re-imputation. The
     engine-default check is JOINT across the three leaves: a surface where
     every leaf is constant (the all-zero engine default) must be re-imputed,
-    but a single legitimately constant leaf must not force a redraw — bond
-    holdings are ~97% zero in the donor, so a small or chunked frame can
-    draw a constant bond column from a perfectly healthy imputation. A
+    but a single legitimately constant leaf must not force a redraw. Most
+    SCF households hold neither direct bonds nor savings bonds, so a small
+    frame can legitimately draw an all-zero bond column. A
     per-leaf nonconstancy test made pass-through platform-dependent (the
     #510 CI failure) and would silently redraw small production chunks;
     flattened cross-leaf uniqueness would accept three DISTINCT constant
@@ -1953,10 +1937,9 @@ def us_scf_wealth_summary(
 
 # The gate takes ``bank_nonzero_share_band``, ``stock_nonzero_share_band`` and
 # ``bond_nonzero_share_band`` from its entry in us/checks.json.
-# Weighted person-level nonzero-share plausibility bands. Centred on the
-# pinned incumbent eCPS parity reference (bank 0.54, stock 0.16, bond 0.03)
-# with generous width — the gate exists to catch an all-zero or constant
-# surface, not to pin a point estimate.
+# These bands check weighted person shares. The historical eCPS reference
+# gives unweighted record shares (bank 0.54, stock 0.16, bond 0.03). The
+# SCF draw now includes savings bonds, so the bond share can rise.
 #
 # The gate takes ``net_worth_nonzero_share_band``,
 # ``net_worth_positive_share_band`` and ``net_worth_negative_share_band`` from
