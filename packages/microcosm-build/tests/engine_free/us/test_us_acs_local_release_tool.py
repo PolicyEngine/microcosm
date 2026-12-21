@@ -4954,6 +4954,14 @@ def test_nulls_counted_and_filled_in_batches_match_the_whole_frame_fill(
     )
 
     assert decision.entries == fills
+    assert [(entry["entity"], entry["column"]) for entry in fills] == [
+        ("person", "has_marketplace_health_coverage"),
+        ("person", "immigration_status_input"),
+        ("person", "marital_status_input"),
+        ("person", "own_children_in_household"),
+        ("person", "rental_income"),
+        ("tax_unit", "tax_unit_childcare_expenses"),
+    ]
     assert decision.drift_warnings == drift
     assert [entry["column"] for entry in drift] == ["tax_unit_childcare_expenses"]
     assert (tmp_path / "batches.json").read_bytes() == (
@@ -5106,9 +5114,11 @@ def test_the_null_fill_refuses_in_one_order_for_batches_and_the_whole_frame(
     person.loc[[5, 9], "employer_sponsored_insurance_premiums"] = np.nan
     person.loc[6, "farm_rent_income"] = np.nan
     ages = person["age"]
-    # Text that no batch can convert to an integer, beside one null age.
+    # Text that no batch can convert to an integer, in the first and the last
+    # batch, beside one null age; the first in row order is raised.
+    text = {2: "unknown", 10: "later"}
     person["age"] = pd.Series(
-        ["unknown" if row == 2 else None if row == 9 else row for row in ages.index],
+        [text.get(row, None if row == 9 else row) for row in ages.index],
         dtype=object,
     )
     absent = tmp_path / "absent.json"
@@ -5134,7 +5144,7 @@ def test_the_null_fill_refuses_in_one_order_for_batches_and_the_whole_frame(
     refused(absent, FileNotFoundError, "absent.json")
     refused(no_register, ValueError, "carries no reviewed_engine_input_nulls")
     refused(declared, module.DeclaredSourceInputNullError, NATIVE_SPM_ROLE)
-    refused(summary, ValueError, "unknown")
+    refused(summary, ValueError, "'unknown'")
     person["age"] = ages
     refused(summary, pd.errors.IntCastingNaNError, "non-finite")
     person["own_children_in_household"] = 1.0
@@ -12086,10 +12096,11 @@ def test_the_esi_premium_waiver_is_off_by_default(tmp_path: Path) -> None:
 
 
 def test_the_staged_lane_frame_passes_the_null_refusal(esi_lane_frame) -> None:
-    """Every row of the staged lane frame carries the premium, so the
-    refusal ``fill_reviewed_nulls`` runs first
-    (``refuse_unassigned_us_esi_premiums``) passes it. This calls the refusal
-    alone; ``fill_reviewed_nulls`` itself needs the engine, and the
+    """Every row of the staged lane frame carries the premium, so the ESI
+    premium refusal of ``fill_reviewed_nulls`` passes it. This calls the
+    refusal alone, through ``refuse_unassigned_us_esi_premiums``, which counts
+    the frame's nulls and passes them to ``refuse_us_esi_premium_nulls``, as
+    the fill does; ``fill_reviewed_nulls`` itself needs the engine, and the
     engine-contract test of this tool runs it on a lane frame."""
 
     from microcosm.build.us_runtime.esi_premiums import (

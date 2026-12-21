@@ -2046,11 +2046,14 @@ def fill_reviewed_nulls(
     for a pass over one household chunk of the frame, whose null counts
     never match the register's.
 
-    Three steps, which a caller that holds the frame in household batches can
-    run itself: count the nulls of each table or part of one
-    (:func:`count_reviewed_nulls`), decide the fills from all the counts
-    (:func:`decide_reviewed_fills`), and fill each table or part
-    (:func:`apply_reviewed_fills`). A refusal changes no table.
+    A caller that holds the frame in household batches can run its steps
+    itself: read the register and the engine's inputs once
+    (:func:`read_reviewed_null_rules`), count the nulls of each table or part
+    of one (:func:`count_reviewed_nulls`), decide the fills from all the
+    counts (:func:`decide_reviewed_fills`), and fill each table or part
+    (:func:`apply_reviewed_fills`). Passed the parts in row order, the
+    decision raises what the whole-frame fill raises, with the same message.
+    A refusal changes no table.
     """
 
     rules = read_reviewed_null_rules(summary_path, engine=engine, system=system)
@@ -2070,8 +2073,9 @@ def fill_reviewed_nulls(
 def _refuse_denied_default_fills(null_rows: dict[tuple[str, str], int]) -> None:
     """Refuse nulls in a :data:`NEVER_DEFAULT_FILLED` column, registered or not.
 
-    ``null_rows`` maps each such (entity, column) the tables hold to its null
-    count.
+    ``null_rows`` maps (entity, column) pairs to their null counts; it may
+    hold other columns, which are left out, and lack a column the tables
+    don't hold.
     """
 
     denied = [
@@ -2227,12 +2231,15 @@ class ReviewedNullCount(NamedTuple):
 
 
 def count_reviewed_nulls(
-    entity: str, columns: Mapping, tags, rules: ReviewedNullRules
+    entity: str,
+    columns: pd.DataFrame | Mapping[str, object],
+    tags,
+    rules: ReviewedNullRules,
 ) -> dict[tuple[str, str], ReviewedNullCount]:
     """Count the nulls of one table, or of some of its rows or columns.
 
-    ``columns`` maps column names to values (a table does), and ``tags`` is
-    the origin tag column for the same rows, or ``None``. Counts each column
+    ``columns`` is a table, or a mapping of column names to values, and
+    ``tags`` is the origin tag column for the same rows, or ``None``. Counts each column
     that :func:`decide_reviewed_fills` reads: the engine inputs, and the
     columns whose nulls are refused before the register is read. Each
     registered column's fill is also tried on these rows, whether or not they
@@ -8676,7 +8683,7 @@ def _streamed_calibrated_tables(
                 continue
             elif column not in plan.fills:
                 plan.dtypes[column] = plan.reader.dtype(column)
-            elif plan.fills[column][1] in (bool, int, float):
+            elif plan.fills[column].value_type in (bool, int, float):
                 # The fill casts to the variable's type whatever the values.
                 fill_value, value_type = plan.fills[column]
                 probe = pd.Series([np.nan], dtype=plan.reader.dtype(column))

@@ -103,6 +103,16 @@ class _IntegerAgeSystem:
 @st.composite
 def _batched_cases(draw):
     role, rent, spines, register, declares = draw(_cases())
+    if draw(st.booleans()):
+        # Most drawn cases stop at the role or at an empty register; half are
+        # made to reach the fill: a complete role that no register names.
+        role = [True if value is None else value for value in role]
+        register = {
+            column: rows
+            for column, rows in register.items()
+            if column != NATIVE_SPM_ROLE
+        } or {RENT: draw(st.integers(0, 6))}
+        declares = None
     n = len(role)
     age = draw(
         st.lists(st.sampled_from([30.0, np.nan, np.inf]), min_size=n, max_size=n)
