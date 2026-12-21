@@ -463,7 +463,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # ssi_take_up's docstring, moves it again through the seed protocol.
             # One check file per country (microcosm#2174) moves it again: the
             # package declares us/checks.json, and attested modules name it.
-            "spec_sha256": '49d1b5a3edbcb5b2e1fc0ed968e2255ce0ba50ef7a18b657486b87ef5f4b9076',
+            "spec_sha256": '4a47858b2bc19477cadbba00f615f7c62952dbe1a9791d88f3530fc99c35c3c4',
         },
     }
 
