@@ -2028,7 +2028,7 @@ def acs_local_aca_take_up_signal_gate(
 
     The ACS local release records this verdict in its receipt and in its
     diagnostic gate battery entry, and never stops on it (microcosm#1720).
-    The three tolerances are that entry's in ``us/gates.json``, their only
+    The three tolerances are that entry's in ``us/checks.json``, their only
     source (microcosm#1585 item 11); ``residual_relative_tolerance`` bounds a
     receipt residual's difference from its count minus the donor
     contribution, relative to the count.

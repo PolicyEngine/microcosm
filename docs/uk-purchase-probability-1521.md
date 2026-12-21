@@ -32,7 +32,7 @@ stage:
 
   with both charges on `main_residence_value`. The release keeps the two
   rates as allowed extra columns for this (`uk_export_surface` in
-  `uk/gates.json`). No engine variable reads them.
+  `uk/checks.json`). No engine variable reads them.
 
 ## Where it runs
 
@@ -316,7 +316,7 @@ Neither report holds a household's value.
   still holds the flat draws' shares. It belongs to a manual tool
   (`tools/verify_uk_spine_parity.py`) that no gate and no build runs, so this
   change does not sign it again.
-- **Pins.** `uk/gates.json`, the spec, the take-up contract, the vendoring
+- **Pins.** `uk/checks.json`, the spec, the take-up contract, the vendoring
   register, the release input coverage manifest, the H2 spine fixture and the
   gate battery's digests in `microcosm.data.contract` all move.
 

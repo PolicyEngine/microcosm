@@ -269,8 +269,8 @@ from microcosm.build.us_runtime.gate_enforcement import (
     current_gate_enforcement,
     gate_battery_report_path,
     stage_outcomes_path,
+    us_part_manifest,
 )
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
 from microcosm.build.us_runtime.h5_io import (
     assert_h5_unchanged,
     refuse_denied_frame,
@@ -1700,12 +1700,12 @@ def _report_step_start(report_fd: int, step: str) -> None:
         message = message[os.write(report_fd, message) :]
 
 
-#: This tool's scope of us/gates.json. The shared gate battery decides its
+#: This tool's part of us/checks.json. The shared gate battery decides its
 #: gates (microcosm#1585 item 11): each gate site evaluates its entry through
 #: the battery, which stops the build only when its rule blocks under the
 #: run's posture, conditions and waivers.
-US_BASE_GATE_SCOPE = "us_base"
-#: The gate functions the scope's bindings call through this module's globals
+US_BASE_PART = "base"
+#: The gate functions the part's bindings call through this module's globals
 #: (``tool:<name>`` in ``us_runtime.battery_bindings``). The battery looks each
 #: name up when it evaluates, so a stand-in a test puts in its place is the
 #: gate the battery calls; this tuple only keeps every one of them imported
@@ -1745,7 +1745,7 @@ _BATTERY_GATE_FUNCTIONS = (
     us_workers_compensation_signal_gate,
 )
 #: Each allow flag, the parsed argument that holds it, and the entries it
-#: waives, each declared ``waivable`` in us/gates.json. A waived entry's
+#: waives, each declared ``waivable`` in us/checks.json. A waived entry's
 #: failure that its gate measured is recorded ``failed`` and does not stop the
 #: build; a gate that could not measure still stops it.
 _GATE_WAIVER_FLAGS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
@@ -1774,7 +1774,7 @@ def _gate_waivers(args: argparse.Namespace) -> dict[str, tuple[str, ...]]:
 
 
 def _gate_conditions(args: argparse.Namespace) -> dict[str, bool]:
-    """The run's value of each condition the scope's entries apply under.
+    """The run's value of each condition the part's entries apply under.
 
     The geography ladder is checked when the run assigns one, from
     ``--block-ladder-artifact`` (a ``--without-block-ladder`` build has
@@ -1815,7 +1815,7 @@ def _gate_reduced_build(args: argparse.Namespace) -> ReducedBuild | None:
 def _gate_battery_report_path(args: argparse.Namespace) -> Path:
     """``<out>/gate_battery/us_base.gate_battery_report.json``."""
 
-    return gate_battery_report_path(Path(args.out).resolve(), US_BASE_GATE_SCOPE)
+    return gate_battery_report_path(Path(args.out).resolve(), US_BASE_PART)
 
 
 def _stage_gate_outcomes_path(args: argparse.Namespace, stage: str) -> Path:
@@ -1825,15 +1825,15 @@ def _stage_gate_outcomes_path(args: argparse.Namespace, stage: str) -> Path:
 
 
 def _base_gate_battery(args: argparse.Namespace) -> USGateEnforcement:
-    """This build's gate battery: the ``us_base`` scope, deciding."""
+    """This build's gate battery: the ``base`` part, deciding."""
 
     target_year = getattr(args, "target_year", PERIOD)
     return USGateEnforcement(
-        us_scoped_gate_manifest(US_BASE_GATE_SCOPE),
-        scope=US_BASE_GATE_SCOPE,
+        us_part_manifest(US_BASE_PART),
+        part=US_BASE_PART,
         release_id=f"populace-us-{target_year}-puf-support-base",
         report_path=_gate_battery_report_path(args),
-        registry=us_gate_registry(US_BASE_GATE_SCOPE, tool=globals()),
+        registry=us_gate_registry(US_BASE_PART, tool=globals()),
         release_candidate=_gate_release_candidate(args),
         conditions=_gate_conditions(args),
         waivers=_gate_waivers(args),
@@ -1895,7 +1895,7 @@ def _armed_stage_gate_battery(
 def _gate_battery() -> USGateEnforcement:
     """The battery armed for this run's gate sites."""
 
-    return current_gate_enforcement(US_BASE_GATE_SCOPE)
+    return current_gate_enforcement(US_BASE_PART)
 
 
 def _site_verdict(outcome: GateOutcome) -> GateResult:

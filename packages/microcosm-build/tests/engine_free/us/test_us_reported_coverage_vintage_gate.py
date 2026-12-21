@@ -17,7 +17,7 @@ from test_support.microcosm_build.us_declared_thresholds import (
     us_declared_thresholds,
 )
 
-# The battery calls these at the thresholds us/gates.json declares.
+# The battery calls these at the thresholds us/checks.json declares.
 us_reported_coverage_vintage_signal_gate = at_declared_thresholds(
     us_reported_coverage_vintage_signal_gate, "us_national_reported_coverage_vintage"
 )

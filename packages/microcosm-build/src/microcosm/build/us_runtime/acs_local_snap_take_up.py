@@ -816,7 +816,7 @@ def acs_local_snap_take_up_signal_gate(
     fails on the stage's diagnostics at the residuals. The share of all ACS
     units that take up is reported, not graded.
 
-    ``residual_relative_tolerance`` is the entry's in ``us/gates.json``, its
+    ``residual_relative_tolerance`` is the entry's in ``us/checks.json``, its
     only source (microcosm#1585 item 11): a receipt's residual may differ
     from its count minus the donor part by that share of the count, and its
     full rate from its count over the domain by that much, since each pair is

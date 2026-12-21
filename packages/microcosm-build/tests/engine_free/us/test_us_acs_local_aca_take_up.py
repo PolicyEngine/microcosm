@@ -50,7 +50,7 @@ from test_support.microcosm_build.us_local_gate_thresholds import (
     with_declared_thresholds,
 )
 
-#: The gate at the tolerances the ACA take-up entry of us/gates.json
+#: The gate at the tolerances the ACA take-up entry of us/checks.json
 #: declares, their only source.
 acs_local_aca_take_up_signal_gate = with_declared_thresholds(
     aca_stage.acs_local_aca_take_up_signal_gate, "us_local_aca_take_up_materialize"

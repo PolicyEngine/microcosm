@@ -774,7 +774,7 @@ def with_acs_local_ssi_medicaid_take_up(
         acs_local_ssi_band_relative_tolerance: The relative tolerance within
             which an enforced SSI band whose prior was count-truthful must
             deliver its residual count, as the SSI and Medicaid take-up
-            entries of ``us/gates.json`` declare it. The receipt records it;
+            entries of ``us/checks.json`` declare it. The receipt records it;
             it moves no draw.
         medicaid_substitutions: The reviewed CMS substitution records in
             effect, for the donor gate's staleness check.
@@ -1364,7 +1364,7 @@ def acs_local_ssi_medicaid_take_up_signal_gate(
     failed. Donor cells are graded for completeness and variation only; the
     donor release's own gates graded their values.
 
-    The three tolerances are the entry's in ``us/gates.json``, their only
+    The three tolerances are the entry's in ``us/checks.json``, their only
     source (microcosm#1585 item 11). A count-truthful band's expected
     delivery equals its residual by construction, so only a broken draw
     misses the band tolerance. A receipt residual may

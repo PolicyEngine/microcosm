@@ -1949,7 +1949,7 @@ def _check_export_contract(
             node
             for node in graph.nodes
             if node.kernel == kernel
-            and (role != "gates" or node.params.get("phase") == "terminal")
+            and (role != "gates" or node.params.get("phase") == "build.end")
         ]
         if not nodes:
             raise ValueError(f"Export contract requires its {role} node.")
@@ -2219,13 +2219,13 @@ RANK_ONLY_MESSAGE = (
 def support_structural_columns(spec: Mapping[str, object]) -> list[dict]:
     """The ``structural_columns`` rows of every applicable ``support`` entry."""
 
-    if not _has_resource(spec, "gates"):
+    if not _has_resource(spec, "checks"):
         return []
     rows = []
-    for entry in transport_resource(spec, "gates").get("gates", ()):
+    for entry in transport_resource(spec, "checks").get("checks", ()):
         if (
             not isinstance(entry, Mapping)
-            or entry.get("gate") != "support"
+            or entry.get("check") != "support"
             or entry.get("not_applicable") is not None
         ):
             continue

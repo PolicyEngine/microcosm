@@ -1,14 +1,18 @@
 """Household batches kept in files, each with the SHA-256 of its bytes.
 
-The US release tool's pooled work reads a frame's household batches in other
-processes: post-export scoring (tracker task 1.4 · 4) and target compilation
-in the shared worker pool (tracker task 2.3 · 1). :class:`HouseholdBatchFiles`
-writes each batch frame once to its own file, records the SHA-256 of the
-bytes written, and reads a batch back as a new frame each time it is indexed,
-refusing a file whose bytes changed or that cannot be read
-(:class:`HouseholdBatchFileError`). So the process that wrote the files holds
-only their paths and digests between batches, and a worker gets the paths and
-digests (:attr:`HouseholdBatchFiles.files`), not the frames.
+The US release tools' pooled work reads a frame's household batches in other
+processes: post-export scoring (tracker task 1.4 · 4), target compilation in
+the shared worker pool (tracker task 2.3 · 1), the national input runs
+(tracker task 2.3 · 2) and, since tracker task 3.1 · 4a, the local-area
+release's SSI, Medicaid and SNAP take-up runs and materialize chunks.
+:class:`HouseholdBatchFiles` writes each batch once to its own file, records
+the SHA-256 of the bytes written, and reads a batch back as a new object each
+time it is indexed, refusing a file whose bytes changed or that cannot be
+read (:class:`HouseholdBatchFileError`). So the process that wrote the files
+holds only their paths and digests between batches, and a worker gets the
+paths and digests (:attr:`HouseholdBatchFiles.files`), not the batches. A
+batch is any object that pickles: a frame, or a materialize chunk that holds
+one.
 
 Each user names itself in the refusals with ``label`` and ``writer``, so
 post-export scoring's read "Post-export batch file ... the scorer wrote".
@@ -28,8 +32,6 @@ import shutil
 import tempfile
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
-
-from microcosm.frame import Frame
 
 __all__ = [
     "HouseholdBatchFileError",
@@ -107,18 +109,33 @@ def remove_leftover_batch_directories(
     return removed
 
 
-class HouseholdBatchFiles(Sequence):
-    """A frame's household batches, each kept in its own file.
+class _HashingWriter:
+    """A file that hashes the bytes written to it as they pass."""
 
-    Each frame of ``batch_frames`` is pickled to its own file in
-    ``directory`` and the SHA-256 of the bytes written is recorded; the
-    frames are taken one at a time, and each is freed before the next is
-    asked for, so a caller that selects each batch as it is asked for never
-    holds two. Indexing reads one batch back as a new frame, which the caller
-    frees once it is done with it. A file's bytes must hash to the recorded
-    digest before they are unpickled, so only bytes the writer wrote are
-    loaded and a file that changed is refused. Unpickling gives back the same
-    tables, dtypes, index, values, weights and strata.
+    def __init__(self, handle) -> None:
+        self._handle = handle
+        self.sha256 = hashlib.sha256()
+
+    def write(self, data) -> int:
+        self.sha256.update(data)
+        return self._handle.write(data)
+
+
+class HouseholdBatchFiles(Sequence):
+    """Household batches, each kept in its own file.
+
+    Each batch of ``batch_frames`` (a frame, or any object that pickles, such
+    as a materialize chunk) is pickled straight into its own file in
+    ``directory``, through a writer that hashes the bytes as they pass, and
+    the SHA-256 of the bytes written is recorded; so the whole pickle is
+    never held in memory beside the batch. The batches are taken one at a
+    time, and each is freed before the next is asked for, so a caller that
+    selects each batch as it is asked for never holds two. Indexing reads one
+    batch back as a new object, which the caller frees once it is done with
+    it. A file's bytes must hash to the recorded digest before they are
+    unpickled, so only bytes the writer wrote are loaded and a file that
+    changed is refused. Unpickling a frame gives back the same tables,
+    dtypes, index, values, weights and strata.
 
     ``label`` names the work in refusals ("Post-export"), and ``writer`` the
     process that wrote the files ("scorer").
@@ -127,7 +144,7 @@ class HouseholdBatchFiles(Sequence):
     def __init__(
         self,
         directory: Path,
-        batch_frames: Iterable[Frame],
+        batch_frames: Iterable[object],
         *,
         label: str,
         writer: str,
@@ -137,16 +154,18 @@ class HouseholdBatchFiles(Sequence):
         self.writer = writer
         files: list[tuple[Path, str]] = []
         # A plain counter, not enumerate: enumerate keeps the tuple it last
-        # returned, and so the last frame, until it is asked for the next.
+        # returned, and so the last batch, until it is asked for the next.
         number = 0
         for batch_frame in batch_frames:
-            payload = pickle.dumps(batch_frame, protocol=pickle.HIGHEST_PROTOCOL)
-            # Freed before the next frame is asked for.
-            del batch_frame
             path = self.directory / f"batch-{number:05d}.pickle"
-            path.write_bytes(payload)
-            files.append((path, hashlib.sha256(payload).hexdigest()))
-            del payload
+            with path.open("wb") as handle:
+                hashing_writer = _HashingWriter(handle)
+                pickle.dump(
+                    batch_frame, hashing_writer, protocol=pickle.HIGHEST_PROTOCOL
+                )
+            # Freed before the next batch is asked for.
+            del batch_frame
+            files.append((path, hashing_writer.sha256.hexdigest()))
             number += 1
         self._files = tuple(files)
 
@@ -174,14 +193,14 @@ class HouseholdBatchFiles(Sequence):
     def __len__(self) -> int:
         return len(self._files)
 
-    def __iter__(self) -> Iterator[Frame]:
+    def __iter__(self) -> Iterator[object]:
         # By position, not the Sequence default, which ends at the first
         # IndexError: one raised while reading a batch would end the
         # iteration early, leaving later batches unread.
         for position in range(len(self._files)):
             yield self[position]
 
-    def __getitem__(self, position: int) -> Frame:
+    def __getitem__(self, position: int) -> object:
         if isinstance(position, slice):
             raise TypeError(f"{self.label} batches are read one at a time.")
         path, sha256 = self._files[position]
