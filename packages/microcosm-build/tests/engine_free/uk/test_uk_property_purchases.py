@@ -547,8 +547,13 @@ def test_the_stage_writes_both_purchases_and_conserves_mass() -> None:
     frame = _frame()
     result = pp.impute_property_purchases(frame, targets=_frame_targets())
     household = result.frame.table("household")
-    for column in pp.PROPERTY_PURCHASES_OUTPUT_COLUMNS:
-        assert column in household.columns
+    # The stage appends its outputs in the declared order, which is the order
+    # the graph appends a node's outputs in: a frame's identity covers the
+    # order of its columns.
+    assert list(household.columns) == [
+        *frame.table("household").columns,
+        *pp.PROPERTY_PURCHASES_OUTPUT_COLUMNS,
+    ]
     assert np.all(
         household["additional_residential_property_purchased"]
         <= household["other_residential_property_value"] + 1e-6

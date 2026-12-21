@@ -1119,10 +1119,11 @@ def impute_property_purchases(
         {"household": household}, "household", stage="The property purchases stage"
     )
     receipts = []
+    outputs: dict[str, np.ndarray] = {}
     for kind in PROPERTY_PURCHASE_KINDS:
         target = targets.for_kind(kind.name)
         if target is None:
-            household[kind.output] = 0.0
+            outputs[kind.output] = np.zeros(len(household), dtype=float)
             receipts.append({"property_type": kind.name, "imputed": False})
             continue
         stock = pd.to_numeric(household[kind.stock], errors="raise").to_numpy(
@@ -1139,7 +1140,7 @@ def impute_property_purchases(
             source_ids=source_ids,
             strata=strata,
         )
-        household[kind.output] = imputation.prices
+        outputs[kind.output] = imputation.prices
         receipts.append(imputation.receipt)
     # The main home: each clone's rates fitted on its own, as the prices are,
     # then each flag drawn from its rate.
@@ -1157,8 +1158,12 @@ def impute_property_purchases(
         strata,
         facts,
     )
-    for column, values in main_residence.columns().items():
-        household[column] = values
+    outputs.update(main_residence.columns())
+    # The columns are written in the declared order, which is the order the
+    # graph appends a node's outputs in: a frame's identity covers the order
+    # of its columns, so the two routes must agree on it.
+    for column in PROPERTY_PURCHASES_OUTPUT_COLUMNS:
+        household[column] = outputs[column]
     mass = MassChangeRecord(
         entity="household",
         old_total=weights.total,

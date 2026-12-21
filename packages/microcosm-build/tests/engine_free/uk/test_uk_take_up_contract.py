@@ -65,8 +65,9 @@ def test_uk_contract_loads_and_selects_build_year_rates() -> None:
         # level the LCFS licence flag (microcosm#2040).
         0.8996,
         0.1229,
-        0.384,
-        0.0385,
+        # The two flat purchase rates left the contract with microcosm#1521:
+        # the property purchases stage draws those flags from each household's
+        # own rate.
         0.593,
         # microcosm#1373: DfE apprentices in learning at the start of 2024/25
         # (participation less starts) per head aged 19 to 24 in England.
