@@ -36,7 +36,11 @@ from microcosm.fit import qrf as fit_qrf
 from microcosm.frame import Frame, MassChangeRecord, WeightKind
 from microcosm.frame import materialize as frame_materialize
 from microcosm.frame import rules as frame_rules
-from microcosm.frame.adapters import engine_identifiers, engine_population
+from microcosm.frame.adapters import (
+    engine_identifiers,
+    engine_population,
+    engine_release,
+)
 from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
 from microcosm.frame.adapters import (
     policyengine_uk_population as uk_engine_population_declaration,
@@ -277,15 +281,17 @@ _STAGE_MODULES = {
 }
 
 # What every stage that calls the engine computes through: the adapter, which
-# runs a call whose frame carries several clones one clone at a time, and the
+# runs a call whose frame carries several clones one clone at a time, the
 # shared engine-block machinery with the UK declaration it judges each batch
-# against (microcosm#931). An edit to any of them moves the hash of every such
-# stage; test_uk_graph derives the stages from their engine calls and from
-# their transforms' engine parameter. Every stage also hashes the adapter
-# beside national_frame (_implementation_hash).
+# against (microcosm#931), and the shared functions through which that
+# machinery releases each batch's simulation (engine_release). An edit to any
+# of them moves the hash of every such stage; test_uk_graph derives the stages
+# from their engine calls and from their transforms' engine parameter. Every
+# stage also hashes the adapter beside national_frame (_implementation_hash).
 _ENGINE_MODULES = (
     uk_engine_adapter,
     engine_population,
+    engine_release,
     uk_engine_population_declaration,
 )
 # What else the injected engine computes through when those stages call it:

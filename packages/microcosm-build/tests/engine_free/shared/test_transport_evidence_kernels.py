@@ -728,7 +728,11 @@ class TestImplementationHashes:
         # imported, and with it microcosm.build.staging_storage, which
         # nothing else in the base imports, so the base held 196;
         # microcosm#1068 adds us_runtime.pension_source, which us_runtime
-        # imports, so the base now holds 197.
+        # imports, so the base now holds 197. The functions that release a
+        # finished engine simulation then moved from
+        # us_runtime.engine_lifecycle to microcosm.frame.adapters.engine_release:
+        # the bindings reach the second instead of the first, so the base
+        # still holds 197.
         # Modules the bindings later reach without the leaf are listed in
         # BINDING_MODULES_ADDED_AFTER_BASE.
         modules = set()

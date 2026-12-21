@@ -1012,11 +1012,12 @@ def _engine_stages() -> frozenset[str]:
 
 def test_every_stage_that_calls_the_engine_binds_the_engine_modules() -> None:
     """How an engine call runs, and clone by clone once a frame carries more
-    than one clone, is the adapter's, the shared engine-block machinery's and
-    the UK declaration's (microcosm#931). ``source_hash`` does not follow
-    imports, so every stage whose module calls the engine, or whose transform
-    takes one, binds all three, and no other stage binds any of them in the
-    stage table. Each such stage also binds what else the injected engine
+    than one clone, is the adapter's, the shared engine-block machinery's,
+    the shared release functions' and the UK declaration's (microcosm#931).
+    ``source_hash`` does not follow imports, so every stage whose module calls
+    the engine, or whose transform takes one, binds each of them
+    (``_ENGINE_MODULES``), and no other stage binds any of them in the stage
+    table. Each such stage also binds what else the injected engine
     computes through for it (``_ENGINE_COMPUTE_MODULES``, which the next test
     derives); another stage binds a module of that group only where its own
     transform computes through it. The one exception takes the engine only to
@@ -1097,7 +1098,7 @@ def test_the_engine_stages_bind_what_the_injected_engine_computes_through() -> N
     adds it to the walk from the transform, so the rule's tests hold what it
     reaches like any other module the stage computes through. Every engine
     stage names ``materialize``, the RulesEngine protocol's call. Together the
-    walks reach exactly the three engine modules and
+    walks reach exactly ``_ENGINE_MODULES`` and
     ``_ENGINE_COMPUTE_MODULES``: a module an engine method newly computes
     through fails here until it joins the group, which every engine stage
     binds (the test above), and so does one that leaves the group."""
@@ -1166,6 +1167,8 @@ def test_the_engine_call_scan_sees_any_receiver(tmp_path) -> None:
         # contract and savings income projection, so every stage hashes it.
         ("microcosm.frame.adapters.policyengine_uk", True),
         ("microcosm.frame.adapters.engine_population", False),
+        # Each batch's engine is released through it.
+        ("microcosm.frame.adapters.engine_release", False),
         ("microcosm.frame.adapters.policyengine_uk_population", False),
         # The adapter builds each simulation's dataset through it.
         ("microcosm.frame.materialize", False),

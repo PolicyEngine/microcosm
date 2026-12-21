@@ -5,9 +5,10 @@ and register (``test_support.microcosm_build.uk_calibration_run``): the same
 inputs the seam solved, now bound as a spine checkpoint and solved through
 ``uk.full.national_targets`` → ``uk.full.national_problem`` →
 ``uk.full.dense`` → ``uk.full.calibrated`` → ``uk.full.gates.calibrated``.
-The register materialises from the frame's own columns (no engine), the
-seam's ``measure_resolver=None`` route. The national line builds only on a
-geography-first spine of one geographic clone (microcosm#931), so the bound
+The register materialises from the frame's own columns (no engine), as
+scoring does with no resolved measures (``resolution=None``). The national
+line builds only on a geography-first spine of one geographic clone
+(microcosm#931), so the bound
 sidecar records the stand-in geography-first roster and block
 (``uk_full_build_cli.geography_first_sidecar_fields``) at the frame's clone
 count; the frame itself carries no area column, since the problem's refusal

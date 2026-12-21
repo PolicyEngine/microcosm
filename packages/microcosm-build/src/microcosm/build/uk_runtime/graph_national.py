@@ -673,9 +673,9 @@ def materialize_uk_national_rows(
     :func:`~.full_measure.resolve_uk_full_measures` runs (one block, no local
     grains), on a frame that must hold one geographic clone: the national
     line builds at K = 1 (microcosm#931). Without one (``None``) the register
-    materialises from the frame's own columns, the seam's
-    ``measure_resolver=None`` route: the hermetic tests' path, and a
-    data-only environment's.
+    materialises from the frame's own columns, as scoring does with no
+    resolved measures (``prepare_uk_target_frame`` with ``resolution=None``):
+    the hermetic tests' path, and a data-only environment's.
     """
 
     if resolver_factory is None:

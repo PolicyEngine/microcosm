@@ -391,10 +391,7 @@ from microcosm.build.us_runtime.educational_attainment import (
     us_cps_educational_attainment_signal_gate,
     with_us_cps_educational_attainment,
 )
-from microcosm.build.us_runtime.engine_lifecycle import (
-    EngineVariableModuleScope,
-    release_engine_simulation,
-)
+from microcosm.build.us_runtime.engine_lifecycle import EngineVariableModuleScope
 from microcosm.build.us_runtime.exact_k_ladder import (
     ExactKLadderCalibration,
     assert_exact_k_realized_count,
@@ -453,14 +450,10 @@ from microcosm.build.us_runtime.household_batches import (
     HouseholdBatchPlan,
     assert_group_entities_nest_in_households,
     assert_medicaid_claiming_tax_units_local,
-    automatic_gc_suspended,
     checked_batch_engine,
-    collect_batch_garbage,
-    collect_pass_garbage,
     group_to_household_positions,
     household_batch_plan,
     household_position_batches,
-    one_pass_garbage_collection,
     record_engine_branches,
     refuse_batch_population_aggregates,
     run_input_batches_here,
@@ -776,6 +769,13 @@ from microcosm.frame import (
     WeightKind,
     Weights,
     read_frame_table,
+)
+from microcosm.frame.adapters.engine_release import (
+    automatic_gc_suspended,
+    collect_batch_garbage,
+    collect_pass_garbage,
+    one_pass_garbage_collection,
+    release_engine_simulation,
 )
 from microcosm.frame.adapters.policyengine_us import (
     PolicyEngineUSEngine,

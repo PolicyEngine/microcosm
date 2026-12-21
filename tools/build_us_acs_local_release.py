@@ -397,8 +397,6 @@ from microcosm.build.us_runtime.household_batches import (
     assert_group_entities_nest_in_households,
     assert_medicaid_claiming_tax_units_local,
     checked_batch_engine,
-    collect_batch_garbage,
-    collect_pass_garbage,
     household_batch_plan,
     household_position_batches,
     select_households_by_position,
@@ -460,6 +458,10 @@ from microcosm.data.contract import (
 from microcosm.data.us_engine_variables import (
     SOI_FILER_VARIABLE,
     require_soi_filer_inputs,
+)
+from microcosm.frame.adapters.engine_release import (
+    collect_batch_garbage,
+    collect_pass_garbage,
 )
 
 if TYPE_CHECKING:
