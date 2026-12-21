@@ -2270,8 +2270,9 @@ def _reviewed_fill_failure(
 ) -> Exception | None:
     """The exception a registered column's fill raises on ``values``, if any.
 
-    Its traceback is dropped, because that would keep the rows being counted
-    in memory until the decision; a note names the column instead.
+    The tracebacks of it and of every exception chained to it are dropped,
+    because their frames would keep the rows being counted in memory until
+    the decision; a note names the column instead.
     """
 
     if (
@@ -2286,7 +2287,15 @@ def _reviewed_fill_failure(
         _filled_values(values, fill.fill_value, fill.value_type)
     except Exception as error:
         error.add_note(f"Raised by the reviewed-null fill of {entity}.{column}.")
-        return error.with_traceback(None)
+        pending, seen = [error], set()
+        while pending:
+            chained = pending.pop()
+            if chained is None or id(chained) in seen:
+                continue
+            seen.add(id(chained))
+            chained.__traceback__ = None
+            pending += [chained.__cause__, chained.__context__]
+        return error
     return None
 
 
