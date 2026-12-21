@@ -2361,9 +2361,12 @@ def decide_reviewed_fills(
     column; an unassigned ESI premium; the error, if any, that reading the
     rules raised (a missing or unreadable summary, a summary without a
     register, a register naming a declared source input, or an engine that
-    fails to list its variables); and the first failing fill of a registered
-    column with nulls. Then it writes the manifest, if given a path, and
-    refuses a null in an unregistered or declared input.
+    fails to list its variables); and then, among the registered columns with
+    nulls in that order, the first whose variable the tax-benefit system
+    lacks (``KeyError``), whose register entry has no ``missing_rows`` that
+    converts to an integer (``KeyError`` or ``ValueError``), or whose fill
+    fails. Then it writes the manifest, if given a path, and refuses a null in
+    an unregistered or declared input.
     """
 
     totals: dict[tuple[str, str], ReviewedNullCount] = {}
@@ -2464,20 +2467,20 @@ def _reviewed_filled_values(values, fill: ReviewedFill):
     conversion to the variable's type. Values without a null, such as one
     household batch of that column, first take the type a filled null of the
     column gets, so that they convert, or fail to, as the whole column does.
-    NumPy floats converted to a Boolean or float variable skip that step:
-    they give the same values either way, and the object type costs about 20
-    times as much to convert.
+    NumPy floats converted to a Boolean or float variable skip that step and
+    its null check: they give the same values either way, and the object type
+    costs about 20 times as much to convert.
     """
 
-    if not values.isna().any():
+    same_either_way = (
+        fill.value_type in (bool, float)
+        and not isinstance(values.dtype, pd.api.extensions.ExtensionDtype)
+        and values.dtype.kind == "f"
+    )
+    if not same_either_way and not values.isna().any():
         null = values.iloc[:0].reset_index(drop=True).reindex([0])
         filled_type = _filled_values(null, fill.fill_value, None).dtype
-        same_either_way = (
-            fill.value_type in (bool, float)
-            and not isinstance(values.dtype, pd.api.extensions.ExtensionDtype)
-            and values.dtype.kind == "f"
-        )
-        if filled_type != values.dtype and not same_either_way:
+        if filled_type != values.dtype:
             values = values.astype(filled_type)
     return _filled_values(values, fill.fill_value, fill.value_type)
 
