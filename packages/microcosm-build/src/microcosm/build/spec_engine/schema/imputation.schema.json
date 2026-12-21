@@ -339,6 +339,22 @@
     "immigration_status_model_target": {
      "type": "string"
     },
+    "immigration_required_predictors": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "minItems": 1,
+     "uniqueItems": true
+    },
+    "immigration_baseline_excluded_statuses": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "minItems": 1,
+     "uniqueItems": true
+    },
     "immigration_status_targets": {
      "type": "array",
      "items": {
@@ -394,6 +410,62 @@
           "mutable_rows",
           "tax_unit_link",
           "tax_unit_role"
+         ]
+        }
+       },
+       "required": [
+        "activation",
+        "contract"
+       ]
+      },
+      "humanitarian_immigration": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "activation": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "all_targets": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         },
+         "required": [
+          "all_targets"
+         ]
+        },
+        "contract": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "candidate_shortfall": {
+           "type": "string"
+          },
+          "mutable_rows": {
+           "type": "string"
+          },
+          "selection": {
+           "type": "string"
+          },
+          "target_basis": {
+           "type": "string"
+          },
+          "targets": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         },
+         "required": [
+          "candidate_shortfall",
+          "mutable_rows",
+          "selection",
+          "target_basis",
+          "targets"
          ]
         }
        },
@@ -683,6 +755,7 @@
      },
      "required": [
       "adult_care",
+      "humanitarian_immigration",
       "immigration_clock_age_bound",
       "passive_partnership_s_corp",
       "schedule_d_capital_gain_distributions",
@@ -872,10 +945,55 @@
         "source_person_key_precedence",
         "target"
        ]
+      },
+      "taxable_federal_pension_income": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "donor_filter": {
+         "const": "observed_pair_with_positive_public_dollars"
+        },
+        "enabled": {
+         "type": "boolean"
+        },
+        "encoding": {
+         "const": "federal_dollars_divided_by_public_dollars"
+        },
+        "invalid_pairs": {
+         "const": "refuse"
+        },
+        "parent": {
+         "const": "taxable_public_pension_income"
+        },
+        "positive_public_recipient": {
+         "const": "drawn_share_times_resolved_public_dollars"
+        },
+        "sha256": {
+         "$ref": "defs.schema.json#/$defs/sha256"
+        },
+        "target": {
+         "const": "taxable_federal_pension_income"
+        },
+        "zero_public_recipient": {
+         "const": "zero_without_draw"
+        }
+       },
+       "required": [
+        "donor_filter",
+        "enabled",
+        "encoding",
+        "invalid_pairs",
+        "parent",
+        "positive_public_recipient",
+        "sha256",
+        "target",
+        "zero_public_recipient"
+       ]
       }
      },
      "required": [
-      "is_pregnant"
+      "is_pregnant",
+      "taxable_federal_pension_income"
      ]
     },
     "tenure_codes": {
@@ -936,6 +1054,8 @@
     "donor_combined_components",
     "group_optional_names",
     "housing",
+    "immigration_baseline_excluded_statuses",
+    "immigration_required_predictors",
     "immigration_status_model_target",
     "immigration_status_targets",
     "post_transfer_features",
@@ -3423,6 +3543,92 @@
                   "seam"
                  ]
                 },
+                "donor_level_pin": {
+                 "type": "object",
+                 "additionalProperties": false,
+                 "properties": {
+                  "rule": {
+                   "type": "string"
+                  },
+                  "schema_version": {
+                   "type": "integer"
+                  },
+                  "scope": {
+                   "type": "string"
+                  },
+                  "excluded_output_classes": {
+                   "type": "array",
+                   "items": {
+                    "type": "string"
+                   }
+                  },
+                  "joint_outputs": {
+                   "type": "object",
+                   "additionalProperties": {
+                    "type": "array",
+                    "items": {
+                     "type": "string"
+                    }
+                   }
+                  },
+                  "unit": {
+                   "type": "string"
+                  },
+                  "legs": {
+                   "type": "string"
+                  },
+                  "level": {
+                   "type": "string"
+                  },
+                  "weights": {
+                   "type": "object",
+                   "additionalProperties": false,
+                   "properties": {
+                    "donor": {
+                     "type": "string"
+                    },
+                    "arm": {
+                     "type": "string"
+                    }
+                   },
+                   "required": [
+                    "donor",
+                    "arm"
+                   ]
+                  },
+                  "leg_the_donor_lacks": {
+                   "type": "string"
+                  },
+                  "leg_the_arm_lacks": {
+                   "type": "string"
+                  },
+                  "channel": {
+                   "type": "string"
+                  },
+                  "seam": {
+                   "type": "string"
+                  },
+                  "receipt_min_carriers": {
+                   "type": "integer"
+                  }
+                 },
+                 "required": [
+                  "rule",
+                  "schema_version",
+                  "scope",
+                  "excluded_output_classes",
+                  "joint_outputs",
+                  "unit",
+                  "legs",
+                  "level",
+                  "weights",
+                  "leg_the_donor_lacks",
+                  "leg_the_arm_lacks",
+                  "channel",
+                  "seam",
+                  "receipt_min_carriers"
+                 ]
+                },
                 "worker_execution": {
                  "x-spec-surface": "execution_profile",
                  "type": "object",
@@ -3510,6 +3716,7 @@
                 "invocation_mode",
                 "tail_bound_quantiles",
                 "recipient_share_bound",
+                "donor_level_pin",
                 "worker_execution"
                ]
               },

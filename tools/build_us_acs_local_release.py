@@ -212,7 +212,10 @@ from microcosm.build.stage_cost_model import (
     StageCostModelError,
     load_stage_cost_model,
 )
-from microcosm.build.stage_resource_use import stage_resource_use_block
+from microcosm.build.stage_resource_use import (
+    StageResourceFile,
+    stage_resource_use_block,
+)
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
 from microcosm.build.us_runtime.acs_local_aca_take_up import (
@@ -4507,11 +4510,11 @@ def _finalize_columns() -> dict[str, tuple[str, ...]]:
     """The calibrated H5 columns finalize's checks read, per entity table.
 
     Every check finalize runs reads only these columns, ids and memberships
-    (always loaded) and the household weights; the second evaluation of the
-    same checks through the check registry calls the same functions. Some
-    columns are read only when the file stores them (``weeks_worked``,
-    ``AGEP``, ``ssi_reported``, ``tract_geoid``, ``VEH``, ``state_fips``):
-    loaded when stored, absent otherwise, as in the whole load. The
+    (always loaded) and the household weights. The loader includes
+    ``weeks_worked``, ``AGEP``, ``ssi_reported``, ``tract_geoid``, ``VEH``,
+    ``state_fips`` and the survey evidence (``PRCITSHP``, ``PENATVTY``,
+    ``PEINUSYR``, ``A_AGE``, ``CIT``, ``POBP``, ``YOEP``) when stored,
+    leaving them absent otherwise, as in the whole load. The
     block-location columns are listed whether or not the staging run used the
     block rule, so the list does not depend on the ladder.
     """
@@ -4545,9 +4548,15 @@ def _finalize_columns() -> dict[str, tuple[str, ...]]:
             if entity == "person"
         ),
         "HINS3",
-        # Immigration labels, entry clock and measured citizenship.
+        # Immigration labels, entry clock and ASEC and ACS cohort evidence.
         *ACS_LOCAL_IMMIGRATION_COLUMNS,
+        "PRCITSHP",
+        "PENATVTY",
+        "PEINUSYR",
+        "A_AGE",
         "CIT",
+        "POBP",
+        "YOEP",
         # Work disability: flags, ACS difficulty items and SSI amounts.
         *ACS_LOCAL_DISABILITY_COLUMNS,
         *ACS_DISABILITY_ITEMS,
@@ -6484,6 +6493,7 @@ def do_materialize(
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
+    _require_local_pensions(staging_summary)
     _require_staging_engine(staging_summary)
     # microcosm#1661: the donor's REVIEWED_DONOR_LINEAGES entry is required
     # from calibrate on, not here. Materialize writes nothing the entry
@@ -6516,6 +6526,9 @@ def do_materialize(
     frame, take_up, sampling = _staging_rung(
         args, staging_summary, staging_sha256=staging_sha
     )
+    # Even on a sampled rung every stored column is present here. Check the
+    # actual person schema before the first engine pass.
+    _require_local_pensions(staging_summary, frame.table("person").columns)
     gc.collect()
     log(
         f"loaded staging frame households={frame.n('household')} "
@@ -7643,6 +7656,7 @@ def do_calibrate(args) -> None:
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
+    _require_local_pensions(staging_summary)
     # microcosm#1661: and a donor of another lineage whose inherited
     # limitations nobody reviewed. Calibrate fixes the commit package accepts,
     # so the entry must be in the checkout before the solve starts.
@@ -8790,6 +8804,7 @@ def _write_calibrated_artifact(
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
+    _require_local_pensions(staging_summary)
     ssi_medicaid, ssi_medicaid_path = _recorded_ssi_medicaid_take_up(
         identity, args.checkpoint_dir
     )
@@ -8799,6 +8814,7 @@ def _write_calibrated_artifact(
         args.staging_h5, expected_sha256=identity["staging_sha256"]
     )
     try:
+        _require_local_pensions(staging_summary, staging.columns("person"))
         frame = _staging_frame_for_calibrated_write(staging)
         loaded_columns = {
             entity: list(frame.table(entity).columns) for entity in frame.entities
@@ -12027,9 +12043,9 @@ def _require_local_immigration(staging_summary: dict) -> dict:
     the H5. A summary without both is a pre-#1020 staging run, whose ACS
     persons would all be default-filled citizens with a valid SSN and whose
     entry clocks would all be the engine default of 5 years. A receipt whose
-    worker and student targets are not the donor residual
+    targets are not the donor residuals
     (:func:`acs_local_immigration_receipt_failures`) predates the #1052
-    review and is refused too.
+    review or the microcosm#767 humanitarian residuals and is refused too.
     """
 
     receipt = staging_summary.get("acs_local_immigration")
@@ -12052,7 +12068,7 @@ def _require_local_immigration(staging_summary: dict) -> dict:
     if failures:
         raise SystemExit(
             "The staging summary's ACS local immigration receipt does not "
-            "target the donor residual (microcosm#1052 review): "
+            "target the donor residuals (microcosm#1052 review, microcosm#767): "
             + "; ".join(failures)
             + ". Re-run staging (tools/build_us_acs_multispine_base.py) with "
             "the current builder."
@@ -12134,6 +12150,42 @@ def _require_local_income_transfer(staging_summary: dict) -> dict:
             "builder."
         )
     return receipt
+
+
+def _require_local_pensions(
+    staging_summary: dict, person_columns: Sequence[str] | None = None
+) -> None:
+    """Check the shared pension transfer before loading, then the stored schema."""
+
+    coverage = staging_summary.get("transfer_coverage")
+    registered = (
+        coverage.get("registered_inputs") if isinstance(coverage, dict) else None
+    )
+    orchestration = staging_summary.get("orchestration")
+    provenance = (
+        orchestration.get("provenance") if isinstance(orchestration, dict) else None
+    )
+    inputs = provenance.get("imputed_inputs") if isinstance(provenance, dict) else None
+    transferred = {
+        entry["column"]
+        for entry in (inputs if isinstance(inputs, list) else ())
+        if isinstance(entry, dict)
+        and entry.get("entity") == "person"
+        and isinstance(entry.get("column"), str)
+        and entry.get("unmodeled_recipient_rows") == 0
+    }
+    for column in ("taxable_public_pension_income", "taxable_federal_pension_income"):
+        if (
+            not isinstance(registered, list)
+            or column not in registered
+            or column not in transferred
+            or (person_columns is not None and column not in person_columns)
+        ):
+            raise SystemExit(
+                f"ACS staging requires {column} in the person table and its "
+                "transfer receipt. Rebuild staging with "
+                "tools/build_us_acs_multispine_base.py."
+            )
 
 
 def _require_local_ssi_disability(staging_summary: dict) -> dict:
@@ -12634,9 +12686,12 @@ def do_finalize(args) -> None:
     # microcosm#1020: refuse immigration labels or entry clocks that are
     # missing, all-CITIZEN or all at the engine default on either spine,
     # labels that contradict measured ACS CIT citizenship, and a file outside
-    # the non-citizen and undocumented-anchor bands.
+    # the non-citizen, undocumented-anchor and humanitarian-stock bands
+    # (microcosm#767).
     immigration_gate = _battery_evaluate(
-        "us_local_immigration", EvidenceContext(frame=frame), stage_outcomes
+        "us_local_immigration",
+        EvidenceContext(frame=frame, artifacts={"time_period": PERIOD}),
+        stage_outcomes,
     )
     # microcosm#1021: refuse ACS disability flags that are missing, constant,
     # or not the native ACS difficulty items on the packaged bytes, or a
@@ -13801,7 +13856,7 @@ def do_package(
         else resource_plans
     )
     stage_resource_use = stage_resource_use_block(
-        _stage_resource_entries(args.checkpoint_dir)
+        _stage_resource_file(args.checkpoint_dir).entries()
     )
     build_manifest = {
         "build_id": build_id,
@@ -14519,42 +14574,11 @@ STAGE_RESOURCE_USE_FILENAME = "stage_resource_use.json"
 _STAGES_IN_ORDER = ("materialize", "calibrate", "qa", "finalize", "package")
 
 
-def _stage_resource_entries(checkpoint_dir: Path) -> list[dict]:
-    """The checkpoint's stage entries, in the order the stages ended.
-
-    They are run metadata: a file that can't be read, or holds anything but
-    a list of entries, warns and counts as none, and no stage stops for it.
-    """
-    path = checkpoint_dir / STAGE_RESOURCE_USE_FILENAME
-    if not path.is_file():
-        return []
-    try:
-        entries = json.loads(path.read_text())
-    except (OSError, ValueError) as error:
-        entries = error
-    if isinstance(entries, list) and all(isinstance(entry, dict) for entry in entries):
-        return entries
-    print(
-        f"warning: {path} holds no list of stage entries "
-        f"({type(entries).__name__}: {entries}); the stages ended before this "
-        "run are not recorded.",
-        file=sys.stderr,
-    )
-    return []
-
-
-def _write_stage_resource_entries(checkpoint_dir: Path, entries: list[dict]) -> None:
-    path = checkpoint_dir / STAGE_RESOURCE_USE_FILENAME
-    staged = path.with_name(f".{path.name}.tmp")
-    staged.write_text(json.dumps(entries, indent=1))
-    staged.replace(path)
-
-
-def _add_stage_resource_entry(checkpoint_dir: Path, entry: dict) -> None:
-    """Keep an ended stage's entry in the checkpoint."""
-    _write_stage_resource_entries(
-        checkpoint_dir, [*_stage_resource_entries(checkpoint_dir), entry]
-    )
+def _stage_resource_file(checkpoint_dir: Path) -> StageResourceFile:
+    """The checkpoint's figures file. A file that can't be read, or holds
+    anything but a list of entries, warns and counts as none, and no stage
+    stops for it: the entries are run metadata."""
+    return StageResourceFile(checkpoint_dir / STAGE_RESOURCE_USE_FILENAME)
 
 
 def _report_local_pool(telemetry, stage_name: str, record: dict[str, object]) -> None:
@@ -14594,18 +14618,15 @@ def _start_local_stage(telemetry, args, stage: str) -> None:
     entries of ``stage`` and of every stage after it, which this run replaces,
     are dropped first.
     """
-    replaced = set(_STAGES_IN_ORDER[_STAGES_IN_ORDER.index(stage) :])
-    entries = _stage_resource_entries(args.checkpoint_dir)
-    kept = [entry for entry in entries if entry.get("stage_id") not in replaced]
-    if kept != entries:
-        try:
-            _write_stage_resource_entries(args.checkpoint_dir, kept)
-        except OSError as error:
-            print(
-                f"warning: {STAGE_RESOURCE_USE_FILENAME} could not be rewritten "
-                f"({type(error).__name__}: {error}); the stage runs.",
-                file=sys.stderr,
-            )
+    replaced = _STAGES_IN_ORDER[_STAGES_IN_ORDER.index(stage) :]
+    try:
+        _stage_resource_file(args.checkpoint_dir).drop_stages(replaced)
+    except OSError as error:
+        print(
+            f"warning: {STAGE_RESOURCE_USE_FILENAME} could not be rewritten "
+            f"({type(error).__name__}: {error}); the stage runs.",
+            file=sys.stderr,
+        )
     telemetry.transition_stage(stage)
 
 
@@ -14708,8 +14729,9 @@ def main(argv: list[str] | None = None) -> int:
     ) as telemetry:
         args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         if telemetry.stage_resources is not None:
+            # No reading listener: the manifests hold ended stages only.
             telemetry.stage_resources.add_stage_end_listener(
-                functools.partial(_add_stage_resource_entry, args.checkpoint_dir)
+                _stage_resource_file(args.checkpoint_dir).add
             )
         invocation = InvocationPlans(
             args.checkpoint_dir / RESOURCE_PLANS_FILENAME,

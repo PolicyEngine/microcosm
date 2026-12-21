@@ -395,7 +395,7 @@ def test_the_support_clip_receipt_gives_the_frames_clone_count(
             "nhs_budget": 1.0,
         },
     )
-    monkeypatch.setattr(module, "etb_donor_uprating", lambda _stage: ({}, {}))
+    monkeypatch.setattr(module, "etb_donor_aging_plan", lambda _stage: None)
     monkeypatch.setattr(module, "clean_etb_services_table", lambda raw, **_: raw)
     monkeypatch.setattr(module, "recipient_predictors", lambda *_: pd.DataFrame())
     monkeypatch.setattr(module, "_qrf_seed", lambda _stage: 0)
@@ -471,7 +471,7 @@ def test_stage_transform_records_its_mass_conservation_receipt(
             "nhs_budget": 1.0,
         },
     )
-    monkeypatch.setattr(module, "etb_donor_uprating", lambda _stage: ({}, {}))
+    monkeypatch.setattr(module, "etb_donor_aging_plan", lambda _stage: None)
     monkeypatch.setattr(module, "clean_etb_services_table", lambda raw, **_: raw)
     monkeypatch.setattr(module, "recipient_predictors", lambda *_: pd.DataFrame())
     monkeypatch.setattr(module, "_qrf_seed", lambda _stage: 0)

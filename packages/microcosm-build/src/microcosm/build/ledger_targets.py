@@ -349,6 +349,12 @@ class LedgerTargetReference:
         if self.value_operation == "linear_combination":
             _validate_linear_combination_operands(self.name, self.value_operands)
         if self.value_operation == "scaled_by_ratio":
+            if self.expected_member_count is not None:
+                raise ValueError(
+                    f"LedgerTargetReference {self.name!r}: scaled_by_ratio "
+                    "declares expected_member_count on its operands, not on the "
+                    "top-level reference."
+                )
             _validate_scaled_by_ratio_operands(self.name, self.value_operands)
         if self.value_operation == ROLLED_FORWARD_BY_RATIO:
             _validate_rolled_forward_operands(self.name, self.value_operands)
@@ -937,15 +943,56 @@ def target_spec_from_ledger_reference(
             "require an aggregating value_operation, got "
             f"{reference.value_operation!r}."
         )
+    if reference.value_operation == "scaled_by_ratio":
+        base_n, num_n, den_n = _scaled_by_ratio_member_counts(reference)
+        expected_total = base_n + num_n + den_n
+        if len(facts) != expected_total:
+            raise ValueError(
+                f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                f"requires {expected_total} facts ({base_n} base, "
+                f"{num_n} numerator, {den_n} denominator), got {len(facts)}."
+            )
+    else:
+        base_n = num_n = den_n = 0
     numeric_values = []
     operand_facts = (
         sum(_window_ratio_operand_counts(reference))
         if reference.value_operation == CALENDAR_YEAR_WINDOW_SCALED_BY_RATIO
         else 0
     )
+    scaled_ratio_selectors = (
+        _scaled_by_ratio_operand_selectors(reference)
+        if reference.value_operation == "scaled_by_ratio"
+        else ()
+    )
+    scaled_ratio_pinned = (
+        _scaled_by_ratio_operands_pin_period(reference)
+        if reference.value_operation == "scaled_by_ratio"
+        else False
+    )
     for index, member in enumerate(facts):
         if reference.value_operation == ALLOCATED_RESIDUAL_BY_RATIO:
             _validate_window_ratio_operand_fact(member, reference)
+        elif reference.value_operation == "scaled_by_ratio":
+            if index < base_n:
+                if reference.ledger_selector and not _fact_matches_selector(
+                    member, reference.ledger_selector
+                ):
+                    raise ValueError(
+                        f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                        "resolved base fact disagrees with its declared selector."
+                    )
+                _validate_resolved_reference_fact(member, reference)
+            else:
+                selector = scaled_ratio_selectors[0 if index < base_n + num_n else 1]
+                if not _fact_matches_selector(member, selector):
+                    raise ValueError(
+                        f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                        "resolved operand disagrees with its declared selector."
+                    )
+                if not scaled_ratio_pinned:
+                    _validate_reference_period(member, reference)
+                _validate_window_ratio_operand_fact(member, reference)
         elif (
             reference.value_operation == ROLLED_FORWARD_BY_RATIO
             and index >= len(facts) - 2
@@ -976,6 +1023,59 @@ def target_spec_from_ledger_reference(
         else:
             numeric_values.append(_numeric_fact_value(member, reference))
         _validate_fact_aggregation(member, reference)
+    if reference.value_operation == "scaled_by_ratio":
+        if base_n > 1:
+            _assert_scaled_by_ratio_operand_members(
+                reference,
+                "base",
+                reference.ledger_selector,
+                reference.ledger_selector,
+                list(facts[:base_n]),
+            )
+        if num_n > 1:
+            _assert_scaled_by_ratio_operand_members(
+                reference,
+                "numerator",
+                reference.value_operands[1],
+                scaled_ratio_selectors[0],
+                list(facts[base_n : base_n + num_n]),
+            )
+        if den_n > 1:
+            _assert_scaled_by_ratio_operand_members(
+                reference,
+                "denominator",
+                reference.value_operands[2],
+                scaled_ratio_selectors[1],
+                list(facts[base_n + num_n :]),
+            )
+        base_periods = {
+            (_str_at(fact, "period", "type"), _period_key(fact))
+            for fact in facts[:base_n]
+        }
+        if len(base_periods) != 1:
+            raise ValueError(
+                f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                "base facts must resolve at the same period."
+            )
+        if scaled_ratio_pinned:
+            ratio_periods = {
+                (_str_at(fact, "period", "type"), _period_key(fact))
+                for fact in facts[base_n:]
+            }
+            if len(ratio_periods) != 1:
+                raise ValueError(
+                    f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                    "numerator and denominator operands must resolve at the same period."
+                )
+        else:
+            all_periods = {
+                (_str_at(fact, "period", "type"), _period_key(fact)) for fact in facts
+            }
+            if len(all_periods) != 1:
+                raise ValueError(
+                    f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                    "operands must resolve at the same period as the base cell."
+                )
 
     value_metadata: dict[str, str] = {}
     if reference.value_operation in MONTHLY_WINDOW_OPERATIONS:
@@ -1068,7 +1168,7 @@ def target_spec_from_ledger_reference(
     # numerator and denominator translate its value, they do not relocate it,
     # so the hierarchy and label read the base alone.
     identity_facts = (
-        (representative_fact,)
+        facts[:base_n]
         if reference.value_operation == "scaled_by_ratio"
         else tuple(
             member
@@ -1140,7 +1240,7 @@ def target_spec_from_ledger_reference(
                 representative_fact,
                 fact_key=_fact_key(representative_fact),
             ),
-            **_multi_fact_reference_metadata(facts),
+            **_multi_fact_reference_metadata(facts, reference_name=reference.name),
             **publication_metadata,
             **_diagnostic_target_label_metadata(identity_facts, target_period=period),
             "ledger_resolved_assertion": _fact_assertion(representative_fact),
@@ -1168,19 +1268,48 @@ def _scaled_by_ratio_value(
     inflate it. Every input and the ratio are recorded on the spec.
     """
 
-    base, numerator, denominator = numeric_values
+    if reference.value_operation == "scaled_by_ratio":
+        base_n, num_n, den_n = _scaled_by_ratio_member_counts(reference)
+    else:
+        base_n, num_n, den_n = 1, 1, 1
+    base_values = numeric_values[:base_n]
+    numerator_values = numeric_values[base_n : base_n + num_n]
+    denominator_values = numeric_values[base_n + num_n : base_n + num_n + den_n]
+    base = base_values[0] if len(base_values) == 1 else math.fsum(base_values)
+    numerator = (
+        numerator_values[0]
+        if len(numerator_values) == 1
+        else math.fsum(numerator_values)
+    )
+    denominator = (
+        denominator_values[0]
+        if len(denominator_values) == 1
+        else math.fsum(denominator_values)
+    )
     if not math.isfinite(denominator) or denominator <= 0:
         raise ValueError(
             f"Ledger target reference {reference.name!r}: scaled_by_ratio "
             f"denominator {denominator!r} must be a finite positive value."
         )
+    max_ratio = (
+        float(reference.value_operands[0]["max_ratio"])
+        if reference.value_operation == "scaled_by_ratio"
+        and "max_ratio" in reference.value_operands[0]
+        else 1.0
+    )
     ratio = numerator / denominator
-    if not math.isfinite(ratio) or ratio <= 0 or ratio > 1:
+    if not math.isfinite(ratio) or ratio <= 0 or ratio > max_ratio:
+        if max_ratio == 1.0:
+            raise ValueError(
+                f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                f"produced ratio {ratio!r} from numerator {numerator!r} and "
+                f"denominator {denominator!r}; a translated cell is a subset "
+                "share of the published cell, so the ratio must lie in (0, 1]."
+            )
         raise ValueError(
             f"Ledger target reference {reference.name!r}: scaled_by_ratio "
             f"produced ratio {ratio!r} from numerator {numerator!r} and "
-            f"denominator {denominator!r}; a translated cell is a subset "
-            "share of the published cell, so the ratio must lie in (0, 1]."
+            f"denominator {denominator!r}; ratio must lie in (0, {max_ratio:g}]."
         )
     value = base * ratio
     if not math.isfinite(value) or value < 0:
@@ -1188,12 +1317,15 @@ def _scaled_by_ratio_value(
             f"Ledger target reference {reference.name!r}: scaled_by_ratio "
             f"produced invalid value {value!r}."
         )
-    return value, {
+    metadata = {
         "ledger_value_base": repr(float(base)),
         "ledger_value_numerator": repr(float(numerator)),
         "ledger_value_denominator": repr(float(denominator)),
         "ledger_value_ratio": repr(float(ratio)),
     }
+    if max_ratio != 1.0:
+        metadata["ledger_value_max_ratio"] = repr(float(max_ratio))
+    return value, metadata
 
 
 def _rolled_forward_by_ratio_value(
@@ -1369,12 +1501,16 @@ def _validate_fact_aggregation(
         )
 
 
-def _multi_fact_reference_metadata(facts: tuple[object, ...]) -> dict[str, str]:
+def _multi_fact_reference_metadata(
+    facts: tuple[object, ...],
+    *,
+    reference_name: str | None = None,
+) -> dict[str, str]:
     if len(facts) == 1:
         return {}
     member_keys = tuple(_fact_key(fact) or _source_record_id(fact) for fact in facts)
     payload = json.dumps(member_keys, separators=(",", ":"))
-    varying_dimensions = _varying_dimension_ids(facts)
+    varying_dimensions = _varying_dimension_ids(facts, reference_name=reference_name)
     return {
         "ledger_member_fact_count": str(len(facts)),
         "ledger_member_aggregate_fact_keys": payload,
@@ -1420,7 +1556,7 @@ def _calibration_hierarchy(
                 label=geography_label,
                 level=geography_level,
             ),
-            dimensions=_inherited_dimensions(facts),
+            dimensions=_inherited_dimensions(facts, reference_name=reference.name),
             target=HierarchyNode(
                 id=reference.name,
                 label=_target_label(
@@ -1480,7 +1616,7 @@ def _calibration_hierarchy(
             label=geography_label,
             level=geography_level,
         ),
-        dimensions=_inherited_dimensions(facts),
+        dimensions=_inherited_dimensions(facts, reference_name=reference.name),
         target=HierarchyNode(
             id=reference.name,
             label=target_label,
@@ -1539,26 +1675,12 @@ def _validate_chronicle_hierarchy_labels(
             fact, fact_id=fact_id, reference_name=reference_name
         )
 
-        raw_dimensions = _dimensions(fact)
-        dimensions = {str(key): value for key, value in raw_dimensions.items()}
-        groupby_id = _str_at(fact, "layout", "groupby_dimension").strip()
-        groupby_value_id = _str_at(fact, "layout", "groupby_value_id").strip()
-        if groupby_id and groupby_value_id:
-            dimensions.setdefault(groupby_id, groupby_value_id)
+        dimensions = _effective_dimensions(
+            fact, fact_id=fact_id, reference_name=reference_name
+        )
 
-        for dimension_id, value in dimensions.items():
-            labels = {
-                str(label).strip()
-                for label in (
-                    _mapping_value(fact, "dimension_labels", dimension_id),
-                    (
-                        _at(fact, "layout", "groupby_dimension_label")
-                        if dimension_id == groupby_id
-                        else None
-                    ),
-                )
-                if label is not None and str(label).strip()
-            }
+        for dimension_id, value_id in dimensions.items():
+            labels = _fact_dimension_labels(fact, dimension_id)
             if len(labels) != 1:
                 raise LedgerHierarchyMetadataError(
                     f"Ledger target reference {reference_name!r}: Chronicle fact "
@@ -1567,24 +1689,7 @@ def _validate_chronicle_hierarchy_labels(
                 )
             dimension_labels.setdefault(dimension_id, set()).update(labels)
 
-            value_id = _dimension_value_id(value)
-            value_labels = {
-                str(label).strip()
-                for label in (
-                    _nested_mapping_value(
-                        fact,
-                        "dimension_value_labels",
-                        dimension_id,
-                        value_id,
-                    ),
-                    (
-                        _at(fact, "layout", "groupby_value_label")
-                        if dimension_id == groupby_id and value_id == groupby_value_id
-                        else None
-                    ),
-                )
-                if label is not None and str(label).strip()
-            }
+            value_labels = _fact_dimension_value_labels(fact, dimension_id, value_id)
             if len(value_labels) != 1:
                 raise LedgerHierarchyMetadataError(
                     f"Ledger target reference {reference_name!r}: Chronicle fact "
@@ -1674,7 +1779,11 @@ def _requires_microcosm_target_label(
     )
 
 
-def _inherited_dimensions(facts: tuple[object, ...]) -> tuple[HierarchyDimension, ...]:
+def _inherited_dimensions(
+    facts: tuple[object, ...],
+    *,
+    reference_name: str | None = None,
+) -> tuple[HierarchyDimension, ...]:
     """Return dimensions constant across all facts in deterministic order.
 
     The group-by dimension's value takes its source position as its
@@ -1682,35 +1791,29 @@ def _inherited_dimensions(facts: tuple[object, ...]) -> tuple[HierarchyDimension
     dimensions' values none.
     """
 
-    common = _common_dimensions(facts)
+    common = _common_dimensions(facts, reference_name=reference_name)
     dimensions: list[HierarchyDimension] = []
     groupby_id = _constant_text(facts, "layout", "groupby_dimension")
     groupby_value_id = _constant_text(facts, "layout", "groupby_value_id")
-    if groupby_id and groupby_value_id:
-        raw_value = common.pop(groupby_id, groupby_value_id)
+    if groupby_id and groupby_value_id and groupby_id in common:
+        value_id = common.pop(groupby_id)
         dimensions.append(
             HierarchyDimension(
                 id=groupby_id,
-                label=(
-                    _constant_text(facts, "layout", "groupby_dimension_label")
-                    or _dimension_label(facts, groupby_id)
-                ),
-                value_id=_dimension_value_id(groupby_value_id),
-                value_label=(
-                    _constant_text(facts, "layout", "groupby_value_label")
-                    or _dimension_value_label(facts, groupby_id, raw_value)
-                ),
+                label=_dimension_label(facts, groupby_id),
+                value_id=value_id,
+                value_label=_dimension_value_label(facts, groupby_id, value_id),
                 value_rank=_groupby_value_rank(facts),
             )
         )
     for dimension_id in sorted(common):
-        value = common[dimension_id]
+        value_id = common[dimension_id]
         dimensions.append(
             HierarchyDimension(
                 id=dimension_id,
                 label=_dimension_label(facts, dimension_id),
-                value_id=_dimension_value_id(value),
-                value_label=_dimension_value_label(facts, dimension_id, value),
+                value_id=value_id,
+                value_label=_dimension_value_label(facts, dimension_id, value_id),
             )
         )
     return tuple(dimensions)
@@ -1739,38 +1842,73 @@ def _groupby_value_rank(facts: tuple[object, ...]) -> int | None:
     return ordinal
 
 
-def _common_dimensions(facts: tuple[object, ...]) -> dict[str, object]:
-    first = {str(key): value for key, value in _dimensions(facts[0]).items()}
+def _effective_dimensions(
+    fact: object,
+    *,
+    fact_id: str | None = None,
+    reference_name: str | None = None,
+) -> dict[str, str]:
+    """Return a fact's canonical dimensions merged with its layout group-by."""
+
+    dimensions = {
+        str(key): _dimension_value_id(value) for key, value in _dimensions(fact).items()
+    }
+    groupby_id = _str_at(fact, "layout", "groupby_dimension").strip()
+    groupby_value_id = _str_at(fact, "layout", "groupby_value_id").strip()
+    if groupby_id and groupby_value_id:
+        existing = dimensions.get(groupby_id, _ABSENT)
+        if existing is not _ABSENT and existing != groupby_value_id:
+            resolved_fact_id = (
+                fact_id or _fact_key(fact) or _source_record_id(fact) or "<unknown>"
+            )
+            prefix = (
+                f"Ledger target reference {reference_name!r}: "
+                if reference_name
+                else ""
+            )
+            raise LedgerHierarchyMetadataError(
+                f"{prefix}Chronicle fact {resolved_fact_id!r} dimension "
+                f"{groupby_id!r} has conflicting values between dimensions "
+                f"({existing!r}) and layout.groupby_value_id "
+                f"({groupby_value_id!r})."
+            )
+        dimensions[groupby_id] = groupby_value_id
+    return dimensions
+
+
+def _common_dimensions(
+    facts: tuple[object, ...],
+    *,
+    reference_name: str | None = None,
+) -> dict[str, str]:
+    if not facts:
+        return {}
+    per_fact = [
+        _effective_dimensions(fact, reference_name=reference_name) for fact in facts
+    ]
+    first = per_fact[0]
     return {
-        key: value
-        for key, value in first.items()
-        if all(
-            key in _dimensions(fact) and _dimensions(fact)[key] == value
-            for fact in facts[1:]
-        )
+        key: value_id
+        for key, value_id in first.items()
+        if all(dims.get(key, _ABSENT) == value_id for dims in per_fact[1:])
     }
 
 
-def _varying_dimension_ids(facts: tuple[object, ...]) -> list[str]:
+def _varying_dimension_ids(
+    facts: tuple[object, ...],
+    *,
+    reference_name: str | None = None,
+) -> list[str]:
     if len(facts) < 2:
         return []
-    dimension_ids = sorted(
-        {str(key) for fact in facts for key in _dimensions(fact).keys()}
-    )
+    per_fact = [
+        _effective_dimensions(fact, reference_name=reference_name) for fact in facts
+    ]
+    dimension_ids = sorted({key for dims in per_fact for key in dims})
     return [
         dimension_id
         for dimension_id in dimension_ids
-        if len(
-            {
-                json.dumps(
-                    _dimensions(fact).get(dimension_id),
-                    sort_keys=True,
-                    separators=(",", ":"),
-                )
-                for fact in facts
-            }
-        )
-        > 1
+        if len({dims.get(dimension_id, _ABSENT) for dims in per_fact}) > 1
     ]
 
 
@@ -1779,13 +1917,50 @@ def _constant_text(facts: tuple[object, ...], *path: str) -> str:
     return next(iter(values)) if len(values) == 1 else ""
 
 
-def _dimension_label(facts: tuple[object, ...], dimension_id: str) -> str:
-    labels = {
+def _fact_dimension_labels(fact: object, dimension_id: str) -> set[str]:
+    groupby_id = _str_at(fact, "layout", "groupby_dimension").strip()
+    return {
         str(label).strip()
-        for fact in facts
-        for label in (_mapping_value(fact, "dimension_labels", dimension_id),)
+        for label in (
+            _mapping_value(fact, "dimension_labels", dimension_id),
+            (
+                _at(fact, "layout", "groupby_dimension_label")
+                if dimension_id == groupby_id
+                else None
+            ),
+        )
         if label is not None and str(label).strip()
     }
+
+
+def _fact_dimension_value_labels(
+    fact: object, dimension_id: str, value_id: str
+) -> set[str]:
+    groupby_id = _str_at(fact, "layout", "groupby_dimension").strip()
+    groupby_value_id = _str_at(fact, "layout", "groupby_value_id").strip()
+    return {
+        str(label).strip()
+        for label in (
+            _nested_mapping_value(
+                fact,
+                "dimension_value_labels",
+                dimension_id,
+                value_id,
+            ),
+            (
+                _at(fact, "layout", "groupby_value_label")
+                if dimension_id == groupby_id and value_id == groupby_value_id
+                else None
+            ),
+        )
+        if label is not None and str(label).strip()
+    }
+
+
+def _dimension_label(facts: tuple[object, ...], dimension_id: str) -> str:
+    labels: set[str] = set()
+    for fact in facts:
+        labels.update(_fact_dimension_labels(fact, dimension_id))
     if len(labels) != 1:
         raise LedgerHierarchyMetadataError(
             f"Chronicle dimension {dimension_id!r} requires exactly one "
@@ -1797,21 +1972,11 @@ def _dimension_label(facts: tuple[object, ...], dimension_id: str) -> str:
 def _dimension_value_label(
     facts: tuple[object, ...], dimension_id: str, value: object
 ) -> str:
-    labels = {
-        str(label).strip()
-        for fact in facts
-        for label in (
-            _nested_mapping_value(
-                fact,
-                "dimension_value_labels",
-                dimension_id,
-                _dimension_value_id(value),
-            ),
-        )
-        if label is not None and str(label).strip()
-    }
+    value_id = _dimension_value_id(value)
+    labels: set[str] = set()
+    for fact in facts:
+        labels.update(_fact_dimension_value_labels(fact, dimension_id, value_id))
     if len(labels) != 1:
-        value_id = _dimension_value_id(value)
         raise LedgerHierarchyMetadataError(
             f"Chronicle dimension {dimension_id!r} value {value_id!r} requires "
             "exactly one non-empty label across selected facts, got "
@@ -2418,6 +2583,27 @@ _SCALED_BY_RATIO_INHERITED_SELECTOR_KEYS = (
 )
 
 
+def _scaled_by_ratio_member_counts(
+    reference: LedgerTargetReference,
+) -> tuple[int, int, int]:
+    """Expected fact counts for (base, numerator, denominator)."""
+    return (
+        int(reference.value_operands[0].get("expected_member_count") or 1),
+        int(reference.value_operands[1].get("expected_member_count") or 1),
+        int(reference.value_operands[2].get("expected_member_count") or 1),
+    )
+
+
+def _scaled_by_ratio_operands_pin_period(reference: LedgerTargetReference) -> bool:
+    """Whether both ratio operands explicitly pin their own non-empty period."""
+    return len(reference.value_operands) == 3 and all(
+        isinstance(operand, Mapping)
+        and bool(operand.get("period_type"))
+        and operand.get("period_value") not in {None, ""}
+        for operand in reference.value_operands[1:]
+    )
+
+
 def _validate_scaled_by_ratio_operands(
     name: str, operands: tuple[Mapping[str, object], ...]
 ) -> None:
@@ -2431,20 +2617,79 @@ def _validate_scaled_by_ratio_operands(
             f"ordered {'/'.join(SCALED_BY_RATIO_OPERAND_ROLES)} operands, got "
             f"{roles!r}."
         )
-    base_overrides = {key for key in operands[0] if key != "role"}
+    base_overrides = {
+        key
+        for key in operands[0]
+        if key not in {"role", "expected_member_count", "max_ratio"}
+    }
     if base_overrides:
         raise ValueError(
             f"LedgerTargetReference {name!r}: the scaled_by_ratio base operand "
             "is the reference's own selector and takes no overrides, got "
             f"{sorted(base_overrides)!r}."
         )
+    base_count = operands[0].get("expected_member_count")
+    if base_count is not None and (
+        isinstance(base_count, bool)
+        or not isinstance(base_count, int)
+        or base_count <= 0
+    ):
+        raise ValueError(
+            f"LedgerTargetReference {name!r}: scaled_by_ratio base "
+            "expected_member_count must be a positive integer."
+        )
+    if "max_ratio" in operands[0]:
+        max_ratio = operands[0]["max_ratio"]
+        if (
+            isinstance(max_ratio, bool)
+            or not isinstance(max_ratio, (int, float))
+            or not math.isfinite(float(max_ratio))
+            or not 1.0 < float(max_ratio) <= ROLLED_FORWARD_RATIO_BOUNDS[1]
+        ):
+            raise ValueError(
+                f"LedgerTargetReference {name!r}: scaled_by_ratio base "
+                f"max_ratio must be a finite number in (1, {ROLLED_FORWARD_RATIO_BOUNDS[1]:g}]."
+            )
+    pin_states = []
     for operand in operands[1:]:
-        selector = {key for key in operand if key != "role"}
+        role = operand.get("role")
+        has_type = "period_type" in operand
+        has_value = "period_value" in operand
+        if has_type != has_value:
+            raise ValueError(
+                f"LedgerTargetReference {name!r}: scaled_by_ratio operand "
+                f"{role!r} must pin both period_type and period_value or neither."
+            )
+        pin_states.append(
+            (has_type, operand.get("period_type"), operand.get("period_value"))
+        )
+        count = operand.get("expected_member_count")
+        if count is not None and (
+            isinstance(count, bool) or not isinstance(count, int) or count <= 0
+        ):
+            raise ValueError(
+                f"LedgerTargetReference {name!r}: scaled_by_ratio {role} "
+                "expected_member_count must be a positive integer."
+            )
+        selector = {
+            key for key in operand if key not in {"role", "expected_member_count"}
+        }
         if not selector:
             raise ValueError(
                 f"LedgerTargetReference {name!r}: scaled_by_ratio operand "
-                f"{operand.get('role')!r} needs at least one selector field."
+                f"{role!r} needs at least one selector field."
             )
+    if (
+        pin_states[0][0]
+        and pin_states[1][0]
+        and bool(pin_states[0][1])
+        and bool(pin_states[1][1])
+        and pin_states[0][1:] != pin_states[1][1:]
+    ):
+        raise ValueError(
+            f"LedgerTargetReference {name!r}: scaled_by_ratio numerator and "
+            "denominator must pin the same period."
+        )
 
 
 def _validate_rolled_forward_operands(
@@ -3430,7 +3675,11 @@ def _scaled_by_ratio_operand_selectors(
     return tuple(
         {
             **inherited,
-            **{str(key): value for key, value in operand.items() if key != "role"},
+            **{
+                str(key): value
+                for key, value in operand.items()
+                if key not in {"role", "expected_member_count"}
+            },
         }
         for operand in reference.value_operands[1:]
     )
@@ -3449,7 +3698,11 @@ def _rolled_forward_operand_selectors(
     return tuple(
         {
             **inherited,
-            **{str(key): value for key, value in operand.items() if key != "role"},
+            **{
+                str(key): value
+                for key, value in operand.items()
+                if key not in {"role", "expected_member_count"}
+            },
         }
         for operand in reference.value_operands[1:]
     )
@@ -3721,36 +3974,173 @@ def _resolve_scaled_by_ratio_reference_facts(
     them. All three must resolve exactly once at the same period.
     """
 
-    base = _latest_period_selector_match(reference, eligible_matches)
-    if base is None:
-        raise ValueError(
-            f"Ledger target reference {reference.name!r}: scaled_by_ratio base "
-            f"cell did not resolve exactly once ({len(eligible_matches)} "
-            "eligible matches)."
+    base_expected = reference.value_operands[0].get("expected_member_count")
+    if base_expected is not None:
+        if not eligible_matches:
+            raise ValueError(
+                f"Ledger target reference {reference.name!r}: scaled_by_ratio base "
+                f"matched no eligible facts (expected {base_expected})."
+            )
+        latest_base_period = max(_period_key(fact) for fact in eligible_matches)
+        base_selected = [
+            fact for fact in eligible_matches if _period_key(fact) == latest_base_period
+        ]
+        if len(base_selected) != base_expected:
+            raise ValueError(
+                f"Ledger target reference {reference.name!r}: scaled_by_ratio base "
+                f"expected {base_expected} facts, got {len(base_selected)}."
+            )
+        _assert_scaled_by_ratio_operand_members(
+            reference,
+            "base",
+            reference.ledger_selector,
+            reference.ledger_selector,
+            base_selected,
         )
-    resolved: list[object] = [base]
+        base_selected.sort(
+            key=lambda fact: str(_fact_key(fact) or _source_record_id(fact))
+        )
+        resolved: list[object] = list(base_selected)
+        base_n = len(base_selected)
+    else:
+        base = _latest_period_selector_match(reference, eligible_matches)
+        if base is None:
+            raise ValueError(
+                f"Ledger target reference {reference.name!r}: scaled_by_ratio base "
+                f"cell did not resolve exactly once ({len(eligible_matches)} "
+                "eligible matches)."
+            )
+        resolved = [base]
+        base_n = 1
+    pinned_ratio_period = _scaled_by_ratio_operands_pin_period(reference)
     for operand, selector in zip(
         reference.value_operands[1:],
         _scaled_by_ratio_operand_selectors(reference),
         strict=True,
     ):
         matches = [fact for fact in facts if _fact_matches_selector(fact, selector)]
-        eligible = _eligible_selector_matches(reference, matches)
-        match = _latest_period_selector_match(reference, eligible)
-        if match is None:
+        if pinned_ratio_period:
+            eligible = [fact for fact in matches if _assertion_allowed(reference, fact)]
+        else:
+            eligible = _eligible_selector_matches(reference, matches)
+        expected_members = operand.get("expected_member_count")
+        if expected_members is not None:
+            if not eligible:
+                raise ValueError(
+                    f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                    f"operand {operand.get('role')!r} matched no eligible facts "
+                    f"(expected {expected_members})."
+                )
+            latest_period = max(_period_key(fact) for fact in eligible)
+            selected = [fact for fact in eligible if _period_key(fact) == latest_period]
+            if len(selected) != expected_members:
+                raise ValueError(
+                    f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                    f"operand {operand.get('role')!r} expected {expected_members} "
+                    f"facts, got {len(selected)}."
+                )
+            _assert_scaled_by_ratio_operand_members(
+                reference, str(operand.get("role")), operand, selector, selected
+            )
+            selected.sort(
+                key=lambda fact: str(_fact_key(fact) or _source_record_id(fact))
+            )
+            resolved.extend(selected)
+        else:
+            match = _latest_period_selector_match(reference, eligible)
+            if match is None:
+                raise ValueError(
+                    f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                    f"operand {operand.get('role')!r} did not resolve exactly once "
+                    f"({len(eligible)} eligible matches)."
+                )
+            resolved.append(match)
+    if pinned_ratio_period:
+        ratio_periods = {
+            (_str_at(fact, "period", "type"), _period_key(fact))
+            for fact in resolved[base_n:]
+        }
+        if len(ratio_periods) != 1:
             raise ValueError(
                 f"Ledger target reference {reference.name!r}: scaled_by_ratio "
-                f"operand {operand.get('role')!r} did not resolve exactly once "
-                f"({len(eligible)} eligible matches)."
+                "numerator and denominator operands must resolve at the same period."
             )
-        resolved.append(match)
-    periods = {_period_key(fact) for fact in resolved}
-    if len(periods) != 1:
+    else:
+        periods = {
+            (_str_at(fact, "period", "type"), _period_key(fact)) for fact in resolved
+        }
+        if len(periods) != 1:
+            raise ValueError(
+                f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                "operands must resolve at the same period as the base cell."
+            )
+    return tuple(resolved)
+
+
+def _assert_scaled_by_ratio_operand_members(
+    reference: LedgerTargetReference,
+    role: str,
+    operand: Mapping[str, object],
+    selector: Mapping[str, object],
+    selected: list[object],
+) -> None:
+    """Verify 1-to-1 per-member resolution on every list-valued operand pin."""
+    checked_list_pins = 0
+    for pin_key, values in operand.items():
+        if pin_key in {
+            "role",
+            "expected_member_count",
+            "dimensions",
+            "dimension_values",
+        }:
+            continue
+        if isinstance(values, (list, tuple)):
+            checked_list_pins += 1
+            if len(set(values)) != len(values):
+                raise ValueError(
+                    f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                    f"{role} lists duplicate {pin_key!r} values."
+                )
+            for member in values:
+                member_selector = {**selector, pin_key: member}
+                hits = sum(
+                    _fact_matches_selector(fact, member_selector) for fact in selected
+                )
+                if hits != 1:
+                    raise ValueError(
+                        f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                        f"{role} member {pin_key}={member!r} matched {hits} facts "
+                        "(expected 1)."
+                    )
+    dim_values = operand.get("dimension_values")
+    if isinstance(dim_values, Mapping):
+        for dim, values in dim_values.items():
+            if isinstance(values, (list, tuple)):
+                checked_list_pins += 1
+                if len(set(values)) != len(values):
+                    raise ValueError(
+                        f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                        f"{role} lists duplicate dimension {dim!r} values."
+                    )
+                for member in values:
+                    member_dims = {**dict(dim_values), dim: member}
+                    member_selector = {**selector, "dimension_values": member_dims}
+                    hits = sum(
+                        _fact_matches_selector(fact, member_selector)
+                        for fact in selected
+                    )
+                    if hits != 1:
+                        raise ValueError(
+                            f"Ledger target reference {reference.name!r}: scaled_by_ratio "
+                            f"{role} dimension {dim}={member!r} matched {hits} facts "
+                            "(expected 1)."
+                        )
+    if len(selected) > 1 and checked_list_pins == 0:
         raise ValueError(
             f"Ledger target reference {reference.name!r}: scaled_by_ratio "
-            "operands must resolve at the same period as the base cell."
+            f"{role} with {len(selected)} members requires at least one "
+            "list-valued member pin."
         )
-    return tuple(resolved)
 
 
 def _validate_linear_combination_operands(

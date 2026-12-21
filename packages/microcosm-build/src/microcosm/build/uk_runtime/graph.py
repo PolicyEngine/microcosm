@@ -395,7 +395,8 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
         )
     )
     | _GEOGRAPHIC_CLONE_LINEAGE,
-    "frs_household_draws": _GEOGRAPHIC_CLONE_LINEAGE,
+    # One identity-keyed uniform: the stage reads the household id alone.
+    "frs_household_draws": frozenset(),
     # The BRMA, in frs_brma's place: one engine materialization of
     # LHA_category over the whole frame, as frs_brma's, so its surface is
     # open (microcosm#931).
@@ -461,6 +462,12 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
             # Each geographic clone's purchases are fitted on their own
             # (microcosm#1815).
             ("household", "household_clone_index"),
+            # The main home's purchase probability reads the owner's home
+            # and the reference person's age (microcosm#1521).
+            ("household", "tenure_type"),
+            ("household", "main_residence_value"),
+            ("person", "age"),
+            ("person", "is_household_head"),
         }
     ),
     # The NTS band model materializes an engine predictor (household gross
@@ -1238,14 +1245,6 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         _Cell("person", "is_apprentice", "bool"),
     ),
     "frs_household_draws": (
-        *_cells(
-            "household",
-            (
-                "main_residential_property_purchased_is_first_home",
-                "property_purchased",
-            ),
-            "bool",
-        ),
         # The Warm Home Discount receipt draw the engine reads as a stored
         # input (microcosm#1815).
         _Cell("household", "warm_home_discount_random_draw", "float64"),
@@ -1327,12 +1326,17 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         ("property_income", "property_finance_costs", "property_rental_income"),
     ),
     # Annual purchases from each kind of property stock (uk-data#573).
-    "property_purchases": _cells(
-        "household",
-        (
-            "additional_residential_property_purchased",
-            "non_residential_property_purchased",
+    # The main home's two rates and the two flags drawn from them
+    # (microcosm#1521).
+    "property_purchases": (
+        _Cell("household", "additional_residential_property_purchased", "float64"),
+        _Cell("household", "main_residence_first_purchase_share", "float64"),
+        _Cell("household", "main_residence_purchase_probability", "float64"),
+        _Cell(
+            "household", "main_residential_property_purchased_is_first_home", "bool"
         ),
+        _Cell("household", "non_residential_property_purchased", "float64"),
+        _Cell("household", "property_purchased", "bool"),
     ),
     "lcfs_consumption": (
         *_cells(

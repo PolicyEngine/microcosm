@@ -3763,20 +3763,19 @@ def _consumption_basis_gate(
     """Every LCFS spend column is on the declared base year's prices.
 
     Checks on the receipts of the steps that set the spend levels
-    (microcosm#1113). The donor uprating must end at the declared year and
-    carry every diary spend column from the April-to-March diary year, placed
-    on the calendar-year index at three quarters and one quarter, not by a
-    full year's step, which would land a quarter past the calendar year. The
-    energy prices' and the energy level's periods, the bus prices' re-pricing
-    year and the road-fuel level's period must all be the declared calendar
-    year. policyengine-uk can then project every column from the H5's year
-    with no per-column bases. A step whose receipt is absent fails the check.
+    (microcosm#1113). The donor aging must end at the declared year and carry
+    every diary spend column from the April-to-March diary year, placed on
+    the calendar-year index at three quarters and one quarter, not by a full
+    year's step, which would land a quarter past the calendar year; each
+    column's recorded factor must be its destination level over its placed
+    level. The energy prices' and the energy level's periods, the bus prices'
+    re-pricing year and the road-fuel level's period must all be the declared
+    calendar year. policyengine-uk can then project every column from the
+    H5's year with no per-column bases. A step whose receipt is absent fails
+    the check.
     """
 
-    from microcosm.build.uk_runtime.donor_uprating import (
-        FROM_WINDOW_FISCAL_YEAR,
-        UK_FISCAL_YEAR_CALENDAR_WEIGHTS,
-    )
+    from microcosm.build.uk_runtime.donor_aging import UK_FISCAL_YEAR_CALENDAR_WEIGHTS
     from microcosm.build.uk_runtime.lcfs_consumption import (
         UK_LCFS_DIARY_PRICE_COLUMNS,
     )
@@ -3802,67 +3801,90 @@ def _consumption_basis_gate(
     def period_of(block: Mapping[str, object]) -> tuple[object, object]:
         return (block.get("period_type"), block.get("period_value"))
 
-    uprating = receipt("donor_uprating")
-    if uprating is not None:
-        if uprating.get("to_period") != period_value:
+    def number(value: object) -> float | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return float(value)
+
+    aging = receipt("donor_aging")
+    if aging is not None:
+        if aging.get("to_period") != period_value:
             failures.append(
-                f"{stage}: the donor uprating moves the diary to "
-                f"{uprating.get('to_period')!r}, not {period_value}."
+                f"{stage}: the donor aging moves the diary to "
+                f"{aging.get('to_period')!r}, not {period_value}."
             )
-        bridge = uprating.get("fiscal_year_bridge")
-        bridge = bridge if isinstance(bridge, Mapping) else {}
-        weights = (bridge.get("start_year_weight"), bridge.get("next_year_weight"))
-        columns = uprating.get("columns")
-        columns = columns if isinstance(columns, Mapping) else {}
-        full_step = [
-            column
-            for column in UK_LCFS_DIARY_PRICE_COLUMNS
-            if not isinstance(columns.get(column), Mapping)
-            or columns[column].get("from_window") != FROM_WINDOW_FISCAL_YEAR
-        ]
-        bridged = not full_step and weights == UK_FISCAL_YEAR_CALENDAR_WEIGHTS
-        found["donor_uprating"] = (
-            "calendar_year" if bridged else "fiscal_year",
-            uprating.get("to_period"),
-        )
-        # The recorded factor must be the bridge's: after / base, where base is
-        # the declared mix of the starting and following years (the #1167
-        # re-review's nit).
-        off_bridge = []
+        lineage = aging.get("lineage")
+        lineage = lineage if isinstance(lineage, Mapping) else {}
+        legs: dict[str, Mapping[str, object]] = {}
+        groups = aging.get("groups")
+        for group in groups if isinstance(groups, list) else []:
+            if not isinstance(group, Mapping):
+                continue
+            group_lineage = lineage.get(group.get("group"))
+            group_lineage = group_lineage if isinstance(group_lineage, Mapping) else {}
+            if len(group_lineage) != 1:
+                continue
+            (leg,) = group_lineage.values()
+            if not isinstance(leg, Mapping):
+                continue
+            for member in group.get("members") or ():
+                legs[str(member)] = leg
+        full_step: list[str] = []
+        off_bridge_weights: list[str] = []
+        off_destination: list[str] = []
+        off_factor: list[str] = []
         for column in UK_LCFS_DIARY_PRICE_COLUMNS:
-            entry = columns.get(column)
-            if not isinstance(entry, Mapping):
+            leg = legs.get(column)
+            placed = leg.get("from") if leg is not None else None
+            if not isinstance(placed, Mapping) or "fiscal_years" not in placed:
+                full_step.append(column)
                 continue
-            after, base, factor = (
-                entry.get("after"),
-                entry.get("base"),
-                entry.get("factor"),
-            )
-            if not all(
-                isinstance(v, (int, float)) and not isinstance(v, bool)
-                for v in (after, base, factor)
+            bridge = placed.get("fiscal_year_bridge")
+            bridge = bridge if isinstance(bridge, Mapping) else {}
+            weights = (bridge.get("start_year_weight"), bridge.get("next_year_weight"))
+            if weights != UK_FISCAL_YEAR_CALENDAR_WEIGHTS:
+                off_bridge_weights.append(column)
+            destination = leg.get("to")
+            destination = destination if isinstance(destination, Mapping) else {}
+            if destination.get("calendar_year") != period_value:
+                off_destination.append(column)
+            before = number(placed.get("level"))
+            after = number(destination.get("level"))
+            factor = number(leg.get("factor"))
+            if (
+                before is None
+                or after is None
+                or factor is None
+                or before <= 0
+                or abs(factor - after / before) > 1e-9 * max(1.0, abs(factor))
             ):
-                continue
-            if base <= 0 or abs(
-                float(factor) - float(after) / float(base)
-            ) > 1e-9 * max(1.0, abs(float(factor))):
-                off_bridge.append(column)
-        if off_bridge:
-            failures.append(
-                f"{stage}: the donor uprating's recorded factor is not after / base "
-                f"for {off_bridge}."
-            )
+                off_factor.append(column)
+        bridged = not (full_step or off_bridge_weights or off_destination)
+        found["donor_aging"] = (
+            "calendar_year" if bridged else "fiscal_year",
+            aging.get("to_period"),
+        )
         if full_step:
             failures.append(
-                f"{stage}: the donor uprating does not carry {full_step} from "
+                f"{stage}: the donor aging does not carry {full_step} from "
                 "the April-to-March diary year, so a full year's step leaves "
                 f"them a quarter past calendar {period_value}."
             )
-        elif weights != UK_FISCAL_YEAR_CALENDAR_WEIGHTS:
+        if off_bridge_weights:
             failures.append(
-                f"{stage}: the donor uprating places the diary year on the "
-                f"calendar-year index at {weights}, not "
-                f"{UK_FISCAL_YEAR_CALENDAR_WEIGHTS}."
+                f"{stage}: the donor aging places the diary year of "
+                f"{off_bridge_weights} on the calendar-year index at other "
+                f"weights than {UK_FISCAL_YEAR_CALENDAR_WEIGHTS}."
+            )
+        if off_destination:
+            failures.append(
+                f"{stage}: the donor aging moves {off_destination} to another "
+                f"year than calendar {period_value}."
+            )
+        if off_factor:
+            failures.append(
+                f"{stage}: the donor aging's recorded factor is not after / base "
+                f"for {off_factor}."
             )
     energy = receipt("energy_pricing")
     if energy is not None:

@@ -2829,7 +2829,13 @@ def test_reviewed_null_fill_refuses_to_default_fill_immigration(tmp_path) -> Non
 
 
 def _residual_controls(**worker_overrides) -> dict:
-    """A donor-residual controls block (microcosm#1052 review)."""
+    """A donor-residual controls block (microcosm#1052 review, microcosm#767).
+
+    The humanitarian block carries one entry per packaged stock draw, each
+    targeted at its donor residual.
+    """
+
+    from microcosm.build.us_runtime.immigration import us_immigration_controls
 
     def status(control: float, donor: float, assigned: float) -> dict:
         return {
@@ -2840,15 +2846,21 @@ def _residual_controls(**worker_overrides) -> dict:
             "pooled_total": donor + assigned,
         }
 
+    humanitarian = {}
+    for draw in us_immigration_controls().humanitarian:
+        entry = status(draw.target, 0.4 * draw.target, 0.6 * draw.target)
+        entry["target"] = entry.pop("control")
+        humanitarian[draw.label] = entry
     return {
-        "method": "national_control_minus_donor_pooled_delivered",
+        "method": "national_control_minus_donor_pooled_delivered_v2",
         "statuses": {
             "undocumented_workers": {
-                **status(8.3e6, 3.0e6, 5.3e6),
+                **status(9.7e6, 3.0e6, 6.7e6),
                 **worker_overrides,
             },
             "undocumented_students": status(4.08e5, 1.0e5, 3.08e5),
         },
+        "humanitarian": humanitarian,
     }
 
 
@@ -2896,7 +2908,28 @@ def _staging_immigration_summary(**overrides) -> dict:
             acs_local_immigration={
                 "issue": "microcosm#1020",
                 "assigned_sha256": "b" * 64,
-                "controls": _residual_controls(residual=8.3e6 * 2 / 3),
+                "controls": _residual_controls(residual=9.7e6 * 2 / 3),
+            }
+        ),
+        _staging_immigration_summary(
+            acs_local_immigration={
+                "issue": "microcosm#1020",
+                "assigned_sha256": "b" * 64,
+                "controls": {
+                    **_residual_controls(),
+                    "method": "national_control_minus_donor_pooled_delivered",
+                },
+            }
+        ),
+        _staging_immigration_summary(
+            acs_local_immigration={
+                "issue": "microcosm#1020",
+                "assigned_sha256": "b" * 64,
+                "controls": {
+                    key: value
+                    for key, value in _residual_controls().items()
+                    if key != "humanitarian"
+                },
             }
         ),
     ],
@@ -2910,6 +2943,8 @@ def _staging_immigration_summary(**overrides) -> dict:
         "no-digest",
         "pre-1052-review-share-scaled",
         "targets-not-the-donor-residual",
+        "pre-767-no-humanitarian-residuals",
+        "no-humanitarian-block",
     ],
 )
 def test_immigration_consumers_refuse_a_staging_run_without_the_stage(summary):
@@ -3614,14 +3649,28 @@ def _spm_unit_receipt(**overrides) -> dict:
 
 
 def _staging_spm_unit_summary(**overrides) -> dict:
-    """A current staging run through the SPM-unit split (microcosm#1023)."""
+    """A current staging run with the SPM-unit split and shared pension transfer."""
 
+    pensions = ["taxable_public_pension_income", "taxable_federal_pension_income"]
     summary = _staging_receipt_anchor_summary(
         acs_local_spm_units=_spm_unit_receipt(),
         acs_local_spm_units_gate={
             "name": "acs_local_spm_unit_signal",
             "passed": True,
             "failures": [],
+        },
+        transfer_coverage={"registered_inputs": pensions},
+        orchestration={
+            "provenance": {
+                "imputed_inputs": [
+                    {
+                        "entity": "person",
+                        "column": column,
+                        "unmodeled_recipient_rows": 0,
+                    }
+                    for column in pensions
+                ]
+            }
         },
     )
     summary.update(overrides)
@@ -3770,6 +3819,71 @@ def test_consumer_export_refuses_a_pre_spm_unit_staging_before_loading_it(
             {"acs_local_take_up": _TAKE_UP_RECEIPT},
             {},
             code=_STARTED_CODE,
+        )
+
+
+@pytest.mark.parametrize("missing", ["register", "receipt", "schema"])
+def test_materialize_requires_federal_pension(tmp_path, monkeypatch, missing) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(_materialize_argv(tmp_path))
+    summary = _staging_spm_unit_summary(
+        engine_versions={"policyengine_us": module._installed_engine_version()}
+    )
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    module._require_local_pensions(summary, [public, federal])
+    if missing == "register":
+        summary["transfer_coverage"]["registered_inputs"].remove(federal)
+    elif missing == "receipt":
+        summary["orchestration"]["provenance"]["imputed_inputs"].pop()
+    module._staging_summary_path(args).write_text(json.dumps(summary))
+    monkeypatch.setattr(
+        module, "state_admin_surface", lambda *a, **k: module.AdminSurface([], [], {})
+    )
+    for name in (
+        "population_ladder_input",
+        "require_one_label_per_geography",
+        "acs_local_ssi_medicaid_take_up_targets",
+        "acs_local_aca_take_up_targets",
+        "acs_local_snap_take_up_targets",
+        "_local_materialize_workers",
+    ):
+        monkeypatch.setattr(module, name, lambda *a, **k: None)
+    hashed = []
+    monkeypatch.setattr(module, "_sha256", lambda path: hashed.append(path))
+    person = pd.DataFrame({public: [800.0], federal: [200.0]})
+    if missing == "schema":
+        person = person.drop(columns=federal)
+    frame = SimpleNamespace(table=lambda entity: person)
+    monkeypatch.setattr(module, "_staging_rung", lambda *a, **k: (frame, {}, {}))
+    with pytest.raises(SystemExit, match=f"{federal}.*Rebuild staging"):
+        module.do_materialize(args)
+    # A missing receipt must stop the run before it hashes or loads anything.
+    assert bool(hashed) == (missing == "schema")
+
+
+def test_calibrated_writer_refuses_public_only_staging(tmp_path, monkeypatch) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(_calibrate_argv(tmp_path))
+    module._staging_summary_path(args).write_text(
+        json.dumps(_staging_spm_unit_summary())
+    )
+    for name in (
+        "_recorded_ssi_medicaid_take_up",
+        "_recorded_aca_take_up",
+        "_recorded_snap_take_up",
+    ):
+        monkeypatch.setattr(module, name, lambda *a: ({}, None))
+    staging = SimpleNamespace(
+        columns=lambda entity: ["taxable_public_pension_income"], close=lambda: None
+    )
+    monkeypatch.setattr(
+        module, "_open_staging_for_calibrated_write", lambda *a, **k: staging
+    )
+    identity = {"acs_local_take_up": _TAKE_UP_RECEIPT, "staging_sha256": "synthetic"}
+    with pytest.raises(SystemExit, match="taxable_federal_pension_income.*Rebuild"):
+        module._write_calibrated_artifact(
+            args, np.ones(1), identity, {}, code=_STARTED_CODE
         )
 
 
@@ -6852,18 +6966,19 @@ def _stub_local_immigration_gate(module, monkeypatch, *, passed=True) -> None:
 
     from microcosm.build.gates import GateResult
 
-    monkeypatch.setattr(
-        module,
-        "acs_local_immigration_signal_gate",
-        lambda frame: GateResult(
+    def gate(frame, *, time_period):
+        # The release grades the cohort evidence at its own period.
+        assert time_period == module.PERIOD
+        return GateResult(
             name="acs_local_immigration_signal",
             passed=passed,
             failures=()
             if passed
             else ("acs_2024_1yr: ssn_card_type is constant 'CITIZEN'",),
             details={},
-        ),
-    )
+        )
+
+    monkeypatch.setattr(module, "acs_local_immigration_signal_gate", gate)
 
 
 def _stub_local_work_disability_gate(
@@ -10222,6 +10337,10 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
     monkeypatch.setattr(module, "calibrate_surface", recording_solve)
 
     class StagingRead:
+        def columns(self, entity):
+            assert entity == "person"
+            return ["taxable_public_pension_income", "taxable_federal_pension_income"]
+
         def require_unchanged(self):
             pass
 
@@ -11076,6 +11195,8 @@ def _write_calibrated(
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
+        # This block location fixture has no pension columns.
+        "_require_local_pensions",
     ):
         monkeypatch.setattr(module, name, lambda *a, **k: None)
     monkeypatch.setattr(
@@ -11783,6 +11904,11 @@ def _every_checked_column_frame(*, conditional: bool, asec_record_type: bool = F
     persons = len(person_households)
     person_spines = [household_spines[household - 1] for household in person_households]
     acs = np.asarray([spine == "acs_2024_1yr" for spine in person_spines])
+    # The first donor entered in 2007 (PEINUSYR 20) at age 15. Using the
+    # mapped age instead of A_AGE puts that donor outside the DACA cohort.
+    ages = np.array([33, 35, 8, 16, 35, 70] * 2)
+    citizenship = np.array([5, 1, 1, 1, 1, 1] * 2)
+    birthplace = np.where(citizenship == 5, 200, 6)
 
     def strings(values):
         return pd.array(values, dtype=pd.StringDtype("python", na_value=np.nan))
@@ -11804,7 +11930,7 @@ def _every_checked_column_frame(*, conditional: bool, asec_record_type: bool = F
         "weekly_hours_worked_before_lsr": generator.choice([0.0, 20.0, 40.0], persons),
         "hours_worked_last_week": generator.choice([0.0, 18.0, 41.0], persons),
         "weeks_worked": generator.choice([0.0, 26.0, 52.0], persons),
-        "age": generator.choice([8.0, 16.0, 35.0, 70.0], persons),
+        "age": ages,
         "AGEP": np.where(
             acs, generator.choice([8.0, 16.0, 35.0, 70.0], persons), np.nan
         ),
@@ -11814,15 +11940,19 @@ def _every_checked_column_frame(*, conditional: bool, asec_record_type: bool = F
         "takes_up_wic_if_eligible": np.arange(persons) % 3 == 0,
         "HINS3": np.where(acs, generator.choice([1.0, 2.0], persons), np.nan),
         "ssn_card_type": strings(
-            generator.choice(["CITIZEN", "NONE", "OTHER_NON_CITIZEN"], persons)
+            ["NON_CITIZEN_VALID_EAD"] + ["CITIZEN"] * 5 + ["NONE"] + ["CITIZEN"] * 5
         ),
         "immigration_status_str": strings(
-            generator.choice(
-                ["CITIZEN", "LEGAL_PERMANENT_RESIDENT", "UNDOCUMENTED"], persons
-            )
+            ["DACA"] + ["CITIZEN"] * 5 + ["UNDOCUMENTED"] + ["CITIZEN"] * 5
         ),
-        "years_since_us_entry": generator.choice([2.0, 5.0, 30.0], persons),
-        "CIT": np.where(acs, generator.choice([1.0, 4.0, 5.0], persons), np.nan),
+        "years_since_us_entry": np.where(citizenship == 5, 17.0, ages),
+        "PRCITSHP": np.where(acs, np.nan, citizenship),
+        "PENATVTY": np.where(acs, np.nan, birthplace),
+        "PEINUSYR": np.where(acs, np.nan, np.where(citizenship == 5, 20, 0)),
+        "A_AGE": np.where(acs, np.nan, [32, *ages[1:]]),
+        "CIT": np.where(acs, citizenship, np.nan),
+        "POBP": np.where(acs, birthplace, np.nan),
+        "YOEP": np.where(acs & (citizenship == 5), 2007.0, np.nan),
         "is_disabled": flags(0.2),
         "is_blind": flags(0.05),
         **{
@@ -12007,7 +12137,9 @@ def _finalize_checks(module):
         "take-up": lambda frame: with_declared_thresholds(
             module.acs_local_take_up_signal_gate, "us_local_take_up"
         )(frame),
-        "immigration": lambda frame: module.acs_local_immigration_signal_gate(frame),
+        "immigration": lambda frame: module.acs_local_immigration_signal_gate(
+            frame, time_period=module.PERIOD
+        ),
         "work disability": lambda frame: module.acs_local_work_disability_signal_gate(
             frame, receipt=None, require_weeks_worked=False
         ),
@@ -12092,7 +12224,15 @@ def test_finalize_and_package_checks_give_the_whole_loads_results(
     assert set(loaded.table("person").columns) < set(whole.table("person").columns)
     assert "employment_income" not in set(loaded.table("person").columns)
     for name, check in checks.items():
-        assert _check_outcome(check, loaded) == _check_outcome(check, whole), name
+        actual = _check_outcome(check, loaded)
+        assert actual == _check_outcome(check, whole), name
+        if name == "immigration":
+            # Two identical evidence failures would also compare equal.
+            details = json.loads(actual)["details"]["file"]["details"]
+            cohort = details["evidence_derived_status_compatibility"]
+            assert cohort["daca_rows"] == 1
+            assert cohort["invalid_rows"] == 0
+            assert details["humanitarian_draw_achieved"]
 
 
 #: Listed columns whose absence no check's result on the comparison fixture

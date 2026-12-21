@@ -55,7 +55,11 @@ COMPANY_CARS_STAGE_OPERATIONS: tuple[dict[str, Any], ...] = (
         "yes_code": 1,
         "car_code": 1,
         "electric_code": 4,
-        "price_year": 2021,
+    },
+    {
+        "kind": "age_donor_columns",
+        "spec": "donor_aging.json",
+        "plan": "company_cars",
     },
     {
         "kind": "assign_company_car_fuel_types",
