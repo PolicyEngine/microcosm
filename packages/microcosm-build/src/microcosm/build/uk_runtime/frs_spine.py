@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -1044,7 +1046,38 @@ def _read_pinned_tab(
     return harmonise_frs_tab(converted, derived)
 
 
-#: The text pandas reads as true or false by default.
+#: Integer text of 16 or more digits. ``pd.to_numeric`` converts some such
+#: text to a float one or two steps from the one pandas' typed read of the
+#: file gives, so a column holding any is converted by that typed read.
+_LONG_INTEGER_TEXT = r"^\s*[+-]?\d{16,}\s*$"
+
+#: Characters a one-column re-read would take as a field or row boundary.
+_BOUNDARY_TEXT = r"[\t\r\n]"
+
+
+def _typed_read_of_text(values: pd.Series) -> pd.Series:
+    """``values`` converted as pandas' typed read of the file converts them.
+
+    The column's text is read again, one value per row, by the same parser
+    with the same type rules (``low_memory=False``, as the old selective read
+    used), then converted to numbers with ``errors="coerce"``. A missing value
+    is an empty row. A value holding a tab or a line break is not a number,
+    so it is read as other text that is not a number.
+    """
+
+    text = values.astype(object).where(values.notna(), "")
+    text = text.where(~values.fillna("").str.contains(_BOUNDARY_TEXT), "x")
+    parsed = pd.read_csv(
+        io.StringIO("\n".join(text.tolist()) + "\n"),
+        header=None,
+        names=["value"],
+        sep="\t",
+        quoting=csv.QUOTE_NONE,
+        skip_blank_lines=False,
+        low_memory=False,
+    )["value"]
+    parsed.index = values.index
+    return pd.to_numeric(parsed, errors="coerce")
 
 
 def _numeric_columns(text: pd.DataFrame) -> pd.DataFrame:
@@ -1056,7 +1089,9 @@ def _numeric_columns(text: pd.DataFrame) -> pd.DataFrame:
     no value is missing; with one missing it holds 1.0, 0.0 and NaN. Text
     with spaces around it is not true or false text. Every other column's
     text converts as pandas' own parse would: numbers to numbers, any other
-    text (a field of spaces, a date) to NaN.
+    text (a field of spaces, a date) to NaN. A column holding integer text of
+    16 or more digits goes through that typed read (``_typed_read_of_text``),
+    so each value gets the same float as there.
     """
 
     converted = {}
@@ -1075,6 +1110,8 @@ def _numeric_columns(text: pd.DataFrame) -> pd.DataFrame:
                     index=values.index,
                 )
             )
+        elif len(truth_values) and values[present].str.match(_LONG_INTEGER_TEXT).any():
+            converted[name] = _typed_read_of_text(values)
         else:
             converted[name] = pd.to_numeric(values, errors="coerce")
     return pd.DataFrame(converted, index=text.index)

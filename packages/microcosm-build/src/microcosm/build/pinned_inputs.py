@@ -166,7 +166,7 @@ def read_pinned_columns(
     The file is checked against ``entry`` first (:func:`verify_pinned_file`).
     Each of ``columns`` is matched to the header's names without regard to
     case, and must match exactly one of them: a name the header lacks, or
-    gives more than once in any case, is refused, naming it as requested. The
+    gives more than once in any case, is refused, naming it in lower case. The
     named columns are read as text ``block_rows`` rows at a time, so a column
     whose values turn from numbers to text partway through reads like any
     other, and each column's blocks are joined in row order. The result holds
