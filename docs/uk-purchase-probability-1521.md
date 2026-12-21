@@ -184,14 +184,22 @@ Before it computes a rate, the stage refuses:
 
 ## The gates
 
-**The take-up signal gates move with the flags; their bounds do not change.**
-The stage gate that held the two flat flags near their contract rates is now
+**The take-up check moves with the flags, and it is a diagnostic.** The stage
+gate that held the two flat flags near their contract rates is now
 `uk_stage_property_purchases_take_up_signal` (it was
-`uk_stage_frs_household_draws_take_up_signal`). It still blocks a release, as
-before. Each flag must be non-constant and have a weighted share within 0.05
-of its target. The target is now the weighted mean of the rate the flag is
-drawn from, at the same weights. The terminal gate `uk_take_up_signal` holds
-the same two flags to the same target rule at the calibrated weights.
+`uk_stage_frs_household_draws_take_up_signal`). Its bound does not change: a
+flag should vary, and its weighted share should be within 0.05 of its target.
+The target is now the weighted mean of the rate the flag is drawn from, at the
+same weights.
+
+By María's ruling of 21 December 2026 the check records what it finds and
+blocks nothing:
+
+- the stage gate's criticality is `diagnostic`;
+- the terminal gate `uk_take_up_signal` measures the same two flags at the
+  calibrated weights and names them in its `diagnostic_outputs`. It lists what
+  would have failed under each flag's `diagnostic_findings`, and never fails
+  on them. It still blocks on every other flag.
 
 **The fit to HMRC's tables blocks nothing.** The stage's evidence carries the
 fit's report under `main_residence`. No gate reads it. The blocking gate
@@ -279,13 +287,17 @@ Neither report holds a household's value.
   rerun that reuses a solve cannot carry it.
 - **Other engine variables.** LBTT and LTT read the same flag, so they move
   too. So does the Lifetime ISA withdrawal charge, which reads the purchase.
-- **Parity with Enhanced FRS.** The parity reference
-  (`uk/efrs_parity_reference.json`) holds the two flags' flat shares. The
-  purchase flag's share is now HMRC's main-home purchases over all households.
-  The first purchase flag's share is now the mean share of purchases that are
-  first purchases, and 0 for a household that cannot buy, so it leaves the
-  flat 38.4% by design. The signed differences and the candidate evidence need
-  one real spine run.
+- **Input-mass parity.** The release gate `uk_input_mass_parity` compares each
+  input's weighted total with the current build of the same line. The two
+  flags' totals move: the purchase flag's share is now HMRC's main-home
+  purchases over all households, and the first purchase flag's share is the
+  mean share of purchases that are first purchases, and 0 for a household that
+  cannot buy, so it leaves the flat 38.4% by design. No run has measured the
+  move yet.
+- **The Enhanced FRS parity reference** (`uk/efrs_parity_reference.json`)
+  still holds the flat draws' shares. It belongs to a manual tool
+  (`tools/verify_uk_spine_parity.py`) that no gate and no build runs, so this
+  change does not sign it again.
 - **Pins.** `uk/gates.json`, the spec, the take-up contract, the vendoring
   register, the release input coverage manifest, the H2 spine fixture and the
   gate battery's digests in `microcosm.data.contract` all move.

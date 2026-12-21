@@ -723,13 +723,13 @@ _UK_GATE_BATTERY_FAIL_CLOSED_DETAIL_KEYS = frozenset(
 # fingerprint derives from the manifest digest. Editing the spec moves all
 # three here in the same reviewed change.
 _UK_GATE_BATTERY_POLICY_SHA256 = (
-    "c77b577ca7e782d44c3f9670ff27e367ff9e91b1ef0e1fc8577992716d935963"
+    "4f259d7b6d93276dddd53e9b969c7044ea94fff4146e0a4f4da45b3af6cf91aa"
 )
 _UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "5b798094b2d7e9175df19dddadaab765fb590e7af071d58e3b04023dc4ba313b"
+    "5b77c0b485161e120130f141164f68fc3df91597e23a825d06a93ef765e93d9a"
 )
 _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "a1a110c0dc28c50461c44c75ddf887ca504244ae7ec125e9079b16874f018dd3"
+    "889b6590e6ae7778f6204c450f74bbdea296af7beafecd5cc36c44fa011cbd25"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -910,6 +910,7 @@ _UK_GATE_BATTERY_DIAGNOSTIC_IDS = frozenset(
         "uk_high_value_homes_benchmarks",
         "uk_high_value_homes_support",
         "uk_stage_lcfs_consumption_decile_fit",
+        "uk_stage_property_purchases_take_up_signal",
     }
 )
 #: The entries whose bindings contribute an evidence digest; their keys are
@@ -1368,10 +1369,10 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
 _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     "spine": {
         "gates_manifest_sha256": (
-            "ac69c1353661d2bace54bb433f253ad16c10992b621e18ad1210d49d28a41491"
+            "dc1434f9ee7e7b44d902d13cce202af8edd7ad4e630ccadf1613cefcac0c2dc5"
         ),
         "policy_sha256": (
-            "68287309cafa2d051d65aa0377ef6752f1d516cbe2a3729f84409be244cbb91d"
+            "f7cb4bca0d9b36170517c01dfd21d6a0c383adfc49ede2f22cb841ddfb78fc53"
         ),
     },
     "calibration_seam": {
@@ -1384,10 +1385,10 @@ _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     },
     "release_cut": {
         "gates_manifest_sha256": (
-            "8b33d747042240db07c7fcdcc1272a7b26b00bb09a0340254a86fb51c778207a"
+            "f01a3b2953e6407075c3f8a1d533165feb082b2cbb0c405305813d4484d6aba8"
         ),
         "policy_sha256": (
-            "009df682880d7ffa46b0df246b5a5bdeb0a7986103031f436643f48f59faf645"
+            "91f6689bc2298caaac786c110c82cd4dcaf8303897a7df3f761269e262b88277"
         ),
     },
 }

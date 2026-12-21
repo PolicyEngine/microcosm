@@ -176,13 +176,13 @@ UK_GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
 #: The schema-4 report's attestation schema: no HMAC-SHA256 signature fields.
 UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 UK_GATE_BATTERY_POLICY_SHA256 = (
-    "c77b577ca7e782d44c3f9670ff27e367ff9e91b1ef0e1fc8577992716d935963"
+    "4f259d7b6d93276dddd53e9b969c7044ea94fff4146e0a4f4da45b3af6cf91aa"
 )
 UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "5b798094b2d7e9175df19dddadaab765fb590e7af071d58e3b04023dc4ba313b"
+    "5b77c0b485161e120130f141164f68fc3df91597e23a825d06a93ef765e93d9a"
 )
 UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "a1a110c0dc28c50461c44c75ddf887ca504244ae7ec125e9079b16874f018dd3"
+    "889b6590e6ae7778f6204c450f74bbdea296af7beafecd5cc36c44fa011cbd25"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
     "d0bd6ef71b9c74582d9c022d4bcb81ffbe51e7d6ed6ad9868cda0e771167ca31"
@@ -198,6 +198,9 @@ UK_DIAGNOSTIC_ENTRY_IDS = frozenset(
         "uk_high_value_homes_support",
         # microcosm#1717: the report-only decile fit of the LCFS spending.
         "uk_stage_lcfs_consumption_decile_fit",
+        # microcosm#1521: the report-only take-up check of the two main-home
+        # purchase flags (María's ruling of 2026-12-21).
+        "uk_stage_property_purchases_take_up_signal",
     }
 )
 UK_GATE_BATTERY_ENTRIES = {

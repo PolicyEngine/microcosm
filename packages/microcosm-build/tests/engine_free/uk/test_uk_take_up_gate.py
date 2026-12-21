@@ -132,6 +132,120 @@ def test_take_up_gate_out_of_band_share_fails() -> None:
     assert "property_purchased" in " ".join(result.failures)
 
 
+def _defects(flag: str):
+    """One frame per defect the gate knows, each on ``flag`` alone."""
+
+    entity, output = flag.split(".")
+    constant = _frame()
+    constant.table(entity)[output] = True
+    if output in MAIN_RESIDENCE_FLAG_COLUMNS:
+        # The flag's target is its rate column's mean; all True at a rate of
+        # 0.5 is constant and out of band at once.
+        return {"constant column": constant}
+    out_of_band = _frame()
+    column = out_of_band.table(entity)[output]
+    out_of_band.table(entity)[output] = [True] * (len(column) - 1) + [False]
+    return {"constant column": constant, "differs from": out_of_band}
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        "household.property_purchased",
+        "household.main_residential_property_purchased_is_first_home",
+        "benunit.would_claim_tfc",
+        "person.would_claim_marriage_allowance",
+    ],
+)
+def test_a_diagnostic_flag_s_defects_are_recorded_and_never_fail(flag: str) -> None:
+    """The rule of ``diagnostic_outputs``, for any measured flag: the defect
+    that fails the gate is the finding the gate records when the flag is
+    named diagnostic, and the other flags are judged as before."""
+
+    for needle, frame in _defects(flag).items():
+        judged = uk_take_up_signal_gate(frame, contract=_Contract())
+        assert judged.passed is False
+        assert any(flag in failure and needle in failure for failure in judged.failures)
+        assert "diagnostic" not in judged.details[flag]
+
+        recorded = uk_take_up_signal_gate(
+            frame, contract=_Contract(), diagnostic_outputs=[flag]
+        )
+        assert recorded.passed is True
+        assert recorded.failures == ()
+        row = recorded.details[flag]
+        assert row["diagnostic"] is True
+        assert list(row["diagnostic_findings"]) == [
+            failure for failure in judged.failures if failure.startswith(flag)
+        ]
+        # The measurement is the same either way.
+        assert {
+            key: value for key, value in row.items() if not key.startswith("diagnostic")
+        } == judged.details[flag]
+
+    # A clean diagnostic flag records no finding, and a defect elsewhere
+    # still fails the gate.
+    clean = uk_take_up_signal_gate(
+        _frame(), contract=_Contract(), diagnostic_outputs=[flag]
+    )
+    assert clean.passed is True
+    assert clean.details[flag]["diagnostic_findings"] == []
+    other = "benunit.would_claim_targeted_childcare"
+    broken = _frame()
+    broken.table("benunit")["would_claim_targeted_childcare"] = True
+    assert (
+        uk_take_up_signal_gate(
+            broken, contract=_Contract(), diagnostic_outputs=[flag]
+        ).passed
+        is False
+    ), other
+
+
+def test_diagnostic_outputs_must_name_measured_flags() -> None:
+    with pytest.raises(ValueError, match="does not measure"):
+        uk_take_up_signal_gate(
+            _frame(), contract=_Contract(), diagnostic_outputs=["household.brma"]
+        )
+    with pytest.raises(ValueError, match="not one string"):
+        uk_take_up_signal_gate(
+            _frame(),
+            contract=_Contract(),
+            diagnostic_outputs="household.property_purchased",
+        )
+
+
+def test_a_flag_is_diagnostic_at_the_terminal_gate_where_its_stage_gate_is() -> None:
+    """One decision, declared in two entries of the gate file, which must
+    agree: the terminal gate's ``diagnostic_outputs`` are the flags of the
+    stage gates that are diagnostic, and the packaged gate runs with them."""
+
+    from microcosm.build import load_country_spec
+
+    entries = {entry.id: entry for entry in load_country_spec("uk").gates.gates}
+    terminal = entries["uk_take_up_signal"]
+    assert terminal.criticality == "release_blocking"
+    at_stages = {
+        output
+        for gate_id in _SIGNAL_STAGE_GATES.values()
+        if entries[gate_id].criticality == "diagnostic"
+        for output in entries[gate_id].parameters["outputs"]
+    }
+    assert set(terminal.parameters["diagnostic_outputs"]) == at_stages
+    assert at_stages == {
+        f"household.{column}" for column in MAIN_RESIDENCE_FLAG_COLUMNS
+    }
+    binding = UK_GATE_REGISTRY["take_up_signal"]
+    assert set(terminal.parameters) <= binding.parameter_keys
+
+    frame = _frame()
+    frame.table("household")["property_purchased"] = False
+    result = uk_take_up_signal_gate(
+        frame, contract=_Contract(), **dict(terminal.parameters)
+    )
+    assert result.passed is True
+    assert result.details["household.property_purchased"]["diagnostic_findings"]
+
+
 def test_brma_enum_domain_binding_fails_off_domain() -> None:
     binding = UK_GATE_REGISTRY["enum_domain"]
     result = binding.evaluate(
@@ -269,6 +383,8 @@ _SIGNAL_STAGE_GATES = {
     "property_purchases": "uk_stage_property_purchases_take_up_signal",
     "childcare_copy_take_up": "uk_stage_childcare_copy_take_up_signal",
 }
+#: The stages whose signal gate records and never blocks.
+_DIAGNOSTIC_SIGNAL_STAGES = frozenset({"property_purchases"})
 
 
 def _stage_signal_outputs() -> dict[str, tuple[tuple[str, str, str], ...]]:
@@ -304,8 +420,11 @@ def _stage_gate_parameters(stage: str) -> dict[str, object]:
         if stage in ("childcare_copy_take_up", "property_purchases")
         else "assembled"
     )
-    assert entry.criticality == "release_blocking"
-    assert entry.evidence_absent_blocks is True
+    # The two main-home purchase flags' check is a diagnostic (María's ruling
+    # of 2026-12-21, microcosm#1521); every other stage's blocks.
+    blocks = stage not in _DIAGNOSTIC_SIGNAL_STAGES
+    assert entry.criticality == ("release_blocking" if blocks else "diagnostic")
+    assert entry.evidence_absent_blocks is blocks
     return dict(entry.parameters)
 
 

@@ -707,6 +707,7 @@ def uk_take_up_signal_gate(
     contract: UKTakeUpContract | None = None,
     maximum_share_deviation: float = 0.05,
     under_two_usage_maximum_share_deviation: float | None = None,
+    diagnostic_outputs: Iterable[str] = (),
 ) -> GateResult:
     """Require non-constant UK stochastic flags near contract target shares.
 
@@ -715,15 +716,42 @@ def uk_take_up_signal_gate(
     9-to-11-month row binds a thin cell of that draw's children, so the
     calibrated weights move the share further from its rates than they move
     any other flag's.
+
+    A flag named in ``diagnostic_outputs`` (``entity.output``) is measured and
+    recorded like every other, but it never fails the gate: what would have
+    failed it is listed under its details' ``diagnostic_findings``. The
+    packaged gate names the two main-home purchase flags (María's ruling of
+    2026-12-21, microcosm#1521). A name the gate does not measure is refused.
     """
 
+    if isinstance(diagnostic_outputs, str):
+        raise ValueError(
+            "diagnostic_outputs must list flags as entity.output, not one string."
+        )
+    diagnostic = frozenset(str(name) for name in diagnostic_outputs)
+    unmeasured = sorted(
+        diagnostic
+        - {f"{entity}.{output}" for entity, output, _ in UK_TAKE_UP_SIGNAL_OUTPUTS}
+    )
+    if unmeasured:
+        raise ValueError(
+            f"diagnostic_outputs names {unmeasured}, which the take-up signal "
+            "gate does not measure."
+        )
     resolved = contract if contract is not None else load_uk_take_up_contract()
     failures: list[str] = []
     details: dict[str, object] = {}
     for entity, output, key in UK_TAKE_UP_SIGNAL_OUTPUTS:
+        name = f"{entity}.{output}"
+        # A diagnostic flag's defects are recorded, never failed on.
+        found: list[str] = []
         measured = _measure_take_up_signal(frame, entity, output, key, resolved)
         if isinstance(measured, str):
-            failures.append(f"{entity}.{output}: {measured}")
+            found.append(f"{name}: {measured}")
+            if name in diagnostic:
+                details[name] = {"diagnostic": True, "diagnostic_findings": found}
+            else:
+                failures.extend(found)
             continue
         share, target = measured.share, measured.target
         bound = (
@@ -732,7 +760,7 @@ def uk_take_up_signal_gate(
             and under_two_usage_maximum_share_deviation is not None
             else maximum_share_deviation
         )
-        details[f"{entity}.{output}"] = {
+        row: dict[str, object] = {
             "weighted_share": share,
             "target": target,
             "absolute_deviation": abs(share - target),
@@ -740,27 +768,31 @@ def uk_take_up_signal_gate(
             "unique_count": measured.unique_count,
             "population_units": int(measured.population.sum()),
         }
+        details[name] = row
         if measured.nested_violations is not None:
             violations = measured.nested_violations
-            details[f"{entity}.{output}"]["extended_without_universal_units"] = (
-                violations
-            )
+            row["extended_without_universal_units"] = violations
             if violations:
-                failures.append(
-                    f"{entity}.{output}: {violations} benefit unit(s) claim the "
+                found.append(
+                    f"{name}: {violations} benefit unit(s) claim the "
                     "extended hours without the universal hours; the universal "
                     "flag is nested under would_claim_extended_childcare."
                 )
         if measured.unique_count < 2:
-            failures.append(
-                f"{entity}.{output}: constant column; stochastic take-up "
+            found.append(
+                f"{name}: constant column; stochastic take-up "
                 "assignment must not collapse to a universal default."
             )
         if abs(share - target) > bound:
-            failures.append(
-                f"{entity}.{output}: weighted share {share:.3f} differs from "
+            found.append(
+                f"{name}: weighted share {share:.3f} differs from "
                 f"contract target {target:.3f} by more than {bound:.3f}."
             )
+        if name in diagnostic:
+            row["diagnostic"] = True
+            row["diagnostic_findings"] = found
+        else:
+            failures.extend(found)
     return GateResult(
         name="take_up_signal",
         passed=not failures,
