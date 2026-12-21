@@ -1043,8 +1043,8 @@ class Frame:
                 f"reason=...); got {mass!r}."
             )
         existing = self._weights.get(entity)
+        self._check_weights_leaving([entity])
         if existing is not None:
-            check_shared_columns({}, weights={entity: existing.values})
             assert_kind_transition(existing.kind, weights.kind)
 
         record: MassChangeRecord | None = None
@@ -1065,6 +1065,27 @@ class Frame:
         else:
             record = self._mass_change_record(entity, existing, weights, mass)
         return record
+
+    def _check_weights_leaving(self, entities: Iterable[str]) -> None:
+        """Refuse a raw write into this frame's weight vectors of ``entities``
+        made after frames began sharing them.
+
+        A frame that replaces them no longer holds them for a later
+        :meth:`check_shared_columns` to see, so :meth:`with_weights` and
+        :meth:`replace_tables` compare them first.
+
+        Raises:
+            SharedColumnChangedError: Naming ``("weights", entity)`` for each
+                vector that changed.
+        """
+
+        leaving = {
+            entity: self._weights[entity].values
+            for entity in entities
+            if entity in self._weights
+        }
+        if leaving:
+            check_shared_columns({}, weights=leaving)
 
     def _shallow_table_copies(
         self, kept_weights: Mapping[str, Weights]
@@ -1133,7 +1154,8 @@ class Frame:
         for :meth:`check_shared_columns` only once a later operation shares
         them. Each recorded column of a replaced table that the replacement
         drops or replaces is compared first, because the new frame no longer
-        holds it for a later check to see. The strata are carried unchanged,
+        holds it for a later check to see, and so is each weight vector that
+        ``weights`` replaces. The strata are carried unchanged,
         and so are the weights, the mass log and the metadata unless given;
         the weights are recorded too. When copy-on-write is off, every table
         is deep-copied instead.
@@ -1143,6 +1165,8 @@ class Frame:
         :meth:`with_weights` checks a change of weights: the kind may go from
         calibrated back to design, the total may change, and no mass change
         is recorded. A step that reweights a frame uses :meth:`with_weights`.
+        Only the comparison of a replaced weight vector is the same: a raw
+        write into it after frames began sharing it is refused.
 
         Because their names are taken, no entity or link named ``weights``,
         ``mass_log`` or ``metadata`` can be replaced here.
@@ -1171,11 +1195,14 @@ class Frame:
                 invariant (for example, a weight vector or the strata do not
                 align with their table).
             SharedColumnChangedError: If a raw write changed a shared column
-                that the replacements drop or replace.
+                that the replacements drop or replace, or a shared weight
+                vector that ``weights`` replaces.
         """
 
         _require_dataframes(changed_tables)
         check_columns_leaving({**self._tables, **self._link_tables}, changed_tables)
+        if weights is not None:
+            self._check_weights_leaving(weights)
         tables = self._shallow_table_copies(self._weights)
         kept_tables = [name for name in tables if name not in changed_tables]
         tables.update(
