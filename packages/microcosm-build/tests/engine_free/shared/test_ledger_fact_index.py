@@ -560,7 +560,23 @@ _COMMITTED_DOCUMENTS = (
 )
 
 
-@pytest.mark.parametrize("document", _COMMITTED_DOCUMENTS)
+# NZ calibrates to every reference it has, so its holdout list is empty and has
+# no selector to match. The list is named here, not skipped when found empty, so
+# that a list emptied by mistake still fails.
+_EMPTY_DOCUMENTS = frozenset({"nz holdout_references.json"})
+
+
+@pytest.mark.parametrize("document", sorted(_EMPTY_DOCUMENTS))
+def test_a_document_named_as_empty_is_empty(document):
+    country, name = document.split(" ", 1)
+    resource = json.loads((_BUILD / country / name).read_text())
+    assert resource["target_references"] == []
+
+
+@pytest.mark.parametrize(
+    "document",
+    [name for name in _COMMITTED_DOCUMENTS if name not in _EMPTY_DOCUMENTS],
+)
 def test_every_committed_selector_is_matched_as_a_scan_matches(document):
     selectors = _committed_selectors(document)
     assert selectors, f"{document} has no selector"
