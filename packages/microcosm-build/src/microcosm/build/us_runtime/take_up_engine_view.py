@@ -70,17 +70,23 @@ def take_up_engine_view(
         entity: The table ``columns`` belong to.
 
     Returns:
-        A view of its own: :meth:`Frame.select` gives it new tables, so the
-        columns set here, and an engine run's preparation of the view in
-        place, leave ``frame`` as it is.
+        A frame of its own: :meth:`Frame.select` gives it new tables, and the
+        columns set here and an engine run's preparation of the view make new
+        frames from it, so ``frame`` stays as it is.
     """
 
     view = frame.select(person_mask)
     if columns:
-        table = view.table(entity)
-        ids = table[f"{entity}_id"].to_numpy()
-        for column, values in columns.items():
-            table[column] = placed_by_id(
-                values, ids, label=f"The {entity} column {column!r} handed to the view"
-            )
+        ids = view.table(entity)[f"{entity}_id"].to_numpy()
+        view = view.with_columns(
+            entity,
+            **{
+                column: placed_by_id(
+                    values,
+                    ids,
+                    label=f"The {entity} column {column!r} handed to the view",
+                )
+                for column, values in columns.items()
+            },
+        )
     return view

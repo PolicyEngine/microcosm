@@ -17,6 +17,7 @@ bitwise as they did without the correction. Every household here is made up.
 from __future__ import annotations
 
 import math
+import weakref
 
 import numpy as np
 import pandas as pd
@@ -38,6 +39,7 @@ from microcosm.frame.adapters.engine_population import (
     pool_share_atol,
     pool_share_rtol,
 )
+from microcosm.frame.adapters.engine_release import collect_pass_garbage
 from microcosm.frame.adapters.policyengine_uk_population import UK_ENGINE_POPULATION
 
 K = 3
@@ -226,10 +228,23 @@ def _land_rtol(frame) -> float:
     )
 
 
+class _KeepsItsShareValues(UKMeasureResolver):
+    """Reads its engine's share values as the run releases it, once the block
+    is resolved and judged: the release empties the engine."""
+
+    def release(self):
+        self.household_ids = np.asarray(self.simulation.calculate("household_id", P))
+        self.share_values = {
+            name: np.asarray(self.simulation.calculate(name, P), dtype=np.float64)
+            for name, _key in SHARE_VALUES
+        }
+        super().release()
+
+
 @pytest.fixture(scope="module")
 def differing(tmp_path_factory):
     """The differing pool resolved in one block and in three, with the
-    resolvers each run built (kept, so their engines can be read after)."""
+    resolvers each run built, which keep their engines' share values."""
 
     frame = _pool(differ=True)
     runs, resolvers = {}, {}
@@ -237,7 +252,7 @@ def differing(tmp_path_factory):
         built = resolvers.setdefault(blocks, [])
 
         def keep(*, _built=built, **kwargs):
-            resolver = UKMeasureResolver(**kwargs)
+            resolver = _KeepsItsShareValues(**kwargs)
             _built.append(resolver)
             return resolver
 
@@ -375,18 +390,13 @@ def test_every_corrected_formula_takes_the_pools_value_in_every_block(differing)
             assert correction == pytest.approx(expected, rel=1e-12)
     (pool,) = resolvers[1]
     assert len(resolvers[K]) == K
-    pool_ids = np.asarray(pool.simulation.calculate("household_id", P))
+    pool_ids = pool.household_ids
     for name, key in SHARE_VALUES:
-        reference = pd.Series(
-            np.asarray(pool.simulation.calculate(name, P), dtype=np.float64),
-            index=pool_ids,
-        )
+        reference = pd.Series(pool.share_values[name], index=pool_ids)
         assert np.any(reference.to_numpy() != 0), name
         for resolver in resolvers[K]:
-            ids = np.asarray(resolver.simulation.calculate("household_id", P))
-            values = np.asarray(
-                resolver.simulation.calculate(name, P), dtype=np.float64
-            )
+            ids = resolver.household_ids
+            values = resolver.share_values[name]
             rtol = pool_share_rtol(
                 len(ids),
                 len(pool_ids),
@@ -540,6 +550,34 @@ def test_no_share_reader_is_known_before_the_shares_are_set(monkeypatch, tmp_pat
     resolver.close_engine_block()
     reach = resolver.receipt()["engine_population_reach"]
     assert reach["clean"] is True, reach["violations"]
+
+
+def test_a_released_block_resolver_holds_no_simulation(tmp_path):
+    """A block's :class:`EngineBlock` names its main simulation and every
+    sibling built through it. ``release`` lets go of the block as well, so a
+    collection frees them all while the resolver itself is still held."""
+
+    resolver = _block_resolver(_pool(differ=True), tmp_path)
+    resolver.counterfactual_delta(
+        {
+            "kind": "input_substitution_counterfactual",
+            "zeroed_input": "employment_income",
+            "output_variable": "income_tax",
+        },
+        P,
+    )
+    simulations = [
+        weakref.ref(simulation)
+        for simulation in (resolver.simulation, *resolver._counterfactuals.values())
+    ]
+    assert len(simulations) == 2
+    resolver.close_engine_block()
+    assert "engine_population_reach" in resolver.receipt()
+
+    resolver.release()
+    collect_pass_garbage()
+
+    assert [simulation() for simulation in simulations] == [None, None]
 
 
 class _ReadsAnIncomeDecile(UKMeasureResolver):

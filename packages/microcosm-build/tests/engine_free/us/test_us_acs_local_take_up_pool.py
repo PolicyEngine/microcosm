@@ -176,9 +176,6 @@ def test_a_mask_with_no_persons_plans_no_pool(monkeypatch, tmp_path) -> None:
     module = load_tool_module()
     import build_us_fiscal_refresh_release as release
 
-    monkeypatch.setattr(
-        module, "_prepass_view_contract", lambda view, *, summary_path: None
-    )
     batch_calls: list[int] = []
 
     def per_batch(batch_frame, **options):
@@ -311,7 +308,9 @@ class _TakeUpRuns:
         # reviewed null to fill.
         monkeypatch.setattr(self.module, "_formula_owned_columns", lambda view: set())
         monkeypatch.setattr(
-            self.module, "fill_reviewed_nulls", lambda frame, path, **options: None
+            self.module,
+            "fill_reviewed_nulls",
+            lambda frame, path, **options: (frame, [], []),
         )
         # This process's per-batch functions, which a serial step's batch
         # loops call.
@@ -1055,7 +1054,9 @@ class _SnapTakeUpRuns:
         }
         monkeypatch.setattr(self.module, "_formula_owned_columns", lambda view: set())
         monkeypatch.setattr(
-            self.module, "fill_reviewed_nulls", lambda frame, path, **options: None
+            self.module,
+            "fill_reviewed_nulls",
+            lambda frame, path, **options: (frame, [], []),
         )
         # This process's engine, for a serial step, which calls the per-batch
         # function the workers run.
@@ -1714,7 +1715,7 @@ def test_local_snap_runs_give_the_national_run_s_values(monkeypatch, tmp_path) -
     frame, _receipts, _calls = steps.run(label="assigned")
     everyone = np.ones(frame.n("person"), dtype=bool)
     view = take_up_engine_view(frame, everyone, {}, entity="spm_unit")
-    steps.module._prepass_view_contract(view, summary_path=steps.summary_path)
+    view = steps.module._prepass_view_contract(view, summary_path=steps.summary_path)
     with steps.engine().with_frame(frame) as runs:
         local = runs.values(SNAP_ELIGIBILITY_RUN)(everyone, {})
     [record] = runs.records
@@ -1759,7 +1760,7 @@ def test_a_local_aca_run_gives_the_national_aca_source_input_table(
     [record] = runs.records
     assert (record["run"], record["plan"]) == (_ACA_RUN, None)
     view = take_up_engine_view(frame, everyone, {}, entity="tax_unit")
-    steps.module._prepass_view_contract(view, summary_path=steps.summary_path)
+    view = steps.module._prepass_view_contract(view, summary_path=steps.summary_path)
     national = steps.release._aca_source_tax_unit_table_batched(
         view,
         tables,

@@ -994,7 +994,9 @@ def test_agi_batches_preserve_order_and_check_both_id_vectors(
     monkeypatch.setattr(
         release, "project_input_only", lambda frame, **kwargs: (frame, {})
     )
-    monkeypatch.setattr(release, "fill_reviewed_nulls", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        release, "fill_reviewed_nulls", lambda frame, *args, **kwargs: (frame, [], [])
+    )
 
     def agi(batch):
         sizes.clear()

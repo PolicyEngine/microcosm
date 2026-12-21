@@ -23,7 +23,7 @@ weights, the mass log and the frame metadata, and a floating-point sum of
 each person's numeric values, so a frame passed in memory that differed
 from the one a checkpoint read gives would write different bytes.
 ``capital_gain_distributions`` runs its real code, and the stand-ins
-evaluate each step's ``us/gates.json`` entry through the gate battery, with
+evaluate each step's ``us/checks.json`` entry through the gate battery, with
 stand-in gates that pass, so the saved outcomes hold entries. One test runs
 the 16 steps in 16 real step processes and in one real child, and compares
 every file they write. The parent-side tests replace ``subprocess.run`` and
@@ -58,6 +58,7 @@ from microcosm.build.outer_stage_runtime import (
 )
 from microcosm.build.stage_profile import STAGE_PROFILE_FILENAME
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from microcosm.frame.shared_columns import memory_owner
 from test_support.microcosm_build.us_base_step_processes import (
     replace_step_processes,
     report_steps,
@@ -255,7 +256,7 @@ def _read_from_everything(frame: Frame, extra: float) -> dict[str, np.ndarray]:
     }
 
 
-#: The ``us/gates.json`` entry each stand-in step evaluates, one per step that
+#: The ``us/checks.json`` entry each stand-in step evaluates, one per step that
 #: evaluates any in ``_post_qrf_frame_stage``.
 _CHECK_ENTRY_BY_STEP = {
     "wic_post_clone": "us_base_wic_claim_post_clone",
@@ -294,7 +295,7 @@ class _StandInSteps:
         self.record = record
         # The gate battery decides each step's entry, through its binding,
         # which calls these stand-ins; they pass.
-        stand_in_gates(monkeypatch, "us_base", builder)
+        stand_in_gates(monkeypatch, "base", builder)
 
         def tail_transfer(_args, frame):
             self._record_input(builder.PUF_CAPITAL_GAINS_TAIL_STAGE_NAME, frame)
@@ -850,9 +851,9 @@ def _stored_objects(frame: Frame) -> list[object]:
     the frame."""
 
     return [
-        *(frame.table(entity) for entity in frame.entities),
-        *(frame.link(name) for name in frame.links),
-        frame.strata,
+        *frame._tables.values(),
+        *frame._link_tables.values(),
+        frame._strata,
     ]
 
 
@@ -860,18 +861,12 @@ def _column_buffers(frame: Frame) -> list[np.ndarray]:
     """The NumPy arrays that own the memory of ``frame``'s NumPy-typed columns."""
 
     buffers: list[np.ndarray] = []
-    for table in (
-        *(frame.table(entity) for entity in frame.entities),
-        *(frame.link(name) for name in frame.links),
-    ):
+    for table in (*frame._tables.values(), *frame._link_tables.values()):
         for column in table.columns:
             series = table[column]
             if not isinstance(series.dtype, np.dtype):
                 continue
-            owner = series.to_numpy()
-            while isinstance(owner.base, np.ndarray):
-                owner = owner.base
-            buffers.append(owner)
+            buffers.append(memory_owner(series.to_numpy()))
     return buffers
 
 

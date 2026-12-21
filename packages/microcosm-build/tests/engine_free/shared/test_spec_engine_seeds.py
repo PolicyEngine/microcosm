@@ -615,7 +615,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # stage's supplied anchor, draw keys and rates for units outside the
     # domain (microcosm#1712 part B), and the PUF donor aging (microcosm#1248),
     # whose donor-level pin receipt gives no donor level since 17 Dec.
-    # Taking the national gates' thresholds from us/gates.json alone
+    # Taking the national gates' thresholds from us/checks.json alone
     # (microcosm#1585 item 11) moves it again: eight attested modules'
     # bytes change.
     # microcosm#2040's regularised sign gate in microcosm.fit.qrf, with the
@@ -628,9 +628,11 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # docstring, moves it again.
     # The capital-gains tail reading its input tables without copying them
     # moves it again: its bytes change, and no draw does.
+    # One check file per country (microcosm#2174) moves it again: attested
+    # modules name us/checks.json.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == 'efeb7c7d96da9aa11a4aa8cb7ee82f8395f62770f8629834d6d5952f91425321'
+        == '976e919af0247c72b8f59b3f5306ee997407cd1a2519008f4b884424e08c4070'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

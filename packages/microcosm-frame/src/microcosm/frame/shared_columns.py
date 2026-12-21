@@ -3,16 +3,20 @@
 Under pandas copy-on-write, frame operations such as
 :meth:`~microcosm.frame.bundle.Frame.with_weights` share the memory of unchanged
 columns. A write made through pandas stays on one frame, but a raw write into
-the memory, for example through ``np.add.at`` or the array behind a nullable
-column, changes every frame sharing it. This module detects that afterwards. It
-does not prevent the write or identify the code that made it.
+the memory changes every frame sharing it. The tables, strata and weights a
+frame returns refuse every such write except ``np.<ufunc>.at``
+(:mod:`microcosm.frame.read_only`); code that holds the array a column was
+built from, or reaches a frame's private attributes, can still make one. This
+module detects it afterwards. It does not prevent the write or identify the
+code that made it.
 
 **Recording.** When an operation starts sharing a frame's columns,
 :func:`record_shared_columns` stores a SHA-256 digest of each array
 :func:`_column_buffers` lists for the column. A digest belongs to the array's
 memory, not to a frame, so a column is hashed once however many frames go on to
 share it. Columns that are never shared are never hashed. Digests live only in
-this process and are dropped when the array that owns the memory is freed.
+this process and are dropped when the array that owns the memory is freed. The
+weight vectors that frames share are recorded and compared in the same way.
 
 **Comparing.** :func:`check_shared_columns` hashes each recorded array again and
 raises :class:`SharedColumnChangedError` naming every column that differs. The
@@ -28,9 +32,9 @@ A column is compared only while it is still stored in the memory that was
 recorded. Replacing, adding or dropping a column through pandas moves it to
 other memory, and so does a pandas write while the memory is still shared, so
 none of these trip the check. Once no other table refers to the memory, an
-in-place pandas write such as ``.loc``, ``fillna(inplace=True)`` or ``update``
-changes the recorded memory and is reported, because frame tables are documented
-as read-only.
+in-place pandas write such as ``.loc``, ``fillna(inplace=True)`` or ``update``,
+made on a table that a frame stores, changes the recorded memory and is
+reported. A pandas write on a table taken from a frame never does.
 
 Not covered:
 
@@ -74,6 +78,8 @@ class SharedColumnChangedError(RuntimeError):
 
     Attributes:
         changed_columns: ``(table, column)`` pairs, in table and column order.
+            Strata are ``("strata", "strata")``, and the weight vector of an
+            entity is ``("weights", entity)``.
     """
 
     def __init__(self, changed_columns: Iterable[tuple[str, str]]) -> None:
@@ -165,13 +171,49 @@ def _column_buffers(column: pd.Series | pd.Index) -> tuple[_StoredArray, ...]:
     return ()
 
 
-def _owner_of(array: np.ndarray) -> np.ndarray:
-    """The array at the root of ``array``'s chain of views."""
+class ReadOnlyMemory:
+    """Memory another array owns, offered to NumPy as read-only.
+
+    ``ndarray.view()`` keeps the array it views as its ``base``. For a frame's
+    column that base is the frame's own writable array, often the whole block
+    holding every column of one dtype, so a caller could write through
+    ``view.base``, or make the view writable again with
+    ``setflags(write=True)``. An array NumPy builds from this object's array
+    interface has this object as its ``base`` instead. It exposes no array, so
+    NumPy refuses both. :mod:`microcosm.frame.read_only` builds every such view.
+    The class is here because :func:`memory_owner` has to recognise it.
+    """
+
+    __slots__ = ("__array_interface__", "_owner")
+
+    def __init__(self, owner: np.ndarray) -> None:
+        interface = dict(owner.__array_interface__)
+        interface["data"] = (interface["data"][0], True)
+        self.__array_interface__ = interface
+        self._owner = owner  # keeps the memory alive
+
+    def __setitem__(self, _key: object, _value: object) -> None:
+        """Refuse a write through ``.base`` with the error NumPy raises."""
+
+        raise ValueError("assignment destination is read-only")
+
+
+def memory_owner(array: np.ndarray) -> np.ndarray:
+    """The array that owns the memory of ``array``.
+
+    Follows views, and the :class:`ReadOnlyMemory` between a read-only view and
+    the array it views.
+    """
 
     owner = array
-    while isinstance(owner.base, np.ndarray):
-        owner = owner.base
-    return owner
+    while True:
+        base = owner.base
+        if isinstance(base, ReadOnlyMemory):
+            owner = base._owner
+        elif isinstance(base, np.ndarray):
+            owner = base
+        else:
+            return owner
 
 
 def _array_address(array: np.ndarray) -> int:
@@ -225,8 +267,19 @@ def _named_columns(
         yield "strata", "strata", strata
 
 
+def _named_weights(
+    weights: Mapping[str, np.ndarray] | None,
+) -> Iterator[tuple[str, str, _StoredArray]]:
+    """Each weight vector, named as :class:`SharedColumnChangedError` names it."""
+
+    for entity, values in (weights or {}).items():
+        yield "weights", entity, _StoredArray(values)
+
+
 def _record_buffer(stored: _StoredArray) -> None:
-    owner = _owner_of(stored.values)
+    # A column returned as a read-only view and shared again has the owner of
+    # the column it views, so it is hashed once.
+    owner = memory_owner(stored.values)
     owner_id = id(owner)
     record = _owner_records.get(owner_id)
     if record is None:
@@ -238,7 +291,7 @@ def _record_buffer(stored: _StoredArray) -> None:
 
 
 def _buffer_changed(stored: _StoredArray) -> bool:
-    record = _owner_records.get(id(_owner_of(stored.values)))
+    record = _owner_records.get(id(memory_owner(stored.values)))
     if record is None:
         return False
     recorded_digest = record.digests.get(_buffer_key(stored))
@@ -246,7 +299,10 @@ def _buffer_changed(stored: _StoredArray) -> bool:
 
 
 def record_shared_columns(
-    tables: Mapping[str, pd.DataFrame], *, strata: pd.Series | None = None
+    tables: Mapping[str, pd.DataFrame],
+    *,
+    strata: pd.Series | None = None,
+    weights: Mapping[str, np.ndarray] | None = None,
 ) -> None:
     """Record digests of the columns of ``tables`` that are about to be shared.
 
@@ -256,15 +312,21 @@ def record_shared_columns(
     Args:
         tables: DataFrames by table name.
         strata: Per-person stratum labels, if they are shared too.
+        weights: Weight vectors by entity, if they are shared too.
     """
 
     for _table_name, _column_name, column in _named_columns(tables, strata):
         for stored in _column_buffers(column):
             _record_buffer(stored)
+    for _table_name, _entity, stored in _named_weights(weights):
+        _record_buffer(stored)
 
 
 def check_shared_columns(
-    tables: Mapping[str, pd.DataFrame], *, strata: pd.Series | None = None
+    tables: Mapping[str, pd.DataFrame],
+    *,
+    strata: pd.Series | None = None,
+    weights: Mapping[str, np.ndarray] | None = None,
 ) -> None:
     """Refuse tables whose recorded column memory has changed.
 
@@ -274,9 +336,12 @@ def check_shared_columns(
     Args:
         tables: DataFrames by table name, used to name changed columns.
         strata: Per-person stratum labels, reported as table ``"strata"``.
+        weights: Weight vectors by entity, each reported as column ``entity``
+            of table ``"weights"``.
 
     Raises:
-        SharedColumnChangedError: If any recorded column has changed.
+        SharedColumnChangedError: If any recorded column or weight vector has
+            changed.
     """
 
     if not _owner_records:
@@ -285,6 +350,10 @@ def check_shared_columns(
         (table_name, column_name)
         for table_name, column_name, column in _named_columns(tables, strata)
         if any(_buffer_changed(stored) for stored in _column_buffers(column))
+    ] + [
+        (table_name, entity)
+        for table_name, entity, stored in _named_weights(weights)
+        if _buffer_changed(stored)
     ]
     if changed_columns:
         raise SharedColumnChangedError(changed_columns)

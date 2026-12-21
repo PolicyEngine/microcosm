@@ -713,7 +713,7 @@ def test_the_standing_evidence_owners_are_a_packaged_register() -> None:
         ("tools/build_us_fiscal_refresh_release.py", False),
         ("tools/certify_build.py", False),
         ("tools/ci_test_plan.py", False),
-        ("packages/microcosm-build/src/microcosm/build/us/gates.json", False),
+        ("packages/microcosm-build/src/microcosm/build/us/checks.json", False),
         ("packages/microcosm-build/src/microcosm/build/us/country_package.json", False),
         (
             "packages/microcosm-build/src/microcosm/build/us_runtime/US_PUMA_LADDER.md",
@@ -2402,12 +2402,19 @@ def _critical_contract_failures(
         initial_loss=10.0,
         final_loss=5.0,
     )
-    builder_failures = builder._release_gate_failures(
-        result,
-        {"dropped_target_names": []},
-        target_registry=registry,
-        incumbent_diagnostics=incumbent,
-    )
+    # The publisher's one check covers the critical targets and the Table 1.4
+    # dollar rows, which the builder checks as two entries.
+    builder_failures = [
+        *builder._release_critical_target_fit_failures(
+            result,
+            target_registry=registry,
+            incumbent_diagnostics=incumbent,
+        ),
+        *builder._release_soi_table_1_4_national_dollar_fit_failures(
+            result,
+            target_registry=registry,
+        ),
+    ]
     publisher_rows = []
     for diagnostic in diagnostics:
         spec = specs_by_name.get(diagnostic.name)
@@ -2855,7 +2862,10 @@ def test_scf_education_debt_stage_runs_its_gate_and_writes_its_fit(
     )
     fit_path = tmp_path / "release" / "us_scf_education_debt_fit.json"
     with armed_national_gate_battery(
-        builder, tmp_path / "out", at_phase="assembled", scf_education_debt=True
+        builder,
+        tmp_path / "out",
+        at_phase="national.assembled",
+        scf_education_debt=True,
     ):
         staged = builder._with_scf_education_debt_stage(
             frame, args=args, telemetry=None, fit_path=fit_path
@@ -2881,7 +2891,10 @@ def test_scf_education_debt_stage_runs_its_gate_and_writes_its_fit(
     # The gate battery stops the build at the stage's entry.
     with (
         armed_national_gate_battery(
-            builder, tmp_path / "out", at_phase="assembled", scf_education_debt=True
+            builder,
+            tmp_path / "out",
+            at_phase="national.assembled",
+            scf_education_debt=True,
         ),
         pytest.raises(
             RuntimeError,
@@ -3432,16 +3445,14 @@ def _national_battery_gate(entry_id: str) -> str:
     """The gate the national gate battery's binding calls for ``entry_id``."""
 
     from microcosm.build.us_runtime.battery_bindings import us_gate_specs
-    from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 
     (entry,) = [
-        entry
-        for entry in us_scoped_gate_manifest("us_national").gates
-        if entry.id == entry_id
+        entry for entry in us_part_manifest("national").gates if entry.id == entry_id
     ]
     (spec,) = [
         spec
-        for spec in us_gate_specs("us_national")
+        for spec in us_gate_specs("national")
         if spec.check == entry.parameters["check"]
     ]
     return spec.gate
@@ -5838,7 +5849,9 @@ def test_release_gate_failures_reject_positive_zero_support_targets() -> None:
         final_loss=5.0,
     )
 
-    assert builder._release_gate_failures(result, {"dropped_target_names": []}) == [
+    assert builder._release_zero_support_target_failures(
+        result, {"dropped_target_names": []}
+    ) == [
         "1 positive fiscal targets have zero materialized support "
         f"(examples: nation/irs/zero@{builder.PERIOD})."
     ]
@@ -5868,7 +5881,9 @@ def test_release_gate_failures_reject_certified_o1_mortgage_overshoot() -> None:
         final_loss=5.0,
     )
 
-    failures = builder._release_gate_failures(result, {"dropped_target_names": []})
+    failures = builder._release_critical_target_fit_failures(
+        result,
+    )
 
     # Pin the overshoot arithmetic, not just the row identity: the missing-row
     # formatter also names the row and label, so a fixture slip that drops the
@@ -5887,7 +5902,12 @@ def test_release_gate_failures_reject_certified_o1_mortgage_overshoot() -> None:
         initial_loss=10.0,
         final_loss=5.0,
     )
-    assert builder._release_gate_failures(passing, {"dropped_target_names": []}) == []
+    assert (
+        builder._release_critical_target_fit_failures(
+            passing,
+        )
+        == []
+    )
 
 
 def test_release_gate_failures_keep_cd_targets_diagnostic_by_default() -> None:
@@ -5932,6 +5952,7 @@ def test_release_gate_failures_keep_cd_targets_diagnostic_by_default() -> None:
     }
 
     assert builder._release_gate_failures(result, compilation) == []
+    assert builder._release_zero_support_target_failures(result, compilation) == []
 
     gated_compilation = {
         **compilation,
@@ -5941,6 +5962,8 @@ def test_release_gate_failures_keep_cd_targets_diagnostic_by_default() -> None:
     assert builder._release_gate_failures(result, gated_compilation) == [
         "1 fiscal targets were not materialized.",
         "1 fiscal targets were skipped by calibration.",
+    ]
+    assert builder._release_zero_support_target_failures(result, gated_compilation) == [
         "1 positive fiscal targets have zero materialized support "
         f"(examples: {cd_row_name}).",
     ]
@@ -6126,9 +6149,8 @@ def test_builder_contains_publisher_cd_exclusions_from_real_registry() -> None:
         final_loss=5.0,
     )
     assert (
-        builder._release_gate_failures(
+        builder._release_critical_target_fit_failures(
             result,
-            {"dropped_target_names": []},
             target_registry=registry,
         )
         == []
@@ -6186,9 +6208,8 @@ def test_release_gate_failures_reject_bad_critical_target_fit() -> None:
         final_loss=5.0,
     )
 
-    failures = builder._release_gate_failures(
+    failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
     )
 
     assert len(failures) == 2
@@ -6209,9 +6230,8 @@ def test_release_gate_failures_reject_missing_critical_targets() -> None:
         final_loss=5.0,
     )
 
-    failures = builder._release_gate_failures(
+    failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
     )
 
     # The requirement names the Historic Table 2 US row of tax year 2022 and
@@ -6494,9 +6514,8 @@ def test_builder_critical_gate_matches_publish_role_aliases() -> None:
     )
     registry = TargetRegistry((alias_spec,), country="us")
 
-    failures = builder._release_gate_failures(
+    failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
         target_registry=registry,
     )
 
@@ -6533,9 +6552,8 @@ def test_builder_critical_gate_rejects_medical_incumbent_escape() -> None:
         final_loss=5.0,
     )
 
-    failures = builder._release_gate_failures(
+    failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
         incumbent_diagnostics={
             medical_name: {
                 "target": 80_000_000_000.0,
@@ -7249,7 +7267,7 @@ def _assert_stored_input_abort(builder, *, captured, release_dir, mode) -> None:
 
     block, separator, batched = str(abort.value).partition("\nRelease gates failed: ")
     assert separator, str(abort.value)
-    assert block.startswith("Gate battery blocked at phase 'terminal' (report: ")
+    assert block.startswith("Gate battery blocked at phase 'national.end' (report: ")
     assert captured["stored_input_gate_stages"] == ["export frame"]
     assert not (release_dir / "release_manifest.json").exists()
     assert not (release_dir / "build_manifest.json").exists()
@@ -8145,11 +8163,17 @@ def _run_green_register_release(
         builder.main()
         record = json.loads((out / builder.US_BUILD_RECORD_FILENAME).read_text())
         assert record["terminal_gate_failures"] == []
-        checks = record["sample"]["informational_checks"]
-        assert "us_national_infant_support" in checks["failed"]
-        verdict = checks["checks"]["us_national_infant_support"]
-        assert verdict["passed"] is False
+        # The battery's report carries the failure and why it was let through.
+        assert "informational_checks" not in record["sample"]
+        assert record["sample"]["size_dependent_lines"] == []
+        report = json.loads(
+            (out / "gate_battery/us_national.gate_battery_report.json").read_text()
+        )
+        assert report["reduced_build"]["sample_fraction"] == 0.05
+        verdict = report["gates"]["us_national_infant_support"]
+        assert verdict["status"] == "failed"
         assert verdict["failures"] == [INFANT_SUPPORT_REASON]
+        assert verdict["reduced_build_record"]["classification"] == "size_dependent"
         return
 
     # The build leaves the release contract to its certification, which runs
@@ -8695,8 +8719,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     at the evidence tier, into the evidence release.
     In ``infant_support`` the failed verdict joins the terminal batch. The CLI
     exits 3 after writing the build record. Certification requires the
-    evidence tier and an owner. In ``infant_support_sample`` a sample records
-    the same failure as information.
+    evidence tier and an owner. In ``infant_support_sample`` a sample build
+    records the same failure and goes on.
     ``stored_input_refused``: the green run, except that the stored-input gate
     (microcosm#1026) refuses ``would_claim_wic``. Its line must be the batched
     pre-export raise's only failure, and no H5 may be written.
@@ -11280,6 +11304,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "_release_gate_failures",
         fake_release_gate_failures,
     )
+    # The harness's solve has none of the rows the three target-fit checks
+    # read; their own tests drive them.
+    for target_fit in (
+        "_release_zero_support_target_failures",
+        "_release_critical_target_fit_failures",
+        "_release_soi_table_1_4_national_dollar_fit_failures",
+    ):
+        monkeypatch.setattr(builder, target_fit, lambda *args, **kwargs: [])
     monkeypatch.setattr(
         builder,
         "_write_release_calibration_diagnostics",
@@ -11376,7 +11408,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             # The gate battery stops the build at the stage's entry
             # (microcosm#1585 item 11), with its message.
             assert message.startswith(
-                "Gate battery blocked at phase 'assembled' (report: "
+                "Gate battery blocked at phase 'national.assembled' (report: "
             )
             assert message.endswith(
                 "\n  - [us_national_spm_independence_role] person columns "
@@ -12377,9 +12409,8 @@ def test_release_gate_failures_reject_bad_national_credit_and_ss_fits() -> None:
             final_loss=5.0,
         )
 
-        failures = builder._release_gate_failures(
+        failures = builder._release_critical_target_fit_failures(
             result,
-            {"dropped_target_names": []},
         )
 
         assert len(failures) == 1
@@ -12412,7 +12443,12 @@ def test_critical_gate_allows_eitc_amount_within_credit_tolerance() -> None:
         final_loss=5.0,
     )
 
-    assert builder._release_gate_failures(result, {"dropped_target_names": []}) == []
+    assert (
+        builder._release_critical_target_fit_failures(
+            result,
+        )
+        == []
+    )
 
 
 def test_critical_gate_allows_bounded_improvement_over_incumbent() -> None:
@@ -12444,9 +12480,8 @@ def test_critical_gate_allows_bounded_improvement_over_incumbent() -> None:
     }
 
     assert (
-        builder._release_gate_failures(
+        builder._release_critical_target_fit_failures(
             result,
-            {"dropped_target_names": []},
             incumbent_diagnostics=incumbent,
         )
         == []
@@ -13111,9 +13146,8 @@ def test_critical_gate_rejects_improved_miss_past_hard_stop() -> None:
         }
     }
 
-    failures = builder._release_gate_failures(
+    failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
         incumbent_diagnostics=incumbent,
     )
 
@@ -13152,9 +13186,8 @@ def test_critical_gate_rejects_miss_when_incumbent_is_better() -> None:
         }
     }
 
-    failures = builder._release_gate_failures(
+    failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
         incumbent_diagnostics=incumbent,
     )
 
@@ -18737,7 +18770,7 @@ def test_export_frame_rejects_generated_formula_owned_columns(
 
     generated = ("AK", "ar_agi", "mi_surtax")
     for column in generated:
-        small_frame.table("person")[column] = 0.0
+        small_frame = small_frame.with_columns("person", **{column: 0.0})
     monkeypatch.setattr(builder, "_FORMULA_OWNED_GATE_ADAPTER", index)
 
     with pytest.raises(
@@ -18941,10 +18974,12 @@ def test_the_export_input_mass_receipts_are_a_packaged_register() -> None:
 
     builder = _load_builder_module()
     assert not hasattr(builder, "US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS")
-    gates = json.loads(files("microcosm.build.us").joinpath("gates.json").read_text())
+    declared = json.loads(
+        files("microcosm.build.us").joinpath("checks.json").read_text()
+    )
     (entry,) = (
         entry
-        for entry in gates["gates"]
+        for entry in declared["checks"]
         if entry["id"] == "us_national_export_input_mass"
     )
     assert entry["parameters"]["reviewed_exclusions_resource"] == (
@@ -18975,11 +19010,6 @@ def test_table_1_4_partnership_loss_row_has_its_interim_bound() -> None:
     (interim,) = builder.US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS
     (loss_row,) = interim.accepted_names
     other_row = "irs_soi.ty2023.table_1_4.all.s_corporation_net_loss_amount@2024"
-    compilation = {
-        "dropped_target_names": [],
-        "gate_congressional_district_targets": False,
-        "diagnostic_only_dropped_target_names": [],
-    }
 
     def table_failures(loss_error: float, other_error: float) -> list[str]:
         result = SimpleNamespace(
@@ -18998,9 +19028,7 @@ def test_table_1_4_partnership_loss_row_has_its_interim_bound() -> None:
             problem=None,
             skipped=(),
         )
-        return builder._release_gate_target_fit_failures(result, compilation)[
-            "soi_table_1_4_national_dollar_fit"
-        ]
+        return builder._release_soi_table_1_4_national_dollar_fit_failures(result)
 
     assert table_failures(-0.449, -0.193) == []
     (failure,) = table_failures(-0.658, -0.193)
@@ -20898,7 +20926,9 @@ def test_release_gate_failures_block_table_1_4_dollar_breaches() -> None:
         final_loss=5.0,
     )
 
-    failures = builder._release_gate_failures(result, {"dropped_target_names": []})
+    failures = builder._release_soi_table_1_4_national_dollar_fit_failures(
+        result,
+    )
 
     assert len(failures) == 2
     assert all(
@@ -20926,7 +20956,9 @@ def test_release_gate_failures_block_table_1_4_row_outside_irs_prefix() -> None:
         final_loss=5.0,
     )
 
-    failures = builder._release_gate_failures(result, {"dropped_target_names": []})
+    failures = builder._release_soi_table_1_4_national_dollar_fit_failures(
+        result,
+    )
 
     assert failures == [
         "SOI Table 1.4 national dollar fit failed: "
@@ -20953,7 +20985,9 @@ def test_release_gate_failures_require_recorded_table_1_4_relative_error() -> No
         final_loss=5.0,
     )
 
-    failures = builder._release_gate_failures(result, {"dropped_target_names": []})
+    failures = builder._release_soi_table_1_4_national_dollar_fit_failures(
+        result,
+    )
 
     assert failures == [
         "SOI Table 1.4 national dollar fit failed: "
@@ -20981,7 +21015,12 @@ def test_release_gate_failures_ignore_table_1_4_returns_rows() -> None:
         final_loss=5.0,
     )
 
-    assert builder._release_gate_failures(result, {"dropped_target_names": []}) == []
+    assert (
+        builder._release_soi_table_1_4_national_dollar_fit_failures(
+            result,
+        )
+        == []
+    )
 
 
 def test_release_gate_failures_require_a_table_1_4_dollar_surface() -> None:
@@ -20998,7 +21037,9 @@ def test_release_gate_failures_require_a_table_1_4_dollar_surface() -> None:
         final_loss=5.0,
     )
 
-    failures = builder._release_gate_failures(result, {"dropped_target_names": []})
+    failures = builder._release_soi_table_1_4_national_dollar_fit_failures(
+        result,
+    )
 
     assert any("soi_table_1_4_national_dollar_rows" in failure for failure in failures)
 
@@ -21887,12 +21928,24 @@ class _RecordingTelemetry:
         self.events.append(("attach_artifact", name, {"path": Path(path)}))
 
 
-def _record_qrf_tail(builder, tmp_path, frame, *, register, allow, failures):
+def _record_qrf_tail(
+    builder,
+    tmp_path,
+    frame,
+    *,
+    register,
+    allow,
+    failures,
+    sample=None,
+    size_dependent_lines=None,
+):
     """The terminal tail check, under the run's gate battery: ``allow`` is
-    the run's --allow-qrf-tail-concentration, which waives the entry."""
+    the run's --allow-qrf-tail-concentration, which waives the entry, and
+    ``sample`` a sample build's, whose let-through lines
+    ``size_dependent_lines`` collects."""
     recorder = _RecordingTelemetry()
     with armed_national_gate_battery(
-        builder, tmp_path / "out", allow_qrf_tail_concentration=allow
+        builder, tmp_path / "out", allow_qrf_tail_concentration=allow, sample=sample
     ):
         register_failures = builder._record_qrf_tail_concentration_gate(
             frame,
@@ -21902,6 +21955,9 @@ def _record_qrf_tail(builder, tmp_path, frame, *, register, allow, failures):
             terminal_gate_failures=failures,
             release_dir=tmp_path,
             telemetry=builder._TerminalBatchProgress(recorder, failures),
+            size_dependent_lines=(
+                [] if size_dependent_lines is None else size_dependent_lines
+            ),
         )
     return register_failures, recorder
 
@@ -21936,6 +21992,7 @@ def test_qrf_tail_gate_decides_at_base_weights_and_reports_final_weights(
             terminal_gate_failures=failures,
             release_dir=tmp_path,
             telemetry=builder._TerminalBatchProgress(recorder, failures),
+            size_dependent_lines=[],
         )
 
     assert register_failures == []
@@ -26201,12 +26258,11 @@ def test_build_progress_hands_over_its_emitter_s_completed_stages() -> None:
 _SAMPLED_BASE_BYTES = b"sampled base"
 _SAMPLED_HOUSEHOLDS = 9_000
 
-#: The checks a sample build records as information (tracker task 1.9 · 2):
-#: the 25 whose verdict depends on the number of households and the 10 whose
-#: dependence the code does not settle, less the two exact-k checks (a sample
-#: build cannot run --exact-k) and the reform-coverage smoke (certification's,
-#: which refuses a sample build).
-_SAMPLE_SIZE_DEPENDENT_CHECKS = (
+#: The entries whose failure a sample build lets through, by the class each
+#: declares: 23 whose verdict depends on the number of households, and 10
+#: whose dependence the code does not settle. The two exact-k entries declare
+#: nothing, since a sample build cannot run --exact-k.
+_SAMPLE_SIZE_DEPENDENT_ENTRIES = (
     "us_national_farm_business_income",
     "us_national_domestic_production_ald",
     "us_national_child_support",
@@ -26222,18 +26278,16 @@ _SAMPLE_SIZE_DEPENDENT_CHECKS = (
     "us_national_ecps_parity",
     "us_national_ssi_take_up_final",
     "us_national_ssi_take_up_delivery",
-    "medicaid_final_diagnostics_not_evaluated",
     "us_national_reported_coverage_vintage_export",
-    "us_national_release_gates.zero_support_targets",
-    "us_national_release_gates.critical_target_fit",
-    "us_national_release_gates.soi_table_1_4_national_dollar_fit",
+    "us_national_release_zero_support_targets",
+    "us_national_release_critical_target_fit",
+    "us_national_release_soi_table_1_4_national_dollar_fit",
     "us_national_release_input_coverage",
     "us_national_export_input_mass",
     "us_national_qrf_tail_concentration",
-    "us_national_qrf_tail_concentration.register_mismatch",
     "us_national_infant_support",
 )
-_SAMPLE_UNSETTLED_CHECKS = (
+_SAMPLE_UNSETTLED_ENTRIES = (
     "us_national_qbi_inputs",
     "us_national_disability_benefits",
     "us_national_workers_compensation",
@@ -26748,134 +26802,42 @@ def test_each_release_solve_reads_the_stored_target_rows() -> None:
     assert sample_keywords.get("target_rows") == "target_rows"
 
 
-def test_a_sample_run_records_its_household_count_checks_instead_of_failing() -> None:
-    builder = _load_builder_module()
-    farm = builder.GateResult(
-        name="farm_business_income_signal",
-        passed=False,
-        failures=("no negative farm rent record",),
-        details={},
-    )
-    casualty = builder.GateResult(
-        name="casualty_loss_signal", passed=True, failures=(), details={}
-    )
-    pregnancy = builder.GateResult(
-        name="pregnancy_signal", passed=False, failures=("share 0.1",), details={}
-    )
-    zero_support = ["2 positive fiscal targets have zero materialized support."]
+def test_a_sample_run_lets_through_the_entries_the_survey_found_size_dependent() -> (
+    None
+):
+    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 
-    checks = builder._SampleInformationalChecks(enabled=True)
-
-    # The gate battery decides whether a check fails the build (the run's
-    # --sample-receipt waives the entries recorded here); the record keeps
-    # each informational check's verdict, and nothing of the others.
-    checks.note("us_national_farm_business_income", farm)
-    checks.note("us_national_casualty_loss", casualty)
-    checks.note("us_national_pregnancy", pregnancy)
-    assert (
-        checks.enforced("us_national_release_gates.zero_support_targets", zero_support)
-        == []
-    )
-    assert checks.enforced("us_national_pregnancy", ["share 0.1"]) == ["share 0.1"]
-    assert checks.is_informational("us_national_degenerate_input") is True
-    assert checks.is_informational("us_national_pregnancy") is False
-    record = checks.record()
-    farm_reason = builder.US_SAMPLE_INFORMATIONAL_CHECKS[
-        "us_national_farm_business_income"
-    ].reason
-    assert record["checks"]["us_national_farm_business_income"] == {
-        "passed": False,
-        "failures": ["no negative farm rent record"],
-        "reason": farm_reason,
+    declared = {
+        entry.id: entry
+        for entry in us_part_manifest("national").gates
+        if entry.size_dependent is not None
     }
-    assert record["checks"]["us_national_casualty_loss"]["passed"] is True
-    assert "us_national_pregnancy" not in record["checks"]
-    assert record["failed"] == [
-        "us_national_farm_business_income",
-        "us_national_release_gates.zero_support_targets",
-    ]
-    assert "us_national_qbi_inputs" in record["not_run"]
-    assert "us_national_farm_business_income" not in record["not_run"]
-    with pytest.raises(RuntimeError, match="recorded twice"):
-        checks.note("us_national_farm_business_income", farm)
-    # Without the flag nothing is recorded, and every check fails the build
-    # as before.
-    plain = builder._SampleInformationalChecks(enabled=False)
-    plain.note("us_national_farm_business_income", farm)
-    assert (
-        plain.enforced("us_national_release_gates.zero_support_targets", zero_support)
-        == zero_support
-    )
-    assert plain.is_informational("us_national_degenerate_input") is False
-    assert plain.record() is None
 
-
-def test_a_sample_run_records_the_checks_the_survey_found_size_dependent() -> None:
-    from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
-
+    assert sorted(
+        entry_id
+        for entry_id, entry in declared.items()
+        if entry.size_dependent.classification == "size_dependent"
+    ) == sorted(_SAMPLE_SIZE_DEPENDENT_ENTRIES)
+    assert sorted(
+        entry_id
+        for entry_id, entry in declared.items()
+        if entry.size_dependent.classification == "unclear"
+    ) == sorted(_SAMPLE_UNSETTLED_ENTRIES)
+    # The declaration is the only list: the tool keeps none of its own, and
+    # an entry is waivable only where an --allow-* flag waives it.
     builder = _load_builder_module()
-    declared = {entry.id for entry in us_scoped_gate_manifest("us_national").gates}
-    checks = builder.US_SAMPLE_INFORMATIONAL_CHECKS
-
-    assert sorted(checks) == sorted(
-        (*_SAMPLE_SIZE_DEPENDENT_CHECKS, *_SAMPLE_UNSETTLED_CHECKS)
+    assert not hasattr(builder, "US_SAMPLE_INFORMATIONAL_CHECKS")
+    flags = {
+        entry_id
+        for _, _, entry_ids in builder._NATIONAL_GATE_WAIVERS
+        for entry_id in entry_ids
+    }
+    assert {entry_id for entry_id, entry in declared.items() if entry.waivable} == (
+        flags & set(declared)
     )
-    assert sorted(
-        key for key, check in checks.items() if check.classification == "size_dependent"
-    ) == sorted(_SAMPLE_SIZE_DEPENDENT_CHECKS)
-    assert sorted(
-        key for key, check in checks.items() if check.classification == "unclear"
-    ) == sorted(_SAMPLE_UNSETTLED_CHECKS)
-    for key, check in checks.items():
-        assert check.reason.strip(), key
-        if check.entry is not None:
-            assert check.entry in declared, key
-            assert key == check.entry or key.startswith(f"{check.entry}."), key
-    # Every one is routed through the sample record where the build runs it:
-    # an entry's own check where a gate battery site evaluates the entry with
-    # the build's record, which notes its verdict; a part of the release
-    # checks where the build records each part's lines; and a part of another
-    # entry's check, or a check no entry carries, where the build records
-    # its lines.
-    import ast
-
-    source = (
-        _TEST_PATHS.repository / "tools" / "build_us_fiscal_refresh_release.py"
-    ).read_text()
-    noted = set()
-    for node in ast.walk(ast.parse(source)):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id.startswith("_national_")
-            and node.args
-            and any(
-                keyword.arg == "sample_checks"
-                and ast.unparse(keyword.value) == "sample_checks"
-                for keyword in node.keywords
-            )
-        ):
-            first = node.args[0]
-            for literal in first.elts if isinstance(first, ast.Tuple) else (first,):
-                if isinstance(literal, ast.Constant):
-                    noted.add(literal.value)
-    partly = f"{builder._SAMPLE_PARTLY_INFORMATIONAL_ENTRY}."
-    assert re.search(
-        r'sample_checks\.enforced\(\s*f"\{_SAMPLE_PARTLY_INFORMATIONAL_ENTRY\}\.\{part\}"',
-        source,
-    )
-    target_fit_parts = inspect.getsource(builder._release_gate_target_fit_failures)
-    for key in checks:
-        if key.startswith(partly):
-            assert f'"{key.removeprefix(partly)}":' in target_fit_parts, key
-            continue
-        assert key in noted or re.search(
-            r"sample_checks\.(?:enforced|note_failures)\(\s*" + re.escape(f'"{key}"'),
-            source,
-        ), key
 
 
-def test_the_release_gates_target_fit_part_is_what_the_release_gates_report() -> None:
+def test_each_target_fit_entry_reports_its_part_of_the_release_checks() -> None:
     builder = _load_builder_module()
     result = SimpleNamespace(
         initial_loss=2.0,
@@ -26898,43 +26860,56 @@ def test_the_release_gates_target_fit_part_is_what_the_release_gates_report() ->
         "diagnostic_only_dropped_target_names": [],
     }
 
-    parts = builder._release_gate_target_fit_failures(result, compilation)
-
-    assert list(parts) == [
-        "zero_support_targets",
-        "critical_target_fit",
-        "soi_table_1_4_national_dollar_fit",
-    ]
-    assert parts["zero_support_targets"] == [
+    assert builder._release_zero_support_target_failures(result, compilation) == [
         "1 positive fiscal targets have zero materialized support "
         "(examples: snap_ak@2024)."
     ]
-    reported = builder._release_gate_failures(result, compilation)
-    in_order = [line for lines in parts.values() for line in lines]
-    start = reported.index(in_order[0])
-    assert reported[start : start + len(in_order)] == in_order
-
-
-def test_the_sample_receipt_waives_each_entry_a_sample_records_but_the_release_checks(
-    tmp_path: Path,
-) -> None:
-    """The release checks are partly information on a sample build: the
-    entry records its target-fit parts and its other lines fail a sample
-    build, so the receipt does not waive it."""
-    builder = _load_builder_module()
-    entries = {
-        check.entry
-        for check in builder.US_SAMPLE_INFORMATIONAL_CHECKS.values()
-        if check.entry is not None
-    } - {"us_national_release_gates"}
-
-    waivers = builder._national_gate_waivers(
-        SimpleNamespace(sample_receipt=tmp_path / "sample_receipt.json")
+    critical = builder._release_critical_target_fit_failures(result)
+    assert critical
+    assert all(line.startswith("Critical fiscal target ") for line in critical)
+    table_1_4 = builder._release_soi_table_1_4_national_dollar_fit_failures(result)
+    assert table_1_4
+    assert all(
+        line.startswith("SOI Table 1.4 national dollar fit failed: ")
+        for line in table_1_4
     )
+    # The rest of the release checks name none of them.
+    assert builder._release_gate_failures(result, compilation) == []
 
-    assert entries and set(waivers) == entries
-    assert all(flags == ["--sample-receipt"] for flags in waivers.values())
-    assert builder._national_gate_waivers(SimpleNamespace(sample_receipt=None)) == {}
+
+def test_the_medicaid_quarantine_follows_the_final_ssi_take_up_entry() -> None:
+    """A failed final SSI take-up law leaves the Medicaid measurement
+    unevaluated. Its line fails the build where that entry's failure does, so
+    a sample build lets both through; a crashed evaluation always fails."""
+    import ast
+
+    builder = _load_builder_module()
+    main_fn = next(
+        node
+        for node in ast.parse(Path(builder.__file__).read_text()).body
+        if isinstance(node, ast.FunctionDef) and node.name == "_main"
+    )
+    followed = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_enforced_lines_of"
+    ]
+    assert [ast.unparse(call) for call in followed] == [
+        "_enforced_lines_of('us_national_ssi_take_up_final', "
+        "medicaid_guard_failures, let_through=size_dependent_lines)"
+    ]
+    (guard,) = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.If)
+        and any(call is followed[0] for call in ast.walk(node))
+    ]
+    assert ast.unparse(guard.test) == "ssi_law_degraded"
+    assert [ast.unparse(statement) for statement in guard.orelse] == [
+        "early_terminal_gate_failures.extend(medicaid_guard_failures)"
+    ]
 
 
 def test_a_sample_builds_record_names_its_sample_and_no_tier_certifies_it(
@@ -27202,20 +27177,20 @@ def test_a_sample_run_records_the_qrf_tail_verdict_whatever_the_option(
     tmp_path: Path,
 ) -> None:
     """--allow-qrf-tail-concentration keeps the tail check's failure off the
-    build's failures; the sample record still names its verdict."""
+    build's failures; the sample build's battery report still names its
+    verdict and why the build went on past it."""
     builder = _load_builder_module()
     frame = _qrf_export_frame(builder, _qrf_build_m_values())
 
     for allow in (False, True):
-        checks = builder._SampleInformationalChecks(enabled=True)
         failures: list[str] = []
         with armed_national_gate_battery(
             builder,
             tmp_path / "out",
-            sample={"households": 3000},
+            sample={"households": 3000, "fraction": 0.05},
             sample_receipt=tmp_path / "sample_receipt.json",
             allow_qrf_tail_concentration=allow,
-        ):
+        ) as battery:
             builder._record_qrf_tail_concentration_gate(
                 frame,
                 base_frame=frame,
@@ -27226,13 +27201,67 @@ def test_a_sample_run_records_the_qrf_tail_verdict_whatever_the_option(
                 telemetry=builder._TerminalBatchProgress(
                     _RecordingTelemetry(), failures
                 ),
-                sample_checks=checks,
+                size_dependent_lines=[],
             )
-        recorded = checks.record()["checks"]["us_national_qrf_tail_concentration"]
+            outcome = battery.outcome("us_national_qrf_tail_concentration")
+        payload = json.loads((tmp_path / "qrf_tail_concentration.json").read_text())
 
         assert failures == [], allow
-        assert recorded["passed"] is False, allow
-        assert recorded["failures"], allow
+        assert outcome.status.value == "failed", allow
+        assert outcome.result.failures, allow
+        assert payload["enforced"] is False, allow
+
+
+def test_a_sample_run_lets_the_qrf_register_lines_through_with_their_reason(
+    tmp_path: Path,
+) -> None:
+    """The register is written for full builds and names columns a sample
+    leaves unchecked. Its mismatch follows the tail check's entry: a sample
+    build records the line with that entry's reason, and a full build fails
+    on the same line."""
+    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
+
+    builder = _load_builder_module()
+    frame = _qrf_export_frame(builder, _qrf_dispersed_values())
+    register = _qrf_tail_register(
+        tmp_path, {"short_term_capital_gains": "absent from this export"}
+    )
+    (declared,) = [
+        entry.size_dependent
+        for entry in us_part_manifest("national").gates
+        if entry.id == "us_national_qrf_tail_concentration"
+    ]
+    outcomes = {}
+    for sample in (None, {"households": 3000, "fraction": 0.05}):
+        failures: list[str] = []
+        let_through: list[dict] = []
+        register_failures, _ = _record_qrf_tail(
+            builder,
+            tmp_path,
+            frame,
+            register=register,
+            allow=False,
+            failures=failures,
+            sample=sample,
+            size_dependent_lines=let_through,
+        )
+        outcomes[sample is not None] = (register_failures, failures, let_through)
+
+    (line,), full_failures, full_let_through = outcomes[False]
+    assert line.startswith(builder.US_QRF_TAIL_REGISTER_MISMATCH_PREFIX)
+    assert line in full_failures
+    assert full_let_through == []
+    assert outcomes[True] == (
+        [],
+        [],
+        [
+            {
+                "line": line,
+                "entry": "us_national_qrf_tail_concentration",
+                **declared.to_payload(),
+            }
+        ],
+    )
 
 
 def test_a_sample_build_has_no_incumbent_to_compare_against(

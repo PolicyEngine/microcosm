@@ -1570,6 +1570,7 @@ class TestCompositionGate:
         frame = _composition_frame()
         person = frame.table("person")
         person.loc[0, "ssn_card_type"] = "5"
+        frame = frame.replace_tables(person=person)
         gate = us_immigration_composition_gate(
             time_period=TIME_PERIOD, frame=frame, controls=_plausible_controls()
         )
@@ -1580,6 +1581,7 @@ class TestCompositionGate:
         frame = _composition_frame()
         person = frame.table("person")
         person.loc[0, "immigration_status_str"] = "LEGAL_PERMANENT_RESIDENT"
+        frame = frame.replace_tables(person=person)
         gate = us_immigration_composition_gate(
             time_period=TIME_PERIOD, frame=frame, controls=_plausible_controls()
         )
@@ -1678,6 +1680,7 @@ class TestCompositionGate:
             person.loc[row, "immigration_status_str"] = "CUBAN_HAITIAN_ENTRANT"
             person.loc[row, "PENATVTY"] = 327
             person.loc[row, "PEINUSYR"] = 24
+        frame = frame.replace_tables(person=person)
 
         gate = us_immigration_composition_gate(
             time_period=TIME_PERIOD,
@@ -2215,7 +2218,7 @@ def _clocked_composition_frame(lpr_years: list[float]) -> Frame:
     other = (person["ssn_card_type"] == "OTHER_NON_CITIZEN").to_numpy()
     years[other] = lpr_years
     person[YEARS] = years
-    return frame
+    return frame.replace_tables(person=person)
 
 
 def _set_first_nan(years: np.ndarray) -> None:
@@ -2290,6 +2293,7 @@ class TestEntryClockSummaryAndGate:
         years = person[YEARS].to_numpy(dtype=np.float64, copy=True)
         change(years)
         person[YEARS] = years
+        frame = frame.replace_tables(person=person)
         gate = us_immigration_composition_gate(
             frame, time_period=TIME_PERIOD, controls=_plausible_controls()
         )
@@ -2305,6 +2309,7 @@ class TestEntryClockSummaryAndGate:
         years = person[YEARS].to_numpy(dtype=np.float64, copy=True)
         years[non_citizen] = 5.0
         person[YEARS] = years
+        frame = frame.replace_tables(person=person)
         assert (years[~non_citizen] == 40.0).all()
 
         gate = us_immigration_composition_gate(

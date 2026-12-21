@@ -36,6 +36,7 @@ from microcosm.build.us_runtime.org_wages import (
 )
 from microcosm.data import stored_inputs
 from microcosm.data.build_folder_manifests import publication_commands
+from test_support.microcosm_build.prepared_engine_views import EngineViewPreparations
 from test_support.microcosm_build.us_acs_local_release_tool import (
     armed_local_gate_battery,
     load_staging_builder_module,
@@ -277,7 +278,9 @@ def test_household_chunks_refuse_population_aggregates(monkeypatch, tmp_path) ->
         aggregate_reads={"aggregate_probe": (aggregate,)},
     )
     monkeypatch.setattr(module, "project_input_only", lambda frame, **kw: (frame, {}))
-    monkeypatch.setattr(module, "fill_reviewed_nulls", lambda *args, **kw: None)
+    monkeypatch.setattr(
+        module, "fill_reviewed_nulls", lambda frame, *args, **kw: (frame, [], [])
+    )
     specs = (fixtures._variable("aggregate_total", base_variable="aggregate_probe"),)
 
     with pytest.raises(
@@ -4069,7 +4072,7 @@ def test_the_prepass_reads_pending_aca_cells_at_the_engine_default(
 
     def fill(view, summary_path, *, period, system):
         seen.append(view.table("tax_unit")[list(_ACA)].copy())
-        return [], []
+        return view, [], []
 
     monkeypatch.setattr(module, "_formula_owned_columns", lambda view: set())
     monkeypatch.setattr(module, "fill_reviewed_nulls", fill)
@@ -4104,12 +4107,13 @@ def test_the_prepass_builds_no_engine_system_without_a_pending_cell(
     tax_unit = view.table("tax_unit")
     for column, value in _ACA_ENGINE_DEFAULTS.items():
         tax_unit[column] = np.full(len(tax_unit), value, dtype=type(value))
+    view = view.replace_tables(tax_unit=tax_unit)
     assert not module._prepass_pending_nulls(view)
     seen = []
 
     def fill(view, summary_path, *, period, system):
         seen.append(system)
-        return [], []
+        return view, [], []
 
     # Any import of the engine now fails, as in the engine-free tier.
     monkeypatch.setitem(sys.modules, "policyengine_us", None)
@@ -5277,11 +5281,12 @@ def _stub_ssi_medicaid_engine(module, monkeypatch, fixtures, calls, *, eligible=
         return {"invented_formula_output"}
 
     monkeypatch.setattr(module, "_formula_owned_columns", classify)
-    monkeypatch.setattr(
-        module,
-        "fill_reviewed_nulls",
-        lambda frame, path, **kwargs: calls.append(("fill", path)),
-    )
+
+    def fill(frame, path, **kwargs):
+        calls.append(("fill", path))
+        return frame, [], []
+
+    monkeypatch.setattr(module, "fill_reviewed_nulls", fill)
 
     def helper(column, name):
         def evaluate(batch_frame, *, batch, batches, refuse_population_aggregates):
@@ -5365,12 +5370,88 @@ def test_ssi_medicaid_stage_runs_both_engine_passes_in_household_chunks(
         "failures": [],
     }
     assert receipt["engine_prepass"]["hh_chunk"] == 100
-    # The view is projected in place; the caller's frame keeps its columns.
+    # Only the view is projected; the caller's frame keeps its columns.
     assert "invented_formula_output" in result.table("person")
     _, direct = fixtures._assign(frame)
     assert receipt["assigned_sha256"] == direct["assigned_sha256"]
     for column in _SSI_MEDICAID:
         assert result.table("person")[column].notna().all()
+
+
+#: Each take-up run's fixture frame, by the run's name in the release tool,
+#: and how many of its first persons are donors, each in a household of their
+#: own.
+_TAKE_UP_RUN_FIXTURE_FRAMES = {
+    "DECEMBER_SSI_RUN": (
+        lambda: _ssi_medicaid_fixtures()._frame(n_donor=40, n_acs_households=60),
+        40,
+    ),
+    "MEDICAID_ELIGIBILITY_RUN": (
+        lambda: _ssi_medicaid_fixtures()._frame(n_donor=40, n_acs_households=60),
+        40,
+    ),
+    "ACA_SOURCE_INPUT_RUN": (
+        lambda: _aca_fixtures()._frame(n_donor=30, n_acs=60),
+        30,
+    ),
+    "SNAP_ELIGIBILITY_RUN": (
+        lambda: _snap_fixtures()._frame(n_donor=40, n_acs_households=60),
+        40,
+    ),
+}
+
+
+@pytest.mark.parametrize("run_name", sorted(_TAKE_UP_RUN_FIXTURE_FRAMES))
+def test_each_take_up_engine_callable_keeps_only_its_prepared_view(
+    run_name, tmp_path, monkeypatch
+) -> None:
+    """Each take-up run's engine callable builds its view, prepares it once
+    with materialize's engine-pass contract and runs the engine on the
+    prepared view alone, so a column the preparation drops or replaces takes
+    no memory while the engine runs (microcosm#2198, tracker task 3.1 · 5)."""
+
+    module = _load_tool_module()
+    run = getattr(module, run_name)
+    entity = module._TAKE_UP_RUNS[run].entity
+    build_frame, donors = _TAKE_UP_RUN_FIXTURE_FRAMES[run_name]
+    frame = build_frame()
+    donor_persons = np.arange(frame.n("person")) < donors
+    donor_view = frame.select(donor_persons)
+    summary = tmp_path / "staging.summary.json"
+    preparations = EngineViewPreparations()
+
+    def prepare(view, *, summary_path):
+        assert summary_path == summary
+        return preparations.prepare(view)
+
+    def engine_run(view, target_tables):
+        if target_tables is not None:
+            return view.table("tax_unit")[["tax_unit_id"]]
+        return view.table(entity)[f"{entity}_id"].to_numpy()
+
+    checked_engine_run = preparations.checked(engine_run)
+
+    def run_on_view(frame_runs, run_of_view, view, *, handed, target_tables=None):
+        assert run_of_view == run
+        return checked_engine_run(view, target_tables)
+
+    monkeypatch.setattr(module, "_prepass_view_contract", prepare)
+    monkeypatch.setattr(module._TakeUpFrameRuns, "_run", run_on_view)
+    engine = module._TakeUpEngineRuns(summary_path=summary, hh_chunk=25)
+    with engine.with_frame(frame) as runs:
+        if run == module.ACA_SOURCE_INPUT_RUN:
+            result = runs.aca_tax_units()(donor_persons, {}, {})
+        else:
+            result = runs.values(run)(donor_persons, {})
+
+    assert preparations.households == [donor_view.n("household")]
+    assert preparations.engine_runs == 1
+    donor_ids = donor_view.table(entity)[f"{entity}_id"].to_numpy()
+    if run == module.ACA_SOURCE_INPUT_RUN:
+        assert result["tax_unit_id"].tolist() == donor_ids.tolist()
+    else:
+        assert result.index.tolist() == donor_ids.tolist()
+        assert result.tolist() == donor_ids.tolist()
 
 
 def test_ssi_medicaid_stage_failure_stops_materialize(tmp_path, monkeypatch) -> None:
@@ -9215,7 +9296,7 @@ def test_package_refuses_an_unmeasurable_release_before_any_release_dir(
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Gate battery blocked at phase 'terminal'")
+    assert message.startswith("Gate battery blocked at phase 'local.end'")
     assert (
         "[us_local_spm_measurement] Refusing to package: the SPM measurement gate "
         "failed"
@@ -9254,7 +9335,7 @@ def test_package_refuses_a_complex_role_after_the_h5_round_trip(tmp_path, monkey
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Gate battery blocked at phase 'terminal'")
+    assert message.startswith("Gate battery blocked at phase 'local.end'")
     assert (
         "[us_local_spm_measurement] Refusing to package: the SPM measurement gate "
         "failed"
@@ -9481,7 +9562,7 @@ def test_package_refuses_a_stale_stored_input_before_any_release_dir(
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Gate battery blocked at phase 'terminal'")
+    assert message.startswith("Gate battery blocked at phase 'local.end'")
     assert (
         "[us_local_stored_inputs] Refusing to package: stored-input contract "
         "refused the release: stored column 'would_claim_wic' (person table)"
@@ -11599,7 +11680,7 @@ def test_finalize_records_a_waived_esi_premium_gate_without_failing_on_it(
     assert not esi_entries & set(blocked.blocking_gate_ids)
     assert "esi_premiums" not in str(exc.value).splitlines()[-1]
     battery = json.loads(module._local_gate_battery_report_path(args).read_text())
-    assert battery["blocked_at_phase"] == "terminal"
+    assert battery["blocked_at_phase"] == "local.end"
     assert battery["waivers"] == {
         entry_id: ["--allow-esi-premium-gaps"] for entry_id in esi_entries
     }
@@ -11630,12 +11711,12 @@ def test_the_gate_battery_grades_the_esi_premium_as_finalize_does(
         us_esi_premiums_anchor_gate,
         us_esi_premiums_signal_gate,
     )
-    from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 
     module = _load_tool_module()
     frame = _with_acs_premium_scaled(esi_lane_frame, factor)
-    binding = us_gate_registry("us_local", tool=vars(module))["stage_health"]
-    entries = {entry.id: entry for entry in us_scoped_gate_manifest("us_local").gates}
+    binding = us_gate_registry("local", tool=vars(module))["stage_health"]
+    entries = {entry.id: entry for entry in us_part_manifest("local").gates}
     today = {
         "us_local_esi_premiums_signal": module.acs_local_esi_premium_signal_gate(frame),
         "us_local_esi_premiums_anchor": module.acs_local_esi_premium_anchor_gate(
@@ -11693,7 +11774,7 @@ def test_finalize_reports_each_esi_verdict_as_the_gate_battery_graded_it(
         assert all(gates[name]["passed"] for name in module.ESI_PREMIUM_GATE_NAMES)
     else:
         red = "esi_premiums_signal" if factor == 0.0 else "esi_premiums_anchor"
-        assert message.startswith("Gate battery blocked at phase 'terminal'")
+        assert message.startswith("Gate battery blocked at phase 'local.end'")
         assert f"[us_local_{red}]" in message
         assert gates[red]["passed"] is False
         assert gates["input_coverage"]["passed"] is False

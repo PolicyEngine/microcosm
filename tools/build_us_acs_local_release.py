@@ -378,8 +378,8 @@ from microcosm.build.us_runtime.gate_enforcement import (
     current_gate_enforcement,
     gate_battery_report_path,
     stage_outcomes_path,
+    us_part_manifest,
 )
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
 from microcosm.build.us_runtime.hours_worked import (
     US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
 )
@@ -395,8 +395,6 @@ from microcosm.build.us_runtime.household_batches import (
     assert_group_entities_nest_in_households,
     assert_medicaid_claiming_tax_units_local,
     checked_batch_engine,
-    collect_batch_garbage,
-    collect_pass_garbage,
     household_batch_plan,
     household_position_batches,
     run_input_batches_here,
@@ -461,6 +459,10 @@ from microcosm.data.contract import (
 from microcosm.data.us_engine_variables import (
     SOI_FILER_VARIABLE,
     require_soi_filer_inputs,
+)
+from microcosm.frame.adapters.engine_release import (
+    collect_batch_garbage,
+    collect_pass_garbage,
 )
 
 if TYPE_CHECKING:
@@ -2057,6 +2059,10 @@ def fill_reviewed_nulls(
     PolicyEngine-US adapter and tax-benefit system. ``quiet`` logs nothing,
     for a pass over one household chunk of the frame, whose null counts
     never match the register's.
+
+    Returns the frame with the filled columns, the fills recorded in the
+    manifest and the warnings about null counts that differ from the
+    register's. ``frame`` itself is unchanged.
     """
 
     _refuse_denied_default_fills(
@@ -2081,6 +2087,7 @@ def fill_reviewed_nulls(
 
     context = _reviewed_null_context(summary_path, engine=engine, system=system)
     fills, drift_warnings, violations = [], [], []
+    filled_tables = {}
     for entity in frame.entities:
         table = frame.table(entity)
         tag = spine_column(entity)
@@ -2104,6 +2111,7 @@ def fill_reviewed_nulls(
             table[column] = _filled_values(
                 table[column], outcome.fill_value, outcome.value_type
             )
+            filled_tables[entity] = table
             fills.append(outcome.entry)
             if outcome.drift is not None:
                 drift_warnings.append(outcome.drift)
@@ -2117,7 +2125,9 @@ def fill_reviewed_nulls(
         period=period,
         quiet=quiet,
     )
-    return fills, drift_warnings
+    if filled_tables:
+        frame = frame.replace_tables(**filled_tables)
+    return frame, fills, drift_warnings
 
 
 def _refuse_denied_default_fills(null_rows: dict[tuple[str, str], int]) -> None:
@@ -2518,7 +2528,7 @@ def _household_agi(
 
     def prepare(chunk):
         projected, _held = project_input_only(chunk, period=period)
-        fill_reviewed_nulls(
+        projected, _fills, _drift = fill_reviewed_nulls(
             projected,
             summary_path,
             manifest_path=None,
@@ -3307,7 +3317,7 @@ def prepare_materialize_chunks(
             )
         )
     if summary_path is not None:
-        fill_reviewed_nulls(
+        projected, _fills, _drift = fill_reviewed_nulls(
             projected,
             summary_path,
             manifest_path=fills_manifest_path,
@@ -3877,20 +3887,20 @@ def load_lean_frame(checkpoint_h5: Path):
 
 
 # ---------------------------------------------------------------------------
-# Gate battery (us/gates.json, scope us_local)
+# Gate battery (the local part of us/checks.json)
 # ---------------------------------------------------------------------------
 
 
-#: This tool's scope of us/gates.json. Its gate battery decides the tool's
+#: This tool's part of us/checks.json. Its gate battery decides the tool's
 #: gates (microcosm#1585 item 11, PR 3c): each gate site evaluates its entry
 #: through the battery, which stops the stage only when its rule blocks under
 #: the run's posture, condition and waivers.
-US_LOCAL_GATE_SCOPE = "us_local"
-#: The stages that evaluate the scope's entries, in order. Each arms its own
+US_LOCAL_PART = "local"
+#: The tool stages that evaluate the part's entries, in order. Each arms its own
 #: battery, which first takes the outcomes the earlier stages saved; each but
 #: package saves its own when it completes. qa evaluates none.
 _LOCAL_GATE_STAGES = ("materialize", "calibrate", "finalize", "package")
-#: The gate functions the scope's bindings call through this module's globals
+#: The gate functions the part's bindings call through this module's globals
 #: (``tool:<name>`` in ``us_runtime.battery_bindings``). The battery looks each
 #: name up when it evaluates, so a stand-in a test puts in its place is the
 #: gate the battery calls; this tuple only keeps every one of them imported
@@ -3938,9 +3948,9 @@ _FINALIZE_GATE_ENTRIES: Mapping[str, str] = MappingProxyType(
         ),
     }
 )
-#: The --allow-* flags that waive one of this scope's entries, by argparse
+#: The --allow-* flags that waive one of this part's entries, by argparse
 #: destination: (destination, flag, entry ids), each entry declared
-#: ``waivable`` in us/gates.json. A waived entry's failure that its gate
+#: ``waivable`` in us/checks.json. A waived entry's failure that its gate
 #: measured is recorded ``failed``, beside the flag, and does not stop the
 #: stage; a gate that could not measure still stops it. Each stage process
 #: applies the flags it runs with.
@@ -3965,7 +3975,7 @@ def _local_gate_waivers(args) -> dict[str, tuple[str, ...]]:
 
 
 def _local_gate_conditions(args) -> dict[str, bool]:
-    """The run's value of the condition the scope's entries apply under.
+    """The run's value of the condition the part's entries apply under.
 
     The block location applies when the staging run drew household blocks:
     its summary records the ``block_v1`` location rule. A summary that is
@@ -4012,7 +4022,7 @@ def _local_gate_battery_report_path(args) -> Path:
     manifest take in.
     """
 
-    return gate_battery_report_path(Path(args.checkpoint_dir), US_LOCAL_GATE_SCOPE)
+    return gate_battery_report_path(Path(args.checkpoint_dir), US_LOCAL_PART)
 
 
 def _local_stage_outcomes_path(args, stage: str) -> Path:
@@ -4022,25 +4032,25 @@ def _local_stage_outcomes_path(args, stage: str) -> Path:
 
 
 def _local_entry_thresholds(entry_id: str) -> dict[str, object]:
-    """The thresholds one ``us_local`` entry declares in us/gates.json.
+    """The thresholds one ``local`` entry declares in us/checks.json.
 
     The check file is the only source of the lane's own thresholds: a stage
     that records one in its receipt reads it here, from the entry whose gate
     grades against it, and the battery hands that gate the same value.
     """
 
-    return us_entry_thresholds(us_scoped_gate_manifest(US_LOCAL_GATE_SCOPE), entry_id)
+    return us_entry_thresholds(us_part_manifest(US_LOCAL_PART), entry_id)
 
 
 def _local_gate_battery(args, stage: str) -> USGateEnforcement:
-    """One stage's gate battery: the ``us_local`` scope, deciding."""
+    """One tool stage's gate battery: the ``local`` part, deciding."""
 
     return USGateEnforcement(
-        us_scoped_gate_manifest(US_LOCAL_GATE_SCOPE),
-        scope=US_LOCAL_GATE_SCOPE,
+        us_part_manifest(US_LOCAL_PART),
+        part=US_LOCAL_PART,
         release_id=US_LOCAL_RELEASE_ID,
         report_path=_local_gate_battery_report_path(args),
-        registry=us_gate_registry(US_LOCAL_GATE_SCOPE, tool=globals()),
+        registry=us_gate_registry(US_LOCAL_PART, tool=globals()),
         release_candidate=_local_gate_release_candidate(args, stage),
         conditions=_local_gate_conditions(args),
         waivers=_local_gate_waivers(args),
@@ -4112,7 +4122,7 @@ def _local_gate_stage(stage: str):
 def _gate_battery() -> USGateEnforcement:
     """The battery armed for this stage's gate sites."""
 
-    return current_gate_enforcement(US_LOCAL_GATE_SCOPE)
+    return current_gate_enforcement(US_LOCAL_PART)
 
 
 def _site_verdict(outcome: GateOutcome) -> GateResult:
@@ -5427,14 +5437,15 @@ def _prepass_pending_nulls(view) -> bool:
     return False
 
 
-def _with_prepass_pending_defaults(view, system) -> dict[str, int]:
-    """Read a pending column's null cells at the engine default, in place.
+def _with_prepass_pending_defaults(view, system) -> tuple[Frame, dict[str, int]]:
+    """Read a pending column's null cells at the engine default.
 
     Only a pre-pass view gets this: the cells read what the reviewed fill
     gave them before their stage existed (for the ACA inputs, take-up
     ``True``, a ratio of ``1.0`` and no price response), and the stage fills
     them before materialize's engine pass, whose fill refuses a null there.
-    Returns the cells read so, by column. Both pre-passes read these ACS
+    Returns the view with those cells filled, and how many there were, by
+    column. Both pre-passes read these ACS
     cells at their defaults before the ACA stage assigns them; from
     policyengine-us 2.180.7 Medicaid's adult-group child-coverage test reads
     takes_up_aca_if_eligible, so the pre-passes' Medicaid read sees the
@@ -5442,6 +5453,7 @@ def _with_prepass_pending_defaults(view, system) -> dict[str, int]:
     """
 
     read: dict[str, int] = {}
+    filled_columns: dict[str, dict[str, pd.Series]] = {}
     for entity, column in _PREPASS_PENDING_COLUMNS:
         table = view.table(entity)
         if column not in table.columns:
@@ -5456,19 +5468,23 @@ def _with_prepass_pending_defaults(view, system) -> dict[str, int]:
             filled = filled.astype(bool)
         elif value_type is float:
             filled = filled.astype(np.float64)
-        table[column] = filled
+        filled_columns.setdefault(entity, {})[column] = filled
         read[f"{entity}.{column}"] = int(missing.sum())
-    return read
+    for entity, columns in filled_columns.items():
+        view = view.with_columns(entity, **columns)
+    return view, read
 
 
-def _prepass_view_contract(view, *, summary_path: Path, system=None) -> None:
-    """Materialize's engine-pass contract on a pre-pass view, in place.
+def _prepass_view_contract(view, *, summary_path: Path, system=None) -> Frame:
+    """The frame that materialize's engine-pass contract makes of a pre-pass view.
 
     The classifier of :func:`project_input_only`, without its copy, then the
-    reviewed-null fill. The caller hands a view that is its own copy of
-    its households (a take-up callable's :func:`take_up_engine_view`), so
-    both steps edit it in place: a pre-pass never holds a second copy of the
-    rows. A column a later materialize stage assigns reads its engine
+    reviewed-null fill. The frame it returns shares every column that neither
+    step changes with the view, so a pre-pass never holds a second copy of
+    the rows. Its caller keeps the returned frame in place of the view
+    (:func:`_take_up_engine_values`, :func:`_take_up_aca_tax_units` and the
+    SNAP step), so the columns the fill replaces are freed before the engine
+    runs. A column a later materialize stage assigns reads its engine
     default where it is still null (:func:`_with_prepass_pending_defaults`).
     Only such a cell needs the policyengine-us tax-benefit system here, so
     ``system`` is built for it alone when not given; otherwise the
@@ -5479,20 +5495,31 @@ def _prepass_view_contract(view, *, summary_path: Path, system=None) -> None:
     """
 
     formula_owned = _formula_owned_columns(view)
+    projected_tables = {}
     for entity in view.entities:
         table = view.table(entity)
         held = sorted(set(table.columns) & formula_owned)
+        for column in held:
+            # ``drop`` would copy the columns that stay in the same pandas
+            # block, while the stage still holds the view. ``del`` copies
+            # nothing; the dropped column's memory stays with the block's.
+            del table[column]
         if held:
-            table.drop(columns=held, inplace=True)
+            projected_tables[entity] = table
+    if projected_tables:
+        view = view.replace_tables(**projected_tables)
     if system is None and _prepass_pending_nulls(view):
         from policyengine_us import CountryTaxBenefitSystem
 
         system = CountryTaxBenefitSystem()
     if system is not None:
-        pending = _with_prepass_pending_defaults(view, system)
+        view, pending = _with_prepass_pending_defaults(view, system)
         if pending:
             log(f"pre-pass reads pending cells at the engine default: {pending}")
-    fill_reviewed_nulls(view, summary_path, period=PERIOD, system=system)
+    view, _fills, _drift = fill_reviewed_nulls(
+        view, summary_path, period=PERIOD, system=system
+    )
+    return view
 
 
 def _with_local_ssi_medicaid_take_up(
@@ -5654,7 +5681,7 @@ def _with_local_aca_take_up(
     pooled weights, measured with one more household-batched engine pass
     over the donor households, then one over the ACS households.
 
-    The grade is report-only: its entry in us/gates.json is diagnostic, so
+    The grade is report-only: its entry in us/checks.json is diagnostic, so
     the gate battery records it and never stops the stage on it. It goes
     into the receipt, a failure is logged, and the stage goes on; a grade
     that cannot run is recorded as a failure, with the battery's line. Only
@@ -8083,7 +8110,7 @@ def _staging_frame_for_calibrated_write(staging: _StagingRead):
         {"household": Weights(household_weights, WeightKind.CALIBRATED)},
     )
     refuse_denied_frame(frame, consumer=_CALIBRATED_EXPORT_CONSUMER)
-    canonicalize_frame_string_dtypes(
+    frame = canonicalize_frame_string_dtypes(
         frame, boundary=_STAGING_LOAD_BOUNDARY, in_place=True
     )
     _check_unloaded_person_objects(staging.readers["person"], listed)
@@ -8480,6 +8507,7 @@ def _streamed_calibrated_tables(
     )
     context = _reviewed_null_context(_staging_summary_path(args))
     fills, drift_warnings, violations = [], [], []
+    filled_tables = {}
     # fill_reviewed_nulls raised the first fill that failed, in its column
     # order, before writing the manifest. A copied column is filled as it is
     # written, so its fill is tried here first, and the first failure in that
@@ -8510,6 +8538,7 @@ def _streamed_calibrated_tables(
                     table[column] = _filled_values(
                         table[column], outcome.fill_value, outcome.value_type
                     )
+                    filled_tables[entity] = table
                 except Exception as error:
                     fill_failures[(entity, column)] = error
             else:
@@ -8532,6 +8561,9 @@ def _streamed_calibrated_tables(
         manifest_path=args.checkpoint_dir / "consumer_reviewed_null_fills.json",
         period=PERIOD,
     )
+
+    if filled_tables:
+        projected = projected.replace_tables(**filled_tables)
 
     # microcosm#1263: the donor's retired stored inputs, on the loaded person
     # columns, which hold every retired and live WIC and Part B column.

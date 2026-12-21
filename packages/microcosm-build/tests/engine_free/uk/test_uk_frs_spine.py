@@ -5020,10 +5020,10 @@ def test_driver_materializes_a_blocked_assembled_gate_report_before_failing(
     spi_tab, hmrc_ods = _patch_spi_spine_driver_runtime(tool, monkeypatch, tmp_path)
 
     gates = tool._spine_gate_manifest_from_spec(spec)
-    assembled = [entry for entry in gates.gates if entry.phase == "assembled"]
+    assembled = [entry for entry in gates.gates if entry.phase == "spine.assembled"]
     failed = assembled[0]
     report = GatePhaseReport(
-        "assembled",
+        "spine.assembled",
         tuple(
             GateOutcome(
                 entry,
@@ -5083,11 +5083,16 @@ def test_driver_materializes_a_blocked_assembled_gate_report_before_failing(
 
     report_path = output.with_suffix(".spine_gates.json")
     err = capsys.readouterr().err
-    assert f"Gate battery blocked at phase 'assembled' (report: {report_path})" in err
+    assert (
+        f"Gate battery blocked at phase 'spine.assembled' (report: {report_path})"
+        in err
+    )
     payload = json.loads(report_path.read_text(encoding="utf-8"))
-    assert payload["blocked_at_phase"] == "assembled"
+    assert payload["blocked_at_phase"] == "spine.assembled"
     assert payload["gates"][failed.id]["status"] == "failed"
-    transferred = [entry.id for entry in gates.gates if entry.phase == "transferred"]
+    transferred = [
+        entry.id for entry in gates.gates if entry.phase == "spine.transferred"
+    ]
     assert transferred
     assert {payload["gates"][gate_id]["status"] for gate_id in transferred} == {
         "unreached"

@@ -16,11 +16,14 @@ from microcosm.build.gate_battery import (
 from microcosm.build.gates import GateResult
 from microcosm.build.uk_runtime import full_certification as runtime
 from microcosm.build.uk_runtime.full_gates import (
-    classify_full_gate_outcomes,
     uk_full_gate_manifest,
     uk_full_gate_scope_receipt,
 )
 from microcosm.build.uk_runtime.graph_evidence import uk_spine_gate_manifest
+from microcosm.build.uk_runtime.graph_terminal import (
+    _full_gate_enforcement,
+    full_gate_step_stages,
+)
 from microcosm.graph.canonical import canonical_json
 
 
@@ -75,28 +78,34 @@ def _fixture(*, country=False, k=None):
             "worst_holdout_loss": 0.01,
         },
     }
-    for role, phase in (("preflight", "preflight"), ("full_gates", "terminal")):
-        report = _passed(gate_manifest, phase)
+    for role, step in (("preflight", "preflight"), ("full_gates", "end")):
+        reports = tuple(
+            _passed(gate_manifest, stage)
+            for stage in full_gate_step_stages(gate_manifest, step)
+        )
         documents[role] = {
-            "schema_version": 1,
+            "schema_version": 2,
             "kind": "uk_full_gate_report",
             "selection_receipt": selection,
             "sample_fraction": 1.0,
             "release_candidate": False,
             "scope": uk_full_gate_scope_receipt(selection),
-            "report": gate_phase_report_payload(report, gates=gate_manifest),
-            "enforcement": classify_full_gate_outcomes(
-                report, sample_fraction=1.0, release_candidate=False
-            ),
+            "stage_reports": [
+                gate_phase_report_payload(report, gates=gate_manifest)
+                for report in reports
+            ],
             "artifacts": {
                 name: keys[name]
                 for name in ("surface", "selection", "preflight", "holdout")
             },
         }
+        documents[role]["enforcement"] = _full_gate_enforcement(
+            documents[role], reports, step=step
+        )
     spine = uk_spine_gate_manifest(load_country_spec("uk"))
     for phase in ("assembled", "transferred"):
         documents[f"spine_{phase}"] = gate_phase_report_payload(
-            _passed(spine, phase), gates=spine
+            _passed(spine, f"spine.{phase}"), gates=spine
         )
     bindings = {"configuration": {"calibration": {"dataset_households": k}}}
     dataset = {"filename": "candidate.h5", "sha256": "d" * 64, "size_bytes": 123}

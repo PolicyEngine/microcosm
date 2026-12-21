@@ -176,9 +176,9 @@ def test_batches_are_written_one_frame_at_a_time(tmp_path) -> None:
         for batch_frame in _batch_frames(batch_size=1):
             gc.collect()
             alive_when_asked.append(sum(ref() is not None for ref in handed_out))
-            # A Frame takes no weak reference; its person table lives exactly
-            # as long as it.
-            handed_out.append(weakref.ref(batch_frame.table("person")))
+            # A Frame takes no weak reference; the person table it stores
+            # lives exactly as long as it.
+            handed_out.append(weakref.ref(batch_frame._tables["person"]))
             yield batch_frame
             del batch_frame
 

@@ -84,7 +84,6 @@ declaration is checked against its engine only when a caller asks
 from __future__ import annotations
 
 import functools
-import gc
 import hashlib
 import importlib
 import importlib.util
@@ -103,6 +102,11 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+
+from microcosm.frame.adapters.engine_release import (
+    collect_pass_garbage,
+    release_engine_simulation,
+)
 
 __all__ = [
     "BATCH_FACTOR_AGREEMENT",
@@ -2655,11 +2659,12 @@ def _run_batch(
         block.close()
         return values, dict(block.growth_factors.get(str(period), {}))
     finally:
-        # One engine alive at a time: nothing here holds this one once the
-        # batch is done, and the collector frees its cycles before the next
-        # is built.
+        # One engine alive at a time: the release empties the engine's
+        # holders, nothing here holds the engine once the batch is done, and
+        # the collection frees what is left before the next is built.
+        release_engine_simulation(simulation)
         del simulation, block
-        gc.collect()
+        collect_pass_garbage()
 
 
 def _refuse_unequal_growth(

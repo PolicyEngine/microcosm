@@ -237,7 +237,7 @@ def test_the_declared_settings_are_the_measured_blend() -> None:
 def _gate_parameters() -> dict:
     gates = load_country_spec("uk").gates
     entry = next(e for e in gates.gates if e.id == "uk_stage_spi_employment_shell_fit")
-    assert (entry.gate, entry.phase) == ("stage_health", "transferred")
+    assert (entry.gate, entry.phase) == ("stage_health", "spine.transferred")
     assert entry.population_fact_check and entry.evidence_absent_blocks
     return dict(entry.parameters)
 

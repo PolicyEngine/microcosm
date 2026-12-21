@@ -409,6 +409,7 @@ def with_acs_local_snap_take_up(
     fill_propensity: SnapFillAssetPropensity | SnapFillAssetOnlyPropensity,
     fill_propensity_source: Mapping[str, object] | None = None,
     reviewed_income_nulls: Collection[str] = (),
+    prepare_engine_view: Callable[[Frame], Frame] | None = None,
 ) -> tuple[Frame, dict[str, Any]]:
     """Assign the ACS SPM units' SNAP take-up with the national state stage.
 
@@ -445,6 +446,10 @@ def with_acs_local_snap_take_up(
             for ``is_household_head``). With a joint propensity, a null on an
             ACS person in any other such column is refused, and the receipt
             records the nulls read as that default, by column.
+        prepare_engine_view: Returns the frame ``benefit_month_share`` is
+            given in place of a view, with the same SPM units in the same
+            order. It is called once for each view, and the view it is given
+            is then freed.
 
     Returns:
         The frame with the ACS units' flags assigned, and a JSON-ready
@@ -821,7 +826,7 @@ def acs_local_snap_take_up_signal_gate(
     fails on the stage's diagnostics at the residuals. The share of all ACS
     units that take up is reported, not graded.
 
-    ``residual_relative_tolerance`` is the entry's in ``us/gates.json``, its
+    ``residual_relative_tolerance`` is the entry's in ``us/checks.json``, its
     only source (microcosm#1585 item 11): a receipt's residual may differ
     from its count minus the donor part by that share of the count, and its
     full rate from its count over the domain by that much, since each pair is

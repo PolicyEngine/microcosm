@@ -130,7 +130,7 @@ with what*.
   record may map `{legacy_fingerprint, canonical_spec_sha256}`; old
   artifacts are never retro-labeled.
 - Named consumer migrations: the gate battery's `spec_fingerprint`
-  (today composed only from `gates.json` while its contract doc claims
+  (today composed only from `checks.json` while its contract doc claims
   the whole package) gets one owner and one definition; every
   fingerprint/spec-hash consumer is assigned a generation.
 - Schema files, migration translators, and the composition manifest all

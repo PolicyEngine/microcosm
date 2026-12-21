@@ -44,7 +44,7 @@ from test_support.microcosm_build.us_local_gate_thresholds import (
     with_declared_thresholds,
 )
 
-#: The gate at the threshold its entry of us/gates.json declares, its only
+#: The gate at the threshold its entry of us/checks.json declares, its only
 #: source.
 acs_local_snap_take_up_signal_gate = with_declared_thresholds(
     snap_stage.acs_local_snap_take_up_signal_gate, "us_local_snap_take_up_materialize"

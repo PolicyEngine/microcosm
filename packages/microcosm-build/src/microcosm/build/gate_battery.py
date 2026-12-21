@@ -5,7 +5,7 @@ the frozen comparison register **and** the versioned invariant battery passes â€
 "machine-checked in one batched pass, and recorded in both manifests". This
 module is the one executor that makes that sentence true the same way for
 every country (microcosm#611): a country declares *which* gates run, *when*,
-and with *what* thresholds as pure data in its ``gates.json``
+and with *what* thresholds as pure data in its ``checks.json``
 (:class:`~microcosm.build.country_spec.GatesManifest`); the battery evaluates
 each phase's gates in one batch, writes the full report **before** any
 blocking decision, and leaves the block itself to a separate call so the
@@ -76,7 +76,12 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Protocol
 
-from microcosm.build.country_spec import CountrySpec, GateSelectionSpec, GatesManifest
+from microcosm.build.country_spec import (
+    CountrySpec,
+    GateSelectionSpec,
+    GatesManifest,
+    SizeDependence,
+)
 from microcosm.build.gates import (
     GateResult,
     column_implication_gate,
@@ -109,18 +114,20 @@ __all__ = [
     "evaluate_phase",
     "gate_phase_report_from_payload",
     "gate_phase_report_payload",
+    "part_manifest",
     "reduced_build_record",
     "run_conditions",
-    "scoped_gate_manifest",
 ]
 
 #: Continues the ``terminal_gates.json`` numbering: schema 3 is the UK-only
 #: report the June release shipped (attestation 5); schema 4 is the shared
-#: battery shape with phases and the five-state outcome taxonomy. Attestation
+#: battery shape with phases and the five-state outcome taxonomy; schema 5
+#: names each phase by its ``checks.json`` stage, ``<part>.<step>``
+#: (1.1 Â· 4), with the report's fields unchanged. Attestation
 #: schema 7 drops the HMAC-SHA256 signature fields of schema 6: a report is
 #: tied to its build by the SHA-256 digests the release manifest and the UK
 #: certification record, so building it needs no signing key.
-GATE_BATTERY_SCHEMA_VERSION = 4
+GATE_BATTERY_SCHEMA_VERSION = 5
 GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
 
@@ -747,13 +754,20 @@ def reduced_build_record(
     it, so a report shows the size dependence of every failure it covers.
     """
 
-    if (
-        _require_reduced_build(reduced_build) is None
-        or outcome.entry.size_dependent is None
-        or not _measured_failure(outcome)
-    ):
+    declared = _size_dependence_on(outcome.entry, reduced_build=reduced_build)
+    if declared is None or not _measured_failure(outcome):
         return None
-    return outcome.entry.size_dependent.to_payload()
+    return declared.to_payload()
+
+
+def _size_dependence_on(
+    entry: GateSelectionSpec, *, reduced_build: ReducedBuild | None
+) -> SizeDependence | None:
+    """``entry``'s declared size dependence on a reduced run, else ``None``."""
+
+    if _require_reduced_build(reduced_build) is None:
+        return None
+    return entry.size_dependent
 
 
 def blocking_outcomes(
@@ -1597,47 +1611,37 @@ def assemble_phase_report(
 
 
 # ---------------------------------------------------------------------------
-# Scopes
+# Parts
 # ---------------------------------------------------------------------------
 
 
-def scoped_gate_manifest(
-    gates: GatesManifest,
-    scope: Collection[str],
-    *,
-    phases: Sequence[str],
-    policy_suffix: str,
-) -> GatesManifest:
-    """Filter a gate manifest to one battery's scope.
+def part_manifest(gates: GatesManifest, part: str) -> GatesManifest:
+    """The manifest of one part of a check file.
 
-    A :class:`GateBatteryRun` runs one manifest, each phase once and in
-    order, so a country whose build tools each gate part of its spec gives
-    each tool its own scope: the entries it evaluates, the phases it runs
-    them in, and a policy suffix naming the scope. Entries keep the
-    manifest's order, and the suffix lands in ``policy``, so each scope has
-    its own ``gates_manifest_sha256``, ``policy_sha256`` and
-    ``spec_fingerprint`` to pin. Lifted unchanged from the UK's
-    ``uk_scoped_gate_manifest`` (spine build, calibration seam, release cut,
-    local candidate), which now calls it (microcosm#1585 item 11).
+    A :class:`GateBatteryRun` runs one manifest, each stage once and in
+    order, so a build tool that evaluates one part of its country's
+    ``checks.json`` runs that part's manifest: the stages the file declares
+    for the part, in declared order, and the entries naming them, in file
+    order. ``policy`` gains ``; part <part>``, so each part has its own
+    ``gates_manifest_sha256``, ``policy_sha256`` and ``spec_fingerprint`` to
+    pin. No code holds a table of a part's entry ids: the file records them.
 
     Raises:
-        RuntimeError: If the scope names an entry the manifest does not
-            declare.
+        ValueError: If no declared stage names ``part``.
     """
 
-    entries = tuple(entry for entry in gates.gates if entry.id in scope)
-    missing = sorted(set(scope) - {entry.id for entry in entries})
-    if missing:
-        raise RuntimeError(
-            f"{gates.country.upper()} gate scope names undeclared gate id(s): "
-            f"{missing}."
+    if part not in gates.parts:
+        raise ValueError(
+            f"{gates.country.upper()} checks.json declares no part {part!r}; "
+            f"its parts are {list(gates.parts)}."
         )
+    phases = tuple(stage for stage in gates.phases if stage.split(".", 1)[0] == part)
     return GatesManifest(
         country=gates.country,
         version=gates.version,
-        policy=f"{gates.policy}; {policy_suffix}",
-        phases=tuple(phases),
-        gates=entries,
+        policy=f"{gates.policy}; part {part}",
+        phases=phases,
+        gates=tuple(entry for entry in gates.gates if entry.phase in phases),
     )
 
 
@@ -1834,6 +1838,24 @@ class GateBatteryRun:
         """The run's reduction, or ``None`` for a full-size run."""
 
         return self._reduced_build
+
+    def size_dependence(self, entry_id: str) -> SizeDependence | None:
+        """Why this run lets a failure of ``entry_id`` through, or ``None``
+        where it blocks: the size dependence the entry declares, on a reduced
+        run.
+
+        It reads the entry, not an outcome, so a tool can ask it for what it
+        writes beside the entry's own failures. A failure the entry's gate
+        did not measure still blocks (:func:`reduced_build_record`).
+
+        Raises:
+            KeyError: The run's manifest declares no such entry.
+        """
+
+        for entry in self._gates.gates:
+            if entry.id == entry_id:
+                return _size_dependence_on(entry, reduced_build=self._reduced_build)
+        raise KeyError(f"the run's manifest declares no entry {entry_id!r}.")
 
     def blocking_outcomes(
         self, outcomes: Iterable[GateOutcome]
@@ -2319,7 +2341,7 @@ class GateBatteryRun:
         )
 
     def report_payload(self) -> dict[str, object]:
-        """The full schema-4 report with its attestation (schema 7).
+        """The full schema-5 report with its attestation (schema 7).
 
         A reduced run's report and attestation also carry ``reduced_build``,
         and each entry the reduction lets through carries its

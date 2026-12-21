@@ -382,7 +382,7 @@ def test_in_place_frame_canonicalization_reuses_all_numeric_storage() -> None:
         in_place=True,
     )
 
-    assert canonical is frame
+    assert frame.table("person")["PERIDNUM"].dtype == np.dtype(object)
     for entity in US_SCHEMA.entities:
         table = canonical.table(entity)
         assert np.shares_memory(
@@ -397,9 +397,9 @@ def test_in_place_frame_canonicalization_reuses_all_numeric_storage() -> None:
 
 def test_in_place_frame_canonicalization_is_atomic_on_ambiguity() -> None:
     frame = _pool_frame_with_object_strings_on_every_entity()
-    frame.table("household")["household_source_label"] = pd.Series(
-        ["household-0", 2, None],
-        dtype=object,
+    frame = frame.with_columns(
+        "household",
+        household_source_label=pd.Series(["household-0", 2, None], dtype=object),
     )
 
     with pytest.raises(TypeError, match="household.household_source_label"):
@@ -489,9 +489,12 @@ def test_pool_export_rejects_ambiguous_object_strings_before_replacement(
 ) -> None:
     pytest.importorskip("tables")
     frame = _pool_frame_with_object_strings_on_every_entity()
-    frame.table("person")["PERIDNUM"] = pd.Series(
-        ["person-0", 2, None],
-        dtype=object,
+    frame = frame.with_columns(
+        "person",
+        PERIDNUM=pd.Series(
+            ["person-0", 2, None],
+            dtype=object,
+        ),
     )
     output = tmp_path / "existing.pool.h5"
     output.write_bytes(b"previous-good-pool")
@@ -538,9 +541,12 @@ def test_pool_export_rejects_untyped_all_missing_objects_before_replacement(
 ) -> None:
     pytest.importorskip("tables")
     frame = _pool_frame_with_object_strings_on_every_entity()
-    frame.table("household")["household_source_label"] = pd.Series(
-        [None] * len(frame.table("household")),
-        dtype=object,
+    frame = frame.with_columns(
+        "household",
+        household_source_label=pd.Series(
+            [None] * len(frame.table("household")),
+            dtype=object,
+        ),
     )
     output = tmp_path / "existing.pool.h5"
     output.write_bytes(b"previous-good-pool")
@@ -567,10 +573,13 @@ def test_pool_export_canonicalizes_explicit_all_missing_strings(
 ) -> None:
     pytest.importorskip("tables")
     frame = _pool_frame_with_object_strings_on_every_entity()
-    frame.table("household")["household_source_label"] = pd.Series(
-        pd.NA,
-        index=frame.table("household").index,
-        dtype=pd.StringDtype(storage="python", na_value=pd.NA),
+    frame = frame.with_columns(
+        "household",
+        household_source_label=pd.Series(
+            pd.NA,
+            index=frame.table("household").index,
+            dtype=pd.StringDtype(storage="python", na_value=pd.NA),
+        ),
     )
     output = tmp_path / "typed-all-missing.pool.h5"
 
@@ -857,7 +866,7 @@ def _write_ready_pool(
                 include_zero_weight_clone=include_zero_weight_clone,
             )
         )
-        dag = _canonical_stacked_late_dag_receipt(
+        dag, pool_frame = _canonical_stacked_late_dag_receipt(
             pool_frame,
             immigration_reconciliation=immigration_reconciliation,
         )
@@ -1070,7 +1079,10 @@ def _write_gate_failed_pool(tmp_path: Path) -> Path:
 def _canonical_late_calibration_owner_receipt(
     frame: Frame,
     spec: post_transfer_calibration_runtime.PostTransferCalibrationSpec,
-) -> dict[str, object]:
+) -> tuple[dict[str, object], Frame]:
+    """The owner receipt of ``spec``'s calibration, and ``frame`` with the
+    calibrated target set."""
+
     table = frame.table(spec.entity)
     channel = table[support_channel_column(spec.entity)].astype(str)
     clone_index = pd.to_numeric(
@@ -1104,7 +1116,7 @@ def _canonical_late_calibration_owner_receipt(
         dtype=np.float64,
         copy=True,
     )
-    table[spec.target] = result_values
+    frame = frame.with_columns(spec.entity, **{spec.target: result_values})
     calibration = application.receipt
     scope = calibration["scope"]
     constraint: dict[str, object] = {"constraint": spec.special_constraint}
@@ -1174,7 +1186,7 @@ def _canonical_late_calibration_owner_receipt(
     }
     if spec.special_constraint == "adult_care_qualifying_one_per_tax_unit":
         owner["post_reconciliation"] = {"status": "verified_no_op"}
-    return owner
+    return owner, frame
 
 
 def _canonical_pregnancy_structural_receipt() -> dict[str, object]:
@@ -1210,8 +1222,9 @@ def _canonical_stacked_late_dag_receipt(
     frame: Frame,
     *,
     immigration_reconciliation: dict[str, object],
-) -> dict[str, object]:
-    """Build a signed fixture receipt over the live canonical contracts."""
+) -> tuple[dict[str, object], Frame]:
+    """Build a signed fixture receipt over the live canonical contracts, and
+    the frame with every calibrated target set."""
 
     schedule = stacked_spine_module.CANONICAL_US_LATE_PRODUCER_SCHEDULE
     schedule_receipt = stacked_spine_module._json_ready(
@@ -1342,7 +1355,7 @@ def _canonical_stacked_late_dag_receipt(
             )
         calibrated_keys = sorted(set(group_targets) & set(late_specs))
         for key in calibrated_keys:
-            group_targets[key]["post_transfer_calibration"] = (
+            group_targets[key]["post_transfer_calibration"], frame = (
                 _canonical_late_calibration_owner_receipt(frame, late_specs[key])
             )
         group_receipts[group.name] = {
@@ -1589,7 +1602,7 @@ def _canonical_stacked_late_dag_receipt(
         receipt,
         boundary="canonical stacked H5 fixture",
     )
-    return receipt
+    return receipt, frame
 
 
 def _strip_immigration_transfer_evidence(transfer: dict[str, object]) -> None:
@@ -4805,7 +4818,7 @@ def test_nullable_h5_writer_refuses_a_frame_whose_shared_column_changed(
     # only a check of the frame itself can see this column.
     source = _pool_frame_with_object_strings_on_every_entity()
     shared = source.replace_tables()
-    np.asarray(source.table("person")["PERIDNUM"].array)[0] = "changed"
+    np.asarray(source._tables["person"]["PERIDNUM"].array)[0] = "changed"
 
     with pytest.raises(SharedColumnChangedError) as raised:
         write_nullable_us_h5(

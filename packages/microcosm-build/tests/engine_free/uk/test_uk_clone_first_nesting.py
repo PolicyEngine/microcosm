@@ -1742,12 +1742,15 @@ def _draw_counts(frame: Frame) -> dict[str, dict[str, object]]:
     for transform in transforms:
         frame = transform(frame)
         evidences.append(transform.checkpoint_metadata()["evidence"])
-    household = frame.table("household")
-    ids = household["household_id"].to_numpy()
-    for flag in MAIN_RESIDENCE_FLAG_COLUMNS:
-        household[flag] = stable_identity_uniforms(ids, seed=0, salt=flag) < 0.5
-    for rate in MAIN_RESIDENCE_RATE_COLUMNS:
-        household[rate] = 0.5
+    ids = frame.table("household")["household_id"].to_numpy()
+    frame = frame.with_columns(
+        "household",
+        **{
+            flag: stable_identity_uniforms(ids, seed=0, salt=flag) < 0.5
+            for flag in MAIN_RESIDENCE_FLAG_COLUMNS
+        },
+        **{rate: 0.5 for rate in MAIN_RESIDENCE_RATE_COLUMNS},
+    )
     evidences.append(
         {
             "stage": "property_purchases",

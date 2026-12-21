@@ -159,7 +159,7 @@ LEGACY_RESOURCE_PATHS = (
     "fiscal_target_references.json",
     # The reviewed registers of the US fiscal target compile (microcosm#1728).
     "fiscal_target_registers.json",
-    "gates.json",
+    "checks.json",
     # The reviewed receipts of the national export input-mass check, keyed to
     # the current build it compares with (microcosm#2088).
     "input_mass_reviewed_exclusions.json",
