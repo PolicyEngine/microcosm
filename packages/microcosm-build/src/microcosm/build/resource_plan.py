@@ -3,10 +3,10 @@
 Tracker tasks 1.8 · 4 and 3.2 · 1. Each run of a build command that records
 one (the national release's build and certification, the local-area release,
 the base and the ACS staging command; the household build and the
-calibration are to record one too, with their household recipe) records what
-it was allowed to use and the counts it set, once per run, so a planner
-(tracker task 2.6) can size workers from measured costs
-(:mod:`microcosm.build.stage_cost_model`) and the plan they ran under:
+calibration, with their household recipe) records what it was allowed to use
+and the counts it set, once per run, so a planner (tracker task 2.6) can size
+workers from measured costs (:mod:`microcosm.build.stage_cost_model`) and the
+plan they ran under:
 
 - ``machine``: the memory and cores the build may plan with
   (:func:`microcosm.build.host_resources.resource_budget`), and where each

@@ -2561,35 +2561,6 @@ def test_the_kernel_rule_sees_every_kernel_the_uk_runtime_defines() -> None:
     assert sum(map(len, listed)) == len(set().union(*listed))
 
 
-def test_the_spine_builds_profile_proxy_is_no_kernel_class() -> None:
-    """``--stage-profile-dir`` wraps every spine kernel in spine_build's
-    private profile proxy, the memory guard (microcosm#931). The proxy
-    declares no ``ref`` of its own, so the census of kernel classes above
-    does not count it, and the rule holds the kernel it wraps. It forwards
-    that kernel's reference and capabilities, and its bound
-    ``implementation_hash``, so it hashes exactly what the kernel hashes and
-    its nodes keep their keys (test_uk_frs_spine runs the driver both ways)."""
-    from microcosm.build.uk_runtime import spine_build
-    from microcosm.graph import Kernel, KernelRegistry
-
-    proxy_class = spine_build._ProfiledKernel
-    assert proxy_class.__module__ == spine_build.__name__
-    defined = kernel_classes_defined(
-        [(spine_build.__name__, Path(spine_build.__file__))]
-    )
-    assert proxy_class not in defined
-    for ref in ("uk.create@1", "uk.stage.area_brma@1", "uk.spine-gates@1"):
-        kernel = _uk_graph_kernels()[ref]
-        proxy = proxy_class(kernel, Path("unused"))
-        assert isinstance(proxy, Kernel)
-        assert KernelRegistry().register(proxy) is proxy
-        assert proxy.ref == kernel.ref
-        assert proxy.capabilities is kernel.capabilities
-        assert proxy.implementation_hash == kernel.implementation_hash
-        assert proxy.implementation_hash() == kernel.implementation_hash()
-        assert _hashed_modules(proxy) == _hashed_modules(kernel), ref
-
-
 def test_every_uk_graph_kernel_hashes_each_helper_it_computes_through() -> None:
     """The stage rule, for every other UK graph kernel (microcosm#931): each
     module holding code a kernel's own methods can run to compute a value is

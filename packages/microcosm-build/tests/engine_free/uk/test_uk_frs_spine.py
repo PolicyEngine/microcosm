@@ -6,7 +6,7 @@ import json
 import os
 import signal
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib import metadata
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,6 +29,7 @@ from microcosm.build.uk_runtime import (
     frs_legacy_proxies,
     frs_spine,
     frs_take_up,
+    rowwise_staging,
     spine_build,
 )
 from microcosm.build.uk_runtime.birth_month import (
@@ -118,6 +119,10 @@ from microcosm.build.uk_runtime.spi_support import (
 )
 from microcosm.build.uk_runtime.uc_relationships import frs_uc_claimant_mask
 from microcosm.frame import Frame, WeightKind, engine_tables
+from test_support.microcosm_build.telemetry import (
+    started_step_ends,
+    steps_without_figures,
+)
 
 # The driver lives in the package now; ``tools/build_uk_frs_spine.py`` is a
 # shim over it. Each test still executes its own module copy so per-test
@@ -4124,152 +4129,19 @@ def test_driver_refuses_a_clone_count_its_synthetic_fixture_does_not_make(
         tool.prepare_uk_spine_execution(args)
 
 
-def test_driver_profiles_every_node_under_its_id_without_moving_a_key(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_the_spine_build_takes_no_per_node_profile_option(
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """``--stage-profile-dir`` (the memory guard, microcosm#931) runs every
-    kernel through spine_build's profile proxy, which records each node's RSS
-    and wall time under the node's id. The proxy keys as the kernel it wraps,
-    so a profiled run computes every node under the unprofiled run's key, and
-    a profiled run over the unprofiled run's store finds every node there and
-    runs, and records, none."""
-
-    from microcosm.graph import ContentStore, compile_graph, run_graph
-
-    raw_dir = tmp_path / "raw"
-    stage = _write_fixture(raw_dir)
-    tool = _load_tool()
-    monkeypatch.setattr(
-        tool, "load_country_spec", lambda country: _synthetic_spec(stage)
-    )
-    monkeypatch.setattr(tool, "_rules_engine", _fake_rules_engine)
-    _stub_policy_readers(monkeypatch)
-    spi_tab, hmrc_ods = _patch_spi_spine_driver_runtime(tool, monkeypatch, tmp_path)
-    base = _driver_arguments(raw_dir, tmp_path / "spine.h5", spi_tab, hmrc_ods)
-
-    def prepared(*extra: str):
-        return tool.prepare_uk_spine_execution(
-            tool.parse_uk_spine_args([*base, *extra])
-        )
-
-    def run(execution, store: Path, resume: str):
-        return run_graph(
-            compile_graph(execution.graph),
-            sources=execution.sources,
-            store=ContentStore(store),
-            kernels=execution.kernels,
-            resume=resume,
-            decisions=(),
-        )
-
-    plain = prepared()
-    profile = tmp_path / "profile"
-    profiled = prepared("--stage-profile-dir", str(profile))
-    assert profiled.kernels.refs() == plain.kernels.refs()
-    assert {type(kernel) for kernel in profiled.kernels.as_mapping().values()} == {
-        tool._ProfiledKernel
-    }
-    assert tool._ProfiledKernel not in {
-        type(kernel) for kernel in plain.kernels.as_mapping().values()
-    }
-    unprofiled = run(plain, tmp_path / "plain", "forbid")
-    measured = run(profiled, tmp_path / "profiled", "forbid")
-    keys = {node: receipt.key for node, receipt in unprofiled.nodes.items()}
-    assert {node: receipt.key for node, receipt in measured.nodes.items()} == keys
-    records = json.loads((profile / "stage_profile.json").read_text())["stages"]
-    assert set(records) == set(compile_graph(profiled.graph).order) == set(keys)
-    assert {record["status"] for record in records.values()} == {"succeeded"}
-    assert all(record["peak_rss_bytes"] > 0 for record in records.values())
-    again = tmp_path / "again"
-    served = run(
-        prepared("--stage-profile-dir", str(again)), tmp_path / "plain", "require"
-    )
-    assert all(receipt.hit for receipt in served.nodes.values())
-    assert {node: receipt.key for node, receipt in served.nodes.items()} == keys
-    assert not (again / "stage_profile.json").exists()
-
-
-def _validation_arguments(tmp_path: Path) -> list[str]:
-    """Driver arguments whose inputs exist, for the argument checks alone."""
-
-    raw_dir = tmp_path / "raw"
-    raw_dir.mkdir(exist_ok=True)
-    spi_tab = tmp_path / "put2324uk.tab"
-    spi_tab.write_text("", encoding="utf-8")
-    hmrc_ods = tmp_path / "hmrc.ods"
-    hmrc_ods.write_bytes(b"")
-    return _driver_arguments(raw_dir, tmp_path / "spine.h5", spi_tab, hmrc_ods)
-
-
-def test_driver_refuses_a_stage_profile_dir_before_any_node_runs(
-    tmp_path: Path,
-) -> None:
-    """The profiler adds a node's record only once the node has run, so a
-    ``--stage-profile-dir`` it could not add to is refused with the
-    arguments, before any node runs, in a fixed sentence; so is one inside
-    any git work tree, this checkout or another, since a record keeps the
-    message of a failure its node raised (microcosm#931)."""
-
-    from microcosm.build.stage_profile import STAGE_PROFILE_SCHEMA_VERSION
+    """Each step's memory and CPU figures are in the build's figures file and
+    its record (tracker task 3.2 · 2), so the per-node memory profile, and
+    the option that asked for it, are gone."""
 
     tool = _load_tool()
-    base = _validation_arguments(tmp_path)
 
-    def validated(directory: Path) -> None:
-        tool._validate_args(
-            tool._parse_args([*base, "--stage-profile-dir", str(directory)])
-        )
+    with pytest.raises(SystemExit):
+        tool._parse_args(["--help"])
 
-    # A new directory, and one holding a profile of this schema, are taken.
-    validated(tmp_path / "new")
-    kept = tmp_path / "kept"
-    kept.mkdir()
-    (kept / "stage_profile.json").write_text(
-        json.dumps({"schema_version": STAGE_PROFILE_SCHEMA_VERSION, "stages": {}}),
-        encoding="utf-8",
-    )
-    validated(kept)
-
-    a_file = tmp_path / "a-file"
-    a_file.write_text("", encoding="utf-8")
-    with pytest.raises(ValueError) as refused:
-        validated(a_file)
-    assert str(refused.value) == "--stage-profile-dir must name a directory."
-    for name, text in (
-        ("unparsed", "{not json"),
-        ("other-schema", json.dumps({"schema_version": 0, "stages": {}})),
-    ):
-        other = tmp_path / name
-        other.mkdir()
-        (other / "stage_profile.json").write_text(text, encoding="utf-8")
-        with pytest.raises(ValueError) as refused:
-            validated(other)
-        assert str(refused.value) == (
-            "--stage-profile-dir holds a stage_profile.json that is not a stage "
-            f"profile of schema version {STAGE_PROFILE_SCHEMA_VERSION}, so no "
-            "node's record could be added to it."
-        )
-    # Named only: nothing is written there. The repository is refused, and so
-    # is any other git work tree, a checkout's directory or a worktree's file
-    # alike, as receipt_counts.outside_work_trees refuses the tools' outputs.
-    checkout = tmp_path / "another-checkout"
-    (checkout / ".git").mkdir(parents=True)
-    worktree = tmp_path / "a-worktree"
-    worktree.mkdir()
-    (worktree / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
-    for inside in (
-        tool._REPOSITORY / "stage-profile-inside-the-repository",
-        checkout / "profiles",
-        worktree / "nested" / "profiles",
-    ):
-        with pytest.raises(ValueError) as refused:
-            validated(inside)
-        assert str(refused.value) == (
-            "--stage-profile-dir must lie outside every git work tree: a stage "
-            "profile keeps the message of a failure its node raised, and no "
-            "checkout may commit it."
-        )
-        assert not inside.exists()
+    assert "profile" not in capsys.readouterr().out
 
 
 def test_the_logbook_identity_takes_a_clone_count_other_than_one(
@@ -4351,7 +4223,10 @@ def test_driver_reports_validation_failure_through_early_emitter(
         events.append(("started", run["run_id"]))
         return FakeEmitter(run["run_id"])
 
-    monkeypatch.setattr(tool, "start_local_telemetry_emitter_service", start_emitter)
+    monkeypatch.setattr(rowwise_staging, "_ACTIVE_EMITTER", None)
+    monkeypatch.setattr(
+        rowwise_staging, "start_local_telemetry_emitter_service", start_emitter
+    )
     monkeypatch.setattr(tool, "preflight_digest", lambda pipeline: "0" * 64)
     monkeypatch.delenv("POPULACE_LOGBOOK_PREV_ROW_DIGEST", raising=False)
 
@@ -4574,7 +4449,7 @@ def test_driver_refuses_synthetic_fixture_without_smoke(tmp_path: Path) -> None:
 def test_remote_spine_staging_hands_its_run_files_to_the_build_emitter(
     tmp_path: Path, fake_telemetry_emitters
 ) -> None:
-    from microcosm.build.uk_runtime import spine_build
+    from microcosm.build.uk_runtime import rowwise_staging, spine_build
 
     tool = _load_tool()
     args = tool._parse_args(
@@ -4590,7 +4465,16 @@ def test_remote_spine_staging_hands_its_run_files_to_the_build_emitter(
         ]
     )
     state = SimpleNamespace(build_id="uk-spine-attempt-fixture")
-    emitter = spine_build._start_telemetry_emitter(args, state=state)
+    # The household build starts the process's one emitter through the UK
+    # run telemetry module, as the calibration does.
+    emitter = rowwise_staging.start_telemetry_emitter(
+        args,
+        build_id=state.build_id,
+        pipeline="uk-frs-spine",
+        run_kind="spine",
+        resource_plan=None,
+    )
+    assert rowwise_staging.active_emitter() is emitter
     bundle = spine_build._create_staging_run_bundle(args, state=state)
 
     assert bundle.emitter_client is emitter.client
@@ -5888,6 +5772,324 @@ def test_spine_interrupt_fails_emitter_and_preserves_exception(
     events = [event for event in emitter.events if event["event_type"] == "run"]
     assert [event["status"] for event in events] == ["failed"]
     assert not emitter.available
+
+
+def _smoke_spine_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *staging: str
+) -> tuple[object, list[str], Path]:
+    """The household build over the synthetic inputs, its arguments for the
+    full-fixture smoke spine, and the H5 it writes."""
+
+    pytest.importorskip("tables")
+    pytest.importorskip("h5py")
+    raw_dir = tmp_path / "raw"
+    stage = _write_fixture(raw_dir)
+    output = tmp_path / "smoke.h5"
+    tool = _load_tool()
+    monkeypatch.setattr(
+        tool, "load_country_spec", lambda country: _synthetic_spec(stage)
+    )
+    monkeypatch.setattr(tool, "_rules_engine", _fake_rules_engine)
+    _stub_policy_readers(monkeypatch)
+    spi_tab, hmrc_ods = _patch_spi_spine_driver_runtime(tool, monkeypatch, tmp_path)
+    argv = [
+        "--frs-raw-dir",
+        str(raw_dir),
+        "--spine-h5",
+        str(output),
+        "--spi-tab",
+        str(spi_tab),
+        "--hmrc-ods",
+        str(hmrc_ods),
+        "--smoke",
+        *staging,
+    ]
+    return tool, argv, output
+
+
+def _run_smoke_spine_with_telemetry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *staging: str
+) -> Path:
+    """Run the full-fixture smoke spine with the in-memory emitter; return
+    its H5."""
+
+    tool, argv, output = _smoke_spine_command(tmp_path, monkeypatch, *staging)
+    assert tool.main(argv) == 0
+    return output
+
+
+def test_each_household_step_s_end_carries_its_memory_and_cpu_figures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_telemetry_emitters
+) -> None:
+    """The household build sends a resource plan with its survey years and
+    copies, turns the process-tree recorder on, and every step it starts
+    ends with that step's own figures; the figures file beside its
+    checkpoints and its record keep them (tracker task 3.2 · 2)."""
+
+    output = _run_smoke_spine_with_telemetry(
+        tmp_path,
+        monkeypatch,
+        "--staging-local-only",
+        "--staging-dir",
+        str(tmp_path / "staging"),
+    )
+
+    [emitter] = fake_telemetry_emitters
+    assert emitter.start_options["pipeline"] == "uk-frs-spine"
+    assert emitter.start_options["run_kind"] == "smoke"
+    assert emitter.start_options["record_stage_resources"] is True
+    plan = emitter.start_options["resource_plan"]
+    assert plan["household_recipe"] == {"survey_years": 1, "household_copies": 1}
+    assert "sample" not in plan
+    pairs = [
+        (event["stage_id"], event["status"])
+        for event in emitter.events
+        if event["event_type"] == "stage"
+    ]
+    configured = pairs.index(("configuration", "completed"))
+    assert pairs[configured + 1] == ("input_verification", "started")
+    assert steps_without_figures(emitter.events) == []
+    ends = started_step_ends(emitter.events)
+    [capture_end] = [
+        details for stage_id, details in ends if stage_id == "graph_evidence_capture"
+    ]
+    # A fresh checkpoint store: every node computed.
+    assert capture_end["nodes_reused"] == 0
+
+    ended = emitter.completed_stage_resource_use()
+    assert [entry["stage_id"] for entry in ended] == [
+        stage_id for stage_id, _details in ends
+    ]
+    [figures_file] = (
+        tmp_path / f".{output.stem}.checkpoints" / "stage-resource-use"
+    ).iterdir()
+    h5py = pytest.importorskip("h5py")
+    with h5py.File(output, mode="r") as file:
+        build_id = str(file.attrs["populace_smoke_build_id"])
+    assert figures_file.name == f"{build_id}.json"
+    assert json.loads(figures_file.read_text()) == ended
+
+    sidecar = json.loads(output.with_suffix(".build.json").read_text())
+    assert sidecar["resource_plan"] == plan
+    block = sidecar["stage_resource_use"]
+    assert block["memory_measure"] == "footprint"
+    # Written again once the staging bundle completed: every step had ended.
+    assert block["stages"] == ended
+    assert block["run_tree_peak_footprint_bytes"] >= max(
+        entry["tree_peak_footprint_bytes"] for entry in ended
+    )
+
+
+def test_a_resumed_household_build_reports_the_nodes_it_reused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_telemetry_emitters
+) -> None:
+    """An interrupted build's successor loads the nodes it stored: the cost
+    model leaves out a run that reports any, so the count must be the graph
+    manifest's. Each attempt keeps its own figures file."""
+
+    tool, argv, output = _smoke_spine_command(tmp_path, monkeypatch, "--no-staging")
+    monkeypatch.delenv("POPULACE_LOGBOOK_PREV_ROW_DIGEST", raising=False)
+    # Build IDs name the second an attempt started in.
+    new_build_id = tool._new_build_id
+    attempts = iter(range(2))
+    monkeypatch.setattr(
+        tool,
+        "_new_build_id",
+        lambda timestamp: new_build_id(timestamp + timedelta(minutes=next(attempts))),
+    )
+    progress_observer = tool._graph_progress_observer
+
+    def interrupted_observer(emitter, *, total):
+        report = progress_observer(emitter, total=total)
+        seen = []
+
+        def observe(node_id, population):
+            report(node_id, population)
+            seen.append(node_id)
+            if len(seen) == 8:
+                raise KeyboardInterrupt("synthetic interrupt")
+
+        return observe
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(tool, "_graph_progress_observer", interrupted_observer)
+        with pytest.raises(KeyboardInterrupt):
+            tool.main(argv)
+    [row] = load_spool_rows(tmp_path / "logbook-spool")
+
+    assert tool.main([*argv, "--logbook-prev-row-digest", row.row_digest]) == 0
+
+    checkpoints = tmp_path / f".{output.stem}.checkpoints"
+    nodes = json.loads((checkpoints / "spine.graph.json").read_text())["nodes"]
+    receipts = list(nodes.values() if isinstance(nodes, dict) else nodes)
+    reused = sum(bool(receipt["hit"]) for receipt in receipts)
+    assert 0 < reused < len(receipts)
+    first, second = fake_telemetry_emitters
+    [capture_end] = [
+        details
+        for stage_id, details in started_step_ends(second.events)
+        if stage_id == "graph_evidence_capture"
+    ]
+    assert capture_end["nodes_reused"] == reused
+    kept = [
+        json.loads(figures.read_text())
+        for figures in sorted((checkpoints / "stage-resource-use").iterdir())
+    ]
+    assert kept == [
+        first.completed_stage_resource_use(),
+        second.completed_stage_resource_use(),
+    ]
+
+
+def test_a_household_build_that_fails_without_an_emitter_keeps_its_figures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_telemetry_emitters
+) -> None:
+    """The whole command, with no emitter to send to."""
+    from test_support.microcosm_build.telemetry import configure_fake_emitter
+
+    configure_fake_emitter(monkeypatch, modules=())
+    tool, argv, output = _smoke_spine_command(tmp_path, monkeypatch, "--no-staging")
+
+    def run_out_of_memory(*positional, **options):
+        raise MemoryError("synthetic")
+
+    monkeypatch.setattr(tool, "prepare_uk_spine_execution", run_out_of_memory)
+
+    assert tool.main(argv) == 1
+
+    [emitter] = fake_telemetry_emitters
+    assert not emitter.available
+    [figures] = (
+        tmp_path / f".{output.stem}.checkpoints" / "stage-resource-use"
+    ).iterdir()
+    entries = json.loads(figures.read_text())
+    assert entries == emitter.completed_stage_resource_use()
+    assert (entries[-1]["stage_id"], entries[-1]["status"]) == (
+        "input_verification",
+        "failed",
+    )
+
+
+def test_a_household_record_written_once_holds_the_steps_ended_before_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_telemetry_emitters
+) -> None:
+    output = _run_smoke_spine_with_telemetry(tmp_path, monkeypatch, "--no-staging")
+
+    [emitter] = fake_telemetry_emitters
+    sidecar = json.loads(output.with_suffix(".build.json").read_text())
+    recorded = [entry["stage_id"] for entry in sidecar["stage_resource_use"]["stages"]]
+    ended = [entry["stage_id"] for entry in emitter.completed_stage_resource_use()]
+    # sidecar_creation was open while the record was written.
+    assert ended[-1] == "sidecar_creation"
+    assert recorded == ended[:-1]
+
+
+def test_a_refused_memory_budget_stops_the_household_build_before_any_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_telemetry_emitters
+) -> None:
+    tool = _load_tool()
+    monkeypatch.setenv("MICROCOSM_MEMORY_BUDGET", "lots")
+
+    with pytest.raises(SystemExit) as refused:
+        tool.main(
+            [
+                "--frs-raw-dir",
+                str(tmp_path),
+                "--spine-h5",
+                str(tmp_path / "spine.h5"),
+                "--spi-tab",
+                str(tmp_path / "put2324uk.tab"),
+                "--hmrc-ods",
+                str(tmp_path / "hmrc.ods"),
+                "--no-staging",
+            ]
+        )
+
+    assert "MICROCOSM_MEMORY_BUDGET" in str(refused.value)
+    assert fake_telemetry_emitters == []
+
+
+def test_a_household_build_on_a_sample_records_it_in_its_plan(tmp_path: Path) -> None:
+    tool = _load_tool()
+    args = tool._parse_args(
+        [
+            "--frs-raw-dir",
+            str(tmp_path),
+            "--spine-h5",
+            str(tmp_path / "spine.h5"),
+            "--spi-tab",
+            str(tmp_path / "put2324uk.tab"),
+            "--hmrc-ods",
+            str(tmp_path / "hmrc.ods"),
+            "--sample-fraction",
+            "0.1",
+            "--n-clones",
+            "3",
+        ]
+    )
+
+    plan = tool._household_resource_plan(args)
+
+    assert plan["sample"] == {"fraction": 0.1, "households": None}
+    assert plan["household_recipe"] == {"survey_years": 1, "household_copies": 3}
+    assert plan["memory_budget"]["source"] in {"MICROCOSM_MEMORY_BUDGET", "default"}
+
+
+def _unavailable_recording_emitter(tmp_path: Path):
+    """An adapter whose emitter could not be used, recording each step into a
+    figures file, as a build with no collector to send to."""
+
+    from microcosm.build.stage_resource_use import (
+        StageResourceFile,
+        StageResourceRecorder,
+    )
+    from microcosm.build.telemetry_emitter import LocalTelemetryEmitter, TelemetryRun
+
+    recorder = StageResourceRecorder(run_id="uk-frs-spine-attempt")
+    emitter = LocalTelemetryEmitter(
+        run=TelemetryRun("uk-frs-spine-attempt", "GB", "uk-frs-spine"),
+        client=None,
+        stage_resources=recorder,
+    )
+    figures = StageResourceFile(tmp_path / "stage-resource-use" / "attempt.json")
+    recorder.add_stage_end_listener(figures.add)
+    return emitter, figures
+
+
+def test_a_failed_household_step_reaches_the_figures_file_without_an_emitter(
+    tmp_path: Path,
+) -> None:
+    tool = _load_tool()
+    emitter, figures = _unavailable_recording_emitter(tmp_path)
+    emitter.transition_stage("hmrc_spi_income_spine", status="started")
+
+    tool._close_failed_telemetry(None, emitter, MemoryError("out of memory"))
+
+    assert [(entry["stage_id"], entry["status"]) for entry in figures.entries()] == [
+        ("hmrc_spi_income_spine", "failed")
+    ]
+
+
+def test_a_refused_household_step_reaches_the_figures_file_without_an_emitter(
+    tmp_path: Path,
+) -> None:
+    from microcosm.build.gate_battery import GateBatteryBlockedError
+
+    tool = _load_tool()
+    emitter, figures = _unavailable_recording_emitter(tmp_path)
+    emitter.transition_stage("validation", status="started")
+    refusal = GateBatteryBlockedError(
+        "spine",
+        ["[spine_gate] refused"],
+        tmp_path / "absent-report.json",
+        blocking_gate_ids=["spine_gate"],
+    )
+
+    tool._close_failed_telemetry(None, emitter, refusal)
+
+    assert [(entry["stage_id"], entry["status"]) for entry in figures.entries()] == [
+        ("validation", "completed")
+    ]
 
 
 class TestScottishWaterAndSewerage:
