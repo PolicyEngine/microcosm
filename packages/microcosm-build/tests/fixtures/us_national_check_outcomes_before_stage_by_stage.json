@@ -135,6 +135,14 @@
           "status": "evidence_absent",
           "waived": false
         },
+        "us_national_immigration_composition_export": {
+          "blocking": true,
+          "details": {},
+          "failures": [],
+          "reduced_build_record": null,
+          "status": "evidence_absent",
+          "waived": false
+        },
         "us_national_infant_support": {
           "blocking": true,
           "details": {},
@@ -357,6 +365,14 @@
           "waived": false
         },
         "us_national_health_input_export": {
+          "blocking": true,
+          "details": {},
+          "failures": [],
+          "reduced_build_record": null,
+          "status": "evidence_absent",
+          "waived": false
+        },
+        "us_national_immigration_composition_export": {
           "blocking": true,
           "details": {},
           "failures": [],
@@ -646,6 +662,14 @@
           "waived": false
         },
         "us_national_health_input_export": {
+          "blocking": true,
+          "details": {},
+          "failures": [],
+          "reduced_build_record": null,
+          "status": "evidence_absent",
+          "waived": false
+        },
+        "us_national_immigration_composition_export": {
           "blocking": true,
           "details": {},
           "failures": [],
@@ -2783,6 +2807,14 @@
           "status": "unreached",
           "waived": false
         },
+        "us_national_immigration_composition_export": {
+          "blocking": false,
+          "details": {},
+          "failures": [],
+          "reduced_build_record": null,
+          "status": "unreached",
+          "waived": false
+        },
         "us_national_infant_support": {
           "blocking": false,
           "details": {},
@@ -3546,6 +3578,14 @@
           "waived": false
         },
         "us_national_health_input_export": {
+          "blocking": false,
+          "details": {},
+          "failures": [],
+          "reduced_build_record": null,
+          "status": "evidence_absent",
+          "waived": false
+        },
+        "us_national_immigration_composition_export": {
           "blocking": false,
           "details": {},
           "failures": [],
@@ -4366,6 +4406,14 @@
           "status": "unreached",
           "waived": false
         },
+        "us_national_immigration_composition_export": {
+          "blocking": false,
+          "details": {},
+          "failures": [],
+          "reduced_build_record": null,
+          "status": "unreached",
+          "waived": false
+        },
         "us_national_infant_support": {
           "blocking": false,
           "details": {},
@@ -4868,6 +4916,14 @@
           "status": "unreached",
           "waived": false
         },
+        "us_national_immigration_composition_export": {
+          "blocking": false,
+          "details": {},
+          "failures": [],
+          "reduced_build_record": null,
+          "status": "unreached",
+          "waived": false
+        },
         "us_national_infant_support": {
           "blocking": false,
           "details": {},
@@ -5265,6 +5321,14 @@
           "status": "unreached",
           "waived": false
         },
+        "us_national_immigration_composition_export": {
+          "blocking": false,
+          "details": {},
+          "failures": [],
+          "reduced_build_record": null,
+          "status": "unreached",
+          "waived": false
+        },
         "us_national_infant_support": {
           "blocking": false,
           "details": {},
@@ -5645,6 +5709,14 @@
           "waived": false
         },
         "us_national_health_input_export": {
+          "blocking": false,
+          "details": {},
+          "failures": [],
+          "reduced_build_record": null,
+          "status": "unreached",
+          "waived": false
+        },
+        "us_national_immigration_composition_export": {
           "blocking": false,
           "details": {},
           "failures": [],
@@ -6414,6 +6486,14 @@
         "status": "passed",
         "waived": false
       },
+      "us_national_immigration_composition_export": {
+        "blocking": false,
+        "details": {},
+        "failures": [],
+        "reduced_build_record": null,
+        "status": "passed",
+        "waived": false
+      },
       "us_national_infant_support": {
         "blocking": false,
         "details": {},
@@ -7087,6 +7167,15 @@
           "passed": true
         }
       },
+      "us_national_immigration_composition_export": {
+        "blocks": false,
+        "error": null,
+        "verdict": {
+          "failures": [],
+          "name": "immigration_composition",
+          "passed": true
+        }
+      },
       "us_national_infant_support": {
         "blocks": false,
         "error": null,
@@ -7494,5 +7583,5 @@
       }
     }
   },
-  "recorded_at_commit": "6233d3230b6e69be568a97fd53aa4e7acab0b270"
+  "recorded_at_commit": "d1268d05ce215a21e557b16a7eacfa123a14352a"
 }
