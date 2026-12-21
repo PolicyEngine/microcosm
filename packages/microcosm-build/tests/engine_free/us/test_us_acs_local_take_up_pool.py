@@ -182,9 +182,6 @@ def test_a_view_with_no_households_plans_no_pool(monkeypatch, tmp_path) -> None:
     module = load_tool_module()
     import build_us_fiscal_refresh_release as release
 
-    monkeypatch.setattr(
-        module, "_prepass_view_contract", lambda view, *, summary_path: view
-    )
     loop_calls: list[int] = []
 
     def empty_loop(view, **options):
