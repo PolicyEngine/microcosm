@@ -101,8 +101,9 @@ class Frame:
     which are built once. A pandas write into one changes only that object, and
     an item write into a column's memory raises ``ValueError``. The weights
     that :meth:`weights_for` and :meth:`resolve_weights` return refuse writes
-    too. Only ``np.<ufunc>.at`` and private attributes still reach the stored
-    memory (:mod:`microcosm.frame.read_only`).
+    too. ``np.<ufunc>.at`` and private attributes still reach the stored
+    memory, and so do the few other paths that :mod:`microcosm.frame.read_only`
+    lists.
 
     Args:
         tables: One :class:`pandas.DataFrame` per entity declared by
@@ -1248,7 +1249,9 @@ class Frame:
                 f"{person_entity!r}, got {to!r}."
             )
         owner = self.column_entity(column)
-        person = self._stored_person
+        # Over the read-only person table, so that the result's index, which
+        # a copy of a column shares, is not the stored one.
+        person = self.person
         if owner == person_entity:
             return person[column].copy()
         values = self._group_values_to_person(

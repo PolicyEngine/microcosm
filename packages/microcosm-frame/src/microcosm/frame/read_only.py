@@ -30,6 +30,8 @@ What still gets through:
 - A change to an object that a column of ``object`` dtype refers to, for example
   appending to a list. A deep copy made by pandas refers to the same objects.
 - The ``name`` of a column's categories, which every copy of one view shares.
+- The index arrays of a sparse column (``column.array.sp_index``), which a
+  copy of a sparse array shares with the array it copies.
 
 One pandas read is refused: ``cumsum``, ``cumprod``, ``cummax`` and ``cummin``
 on a nullable column (``Int64``, ``Float64``, ``boolean``) raise ``ValueError``,
