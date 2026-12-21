@@ -1760,17 +1760,20 @@ def _accommodation_supplement_rows(inventory):
         name="msd_accommodation_supplement_recipients_national",
         contract="msd_accommodation_supplement_recipients",
         entity="family",
-        measure="accommodation_supplement_paid_indicator",
+        measure="accommodation_supplement_entitled_precal_indicator",
         family="accommodation_supplement",
         period="2026-06",
         label="June 2026 MSD Accommodation Supplement recipients (national)",
     )
     recipients_row["metadata"]["measurement_basis"] = (
         "June 2026 MSD national Accommodation Supplement recipient snapshot "
-        "stock (363,309) matched against take-up-adjusted paid family "
-        "Accommodation Supplement indicator (85% take-up for MSD main-benefit "
-        "families; 26% for non-main-benefit families including superannuitants, "
-        "grounded in MSD 2022 Income Support Survey Findings Pack 7 [M6])."
+        "stock (363,309) matched against pre-calibration statutory family "
+        "Accommodation Supplement eligibility indicator (100% observable-pool "
+        "statutory entitlement on the US donor, where omitted boarders per MC8 "
+        "and mortgage-principal housing costs already restrict the observable "
+        "statutory pool below actual NZ paid caseload; MSD 2022 Income Support "
+        "Survey Findings Pack 7 [M6] take-up rates are reserved for future NZ "
+        "HES / boarder-enriched builds)."
     )
     expenditure_fact = inventory.one(
         "treasury.estimates.fy2026",
@@ -1786,8 +1789,8 @@ def _accommodation_supplement_rows(inventory):
         name="treasury_accommodation_assistance_expenditure",
         contract="treasury_accommodation_assistance_expenditure",
         entity="family",
-        measure="accommodation_supplement_paid_annual",
-        family="accommodation_supplement",
+        measure="accommodation_supplement_entitled_precal_annual",
+        family="benefit_expenditure",
         period=2026,
         label="FY2026/27 Treasury Vote Social Development Main Estimates Accommodation Assistance expenditure",
     )
@@ -1795,10 +1798,11 @@ def _accommodation_supplement_rows(inventory):
     expenditure_row["metadata"]["measurement_basis"] = (
         "FY2026/27 Treasury Vote Social Development Main Estimates annual "
         "Accommodation Assistance appropriation (NZD 2,322,160,000) matched "
-        "against 52-week annualised take-up-adjusted paid family Accommodation "
-        "Supplement transfers (85% take-up for MSD main-benefit families; 26% "
-        "for non-main-benefit families including superannuitants, grounded in "
-        "MSD 2022 Income Support Survey Findings Pack 7 [M6])."
+        "against 52-week annualised pre-calibration statutory family "
+        "Accommodation Supplement entitlement (100% observable-pool statutory "
+        "entitlement on the US donor, where omitted boarders per MC8 and "
+        "mortgage-principal housing costs already restrict the observable "
+        "statutory pool below actual NZ paid expenditure)."
     )
     return [recipients_row, expenditure_row]
 

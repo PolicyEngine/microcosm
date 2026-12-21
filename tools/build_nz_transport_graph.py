@@ -895,21 +895,16 @@ WFF_PAID_TARGET_COLUMNS = (
 AS_BINDING = "accommodation_supplement"
 AS_PAYMENT = "accommodation_supplement_rounded_weekly_payment"
 AS_JUDGMENT = "accommodation_supplement_non_rate_entitlement_requirements"
-# Published Accommodation Supplement take-up parameters (MSD 2022 NZ Income
-# Support Survey, Findings Pack 7 [M6], pp. 14-15):
-# - Overall self-reported take-up among potentially eligible families is 43.9%.
-# - MSD main-benefit families: self-reported receipt ~74% (95% CI ~64-84%);
-#   0.85 sits at the upper CI accounting for survey under-reporting of AS paid
-#   bundled with a main benefit (Pack 7 p. 13).
-# - Non-main-benefit families (working-age non-beneficiaries and
-#   superannuitants): 0.26 matches Pack 7 p. 15 (~26%, 95% CI ~21-32%), and
-#   prevents over-assigning AS to superannuitants in the absence of the
-#   unmodelled Schedule 5 superannuitant income cutoff.
-AS_MAIN_BENEFIT_TAKE_UP = 0.85
-AS_NON_MAIN_BENEFIT_TAKE_UP = 0.26
-AS_PAID_TARGET_COLUMNS = (
-    "accommodation_supplement_paid_indicator",
-    "accommodation_supplement_paid_annual",
+# On the US donor (f50bd5d), omitted boarders (MC8) and mortgage-principal
+# housing costs already restrict the observable statutory AS pool (~245k
+# families / ~$1,595M) below NZ's actual 363,309 paid caseload / $2,322.2M
+# appropriation. Both AS calibration targets therefore bind directly to full
+# pre-calibration statutory entitlement rather than double-throttling with
+# MSD ISS Pack 7 [M6] survey take-up rates (which remain reserved for future
+# NZ HES / boarder-enriched builds).
+AS_ENTITLED_TARGET_COLUMNS = (
+    "accommodation_supplement_entitled_precal_indicator",
+    "accommodation_supplement_entitled_precal_annual",
 )
 _AS_BRIDGE_COLUMN_RENAMES = {
     "accommodation_supplement_bridge_has_dependent_child": "as_precal_has_dependent_child",
@@ -1536,7 +1531,7 @@ def _as_bridge_term(row, target, primary, bindings):
 
 
 def as_precal_nodes(population, prefix, bindings):
-    """Evaluate central Accommodation Supplement + beneficiary-stratified take-up upstream of calibration."""
+    """Evaluate central statutory Accommodation Supplement upstream of calibration."""
     bridge = read("as_rate_bridge")
     rate_inputs = closure_inputs("main_benefits_rates", "Person")
     super_inputs = closure_inputs("nz_super", "Person")
@@ -1781,8 +1776,6 @@ def as_precal_nodes(population, prefix, bindings):
             "as_precal_rounded_weekly_payment",
             "as_precal_rounded_annual_payment",
             "as_precal_entitlement_requirements",
-            "family_has_main_benefit",
-            "family_take_up_seed",
         ],
         [
             (
@@ -1808,59 +1801,22 @@ def as_precal_nodes(population, prefix, bindings):
             ),
             (
                 "family",
-                "claims_accommodation_supplement",
-                "bool",
-                [
-                    "or",
-                    [
-                        "and",
-                        col("family_has_main_benefit"),
-                        ["gt", AS_MAIN_BENEFIT_TAKE_UP, col("family_take_up_seed")],
-                    ],
-                    [
-                        "and",
-                        ["eq", col("family_has_main_benefit"), False],
-                        [
-                            "gt",
-                            AS_NON_MAIN_BENEFIT_TAKE_UP,
-                            col("family_take_up_seed"),
-                        ],
-                    ],
-                ],
-            ),
-            (
-                "family",
-                "accommodation_supplement_paid_weekly",
+                "accommodation_supplement_entitled_precal_annual",
                 "float64",
                 [
                     "where",
-                    col("claims_accommodation_supplement"),
-                    col("accommodation_supplement_entitled_precal_weekly"),
-                    0.0,
-                ],
-            ),
-            (
-                "family",
-                "accommodation_supplement_paid_annual",
-                "float64",
-                [
-                    "where",
-                    [
-                        "and",
-                        col("as_precal_positive_entitlement"),
-                        col("claims_accommodation_supplement"),
-                    ],
+                    col("as_precal_positive_entitlement"),
                     col("as_precal_rounded_annual_payment"),
                     0.0,
                 ],
             ),
             (
                 "family",
-                "accommodation_supplement_paid_indicator",
+                "accommodation_supplement_entitled_precal_indicator",
                 "float64",
                 [
                     "where",
-                    ["gt", col("accommodation_supplement_paid_weekly"), 0.0],
+                    col("as_precal_positive_entitlement"),
                     1.0,
                     0.0,
                 ],
@@ -2079,7 +2035,9 @@ def calibration_nodes(
     problem_inputs["person"].extend(
         [*TRANSFER_NZD_COLUMNS, WEP, "receives_any_main_benefit"]
     )
-    problem_inputs["family"].extend([*WFF_PAID_TARGET_COLUMNS, *AS_PAID_TARGET_COLUMNS])
+    problem_inputs["family"].extend(
+        [*WFF_PAID_TARGET_COLUMNS, *AS_ENTITLED_TARGET_COLUMNS]
+    )
     rows.append(
         node(
             f"{prefix}.targets.problem",

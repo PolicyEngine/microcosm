@@ -276,8 +276,8 @@ def test_all_active_calibration_bindings_enter_the_small_frame_matrix():
             "family_tax_credit_paid": 1.0,
             "in_work_tax_credit_paid": 1.0,
             "best_start_tax_credit_paid": 1.0,
-            "accommodation_supplement_paid_indicator": 1.0,
-            "accommodation_supplement_paid_annual": 1.0,
+            "accommodation_supplement_entitled_precal_indicator": 1.0,
+            "accommodation_supplement_entitled_precal_annual": 1.0,
         }
     )
     spec = compose.load_transport_spec("nz")

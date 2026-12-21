@@ -241,7 +241,7 @@
           "purpose": "classification"
         }
       ],
-      "citation": "https://github.com/TheAxiomFoundation/rulespec-nz/blob/8dc2507d5f10a0467c285fed54d018ee37246798/nz/statutes/social_security/accommodation_supplement/core.yaml (SHA-256 f2feca3c2f1de71623ccd577cd2aed20e8822614aac0ccfc767b5faf4eaa83cc). Evaluates statutory Accommodation Supplement entitlement upstream of calibration using the reg 17 base rate (with NZ Superannuation before tax for superannuitant units) and reg 18 non-beneficiary income cutout, feeding the beneficiary-stratified take-up layer."
+      "citation": "https://github.com/TheAxiomFoundation/rulespec-nz/blob/8dc2507d5f10a0467c285fed54d018ee37246798/nz/statutes/social_security/accommodation_supplement/core.yaml (SHA-256 f2feca3c2f1de71623ccd577cd2aed20e8822614aac0ccfc767b5faf4eaa83cc). Evaluates statutory Accommodation Supplement entitlement upstream of calibration using the reg 17 base rate (with NZ Superannuation before tax for superannuitant units) and reg 18 non-beneficiary income cutout, feeding the pre-calibration statutory entitlement indicator and annual amount."
     }
   ]
 }

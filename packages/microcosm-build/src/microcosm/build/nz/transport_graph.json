@@ -4058,9 +4058,7 @@
           "columns": [
             "as_precal_rounded_weekly_payment",
             "as_precal_rounded_annual_payment",
-            "as_precal_entitlement_requirements",
-            "family_has_main_benefit",
-            "family_take_up_seed"
+            "as_precal_entitlement_requirements"
           ]
         }
       ],
@@ -4077,28 +4075,18 @@
         },
         {
           "entity": "family",
-          "column": "claims_accommodation_supplement",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_paid_weekly",
+          "column": "accommodation_supplement_entitled_precal_annual",
           "dtype": "float64"
         },
         {
           "entity": "family",
-          "column": "accommodation_supplement_paid_annual",
-          "dtype": "float64"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_paid_indicator",
+          "column": "accommodation_supplement_entitled_precal_indicator",
           "dtype": "float64"
         }
       ],
       "params": {
         "group": "family",
-        "declaration": "{\"columns\":[{\"column\":\"as_precal_positive_entitlement\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"as_precal_rounded_weekly_payment\"],0],[\"eq\",[\"column\",\"as_precal_entitlement_requirements\"],1.0]]},{\"column\":\"accommodation_supplement_entitled_precal_weekly\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"as_precal_positive_entitlement\"],[\"column\",\"as_precal_rounded_weekly_payment\"],0.0]},{\"column\":\"claims_accommodation_supplement\",\"entity\":\"family\",\"expression\":[\"or\",[\"and\",[\"column\",\"family_has_main_benefit\"],[\"gt\",0.85,[\"column\",\"family_take_up_seed\"]]],[\"and\",[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"gt\",0.26,[\"column\",\"family_take_up_seed\"]]]]},{\"column\":\"accommodation_supplement_paid_weekly\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"claims_accommodation_supplement\"],[\"column\",\"accommodation_supplement_entitled_precal_weekly\"],0.0]},{\"column\":\"accommodation_supplement_paid_annual\",\"entity\":\"family\",\"expression\":[\"where\",[\"and\",[\"column\",\"as_precal_positive_entitlement\"],[\"column\",\"claims_accommodation_supplement\"]],[\"column\",\"as_precal_rounded_annual_payment\"],0.0]},{\"column\":\"accommodation_supplement_paid_indicator\",\"entity\":\"family\",\"expression\":[\"where\",[\"gt\",[\"column\",\"accommodation_supplement_paid_weekly\"],0.0],1.0,0.0]}]}"
+        "declaration": "{\"columns\":[{\"column\":\"as_precal_positive_entitlement\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"as_precal_rounded_weekly_payment\"],0],[\"eq\",[\"column\",\"as_precal_entitlement_requirements\"],1.0]]},{\"column\":\"accommodation_supplement_entitled_precal_weekly\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"as_precal_positive_entitlement\"],[\"column\",\"as_precal_rounded_weekly_payment\"],0.0]},{\"column\":\"accommodation_supplement_entitled_precal_annual\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"as_precal_positive_entitlement\"],[\"column\",\"as_precal_rounded_annual_payment\"],0.0]},{\"column\":\"accommodation_supplement_entitled_precal_indicator\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"as_precal_positive_entitlement\"],1.0,0.0]}]}"
       }
     },
     {
@@ -7395,8 +7383,8 @@
             "family_tax_credit_paid",
             "in_work_tax_credit_paid",
             "best_start_tax_credit_paid",
-            "accommodation_supplement_paid_indicator",
-            "accommodation_supplement_paid_annual"
+            "accommodation_supplement_entitled_precal_indicator",
+            "accommodation_supplement_entitled_precal_annual"
           ]
         }
       ],

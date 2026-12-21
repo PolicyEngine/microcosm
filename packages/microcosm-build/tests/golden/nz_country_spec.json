@@ -1,6 +1,6 @@
 {
   "country": "nz",
-  "fingerprint": "a5ac5e369ff1484147565754c4202ecf52afcdaaf0d1ce4e18b9e2d70a1c5aee",
+  "fingerprint": "044774b1933c9ab2f1bb311f292521d6903ab0a03e1c2d8f0dd6ce2269351b57",
   "gate_ids": [
     "calibration_per_family_fit",
     "demography_per_family_fit",
@@ -74,7 +74,7 @@
     "msd_benefit_rates_20260401.json": "1d03bcbe2ff34a27e6efe42e69871a71271c4e16fe9e3327f79acb8dba7d6b26",
     "msd_pre_activation_reconciliation.json": "ba78e6a687fd61812567e1a6f8becd506d12ebf41ab732367f36b648b6af478c",
     "precal_references.json": "c84930a7becaf0292f1838d6e38fd37450da26fb6399e9ea186e81ee79d56b8a",
-    "precalibration_stages.json": "3050ff345d45159fd2a69986ae3f18c3bbb65b05440298460ea3e69faa2a7dc9",
+    "precalibration_stages.json": "bcc4fe0fccce895d47e3adab4f7bb9fb77666da7e8c7ecb63555b47dccfa201d",
     "receipt_contract.json": "4ac792569d3619b5c7edf51f6b49cab6eef35cbd338f5d59dd25062885b2fdc9",
     "reference_aging.json": "6a5d1e4c867bbbb32759e05e1d797503eba204ca35bdd6681e3c55c5fb4a94fc",
     "reference_intervals.json": "515adc13dd89d1e52e5ac413dc6847e357ba2b1f2d0f7ac79aded485b69c0870",
@@ -84,7 +84,7 @@
     "release_contract.json": "0c2cf38da9ce619070f12a819556a9954ce92dcae9afde3006ee170d30e37ac4",
     "rent_bands.json": "1feccbe80fe662bf14a11ab1a3a4047dd8cf62d0f813112aa2aa248799e620ed",
     "reporting_classifiers.json": "60f0936a9cab3776affda81e2612174dbc2192947630e9cc037b9b11277ca4d2",
-    "scenarios.json": "572d22cbe9f1d68a4ccbc1cc6f411642ebb21ccf78954a41e22cf70a328e3262",
+    "scenarios.json": "73131244f111374e3093e82ed529431374fd0a0bd620d639f0ce501d4451f0b2",
     "source_stages.json": "af2f211e69b8199ce0a45ac67ed746e792998ca27ead17925feb9197e9dc8d1a",
     "spec/bundle.yaml": "e9716ce827e9006d4efdc392e7aaf9cbc33c16112a8fbc423e8f3e74ec506d8e",
     "spec/catalogs.yaml": "3ab2025af39cba93ead707b9463e428430a45b30696a43d0906cbcd97ed36631",
@@ -92,9 +92,9 @@
     "spec/sources.yaml": "bf9d84e233fbb3ebd84c2104f07510f370ea560645fd360fc759de95fcb1303a",
     "spec/spine.yaml": "b3e6a2832ff7671777cae113b7fc45f5e3492bb519526f229118d0851083533e",
     "spec/vintages.yaml": "1ecc1a3f952bd25b834c394314e8c933ddb5b095fd64ba492dddb03e3cdd803e",
-    "target_references.json": "fba82eff3809e110446c96ceaec60e6748bdce9d760f04abebc4b16eabf38a8a",
+    "target_references.json": "3b4514f80467ebb4429f5ec943ea9d01b6d3260c1ebc01871c263687eef507e2",
     "transport_atomic_geography_support.json": "53465827f67c87aaf5a06c305c082cbf1e6cdf28f3843e853d1e012635517d10",
-    "transport_graph.json": "3a35943dafe8125a05b7a8b7abf49567f4270410a91d218ef663a3f210cc2cb3",
+    "transport_graph.json": "067ddce3eb5f4f6824a11e03a7618229cf135c57c6bfc38cc2fd996685f4f5bc",
     "transport_inputs.json": "c34185f8dcdf8e75088bacf7c763b05f8de7dbff414602576fd707b67d9dfa16"
   },
   "resources": [

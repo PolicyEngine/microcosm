@@ -73166,7 +73166,7 @@
         "aggregate_fact_key": "ledger.aggregate_fact.v2:ecdce133eeb78feb10d567cc"
       },
       "entity": "family",
-      "measure": "accommodation_supplement_paid_indicator",
+      "measure": "accommodation_supplement_entitled_precal_indicator",
       "period": "2026-06",
       "family": "accommodation_supplement",
       "assertion_policy": "observed_only",
@@ -73179,7 +73179,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "measurement_basis": "June 2026 MSD national Accommodation Supplement recipient snapshot stock (363,309) matched against take-up-adjusted paid family Accommodation Supplement indicator (85% take-up for MSD main-benefit families; 26% for non-main-benefit families including superannuitants, grounded in MSD 2022 Income Support Survey Findings Pack 7 [M6])."
+        "measurement_basis": "June 2026 MSD national Accommodation Supplement recipient snapshot stock (363,309) matched against pre-calibration statutory family Accommodation Supplement eligibility indicator (100% observable-pool statutory entitlement on the US donor, where omitted boarders per MC8 and mortgage-principal housing costs already restrict the observable statutory pool below actual NZ paid caseload; MSD 2022 Income Support Survey Findings Pack 7 [M6] take-up rates are reserved for future NZ HES / boarder-enriched builds)."
       },
       "hierarchy": {
         "provider": {
@@ -73218,9 +73218,9 @@
         "aggregate_fact_key": "ledger.aggregate_fact.v2:111551cfa3dd3ec036746c45"
       },
       "entity": "family",
-      "measure": "accommodation_supplement_paid_annual",
+      "measure": "accommodation_supplement_entitled_precal_annual",
       "period": 2026,
-      "family": "accommodation_supplement",
+      "family": "benefit_expenditure",
       "assertion_policy": "allow_source_projection",
       "metadata": {
         "contract_target_id": "treasury_accommodation_assistance_expenditure",
@@ -73231,7 +73231,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "measurement_basis": "FY2026/27 Treasury Vote Social Development Main Estimates annual Accommodation Assistance appropriation (NZD 2,322,160,000) matched against 52-week annualised take-up-adjusted paid family Accommodation Supplement transfers (85% take-up for MSD main-benefit families; 26% for non-main-benefit families including superannuitants, grounded in MSD 2022 Income Support Survey Findings Pack 7 [M6])."
+        "measurement_basis": "FY2026/27 Treasury Vote Social Development Main Estimates annual Accommodation Assistance appropriation (NZD 2,322,160,000) matched against 52-week annualised pre-calibration statutory family Accommodation Supplement entitlement (100% observable-pool statutory entitlement on the US donor, where omitted boarders per MC8 and mortgage-principal housing costs already restrict the observable statutory pool below actual NZ paid expenditure)."
       },
       "hierarchy": {
         "provider": {
@@ -73239,8 +73239,8 @@
           "label": "The Treasury"
         },
         "category": {
-          "id": "accommodation_supplement",
-          "label": "Accommodation Supplement",
+          "id": "benefit_expenditure",
+          "label": "Benefit Expenditure",
           "provider_id": "treasury"
         },
         "target_label": "FY2026/27 Treasury Vote Social Development Main Estimates Accommodation Assistance expenditure"

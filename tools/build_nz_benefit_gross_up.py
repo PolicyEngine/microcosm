@@ -480,7 +480,7 @@ def documents(nz=NZ):
                     "Evaluates statutory Accommodation Supplement entitlement upstream of "
                     "calibration using the reg 17 base rate (with NZ Superannuation before "
                     "tax for superannuitant units) and reg 18 non-beneficiary income cutout, "
-                    "feeding the beneficiary-stratified take-up layer."
+                    "feeding the pre-calibration statutory entitlement indicator and annual amount."
                 ),
             },
         ],

@@ -222,19 +222,25 @@ holdout per the 2026-12-20 steady-state ruling so the calibrated NZ microdata
 delivers a full all-targets best guess for external partners (NZ Treasury and
 NZIER):
 
-- **Accommodation Supplement (`accommodation_supplement`, 12th active family,
-  +2 → 612 active targets):**
-  - `msd_accommodation_supplement_recipients_national`: June 2026 MSD national
-    snapshot **`363,309`** recipients (`msd.supplementary_assistance_recipients`,
-    `accommodation_supplement`, `2026-06`) matched against
-    `family.accommodation_supplement_paid_indicator` (`float64` `0.0`/`1.0`).
-  - `treasury_accommodation_assistance_expenditure`: FY2026/27 Vote Social
-    Development Main Estimates **`NZ$2,322,160,000`**
-    (`treasury.benefits_or_related_expenses`, `Accommodation Assistance`,
-    `assertion_policy: allow_source_projection`) matched against
-    `family.accommodation_supplement_paid_annual` (`52 * paid_weekly`).
-- **Pre-calibration Accommodation Supplement & beneficiary-stratified take-up
-  (`nz.as.inputs`, `nz.as.prep`, `nz.as.sole_parent_gross_rate`, `nz.as.cutout`,
+- **Accommodation Supplement recipients (`accommodation_supplement`, 12th active
+  family, pure MSD, 1 target) and Accommodation Assistance expenditure
+  (`benefit_expenditure`, pure Treasury, +1 → 5 targets):**
+  - `msd_accommodation_supplement_recipients_national` (`accommodation_supplement`,
+    provider `msd`): June 2026 MSD national snapshot **`363,309`** recipients
+    (`msd.supplementary_assistance_recipients`, `accommodation_supplement`,
+    `2026-06`) matched against
+    `family.accommodation_supplement_entitled_precal_indicator` (`float64`
+    `0.0`/`1.0`).
+  - `treasury_accommodation_assistance_expenditure` (`benefit_expenditure`,
+    provider `treasury`): FY2026/27 Vote Social Development Main Estimates
+    **`NZ$2,322,160,000`** (`treasury.benefits_or_related_expenses`,
+    `Accommodation Assistance`, `assertion_policy: allow_source_projection`)
+    matched against `family.accommodation_supplement_entitled_precal_annual`
+    (`52 * entitled_precal_weekly`), alongside NZ Super, JS, SLP, and WEP so
+    every calibration family retains a single consistent provider in schema-9
+    diagnostics.
+- **Pre-calibration statutory Accommodation Supplement (`nz.as.inputs`,
+  `nz.as.prep`, `nz.as.sole_parent_gross_rate`, `nz.as.cutout`,
   `nz.as.base_rate`, `nz.as.calc`, `nz.as.flags`):**
   - Moves the central `nz.as.inputs` group encoder upstream onto `nz.central`
     (and `{variant}.as.inputs` onto each calibration variant) and evaluates
@@ -245,28 +251,25 @@ NZIER):
     Superannuation before tax for superannuitant units so calibrated AS
     includes NZ's ~50k superannuitant AS recipients rather than forcing all
     363,309 recipients onto working-age families).
-  - Applies an explicit deterministic beneficiary-stratified take-up layer in
-    `nz.as.flags` keyed to `family.family_take_up_seed` (projected from
-    `UnitRole.HEAD`'s `person.take_up_seed`, matching `nz.wff.flags`), grounded
-    in MSD's 2022 New Zealand Income Support Survey Findings Pack 7 [M6]
-    (pp. 14–15, overall self-reported receipt `43.9%`):
-    - **`85%`** (`0.85`) for MSD main-benefit families
-      (`family_has_main_benefit`): sits at the upper 95% confidence bound
-      (~64–84%, bar ~74%) of Pack 7 self-reported main-benefit receipt,
-      correcting for survey under-reporting of AS paid bundled with a main
-      benefit (Pack 7 p. 13).
-    - **`26%`** (`0.26`) for non-main-benefit families (working-age
-      non-beneficiaries and superannuitants): matches Pack 7 p. 15 (~26%,
-      95% CI ~21–32%) directly, and prevents over-assigning AS to
-      superannuitants in the absence of the unmodelled Schedule 5
-      superannuitant income cutoff.
-  - Cleanly separates **full statutory entitlement**
-    (`family.accommodation_supplement_entitled_precal_weekly`, and
-    post-calibration `family.accommodation_supplement_entitled_weekly_payment`
-    across sensitivity scenarios `S0–S5` / `V1–VPT`) from **take-up-adjusted
-    paid AS** (`family.accommodation_supplement_paid_weekly`,
-    `family.accommodation_supplement_paid_annual`,
-    `family.accommodation_supplement_paid_indicator`).
+  - **Why Wave 5 binds directly to 100% observable statutory entitlement rather
+    than applying a random take-up drop on the US donor:** On donor `f50bd5d`
+    (`345,942` households), documented structural omissions — boarders closed
+    at zero (`accommodation_supplement_boarder = False` / reference-family-only
+    rent, MC8) and US `mortgage_interest` excluding mortgage principal
+    repayment — already restrict the observable full-entitlement statutory AS
+    pool to **`~245k` families / `~$1,595M`** (mean `~$125/wk` vs actual NZ
+    `$122.92/wk`), which sits `1.48×` / `1.46×` below NZ's actual `363,309`
+    paid caseload / `$2,322.2M` expenditure. Applying MSD 2022 Income Support
+    Survey Findings Pack 7 [M6] take-up rates (`~85%` main-benefit / `~26%`
+    non-benefit) on top of that already-restricted donor pool double-throttled
+    pre-calibration AS to `108.6k` families (`3.35× > max_weight_ratio = 3.0`),
+    making `363,309` algebraically unreachable under the `3.0×` weight cap.
+    Wave 5 therefore binds both AS targets directly to full statutory
+    pre-calibration entitlement
+    (`accommodation_supplement_entitled_precal_indicator`,
+    `accommodation_supplement_entitled_precal_annual`), reserving Pack 7 [M6]
+    beneficiary-stratified take-up rates for future NZ HES / boarder-enriched
+    builds where the full eligible pool exceeds paid caseload.
 - **Honest v0 → v1 holdout transition:**
   - `holdout_references.json` is now empty (`target_references: []`) — NZ v1
     has no permanent program holdout once Accommodation Supplement is actively

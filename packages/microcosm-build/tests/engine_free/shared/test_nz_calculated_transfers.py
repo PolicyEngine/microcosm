@@ -375,25 +375,19 @@ def test_wff_totals_and_recipient_counts(calculated_transfers):
 
 
 def _as_families(rule, schema):
-    """Synthetic 7-household fixture covering every AS take-up and eligibility regime."""
+    """Synthetic 4-household fixture covering every AS statutory eligibility regime."""
     # Households:
-    # 1: Single Jobseeker Support beneficiary, seed=0.40 (< 0.85) -> claims AS
-    # 2: Single Jobseeker Support beneficiary, seed=0.90 (>= 0.85) -> skips AS
-    # 3: Single low-income working non-beneficiary, seed=0.10 (< 0.26) -> claims AS
-    # 4: Single low-income working non-beneficiary, seed=0.40 (>= 0.26) -> skips AS
-    # 5: Single NZ Superannuitant (age 70), seed=0.15 (< 0.26) -> claims AS (reg 17 NZS base rate)
-    # 6: Single NZ Superannuitant (age 70), seed=0.50 (>= 0.26) -> skips AS
-    # 7: Single renter with liquid assets $25,000 (> $8,100 limit), seed=0.05 -> ineligible
+    # 1: Single Jobseeker Support beneficiary ($350/wk rent, Area 1) -> eligible
+    # 2: Single low-income working non-beneficiary ($26k/yr, $350/wk rent) -> eligible
+    # 3: Single NZ Superannuitant (age 70, $350/wk rent) -> eligible (reg 17 NZS base rate)
+    # 4: Single renter with liquid assets $25,000 (> $8,100 limit) -> ineligible ($0)
     person = pd.DataFrame(
         [
             # hh, age, wages, hours, taxable_income, assets, seed, js, nzs
             (1, 35, 0.0, 0.0, 20000.0, 500.0, 0.40, True, False),
-            (2, 35, 0.0, 0.0, 20000.0, 500.0, 0.90, True, False),
-            (3, 35, 26000.0, 25.0, 26000.0, 500.0, 0.10, False, False),
-            (4, 35, 26000.0, 25.0, 26000.0, 500.0, 0.40, False, False),
-            (5, 70, 0.0, 0.0, 28000.0, 500.0, 0.15, False, True),
-            (6, 70, 0.0, 0.0, 28000.0, 500.0, 0.50, False, True),
-            (7, 35, 0.0, 0.0, 20000.0, 25000.0, 0.05, True, False),
+            (2, 35, 26000.0, 25.0, 26000.0, 500.0, 0.40, False, False),
+            (3, 70, 0.0, 0.0, 28000.0, 500.0, 0.50, False, True),
+            (4, 35, 0.0, 0.0, 20000.0, 25000.0, 0.05, True, False),
         ],
         columns=[
             "person_household_id",
@@ -449,7 +443,7 @@ def _as_families(rule, schema):
     )
 
 
-def test_accommodation_supplement_precal_and_takeup_with_dense_axiom(
+def test_accommodation_supplement_precal_statutory_entitlement_with_dense_axiom(
     nz_dense_runtime,
 ):
     root, rule, registry, compiled = nz_dense_runtime
@@ -479,71 +473,52 @@ def test_accommodation_supplement_precal_and_takeup_with_dense_axiom(
             population = patch(population, node, result)
     families = population.frame.table("family").set_index("family_household_id")
 
-    # 1 & 2: Identical Jobseeker Support beneficiaries ($350/wk rent, Area 1);
-    # hh 1 (seed=0.40 < 0.85) claims AS, hh 2 (seed=0.90 >= 0.85) does not.
+    # 1: Jobseeker Support beneficiary ($350/wk rent, Area 1) -> positive statutory AS.
+    assert families.loc[1, "as_precal_positive_entitlement"]
     assert families.loc[1, "accommodation_supplement_entitled_precal_weekly"] > 0
-    assert (
-        families.loc[1, "accommodation_supplement_entitled_precal_weekly"]
-        == (families.loc[2, "accommodation_supplement_entitled_precal_weekly"])
+    assert families.loc[
+        1, "accommodation_supplement_entitled_precal_annual"
+    ] == pytest.approx(
+        52.0 * families.loc[1, "accommodation_supplement_entitled_precal_weekly"]
     )
-    assert families.loc[1, "claims_accommodation_supplement"]
-    assert not families.loc[2, "claims_accommodation_supplement"]
-    assert (
-        families.loc[1, "accommodation_supplement_paid_weekly"]
-        == (families.loc[1, "accommodation_supplement_entitled_precal_weekly"])
-    )
-    assert families.loc[1, "accommodation_supplement_paid_annual"] == pytest.approx(
-        52.0 * families.loc[1, "accommodation_supplement_paid_weekly"]
-    )
-    assert families.loc[1, "accommodation_supplement_paid_indicator"] == 1.0
-    assert families.loc[2, "accommodation_supplement_paid_weekly"] == 0.0
-    assert families.loc[2, "accommodation_supplement_paid_annual"] == 0.0
-    assert families.loc[2, "accommodation_supplement_paid_indicator"] == 0.0
+    assert families.loc[1, "accommodation_supplement_entitled_precal_indicator"] == 1.0
 
-    # 3 & 4: Identical low-income working non-beneficiaries ($26k/yr = $500/wk,
-    # $350/wk rent, Area 1); hh 3 (seed=0.10 < 0.26) claims, hh 4 (0.40 >= 0.26) skips.
+    # 2: Low-income working non-beneficiary ($26k/yr = $500/wk, $350/wk rent, Area 1)
+    # -> positive statutory AS bound directly without survey take-up double-throttling.
+    assert families.loc[2, "as_precal_positive_entitlement"]
+    assert families.loc[2, "accommodation_supplement_entitled_precal_weekly"] > 0
+    assert families.loc[
+        2, "accommodation_supplement_entitled_precal_annual"
+    ] == pytest.approx(
+        52.0 * families.loc[2, "accommodation_supplement_entitled_precal_weekly"]
+    )
+    assert families.loc[2, "accommodation_supplement_entitled_precal_indicator"] == 1.0
+
+    # 3: Single NZ Superannuitant (age 70, $350/wk rent, Area 1); reg 17(2)(b)-(e)
+    # uses NZ Super before tax (higher than Jobseeker Support) as the base rate,
+    # so the entry threshold is higher and weekly AS is lower than for Jobseeker.
+    assert families.loc[3, "family_has_nz_super"]
+    assert (
+        families.loc[3, "as_precal_base_rate_weekly_amount"]
+        > families.loc[1, "as_precal_base_rate_weekly_amount"]
+    )
+    assert families.loc[3, "as_precal_positive_entitlement"]
     assert families.loc[3, "accommodation_supplement_entitled_precal_weekly"] > 0
     assert (
         families.loc[3, "accommodation_supplement_entitled_precal_weekly"]
-        == (families.loc[4, "accommodation_supplement_entitled_precal_weekly"])
+        < families.loc[1, "accommodation_supplement_entitled_precal_weekly"]
     )
-    assert families.loc[3, "claims_accommodation_supplement"]
-    assert not families.loc[4, "claims_accommodation_supplement"]
-    assert families.loc[3, "accommodation_supplement_paid_indicator"] == 1.0
-    assert families.loc[4, "accommodation_supplement_paid_indicator"] == 0.0
+    assert families.loc[
+        3, "accommodation_supplement_entitled_precal_annual"
+    ] == pytest.approx(
+        52.0 * families.loc[3, "accommodation_supplement_entitled_precal_weekly"]
+    )
+    assert families.loc[3, "accommodation_supplement_entitled_precal_indicator"] == 1.0
 
-    # 5 & 6: Identical single NZ Superannuitants (age 70, $350/wk rent, Area 1);
-    # reg 17(2)(b)-(e) uses NZ Super before tax (higher than Jobseeker Support)
-    # as the base rate, so the entry threshold is higher and weekly AS is lower
-    # than for a Jobseeker beneficiary at the same rent. hh 5 (seed=0.15 < 0.26)
-    # claims, hh 6 (0.50 >= 0.26) skips.
-    assert families.loc[5, "family_has_nz_super"]
-    assert (
-        families.loc[5, "as_precal_base_rate_weekly_amount"]
-        > (families.loc[1, "as_precal_base_rate_weekly_amount"])
-    )
-    assert families.loc[5, "accommodation_supplement_entitled_precal_weekly"] > 0
-    assert (
-        families.loc[5, "accommodation_supplement_entitled_precal_weekly"]
-        < (families.loc[1, "accommodation_supplement_entitled_precal_weekly"])
-    )
-    assert families.loc[5, "claims_accommodation_supplement"]
-    assert not families.loc[6, "claims_accommodation_supplement"]
-    assert (
-        families.loc[5, "accommodation_supplement_paid_weekly"]
-        == (families.loc[5, "accommodation_supplement_entitled_precal_weekly"])
-    )
-    assert families.loc[5, "accommodation_supplement_paid_annual"] == pytest.approx(
-        52.0 * families.loc[5, "accommodation_supplement_paid_weekly"]
-    )
-    assert families.loc[5, "accommodation_supplement_paid_indicator"] == 1.0
-    assert families.loc[6, "accommodation_supplement_paid_indicator"] == 0.0
-
-    # 7: Beneficiary failing the $8,100 single cash-asset limit ($25,000 assets):
-    # statutory judgment fails (-1.0), so entitled and paid AS are strictly $0.
-    assert families.loc[7, "as_precal_entitlement_requirements"] == -1.0
-    assert not families.loc[7, "as_precal_positive_entitlement"]
-    assert families.loc[7, "accommodation_supplement_entitled_precal_weekly"] == 0.0
-    assert families.loc[7, "accommodation_supplement_paid_weekly"] == 0.0
-    assert families.loc[7, "accommodation_supplement_paid_annual"] == 0.0
-    assert families.loc[7, "accommodation_supplement_paid_indicator"] == 0.0
+    # 4: Beneficiary failing the $8,100 single cash-asset limit ($25,000 assets):
+    # statutory judgment fails (-1.0), so entitled AS is strictly $0.
+    assert families.loc[4, "as_precal_entitlement_requirements"] == -1.0
+    assert not families.loc[4, "as_precal_positive_entitlement"]
+    assert families.loc[4, "accommodation_supplement_entitled_precal_weekly"] == 0.0
+    assert families.loc[4, "accommodation_supplement_entitled_precal_annual"] == 0.0
+    assert families.loc[4, "accommodation_supplement_entitled_precal_indicator"] == 0.0
