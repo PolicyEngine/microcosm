@@ -217,7 +217,7 @@ MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --commit <
 `tools/uk_cut_inputs.json` says where each input lives. Every expected digest
 is read at run time from the pins the build already checks:
 `uk/source_stages.json`, `uk/frs_release.json`, `uk/chronicle_feed.json`,
-`uk/gates.json` and the register of conditioned atomic-area supports in
+`uk/checks.json` and the register of conditioned atomic-area supports in
 `uk/spec/sources.yaml`. A file is installed only if it is byte-identical to
 what the build accepts, and nothing unverified is ever left at an input's
 path.
@@ -351,6 +351,16 @@ for each step. [tools/route_a/README.md](../tools/route_a/README.md)
 describes every stage, setting and record; this section is the order to run
 them in.
 
+The sparse cut of a dense build (microcosm#1928) is one command, with none of
+the steps below between: `bash tools/route_a/sparse_cut.sh`, with
+`SPARSE_CUT_FROM_RUN` set to the dense run's directory and
+`SPARSE_CUT_HOUSEHOLDS` to the household count, from a checkout of the
+build's commit on the machine that holds the dense run. It builds on that
+run's base and compiled targets, cuts the L0+refit arm to that count,
+certifies the build and runs both preflights, then packs the evidence. See
+"The sparse cut of a dense build" in
+[tools/route_a/README.md](../tools/route_a/README.md).
+
 #### US host
 
 | Need | Value | Set in |
@@ -426,31 +436,34 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    `STOP_BEFORE_RELEASE=1 bash tools/route_a/route_a.sh`. It runs the base,
    the base preflight, then a dry run of the build's checks on that base
    (`tools/dry_run_us_release_gates.py`), and stops with `release.STOPPED`
-   before the build. The base's checks are the ones `gates.json` declares
-   for it, which the gate battery decides: a check that blocks stops the
+   before the build. The base's checks are the ones `us/checks.json`
+   declares for its `base` part, which the gate battery decides: a check that blocks stops the
    base before it writes, and the battery's report is in
    `base-out/gate_battery/`. The dry run grades every data-dependent
    register at base weights: exit 0 (clean) or 2 (at risk only) passes, and
-   exit 1, a certain failure, stops the run with `ROUTE_A_FAILED`. Beside
-   each of its checks it runs the same check from `gates.json` and records
-   every difference in a comparison file (`gate_battery_shadow/`); that
-   comparison never stops a run. A check whose stage the build doesn't run
-   is recorded as not run, so it is observed: the CPS educational-attainment
-   entry (`us_national_cps_educational_attainment`), for one, without
+   exit 1, a certain failure, stops the run with `ROUTE_A_FAILED`. The
+   build's checks before the solve are the ones `us/checks.json` declares for
+   it, which the gate battery decides: the dry run stops where a build
+   would stop, and its battery records every stage without stopping it, in
+   `release-dry-run.gate_battery/`. A check whose stage the build doesn't
+   run is `not_applicable` where `us/checks.json` names the argument that runs
+   it: the CPS educational-attainment entry
+   (`us_national_cps_educational_attainment`), for one, without
    `--cps-educational-attainment`.
 3. **Read the quick check** (minutes): the dry run's verdict is in
    `run-<12-character commit>/release-dry-run-sup/ACCEPTED`, the base's
    battery report in `base-out/gate_battery/us_base.gate_battery_report.json`,
-   and the dry run's comparison in
-   `release-dry-run.gate_battery_shadow/us_national.gate_battery_shadow_comparison.json`.
+   and the dry run's in
+   `release-dry-run.gate_battery/us_national.gate_battery_report.json`.
    Go on when the dry run passed, the base's report says `shippable`, and
-   the comparison records no difference, error or (before the solve)
-   unobserved check; otherwise send the evidence (below) to the release's
-   owner and wait. A failure an allow flag waived still ships: the report
-   records it `failed` and lists its entry under `waivers`, so `shippable`
-   beside a waiver is expected. The driver passes the base no allow flag,
-   so a base it builds lists none. The script in
-   [Reading the quick check](#reading-the-quick-check) applies these rules.
+   the dry run's report records both phases before the solve with every
+   check of theirs evaluated (none `evidence_absent`); otherwise send the
+   evidence (below) to the release's owner and wait. A failure an allow flag
+   waived still ships: the base's report records it `failed` and lists its
+   entry under `waivers`, so `shippable` beside a waiver is expected. The
+   driver passes the base no allow flag, so a base it builds lists none. The
+   script in [Reading the quick check](#reading-the-quick-check) applies
+   these rules.
 4. **Build** (about 7 to 9 hours): `bash tools/route_a/route_a.sh`. It keeps
    the accepted base, preflight and dry run, and runs calibration, the export
    and the build's checks. If a stage stops, `ROUTE_A_FAILED` in `RUN_ROOT`
@@ -492,10 +505,9 @@ prints `QUICK CHECK CLEAN` or `QUICK CHECK FOUND` with what it found. The base's
 battery report must be shippable and not blocked. A failure an allow flag
 waived is recorded `failed`, listed under the report's `waivers`, and still
 ships, so the script prints each waived entry with its status and does not
-count it as a problem. The dry run's comparison is
-a run that stops on purpose: no difference or error, `preflight` and
-`assembled` among its recorded phases, and no check of those two phases
-unobserved.
+count it as a problem. The dry run's report is of a run that stops on
+purpose: `preflight` and `assembled` among its recorded phases, and no check
+of those two phases without an outcome.
 
 ```bash
 ( . tools/route_a/route_a.env && C=$(git -C "$MAIN" rev-parse "$COMMIT^{commit}") && cd "$RUN_ROOT/run-${C:0:12}" && "$PYTHON" - "$MAIN" "$C" <<'EOF'
@@ -522,19 +534,16 @@ base = read("base-out/gate_battery/us_base.gate_battery_report.json")
 if base and (base.get("shippable") is not True or base.get("blocked_at_phase") is not None):
     problems.append(f"base gate battery: not shippable (blocked at {base.get('blocked_at_phase')})")
 waived = base.get("waivers") or {}
-dry = read("release-dry-run.gate_battery_shadow/us_national.gate_battery_shadow_comparison.json")
-for key in ("differences", "shadow_errors"):
-    if dry.get(key):
-        problems.append(f"dry run shadow {key}: {dry[key]}")
-manifest = "packages/microcosm-build/src/microcosm/build/us/gates.json"
+dry = read("release-dry-run.gate_battery/us_national.gate_battery_report.json")
+manifest = "packages/microcosm-build/src/microcosm/build/us/checks.json"
 shown = subprocess.run(["git", "-C", main, "show", f"{commit}:{manifest}"], capture_output=True, text=True, check=True)
-phase = {gate["id"]: gate["phase"] for gate in json.loads(shown.stdout)["gates"]}
-before_solve = ("preflight", "assembled")
-if dry and not set(before_solve) <= set(dry.get("phases_recorded") or ()):
-    problems.append(f"dry run shadow phases_recorded: {dry.get('phases_recorded')}")
-unseen = [entry for entry in dry.get("not_observed") or () if phase.get(entry) in before_solve]
+stage = {check["id"]: check["stage"] for check in json.loads(shown.stdout)["checks"]}
+before_solve = ("national.preflight", "national.assembled")
+if dry and not set(before_solve) <= set(dry.get("phases_evaluated") or ()):
+    problems.append(f"dry run gate battery phases_evaluated: {dry.get('phases_evaluated')}")
+unseen = [entry for entry, row in (dry.get("gates") or {}).items() if stage.get(entry) in before_solve and row.get("status") == "evidence_absent"]
 if unseen:
-    problems.append(f"dry run shadow, not observed before the solve: {unseen}")
+    problems.append(f"dry run gate battery, not evaluated before the solve: {unseen}")
 print(f"dry run of the build's checks: {verdict}")
 for entry, flags in sorted(waived.items()):
     status = base.get("gates", {}).get(entry, {}).get("status")
@@ -870,12 +879,16 @@ candidate at the local recipe, three FRS years at 5 copies, and writes:
 
 | Path | Contents |
 | --- | --- |
-| `cuts/<label>-<sha9>/dense-spine/` | the spine H5 with its `.sha256`, `.build.json`, `.spine_gates.json` and `.hmrc_replay.json` side files, and the checkpoint store a resumed build reads |
-| `cuts/<label>-<sha9>/dense-spine-profile/stage_profile.json` | each graph node's peak memory and wall-clock time, and the failure message of a node that fails |
-| `cuts/<label>-<sha9>/dense-spine-handoff/` | hard links to the files a local-area build binds, and to the profile |
+| `cuts/<label>-<sha9>/dense-spine/` | the spine H5 with its `.sha256`, `.build.json`, `.spine_gates.json` and `.hmrc_replay.json` side files, and the checkpoint folder a resumed build reads |
+| `cuts/<label>-<sha9>/dense-spine/.uk_frs_spine_2024_25.checkpoints/stage-resource-use/<build ID>.json` | each step's peak memory footprint of the build's processes and its CPU and wall-clock time, written as each step ends, with the running step's figures so far every minute; each build attempt has its own file, in which a step loaded from the checkpoints shows only the cost of loading it |
+| `cuts/<label>-<sha9>/dense-spine-handoff/` | hard links to the files a local-area build binds, and to the step figures, as `uk_frs_spine_2024_25.stage_resource_use.json` |
 
-The command resumes: a finished spine is not built again, and an unfinished
-attempt stays until `--retry-spine` moves it and its profile aside. Once the
+The spine's `.build.json` holds the same step figures in its
+`stage_resource_use` block, with the whole build's peak footprint
+(`run_tree_peak_footprint_bytes`), which also covers the work between steps,
+and its `resource_plan`. The command resumes: a finished spine is not built
+again, and an unfinished attempt stays until `--retry-spine` moves it, with
+its step figures, aside. Once the
 spine is finished, the command prints its upload, a separate call that needs
 `HF_TOKEN` to write to `policyengine/microcosm-uk-build-inputs`:
 
@@ -901,8 +914,8 @@ spine at 5 copies measures its own, and the memory floor stays 72 GiB until
 it does. The first full-sample spine at 15 copies (24 November 2026) peaked at 68.4
 GiB of memory, its stage nodes took 2.7 hours in all, and its H5 is 6.9 GB:
 build it on a machine with more than 64 GiB of memory, and 96 GiB or more
-leaves room for the rest of the system. The profile records each build's own
-figures.
+leaves room for the rest of the system. The step figures record each
+build's own.
 
 ### When the national build moves to a newer policyengine-uk first
 

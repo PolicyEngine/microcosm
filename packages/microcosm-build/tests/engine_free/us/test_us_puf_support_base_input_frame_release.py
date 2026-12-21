@@ -234,7 +234,9 @@ def _patch_step(
             builder, "us_wic_claim_signal_gate", lambda _frame: _PASSING_GATE
         )
         monkeypatch.setattr(
-            builder, "us_medicare_take_up_signal_gate", lambda _frame: _PASSING_GATE
+            builder,
+            "us_medicare_take_up_signal_gate",
+            lambda _frame, **_thresholds: _PASSING_GATE,
         )
     elif stage == builder.HOUSEHOLD_LOCATION_STAGE_NAME:
         monkeypatch.setattr(
@@ -294,7 +296,7 @@ def _column_buffers(frame: Frame) -> list[np.ndarray]:
 
 def _battery_armed() -> bool:
     try:
-        current_gate_enforcement("us_base")
+        current_gate_enforcement("base")
     except RuntimeError:
         return False
     return True
@@ -330,7 +332,7 @@ def test_each_step_frees_its_input_frame_before_its_checkpoint_write(
     else:
         transform = lambda frame: _with_person_column(frame, stage)  # noqa: E731
     _patch_step(monkeypatch, builder, stage, transform)
-    stand_in_gates(monkeypatch, "us_base", builder)
+    stand_in_gates(monkeypatch, "base", builder)
 
     input_objects: list[weakref.ref] = []
     input_buffers: list[weakref.ref] = []

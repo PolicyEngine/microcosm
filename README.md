@@ -227,13 +227,35 @@ whose `--release-role` builds either the national or the dense line;
 `tools/build_uk_rowwise_candidate.py` is a stub over the same driver) stage
 version 2 staging run files to `policyengine/populace-uk-staging` under the
 same switch. The build command also **stages the finished dataset bundle** it built,
-national, dense or exact-count, under `staged/<run_id>/` in the
-private `policyengine/populace-uk-private` repository so the team can inspect
-it without publishing it (the build's emitter uploads it): `releases/` and `releases.json` are untouched, the
+national, dense or exact-count, under `staged/<run_id>/` in the repository
+its release's dataset registry entry names (`DatasetSpec.staged_bundle_repo`)
+so the team can inspect it without publishing it (the build's emitter uploads
+it): `releases/` and `releases.json` are untouched, the
 release contract is not consulted, and a `releasable: false` size run stages
-like any other. Fetch a bundle with `tools/fetch_uk_staged_dataset.py`;
-re-stage a finished run directory with `tools/stage_uk_rowwise_candidate.py`.
+like any other. Re-stage a finished run directory with
+`tools/stage_uk_rowwise_candidate.py`.
 See [docs/uk-staging-operations.md](docs/uk-staging-operations.md).
+
+A build folder of any release, as the US national, US local-area and UK
+builders write it (`<out>/releases/<release>/`), is staged as one bundle
+with `microcosm-stage-release-build`:
+
+```bash
+uv run microcosm-stage-release-build <out>/releases/<release> \
+  [--artifact-root <artifact-root>] [--run-id <run ID>] [--local-only]
+```
+
+It hands every file the folder's release manifest lists, with its role, to a
+short-lived emitter of its own, under `staged/<run ID>/` (the run ID is the
+build's name unless `--run-id` names another) in the release's
+`staged_bundle_repo`, or the repository `--repo-id` names. No check runs, and
+the build folder is never written: `staged_manifest.json`, `sha256sums.txt`
+and the delivery record `staged_dataset.json` go to `<out>/staged/<run ID>/`
+(or `--sidecar-dir`). The emitter uploads with the machine's Hugging Face
+credential, which must be able to write the destination; the command checks
+that first. Fetch a staged bundle of any release, checking every digest, with
+`tools/fetch_staged_bundle.py --release <release> --run-id <run ID>`
+(`--repo-id` names the repository directly).
 
 See [SYSTEM_REQUIREMENTS.md](SYSTEM_REQUIREMENTS.md) for the measured memory,
 disk, and CPU footprint of developing and building locally (and what to budget
@@ -268,7 +290,7 @@ AT-RISK only, `0` clean):
 3. **Export-mass parity risk** — the release's export input-mass check, run
    with the pool at *base* weights as its candidate, against the run's
    reference record: the national line's current build, which route A
-   resolves at `--resolve` (microcosm#2088). It uses the values `us/gates.json`
+   resolves at `--resolve` (microcosm#2088). It uses the values `us/checks.json`
    pins and the receipts `us/input_mass_reviewed_exclusions.json` holds for
    that build. A column the check fails pre-solve is flagged for review.
    Against a reference where no record holds `s_corp_income`, the pool's
@@ -978,4 +1000,4 @@ the SHA-256 of every local file the release manifest lists and refuses a
 mismatch; it also refuses a national release whose manifest omits one of
 those five files, or whose certification's `candidate.sha256` differs from the
 SHA-256 the manifest records for the national dataset. Exact-k releases
-accept only the schema-4 check report.
+accept only the schema-5 check report.

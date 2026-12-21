@@ -5,9 +5,11 @@ Before materialize's chunks, ``_with_local_ssi_medicaid_take_up``
 (``tools/build_us_acs_local_release.py``) runs policyengine-us four times:
 December ``uncapped_ssi`` and ``is_medicaid_eligible`` over the donor
 households, then over the ACS households, the second with the SSI take-up the
-step has just assigned. With materialize's worker plan each run's household
-batches run in spawned pool workers, each loading policyengine-us and the
-release tools itself. Two workers must give the serial step's engine values,
+step has just assigned. With materialize's request to plan each run's pool
+when it starts, each run's household batches run in spawned pool workers of
+the national release tool's pooled runner (tracker task 3.1 · 4a), each
+loading policyengine-us and the national release tool itself. Two workers
+must give the serial step's engine values,
 assignment file, assignment digest and take-up columns, byte for byte.
 ``engine_free/us/test_us_acs_local_take_up_pool.py`` checks the same over
 more batches and worker counts with a stand-in engine.
@@ -21,7 +23,6 @@ serial step's values, placed by SPM unit, and assignment the same way.
 
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace
 
 import numpy as np
@@ -30,10 +31,6 @@ import pandas as pd
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
-from microcosm.build.us_runtime.local_materialize_pool import (
-    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
-    plan_local_materialize_workers,
-)
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     RENT,
@@ -165,6 +162,7 @@ class _Step:
             ),
         )
         self.values: list[np.ndarray] = []
+        self.frame = _frame()
         own = self.module.with_acs_local_ssi_medicaid_take_up
 
         def recording(frame, **options):
@@ -177,26 +175,32 @@ class _Step:
         )
 
     def _recorded(self, function):
-        def call(view):
-            values = function(view)
-            self.values.append(np.array(values, copy=True))
+        """``function``, recording the values it returns in the step's
+        person order: the step hands each callable a person mask and the
+        columns to set, and places the values it returns by person ID."""
+
+        def call(mask, columns):
+            values = function(mask, columns)
+            person_ids = self.frame.table("person")["person_id"].to_numpy()[mask]
+            self.values.append(values.reindex(person_ids).to_numpy(copy=True))
             return values
 
         return call
 
     def run(self, *, label: str, workers=None) -> tuple[dict, dict]:
         self.values = []
-        batch_directory = self.tmp_path / f"batches-{label}"
+        self.frame = _frame()
+        batch_parent = self.tmp_path / f"batches-{label}"
         result, receipt = self.module._with_local_ssi_medicaid_take_up(
-            _frame(),
+            self.frame,
             seed=5,
             targets=_targets(),
             summary_path=self.summary,
             hh_chunk=_HH_CHUNK,
             workers=workers,
-            batch_directory=batch_directory,
+            batch_parent=batch_parent,
         )
-        assert not batch_directory.exists(), label
+        assert not batch_parent.exists(), label
         path = self.tmp_path / f"assignment-{label}.npz"
         self.module._write_ssi_medicaid_take_up(result, path)
         person = result.table("person")
@@ -222,20 +226,21 @@ def test_pooled_take_up_runs_give_the_serial_values_and_assignment_with_the_real
     assert eligible_donor.dtype == np.bool_ and eligible_donor.any()
     assert eligible_acs.dtype == np.bool_ and eligible_acs.any()
 
-    plan = plan_local_materialize_workers(
-        {LOCAL_MATERIALIZE_WORKERS_VARIABLE: "2"},
+    # The materialize stage's request to plan each run's pool when it starts
+    # (tracker task 3.1 · 2).
+    planning = step.module._LocalPoolPlanning(
+        {"MICROCOSM_LOCAL_MATERIALIZE_WORKERS": "2"},
         total_memory_bytes=64 * 2**30,
         usable_cores=8,
-        batch_size=_HH_CHUNK,
     )
-    pooled, receipt = step.run(label="pooled", workers=plan)
+    pooled, receipt = step.run(label="pooled", workers=planning)
     engine_runs = receipt["engine_prepass"].get("engine_runs")
     assert engine_runs is not None
     assert [entry["plan"]["mode"] for entry in engine_runs] == ["pooled"] * 4
     assert [entry["batches"] for entry in engine_runs] == [2, 2, 2, 2]
     for entry in engine_runs:
         assert entry["pool"]["units_completed"] == 2
-        assert os.getpid() not in {stat["worker_pid"] for stat in entry["batch_stats"]}
+        assert entry["pool"]["worker_starts"] >= 1
     assert canonical_result_bytes(pooled) == canonical_result_bytes(serial)
 
 
@@ -344,7 +349,7 @@ class _SnapStep:
 
     def run(self, *, label: str, workers=None) -> tuple[dict, dict]:
         self.values = []
-        batch_directory = self.tmp_path / f"snap-batches-{label}"
+        batch_parent = self.tmp_path / f"snap-batches-{label}"
         result, receipt = self.module._with_local_snap_take_up(
             _snap_frame(),
             seed=5,
@@ -352,9 +357,9 @@ class _SnapStep:
             summary_path=self.summary,
             hh_chunk=_HH_CHUNK,
             workers=workers,
-            batch_directory=batch_directory,
+            batch_parent=batch_parent,
         )
-        assert not batch_directory.exists(), label
+        assert not batch_parent.exists(), label
         path = self.tmp_path / f"snap-assignment-{label}.npz"
         self.module._write_snap_take_up(result, path)
         outputs = {
@@ -388,13 +393,14 @@ def test_pooled_snap_runs_give_the_serial_month_shares_and_assignment_with_the_r
     flags = serial["take_up"].set_index("spm_unit_id")[SNAP]
     assert bool(flags[400]) is True
 
-    plan = plan_local_materialize_workers(
-        {LOCAL_MATERIALIZE_WORKERS_VARIABLE: "2"},
+    # The materialize stage's request to plan each run's pool when it starts
+    # (tracker task 3.1 · 2).
+    planning = step.module._LocalPoolPlanning(
+        {"MICROCOSM_LOCAL_MATERIALIZE_WORKERS": "2"},
         total_memory_bytes=64 * 2**30,
         usable_cores=8,
-        batch_size=_HH_CHUNK,
     )
-    pooled, receipt = step.run(label="pooled", workers=plan)
+    pooled, receipt = step.run(label="pooled", workers=planning)
     engine_runs = receipt["engine_prepass"].get("engine_runs")
     assert engine_runs is not None
     assert [entry["plan"]["mode"] for entry in engine_runs] == ["pooled"] * 2
@@ -402,5 +408,5 @@ def test_pooled_snap_runs_give_the_serial_month_shares_and_assignment_with_the_r
     assert [entry["spm_units"] for entry in engine_runs] == [3, 5]
     for entry in engine_runs:
         assert entry["pool"]["units_completed"] == 2
-        assert os.getpid() not in {stat["worker_pid"] for stat in entry["batch_stats"]}
+        assert entry["pool"]["worker_starts"] >= 1
     assert canonical_result_bytes(pooled) == canonical_result_bytes(serial)

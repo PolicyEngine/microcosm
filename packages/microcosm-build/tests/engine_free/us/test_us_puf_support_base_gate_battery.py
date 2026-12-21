@@ -1,7 +1,7 @@
 """Route A's base builder: the gate battery decides its gates (microcosm#1585 item 11).
 
-``tools/build_us_puf_support_base.py`` evaluates each entry of its scope of
-``us/gates.json`` (``us_base``) through the shared gate battery, which stops
+``tools/build_us_puf_support_base.py`` evaluates each entry of its part of
+``us/checks.json`` (``base``) through the shared gate battery, which stops
 the build only where its rule blocks under the run's posture, conditions and
 waivers. A full build is a release candidate and a sample build is not; the
 geography ladder and the block draw apply on the runs that assign them; and
@@ -23,8 +23,10 @@ from microcosm.build import FitWeightRecord, GateResult
 from microcosm.build.gate_battery import EvidenceContext, ReducedBuild
 from microcosm.build.gates import UNWEIGHTED_KIND
 from microcosm.build.us_runtime.battery_bindings import us_gate_specs
-from microcosm.build.us_runtime.gate_enforcement import current_gate_enforcement
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+from microcosm.build.us_runtime.gate_enforcement import (
+    current_gate_enforcement,
+    us_part_manifest,
+)
 from test_support.microcosm_build.us_gate_shadow import (
     gate_namespace,
     load_us_gate_tool,
@@ -35,9 +37,9 @@ _ALLOW = "--allow-geography-ladder-gate-failures"
 _LADDER = "us_base_geography_ladder"
 _LOCATION = "us_base_block_location"
 _AUDIT = "us_base_weights_audit"
-_MANIFEST = us_scoped_gate_manifest("us_base")
+_MANIFEST = us_part_manifest("base")
 _ENTRIES = {entry.id: entry for entry in _MANIFEST.gates}
-_SPECS = {spec.check: spec for spec in us_gate_specs("us_base")}
+_SPECS = {spec.check: spec for spec in us_gate_specs("base")}
 _LOCATION_ARTIFACTS = EvidenceContext(
     artifacts={
         "household": object(),
@@ -49,7 +51,7 @@ _LOCATION_ARTIFACTS = EvidenceContext(
 
 @pytest.fixture
 def base():
-    return load_us_gate_tool("us_base")
+    return load_us_gate_tool("base")
 
 
 def _args(tmp_path, *, location: str = "legacy_ladder", **overrides):
@@ -122,7 +124,7 @@ def test_the_tool_keeps_every_gate_its_bindings_call(base) -> None:
 
 
 def test_a_gate_site_outside_an_armed_run_raises(base) -> None:
-    with pytest.raises(RuntimeError, match="no 'us_base' gate battery is armed"):
+    with pytest.raises(RuntimeError, match="no 'base' gate battery is armed"):
         base._battery_frame_gate("us_base_pregnancy", object())
 
 
@@ -130,7 +132,7 @@ def test_a_gate_site_outside_an_armed_run_raises(base) -> None:
 def test_a_passing_build_writes_a_shippable_report(
     tmp_path, monkeypatch, base, location
 ) -> None:
-    stand_in_gates(monkeypatch, "us_base", base)
+    stand_in_gates(monkeypatch, "base", base)
     args = _args(tmp_path, location=location)
     with base._armed_base_gate_battery(args):
         _pass_entries(base, args)
@@ -171,7 +173,7 @@ def test_an_injected_fault_stops_the_build_at_its_entry(
     tmp_path, monkeypatch, base, entry_id, fault
 ) -> None:
     # A block_v1 run, where every entry applies.
-    stand_in_gates(monkeypatch, "us_base", base)
+    stand_in_gates(monkeypatch, "base", base)
     args = _args(tmp_path, location="block_v1")
     entry = _ENTRIES[entry_id]
     spec = _SPECS[entry.parameters["check"]]
@@ -221,7 +223,7 @@ def test_an_injected_fault_stops_the_build_at_its_entry(
 def test_an_unweighted_fit_stops_the_build_at_the_weights_audit(
     tmp_path, monkeypatch, base
 ) -> None:
-    stand_in_gates(monkeypatch, "us_base", base)
+    stand_in_gates(monkeypatch, "base", base)
     args = _args(tmp_path)
     records = [FitWeightRecord("us_puf_tax_detail_support", UNWEIGHTED_KIND)]
     with base._armed_base_gate_battery(args):
@@ -231,7 +233,7 @@ def test_an_unweighted_fit_stops_the_build_at_the_weights_audit(
                 _AUDIT, EvidenceContext(artifacts={"fit_weight_records": records})
             )
     report = _report(base, args)
-    assert report["blocked_at_phase"] == "transferred"
+    assert report["blocked_at_phase"] == "base.transferred"
     assert report["gates"][_AUDIT]["status"] == "failed"
 
 
@@ -240,7 +242,7 @@ def test_the_allow_flag_waives_a_location_failure_the_gate_measured(
     tmp_path, monkeypatch, base, allowed
 ) -> None:
     stand_in_gates(
-        monkeypatch, "us_base", base, failing={"geography_ladder", "block_location"}
+        monkeypatch, "base", base, failing={"geography_ladder", "block_location"}
     )
     args = _args(
         tmp_path,
@@ -255,7 +257,7 @@ def test_the_allow_flag_waives_a_location_failure_the_gate_measured(
                 base._battery_gates((_LOCATION, _LADDER), _LOCATION_ARTIFACTS)
             report = _report(base, args)
             assert report["gates"][_LADDER]["status"] == "failed"
-            assert report["blocked_at_phase"] == "terminal"
+            assert report["blocked_at_phase"] == "base.end"
             return
         location, ladder = base._battery_gates(
             (_LOCATION, _LADDER), _LOCATION_ARTIFACTS
@@ -272,7 +274,7 @@ def test_the_allow_flag_waives_a_location_failure_the_gate_measured(
 def test_the_allow_flag_does_not_excuse_a_location_gate_that_could_not_measure(
     tmp_path, monkeypatch, base
 ) -> None:
-    stand_in_gates(monkeypatch, "us_base", base)
+    stand_in_gates(monkeypatch, "base", base)
 
     def crashes(*args, **kwargs):
         raise KeyError("household_weights")
@@ -291,7 +293,7 @@ def test_the_allow_flag_does_not_excuse_a_location_gate_that_could_not_measure(
 def test_only_a_full_build_cannot_go_on_without_an_entrys_outcome(
     tmp_path, monkeypatch, base, sample
 ) -> None:
-    stand_in_gates(monkeypatch, "us_base", base)
+    stand_in_gates(monkeypatch, "base", base)
     args = _args(tmp_path, asec_max_households=1_000 if sample else None)
     with base._armed_base_gate_battery(args):
         _pass_entries(base, args, skip=("us_base_pregnancy",))
@@ -309,7 +311,7 @@ def test_only_a_full_build_cannot_go_on_without_an_entrys_outcome(
 def test_a_sample_build_still_stops_on_a_failed_gate(
     tmp_path, monkeypatch, base
 ) -> None:
-    stand_in_gates(monkeypatch, "us_base", base, failing={"pregnancy_signal"})
+    stand_in_gates(monkeypatch, "base", base, failing={"pregnancy_signal"})
     args = _args(tmp_path, asec_max_households=1_000)
     with base._armed_base_gate_battery(args):
         _pass_entries(base, args, before=_ENTRIES["us_base_pregnancy"])
@@ -384,10 +386,10 @@ def _sample_run(root, base) -> tuple[dict, str | None]:
 def test_the_reduction_changes_no_outcome_of_the_base_checks(
     tmp_path, monkeypatch, base, failing
 ) -> None:
-    # No us_base entry declares size_dependent, so a sample base's checks
+    # No entry of the base part declares size_dependent, so a sample base's checks
     # decide what they decided before the reduction existed.
     assert all(entry.size_dependent is None for entry in _MANIFEST.gates)
-    stand_in_gates(monkeypatch, "us_base", base, failing=failing)
+    stand_in_gates(monkeypatch, "base", base, failing=failing)
     reduced, reduced_stop = _sample_run(tmp_path / "reduced", base)
     monkeypatch.setattr(base, "_gate_reduced_build", lambda args: None)
     not_reduced, not_reduced_stop = _sample_run(tmp_path / "not_reduced", base)
@@ -404,14 +406,12 @@ def test_the_reduction_changes_no_outcome_of_the_base_checks(
 
 
 def test_the_housing_hint_follows_a_housing_block(tmp_path, monkeypatch, base) -> None:
-    stand_in_gates(monkeypatch, "us_base", base)
+    stand_in_gates(monkeypatch, "base", base)
     args = _args(tmp_path)
     entry = _ENTRIES["us_base_housing_inputs_pre_clone"]
     with base._armed_base_gate_battery(args):
         _pass_entries(base, args, before=entry)
-        stand_in_gates(
-            monkeypatch, "us_base", base, failing={entry.parameters["check"]}
-        )
+        stand_in_gates(monkeypatch, "base", base, failing={entry.parameters["check"]})
         with pytest.raises(SystemExit) as stopped:
             base._battery_frame_gate(
                 entry.id, object(), hint=base._HOUSING_RESTORATION_HINT
@@ -426,9 +426,10 @@ def test_the_single_process_build_arms_the_battery_around_its_pipeline(
 ) -> None:
     # The tests run with the US shadow switch off (tests/conftest.py); the
     # base builder reads no switch, so its battery decides regardless.
-    stand_in_gates(monkeypatch, "us_base", base)
+    stand_in_gates(monkeypatch, "base", base)
     args = _args(tmp_path, checkpoint_dir=None)
     monkeypatch.setattr(base, "_verify_asec_source_digests", lambda args: None)
+    monkeypatch.setattr(base, "_verify_puf_donor_aging_feed", lambda args: None)
 
     def run_all_steps(args, *, boundary_observer):
         _pass_entries(base, args)
@@ -437,8 +438,8 @@ def test_the_single_process_build_arms_the_battery_around_its_pipeline(
     monkeypatch.setattr(base, "_run_all_steps", run_all_steps)
     base._dispatch(args, None)
     assert _report(base, args)["shippable"] is True
-    with pytest.raises(RuntimeError, match="no 'us_base' gate battery is armed"):
-        current_gate_enforcement("us_base")
+    with pytest.raises(RuntimeError, match="no 'base' gate battery is armed"):
+        current_gate_enforcement("base")
 
 
 @pytest.mark.parametrize("staged", [False, True])
@@ -474,12 +475,12 @@ def _phase_entries(base, args, phase: str) -> list[str]:
 def test_each_step_carries_its_outcomes_to_the_steps_after_it(
     tmp_path, monkeypatch, base
 ) -> None:
-    stand_in_gates(monkeypatch, "us_base", base)
+    stand_in_gates(monkeypatch, "base", base)
     completed: list[str] = []
     for stage, phase in (
-        ("pre_clone_enrichment", "assembled"),
-        ("qrf_finalization", "transferred"),
-        ("block_ladder_assignment", "terminal"),
+        ("pre_clone_enrichment", "base.assembled"),
+        ("qrf_finalization", "base.transferred"),
+        ("block_ladder_assignment", "base.end"),
     ):
         args = _args(tmp_path, stage=stage)
         entry_ids = _phase_entries(base, args, phase)
@@ -497,28 +498,32 @@ def test_each_step_carries_its_outcomes_to_the_steps_after_it(
         base._finish_gate_battery()
         save()
     report = _report(base, final)
-    assert report["phases_evaluated"] == ["assembled", "transferred", "terminal"]
+    assert report["phases_evaluated"] == [
+        "base.assembled",
+        "base.transferred",
+        "base.end",
+    ]
     assert report["shippable"] is True
 
 
 def test_a_step_that_blocks_records_the_earlier_steps_outcomes(
     tmp_path, monkeypatch, base
 ) -> None:
-    stand_in_gates(monkeypatch, "us_base", base)
+    stand_in_gates(monkeypatch, "base", base)
     first = _args(tmp_path, stage="pre_clone_enrichment")
-    assembled = _phase_entries(base, first, "assembled")
+    assembled = _phase_entries(base, first, "base.assembled")
     with base._armed_stage_gate_battery(first, ()) as save:
         for entry_id in assembled:
             base._battery_gate(entry_id, _evidence(_ENTRIES[entry_id]))
         save()
-    stand_in_gates(monkeypatch, "us_base", base, failing={"qbi_inputs_signal"})
+    stand_in_gates(monkeypatch, "base", base, failing={"qbi_inputs_signal"})
     second = _args(tmp_path, stage="qbi_inputs")
     with pytest.raises(SystemExit, match=r"\[us_base_qbi_inputs\]"):
         with base._armed_stage_gate_battery(second, ("pre_clone_enrichment",)):
             base._battery_frame_gate("us_base_qbi_inputs", object())
     report = _report(base, second)
-    assert report["phases_evaluated"] == ["assembled", "transferred"]
-    assert report["blocked_at_phase"] == "transferred"
+    assert report["phases_evaluated"] == ["base.assembled", "base.transferred"]
+    assert report["blocked_at_phase"] == "base.transferred"
     assert {report["gates"][entry_id]["status"] for entry_id in assembled} == {"passed"}
     # The step that blocked saved nothing: it never completed.
     assert not base._stage_gate_outcomes_path(second, "qbi_inputs").exists()
@@ -527,10 +532,10 @@ def test_a_step_that_blocks_records_the_earlier_steps_outcomes(
 def test_a_sample_step_saves_its_reduction_for_the_steps_after_it(
     tmp_path, monkeypatch, base
 ) -> None:
-    stand_in_gates(monkeypatch, "us_base", base)
+    stand_in_gates(monkeypatch, "base", base)
     first = _args(tmp_path, stage="pre_clone_enrichment", asec_max_households=1_000)
     with base._armed_stage_gate_battery(first, ()) as save:
-        for entry_id in _phase_entries(base, first, "assembled"):
+        for entry_id in _phase_entries(base, first, "base.assembled"):
             base._battery_gate(entry_id, _evidence(_ENTRIES[entry_id]))
         save()
     path = base._stage_gate_outcomes_path(first, "pre_clone_enrichment")
@@ -546,7 +551,7 @@ def test_a_sample_step_saves_its_reduction_for_the_steps_after_it(
 def test_a_completed_step_without_readable_outcomes_stops_a_full_build(
     tmp_path, monkeypatch, base
 ) -> None:
-    stand_in_gates(monkeypatch, "us_base", base)
+    stand_in_gates(monkeypatch, "base", base)
     final = _args(tmp_path, stage="final_export")
     unreadable = base._stage_gate_outcomes_path(final, "source_construction")
     unreadable.parent.mkdir(parents=True)

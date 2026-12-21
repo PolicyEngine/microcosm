@@ -1,17 +1,16 @@
-"""The UK national calibration seam's contracts: scopes, sidecars, reports.
+"""The UK national calibration seam's contracts: sidecars, reports.
 
 The seam's in-process runner (``run_uk_calibration``, the attempt runner and
 its gate battery) retired when the national release role moved onto the
 shared executable graph (:mod:`.graph_national`, the driver's national path
 in :mod:`.full_build_cli`). What stays here is what both lines and the
 release-cut certifier still consume: the Logbook pipeline and attempt-id
-prefix, the gate scopes and their closed-world exclusions, the bound spine
-sidecar and checkpoint authentication, the spine provenance blocks, the CGT
-projection and admin-anchor artifacts, the Ledger and runtime provenance
-blocks, the register census and doctrine payloads, and the scoped-report
-fields. The spine and local gate scopes and the scoped gate manifest live
-in :mod:`.gate_scopes`, which the full build's gate battery hashes for them
-in place of this module, and are re-exported here.
+prefix, the bound spine sidecar and checkpoint authentication, the spine
+provenance blocks, the CGT projection and admin-anchor artifacts, the Ledger
+and runtime provenance blocks, the register census and doctrine payloads,
+and the part reports' fields. Which entries each battery evaluates is the
+part of ``uk/checks.json`` it runs
+(:func:`~microcosm.build.gate_battery.part_manifest`).
 """
 
 from __future__ import annotations
@@ -29,6 +28,7 @@ from typing import Any
 import numpy as np
 
 from microcosm.build.country_spec import GatesManifest, load_country_spec
+from microcosm.build.gate_battery import part_manifest
 from microcosm.build.uk_runtime.cgt_projection import (
     UKCGTProjection,
     uk_cgt_projection,
@@ -37,19 +37,6 @@ from microcosm.build.uk_runtime.cgt_projection import (
 )
 from microcosm.build.uk_runtime.etb_services import (
     UK_NHS_SPENDING_COMPONENT_COLUMNS,
-)
-
-# Moved to gate_scopes, which the full build's gate battery hashes, so the
-# full gate kernels' own hashes and the preflight's own code leave this
-# module out (microcosm#931, as microcosm#1492 moved the two functions
-# below): in the in-graph build an edit elsewhere in it re-keys only the
-# calibrated gates and what follows them. On a bound spine the checkpoint,
-# whose kernel hashes this module, still re-keys the preflight and the solve.
-# Kept importable from here for this module's other callers.
-from microcosm.build.uk_runtime.gate_scopes import (
-    UK_LOCAL_GATE_SCOPE,
-    UK_SPINE_GATE_SCOPE,
-    uk_scoped_gate_manifest,
 )
 from microcosm.build.uk_runtime.geographic_clones import geographic_clone_count
 
@@ -77,161 +64,6 @@ _REPOSITORY = Path(__file__).resolve().parents[6]
 UK_CALIBRATION_PIPELINE = "uk-frs-calibration"
 UK_CALIBRATION_ATTEMPT_ID_PREFIX = "uk-frs-calibration-attempt-"
 _PIPELINE = UK_CALIBRATION_PIPELINE
-
-
-UK_CALIBRATION_GATE_SCOPE = (
-    "uk_target_fit",
-    # Universal Credit benefit units and spend within ten percent of the
-    # figures the build calibrates to, read from the same relative errors as
-    # uk_target_fit; no reviewed exclusion applies.
-    "uk_universal_credit_coverage",
-    # The projection fence over sub-exempt gainers is a property of the
-    # calibrated frame under the engine's uprating; the seam owns it and the
-    # release cut inherits the seam's verdict (microcosm#970).
-    "uk_cgt_projection_entrants",
-    "uk_weight_ratio",
-    "uk_weight_ess",
-    "uk_zero_weight_strata",
-    "uk_aggregate_admin",
-    "uk_calibration_reference_coverage",
-)
-
-#: Report-only gates the dense battery evaluates on the calibrated pool beside
-#: the local battery; they are excluded from certification like the local scope.
-UK_LOCAL_DIAGNOSTIC_GATE_SCOPE = (
-    "uk_high_value_homes_benchmarks",
-    "uk_high_value_homes_support",
-)
-
-UK_NATIONAL_GATE_SCOPE = (
-    "uk_release_input_coverage_manifest_current",
-    "uk_release_family_build_stages",
-    "uk_ledger_compile_parity_incumbent_2025",
-    # The local-surface compile gates live with the same owner as the national
-    # parity gate: the UK release certification
-    # (uk_runtime.release_cut_certifier) compiles and supplies both registry
-    # artifacts — never the seam.
-    "uk_ledger_compile_parity_local_incumbent_2025",
-    "uk_target_surface_local_default_2025",
-    "uk_release_input_coverage",
-    "uk_degenerate_release_surface",
-    "uk_nonnegative_columns",
-    "uk_uc_capital_coherence",
-    "uk_uc_deduction_combination_enum_domain",
-    "uk_support",
-    "uk_aggregate_admin",
-    "uk_export_surface",
-    "uk_take_up_signal",
-    "uk_student_loan_plan_enum_domain",
-    "uk_soc2020_major_group_enum_domain",
-    "uk_soc2020_sub_major_group_enum_domain",
-    # The spine checks council_tax_band at the transferred boundary; this
-    # instance checks the release frame, after any later step that writes the
-    # band (microcosm#1278).
-    "uk_council_tax_band_domain_terminal",
-    "uk_target_surface",
-    "uk_input_mass_parity",
-    "uk_weights_audit",
-)
-
-_SWAP_ACCEPTANCE_GATE_IDS = frozenset({"uk_export_surface", "uk_target_surface"})
-
-#: Gate ids two batteries both own, on purpose. A release certification unions
-#: the scoped reports, so a gate appearing twice has to be a declared duplicate
-#: the union can reconcile — never an accident that silently double-counts.
-#:
-#: `uk_aggregate_admin` measures the same admin anchors on two different frames:
-#: the seam checks them on the frame it just calibrated, the national terminal
-#: battery re-checks them on the release frame. Both are real checks, so both
-#: keep the gate.
-UK_SHARED_GATE_IDS = frozenset({"uk_aggregate_admin"})
-
-
-def _scope_exclusions() -> dict[str, str]:
-    full = {entry.id for entry in load_country_spec("uk").gates.gates}
-    spine = set(UK_SPINE_GATE_SCOPE)
-    national = set(UK_NATIONAL_GATE_SCOPE)
-    calibration = set(UK_CALIBRATION_GATE_SCOPE)
-    local = set(UK_LOCAL_GATE_SCOPE)
-    # Closed-world means both halves: every gate owned by someone (below), and
-    # no gate owned twice without saying so. Coverage alone would let an
-    # accidental overlap through, and the certification union is exactly where
-    # that would be paid for.
-    for left_name, left, right_name, right in (
-        ("calibration", calibration, "spine", spine),
-        ("calibration", calibration, "national", national),
-        ("calibration", calibration, "local", local),
-        ("spine", spine, "national", national),
-        ("spine", spine, "local", local),
-        ("national", national, "local", local),
-    ):
-        undeclared = (left & right) - UK_SHARED_GATE_IDS
-        if undeclared:
-            raise RuntimeError(
-                f"UK gate scopes {left_name} and {right_name} both claim "
-                f"{sorted(undeclared)} without declaring them in "
-                "UK_SHARED_GATE_IDS."
-            )
-    classified = calibration | spine | national | local
-    rationales: dict[str, str] = {}
-    for gate_id in sorted(full - set(UK_CALIBRATION_GATE_SCOPE)):
-        if gate_id in spine:
-            reason = (
-                "spine-construction gate; owned by the spine build's scoped battery."
-            )
-        elif gate_id in national:
-            reason = (
-                "owned by the release-cut certification producer; runner lands "
-                "with the certification, June runner retired"
-            )
-        elif gate_id in local:
-            reason = (
-                "local-candidate gate; owned by the rowwise candidate's "
-                "scoped battery and certified on the local line, not the "
-                "national one (microcosm#146 shipped the local variant)."
-            )
-        elif gate_id in UK_LOCAL_DIAGNOSTIC_GATE_SCOPE:
-            reason = (
-                "local diagnostic gate; report-only on the dense battery's "
-                "calibrated pool and excluded from certification (microcosm#1240)."
-            )
-        elif "parity" in gate_id or gate_id in _SWAP_ACCEPTANCE_GATE_IDS:
-            reason = "swap-acceptance evidence; produced by the swap lane, not the calibration seam."
-        else:
-            reason = "outside the calibration seam's reviewed gate scope."
-        rationales[gate_id] = reason
-    if classified | set(rationales) != full:
-        raise RuntimeError("UK gate scope does not classify every gate id.")
-    return rationales
-
-
-UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS = _scope_exclusions()
-
-
-def uk_local_gate_scope_exclusions() -> dict[str, str]:
-    """Classify every declared entry the local-candidate battery does not run."""
-
-    full = {entry.id for entry in load_country_spec("uk").gates.gates}
-    local = set(UK_LOCAL_GATE_SCOPE)
-    exclusions: dict[str, str] = {}
-    for gate_id in sorted(full - local):
-        if gate_id in UK_SPINE_GATE_SCOPE:
-            reason = "spine-construction gate; owned by the spine build."
-        elif gate_id in UK_CALIBRATION_GATE_SCOPE:
-            reason = "national calibration-seam gate; outside the local candidate."
-        elif gate_id in UK_NATIONAL_GATE_SCOPE:
-            reason = "national release-cut gate; outside the local candidate."
-        elif gate_id in UK_LOCAL_DIAGNOSTIC_GATE_SCOPE:
-            reason = (
-                "local diagnostic gate; evaluated by the dense battery but outside "
-                "the six-gate local release contract (microcosm#1240, #1262, #931)."
-            )
-        else:  # pragma: no cover - _scope_exclusions enforces closed-world ownership
-            raise RuntimeError(f"UK gate {gate_id!r} belongs to no declared scope.")
-        exclusions[gate_id] = reason
-    if local | set(exclusions) != full:
-        raise RuntimeError("UK local gate scope does not classify every gate id.")
-    return exclusions
 
 
 def new_uk_calibration_attempt_id(*, timestamp: datetime) -> str:
@@ -360,18 +192,16 @@ def _strict_spine_gate_report(
                 f"Spine checkpoint gate report {field} differs from current declarations."
             )
     gates = report["gates"]
-    expected = set(UK_SPINE_GATE_SCOPE)
-    if set(gates) != expected or any(
+    declared = {
+        entry.id: entry
+        for entry in part_manifest(load_country_spec("uk").gates, "spine").gates
+    }
+    if set(gates) != set(declared) or any(
         not isinstance(gates[gate_id], Mapping) for gate_id in gates
     ):
         raise ValueError(
-            "Spine checkpoint gate report differs from the declared spine scope."
+            "Spine checkpoint gate report differs from the declared spine part."
         )
-    declared = {
-        entry.id: entry
-        for entry in load_country_spec("uk").gates.gates
-        if entry.id in expected
-    }
     for gate_id, entry in declared.items():
         outcome = gates[gate_id]
         if outcome.get("criticality") != entry.criticality:
@@ -386,13 +216,9 @@ def _strict_spine_gate_report(
 
 def uk_spine_checkpoint_gate_digests() -> dict[str, str]:
     """Declare the current spine gate policy as part of checkpoint identity."""
-    from microcosm.build.uk_runtime.release_certification import _scoped_digests
+    from microcosm.build.uk_runtime.release_certification import _part_digests
 
-    return _scoped_digests(
-        frozenset(UK_SPINE_GATE_SCOPE),
-        phases=("assembled", "transferred"),
-        policy_suffix="spine_build_scope",
-    )
+    return _part_digests("spine")
 
 
 def strict_spine_provenance_from_sidecar(
@@ -564,11 +390,9 @@ def spine_provenance_from_sidecar(
 
 
 def _calibration_gate_manifest() -> GatesManifest:
-    return uk_scoped_gate_manifest(
-        UK_CALIBRATION_GATE_SCOPE,
-        phases=("terminal",),
-        policy_suffix="calibration_seam_scope",
-    )
+    """The ``calibration`` part of ``uk/checks.json``: the seam's battery."""
+
+    return part_manifest(load_country_spec("uk").gates, "calibration")
 
 
 #: Admin anchors published against a concept the frame carries only in parts.
@@ -645,13 +469,27 @@ def uk_aggregate_admin_totals(
     means are hundreds of pounds, the NHS anchor is a national total — the
     same reviewed convention the first armed-run receipts used. Non-household
     entities carry their household's weight through the person linkage.
+
+    The anchors are those of the manifest's ``aggregate_admin`` entries: the
+    national part's ``uk_aggregate_admin`` and the calibration part's
+    ``uk_calibration_aggregate_admin`` declare the same ones.
+
+    Raises:
+        ValueError: If two ``aggregate_admin`` entries' anchors differ.
     """
 
-    anchors = []
-    for entry in manifest.gates:
-        if entry.id == "uk_aggregate_admin":
-            anchors = list(entry.parameters.get("anchors", ()))
-            break
+    declared = [
+        (entry.id, list(entry.parameters.get("anchors", ())))
+        for entry in manifest.gates
+        if entry.gate == "aggregate_admin"
+    ]
+    if any(listed != declared[0][1] for _, listed in declared[1:]):
+        raise ValueError(
+            "The aggregate_admin entries' anchors differ: "
+            f"{[entry_id for entry_id, _ in declared]}; they must declare the "
+            "same anchors."
+        )
+    anchors = declared[0][1] if declared else []
     household_weights = np.asarray(frame.weights_for("household").values, dtype=float)
     totals: dict[str, float] = {}
     receipt: list[dict[str, object]] = []
@@ -808,22 +646,19 @@ def finalize_uk_scoped_gate_report(
     payload: dict[str, object],
     *,
     posture: str,
-    scope_exclusions: Mapping[str, str],
     aggregate_admin_measurement: object,
 ) -> None:
-    """Graft the scoped-report trio onto a battery payload.
+    """Graft the part report's fields onto a battery payload.
 
-    Every scoped UK producer (the calibration seam, the release-cut
-    certification, the dense line's local battery) declares its posture,
-    the rationale for each gate it does not run, and its admin-anchor
-    measurement receipt. One implementation, shared, so the parts the
+    Every UK producer of one part's report (the calibration seam, the
+    release-cut certification, the dense line's local battery) declares its
+    posture and its admin-anchor measurement receipt. One implementation, shared, so the parts the
     certification composes over cannot drift apart in shape. The report
     carries no signature: the certification and the release manifest record
     the SHA-256 of the bytes written.
     """
 
     payload["posture"] = posture
-    payload["scope_exclusions"] = dict(scope_exclusions)
     payload["aggregate_admin_measurement"] = aggregate_admin_measurement
 
 

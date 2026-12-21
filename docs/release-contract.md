@@ -101,8 +101,8 @@ The checks certification runs:
 
 | Check | US | UK |
 | --- | --- | --- |
-| The build's recorded release checks | the build record's failed release checks, which refuse the certified tier | every check in each of the three reports' scopes must have passed, and the scopes' spec SHA-256 values must match the pins in `contract.py` |
-| Universal Credit coverage (#1880) | none | `uk_universal_credit_coverage`, a release-blocking entry in `uk/gates.json` run in the national calibration step: Universal Credit benefit units and spend in Great Britain each within 10% of the figure the build calibrates to |
+| The build's recorded release checks | the build record's failed release checks, which refuse the certified tier | every check in each of the three reports' parts of `uk/checks.json` (`spine`, `calibration`, `national`) must have passed, and the parts' spec SHA-256 values must match the pins in `contract.py` |
+| Universal Credit coverage (#1880) | none | `uk_universal_credit_coverage`, a release-blocking entry in `uk/checks.json` run in the national calibration step: Universal Credit benefit units and spend in Great Britain each within 10% of the figure the build calibrates to |
 | Reform validation (#1875 for the UK) | `reform_validation.json`, written by the build; required | `reform_validation.json`, from seven of HMRC's ready-reckoner changes; refused when missing, scored on another file, naming another release, or lacking a configured reform or a finite effect (`uk_reform_validation_record` in `microcosm.build.uk_runtime.release_certification`). No difference from HMRC's figure refuses a build |
 | Comparison with a build of the release (#1890 for the US) | `tools/score_us_release_head_to_head.py` scores the build and the release's current build (or the listed build `--reference-build` names) on one target registry; the scorecard is `us_certification_comparison.json`. No threshold applies | `score_vs_reference.json`, against the release's current build or a pinned one, and what changed since a fixed baseline build (`since_baseline`) |
 | The data checks upload used to run (#1882) | the US critical-target set (`_check_us_critical_target_fit`), source coverage (`_check_source_coverage_diagnostics`), stored inputs (`_check_us_stored_input_evidence`) | none |
@@ -687,9 +687,10 @@ US national builds carry the same record. The US golden,
 [`v1/c1/microcosm-us-2024-national/`](#golden-fixtures), freezes the two
 manifests the US builder writes for a run given only its required arguments
 and a staging block, without a record, so it freezes a shape, not a
-conforming release. The US builders also evaluate the entries of
-`us/gates.json` beside their own checks and compare the results, without
-acting on them.
+conforming release. Route A's base and the ACS local-area release tool act
+on the entries of their parts of `us/checks.json` (`base` and `local`); the
+other US builders evaluate their parts' entries beside their own checks and
+compare the results, without acting on them.
 
 ### C2: loader compatibility
 
@@ -811,8 +812,9 @@ Still open:
   starts one older than `MINIMUM_EMITTER_VERSION`, which it reads from
   `minimum_emitter_version.json` (0.17.0). Commands outside a build
   (`tools/stage_uk_rowwise_candidate.py`, `tools/run_uk_cut.py`,
-  `microcosm-publish-release-build`) start a short-lived emitter with only
-  the Hugging Face module (`start_bundle_emitter`).
+  `microcosm-publish-release-build`, `microcosm-stage-release-build`) start
+  a short-lived emitter with only the Hugging Face module
+  (`start_bundle_emitter`).
 - **Required telemetry.** The emitter runs best effort unless
   `MICROCOSM_TELEMETRY_REQUIRED` is `1`, when the adapter raises
   `TelemetryRequiredError` before the build does any work if it cannot use
@@ -924,7 +926,12 @@ writes one.
   emitter's release writer changes it.
 - **The registry.** `microcosm.data.registry.REGISTRY` maps
   `(country, year, variant)` to a `DatasetSpec` naming the repository, the
-  dataset file, the engine class and the `release`. It holds five entries:
+  dataset file, the engine class, the `release` and the
+  `staged_bundle_repo`, the repository that receives staged bundles of the
+  release's builds under `staged/<run ID>/` (the US staging repository for
+  US releases, each UK release's own repository for UK ones).
+  `spec_for_release` finds the one entry that names a release. It holds five
+  entries:
   - `("uk", 2023, "compact")`: release `populace-uk-2023`, the June 2023
     build, which `publishes_to_build_folder` does not name, so it takes no
     new build;
@@ -1066,14 +1073,17 @@ number (SN 9638) and conditions that
 
 **The US national golden.** The generator runs the US builder's own
 `_build_manifests` on stub input files, then `_finish_build_folder_release`,
-so `rewrite_release_dir` writes the bytes. It replaces four globals of the
+so `rewrite_release_dir` writes the bytes. It replaces seven globals of the
 builder's module, which its docstring names:
 
 - `_runtime_versions` returns synthetic package versions;
 - `_git_output` returns one synthetic commit for `rev-parse HEAD`;
 - `datetime` becomes a clock fixed at `2026-01-01T00:00:00+00:00`;
-- `_release_gate_failures` returns no failures, so the build manifest records
-  `gates.calibration.passed: true` and an empty `failures`.
+- `_release_gate_failures`, `_release_zero_support_target_failures`,
+  `_release_critical_target_fit_failures` and
+  `_release_soi_table_1_4_national_dollar_fit_failures` return no failures, so
+  the build manifest records `gates.calibration.passed: true` and an empty
+  `failures`.
 
 The stub dataset and calibration files hold `release-contract-fixture:<name>`.
 The three JSON files the builder hashes (`calibration_diagnostics.json`,

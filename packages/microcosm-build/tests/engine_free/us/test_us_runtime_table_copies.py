@@ -11,9 +11,6 @@ from reaching the other.
 
 The tests check, on each stage's own test fixture:
 
-- the source holds no comprehension that copies every table of a frame, and
-  no function passes every table of a frame to the ``Frame`` constructor,
-  which copies them;
 - each unchanged column of the result is the input's memory, the mass log
   and metadata are carried, and the input frame is unchanged;
 - a table a stage hands to ``run_source_stage`` is a shallow copy of the
@@ -21,13 +18,15 @@ The tests check, on each stage's own test fixture:
 - the ASEC handlers that add a column to their input table copy no data;
 - the H5 export adds the household weight to a table split into many blocks
   without pandas' "highly fragmented" warning.
+
+``test_runtime_table_copies.py`` checks the source of both countries' build
+code for functions that copy whole tables.
 """
 
 from __future__ import annotations
 
-import ast
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass
 from types import ModuleType
 from unittest import mock
@@ -94,190 +93,6 @@ from test_support.microcosm_build.frame_contents import (
     with_receipts,
 )
 from test_support.microcosm_build.us_acs_spm_role import acs_frame
-from test_support.paths import paths_for
-
-_TEST_PATHS = paths_for("microcosm-build")
-_US_RUNTIME = _TEST_PATHS.package / "src" / "microcosm" / "build" / "us_runtime"
-
-#: Functions that still copy every table of a frame, with the reason each one
-#: stays. The graph kernel copies a frame it has just loaded from its source
-#: files and builds its result with the validating constructor; it is a graph
-#: kernel rather than a stage function and outside this change.
-_ALLOWED_TABLE_COPIES = {
-    "graph_kernels.USPostTransferCreateKernel.run",
-}
-#: Functions that may still pass every table of a frame to the ``Frame``
-#: constructor: none.
-_ALLOWED_TABLE_REBUILDS: set[str] = set()
-
-
-def _enclosing_names(tree: ast.Module) -> Iterator[tuple[ast.AST, str]]:
-    """Each node of ``tree`` with the dotted name of the function holding it."""
-
-    def visit(node: ast.AST, scope: tuple[str, ...]) -> Iterator[tuple[ast.AST, str]]:
-        for child in ast.iter_child_nodes(node):
-            child_scope = scope
-            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-                child_scope = (*scope, child.name)
-            yield child, ".".join(child_scope) or "<module>"
-            yield from visit(child, child_scope)
-
-    yield from visit(tree, ())
-
-
-def _copies_every_table(node: ast.AST) -> bool:
-    """Whether ``node`` is ``{name: <frame>.table(name).copy(...) for name in
-    <frame>.entities}`` or the same over ``<frame>.links``, in any variant
-    whose value calls ``.copy``."""
-
-    if not isinstance(node, ast.DictComp) or len(node.generators) != 1:
-        return False
-    iterated = node.generators[0].iter
-    if not (
-        isinstance(iterated, ast.Attribute) and iterated.attr in {"entities", "links"}
-    ):
-        return False
-    return any(
-        isinstance(child, ast.Call)
-        and isinstance(child.func, ast.Attribute)
-        and child.func.attr == "copy"
-        for child in ast.walk(node.value)
-    )
-
-
-def _functions_copying_every_table() -> set[str]:
-    found = set()
-    for module_file in sorted(_US_RUNTIME.glob("*.py")):
-        tree = ast.parse(module_file.read_text(encoding="utf-8"))
-        for node, function_name in _enclosing_names(tree):
-            if _copies_every_table(node):
-                found.add(f"{module_file.stem}.{function_name}")
-    return found
-
-
-def _is_every_table_comprehension(node: ast.AST) -> bool:
-    """Whether ``node`` is ``{name: <frame>.table(name) ... for name in
-    <frame>.entities}``, with or without a copy."""
-
-    if not isinstance(node, ast.DictComp) or len(node.generators) != 1:
-        return False
-    iterated = node.generators[0].iter
-    if not (isinstance(iterated, ast.Attribute) and iterated.attr == "entities"):
-        return False
-    return any(
-        isinstance(child, ast.Call)
-        and isinstance(child.func, ast.Attribute)
-        and child.func.attr == "table"
-        for child in ast.walk(node.value)
-    )
-
-
-def _holds_every_table(argument: ast.AST, every_table_names: set[str]) -> bool:
-    """Whether a constructor argument is every table of a frame: the
-    comprehension itself, a name bound to one in the same function, or a
-    dict display that unpacks either."""
-
-    if _is_every_table_comprehension(argument):
-        return True
-    if isinstance(argument, ast.Name):
-        return argument.id in every_table_names
-    if isinstance(argument, ast.Dict):
-        return any(
-            key is None and _holds_every_table(value, every_table_names)
-            for key, value in zip(argument.keys, argument.values, strict=True)
-        )
-    return False
-
-
-def _frame_rebuilds(tree: ast.Module, module_name: str) -> set[str]:
-    """Functions in ``tree`` that pass every table of a frame to ``Frame(...)``."""
-
-    names_by_function: dict[str, set[str]] = {}
-    constructor_calls: list[tuple[str, ast.Call]] = []
-    for node, function_name in _enclosing_names(tree):
-        if (
-            isinstance(node, ast.Assign)
-            and len(node.targets) == 1
-            and isinstance(node.targets[0], ast.Name)
-            and _is_every_table_comprehension(node.value)
-        ):
-            names_by_function.setdefault(function_name, set()).add(node.targets[0].id)
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "Frame"
-            and node.args
-        ):
-            constructor_calls.append((function_name, node))
-    return {
-        f"{module_name}.{function_name}"
-        for function_name, call in constructor_calls
-        if _holds_every_table(call.args[0], names_by_function.get(function_name, set()))
-    }
-
-
-def _functions_rebuilding_every_table() -> set[str]:
-    found = set()
-    for module_file in sorted(_US_RUNTIME.glob("*.py")):
-        tree = ast.parse(module_file.read_text(encoding="utf-8"))
-        found |= _frame_rebuilds(tree, module_file.stem)
-    return found
-
-
-def test_us_runtime_holds_no_comprehension_copying_every_table() -> None:
-    assert _US_RUNTIME.is_dir(), _US_RUNTIME
-
-    assert _functions_copying_every_table() == _ALLOWED_TABLE_COPIES
-
-
-def test_the_scan_finds_each_form_of_table_copy() -> None:
-    sources = {
-        "entities": "{entity: frame.table(entity).copy() for entity in frame.entities}",
-        "deep": "{e: f.table(e).copy(deep=True) for e in f.entities}",
-        "one_kept": (
-            "{entity: person if entity == 'person' else frame.table(entity).copy()"
-            " for entity in frame.entities}"
-        ),
-        "links": "{link: frame.link(link).copy() for link in frame.links}",
-    }
-    for label, source in sources.items():
-        expression = ast.parse(source, mode="eval").body
-        assert _copies_every_table(expression), label
-    shallow = ast.parse(
-        "{entity: frame.table(entity) for entity in frame.entities}", mode="eval"
-    ).body
-    assert not _copies_every_table(shallow)
-
-
-def test_us_runtime_rebuilds_no_frame_from_every_table() -> None:
-    assert _functions_rebuilding_every_table() == _ALLOWED_TABLE_REBUILDS
-
-
-def test_the_scan_finds_each_form_of_frame_rebuild() -> None:
-    every_table = "{entity: frame.table(entity) for entity in frame.entities}"
-    sources = {
-        "inline": f"def step(frame):\n    return Frame({every_table}, frame.schema)\n",
-        "bound": (
-            f"def step(frame, person):\n    tables = {every_table}\n"
-            "    tables['person'] = person\n    return Frame(tables, frame.schema)\n"
-        ),
-        "unpacked": (
-            f"def step(frame, person):\n"
-            f"    return Frame({{**{every_table}, 'person': person}}, frame.schema)\n"
-        ),
-    }
-    for label, source in sources.items():
-        assert _frame_rebuilds(ast.parse(source), "module") == {"module.step"}, label
-    new_tables = (
-        "def step(frame, person):\n    return Frame({'person': person}, frame.schema)\n"
-    )
-    assert _frame_rebuilds(ast.parse(new_tables), "module") == set()
-    replaced = (
-        f"def step(frame, person):\n    tables = {every_table}\n"
-        "    return frame.replace_tables(**tables)\n"
-    )
-    assert _frame_rebuilds(ast.parse(replaced), "module") == set()
-
 
 # ---------------------------------------------------------------------------
 # Stage results share the input's unchanged columns.
@@ -607,6 +422,7 @@ def _asec_sidecar() -> pd.DataFrame:
             "A_LINENO": np.ones(3, dtype=np.int64),
             "PERIDNUM": [f"{value:022d}" for value in (1, 2, 3)],
             "ED_VAL": np.array([0.0, 2_500.0, 0.0]),
+            "A_LFSR": np.array([1, 0, 1], dtype=np.int64),
             "PAW_VAL": np.array([0, 0, 1_200], dtype=np.int64),
             "PAW_TYP": np.array([0, 0, 1], dtype=np.int64),
             "LKWEEKS": np.array([7, 9, 4], dtype=np.int64),

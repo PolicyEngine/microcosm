@@ -38,7 +38,8 @@ on identity, so reordering rows moves none:
    than electricity, and the others draw electricity at the share that keeps
    Table 2C's at the stage's weights.
 3. **List price.** Within the respondent's band, a draw from WAS round-8 company
-   cars' list prices, grown to the build year by the engine's CPI index; the open
+   cars' list prices, aged to calendar 2024 from the round's centre by the
+   engine's CPI index (``uk/donor_aging.json``, plan ``company_cars``); the open
    top band and an unknown band draw from the WAS cars of the same fuel class.
    A band with fewer WAS donor households than the disclosure floor is drawn
    uniformly instead, from no lower than the declared minimum list price.
@@ -89,6 +90,11 @@ import pandas as pd
 
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
+from microcosm.build.uk_runtime.donor_aging import (
+    EngineIndices,
+    age_uk_donor,
+    declared_plan_name,
+)
 from microcosm.build.uk_runtime.frs_spine import (
     FRS_COMPANY_CAR_CARRIER_COLUMNS,
     FRS_COMPANY_CAR_FUEL_DIESEL,
@@ -271,7 +277,8 @@ UNKNOWN_FUEL_RULE = "table_2c_shares_together_non_electric_with_private_fuel"
 #: above it moving from PAY into EPB.
 CARVE_CAP_RULE = "epb_then_pay"
 
-CPI_INDEX = "gov.economic_assumptions.indices.obr.consumer_price_index"
+#: The donor table's list price column, the engine variable whose index ages it.
+UK_COMPANY_CAR_LIST_PRICE_COLUMN = "company_car_list_price"
 CAPITAL_CONTRIBUTION_CAP = (
     "gov.hmrc.income_tax.benefits_in_kind.company_car.capital_contribution_cap"
 )
@@ -354,7 +361,6 @@ class CompanyCarsSpec:
     """Every declared parameter of the stage, read once from the manifest."""
 
     columns: WASCompanyCarColumns
-    donor_price_year: int
     diesel_fuel_type: str
     fuel_seed: int
     fuel_salt: str
@@ -458,7 +464,6 @@ class CompanyCarsSpec:
             )
         return cls(
             columns=WASCompanyCarColumns.from_parameters(donor),
-            donor_price_year=int(donor["price_year"]),
             diesel_fuel_type=diesel,
             fuel_seed=int(fuel["seed"]),
             fuel_salt=str(fuel["salt"]),
@@ -490,16 +495,48 @@ class WASCompanyCarDonor:
     household: np.ndarray
     receipt: Mapping[str, Any]
 
-    def grown(self, factor: float) -> WASCompanyCarDonor:
-        if not factor > 0:
-            raise CompanyCarsError("the list price growth factor must be positive.")
-        return WASCompanyCarDonor(
-            price=self.price * float(factor),
-            is_electric=self.is_electric,
-            weight=self.weight,
-            household=self.household,
-            receipt={**self.receipt, "growth_factor": float(factor)},
+
+def age_company_car_donor(
+    donor: WASCompanyCarDonor,
+    stage: SourceStageSpec,
+    *,
+    indices: EngineIndices | None = None,
+) -> WASCompanyCarDonor:
+    """Age the donor's list prices by the stage's declared plan.
+
+    The plan (``company_cars`` in ``uk/donor_aging.json``) places WAS round 8
+    at its centre, as ``was_wealth``'s donor, and must declare every column
+    of the donor table. ``indices`` are the engine's (engine-free runs supply
+    their own). The receipt is added to the donor's under ``donor_aging``.
+    """
+
+    plan = declared_plan_name(stage)
+    if plan is None:
+        raise CompanyCarsError(
+            f"{UK_COMPANY_CARS_STAGE_NAME} declares no donor aging; the WAS list "
+            "prices must reach the build year."
         )
+    table = pd.DataFrame(
+        {
+            UK_COMPANY_CAR_LIST_PRICE_COLUMN: donor.price,
+            "is_electric": donor.is_electric,
+            "household": donor.household,
+        }
+    )
+    aged, receipt = age_uk_donor(
+        table,
+        plan=plan,
+        weights=donor.weight,
+        columns=list(table.columns),
+        indices=indices,
+    )
+    return WASCompanyCarDonor(
+        price=aged[UK_COMPANY_CAR_LIST_PRICE_COLUMN].to_numpy(dtype=float),
+        is_electric=donor.is_electric,
+        weight=donor.weight,
+        household=donor.household,
+        receipt={**donor.receipt, "donor_aging": receipt},
+    )
 
 
 def _lowered(table: pd.DataFrame) -> dict[str, str]:
@@ -843,7 +880,7 @@ def draw_list_prices(
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Each holder's list price, in the build year's money.
 
-    ``donor`` is already grown to the build year. Bands 1 to 8 draw from the donor
+    ``donor`` is already aged to the build year. Bands 1 to 8 draw from the donor
     cars inside the band; the open band and an unknown band from the donor cars of
     the holder's fuel class (above GBP 40,000 for the open band), falling back to
     every donor car, then to a uniform draw, when a cell has fewer donor households
@@ -1735,7 +1772,9 @@ class UKCompanyCarsStageTransform:
     #: Supplied facts (tests and the synthetic fixture); else the vendored resource.
     statistics: HMRCCompanyCarStatistics | None = None
     #: Supplied in engine-free runs; else read from the installed engine.
-    price_growth: float | None = None
+    #: The engine's index levels, supplied in engine-free runs; else read from
+    #: the installed engine when the donor ages.
+    aging_indices: EngineIndices | None = None
     contribution_cap: float | None = None
     benefits: BenefitCalculator | None = None
     last_receipt: Mapping[str, Any] | None = field(default=None, init=False)
@@ -1781,17 +1820,16 @@ class UKCompanyCarsStageTransform:
                 f"the company car fact fence covers {spec.fenced_fact_count} "
                 f"vendored rows; the resource carries {statistics.row_count}."
             )
-        growth = self.price_growth
-        if growth is None:
-            growth = _live_parameter(CPI_INDEX, f"{period}-01-01") / _live_parameter(
-                CPI_INDEX, f"{spec.donor_price_year}-01-01"
-            )
         cap = self.contribution_cap
         if cap is None:
             cap = _live_parameter(CAPITAL_CONTRIBUTION_CAP, f"{period}-04-30")
-        donor = clean_was_company_car_donor(
-            self._donor_person(spec.columns), columns=spec.columns
-        ).grown(growth)
+        donor = age_company_car_donor(
+            clean_was_company_car_donor(
+                self._donor_person(spec.columns), columns=spec.columns
+            ),
+            self.stage,
+            indices=self.aging_indices,
+        )
         result, receipt = impute_company_cars(
             frame,
             donor=donor,

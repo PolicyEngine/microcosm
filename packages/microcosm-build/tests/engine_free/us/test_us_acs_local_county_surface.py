@@ -21,9 +21,6 @@ from scipy import sparse
 from microcosm.build.us_runtime.chronicle_feed import (
     load_us_chronicle_county_facts_pin,
 )
-from microcosm.build.us_runtime.local_materialize_pool import (
-    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
-)
 from microcosm.calibrate import TargetSpec
 from test_support.microcosm_build import us_county_tier as tier
 from test_support.microcosm_build.frame_contents import (
@@ -35,10 +32,14 @@ from test_support.microcosm_build.us_acs_local_release_tool import (
     armed_local_gate_battery,
     passing_self_employment_identity,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
+from test_support.microcosm_build.us_pool_stand_ins import (
     materialize_stand_in,
 )
 from test_support.paths import paths_for
+
+#: The setting the materialize stage's pools read (``workers_setting`` of
+#: ``pool_planner.LOCAL_AREA_STAGES``, tracker task 3.1 · 2).
+LOCAL_MATERIALIZE_WORKERS = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
 
 
 @lru_cache
@@ -1046,6 +1047,8 @@ def _materialize_county_fixture(
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_spm_units", lambda *_a: None)
+    # This county fixture has no pension columns.
+    monkeypatch.setattr(module, "_require_local_pensions", lambda *_a: None)
     # Nor the engine it ran on; this test checks county hooks only.
     monkeypatch.setattr(module, "_require_staging_engine", lambda *_a, **_k: None)
 
@@ -1124,7 +1127,7 @@ def _materialize_county_fixture(
         "prepare_materialize_chunks",
         materialize_stand_in(module, fake_materialize),
     )
-    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, "serial")
+    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS, "serial")
     county_reads = []
 
     # The SOI rows plus every ACS county table, in the pinned row shape;

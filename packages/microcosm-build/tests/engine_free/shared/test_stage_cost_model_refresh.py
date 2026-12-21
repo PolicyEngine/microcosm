@@ -21,6 +21,7 @@ import pytest
 
 from microcosm.build.stage_cost_model import (
     RUNS_KEPT,
+    SCHEMA_VERSION,
     load_stage_cost_model,
 )
 from test_support.paths import paths_for
@@ -83,6 +84,7 @@ def _entry(
                 },
                 "main_process_peak": None,
                 "worker_peak": None,
+                "one_worker_peak": None,
                 "cpu_seconds": None,
                 "wall_seconds": 1_000.0,
             }
@@ -119,7 +121,7 @@ def _model_file(
         )
     document = {
         "kind": "microcosm_stage_cost_model",
-        "schema_version": 2,
+        "schema_version": SCHEMA_VERSION,
         "runs_kept": RUNS_KEPT,
         "entries": entries,
     }
@@ -507,7 +509,7 @@ def test_a_country_the_model_has_no_reading_of_is_read_from_its_first_run(
         json.dumps(
             {
                 "kind": "microcosm_stage_cost_model",
-                "schema_version": 2,
+                "schema_version": SCHEMA_VERSION,
                 "runs_kept": RUNS_KEPT,
                 "entries": [
                     _entry(
@@ -798,3 +800,286 @@ def test_the_tool_refreshes_the_packaged_model_by_default() -> None:
         ).resolve()
     )
     assert load_stage_cost_model(tool.DEFAULT_MODEL) == packaged
+
+
+# ---------------------------------------------------------------------------
+# Memory with one worker, against 28 GiB (tracker task 3.1 · 2)
+# ---------------------------------------------------------------------------
+
+ONE_MOMENT = "the main process and its largest child at one reading"
+AT_MOST = "at most the main process's peak plus one worker's peak"
+WHOLE_TREE = "the whole process tree"
+
+
+def _peak(gib: float | None) -> dict[str, object] | None:
+    if gib is None:
+        return None
+    return {
+        "bytes": int(gib * GIB),
+        "measure": "footprint",
+        "source": "stage_end_figures",
+    }
+
+
+def _reading(
+    run_id: str,
+    started_at: str,
+    *,
+    tree: float | None = None,
+    main: float | None = None,
+    worker: float | None = None,
+    one_worker: float | None = None,
+    commit: str | None = "e" * 40,
+) -> dict[str, object]:
+    return {
+        "run_id": run_id,
+        "run_started_at": started_at,
+        "stage_ended_at": started_at,
+        "commit": commit,
+        "machine": {
+            "kind": "local",
+            "os": "Darwin",
+            "architecture": "arm64",
+            "cpu_model": None,
+            "logical_cpus": 18,
+            "memory_total_bytes": 128 * GIB,
+        },
+        "threads": None,
+        "batch_size": None,
+        "tree_peak": _peak(tree),
+        "main_process_peak": _peak(main),
+        "worker_peak": _peak(worker),
+        "one_worker_peak": _peak(one_worker),
+        "cpu_seconds": None,
+        "wall_seconds": None,
+    }
+
+
+def _steps_entry(
+    stage: str,
+    readings: list[dict[str, object]],
+    *,
+    pipeline: str = "us_fiscal_refresh",
+    run_kind: str = "release",
+    sample_fraction: float = 1.0,
+    band: str | None = None,
+    recipe: dict[str, int] | None = None,
+) -> dict[str, object]:
+    """An entry of ``stage``, a US build's unless ``recipe`` names a UK
+    build's survey years and household copies."""
+    return {
+        "pipeline": pipeline,
+        "run_kind": run_kind,
+        "stage": stage,
+        "sample_fraction": sample_fraction,
+        **(recipe or {"survey_years": None, "household_copies": None}),
+        "batch_band": band,
+        "pooled": band is not None,
+        "unmeasured": None if readings else "No run has measured it.",
+        "readings": readings,
+    }
+
+
+def _steps_model(tmp_path: Path) -> Path:
+    """A model with steps above, at and below 28 GiB, each counted a
+    different way, and entries the comparison leaves out."""
+    day = "2026-12-0{}T00:00:00Z".format
+    entries = [
+        # Measured at one reading: the newest is judged, not the largest
+        # of the three kept.
+        _steps_entry(
+            "materialize",
+            [
+                _reading("local-new", day(5), tree=60, main=25, one_worker=30),
+                _reading("local-old", day(4), tree=70, main=26, one_worker=40),
+            ],
+            pipeline="us_acs_local_release",
+            run_kind="build",
+        ),
+        # A pooled step without the figure: its two batch bands count as
+        # one step, at the larger.
+        _steps_entry(
+            "december_ssi_amounts",
+            [_reading("ssi-small", day(3), tree=50, main=20, worker=9)],
+            band="up_to_2000",
+        ),
+        _steps_entry(
+            "december_ssi_amounts",
+            [_reading("ssi-large", day(3), tree=50, main=20, worker=12)],
+            band="over_2000",
+        ),
+        # Neither: the whole process tree.
+        _steps_entry(
+            "calibrating", [_reading("calibration", day(2), tree=36, main=33)]
+        ),
+        # Exactly 28 GiB is within.
+        _steps_entry("qa", [_reading("qa-run", day(2), tree=40, one_worker=28)]),
+        # A newest reading within, after an older one above.
+        _steps_entry(
+            "finalize",
+            [
+                _reading("finalize-new", day(5), tree=20),
+                _reading("finalize-old", day(4), tree=40),
+            ],
+        ),
+        # Unmeasured.
+        _steps_entry("package", []),
+        # Left out: a dry run repeats a release's steps, and a sample run
+        # is not full-size.
+        _steps_entry(
+            "calibrating", [_reading("dry", day(2), tree=90)], run_kind="dry_run"
+        ),
+        _steps_entry(
+            "calibrating",
+            [_reading("sample", day(2), tree=50)],
+            sample_fraction=0.05,
+        ),
+    ]
+    document = {
+        "kind": "microcosm_stage_cost_model",
+        "schema_version": SCHEMA_VERSION,
+        "runs_kept": RUNS_KEPT,
+        "entries": entries,
+    }
+    path = tmp_path / "stage_cost_model.json"
+    path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def _skipped_run_file(tmp_path: Path) -> Path:
+    """A run the tool skips (it records no machine), so the model is read and
+    nothing merged."""
+    document = _run_document("no-machine", "2026-12-06T09:00:00Z", peak=GIB)
+    document["run"]["environment"] = {}
+    path = tmp_path / "skipped.json"
+    path.write_text(json.dumps(document))
+    return path
+
+
+def _one_worker_lines(output: str) -> list[str]:
+    lines = output.splitlines()
+    [start] = [
+        index for index, line in enumerate(lines) if line.startswith("Memory with one")
+    ]
+    [end] = [
+        index for index, line in enumerate(lines) if line.startswith("Steps above")
+    ]
+    return lines[start : end + 1]
+
+
+def test_the_limit_is_28_gib() -> None:
+    assert _load_tool().ONE_WORKER_LIMIT_BYTES == 28 * GIB
+
+
+def test_a_dry_run_prints_each_step_above_28_gib_largest_first(
+    tmp_path, capsys
+) -> None:
+    tool = _load_tool()
+    model = _steps_model(tmp_path)
+    before = model.read_bytes()
+    code = tool.main(
+        [
+            "--model",
+            str(model),
+            "--run-file",
+            str(_skipped_run_file(tmp_path)),
+            "--dry-run",
+        ]
+    )
+    assert code == 0
+    assert model.read_bytes() == before
+    lines = _one_worker_lines(capsys.readouterr().out)
+    listed = lines[1:-1]
+    assert len(listed) == 3, lines
+    calibrating, ssi, materialize = listed
+    assert "us_fiscal_refresh release calibrating:" in calibrating
+    assert "36.00 GiB footprint" in calibrating
+    assert WHOLE_TREE in calibrating
+    assert "run calibration" in calibrating
+    assert "commit eeeeeeeeeeee" in calibrating
+    assert "us_fiscal_refresh release december_ssi_amounts batches over_2000:" in ssi
+    assert "32.00 GiB footprint" in ssi
+    assert AT_MOST in ssi
+    assert "run ssi-large" in ssi
+    assert "us_acs_local_release build materialize:" in materialize
+    assert "30.00 GiB footprint" in materialize
+    assert ONE_MOMENT in materialize
+    assert "run local-new" in materialize
+    for line in listed:
+        assert not any(left_out in line for left_out in ("dry", "sample", "qa-run"))
+    assert lines[-1] == "Steps above 28 GiB: 3; within: 2; unmeasured: 1."
+
+
+def test_builds_of_other_survey_years_or_copies_are_steps_of_their_own(
+    tmp_path, capsys
+) -> None:
+    """A UK step's entries of different survey years or household copies are
+    different builds (tracker task 3.2 · 1), so each is a step of its own:
+    one above 28 GiB and one within, not one step at the larger. Only a
+    pooled step's batch bands count as one step."""
+    tool = _load_tool()
+    day = "2026-12-0{}T00:00:00Z".format
+    entries = [
+        _steps_entry(
+            "calibrating",
+            [_reading(run_id, day(5), tree=tree)],
+            pipeline="uk-frs-calibration",
+            run_kind="calibration",
+            recipe=recipe,
+        )
+        for run_id, tree, recipe in (
+            ("one-year", 20, {"survey_years": 1, "household_copies": 1}),
+            ("three-years", 30, RECIPE),
+        )
+    ]
+    model = tmp_path / "stage_cost_model.json"
+    model.write_text(
+        json.dumps(
+            {
+                "kind": "microcosm_stage_cost_model",
+                "schema_version": SCHEMA_VERSION,
+                "runs_kept": RUNS_KEPT,
+                "entries": entries,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    code = tool.main(
+        [
+            "--model",
+            str(model),
+            "--run-file",
+            str(_skipped_run_file(tmp_path)),
+            "--dry-run",
+        ]
+    )
+    assert code == 0
+    lines = _one_worker_lines(capsys.readouterr().out)
+    [listed] = lines[1:-1]
+    assert "survey years 3 household copies 5" in listed
+    assert "30.00 GiB footprint" in listed
+    assert lines[-1] == "Steps above 28 GiB: 1; within: 1; unmeasured: 0."
+
+
+def test_the_comparison_reads_the_model_after_the_refresh(tmp_path, capsys) -> None:
+    """Printed after the figures that moved, for the model as refreshed: a
+    newer run's reading is the one judged."""
+    tool = _load_tool()
+    model = _model_file(tmp_path, newest_run_started_at="2026-12-01T00:00:00Z")
+    run_file = tmp_path / "run.json"
+    run_file.write_text(
+        json.dumps(_run_document("newer-run", "2026-12-06T09:00:00Z", peak=36 * GIB))
+    )
+    assert tool.main(["--model", str(model), "--run-file", str(run_file)]) == 0
+    output = capsys.readouterr().out
+    assert output.index("figures changed") < output.index("Memory with one")
+    lines = _one_worker_lines(output)
+    [listed] = lines[1:-1]
+    assert "us_fiscal_refresh release calibrating:" in listed
+    assert "36.00 GiB footprint" in listed
+    assert WHOLE_TREE in listed
+    assert "run newer-run" in listed
+    assert "commit dddddddddddd" in listed
+    assert lines[-1] == "Steps above 28 GiB: 1; within: 0; unmeasured: 0."

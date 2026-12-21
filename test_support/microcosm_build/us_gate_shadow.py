@@ -1,10 +1,10 @@
 """Shared helpers for the US gate battery's tests (microcosm#1585 item 11).
 
-Each US scope is evaluated by one build tool whose gate functions the
+Each part of us/checks.json is evaluated by one build tool whose gate functions the
 bindings call through the tool's own globals, so the tests load the tools
-the way their own tests do: by path, without engines. The base builder's
-and the ACS local tool's gates are the battery's; the other tools still run
-it in shadow.
+the way their own tests do: by path, without engines. The base
+builder's, the national release's and the ACS local tool's gates are the
+battery's; the pool tool still runs it in shadow.
 """
 
 from __future__ import annotations
@@ -32,29 +32,29 @@ def arm_us_tool_gate_shadows(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(US_GATE_SHADOW_SWITCH, raising=False)
 
 
-#: Scope to the build tool that evaluates it.
-US_GATE_SCOPE_TOOLS = {
-    "us_base": "build_us_puf_support_base",
-    "us_pool": "build_us_multispine_pool",
-    "us_national": "build_us_fiscal_refresh_release",
-    "us_local": "build_us_acs_local_release",
+#: Each part of us/checks.json and the build tool that evaluates it.
+US_GATE_PART_TOOLS = {
+    "base": "build_us_puf_support_base",
+    "pool": "build_us_multispine_pool",
+    "national": "build_us_fiscal_refresh_release",
+    "local": "build_us_acs_local_release",
 }
 
 
-def us_gate_tool_path(scope: str) -> Path:
+def us_gate_tool_path(part: str) -> Path:
     return (
         paths_for("microcosm-build").repository
         / "tools"
-        / f"{US_GATE_SCOPE_TOOLS[scope]}.py"
+        / f"{US_GATE_PART_TOOLS[part]}.py"
     )
 
 
 @cache
-def load_us_gate_tool(scope: str) -> ModuleType:
-    """The scope's build tool, loaded once per process."""
+def load_us_gate_tool(part: str) -> ModuleType:
+    """The part's build tool, loaded once per process."""
 
-    path = us_gate_tool_path(scope)
-    name = f"us_gate_shadow_{US_GATE_SCOPE_TOOLS[scope]}"
+    path = us_gate_tool_path(part)
+    name = f"us_gate_shadow_{US_GATE_PART_TOOLS[part]}"
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
@@ -79,10 +79,10 @@ def _lambda_call_name(node: ast.AST) -> str | None:
     return None
 
 
-#: Package modules where a scope observes a gate inside a runtime function
+#: Package modules where a part observes a gate inside a runtime function
 #: rather than in its tool.
-US_GATE_SCOPE_RUNTIME_SITES = {
-    "us_pool": ("microcosm.build.us_runtime.multispine_pool",),
+US_GATE_PART_RUNTIME_SITES = {
+    "pool": ("microcosm.build.us_runtime.multispine_pool",),
 }
 
 _HELPERS = frozenset(
@@ -91,6 +91,12 @@ _HELPERS = frozenset(
         "_battery_gate",
         "_battery_gates",
         "_battery_frame_gate",
+        # The national release's sites, where the battery decides.
+        "_national_gate",
+        "_national_gates",
+        "_national_frame_gate",
+        "_national_batched_gate",
+        "_national_tail_survival",
         # The ACS local tool's batched sites, where the battery decides.
         "_battery_evaluate",
         # The shadow sites.
@@ -99,9 +105,6 @@ _HELPERS = frozenset(
         "shadow_check",
         "shadow_not_run",
         "shadow_value",
-        "_shadow_frame_gate",
-        "_observe_frame_gate",
-        "_shadow_tail_survival",
     }
 )
 
@@ -144,10 +147,10 @@ def _sites(path: Path, namespace: str) -> list[tuple[str, str | None, str]]:
     return sites
 
 
-def shadow_wiring(scope: str) -> list[tuple[str, str | None, str]]:
-    """Every gate site of a scope: (entry id, gate reference, where).
+def shadow_wiring(part: str) -> list[tuple[str, str | None, str]]:
+    """Every gate site of a part: (entry id, gate reference, where).
 
-    Reads the scope's tool and the runtime modules it observes gates in: a
+    Reads the part's tool and the runtime modules it observes gates in: a
     call to one of the shadow helpers, or to one of the battery helpers of a
     tool whose gates the battery decides, whose first argument is an entry
     id literal or a tuple of them. The gate reference names the function
@@ -157,14 +160,14 @@ def shadow_wiring(scope: str) -> list[tuple[str, str | None, str]]:
     binding calls the gate.
     """
 
-    sites = _sites(us_gate_tool_path(scope), "tool")
-    for module in US_GATE_SCOPE_RUNTIME_SITES.get(scope, ()):
+    sites = _sites(us_gate_tool_path(part), "tool")
+    for module in US_GATE_PART_RUNTIME_SITES.get(part, ()):
         sites.extend(_sites(_module_path(module), module))
     return sites
 
 
 # ---------------------------------------------------------------------------
-# Stand-in gates: every gate a scope's bindings call, answering a verdict
+# Stand-in gates: every gate a part's bindings call, answering a verdict
 # ---------------------------------------------------------------------------
 
 
@@ -177,8 +180,8 @@ def gate_namespace(tool: ModuleType, reference: str) -> tuple[dict, str]:
     return vars(importlib.import_module(namespace)), name
 
 
-def stand_in_gates(monkeypatch, scope: str, tool: ModuleType, *, failing=()) -> None:
-    """Replace every gate the scope's bindings call with a stand-in verdict.
+def stand_in_gates(monkeypatch, part: str, tool: ModuleType, *, failing=()) -> None:
+    """Replace every gate the part's bindings call with a stand-in verdict.
 
     A check in ``failing`` fails with one line; a refusal-style check
     raises its refusal instead.
@@ -187,7 +190,7 @@ def stand_in_gates(monkeypatch, scope: str, tool: ModuleType, *, failing=()) -> 
     from microcosm.build.gates import GateResult
     from microcosm.build.us_runtime.battery_bindings import us_gate_specs
 
-    for spec in us_gate_specs(scope):
+    for spec in us_gate_specs(part):
         target, name = gate_namespace(tool, spec.gate)
         failed = spec.check in failing
         result = (

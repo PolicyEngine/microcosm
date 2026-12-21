@@ -1,6 +1,6 @@
 """UK bindings for the country-agnostic gate battery (microcosm#611).
 
-The UK's gates are declared in ``uk/gates.json`` under the shared
+The UK's gates are declared in ``uk/checks.json`` under the shared
 country-neutral vocabulary; this module supplies the other half of the
 contract — the :class:`~microcosm.build.gate_battery.GateBinding`
 implementations that know where each gate's evidence lives in an
@@ -39,7 +39,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from microcosm.build.country_spec import country_resource
+from microcosm.build.country_spec import country_resource, load_country_spec
 from microcosm.build.gate_battery import (
     DEFAULT_REGISTRY,
     EvaluatorBinding,
@@ -65,6 +65,11 @@ from microcosm.build.uk_runtime.cgt_projection import (
     UKCGTProjection,
 )
 from microcosm.build.uk_runtime.diagnostics import uk_support_family_weights
+from microcosm.build.uk_runtime.donor_aging import (
+    declared_plan_name,
+    plan_column_factor_ranges,
+    resolve_uk_donor_aging_plan,
+)
 from microcosm.build.uk_runtime.frs_take_up import uk_take_up_signal_gate
 from microcosm.build.uk_runtime.geography_ladder import uk_geography_ladder_gate
 from microcosm.build.uk_runtime.high_value_home_gates import (
@@ -759,7 +764,7 @@ def _nation_partitioned_domains(
 
     A nation-partitioned gate names its row partition (the household's
     ``region``, whose nation the region tier fixes) and repeats the domains in
-    ``gates.json`` so the declaration is reviewable; the declaration must equal
+    ``checks.json`` so the declaration is reviewable; the declaration must equal
     the shared constant the stages draw from.
     """
 
@@ -913,20 +918,74 @@ def _evaluate_support(
             f"{sorted(set(resource_names) - allowed)}."
         )
     donor_ranges: dict[str, tuple[float, float]] = {}
+    aged: dict[str, object] = {}
     for resource_name in resource_names:
         resource = json.loads(country_resource("uk", str(resource_name)).read_text())
         raw_bounds = resource.get("bounds")
         if not isinstance(raw_bounds, Mapping):
             raise ValueError(f"{resource_name} is missing bounds.")
+        plan, factors = _support_bound_aging(str(resource_name))
+        if plan is not None:
+            aged[str(resource_name)] = {
+                "plan": plan,
+                "factors": {
+                    str(column): list(factors[str(column)])
+                    for column in raw_bounds
+                    if str(column) in factors
+                },
+            }
         for column, bounds in raw_bounds.items():
-            donor_ranges[str(column)] = (float(bounds[0]), float(bounds[1]))
+            low, high = float(bounds[0]), float(bounds[1])
+            low_factor, high_factor = factors.get(str(column), (1.0, 1.0))
+            donor_ranges[str(column)] = (
+                min(low * low_factor, low * high_factor),
+                max(high * low_factor, high * high_factor),
+            )
     values: dict[str, np.ndarray] = {}
     for entity in context.frame.entities:
         table = context.frame.table(entity)
         for column in donor_ranges:
             if column in table.columns:
                 values.setdefault(column, table[column].to_numpy())
-    return support_gate(values, donor_ranges)
+    result = support_gate(values, donor_ranges)
+    if not aged:
+        return result
+    return replace(result, details={**result.details, "aged_bounds": aged})
+
+
+#: The support-bound resources whose bounds stand at a donor's levels before
+#: its aging, by the stage whose declared plan ages that donor. The committed
+#: bounds keep the survey's own levels; the gate moves each by its column's
+#: factors, so the bounds and the aged draws share one price basis.
+_AGED_SUPPORT_BOUND_STAGES = MappingProxyType(
+    {
+        "was_wealth_support_bounds.json": "was_wealth",
+        "was_lisa_support_bounds.json": "was_lisa",
+    }
+)
+
+
+def _support_bound_aging(
+    resource_name: str,
+) -> tuple[str | None, dict[str, tuple[float, float]]]:
+    """The plan that ages a support-bound resource's donor and its factors.
+
+    None and no factors where the resource is at the build's levels or its
+    stage declares no aging. The plan is the packaged spec's, resolved on the
+    installed engine's indices, as the stage resolved it.
+    """
+
+    stage_name = _AGED_SUPPORT_BOUND_STAGES.get(resource_name)
+    if stage_name is None:
+        return None, {}
+    spec = load_country_spec("uk")
+    if spec.sources is None:
+        raise ValueError("uk_support needs the UK source manifest.")
+    plan = declared_plan_name(spec.sources.stage_map()[stage_name])
+    if plan is None:
+        return None, {}
+    resolved = resolve_uk_donor_aging_plan(plan)
+    return resolved.plan_id, plan_column_factor_ranges(resolved)
 
 
 def _evaluate_aggregate_admin(
@@ -1273,7 +1332,7 @@ def _evaluate_degenerate_release_surface(
     register = kwargs.pop("reviewed_exclusions_resource", None)
     if register != UK_DEGENERATE_EXCLUSION_REGISTER_RESOURCE:
         raise ValueError(
-            f"uk/gates.json names exclusion register {register!r} but the "
+            f"uk/checks.json names exclusion register {register!r} but the "
             f"runtime loads {UK_DEGENERATE_EXCLUSION_REGISTER_RESOURCE!r}."
         )
     resolved, _source = _resolve_degenerate_exclusions(context)
@@ -1794,7 +1853,7 @@ def _evaluate_target_fit(
         # fence for its cell only; the cell stays bound in the solve.
         if register != UK_LOCAL_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE:
             raise ValueError(
-                f"uk/gates.json names local exclusion register {register!r} but "
+                f"uk/checks.json names local exclusion register {register!r} but "
                 f"the runtime loads {UK_LOCAL_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE!r}."
             )
         errors = dict(
@@ -1812,7 +1871,7 @@ def _evaluate_target_fit(
         return _with_out_of_line(result, context, out_of_line)
     if register != UK_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE:
         raise ValueError(
-            f"uk/gates.json names exclusion register {register!r} but the "
+            f"uk/checks.json names exclusion register {register!r} but the "
             f"runtime loads {UK_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE!r}."
         )
     exclusions, _source = _resolve_target_fit_exclusions(context)
@@ -1861,28 +1920,28 @@ def _evaluate_input_mass_parity(
     maximum_relative_drop = kwargs.pop("maximum_relative_drop", None)
     if maximum_relative_drop is None:
         raise ValueError(
-            "uk/gates.json input_mass_parity declares no maximum_relative_drop; "
+            "uk/checks.json input_mass_parity declares no maximum_relative_drop; "
             "the drop limit is part of the reviewed policy (microcosm#1095)."
         )
     coerced_registry = coerce_input_mass_reference_registry(
-        declared_registry, label="uk/gates.json input_mass_parity"
+        declared_registry, label="uk/checks.json input_mass_parity"
     )
     if coerced_registry != dict(UK_INPUT_MASS_REFERENCE_REGISTRY):
         raise ValueError(
-            "uk/gates.json declares input-mass reference_registry that does "
+            "uk/checks.json declares input-mass reference_registry that does "
             "not match the runtime registry; the declared pins and enforced "
             "pins must move together."
         )
     if reference_name not in coerced_registry:
         raise ValueError(
-            f"uk/gates.json declares input-mass reference {reference_name!r} "
+            f"uk/checks.json declares input-mass reference {reference_name!r} "
             f"but known references are {sorted(coerced_registry)}."
         )
     reference = context.artifacts["input_mass_reference"]
     descriptor = coerced_registry[reference_name].descriptor_for(reference)
     if register != UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE:
         raise ValueError(
-            f"uk/gates.json names exclusion register {register!r} but the "
+            f"uk/checks.json names exclusion register {register!r} but the "
             f"runtime loads {UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE!r}."
         )
     exclusions, _source = _resolve_input_mass_exclusions(
@@ -2109,7 +2168,7 @@ def _ledger_compile_parity_required_artifacts(
 # ---------------------------------------------------------------------------
 
 #: The UK consumer registry: the shared defaults plus a binding for every
-#: gate ``uk/gates.json`` declares. ``weights_audit`` overrides the shared
+#: gate ``uk/checks.json`` declares. ``weights_audit`` overrides the shared
 #: binding to keep the legacy guard the shared one lacks — a fit stage
 #: that emitted an empty record set is a failed audit, not a vacuous pass.
 #: ``input_mass_parity`` overrides the generic data-in-artifacts binding
@@ -2425,7 +2484,13 @@ UK_GATE_REGISTRY: Mapping[str, GateBinding] = {
         name="take_up_signal",
         evaluator=_evaluate_take_up_signal,
         parameter_keys=frozenset(
-            {"maximum_share_deviation", "under_two_usage_maximum_share_deviation"}
+            {
+                "maximum_share_deviation",
+                "under_two_usage_maximum_share_deviation",
+                # microcosm#1521: the flags measured and recorded, never
+                # failed on.
+                "diagnostic_outputs",
+            }
         ),
     ),
     "enum_domain": UKGateBinding(
@@ -2604,6 +2669,8 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.copy_agreement",
     "microcosm.build.declared_registers",
     "microcosm.build.derived_resource",
+    "microcosm.build.donor_aging",
+    "microcosm.build.donor_aging_declaration",
     "microcosm.build.gate_battery",
     "microcosm.build.gates",
     "microcosm.build.input_mass",
@@ -2628,7 +2695,7 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.uk_runtime.cut_reference",
     "microcosm.build.uk_runtime.dfe_spring_term",
     "microcosm.build.uk_runtime.diagnostics",
-    "microcosm.build.uk_runtime.donor_uprating",
+    "microcosm.build.uk_runtime.donor_aging",
     "microcosm.build.uk_runtime.energy_pricing",
     "microcosm.build.uk_runtime.etb_services",
     "microcosm.build.uk_runtime.float_tolerance",

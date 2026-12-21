@@ -101,7 +101,11 @@ from microcosm.build.us_runtime.acs_transfer import (
     transfer_acs_inputs,
 )
 from microcosm.build.us_runtime.immigration import (
+    _HUMANITARIAN_TARGET_RELATIVE_BAND,
     US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
+    us_immigration_controls,
+    us_immigration_humanitarian_draw_mask,
+    us_immigration_humanitarian_transfer_selection_masks,
 )
 from microcosm.build.us_runtime.late_producer_dag import (
     ProducerContract,
@@ -178,11 +182,13 @@ from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_PERSON_LEAVES,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     US_PUF_SUPPORT_FIT_NAME,
     bind_puf_clone_attachment_tail_descendant,
     clone_us_frame_for_puf_support,
     impute_us_puf_tax_detail_support,
+    puf_tax_detail_donor_level_pin_identity,
     puf_tax_detail_recipient_share_bound_identity,
     puf_tax_detail_tail_bound_quantiles_identity,
     validate_puf_clone_attachment,
@@ -206,7 +212,6 @@ from microcosm.build.us_runtime.us_late_producer_registry import (
     CANONICAL_US_LATE_PRODUCER_REGISTRY,
     CANONICAL_US_LATE_PRODUCER_SCHEDULE,
     CANONICAL_US_LATE_TRANSFER_GROUPS,
-    LEGACY_US_LATE_PRODUCER_REGISTRY,
     LEGACY_US_LATE_PRODUCER_SCHEDULE,
     LEGACY_US_LATE_TRANSFER_GROUPS,
     US_LATE_ACS_EARNINGS_UNIVERSE_CONFIG_INPUT,
@@ -223,6 +228,7 @@ from microcosm.build.us_runtime.us_late_producer_registry import (
     US_LATE_SOURCE_FINALIZER_STAGE,
     US_LATE_TRANSFER_MODEL_CONFIG_INPUT,
     US_LATE_TRANSFER_TARGET_BANK_INPUT,
+    legacy_us_late_producer_contracts,
     legacy_us_late_producer_schedule_receipt,
     us_late_producer_schedule_receipt,
 )
@@ -299,6 +305,7 @@ _LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256 = (
 _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS = frozenset(
     {
         "taxable_public_pension_income",
+        "taxable_federal_pension_income",
         "tax_exempt_public_pension_income",
     }
 )
@@ -2646,6 +2653,7 @@ _EXPLICIT_ORIGIN_BATTERY_METRIC_DECLARATIONS: Mapping[
                 "puf_tax_itemization",
                 "taxable_public_pension_income",
             ),
+            ("person", "puf_tax_itemization", "taxable_federal_pension_income"),
             ("person", "puf_tax_itemization", "taxable_ira_distributions"),
             ("person", "puf_tax_itemization", "social_security_retirement"),
             ("person", "puf_tax_itemization", "social_security_disability"),
@@ -3624,9 +3632,16 @@ def _legacy_late_transfer_execution_contract_identity(
         for feature, columns in contract["donor_combined_components"].items()
     }
     contract["donor_combined_components"] = combined
-    # Schema 9 predates the clock target and its post-transfer cap.
+    # Schema 9 predates both the humanitarian predictors and the clock.
+    contract["schema_version"] = 2
+    del contract["immigration_required_predictors"]
+    del contract["immigration_baseline_excluded_statuses"]
+    del contract["post_transfer_structure"]["humanitarian_immigration"]
     contract["discrete_numeric_targets"].remove(US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN)
     del contract["post_transfer_structure"]["immigration_clock_age_bound"]
+    # It also predates the federal pension share policy (microcosm#2173),
+    # which every current contract carries, enabled or not.
+    del contract["structural_target_policies"]["taxable_federal_pension_income"]
     contract["sha256"] = _canonical_sha256(contract)
     return contract
 
@@ -4293,6 +4308,63 @@ _ACS_TRANSFER_ROW_COUNT_FIELDS = (
     "unmodeled_rows",
     "residual_null_rows",
 )
+_IMMIGRATION_TRANSFER_FAMILY = "source_operator_immigration"
+_IMMIGRATION_TRANSFER_TARGETS = ("ssn_card_type", "immigration_status_str")
+_IMMIGRATION_RECONCILIATION_KEY = "post_transfer_reconciliation"
+_IMMIGRATION_RECONCILIATION_DRAW_FIELDS = frozenset(
+    {
+        "target",
+        "immutable_population",
+        "residual_target",
+        "eligible_recipient_population",
+        "selected_recipient_population",
+        "achieved_population",
+        "absolute_error",
+        "selection_threshold_tie_population",
+        "residual_selection_error",
+        "within_residual_discrete_weight_bound",
+        "immutable_overshoot",
+        "within_discrete_weight_bound",
+        "candidates_exhausted",
+        "candidate_shortfall_population",
+    }
+)
+_IMMIGRATION_RECONCILIATION_BOOLEAN_DRAW_FIELDS = frozenset(
+    {
+        "within_residual_discrete_weight_bound",
+        "within_discrete_weight_bound",
+        "candidates_exhausted",
+    }
+)
+
+
+def _is_immigration_transfer_target(
+    *,
+    entity: str,
+    family: str,
+    target: str,
+) -> bool:
+    return (
+        entity == "person"
+        and family.split("__batch_", 1)[0] == _IMMIGRATION_TRANSFER_FAMILY
+        and target in _IMMIGRATION_TRANSFER_TARGETS
+    )
+
+
+def _immigration_qrf_evidence_targets(
+    surface: TargetFamilies,
+) -> tuple[tuple[str, str], ...]:
+    return tuple(
+        (entity, target)
+        for entity, families in surface.items()
+        for family, targets in families.items()
+        for target in targets
+        if _is_immigration_transfer_target(
+            entity=entity,
+            family=family,
+            target=target,
+        )
+    )
 
 
 def _validate_acs_transfer_row_counts(
@@ -4326,6 +4398,297 @@ def _validate_acs_transfer_row_counts(
     ):
         raise ValueError(f"{boundary}: ACS transfer row-count accounting is invalid.")
     return typed_counts
+
+
+def _validate_immigration_post_transfer_reconciliation(
+    target_receipt: Mapping[str, object],
+    *,
+    boundary: str,
+    frame: Frame | None = None,
+) -> Mapping[str, object]:
+    """Validate the persisted constrained-recipient reconciliation evidence."""
+
+    reconciliation = target_receipt.get(_IMMIGRATION_RECONCILIATION_KEY)
+    if not isinstance(reconciliation, Mapping):
+        raise ValueError(
+            f"{boundary}: immigration post-transfer reconciliation is absent."
+        )
+    expected_keys = {
+        "kind",
+        "seed",
+        "time_period",
+        "mutable_rows",
+        "immutable_rows",
+        "citizenship_repairs",
+        "pair_repairs",
+        "special_status_assignments",
+        "floating_tolerance",
+        "selection_order",
+        "draws",
+    }
+    if set(reconciliation) != expected_keys or reconciliation.get("kind") != (
+        "deterministic_humanitarian_residual_target"
+    ):
+        raise ValueError(
+            f"{boundary}: immigration post-transfer reconciliation schema is invalid."
+        )
+    integer_fields = (
+        "seed",
+        "time_period",
+        "mutable_rows",
+        "immutable_rows",
+        "citizenship_repairs",
+        "pair_repairs",
+        "special_status_assignments",
+    )
+    if any(
+        not isinstance(reconciliation.get(field), int)
+        or isinstance(reconciliation[field], bool)
+        or reconciliation[field] < 0
+        for field in integer_fields
+    ):
+        raise ValueError(
+            f"{boundary}: immigration reconciliation integer evidence is invalid."
+        )
+    counts = _validate_acs_transfer_row_counts(
+        target_receipt,
+        boundary=boundary,
+        required=True,
+    )
+    if (
+        reconciliation["mutable_rows"] != counts["imputed_rows"]
+        or reconciliation["citizenship_repairs"] > reconciliation["mutable_rows"]
+        or reconciliation["pair_repairs"] > reconciliation["mutable_rows"]
+        or reconciliation["special_status_assignments"] > reconciliation["mutable_rows"]
+        or reconciliation["citizenship_repairs"] > reconciliation["pair_repairs"]
+    ):
+        raise ValueError(
+            f"{boundary}: immigration reconciliation row accounting is invalid."
+        )
+    producer_rows = target_receipt.get("producer_rows")
+    if producer_rows is not None and (
+        not isinstance(producer_rows, int)
+        or isinstance(producer_rows, bool)
+        or producer_rows < 0
+        or reconciliation["immutable_rows"] != producer_rows
+    ):
+        raise ValueError(
+            f"{boundary}: immigration reconciliation immutable-row binding is invalid."
+        )
+    controls = us_immigration_controls()
+    canonical_tolerance = max(
+        1e-6,
+        max((draw.target for draw in controls.humanitarian), default=0.0) * 1e-12,
+    )
+    tolerance = reconciliation.get("floating_tolerance")
+    if (
+        not isinstance(tolerance, (int, float))
+        or isinstance(tolerance, bool)
+        or not np.isfinite(float(tolerance))
+        or tolerance <= 0
+        or float(tolerance) != canonical_tolerance
+    ):
+        raise ValueError(
+            f"{boundary}: immigration reconciliation tolerance is non-canonical."
+        )
+    tolerance = float(tolerance)
+    live_draw_populations: dict[str, tuple[float, float, float]] = {}
+    live_mutable_draw_masks: dict[str, np.ndarray] = {}
+    expected_mutable_draw_masks: dict[str, np.ndarray] = {}
+    if frame is not None:
+        person_entity = frame.schema.person_entity
+        person = frame.table(person_entity)
+        channel = person[support_channel_column(person_entity)].astype(str)
+        immutable_rows = channel.eq(BASE_ASEC_SUPPORT_CHANNEL).to_numpy(dtype=bool)
+        mutable_rows = channel.eq(ACS_STACKED_SUPPORT_CHANNEL).to_numpy(dtype=bool)
+        if (
+            not np.logical_or(immutable_rows, mutable_rows).all()
+            or int(immutable_rows.sum()) != reconciliation["immutable_rows"]
+            or int(mutable_rows.sum()) != reconciliation["mutable_rows"]
+        ):
+            raise ValueError(
+                f"{boundary}: immigration reconciliation row counts differ "
+                "from the live ASEC/ACS frame."
+            )
+        weights = np.asarray(
+            frame.resolve_weights(person_entity).values,
+            dtype=np.float64,
+        )
+        if (
+            weights.shape != (len(person),)
+            or not np.isfinite(weights).all()
+            or (weights < 0).any()
+        ):
+            raise ValueError(
+                f"{boundary}: immigration reconciliation live person weights "
+                "are invalid."
+            )
+        for control in controls.humanitarian:
+            emitted = us_immigration_humanitarian_draw_mask(
+                frame,
+                control,
+                time_period=int(reconciliation["time_period"]),
+            )
+            live_draw_populations[control.label] = (
+                float(weights[emitted & immutable_rows].sum()),
+                float(weights[emitted & mutable_rows].sum()),
+                float(weights[emitted].sum()),
+            )
+            live_mutable_draw_masks[control.label] = emitted & mutable_rows
+        expected_mutable_draw_masks = (
+            us_immigration_humanitarian_transfer_selection_masks(
+                frame,
+                mutable_rows=mutable_rows,
+                seed=int(reconciliation["seed"]),
+                time_period=int(reconciliation["time_period"]),
+                controls=controls,
+            )
+        )
+    selection_order = reconciliation.get("selection_order")
+    draws = reconciliation.get("draws")
+    expected_order = [draw.label for draw in controls.humanitarian]
+    targets_by_label = {
+        draw.label: float(draw.target) for draw in controls.humanitarian
+    }
+    if (
+        not isinstance(selection_order, list)
+        or selection_order != expected_order
+        or not isinstance(draws, Mapping)
+        or set(draws) != set(expected_order)
+    ):
+        raise ValueError(
+            f"{boundary}: immigration reconciliation draw order is non-canonical."
+        )
+    numeric_fields = (
+        _IMMIGRATION_RECONCILIATION_DRAW_FIELDS
+        - _IMMIGRATION_RECONCILIATION_BOOLEAN_DRAW_FIELDS
+    )
+    band_floor = _HUMANITARIAN_TARGET_RELATIVE_BAND[0]
+    for label in expected_order:
+        draw = draws[label]
+        if not isinstance(draw, Mapping) or set(draw) != (
+            _IMMIGRATION_RECONCILIATION_DRAW_FIELDS
+        ):
+            raise ValueError(
+                f"{boundary}: immigration reconciliation draw {label!r} schema "
+                "is invalid."
+            )
+        # A draw meets both selection bounds exactly when its candidates hold
+        # its residual; an exhausted draw takes every candidate instead.
+        exhausted_flag = draw.get("candidates_exhausted")
+        if (
+            any(
+                not isinstance(draw.get(field), (int, float))
+                or isinstance(draw[field], bool)
+                or not np.isfinite(float(draw[field]))
+                or draw[field] < 0
+                for field in numeric_fields
+            )
+            or any(
+                not isinstance(draw.get(field), bool)
+                for field in _IMMIGRATION_RECONCILIATION_BOOLEAN_DRAW_FIELDS
+            )
+            or any(
+                draw[field] is exhausted_flag
+                for field in (
+                    "within_residual_discrete_weight_bound",
+                    "within_discrete_weight_bound",
+                )
+            )
+        ):
+            raise ValueError(
+                f"{boundary}: immigration reconciliation draw {label!r} values "
+                "are invalid."
+            )
+        target = targets_by_label[label]
+        immutable = float(draw["immutable_population"])
+        residual = float(draw["residual_target"])
+        eligible = float(draw["eligible_recipient_population"])
+        selected = float(draw["selected_recipient_population"])
+        achieved = float(draw["achieved_population"])
+        tie = float(draw["selection_threshold_tie_population"])
+        expected_residual = max(0.0, target - immutable)
+        residual_error = abs(selected - residual)
+        absolute_error = abs(achieved - target)
+        immutable_overshoot = max(0.0, immutable - target)
+        if frame is not None:
+            live_immutable, live_selected, live_achieved = live_draw_populations[label]
+            if (
+                abs(immutable - live_immutable) > tolerance
+                or abs(selected - live_selected) > tolerance
+                or abs(achieved - live_achieved) > tolerance
+            ):
+                raise ValueError(
+                    f"{boundary}: immigration reconciliation draw {label!r} "
+                    "differs from the live ASEC/ACS weighted population."
+                )
+            if not np.array_equal(
+                live_mutable_draw_masks[label],
+                expected_mutable_draw_masks[label],
+            ):
+                raise ValueError(
+                    f"{boundary}: immigration reconciliation draw {label!r} "
+                    "selected mutable-row identities differ from the canonical "
+                    "seeded selection."
+                )
+        if target <= 0 and immutable > tolerance:
+            raise ValueError(
+                f"{boundary}: immigration reconciliation draw {label!r} has "
+                "immutable mass against an explicit-zero target."
+            )
+        exhausted = eligible + tolerance < residual
+        if exhausted and not exhausted_flag:
+            raise ValueError(
+                f"{boundary}: immigration reconciliation draw {label!r} "
+                "conceals a recipient candidate shortfall."
+            )
+        if exhausted_flag and not exhausted:
+            raise ValueError(
+                f"{boundary}: immigration reconciliation draw {label!r} "
+                "claims a candidate shortfall its eligible population covers."
+            )
+        shortfall = residual - eligible if exhausted else 0.0
+        if exhausted:
+            # Every candidate is taken; the draw keeps the gate's floor.
+            if abs(selected - eligible) > tolerance or tie > tolerance:
+                raise ValueError(
+                    f"{boundary}: immigration reconciliation draw {label!r} "
+                    "leaves candidates unselected after exhausting them."
+                )
+            if achieved + tolerance < band_floor * target:
+                raise ValueError(
+                    f"{boundary}: immigration reconciliation draw {label!r} "
+                    "falls below the floor of the composition gate's band."
+                )
+        elif selected + tolerance < residual:
+            raise ValueError(
+                f"{boundary}: immigration reconciliation draw {label!r} "
+                "underfills its residual target."
+            )
+        if (
+            abs(float(draw["target"]) - target) > tolerance
+            or abs(residual - expected_residual) > tolerance
+            or selected > eligible + tolerance
+            or tie > eligible + tolerance
+            or abs(achieved - (immutable + selected)) > tolerance
+            or abs(float(draw["residual_selection_error"]) - residual_error) > tolerance
+            or abs(float(draw["candidate_shortfall_population"]) - shortfall)
+            > tolerance
+            or abs(float(draw["absolute_error"]) - absolute_error) > tolerance
+            or abs(float(draw["immutable_overshoot"]) - immutable_overshoot) > tolerance
+            or (
+                not exhausted
+                and (
+                    residual_error > tie + tolerance
+                    or absolute_error > immutable_overshoot + tie + tolerance
+                )
+            )
+        ):
+            raise ValueError(
+                f"{boundary}: immigration reconciliation draw {label!r} "
+                "accounting is invalid."
+            )
+    return reconciliation
 
 
 _PREGNANCY_STRUCTURAL_COUNT_FIELDS = (
@@ -4465,6 +4828,11 @@ def _acs_pattern_predictor_authority(
         assert isinstance(housing, Mapping)
         if set(family_targets).intersection(housing["targets"]):
             mandatory = tuple(housing["mandatory_features"])
+            required = (*required, *mandatory)
+            optional = tuple(item for item in optional if item not in mandatory)
+        immigration_targets = set(contract["immigration_status_targets"])
+        if immigration_targets.issubset(family_targets):
+            mandatory = tuple(contract["immigration_required_predictors"])
             required = (*required, *mandatory)
             optional = tuple(item for item in optional if item not in mandatory)
         return tuple(required), tuple(optional)
@@ -5025,6 +5393,7 @@ def validate_stacked_post_puf_transfer_receipt(
         validated_calibration_keys.update(
             spec.key for spec in expected_calibrations.values()
         )
+        group_immigration_reconciliations: list[Mapping[str, object]] = []
         for target_key, target_receipt in group_targets.items():
             if not isinstance(target_receipt, Mapping):
                 raise ValueError(
@@ -5051,8 +5420,42 @@ def validate_stacked_post_puf_transfer_receipt(
                 )
             owner_receipt = target_receipt.get("post_transfer_calibration")
             spec = expected_calibrations.get(target_key)
+            target = target_key.rsplit("/", 1)[1]
+            # Attested schema-9 pools sealed their immigration targets as
+            # ordinary transfer targets: the paired reconciliation and QRF
+            # evidence did not exist, so requiring it would reject history.
+            is_immigration = (
+                legacy_worker_authentication is None
+                and _is_immigration_transfer_target(
+                    entity=group.entity,
+                    family=group.family,
+                    target=target,
+                )
+            )
+            if is_immigration:
+                group_immigration_reconciliations.append(
+                    _validate_immigration_post_transfer_reconciliation(
+                        target_receipt,
+                        boundary=f"{boundary} target {target_key}",
+                        frame=frame,
+                    )
+                )
+                _validate_acs_imputed_pattern_evidence(
+                    target_receipt,
+                    expected_entity=group.entity,
+                    expected_family=group.family,
+                    expected_target=target,
+                    expected_family_targets=group.targets,
+                    expected_regime_targets=_IMMIGRATION_TRANSFER_TARGETS,
+                    boundary=f"{boundary} target {target_key}",
+                )
+            elif _IMMIGRATION_RECONCILIATION_KEY in target_receipt:
+                raise ValueError(
+                    f"{boundary}: undeclared immigration reconciliation is "
+                    f"attached to {target_key!r}."
+                )
             if spec is None:
-                if "qrf_pattern_evidence" in target_receipt:
+                if "qrf_pattern_evidence" in target_receipt and not is_immigration:
                     raise ValueError(
                         f"{boundary}: undeclared ACS QRF pattern evidence is "
                         f"attached to {target_key!r}."
@@ -5072,7 +5475,7 @@ def validate_stacked_post_puf_transfer_receipt(
                 target_receipt,
                 expected_entity=group.entity,
                 expected_family=group.family,
-                expected_target=target_key.rsplit("/", 1)[1],
+                expected_target=target,
                 expected_family_targets=group.targets,
                 expected_regime_targets=expected_regime_targets,
                 boundary=f"{boundary} target {target_key}",
@@ -5175,6 +5578,17 @@ def validate_stacked_post_puf_transfer_receipt(
                     owner_receipt=owner_receipt,
                     spec=spec,
                     boundary=f"{boundary} target {target_key}",
+                )
+        if group_immigration_reconciliations:
+            if len(group_immigration_reconciliations) != len(
+                _IMMIGRATION_TRANSFER_TARGETS
+            ) or any(
+                _json_ready(item) != _json_ready(group_immigration_reconciliations[0])
+                for item in group_immigration_reconciliations[1:]
+            ):
+                raise ValueError(
+                    f"{boundary}: paired immigration reconciliation evidence "
+                    f"is incomplete or inconsistent for group {name!r}."
                 )
     if validated_calibration_keys != set(late_calibration_specs):
         raise ValueError(
@@ -5527,9 +5941,10 @@ def _late_virtual_resource_kind(column: str) -> str:
 
 
 #: The primary PUF execution config's payload schema. Schema 6 adds the
-#: recipient-share bound (#1259). The builder, the late-resource validator,
-#: stacked publication and the pool loader all read this one value.
-PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 6
+#: recipient-share bound (#1259), and schema 7 the donor-level pin
+#: (microcosm#1248). The builder, the late-resource validator, stacked
+#: publication and the pool loader all read this one value.
+PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 7
 
 
 def _late_resource_binding_schema_version(
@@ -5756,12 +6171,15 @@ def _validate_late_resource_binding(
             "invocation_mode",
             "tail_bound_quantiles",
             "recipient_share_bound",
+            "donor_level_pin",
             "worker_execution",
         }
         if legacy_worker_authentication is not None:
             # The attested schema-4 pool predates the recipient-share bound and
-            # truthfully records none; it is admitted for scoring only.
+            # the donor-level pin and truthfully records neither; it is
+            # admitted for scoring only.
             qrf_keys.discard("recipient_share_bound")
+            qrf_keys.discard("donor_level_pin")
         if not isinstance(qrf, Mapping) or set(qrf) != qrf_keys:
             raise ValueError(f"{boundary}: late primary-QRF config is malformed.")
         require_nonnegative_integer(qrf.get("seed"), label="QRF seed")
@@ -5808,6 +6226,10 @@ def _validate_late_resource_binding(
             raise ValueError(
                 f"{boundary}: late primary-QRF recipient-share bound changed."
             )
+        if legacy_worker_authentication is None and qrf.get("donor_level_pin") != (
+            puf_tax_detail_donor_level_pin_identity()
+        ):
+            raise ValueError(f"{boundary}: late primary-QRF donor-level pin changed.")
         recorded_worker = qrf.get("worker_execution")
         if legacy_worker_authentication is not None:
             if (
@@ -6305,6 +6727,7 @@ def _late_primary_execution_config_binding(
             },
             "tail_bound_quantiles": (puf_tax_detail_tail_bound_quantiles_identity()),
             "recipient_share_bound": (puf_tax_detail_recipient_share_bound_identity()),
+            "donor_level_pin": puf_tax_detail_donor_level_pin_identity(),
             "worker_execution": _late_primary_qrf_worker_execution_binding(),
         },
         "doctrines": {
@@ -6899,12 +7322,56 @@ def _legacy_late_source_execution_config_binding(producer_name: str) -> dict[str
     if isinstance(stage, dict):
         stage["asset_sha256"] = _LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256
         if stage["stage_name"] == "immigration_status":
-            # The clock was appended to both the outputs and the stage note.
+            # Restore the schema-9 source declaration before either the
+            # entry clock or the humanitarian stocks and updated Pew pair.
             clock = US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN
             binding["declared_output_family"]["person"].remove(clock)
             spec = stage["resolved_stage_spec"]
             spec["outputs"].remove(clock)
-            spec["notes"] = spec["notes"].partition(f" {clock} (microcosm#776)")[0]
+            spec["source"] = (
+                "https://www.pewresearch.org/short-reads/2024/07/22/"
+                "what-we-know-about-unauthorized-immigrants-living-in-the-us/"
+            )
+            spec["artifacts"][0]["locator"] = (
+                "Census CPS ASEC person file citizenship (PRCITSHP), entry year "
+                "(PEINUSYR), nativity (PENATVTY), and program-participation fields"
+            )
+            spec["artifacts"][1]["locator"] = (
+                "Pew Research Center unauthorized-immigrant population and worker "
+                "estimates; Higher Ed Immigration Portal undocumented-student "
+                "estimates"
+            )
+            parameters = spec["operations"][1]["parameters"]
+            del parameters["humanitarian_status_stocks"]
+            parameters["undocumented_workers"] = {
+                "target": 8_300_000,
+                "source": spec["source"],
+            }
+            parameters["undocumented_population_anchor"] = {
+                "value": 11_000_000,
+                "source": spec["source"],
+            }
+            spec["notes"] = (
+                "Citizenship is measured (PRCITSHP), not imputed. Non-citizens with "
+                "any ASEC-UA legal-status indicator (Van Hook et al., SSRN 4662801) "
+                "become OTHER_NON_CITIZEN. The CPS carries no work-authorization "
+                "variable, so among residual non-citizens, workers and students spill "
+                "to NON_CITIZEN_VALID_EAD in deterministic seeded order until the "
+                "remaining undocumented worker count matches Pew's 8.3M and the "
+                "undocumented student count matches the Higher Ed Immigration "
+                "Portal's ~408k — the only forced margins. The total undocumented "
+                "population is emergent (≈13M on the 2024 ASEC, within the range of "
+                "published 2023-24 estimates) and is gated against Pew's 11.0M 2022 "
+                "anchor with a coarse plausibility band rather than forced; "
+                "reconciling the level is the calibration lane's job. "
+                "Immigration-status tags carry only statutory tests the data "
+                "supports: DACA (arrival cohort among EAD holders) and "
+                "CUBAN_HAITIAN_ENTRANT (nativity plus post-1980 arrival); other "
+                "documented non-citizens stay LEGAL_PERMANENT_RESIDENT, the modal "
+                "true status — blanket REFUGEE/TPS labels are deliberately not "
+                "fabricated because they would mislabel millions and over-grant "
+                "refugee-class benefit exemptions."
+            )
             stage["resolved_stage_spec_sha256"] = _canonical_sha256(spec)
     return binding
 
@@ -8433,6 +8900,18 @@ def validate_stacked_late_producer_transition_authority(
         boundary=boundary,
         legacy_worker_authentication=legacy_worker_authentication,
     )
+    transfer = receipt.get("post_puf_transfer")
+    assert isinstance(transfer, Mapping)
+    # Downstream fiscal and gate operators intentionally change the complete
+    # late-output digest, but they do not own source channels, resolved
+    # weights, or immigration outputs. Replay that reconstructible terminal
+    # evidence before authenticating the immutable transition carrier.
+    validate_stacked_post_puf_transfer_receipt(
+        transfer,
+        boundary=boundary,
+        frame=frame,
+        legacy_worker_authentication=legacy_worker_authentication,
+    )
     _validate_late_transition_authority(
         frame,
         receipt,
@@ -8502,17 +8981,17 @@ def validate_stacked_late_producer_receipt(
             receipt.get(digest_field), boundary=f"{boundary} {digest_field}"
         )
     execution = receipt.get("execution")
-    expected_schedule_obj = (
-        LEGACY_US_LATE_PRODUCER_SCHEDULE
-        if legacy_worker_authentication is not None
-        else CANONICAL_US_LATE_PRODUCER_SCHEDULE
-    )
-    expected_registry = (
-        LEGACY_US_LATE_PRODUCER_REGISTRY
-        if legacy_worker_authentication is not None
-        else CANONICAL_US_LATE_PRODUCER_REGISTRY
-    )
-    expected_order = expected_schedule_obj.order
+    # An attested schema-9 pool sealed its rows against the schema-16
+    # contracts. The legacy contracts restore microcosm #767's two immigration
+    # producers from the frozen schedule's inventories (each digest-verified);
+    # today's contracts for those two would reject the historical rows.
+    if legacy_worker_authentication is not None:
+        legacy_contracts = legacy_us_late_producer_contracts()
+        expected_registry = legacy_contracts.registry
+        expected_order = legacy_contracts.schedule.order
+    else:
+        expected_registry = CANONICAL_US_LATE_PRODUCER_REGISTRY
+        expected_order = CANONICAL_US_LATE_PRODUCER_SCHEDULE.order
     if not isinstance(execution, list) or len(execution) != len(expected_order):
         raise ValueError(
             f"{boundary}: stacked late-producer DAG must carry exactly "
@@ -9173,9 +9652,9 @@ _canonical_full_transfer_keys = set(
     _surface_target_keys(_freeze_target_families(pool_transfer_target_families()))
 )
 if (
-    len(_canonical_surface_keys) != 143
-    or len(set(_canonical_surface_keys)) != 143
-    or len(_canonical_early_transfer_keys) != 50
+    len(_canonical_surface_keys) != 144
+    or len(set(_canonical_surface_keys)) != 144
+    or len(_canonical_early_transfer_keys) != 51
     or len(_canonical_late_transfer_keys) != 72
     or len(_canonical_late_puf_producer_keys) != 44
     or len(_canonical_late_source_producer_keys) != 30
@@ -9186,7 +9665,7 @@ if (
     or _canonical_early_transfer_keys & _canonical_late_transfer_keys
     or _canonical_early_transfer_keys | _canonical_late_transfer_keys
     != _canonical_full_transfer_keys
-    or len(_canonical_full_transfer_keys) != 122
+    or len(_canonical_full_transfer_keys) != 123
     or set(_plan_target_keys(_CANONICAL_STACKED_GAP_FILL_PLAN_ANCHOR))
     != _canonical_early_transfer_keys
     or not _canonical_full_transfer_keys.issubset(_canonical_surface_keys)
@@ -9206,9 +9685,9 @@ if (
     )
 ):
     raise RuntimeError(
-        "Canonical stacked authority must partition the exact 122-target "
-        "transfer surface into 50 early gap-fill and 72 post-PUF targets "
-        "inside an exact 143-target terminal surface and metric registry; "
+        "Canonical stacked authority must partition the exact 123-target "
+        "transfer surface into 51 early gap-fill and 72 post-PUF targets "
+        "inside an exact 144-target terminal surface and metric registry; "
         "the late surface must be exactly covered by 44 PUF-clone and 30 "
         "ASEC-source producer targets with their declared two-target overlap."
     )
@@ -10656,10 +11135,17 @@ def _transfer_stacked_post_puf_inputs_evaluate(
         derive_schedule_d=derive_schedule_d,
         execution_contract=execution_contract,
         regime_evidence_targets=tuple(
-            (spec.entity, spec.target)
-            for spec in _stacked_post_transfer_calibration_specs(
-                surface,
-                stage="late_transfer",
+            dict.fromkeys(
+                (
+                    *(
+                        (spec.entity, spec.target)
+                        for spec in _stacked_post_transfer_calibration_specs(
+                            surface,
+                            stage="late_transfer",
+                        )
+                    ),
+                    *_immigration_qrf_evidence_targets(surface),
+                )
             )
         ),
     )
@@ -10904,7 +11390,8 @@ def _verify_post_puf_transfer_outcome(
             target_families,
             stage="late_transfer",
         )
-    }
+    } | set(_immigration_qrf_evidence_targets(target_families))
+    immigration_reconciliations: dict[str, Mapping[str, object]] = {}
     for entity, families in target_families.items():
         table = frame.table(entity)
         for family, family_targets in families.items():
@@ -10984,11 +11471,43 @@ def _verify_post_puf_transfer_outcome(
                     target_receipt["qrf_pattern_evidence"] = (
                         _acs_imputed_pattern_evidence(record)
                     )
+                if _is_immigration_transfer_target(
+                    entity=entity,
+                    family=family,
+                    target=target,
+                ):
+                    if record is None or not isinstance(record.reconciliation, Mapping):
+                        failures.append(
+                            f"{label}: constrained immigration reconciliation "
+                            "evidence is absent."
+                        )
+                    else:
+                        evidence = _json_ready(record.reconciliation)
+                        assert isinstance(evidence, Mapping)
+                        target_receipt[_IMMIGRATION_RECONCILIATION_KEY] = evidence
+                        immigration_reconciliations[target] = evidence
                 if record is not None and record.structural_receipt is not None:
                     target_receipt["structural_policy"] = dict(
                         record.structural_receipt
                     )
                 target_receipts[target_receipt_key] = target_receipt
+    if set(immigration_reconciliations) not in (
+        set(),
+        set(_IMMIGRATION_TRANSFER_TARGETS),
+    ):
+        failures.append(
+            "post_puf_transfer/person/source_operator_immigration: paired "
+            "reconciliation evidence is incomplete."
+        )
+    elif immigration_reconciliations and any(
+        _json_ready(evidence)
+        != _json_ready(immigration_reconciliations[_IMMIGRATION_TRANSFER_TARGETS[0]])
+        for evidence in immigration_reconciliations.values()
+    ):
+        failures.append(
+            "post_puf_transfer/person/source_operator_immigration: paired "
+            "reconciliation evidence disagrees."
+        )
     if failures:
         raise ValueError(
             "Stacked post-PUF transfer outcome verification failed:\n  "
@@ -12724,7 +13243,7 @@ def assert_stacked_tail_cells_preserved(
         (
             "person",
             frozenset(PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS),
-            PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
+            PUF_TAX_DETAIL_PERSON_LEAVES,
         ),
         (
             "tax_unit",

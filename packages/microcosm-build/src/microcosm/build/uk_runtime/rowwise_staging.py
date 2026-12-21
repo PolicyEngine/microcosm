@@ -2,7 +2,9 @@
 
 Two destinations, one run id: reviewed aggregate build files go to the
 staging repository under ``runs/<run_id>/``, the finished bundle a manifest
-vouches for to the private artifact repository under ``staged/<run_id>/``.
+vouches for to the release's staged-bundle repository (the dataset registry's
+``staged_bundle_repo``, unless ``--staged-dataset-repo-id`` names another)
+under ``staged/<run_id>/``.
 Both are best-effort evidence about the build, never a release, and the
 build must never abort on its own progress report.
 
@@ -17,6 +19,14 @@ so the emitter, whose collector submissions are on, submits its calibration
 diagnostics and Orrery inputs there once the bundle's commit lands, and the
 build waits for the collector to accept them
 (``collector_submissions.follow_collector_submissions``).
+
+Both UK builds, the household build and the calibration, start their
+telemetry here (:func:`start_telemetry_emitter`), which keeps the process's
+one emitter (:func:`active_emitter`). The emitter records each telemetry
+stage's memory and CPU figures (:mod:`microcosm.build.stage_resource_use`);
+a build keeps them in a figures file as each stage ends
+(:func:`keep_stage_resource_file`) and in its record
+(:func:`stage_resource_use`).
 """
 
 from __future__ import annotations
@@ -42,7 +52,12 @@ from microcosm.build.run_outcome import (
     GateBlock,
     classify_failure,
 )
+from microcosm.build.stage_resource_use import (
+    StageResourceFile,
+    stage_resource_use_block,
+)
 from microcosm.build.staging_dataset import (
+    DEFAULT_STAGED_DATASET_PREFIX,
     RETRYING_ERROR_CODES,
     BundleEmitter,
     StagedBundleHandOver,
@@ -80,10 +95,11 @@ from microcosm.build.uk_runtime.rowwise_cli import (
     posture_of,
 )
 from microcosm.build.uk_runtime.rowwise_posture import UK_ROWWISE_POSTURES
-from microcosm.build.uk_runtime.staging import UK_STAGED_DATASET_PREFIX
 
 __all__ = [
     "STAGED_DATASET_PHASES",
+    "STAGE_RESOURCE_USE_DIRECTORY",
+    "active_emitter",
     "add_staging_artifact",
     "block_staging_run_bundle",
     "confirm_final_commit",
@@ -98,12 +114,14 @@ __all__ = [
     "fit_summary",
     "gate_statuses",
     "graph_progress",
+    "keep_stage_resource_file",
     "preflight_staged_dataset",
     "publish_staged_files",
     "replace_manifest",
     "start_telemetry_emitter",
     "stage",
     "stage_dataset",
+    "stage_resource_use",
     "staged_dataset_mode",
     "staging_delivery",
     "staging_epoch_every",
@@ -118,6 +136,10 @@ STAGED_DATASET_PHASES = {
 }
 _STAGED_DATASET_PHASES = STAGED_DATASET_PHASES
 _ACTIVE_EMITTER: LocalTelemetryEmitter | None = None
+#: The folder of a UK build's figures files, one per build attempt, named by
+#: its build ID: in the household build's checkpoint folder, and in the
+#: calibration's files folder of its ``--out``.
+STAGE_RESOURCE_USE_DIRECTORY = "stage-resource-use"
 #: The releases a staged UK build can be a candidate for: each release role's
 #: release, whose builds publish into their own folders.
 _CANDIDATE_RELEASES = frozenset(
@@ -238,13 +260,21 @@ def start_telemetry_emitter(
     args: argparse.Namespace,
     *,
     build_id: str,
-    run_kind: str = "calibration",
+    pipeline: str,
+    run_kind: str,
+    resource_plan: Mapping[str, object] | None,
     close_service_on_finish: bool = True,
 ) -> LocalTelemetryEmitter:
-    """Start or reuse the process-local emitter for one UK build attempt."""
+    """Start or reuse the process's emitter for one UK build attempt.
+
+    The run's first event carries ``resource_plan``
+    (:mod:`microcosm.build.resource_plan`), and the emitter records each
+    stage's memory and CPU figures. ``args`` names the staging run and
+    candidate IDs (``--staging-run-id``, ``--staging-candidate-id``); each
+    defaults to ``build_id``.
+    """
 
     global _ACTIVE_EMITTER
-    posture = posture_of(args)
     run_id = args.staging_run_id or build_id
     if (
         _ACTIVE_EMITTER is not None
@@ -257,12 +287,64 @@ def start_telemetry_emitter(
     _ACTIVE_EMITTER = start_local_telemetry_emitter_service(
         run_id=run_id,
         country_code="GB",
-        pipeline=posture.pipeline,
+        pipeline=pipeline,
         candidate_id=args.staging_candidate_id or build_id,
         run_kind=run_kind,
         close_service_on_finish=close_service_on_finish,
+        resource_plan=None if resource_plan is None else dict(resource_plan),
+        record_stage_resources=True,
     )
     return _ACTIVE_EMITTER
+
+
+def active_emitter() -> LocalTelemetryEmitter | None:
+    """The emitter :func:`start_telemetry_emitter` last started, or None."""
+
+    return _ACTIVE_EMITTER
+
+
+def keep_stage_resource_file(path: Path) -> StageResourceFile | None:
+    """Keep the active emitter's stage figures in the file at ``path``.
+
+    The stages ended so far are written at once, and again as each later
+    stage ends; the open stage's figures so far are shown at each of the
+    recorder's reports, so a build stopped for lack of memory still leaves
+    its figures. Each of those writes holds every stage the recorder has seen
+    end, so a build that opens the file again, because an interrupt stopped
+    it while it opened it, lists no stage twice. ``None``, and no file, when
+    no emitter records figures.
+    """
+
+    recorder = getattr(_ACTIVE_EMITTER, "stage_resources", None)
+    if recorder is None:
+        return None
+    figures = StageResourceFile(path)
+
+    def write_ended_stages(_entry: Mapping[str, Any] | None = None) -> None:
+        if ended := recorder.completed_stages():
+            figures.replace(ended)
+
+    try:
+        write_ended_stages()
+    except OSError as error:
+        _warn_telemetry(f"could not write the stage figures file {path}", error)
+    recorder.add_stage_end_listener(write_ended_stages)
+    recorder.add_reading_listener(figures.show_running)
+    return figures
+
+
+def stage_resource_use() -> dict[str, Any] | None:
+    """The record's ``stage_resource_use`` block: each stage ended so far and
+    the run's peak tree footprint, between stages too; ``None`` when no
+    emitter records figures."""
+
+    recorder = getattr(_ACTIVE_EMITTER, "stage_resources", None)
+    if recorder is None:
+        return None
+    return {
+        **stage_resource_use_block(recorder.completed_stages()),
+        "run_tree_peak_footprint_bytes": recorder.run_tree_peak_footprint_bytes,
+    }
 
 
 _create_staging_run_bundle = create_staging_run_bundle
@@ -468,7 +550,9 @@ def fail_staging_run_bundle(
             if staging_bundle.status != "running":
                 confirm_final_commit(staging_bundle, _ACTIVE_EMITTER, error=error)
     finally:
-        if _ACTIVE_EMITTER is not None and _ACTIVE_EMITTER.available:
+        # Whether or not the emitter runs: the adapter ends the open stage,
+        # whose figures the build keeps.
+        if _ACTIVE_EMITTER is not None:
             _ACTIVE_EMITTER.fail(
                 error,
                 failure_class=classified.failure_class or "error",
@@ -550,7 +634,9 @@ def close_run_blocked(
                     staging_bundle.validate_local_bundle()
                 except StagingContractError as error:
                     _warn_telemetry("the local staging bundle does not validate", error)
-    if emitter is None or not emitter.available:
+    # Whether or not the emitter runs: the adapter ends the open stage, whose
+    # figures the build keeps.
+    if emitter is None:
         return
     if refusal is None:
         emitter.block(
@@ -790,18 +876,18 @@ def stage_dataset(
     write_sidecars(
         bundle,
         repository=repository,
-        prefix=UK_STAGED_DATASET_PREFIX,
+        prefix=DEFAULT_STAGED_DATASET_PREFIX,
         telemetry=telemetry_reference,
     )
     if mode == "local_only":
         handover = StagedBundleHandOver(
-            local_only_staged_dataset(bundle, prefix=UK_STAGED_DATASET_PREFIX)
+            local_only_staged_dataset(bundle, prefix=DEFAULT_STAGED_DATASET_PREFIX)
         )
     else:
         assert repository is not None, "Remote staging requires a repository."
         print(
             f"staging the dataset bundle to {repository} under "
-            f"{bundle.remote_prefix(UK_STAGED_DATASET_PREFIX)}...",
+            f"{bundle.remote_prefix(DEFAULT_STAGED_DATASET_PREFIX)}...",
             file=sys.stderr,
             flush=True,
         )
@@ -809,7 +895,7 @@ def stage_dataset(
             bundle,
             emitter=bundle_emitter(),
             repository=repository,
-            prefix=UK_STAGED_DATASET_PREFIX,
+            prefix=DEFAULT_STAGED_DATASET_PREFIX,
             collector=bundle_provenance(manifest, build_id=build_id),
         )
     delivery = handover.delivery

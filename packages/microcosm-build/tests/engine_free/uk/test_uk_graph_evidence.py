@@ -454,7 +454,7 @@ def _assembled_report(status):
     from microcosm.build.uk_runtime.graph_evidence import uk_spine_gate_manifest
 
     gates = uk_spine_gate_manifest(load_country_spec("uk"))
-    entries = tuple(entry for entry in gates.gates if entry.phase == "assembled")
+    entries = tuple(entry for entry in gates.gates if entry.phase == "spine.assembled")
     selected = next(
         entry
         for entry in entries
@@ -479,7 +479,7 @@ def _assembled_report(status):
             )
         )
     return gate_phase_report_payload(
-        GatePhaseReport("assembled", tuple(outcomes)), gates=gates
+        GatePhaseReport("spine.assembled", tuple(outcomes)), gates=gates
     ), selected.id
 
 
@@ -643,9 +643,10 @@ def test_each_spine_gate_node_carries_its_own_phase_code() -> None:
     gated = add_uk_spine_gate_nodes(
         uk_spine_graph(country), spec=country, engine_identity="test-engine"
     )
-    phases = uk_spine_gate_manifest(country).phases
-    assert set(phases) == {"assembled", "transferred"}
-    for phase in phases:
+    stages = uk_spine_gate_manifest(country).phases
+    assert stages == ("spine.assembled", "spine.transferred")
+    for stage in stages:
+        phase = stage.removeprefix("spine.")
         params = gated.node(f"spine.gates.{phase}").params
         code = UK_SPINE_GATE_PHASE_CODE.get(phase)
         assert {key for key in params if key.endswith("_code")} == (

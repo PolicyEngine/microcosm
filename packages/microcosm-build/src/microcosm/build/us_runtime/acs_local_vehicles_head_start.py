@@ -280,7 +280,7 @@ def head_start_fill(
             of each person in a row mask, in row order.
         head_start_share_factors: The multiples of the draw rate that bound
             the weighted ACS take-up share among ages 3-5, as the take-up
-            entry of ``us/gates.json`` declares them; the receipt records the
+            entry of ``us/checks.json`` declares them; the receipt records the
             band they give, which :func:`grade_head_start` grades.
 
     Returns:
@@ -400,7 +400,7 @@ def grade_head_start(
 
     Only ``graded`` (ACS) rows are held to the fill: no one outside ages 3-5
     takes up, and the weighted share among ages 3-5 stays within
-    ``head_start_share_factors`` (the take-up entry's, in ``us/gates.json``)
+    ``head_start_share_factors`` (the take-up entry's, in ``us/checks.json``)
     times the donor spine's share. Completeness and variation are the
     caller's.
     """

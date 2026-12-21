@@ -59,8 +59,13 @@ def _load_builder() -> ModuleType:
 
 
 @pytest.fixture
-def builder() -> ModuleType:
-    return _load_builder()
+def builder(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    module = _load_builder()
+    # A --stage all build reads the feed to check the PUF donor's aging plan
+    # before any step (microcosm#1248); these tests count file hashing, and
+    # that check has its own tests (test_us_puf_support_base_builder.py).
+    monkeypatch.setattr(module, "_verify_puf_donor_aging_feed", lambda args: None)
+    return module
 
 
 class _Hashing:

@@ -27,6 +27,7 @@ The route A run 310842b986d7 numbers below are measured, not invented. See
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
 import os
@@ -1545,7 +1546,6 @@ def test_pre_solve_lines_are_the_head_of_the_release_gate_failures(builder) -> N
         "pregnancy_gate",
         "reported_coverage_vintage_gate",
         "snap_discretionary_exemption_gate",
-        "input_mass_reference_gate",
         "degenerate_input_gate",
         "ecps_parity_gate",
     )
@@ -1670,7 +1670,6 @@ def _release_dry_run_checks(builder, tail_frame, monkeypatch, *extra_args):
         ],
         early_terminal_gate_failures=early,
         pre_solve_gates={"pregnancy_gate": failing_pregnancy},
-        input_mass_reference_gate=None,
         degenerate_input_gate=GateResult(
             name="degenerate_input_signal",
             passed=True,
@@ -1825,7 +1824,6 @@ def test_release_dry_run_checks_evidence_tier_missing_register_and_l0(
         target_specs=[],
         early_terminal_gate_failures=[],
         pre_solve_gates={},
-        input_mass_reference_gate=None,
         degenerate_input_gate=GateResult(name="degenerate_input_signal", passed=True),
         ecps_parity_gate=GateResult(name="parity", passed=True),
     )
@@ -1929,7 +1927,6 @@ def test_evidence_tier_never_owns_a_refusal_made_before_the_solve(
                 target_specs=[],
                 early_terminal_gate_failures=early,
                 pre_solve_gates={},
-                input_mass_reference_gate=None,
                 degenerate_input_gate=failing,
                 ecps_parity_gate=GateResult(name="parity", passed=True),
                 evidence_owner_patterns=owners,
@@ -2176,16 +2173,26 @@ def test_wrapper_runs_the_release_dry_run(wrapper, monkeypatch, tmp_path) -> Non
 # A dry run of a sample build (--sample-receipt)
 # ---------------------------------------------------------------------------
 
-#: The dry run's check groups that grade only checks a sample build records as
-#: information (US_SAMPLE_INFORMATIONAL_CHECKS).
-_SAMPLE_RECORDED_GROUPS = (
-    "qrf_tail_register",
-    "export_input_mass",
-    "degenerate_input_register",
-    "ecps_parity_register",
-    "input_coverage_register",
-    "zero_support_preview",
-)
+#: The dry run's check groups whose entry a sample build lets fail, with the
+#: entry each grades.
+_SAMPLE_RECORDED_GROUPS = {
+    "qrf_tail_register": "us_national_qrf_tail_concentration",
+    "export_input_mass": "us_national_export_input_mass",
+    "degenerate_input_register": "us_national_degenerate_input",
+    "ecps_parity_register": "us_national_ecps_parity",
+    "input_coverage_register": "us_national_release_input_coverage",
+    "zero_support_preview": "us_national_release_zero_support_targets",
+}
+_SAMPLE = {"households": 3000, "fraction": 0.05}
+
+
+def _size_dependent_reason(entry_id: str) -> str:
+    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
+
+    (entry,) = [
+        entry for entry in us_part_manifest("national").gates if entry.id == entry_id
+    ]
+    return entry.size_dependent.reason
 
 
 def _sample_dry_run_checks(
@@ -2257,9 +2264,6 @@ def _sample_dry_run_checks(
             ),
             **(pre_solve_gates or {}),
         },
-        input_mass_reference_gate=GateResult(
-            name="input_mass_reference", passed=False, failures=("mass fixture",)
-        ),
         degenerate_input_gate=GateResult(
             name="degenerate_input_signal",
             passed=False,
@@ -2282,10 +2286,11 @@ def _sample_dry_run_checks(
 def test_a_sample_dry_run_sets_aside_the_checks_a_sample_build_records(
     builder, tail_frame, monkeypatch
 ) -> None:
-    """A sample build records 35 checks as information instead of failing on
-    them; its dry run still grades them and keeps every verdict and line, but
-    marks them SKIPPED, so its exit code reflects only the checks that fail a
-    sample build."""
+    """A sample build lets through a failure of an entry that declares
+    size_dependent; its dry run still grades those entries and keeps every
+    verdict and line, but marks them SKIPPED, with the reason each entry
+    declares, so its exit code reflects only the checks that fail a sample
+    build."""
 
     full = {
         check.name: check
@@ -2294,13 +2299,16 @@ def test_a_sample_dry_run_sets_aside_the_checks_a_sample_build_records(
         )
     }
     sampled_checks = _sample_dry_run_checks(
-        builder, tail_frame, monkeypatch, sample={"households": 3000}
+        builder, tail_frame, monkeypatch, sample=_SAMPLE
     )
     sampled = {check.name: check for check in sampled_checks}
 
     assert PreflightReport(checks=tuple(full.values())).exit_code == 1
     assert PreflightReport(checks=tuple(sampled_checks)).exit_code == 0
-    for name in _SAMPLE_RECORDED_GROUPS:
+    for name, entry_id in _SAMPLE_RECORDED_GROUPS.items():
+        assert sampled[name].details["sample_build"]["recorded_checks"] == {
+            entry_id: _size_dependent_reason(entry_id)
+        }, name
         assert sampled[name].status == "SKIPPED", name
         assert sampled[name].failures == full[name].failures, name
         assert sampled[name].at_risks == full[name].at_risks, name
@@ -2309,8 +2317,8 @@ def test_a_sample_dry_run_sets_aside_the_checks_a_sample_build_records(
         ), name
     for name in ("stored_inputs", "spm_composition", "not_previewable"):
         assert sampled[name] == full[name], name
-    # The pre-solve group mixes the two: the reported-coverage vintage and
-    # input-mass reference lines move to a group of their own.
+    # The pre-solve group mixes the two: the reported-coverage vintage
+    # lines move to a group of their own.
     assert full["pre_solve_battery"].status == "FAIL"
     assert sampled["pre_solve_battery"].status == "PASS"
     recorded_pre_solve = sampled["pre_solve_battery_recorded_on_sample"]
@@ -2321,20 +2329,65 @@ def test_a_sample_dry_run_sets_aside_the_checks_a_sample_build_records(
     assert sampled["export_signal_regrades_recorded_on_sample"].status == "SKIPPED"
 
 
+def test_a_sample_dry_run_enforces_a_group_whose_entry_declares_nothing(
+    builder, tail_frame, monkeypatch
+) -> None:
+    """The declaration in us/checks.json decides what is set aside: without
+    it, a sample build's dry run grades the group as a full build's does."""
+
+    undeclared = {
+        "us_national_export_input_mass",
+        "us_national_reported_coverage_vintage",
+        "us_national_reported_coverage_vintage_export",
+    }
+    declared_part = builder.us_part_manifest("national")
+    part = dataclasses.replace(
+        declared_part,
+        gates=tuple(
+            dataclasses.replace(entry, size_dependent=None)
+            if entry.id in undeclared
+            else entry
+            for entry in declared_part.gates
+        ),
+    )
+    monkeypatch.setattr(builder, "us_part_manifest", lambda name: part)
+    full = {
+        check.name: check
+        for check in _sample_dry_run_checks(
+            builder, tail_frame, monkeypatch, sample=None
+        )
+    }
+    sampled = {
+        check.name: check
+        for check in _sample_dry_run_checks(
+            builder, tail_frame, monkeypatch, sample=_SAMPLE
+        )
+    }
+
+    # The two groups a sample build splits off are not split.
+    assert list(sampled) == list(full)
+    for name in ("export_input_mass", "pre_solve_battery", "export_signal_regrades"):
+        assert "sample_build" not in sampled[name].details, name
+        assert sampled[name].status == full[name].status, name
+        assert sampled[name].failures == full[name].failures, name
+    assert sampled["pre_solve_battery"].status == "FAIL"
+    assert sampled["ecps_parity_register"].status == "SKIPPED"
+
+
 def test_a_sample_dry_run_fails_on_the_checks_a_sample_build_fails_on(
     builder, tail_frame, monkeypatch
 ) -> None:
-    """Every check outside the recorded 35 counts in a sample build's dry run
-    as in a full build's."""
+    """Every check whose entry declares nothing counts in a sample build's dry
+    run as in a full build's."""
 
-    # An early failure of a check a sample build enforces (hours worked is
-    # not among the recorded 35).
+    # An early failure of a check a sample build enforces (the hours-worked
+    # entry declares nothing).
     early = ["Hours-worked signal failed: fixture early failure"]
     checks = _sample_dry_run_checks(
         builder,
         tail_frame,
         monkeypatch,
-        sample={"households": 3000},
+        sample=_SAMPLE,
         early=early,
         pre_solve_gates={
             "pregnancy_gate": GateResult(
@@ -2352,11 +2405,9 @@ def test_a_sample_dry_run_fails_on_the_checks_a_sample_build_fails_on(
     )
 
 
-def test_a_sample_dry_run_report_names_the_sample_and_its_recorded_checks(
-    builder, monkeypatch
-) -> None:
-    """The report's inputs name the sample, and the checks the build recorded
-    before the dry run's stop point with their verdicts and lines."""
+def test_a_sample_dry_run_report_names_the_sample(builder, monkeypatch) -> None:
+    """The report's inputs name the sample. What the build recorded before the
+    dry run's stop point is in the battery's report beside it."""
 
     monkeypatch.setattr(builder, "_ACTIVE_DRY_RUN", None)
     args = builder._parse_args(
@@ -2369,28 +2420,10 @@ def test_a_sample_dry_run_report_names_the_sample_and_its_recorded_checks(
             "r.json",
         ]
     )
-    recorded = builder._SampleInformationalChecks(enabled=True)
-    recorded.fails(
-        "us_national_qbi_inputs",
-        GateResult(name="qbi_inputs", passed=False, failures=("qbi fixture",)),
-    )
-    args.sample = {"households": 3000, "fraction": 0.05}
-    dry_run = builder._ReleaseDryRun.start(args, [])
-    dry_run.sample_checks = recorded
-
-    inputs = dry_run.inputs()
-
-    assert "sample" in inputs
-    sample = inputs["sample"]
-    assert sample["households"] == 3000
-    assert sample["fraction"] == 0.05
-    qbi = sample["informational_checks"]["checks"]["us_national_qbi_inputs"]
-    assert qbi["passed"] is False
-    assert qbi["failures"] == ["qbi fixture"]
+    args.sample = dict(_SAMPLE)
+    assert builder._ReleaseDryRun.start(args, []).inputs()["sample"] == _SAMPLE
     args.sample = None
-    full = builder._ReleaseDryRun.start(args, [])
-    full.sample_checks = builder._SampleInformationalChecks(enabled=False)
-    assert "sample" not in full.inputs()
+    assert "sample" not in builder._ReleaseDryRun.start(args, []).inputs()
 
 
 def test_a_sample_dry_run_fails_on_a_qrf_tail_register_it_cannot_read(
@@ -2407,7 +2440,7 @@ def test_a_sample_dry_run_fails_on_a_qrf_tail_register_it_cannot_read(
         monkeypatch,
         "--qrf-tail-concentration-exclusions",
         str(missing),
-        sample={"households": 3000},
+        sample=_SAMPLE,
     )
     tail = {check.name: check for check in checks}["qrf_tail_register"]
 

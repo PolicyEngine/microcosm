@@ -118,6 +118,7 @@ from microcosm.build.gates import GateResult
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.frame import Frame, copy_for_pandas_writes
+from microcosm.frame.table_rows import selected_rows
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -595,7 +596,7 @@ def acs_local_spm_unit_signal_gate(
             [f"{ACS_2024_1YR_SPINE}: person column(s) {missing} are absent."],
             details,
         )
-    rows = person.loc[acs]
+    rows = selected_rows(person, acs, required)
     try:
         masks = _rule_masks(rows)
     except ValueError as exc:

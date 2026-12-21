@@ -56,6 +56,7 @@ def _reading(
     tree_bytes: int | None = 10 * GIB,
     main_bytes: int | None = None,
     worker_bytes: int | None = None,
+    one_worker_bytes: int | None = None,
     measure: str = "footprint",
     cpu_seconds: float | None = 100.0,
     wall_seconds: float | None = 60.0,
@@ -77,6 +78,7 @@ def _reading(
         "tree_peak": peak(tree_bytes),
         "main_process_peak": peak(main_bytes),
         "worker_peak": peak(worker_bytes),
+        "one_worker_peak": peak(one_worker_bytes),
         "cpu_seconds": (
             None
             if cpu_seconds is None
@@ -129,7 +131,7 @@ def _figure(entry, name: str):
 def _document(*entries: dict[str, object]) -> dict[str, object]:
     return {
         "kind": "microcosm_stage_cost_model",
-        "schema_version": 2,
+        "schema_version": stage_cost_model.SCHEMA_VERSION,
         "runs_kept": RUNS_KEPT,
         "entries": list(entries),
     }
@@ -173,6 +175,100 @@ def test_the_packaged_model_is_seeded_from_the_measured_release_build() -> None:
     assert _found(
         model, "us_acs_multispine_staging", "build_multispine", run_kind="build"
     ).measured
+
+
+LOCAL_AREA_STEPS = ("materialize", "calibrate", "qa", "finalize", "package")
+
+
+def test_the_packaged_model_holds_each_local_area_release_step() -> None:
+    """Tracker task 3.1 · 2: the five local-area release runs of 4 and 5
+    December 2026, saved from the collector, measure each step of the
+    local-area release build. They sent heartbeats only, so no reading has
+    the main process and one worker at one moment."""
+    model = load_stage_cost_model()
+    for stage in LOCAL_AREA_STEPS:
+        entry = _found(model, "us_acs_local_release", stage, run_kind="build")
+        assert entry.measured, stage
+        assert entry.unmeasured is None
+        assert entry.figure("one_worker_peak") is None
+    materialize = _figure(
+        _found(model, "us_acs_local_release", "materialize", run_kind="build"),
+        "tree_peak",
+    )
+    assert materialize.run_id == "us-acs-local-release-20261204T170804Z-680e3474"
+    assert (materialize.measure, materialize.source) == (
+        "footprint",
+        "heartbeat_readings",
+    )
+
+
+def test_the_model_is_at_schema_3_and_a_schema_2_file_is_refused() -> None:
+    """Tracker task 3.1 · 2 added ``one_worker_peak`` to every reading and
+    raised the schema by one, after tracker task 3.2 · 1 raised it to 2; the
+    loader refuses the schema before."""
+    assert stage_cost_model.SCHEMA_VERSION == 3
+    assert json.loads(PACKAGED.read_text(encoding="utf-8"))["schema_version"] == 3
+    old = _document(_entry("calibrating", [_reading("run-a", "2026-12-01T00:00:00Z")]))
+    old["schema_version"] = 2
+    for reading in old["entries"][0]["readings"]:
+        del reading["one_worker_peak"]
+    with pytest.raises(StageCostModelError, match="schema_version 2"):
+        read_stage_cost_model_document(old)
+
+
+def test_a_reading_s_memory_with_one_worker_is_read_written_and_merged() -> None:
+    """``one_worker_peak``: the largest total, at one reading, of the build
+    process and its largest child, for a pooled stage or any other."""
+    assert "one_worker_peak" in stage_cost_model.FIGURE_NAMES
+    model = read_stage_cost_model_document(
+        _document(
+            _entry(
+                "materialize",
+                [
+                    _reading(
+                        "run-b",
+                        "2026-12-02T00:00:00Z",
+                        main_bytes=20 * GIB,
+                        one_worker_bytes=26 * GIB,
+                    ),
+                    _reading(
+                        "run-a",
+                        "2026-12-01T00:00:00Z",
+                        main_bytes=21 * GIB,
+                        one_worker_bytes=29 * GIB,
+                    ),
+                ],
+                pipeline="us_acs_local_release",
+                run_kind="build",
+            )
+        )
+    )
+    entry = model.entries[0]
+    one_worker = _figure(entry, "one_worker_peak")
+    assert (one_worker.value, one_worker.run_id, one_worker.source) == (
+        29 * GIB,
+        "run-a",
+        "stage_end_figures",
+    )
+    assert entry.readings[0].one_worker_peak.bytes == 26 * GIB
+    written = model_document(model)["entries"][0]["readings"][0]
+    assert written["one_worker_peak"] == {
+        "bytes": 26 * GIB,
+        "measure": "footprint",
+        "source": "stage_end_figures",
+    }
+    assert list(written).index("one_worker_peak") == (
+        list(written).index("worker_peak") + 1
+    )
+    newer = _keyed(
+        "materialize",
+        _reading("run-c", "2026-12-03T00:00:00Z", one_worker_bytes=31 * GIB),
+        pipeline="us_acs_local_release",
+        run_kind="build",
+    )
+    _merged, changes = merge_readings(model, [newer])
+    [moved] = [change for change in changes if change.figure == "one_worker_peak"]
+    assert (moved.before.value, moved.after.value) == (29 * GIB, 31 * GIB)
 
 
 def test_the_packaged_pooled_scoring_entry_is_unmeasured_and_says_why() -> None:
@@ -282,7 +378,7 @@ def test_the_packaged_model_holds_us_builds_whose_entries_name_no_recipe() -> No
     records neither, so both are null, and a lookup that names neither finds
     the entry it found before."""
     document = json.loads(PACKAGED.read_text(encoding="utf-8"))
-    assert document["schema_version"] == stage_cost_model.SCHEMA_VERSION == 2
+    assert document["schema_version"] == stage_cost_model.SCHEMA_VERSION == 3
     assert document["entries"]
     for entry in document["entries"]:
         assert (entry["survey_years"], entry["household_copies"]) == (None, None)
@@ -473,9 +569,17 @@ def _broken(change) -> dict[str, object]:
     "change",
     [
         pytest.param(lambda doc: doc.update(kind="other"), id="another kind"),
-        pytest.param(lambda doc: doc.update(schema_version=3), id="another schema"),
+        pytest.param(lambda doc: doc.update(schema_version=4), id="a later schema"),
+        pytest.param(
+            lambda doc: doc.update(schema_version=2),
+            id="the schema before memory with one worker",
+        ),
         pytest.param(
             lambda doc: doc.update(schema_version=1), id="the schema before the recipe"
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0]["readings"][0].pop("one_worker_peak"),
+            id="a reading without its memory with one worker",
         ),
         pytest.param(
             lambda doc: doc["entries"][0].pop("survey_years"),

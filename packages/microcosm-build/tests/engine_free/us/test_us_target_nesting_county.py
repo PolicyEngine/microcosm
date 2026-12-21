@@ -952,6 +952,10 @@ _COUNTY_FACTS_ENV = "MICROCOSM_US_CHRONICLE_COUNTY_FACTS"
 #: And again at the merge of main (microcosm#1528): the local compile holds
 #: the Census Vintage 2025 state age groups, the newest estimate, so each state
 #: total is their sum. ``soi`` and ``households`` keep their bytes.
+#: Measured again for microcosm#1248 (16 December 2026): the version of
+#: aging model 1.3.0 is in the aged rows' metadata, so the ``soi`` rows'
+#: bytes move. Their count and receipt, the populations and the households
+#: keep their bytes.
 #: ``test_the_pinned_county_rows_are_the_old_rows`` holds the tier's rows to
 #: the code before microcosm#1760, to the last bits, and
 #: ``test_the_compiled_county_rows_are_the_tier_rows`` holds these rows to the
@@ -967,7 +971,7 @@ PINNED_COUNTY_ROWS: dict[str, object] = {
     },
     "soi": {
         "rows": 6286,
-        "rows_sha256": "2557ac208f0aaabeb5fba1b332c5ac689131593359b3efb2027d9a1f746aca81",
+        "rows_sha256": "96f2797aac48c21f1876f39c730c0df8cf597ac963f6a4784bd87f61af5b968b",
         "receipt_sha256": "b0c157ff2a0c4d193e333e3127381f23dc211903a9363aa0ae722974883c9387",
     },
     "households": {

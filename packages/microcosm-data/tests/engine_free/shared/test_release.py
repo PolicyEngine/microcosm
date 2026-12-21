@@ -220,6 +220,55 @@ def test_prepare_build_folder_release_lists_a_us_national_build(
     assert roles["microcosm_us_2024_calibration.npz"] == "calibration_weights"
 
 
+def test_build_folder_files_lists_what_publication_publishes(
+    release_dir: Path, artifact_root: Path, monkeypatch
+) -> None:
+    """A staged bundle lists a build folder with the publisher's own listing:
+    the same files, roles, paths and digests, with no release contract run."""
+    national = _as_us_national_build_folder_release(release_dir)
+    root = _microcosm_named_artifacts(artifact_root)
+    monkeypatch.setattr(
+        release_module, "validate_release_dir", lambda _path, **_kwargs: []
+    )
+    prepared = release_module.prepare_build_folder_release(national, artifact_root=root)
+
+    def refuse_contract(*_args, **_kwargs):
+        raise AssertionError("build_folder_files ran a release contract")
+
+    monkeypatch.setattr(release_module, "validate_release_dir", refuse_contract)
+    monkeypatch.setattr(
+        release_module, "validate_evidence_release_dir", refuse_contract
+    )
+
+    listed = release_module.build_folder_files(national, artifact_root=root)
+
+    assert tuple(listed) == prepared.files
+    assert {item.name: item.role for item in listed}["microcosm_us_2024.h5"] == (
+        "dataset"
+    )
+    assert next(
+        item for item in listed if item.name == "microcosm_us_2024.h5"
+    ).path == (root / "microcosm_us_2024.h5")
+
+
+def test_build_folder_files_refuses_an_artifact_whose_bytes_changed(
+    release_dir: Path, artifact_root: Path
+) -> None:
+    national = _as_us_national_build_folder_release(release_dir)
+    root = _microcosm_named_artifacts(artifact_root)
+    (root / "microcosm_us_2024.h5").write_bytes(b"other bytes")
+
+    with pytest.raises(ValueError, match="release_manifest.json records"):
+        release_module.build_folder_files(national, artifact_root=root)
+
+
+def test_build_folder_files_refuses_a_missing_artifact(release_dir: Path) -> None:
+    national = _as_us_national_build_folder_release(release_dir)
+
+    with pytest.raises(FileNotFoundError, match="microcosm_us_2024.h5"):
+        release_module.build_folder_files(national)
+
+
 def test_prepare_build_folder_release_lists_the_bound_gate_evidence(
     release_dir: Path, artifact_root: Path, monkeypatch
 ) -> None:

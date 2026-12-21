@@ -7,22 +7,23 @@ of its statements, to check that each large object is deleted, rebound to
 """
 
 # ruff: noqa: F403, F405
-import contextlib
 import json
 import re
 import textwrap
 import weakref
 
 from microcosm.build.gate_battery import GateStatus
-from microcosm.build.us_runtime.gate_shadow import current_gate_shadow
 from microcosm.calibrate import DroppedConstraintMatrix
-from test_support.microcosm_build.us_gate_shadow import arm_us_tool_gate_shadows
+from test_support.microcosm_build.us_national_gate_battery import (
+    armed_national_gate_battery,
+)
 from test_support.microcosm_build.us_post_export_scoring import *
 
-#: The calls that make ``_main``'s nine donor tables, one per imputation stage:
-#: four read a file each, and five build a table from the shared SIPP December
+#: The calls that make ``_main``'s ten donor tables, one per imputation stage:
+#: four read a file each, and six build a table from the shared SIPP December
 #: rows, which ``_main`` deletes after the last of those stages.
 _DONOR_TABLE_CALLS = (
+    "build_sipp_2023_child_disability_donor",
     "build_sipp_2023_financial_asset_donor",
     "build_sipp_2023_head_start_donor",
     "build_sipp_2023_ssi_disability_donor",
@@ -231,9 +232,9 @@ def _single_top_level_delete(function: ast.FunctionDef, name: str) -> int:
 def _single_top_level_release(function: ast.FunctionDef, name: str) -> int:
     """The index in ``_main``'s body of its one ``<name> = None`` statement.
 
-    ``_main`` frees an object that a shadow-gate lambda reads by rebinding its
-    name to ``None``, because ruff reports a lambda's read of a name deleted
-    later in the function as a read of an undefined name.
+    ``_main`` frees such an object by rebinding its name to ``None``, as it
+    did while gate-shadow lambdas read them: ruff reports a lambda's read of
+    a name deleted later in the function as a read of an undefined name.
     """
     assert _deletes(function, name) == []
     (released,) = [
@@ -392,6 +393,30 @@ def _walk_without_annotations(tree: ast.AST):
                 continue
             children = value if isinstance(value, list) else [value]
             pending.extend(child for child in children if isinstance(child, ast.AST))
+
+
+def _national_battery_gates(trees: list[ast.AST]) -> set[str]:
+    """The tool functions the national gate battery's bindings call for the
+    entries ``trees`` name (``tool:`` gates, microcosm#1585 item 11)."""
+    from microcosm.build.us_runtime.battery_bindings import us_gate_specs
+    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
+
+    gates = {spec.check: spec.gate for spec in us_gate_specs("national")}
+    checks = {
+        entry.id: entry.parameters["check"]
+        for entry in us_part_manifest("national").gates
+    }
+    named = {
+        node.value
+        for tree in trees
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and node.value in checks
+    }
+    return {
+        gates[checks[entry_id]].removeprefix("tool:")
+        for entry_id in named
+        if gates[checks[entry_id]].startswith("tool:")
+    }
 
 
 def _tool_definitions_named(tree: ast.AST, definitions: _ToolDefinitions) -> set[str]:
@@ -597,7 +622,7 @@ def test_main_frees_base_frame_after_the_qrf_tail_gate(builder) -> None:
     assert _calls_named(check, "_record_qrf_tail_concentration_gate")
     (mass_check,) = _calls_named(main, "_record_export_input_mass_gate")
     assert mass_check.lineno < check.lineno
-    # Every read, the shadow-gate lambdas' included, comes before the release.
+    # Every read comes before the release.
     assert max(_name_lines(main, "base_frame", ast.Load)) < released_line
     assert max(_name_lines(main, "base_frame", ast.Store)) == released_line
     (write,) = [
@@ -739,56 +764,33 @@ class _ExportCheckStandIn:
         return self._export_frame() is None
 
 
-@contextlib.contextmanager
-def _armed_national_shadow(builder, monkeypatch, tmp_path):
-    """Arm the national scope's gate battery shadow, as every real run does."""
-    arm_us_tool_gate_shadows(monkeypatch)
-    args = SimpleNamespace(
-        out=tmp_path / "out",
-        dry_run_gates_report=None,
-        allow_input_mass_drift=False,
-        allow_ecps_parity_gaps=False,
-        allow_input_coverage_gaps=False,
-        allow_esi_premium_gaps=False,
-        allow_unpinned_feed=False,
-        allow_qrf_tail_concentration=False,
-        evidence_release=False,
-        input_mass_relative_tolerance=0.5,
-        input_mass_minimum_reference_total=1.0,
-    )
-    builder._start_national_gate_shadow(args, release_id="microcosm-us-test")
-    try:
-        shadow = current_gate_shadow(_EXPORT_CHECK_ENTRY)
-        assert shadow is not None
-        yield shadow
-    finally:
-        builder._finish_national_gate_shadow(stopped_at="test teardown")
+def _armed_national_battery(builder, tmp_path):
+    """Arm the national gate battery, as every real run does."""
+    return armed_national_gate_battery(builder, tmp_path / "out")
 
 
-def test_the_shadow_sees_the_export_reference_record(
+def test_the_battery_records_the_export_check_and_keeps_no_frame(
     builder, monkeypatch, tmp_path
 ) -> None:
-    """Every real run arms the gate battery's shadow, which evaluates the same
-    check on an evidence context holding the run's record and receipts. The
-    export frame is still freed when the check returns."""
+    """Every real run arms the gate battery, which evaluates the check once,
+    on an evidence context holding the run's record and receipts, and keeps
+    its outcome. The export frame is still freed when the check returns."""
     frames = {"export": _LargeObject()}
     record = _reference_record()
     stand_in = _ExportCheckStandIn(builder, monkeypatch, frames["export"], record)
-    with _armed_national_shadow(builder, monkeypatch, tmp_path) as shadow:
+    with _armed_national_battery(builder, tmp_path) as battery:
         returned = builder._record_export_input_mass_gate(
             frames["export"],
             reference=record,
             reviewed_exclusions={},
             terminal_gate_failures=[],
         )
-        outcome = shadow.outcome(_EXPORT_CHECK_ENTRY)
-        differences = shadow.differences()
+        outcome = battery.outcome(_EXPORT_CHECK_ENTRY)
 
-    assert returned is stand_in.verdict
-    # Today's check and the shadow's evaluation each got the record.
-    assert stand_in.calls == [{"record": True, "reviewed_exclusions": {}}] * 2
+    assert returned.verdict == stand_in.verdict and returned.blocks is False
+    # The battery's evaluation is the check: one call, with the record.
+    assert stand_in.calls == [{"record": True, "reviewed_exclusions": {}}]
     assert outcome is not None and outcome.status is GateStatus.PASSED
-    assert differences == ()
     frames.clear()
     assert stand_in.frame_freed()
 
@@ -796,13 +798,13 @@ def test_the_shadow_sees_the_export_reference_record(
 @pytest.mark.parametrize(
     "earlier_failures", [True, False], ids=["earlier-failures", "clean-run"]
 )
-def test_the_shadow_records_an_export_check_error(
+def test_the_battery_records_an_export_check_error(
     builder, monkeypatch, tmp_path, earlier_failures
 ) -> None:
     """A check that raises becomes one failure line under earlier failures,
-    and propagates on an otherwise-clean run. The shadow records it once, as
-    the same verdict as today's. The record loads at the build's start, so
-    no step of the check's own comes before the gate."""
+    and propagates on an otherwise-clean run. The battery records it as
+    failed. The record loads at the build's start, so no step of the check's
+    own comes before the gate."""
     frames = {"export": _LargeObject()}
     record = _reference_record()
     stand_in = _ExportCheckStandIn(builder, monkeypatch, frames["export"], record)
@@ -817,7 +819,7 @@ def test_the_shadow_records_an_export_check_error(
             terminal_gate_failures=failures,
         )
 
-    with _armed_national_shadow(builder, monkeypatch, tmp_path) as shadow:
+    with _armed_national_battery(builder, tmp_path) as battery:
         if earlier_failures:
             assert check() is None
         else:
@@ -825,8 +827,7 @@ def test_the_shadow_records_an_export_check_error(
                 check()
             # The traceback holds the check's frame until it is released.
             del raised
-        outcome = shadow.outcome(_EXPORT_CHECK_ENTRY)
-        differences = shadow.differences()
+        outcome = battery.outcome(_EXPORT_CHECK_ENTRY)
 
     assert failures == (
         [
@@ -838,17 +839,17 @@ def test_the_shadow_records_an_export_check_error(
         else []
     )
     assert outcome is not None and outcome.status is GateStatus.FAILED
-    assert differences == ()
-    # Today's check and the shadow's evaluation each ran.
-    assert len(stand_in.calls) == 2
+    # The battery's evaluation is the check, which ran once.
+    assert len(stand_in.calls) == 1
     frames.clear()
     assert stand_in.frame_freed()
 
 
 def test_main_frees_the_release_engine_after_writing_the_dataset(builder) -> None:
     """The engine that writes the H5 is released once the written file's
-    stored-input check has recorded its result, before the export audit and
-    the calibration NPZ that end the build.
+    stored-input check has recorded its result and the gate battery has
+    finished, before the export audit and the calibration NPZ that end the
+    build.
 
     The release does not sit between the write and that check: the stored-input
     test (test_us_stored_input_register) holds the check right after the
@@ -858,7 +859,7 @@ def test_main_frees_the_release_engine_after_writing_the_dataset(builder) -> Non
     main = _main_function(builder)
     released_at = _single_top_level_release(main, "release_engine")
     released_line = main.body[released_at].lineno
-    # Every read, the shadow-gate lambdas' included, comes before the release.
+    # Every read comes before the release.
     reads = _name_lines(main, "release_engine", ast.Load)
     assert reads and max(reads) < released_line
     (write,) = [
@@ -871,14 +872,18 @@ def test_main_frees_the_release_engine_after_writing_the_dataset(builder) -> Non
     assert ast.unparse(write.value.func.value) == "release_engine"
     written_file_check = main.body.index(write) + 1
     check_result_recorded = written_file_check + 1
-    assert "_written_stored_input_verdict_mismatch" in ast.unparse(
+    battery_finished = check_result_recorded + 1
+    assert "'us_national_stored_inputs_written'" in ast.unparse(
         main.body[written_file_check]
     )
     assert isinstance(main.body[check_result_recorded], ast.If)
     assert ast.unparse(main.body[check_result_recorded].test) == (
-        "stored_input_premise_failure is not None"
+        "stored_inputs_written.blocks"
     )
-    assert released_at == check_result_recorded + 1
+    assert ast.unparse(main.body[battery_finished]) == (
+        "gate_battery_block = _finish_national_gate_battery()"
+    )
+    assert released_at == battery_finished + 1
 
 
 def test_main_drops_the_constraint_matrix_before_rebinding_the_ladder_outcome(
@@ -942,7 +947,7 @@ def test_main_drops_the_constraint_matrix_before_rebinding_the_ladder_outcome(
         )
     }
     assert {
-        "_release_gate_failures",
+        "_national_batched_gate",
         "_write_npz",
         "_write_release_calibration_diagnostics",
         "_us_build_record",
@@ -950,6 +955,21 @@ def test_main_drops_the_constraint_matrix_before_rebinding_the_ladder_outcome(
     } <= receivers
     reached = _reached_after(definitions, later_statements)
     assert receivers <= reached
+    # The gate battery's bindings call each entry's gate by name, from
+    # outside this tool: the gates of the entries evaluated after the drop,
+    # the release checks among them, run after it too.
+    battery_gates = _national_battery_gates(
+        [*later_statements, *(node for name in reached for node in definitions[name])]
+    )
+    assert {
+        "_release_gate_failures",
+        "_release_zero_support_target_failures",
+        "_release_critical_target_fit_failures",
+        "_release_soi_table_1_4_national_dollar_fit_failures",
+    } <= battery_gates
+    reached |= _tool_definitions_reached(
+        definitions, battery_gates & definitions.keys()
+    )
     trees: dict[str, list[ast.AST]] = {"_main": later_statements}
     for name in reached - {"_main"}:
         trees[name] = list(definitions[name])

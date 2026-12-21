@@ -691,20 +691,20 @@ def test_the_plan_reaches_the_build_s_telemetry_stage(
             "target_compilation",
             {
                 "message": "Planned target compilation's pool workers.",
-                "target_compilation_workers": planned,
+                "pool_records": {"pooled_target_compilation": planned},
             },
         ),
         (
             "target_compilation",
             {
                 "message": "Target compilation's pool finished.",
-                "target_compilation_workers": finished,
+                "pool_records": {"pooled_target_compilation": finished},
             },
         ),
     ]
-    assert stage_cost_readings.TARGET_COMPILATION_DETAIL == (
-        "target_compilation_workers"
-    )
+    # Under the detail every US pool reports under, by the pooled-stage
+    # planner's name for the stage (tracker task 3.1 · 2).
+    assert stage_cost_readings.POOL_RECORDS_DETAIL == "pool_records"
     record = planned
 
     class BrokenTelemetry:

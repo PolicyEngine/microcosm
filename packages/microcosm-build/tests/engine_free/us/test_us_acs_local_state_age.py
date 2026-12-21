@@ -46,9 +46,6 @@ from microcosm.build.us_runtime.fiscal_targets import (
     is_us_state_age_band_fact,
     us_state_age_band_population_totals,
 )
-from microcosm.build.us_runtime.local_materialize_pool import (
-    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
-)
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_NAME
 from test_support.microcosm_build import us_population_tier
@@ -62,7 +59,7 @@ from test_support.microcosm_build.us_fiscal_targets import (
     _dynamic_ledger_fact,
     packaged_reference_facts,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
+from test_support.microcosm_build.us_pool_stand_ins import (
     materialize_stand_in,
 )
 from test_support.paths import paths_for
@@ -70,6 +67,10 @@ from test_support.paths import paths_for
 hypothesis = pytest.importorskip("hypothesis")
 from hypothesis import given, settings  # noqa: E402
 from hypothesis import strategies as st  # noqa: E402
+
+#: The setting the materialize stage's pools read (``workers_setting`` of
+#: ``pool_planner.LOCAL_AREA_STAGES``, tracker task 3.1 · 2).
+LOCAL_MATERIALIZE_WORKERS = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
 
 _SETTINGS = settings(max_examples=60, deadline=None)
 #: Each example compiles the packaged reference feed, so fewer examples.
@@ -826,6 +827,8 @@ def test_materialize_binds_the_age_groups_and_their_state_totals(
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
+        # This state age fixture has no pension columns.
+        "_require_local_pensions",
         # The fixture's staging summary records no engine, which materialize
         # refuses (microcosm#1661); the release-tool tests cover that refusal.
         "_require_staging_engine",
@@ -889,7 +892,7 @@ def test_materialize_binds_the_age_groups_and_their_state_totals(
     monkeypatch.setattr(
         module, "prepare_materialize_chunks", materialize_stand_in(module, materialize)
     )
-    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, "serial")
+    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS, "serial")
     captured = {}
 
     def checkpoint(_struct, _matrix, specs, roles, _directory):

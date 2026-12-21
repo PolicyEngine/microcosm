@@ -946,12 +946,11 @@ class TestE3ManifestLockstep:
             "assign_period_constant",
             "assign_binary_from_rate",
         ]
-        # The first-home and property-purchase flags; the TV licence inputs
-        # are tv_licence_holding's (microcosm#2040).
+        # The stored Warm Home Discount receipt draw (microcosm#1815). The
+        # first-home and property-purchase flags are property_purchases'
+        # (microcosm#1521); the TV licence inputs are tv_licence_holding's
+        # (microcosm#2040).
         assert [op.kind for op in stages["frs_household_draws"].operations] == [
-            "assign_binary_from_rate",
-            "assign_binary_from_rate",
-            # The stored Warm Home Discount receipt draw (microcosm#1815).
             "assign_uniform_draw",
         ]
         assert [op.kind for op in stages["area_brma"].operations] == [
@@ -960,6 +959,8 @@ class TestE3ManifestLockstep:
         ]
         assert [op.kind for op in stages["was_wealth"].operations] == [
             "derive",
+            # The round-8 donor to calendar 2024 before the fit (#2161).
+            "age_donor_columns",
             "materialize_rules_engine_predictors",
             "fit_weighted_qrf_chain",
             # microcosm#931: the area home values, inside the chain.
@@ -972,6 +973,7 @@ class TestE3ManifestLockstep:
         assert [op.kind for op in stages["was_lisa"].operations] == [
             "verify_vendored_fact_resource",
             "clean_was_lisa_donor",
+            "age_donor_columns",
             "materialize_rules_engine_predictors",
             "impute_lifetime_isa_ownership",
             "anchor_lifetime_isa_ownership",
@@ -996,7 +998,7 @@ class TestE3ManifestLockstep:
         ]
         assert [op.kind for op in stages["lcfs_consumption"].operations] == [
             "derive",
-            "uprate_donor_columns",
+            "age_donor_columns",
             "iterative_proportional_fit",
             "assign_binary_from_rate",
             "materialize_rules_engine_predictors",
@@ -1020,7 +1022,7 @@ class TestE3ManifestLockstep:
         assert [op.kind for op in stages["etb_vat"].operations] == [
             "derive",
             # The donor's disposable income to the base year (microcosm#1164).
-            "uprate_donor_columns",
+            "age_donor_columns",
             "materialize_rules_engine_predictors",
             "fit_weighted_qrf",
             "support_clip",
@@ -1028,7 +1030,7 @@ class TestE3ManifestLockstep:
         ]
         assert [op.kind for op in stages["etb_services"].operations] == [
             "derive",
-            "uprate_donor_columns",
+            "age_donor_columns",
             "materialize_rules_engine_predictors",
             "fit_weighted_qrf_chain",
             "support_clip",
@@ -1167,7 +1169,7 @@ class TestE3ManifestLockstep:
             UC_REPORTER_SCREEN_VARIABLES,
         )
         from microcosm.build.uk_runtime.was_wealth import (
-            UK_WAS_ENGINE_PREDICTORS,
+            UK_WAS_WEALTH_ENGINE_PREDICTORS,
             UK_WAS_WEALTH_PREDICTORS,
         )
 
@@ -1210,11 +1212,11 @@ class TestE3ManifestLockstep:
             == UK_BRMA_PREDICTORS
         )
         assert (
-            tuple(stages["was_wealth"].operations[1].parameters["predictors"])
-            == UK_WAS_ENGINE_PREDICTORS
+            tuple(stages["was_wealth"].operations[2].parameters["predictors"])
+            == UK_WAS_WEALTH_ENGINE_PREDICTORS
         )
         assert (
-            tuple(stages["was_wealth"].operations[2].parameters["predictors"])
+            tuple(stages["was_wealth"].operations[3].parameters["predictors"])
             == UK_WAS_WEALTH_PREDICTORS
         )
         lcfs = stages["lcfs_consumption"]
@@ -1312,8 +1314,6 @@ class TestE3ManifestLockstep:
             "extended_childcare_age_1_usage",
             "marriage_allowance",
             "apprentice_stock_19_to_24",
-            "first_time_buyer_rate",
-            "property_purchase_rate",
         ]
         # The TV licence rates level the LCFS licence gate after Pension
         # Credit take-up instead of drawing two independent flags here
@@ -1361,7 +1361,7 @@ class TestE3ManifestLockstep:
 
         spec = load_country_spec("uk")
         stages = {stage.stage: stage for stage in spec.sources.stages}
-        qrf = stages["was_wealth"].operations[2]
+        qrf = stages["was_wealth"].operations[3]
 
         assert qrf.kind == "fit_weighted_qrf_chain"
         assert tuple(qrf.parameters["predictors"]) == UK_WAS_WEALTH_PREDICTORS
@@ -1404,7 +1404,7 @@ class TestE3ManifestLockstep:
         spec = load_country_spec("uk")
         stages = {stage.stage: stage for stage in spec.sources.stages}
 
-        qrf = stages["was_wealth"].operations[2]
+        qrf = stages["was_wealth"].operations[3]
 
         assert qrf.kind == "fit_weighted_qrf_chain"
         assert qrf.parameters["seed"] == 0
@@ -1541,9 +1541,9 @@ class TestE3ManifestLockstep:
             UK_ALLOWED_EXTRA_EXPORT_COLUMNS,
         )
 
-        gates = _load_json(UK_PACKAGE / "gates.json")
+        gates = _load_json(UK_PACKAGE / "checks.json")
         export_gate = next(
-            gate for gate in gates["gates"] if gate["id"] == "uk_export_surface"
+            gate for gate in gates["checks"] if gate["id"] == "uk_export_surface"
         )
         allowed_extra = set(export_gate["parameters"]["allowed_extra_columns"])
         allowed_extra.update(UK_ALLOWED_EXTRA_EXPORT_COLUMNS)

@@ -21,8 +21,9 @@ weights mapped to persons:
   number of records holding half the age-0 weight.
 
 :func:`us_infant_support_signal_gate` grades only the count: when the
-target is on the surface, the weighted age-0 persons must be within
-:data:`_AGE_0_TARGET_RELATIVE_TOLERANCE` of it. Without the target the count
+target is on the surface, the weighted age-0 persons must be within the
+relative tolerance its ``us/checks.json`` entry declares
+(``age_0_target_relative_tolerance``) of it. Without the target the count
 is recorded, not graded. The ESS figures are recorded as information and do
 not fail the gate: the weighted count is what #1888 is about, and its
 acceptance check (ask 3) is national age 0 within 2% of PEP, with the age-0
@@ -72,17 +73,6 @@ US_AGE_0_POPULATION_TARGET_NAME_PATTERN = re.compile(
 #: Infants are persons aged at least 0 and under 1, the bounds the compiled
 #: PEP age-0 target carries.
 _AGE_0_BOUNDS = (0.0, 1.0)
-
-# Pass rule (microcosm#1888). The gate grades one thing, the weighted age-0
-# count against the national PEP age-0 target; the us_national_infant_support
-# entry in us/gates.json declares the same tolerance and the gate battery pins
-# it to this constant. The age-0 Kish ESS is recorded beside the count, not
-# graded (the default release populace-us-2024-spm-20260909 had 232, the
-# 2026-11-27 national build 3b3de63 had 1,476).
-#: Weighted age-0 persons against the national PEP age-0 target, graded only
-#: when the compiled target surface carries that target: within +/-2%, the
-#: acceptance check microcosm#1888 asks for (ask 3).
-_AGE_0_TARGET_RELATIVE_TOLERANCE = 0.02
 
 _TARGET_FAMILY = "census_population"
 _TARGET_ROLE = "population_age"
@@ -240,6 +230,7 @@ def us_infant_support_measurement(
     starting_age: object | None = None,
     starting_weights: object | None = None,
     age_0_target: TargetSpec | None = None,
+    age_0_target_relative_tolerance: float,
 ) -> dict[str, object]:
     """The infant-support measurement on person-aligned arrays.
 
@@ -251,6 +242,8 @@ def us_infant_support_measurement(
             calibration; with ``starting_age``, the starting ESS.
         age_0_target: The national PEP age-0 target, when the surface
             carries one (:func:`us_age_0_population_target`).
+        age_0_target_relative_tolerance: How far, relative to the target,
+            the weighted age-0 persons may be from it.
 
     Returns:
         JSON-ready details: counts, weighted persons, the target comparison
@@ -311,7 +304,7 @@ def us_infant_support_measurement(
     if age_0_target is None:
         target = {
             "status": "absent",
-            "relative_tolerance": _AGE_0_TARGET_RELATIVE_TOLERANCE,
+            "relative_tolerance": age_0_target_relative_tolerance,
         }
     else:
         # TargetSpec guarantees a finite value.
@@ -320,7 +313,7 @@ def us_infant_support_measurement(
         if ratio is not None and not math.isfinite(ratio):
             ratio = None
         # The pass rule, in exact rationals: (1 - t) T <= S <= (1 + t) T.
-        tolerance = Fraction(str(_AGE_0_TARGET_RELATIVE_TOLERANCE))
+        tolerance = Fraction(str(age_0_target_relative_tolerance))
         exact_value = Fraction(value)
         target = {
             "status": "present",
@@ -328,7 +321,7 @@ def us_infant_support_measurement(
             "value": value,
             "ratio": ratio,
             "relative_error": None if ratio is None else ratio - 1.0,
-            "relative_tolerance": _AGE_0_TARGET_RELATIVE_TOLERANCE,
+            "relative_tolerance": age_0_target_relative_tolerance,
             "within_tolerance": value > 0.0
             and (1 - tolerance) * exact_value <= exact <= (1 + tolerance) * exact_value,
         }
@@ -372,6 +365,7 @@ def us_infant_support_summary(
     target_registry: Iterable[TargetSpec] | Any | None = None,
     starting_frame: Frame | None = None,
     period: int | str | None = None,
+    age_0_target_relative_tolerance: float,
 ) -> dict[str, object]:
     """The infant-support measurement of ``frame`` at its household weights.
 
@@ -383,6 +377,8 @@ def us_infant_support_summary(
         starting_frame: The frame before calibration, whose household
             weights give the starting ESS; ``None`` records it as absent.
         period: Only grade a target for this year, if supplied.
+        age_0_target_relative_tolerance: How far, relative to the target,
+            the weighted age-0 persons may be from it.
     """
 
     ages, weights = _person_ages_and_household_weights(frame)
@@ -397,6 +393,7 @@ def us_infant_support_summary(
         starting_age=starting_age,
         starting_weights=starting_weights,
         age_0_target=us_age_0_population_target(target_registry, period=period),
+        age_0_target_relative_tolerance=age_0_target_relative_tolerance,
     )
 
 
@@ -436,18 +433,26 @@ def _failures(summary: Mapping[str, Any]) -> list[str]:
     return failures
 
 
+# The gate takes ``age_0_target_relative_tolerance`` from its entry in
+# us/checks.json (us_national_infant_support). Pass rule (microcosm#1888): the
+# gate grades one thing, the weighted age-0 count against the national PEP
+# age-0 target, within that relative tolerance, the acceptance check
+# microcosm#1888 asks for (ask 3). The age-0 Kish ESS is recorded beside the
+# count, not graded (the default release populace-us-2024-spm-20260909 had
+# 232, the 2026-11-27 national build 3b3de63 had 1,476).
 def us_infant_support_signal_gate(
     frame: Frame,
     *,
     target_registry: Iterable[TargetSpec] | Any | None = None,
     starting_frame: Frame | None = None,
     period: int | str | None = None,
+    age_0_target_relative_tolerance: float,
 ) -> GateResult:
     """Require the PEP age-0 count, when the target surface carries it.
 
     Fails, only when the target surface carries the national PEP age-0
     target, when the weighted age-0 persons are more than
-    :data:`_AGE_0_TARGET_RELATIVE_TOLERANCE` from it (microcosm#1888). The
+    ``age_0_target_relative_tolerance`` from it (microcosm#1888). The
     age-0 Kish ESS at final and starting weights, their ratio and the records
     holding half the age-0 weight are recorded in the details and do not fail
     it. A frame without ages, with unweighted persons or with an invalid
@@ -461,6 +466,7 @@ def us_infant_support_signal_gate(
             target_registry=target_registry,
             starting_frame=starting_frame,
             period=period,
+            age_0_target_relative_tolerance=age_0_target_relative_tolerance,
         )
     except KeyError as missing:
         return GateResult(

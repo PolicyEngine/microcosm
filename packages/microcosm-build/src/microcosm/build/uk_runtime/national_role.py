@@ -28,6 +28,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.country_spec import load_country_spec
+from microcosm.build.gate_battery import part_manifest
 from microcosm.build.logbook_adoption import atomic_write_json
 from microcosm.build.staging_dataset import (
     SHA256SUMS_FILENAME,
@@ -357,7 +359,12 @@ def national_manifest(
             )[:10],
         },
         "gate": {
-            "scope": list(posture.gate_scope),
+            "scope": [
+                entry.id
+                for entry in part_manifest(
+                    load_country_spec("uk").gates, posture.gate_part
+                ).gates
+            ],
             "posture": posture.gate_posture,
             "release_id": gate_report.get("release_id"),
             "statuses": statuses,

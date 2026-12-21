@@ -1938,6 +1938,10 @@ PINNED_PAIRS = {
     "qualified_dividends_amount": (1.016817, 0.9860),
     "qualified_dividends_returns": (1.008888, 0.9923),
     "taxable_income_returns": (1.004484, 0.9957),
+    # Tax-exempt interest: the Table 1.4 rows of chronicle#474 hold the level
+    # since the re-pin to Chronicle b3e7b412 (microcosm#2147).
+    "tax_exempt_interest_amount": (1.025135, 0.9956),
+    "tax_exempt_interest_returns": (1.022227, 0.9949),
     # The earned income credit under Table 2.5 (fix 3 of microcosm#1760): one
     # concept that Chronicle names with two ids.
     "eitc_amount": (1.019440, 0.9996),
@@ -1948,8 +1952,9 @@ PINNED_PAIRS = {
 #: taxes measures, capital gains, taxable interest, the count of returns
 #: with the earned income credit (the file gives no amount), the four
 #: dividend measures (since the re-pin to Chronicle 00151520), the returns
-#: with taxable income, and the returns with itemized deductions (since
-#: microcosm#1731). Until microcosm#1731 the compile deferred the district
+#: with taxable income, the returns with itemized deductions (since
+#: microcosm#1731), and tax-exempt interest (since the re-pin to Chronicle
+#: b3e7b412, microcosm#2147). Until microcosm#1731 the compile deferred the district
 #: rows of wages, taxable income, SALT and real estate taxes. Each
 #: has 429 rows: 436 districts less the seven of the states that are at-large
 #: on the source plan, the 118th Congress's since the move to tax year 2023.
@@ -1987,12 +1992,14 @@ PINNED_DISTRICT_ROWS = dict.fromkeys(
         "qualified_dividends_amount",
         "qualified_dividends_returns",
         "itemized_deductions_returns",
+        "tax_exempt_interest_amount",
+        "tax_exempt_interest_returns",
     ),
     429,
 ) | {"net_capital_gains_amount": 421}
 
 
-def test_the_pinned_feed_nests_the_thirty_two_pairs() -> None:
+def test_the_pinned_feed_nests_the_thirty_four_pairs() -> None:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
         pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned feed")

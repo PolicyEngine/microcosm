@@ -192,8 +192,8 @@ def uk_cgt_projection(
     """Read the growth path and exempt amounts from the engine (or a reader).
 
     Without ``parameter_reader`` the installed policyengine-uk tree is read
-    through :func:`microcosm.build.uk_runtime.donor_uprating.engine_parameter_reader`
-    at 1 January of each year, which is how the donor uprating reads the same
+    through :func:`microcosm.build.uk_runtime.donor_aging.engine_parameter_reader`
+    at 1 January of each year, as the donor aging reads the same
     tree. A non-finite growth rate, a rate at or below -100 percent or a
     non-positive exempt amount fails closed.
     """
@@ -206,7 +206,7 @@ def uk_cgt_projection(
             f"year {base_year}."
         )
     if parameter_reader is None:
-        from microcosm.build.uk_runtime.donor_uprating import engine_parameter_reader
+        from microcosm.build.uk_runtime.donor_aging import engine_parameter_reader
 
         reader = engine_parameter_reader()
         engine = _installed_engine()

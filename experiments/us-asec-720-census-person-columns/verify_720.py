@@ -32,6 +32,7 @@ from microcosm.build.us_runtime.asec_census_person_columns import (
     restore_asec_census_person_columns,
 )
 from microcosm.build.us_runtime.asec_pool import load_asec_h5_tables
+from microcosm.build.us_runtime.battery_bindings import us_declared_thresholds
 
 HERE = Path(__file__).resolve().parent
 BEFORE = Path(
@@ -63,7 +64,9 @@ def peak_rss_gb() -> float:
 def gate_on(path: Path) -> tuple[dict, pd.DataFrame]:
     frame, metadata = load_asec_raw_stage_checkpoint(path)
     carried = derive_us_cps_carried_inputs(frame)
-    gate = us_reported_coverage_vintage_signal_gate(carried)
+    gate = us_reported_coverage_vintage_signal_gate(
+        carried, **us_declared_thresholds("us_national_reported_coverage_vintage")
+    )
     keep = [
         "source_year",
         "PERIDNUM",

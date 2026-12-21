@@ -32,6 +32,7 @@ from microcosm.build.reference_profiles import (
     resolve_reference_profiles,
     validate_reference_resolution,
 )
+from microcosm.build.transport import compose
 from microcosm.build.transport.gate_bindings import (
     DIAGNOSTICS,
     SURFACE,
@@ -148,19 +149,38 @@ def test_inventory_has_exact_contract_counts_and_named_parking_reasons():
     counts = Counter(row["metadata"]["contract_target_id"] for row in _rows())
     assert counts == {
         "stats_nz_population_by_age_region": 64,
-        "stats_nz_census_households_by_size_region": 136,
+        "stats_nz_population_by_territorial_authority": 66,
+        "stats_nz_census_households_by_size_region": 152,
+        "stats_nz_census_households_by_size_national": 4,
         "stats_nz_census_families_by_type_region": 51,
         "stats_nz_census_households_by_tenure_region": 34,
-        # R2C-4: 24 coarse stand-in rows replace the 474 native IRD rows.
+        # R2C-4 + Wave 2: 24 coarse stand-in income + 12 income tax + 38 age×income + 28 wage/salary.
         "ird_taxable_income_standin_people_by_band": 12,
         "ird_taxable_income_standin_total_by_band": 12,
+        "ird_tax_on_taxable_income_standin_by_band": 12,
+        "ird_taxable_income_people_by_age_band": 38,
+        "ird_wage_salary_standin_people_by_band": 14,
+        "ird_wage_salary_standin_total_by_band": 14,
         "msd_main_benefit_recipients_by_program_age": 12,
+        "msd_main_benefit_recipients_by_program_region": 48,
+        "msd_main_benefit_recipients_by_region_sex": 32,
+        "msd_main_benefit_recipients_by_region_age": 64,
+        "msd_main_benefit_recipients_by_ta": 66,
         "msd_nz_super_recipients": 1,
+        "msd_nz_super_recipients_by_ta": 66,
+        "msd_nz_super_recipients_by_age": 4,
+        "msd_nz_super_recipients_by_sex": 2,
         "msd_veterans_pension_recipients": 1,
+        "treasury_benefit_expenditure": 5,
+        "treasury_wff_expenditure": 4,
+        "ird_wff_recipient_families": 5,
+        "ird_wff_supported_children": 1,
+        "ird_wff_recipient_families_by_child_count": 5,
+        "ird_wff_recipient_families_by_family_income_band": 32,
     }
     assert len(_rows("precal_references.json")) == 451
     for filename, active in (
-        ("target_references.json", 77),
+        ("target_references.json", 429),
         # G8-r2c E activates the 235 P1 wage rows and G8-x0 adds 133 rent rows.
         ("precal_references.json", 448),
     ):
@@ -181,7 +201,8 @@ def test_inventory_has_exact_contract_counts_and_named_parking_reasons():
         "combined_youth_and_young_parent",
         "ta_999_erp",
         "qes_prefu_and_b5_ageing",
-        "wff_tripwires",
+        "wff_entitlement_dollars",
+        "wff_income_unknown_and_total",
     }
     assert all(row["reason"].strip() for row in exclusions)
 
@@ -194,11 +215,411 @@ def test_every_parked_row_refuses_direct_compilation():
                     compile_ledger_target_references([], [reference], country="nz")
 
 
-def test_b1_uses_only_64_all_sex_regional_age_leaves():
-    rows = [row for row in _rows() if row["family"] == "demography"]
-    assert len(rows) == 64
-    pairs = set()
+def test_wff_uses_active_vote_revenue_dollars_and_parks_ty2024_counts():
+    rows = [row for row in _rows() if row["family"] == "working_for_families"]
+    assert len(rows) == 47
+    assert Counter(row["metadata"]["activation_status"] for row in rows) == {
+        "active": 3,
+        "parked_tiny_hours_sensitive_credit": 1,
+        "parked_policy_shift_or_takeup": 43,
+    }
+    active_wff = [
+        row for row in rows if row["metadata"]["activation_status"] == "active"
+    ]
+    mftc_rows = [
+        row
+        for row in rows
+        if row["metadata"]["activation_status"] == "parked_tiny_hours_sensitive_credit"
+    ]
+    parked_wff = [
+        row
+        for row in rows
+        if row["metadata"]["activation_status"] == "parked_policy_shift_or_takeup"
+    ]
+    assert {(row["name"], row["entity"], row["measure"]) for row in active_wff} == {
+        (
+            "treasury_family_tax_credit_expenditure",
+            "family",
+            "family_tax_credit_paid",
+        ),
+        (
+            "treasury_in_work_tax_credit_expenditure",
+            "family",
+            "in_work_tax_credit_paid",
+        ),
+        (
+            "treasury_best_start_tax_credit_expenditure",
+            "family",
+            "best_start_tax_credit_paid",
+        ),
+    }
+    assert len(mftc_rows) == 1
+    assert mftc_rows[0]["name"] == "treasury_minimum_family_tax_credit_expenditure"
+    assert mftc_rows[0]["measure"] == "minimum_family_tax_credit_paid"
+    assert mftc_rows[0]["metadata"]["criticality"] == "diagnostic"
+    for row in (*active_wff, *mftc_rows):
+        assert row["assertion_policy"] == "allow_source_projection"
+        assert row["period"] == 2026
+        assert row["ledger_selector"]["source_name"] == "treasury"
+        assert (
+            row["ledger_selector"]["record_set_id"]
+            == "treasury.estimates.revenue.benefits.fy2026"
+        )
+    assert {row["ledger_selector"]["period_value"] for row in parked_wff} == {2024}
+    assert {
+        (row["entity"], row["measure"]) for row in parked_wff if "filter" not in row
+    } == {
+        ("person", "wff_supported_child"),
+        ("family", "receives_wff"),
+        ("family", "receives_ftc"),
+        ("family", "receives_iwtc"),
+        ("family", "receives_bstc"),
+        ("family", "receives_mftc"),
+    }
+    assert {row["filter"] for row in parked_wff if "filter" in row} == {
+        *(f"wff_income_b{i:02d}_indicator" for i in range(1, 9)),
+        *(f"wff_children_{n}_indicator" for n in (1, 2, 3, 4, "5_plus")),
+    }
+    for row in parked_wff:
+        selector = row["ledger_selector"]
+        assert "entitlement_nzd" not in str(selector["source_measure_id"])
+        assert row["assertion_policy"] == "observed_only"
+        assert selector["entity_name"] == row["entity"]
+        if row.get("filter", "").startswith("wff_children_"):
+            assert row["measure"] == "receives_wff"
+    for credit in ("wff", "ftc", "iwtc", "bstc"):
+        income = [
+            row
+            for row in parked_wff
+            if row["measure"] == f"receives_{credit}"
+            and row.get("filter", "").startswith("wff_income_")
+        ]
+        assert len(income) == 8
+        labels = []
+        cuts = [0, 30_000, 45_000, 60_000, 75_000, 90_000, 110_000, 140_000, None]
+        for index, row in enumerate(income):
+            selector = row["ledger_selector"]
+            assert selector["source_measure_id"] == f"{credit}_recipient_families"
+            members = selector["dimension_values"][
+                "family_scheme_income_band_source_label"
+            ]
+            assert row["value_operation"] == "sum"
+            assert row["expected_member_count"] == len(members)
+            assert members[0] == cuts[index] + 5000
+            assert members[-1] == (cuts[index + 1] or "180,000+")
+            assert row["filter"] == f"wff_income_b{index + 1:02d}_indicator"
+            labels.extend(members)
+        assert labels == [*range(5000, 180001, 5000), "180,000+"]
+
+
+@pytest.mark.parametrize("profile", ["low", "central", "high"])
+def test_composed_fit_has_610_active_targets_and_parks_ty2024_wff_counts(profile):
+    spec = compose.load_transport_spec("nz")
+    document = compose.transport_resource(
+        spec, "target_references", profile_selection={"aging_index": profile}
+    )
+    rows = document["target_references"]
+    active = [row for row in rows if row["metadata"]["activation_status"] == "active"]
+    assert len(active) == 610
+    assert Counter(row["family"] for row in active) == {
+        "benefit_expenditure": 4,
+        "demography": 130,
+        "household_structure": 48,
+        "housing_tenure": 32,
+        "income": 24,
+        "income_by_age": 37,
+        "income_tax": 12,
+        "main_benefits": 222,
+        "superannuation": 70,
+        "wages_and_salaries": 28,
+        "working_for_families": 3,
+    }
+    assert all(row["family"] != "accommodation_supplement" for row in rows)
+    assert all("accommodation_supplement" not in row["name"] for row in active)
+    # Accommodation Supplement columns never enter nz.targets.problem.
+    problem_node = next(
+        node
+        for node in spec["resources"]["transport_graph"]["nodes"]
+        if node["id"] == "nz.targets.problem"
+    )
+    problem_cols = [
+        column for entry in problem_node["inputs"] for column in entry["columns"]
+    ]
+    assert all("accommodation_supplement" not in col for col in problem_cols)
+    assert "minimum_family_tax_credit_paid" not in problem_cols
+    exempt = {
+        row["name"]
+        for row in spec["resources"]["reference_selection"]["resources"][
+            "target_references"
+        ]["exempt"]
+    }
+    assert exempt == {
+        row["name"] for row in rows if row["metadata"]["activation_status"] != "active"
+    }
     for row in rows:
+        if row["family"] != "working_for_families":
+            continue
+        if row["name"] == "treasury_minimum_family_tax_credit_expenditure":
+            assert row["name"] in exempt
+            assert (
+                row["metadata"]["activation_status"]
+                == "parked_tiny_hours_sensitive_credit"
+            )
+            assert row["metadata"]["criticality"] == "diagnostic"
+        elif row["metadata"]["contract_target_id"] == "treasury_wff_expenditure":
+            assert row["name"] not in exempt
+            assert row["metadata"]["activation_status"] == "active"
+        else:
+            assert row["name"] in exempt
+            assert (
+                row["metadata"]["activation_status"] == "parked_policy_shift_or_takeup"
+            )
+            assert row["metadata"]["criticality"] == "diagnostic"
+            assert "Wave 4" in row["metadata"]["parking_reason"]
+
+
+def test_wave4_wff_dollars_ta_population_and_subnational_main_benefits(artifact):
+    document = compose.transport_resource(
+        compose.load_transport_spec("nz"), "target_references"
+    )
+    active_rows = [
+        row
+        for row in document["target_references"]
+        if row["metadata"]["activation_status"] == "active"
+    ]
+    registry = compile_ledger_target_references(
+        artifact.facts, _parsed(active_rows), country="nz"
+    )
+    by_name = {spec.name: spec for spec in registry.specs}
+    assert len(by_name) == 610
+    rows_by_name = {row["name"]: row for row in document["target_references"]}
+    # Verify the 89 empirically parked diagnostic rows are absent from active targets.
+    assert "ird_taxable_income_people_by_age_band__a15_19__i40k_60k" not in by_name
+    assert (
+        rows_by_name["ird_taxable_income_people_by_age_band__a15_19__i40k_60k"][
+            "metadata"
+        ]["activation_status"]
+        == "parked_donor_support_ratio_exceeds_weight_cap"
+    )
+    assert (
+        rows_by_name["ird_taxable_income_people_by_age_band__a15_19__i40k_60k"][
+            "metadata"
+        ]["criticality"]
+        == "diagnostic"
+    )
+    assert "treasury_sole_parent_support_expenditure" not in by_name
+    assert (
+        rows_by_name["treasury_sole_parent_support_expenditure"]["metadata"][
+            "activation_status"
+        ]
+        == "parked_fiscal_year_indexation_vs_snapshot_rate_ceiling"
+    )
+    assert (
+        rows_by_name["treasury_sole_parent_support_expenditure"]["metadata"][
+            "criticality"
+        ]
+        == "diagnostic"
+    )
+    for ta_code in ("055", "056", "057"):
+        nzs_ta = f"msd_nz_super_recipients__ta{ta_code}"
+        assert nzs_ta not in by_name
+        assert (
+            rows_by_name[nzs_ta]["metadata"]["activation_status"]
+            == "parked_vintage_gap_nzs2026_exceeds_erp2025_65plus"
+        )
+        assert rows_by_name[nzs_ta]["metadata"]["criticality"] == "diagnostic"
+    hh_size_parked = [
+        row
+        for row in document["target_references"]
+        if row["metadata"]["activation_status"]
+        == "parked_census_private_dwelling_vs_erp_scope_gap"
+    ]
+    assert len(hh_size_parked) == 84
+    assert all(row["name"] not in by_name for row in hh_size_parked)
+    assert all(row["metadata"]["criticality"] == "diagnostic" for row in hh_size_parked)
+
+    # 1. 3 active WFF FY2026/27 Vote Revenue Main Estimates paid dollar targets,
+    #    plus MFTC ($8.4M) verified parked/diagnostic.
+    expected_wff = {
+        "treasury_family_tax_credit_expenditure": (
+            2_585_000_000,
+            "family_tax_credit_paid",
+        ),
+        "treasury_in_work_tax_credit_expenditure": (
+            844_000_000,
+            "in_work_tax_credit_paid",
+        ),
+        "treasury_best_start_tax_credit_expenditure": (
+            286_000_000,
+            "best_start_tax_credit_paid",
+        ),
+    }
+    for name, (expected_value, expected_measure) in expected_wff.items():
+        spec = by_name[name]
+        assert spec.entity == "family"
+        assert spec.family == "working_for_families"
+        assert spec.measure == expected_measure
+        assert spec.value == expected_value
+    assert "treasury_minimum_family_tax_credit_expenditure" not in by_name
+    mftc_diag = [
+        row
+        for row in document["target_references"]
+        if row["name"] == "treasury_minimum_family_tax_credit_expenditure"
+    ]
+    mftc_reg = compile_ledger_target_references(
+        artifact.facts, _parsed(_diagnostic_rows(mftc_diag)), country="nz"
+    )
+    assert mftc_reg.specs[0].value == 8_400_000
+
+    # 2. 66 mainland Territorial Authority population targets.
+    ta_pop = [
+        spec
+        for spec in registry.specs
+        if spec.name.startswith("stats_nz_population_by_territorial_authority__ta")
+    ]
+    assert len(ta_pop) == 66
+    assert all(
+        spec.name != "stats_nz_population_by_territorial_authority__ta067"
+        for spec in ta_pop
+    )
+    assert math.fsum(spec.value for spec in ta_pop) == 5_323_810
+
+    # 3. 48 Regional Council x Benefit Type reconciled to exact national working-age totals.
+    expected_program_totals = {
+        "jobseeker_support": 218_481,
+        "sole_parent_support": 81_255,
+        "supported_living_payment": 109_500,
+    }
+    reg_type_all = []
+    for program, expected_total in expected_program_totals.items():
+        sub = [
+            spec
+            for spec in registry.specs
+            if spec.name.startswith(f"msd_{program}_recipients__r")
+        ]
+        assert len(sub) == 16
+        assert math.fsum(spec.value for spec in sub) == pytest.approx(
+            expected_total, rel=1e-12
+        )
+        reg_type_all.extend(sub)
+    assert len(reg_type_all) == 48
+    assert math.fsum(spec.value for spec in reg_type_all) == pytest.approx(
+        409_236, rel=1e-12
+    )
+
+    # 4. 32 Regional Council x Gender and 64 Regional Council x Age close
+    #    exactly per region to that region's modeled 3-benefit total (sum 405,351).
+    reg_sex = [
+        spec
+        for spec in registry.specs
+        if spec.name.startswith("msd_main_benefit_recipients__r")
+        and "__sex_" in spec.name
+    ]
+    reg_age = [
+        spec
+        for spec in registry.specs
+        if spec.name.startswith("msd_main_benefit_recipients__r")
+        and "__age_" in spec.name
+    ]
+    assert len(reg_sex) == 32
+    assert len(reg_age) == 64
+    for region in REGIONS:
+        sex_sum = math.fsum(
+            by_name[f"msd_main_benefit_recipients__r{region}__sex_{sex}"].value
+            for sex in ("female", "male")
+        )
+        age_sum = math.fsum(
+            by_name[f"msd_main_benefit_recipients__r{region}__age_{code}"].value
+            for code in ("18_24", "25_39", "40_54", "55_64")
+        )
+        assert sex_sum == pytest.approx(age_sum, rel=1e-12)
+    assert math.fsum(spec.value for spec in reg_sex) == pytest.approx(
+        405_351, rel=1e-12
+    )
+    assert math.fsum(spec.value for spec in reg_age) == pytest.approx(
+        405_351, rel=1e-12
+    )
+
+    # 5. 66 mainland TA targets are exact per-TA sums of JS + SPS + SLP (406,557).
+    ta_mb = [
+        spec
+        for spec in registry.specs
+        if spec.name.startswith("msd_main_benefit_recipients__ta")
+    ]
+    assert len(ta_mb) == 66
+    ta_raw = [
+        row
+        for row in active_rows
+        if row["name"].startswith("msd_main_benefit_recipients__ta")
+    ]
+    assert all(
+        row["value_operation"] == "sum" and row["expected_member_count"] == 3
+        for row in ta_raw
+    )
+    for group in (reg_sex, reg_age, ta_mb):
+        assert all(spec.measure == "receives_any_main_benefit" for spec in group)
+    assert math.fsum(spec.value for spec in ta_mb) == 406_557
+
+
+def test_wff_counts_and_winter_energy_payment_match_the_pinned_feed(artifact):
+    # Resolve FTC aging and the family-income measurement before compiling.
+    document = compose.transport_resource(
+        compose.load_transport_spec("nz"), "target_references"
+    )
+    references = document["target_references"]
+    rows = [row for row in references if row["family"] == "working_for_families"]
+    (wep,) = [
+        row
+        for row in references
+        if row["name"] == "treasury_winter_energy_payment_expenditure"
+    ]
+    assert wep["measure"] == "winter_energy_payment_amount_per_winter_period"
+    assert wep["assertion_policy"] == "allow_source_projection"
+    assert "Veteran's Pension" in wep["notes"]
+    assert "1–2%" in wep["notes"]
+    # Audit the parked claims against Chronicle without adding them to the fit.
+    registry = compile_ledger_target_references(
+        artifact.facts, _parsed([wep, *_diagnostic_rows(rows)]), country="nz"
+    )
+    values = {spec.name: spec.value for spec in registry.specs}
+    assert values[wep["name"]] == 594_514_000
+    assert values["ird_wff_supported_children"] == 656_500
+    assert [
+        values[f"ird_{credit}_recipient_families"]
+        for credit in ("ftc", "iwtc", "bstc", "mftc", "wff")
+    ] == [252_500, 150_500, 137_200, 2_600, 328_400]
+    assert [
+        values[f"ird_wff_recipient_families__children_{count}"]
+        for count in ("1", "2", "3", "4", "5_plus")
+    ] == [136_600, 107_800, 50_900, 20_700, 11_600]
+    assert [
+        values[f"ird_wff_recipient_families_by_family_income_band__b{i:02d}"]
+        for i in range(1, 9)
+    ] == [81_300, 58_490, 43_570, 38_970, 28_410, 25_120, 19_230, 29_970]
+    assert [
+        values[f"ird_ftc_recipient_families_by_family_income_band__b{i:02d}"]
+        for i in range(1, 9)
+    ] == [80_780, 58_020, 43_040, 33_210, 19_690, 10_090, 4_120, 1_020]
+
+
+def test_b1_uses_64_regional_age_leaves_and_66_mainland_ta_totals():
+    rows = [row for row in _rows() if row["family"] == "demography"]
+    assert len(rows) == 130
+    regional = [
+        row
+        for row in rows
+        if row["metadata"]["contract_target_id"] == "stats_nz_population_by_age_region"
+    ]
+    ta_rows = [
+        row
+        for row in rows
+        if row["metadata"]["contract_target_id"]
+        == "stats_nz_population_by_territorial_authority"
+    ]
+    assert len(regional) == 64
+    assert len(ta_rows) == 66
+    pairs = set()
+    for row in regional:
         selector = row["ledger_selector"]
         region = selector["geography_id"]
         band = selector["dimension_values"]["person.age_band"]
@@ -216,24 +637,33 @@ def test_b1_uses_only_64_all_sex_regional_age_leaves():
         for region in REGIONS
         for band in ("0_14", "15_39", "40_64", "65_plus")
     }
+    for row in ta_rows:
+        selector = row["ledger_selector"]
+        ta_code = selector["geography_id"].removeprefix("nz-ta-")
+        assert ta_code != "067"
+        assert selector["geography_level"] == "local_authority"
+        assert selector["geography_vintage"] == "ta_2025"
+        assert selector["dimensions"] == []
+        assert selector["period_value"] == 2025
+        assert row["filter"] == f"ta_{ta_code}_indicator"
 
 
 def test_residual_profiles_have_exact_recipient_rosters_and_preserve_other_targets():
     raw = _rows()
-    assert len([row for row in raw if "households_by_size" in row["name"]]) == 136
+    assert len([row for row in raw if "households_by_size" in row["name"]]) == 156
     for profile in ("mar", "small_households"):
         effective = _effective_rows(profile)
         assert (
             sum(row["metadata"]["activation_status"] == "active" for row in effective)
-            == 157
+            == 509
         )
         assert {
             row["ledger_selector"]["geography_id"]
             for row in effective
             if "households_by_size" in row["name"]
-        } == {*REGIONS, "99"}
+        } == {*REGIONS, "99", "NZ"}
         for before, after in zip(raw, effective, strict=True):
-            if before["family"] == "income":
+            if before["metadata"].get("required_measurement_binding"):
                 assert (
                     after["metadata"]["activation_status"] == "requires_prerequisites"
                 )
@@ -255,6 +685,7 @@ def test_residual_profiles_have_exact_recipient_rosters_and_preserve_other_targe
                 "requires_reference_profile_resolution",
                 "requires_household_structure_release_evidence",
                 "requires_region_99_release_evidence",
+                "parked_census_private_dwelling_vs_erp_scope_gap",
             }:
                 assert before == after
                 continue
@@ -321,26 +752,25 @@ def test_full_nz_resource_resolves_directly_to_the_strict_compiler_document(prof
     assert receipt["base_intervals_sha256"] == reference_document_sha256(
         _document("reference_intervals.json")
     )
-    # R2C-4: only the coarse stand-in table scales; the national, age and wage
-    # tables stay declared and validated only.
+    # Taxable income and wages scale. The three native tables stay unscaled.
     assert ["scaling" in table for table in intervals["tables"]] == [
         False,
         False,
         False,
         True,
+        True,
     ]
     assert set(effective) == set(raw) & REFERENCE_DOCUMENT_KEYS
     references = parse_reference_document(effective, country="nz")
-    # 773 - 474 native rows + 24 coarse rows.
-    assert len(references) == 323
+    assert len(references) == 821
     active = [
         row for row in references if row.metadata["activation_status"] == "active"
     ]
     parked = [
         row for row in references if row.metadata["activation_status"] != "active"
     ]
-    assert len(active) == 157
-    assert len(parked) == 166
+    assert len(active) == 509
+    assert len(parked) == 312
     assert receipt["base_references_sha256"] == reference_document_sha256(raw)
     assert receipt["effective_references_sha256"] == reference_document_sha256(
         effective
@@ -368,7 +798,7 @@ def test_raw_tenure_and_size_cannot_bypass_profile_resolution():
             if "households_by_size" in row["name"] or row["family"] == "housing_tenure"
         ]
     )
-    assert len(references) == 170
+    assert len(references) == 190
     for reference in references:
         with pytest.raises(ValueError, match="non-executable placeholder"):
             compile_ledger_target_references([], [reference], country="nz")
@@ -408,25 +838,50 @@ def test_v4_changes_only_the_residual_knob_and_prior_variants_keep_their_meaning
 _BANDS = tuple(f"b{index:02d}" for index in range(1, 13))
 _COARSE_COUNTS = [f"ird_taxable_income_standin_people_by_band__{b}" for b in _BANDS]
 _COARSE_MONEY = [f"ird_taxable_income_standin_total_by_band__{b}" for b in _BANDS]
+_COARSE_TAX = [f"ird_tax_on_taxable_income_standin_by_band__{b}" for b in _BANDS]
 
 
 @pytest.mark.parametrize("profile", ["low", "central", "high"])
 def test_ageing_profiles_scale_the_24_coarse_rows_and_keep_them_parked(profile):
-    """F: the aging_index transform names the 12 coarse pairs and the coarse table.
+    """F: the aging_index transforms name the 12 coarse income pairs, the coarse
+    table, and the 12 coarse income tax rows.
 
     R2C-17: each summed count row keeps sum with no operands; each identity
-    amount row becomes one weighted operand over its pinned member list.
+    amount/tax row becomes one weighted operand over its pinned member list.
     """
     profiles = _document("reference_profiles.json")
-    (transformation,) = profiles["dimensions"]["aging_index"]["profiles"][profile][
-        "transformations"
-    ]
+    (
+        transformation,
+        tax_transformation,
+        age_income_transformation,
+        wage_transformation,
+    ) = profiles["dimensions"]["aging_index"]["profiles"][profile]["transformations"]
     assert transformation["count_reference_names"] == _COARSE_COUNTS
     assert transformation["reference_names"] == _COARSE_MONEY
     assert transformation["interval_table_ids"] == ["ird_taxable_income_standin_ty2024"]
     assert transformation["factor_id"] == f"ird_ty2024_to_ty2027_{profile}"
     assert transformation["required_measurement_binding"] == (
         "ird_taxable_income_ty2027_v1"
+    )
+    assert tax_transformation["operation"] == "scale_money"
+    assert tax_transformation["reference_names"] == _COARSE_TAX
+    assert tax_transformation["factor_id"] == f"ird_ty2024_to_ty2027_{profile}"
+    assert tax_transformation["required_measurement_binding"] == (
+        "ird_taxable_income_ty2027_v1"
+    )
+    assert age_income_transformation["operation"] == "bind_measurement_counts"
+    assert len(age_income_transformation["reference_names"]) == 37
+    assert age_income_transformation["factor_id"] == f"ird_ty2024_to_ty2027_{profile}"
+    assert age_income_transformation["required_measurement_binding"] == (
+        "ird_taxable_income_ty2027_v1"
+    )
+    assert wage_transformation["operation"] == "scale_money_and_intervals"
+    assert wage_transformation["interval_table_ids"] == [
+        "ird_wage_salary_standin_ty2026"
+    ]
+    assert wage_transformation["factor_id"] == f"p1_ty2026_to_ty2027_{profile}"
+    assert wage_transformation["required_measurement_binding"] == (
+        "ird_wage_salary_ty2027_v1"
     )
     base = _document("target_references.json")
     effective, intervals, receipt = resolve_reference_profiles(
@@ -436,28 +891,46 @@ def test_ageing_profiles_scale_the_24_coarse_rows_and_keep_them_parked(profile):
         _document("reference_intervals.json"),
         factor_context=_document("reference_aging.json"),
     )
-    (scaled,) = [table for table in intervals["tables"] if "scaling" in table]
-    assert scaled["id"] == "ird_taxable_income_standin_ty2024"
-    assert scaled["scaling"]["factor_id"] == f"ird_ty2024_to_ty2027_{profile}"
+    scaled_by_id = {
+        table["id"]: table for table in intervals["tables"] if "scaling" in table
+    }
+    assert set(scaled_by_id) == {
+        "ird_taxable_income_standin_ty2024",
+        "ird_wage_salary_standin_ty2026",
+    }
+    assert (
+        scaled_by_id["ird_taxable_income_standin_ty2024"]["scaling"]["factor_id"]
+        == f"ird_ty2024_to_ty2027_{profile}"
+    )
+    assert (
+        scaled_by_id["ird_wage_salary_standin_ty2026"]["scaling"]["factor_id"]
+        == f"p1_ty2026_to_ty2027_{profile}"
+    )
     before = {row["name"]: row for row in base["target_references"]}
     after = {row["name"]: row for row in effective["target_references"]}
     factor = {"low": 1.117460, "central": 1.118491, "high": 1.119519}[profile]
-    for count_name, money_name in zip(_COARSE_COUNTS, _COARSE_MONEY, strict=True):
+    for count_name, money_name, tax_name in zip(
+        _COARSE_COUNTS, _COARSE_MONEY, _COARSE_TAX, strict=True
+    ):
+        assert after[tax_name]["measure"] == "individual_income_tax_after_ietc"
         for field in ("ledger_selector", "measure", "filter", "period"):
             assert after[count_name][field] == before[count_name][field]
         assert after[count_name]["value_operation"] == "sum"
         assert "value_operands" not in after[count_name]
-        assert after[money_name]["value_operation"] == "linear_combination"
-        assert after[money_name]["value_operands"] == [
-            {
-                "dimension_values": before[money_name]["ledger_selector"][
-                    "dimension_values"
-                ],
-                "expected_member_count": before[money_name]["expected_member_count"],
-                "weight": factor,
-            }
-        ]
-        for name in (count_name, money_name):
+        for scaled_name in (money_name, tax_name):
+            assert after[scaled_name]["value_operation"] == "linear_combination"
+            assert after[scaled_name]["value_operands"] == [
+                {
+                    "dimension_values": before[scaled_name]["ledger_selector"][
+                        "dimension_values"
+                    ],
+                    "expected_member_count": before[scaled_name][
+                        "expected_member_count"
+                    ],
+                    "weight": factor,
+                }
+            ]
+        for name in (count_name, money_name, tax_name):
             metadata = after[name]["metadata"]
             assert metadata["activation_status"] == "requires_prerequisites"
             assert json.loads(metadata["reference_prerequisites_remaining"]) == [
@@ -474,7 +947,11 @@ def test_the_central_first_coarse_cut_is_4473964_cents():
         _document("reference_intervals.json"),
         factor_context=_document("reference_aging.json"),
     )
-    (scaled,) = [table for table in intervals["tables"] if "scaling" in table]
+    (scaled,) = [
+        table
+        for table in intervals["tables"]
+        if table["id"] == "ird_taxable_income_standin_ty2024"
+    ]
     assert scaled["first_lower_cut_cents"] == {
         "numerator": 4_473_964,
         "denominator": 1,
@@ -635,6 +1112,7 @@ def test_real_artifact_regional_closure_shares_and_sensitivity(
                 for row in rows
                 if row["ledger_selector"]["geography_id"] == region
                 and ("households_by_size" in row["name"]) == (table == "household_size")
+                and not row["name"].endswith("__n5_plus")
             ]
             operands = {
                 operand["role"]: operand for operand in selected[0]["value_operands"]
@@ -705,8 +1183,21 @@ def test_real_artifact_regional_closure_shares_and_sensitivity(
                                 unbridged[second] * counts[first], rel=1e-12, abs=1e-7
                             )
     assert math.fsum(
-        value for name, value in actual.items() if "households_by_size" in name
+        value
+        for name, value in actual.items()
+        if "households_by_size_region" in name and not name.endswith("__n5_plus")
     ) == pytest.approx(1822217.4461861975, rel=1e-12, abs=1e-7)
+    for region in REGIONS:
+        assert actual[
+            f"stats_nz_census_households_by_size_region__r{region}__n5_plus"
+        ] == pytest.approx(
+            math.fsum(
+                actual[f"stats_nz_census_households_by_size_region__r{region}__n{k}"]
+                for k in (5, 6, 7, 8)
+            ),
+            rel=1e-12,
+            abs=1e-7,
+        )
 
 
 def test_grouped_tenure_family_multiplicities_and_parked_definitions():
@@ -742,11 +1233,25 @@ def test_grouped_tenure_family_multiplicities_and_parked_definitions():
                 else "requires_reference_profile_resolution"
             )
         if "households_by_size" in row["name"]:
-            assert "G8-w4" in row["metadata"]["parking_reason"]
-            assert (
-                row["metadata"]["activation_status"]
-                == "requires_household_structure_release_evidence"
-            )
+            code = selector["dimension_values"][
+                "nz_census_2023.household_size_source_label"
+            ]
+            geo = selector["geography_id"]
+            if geo == "NZ" or (
+                geo != "99"
+                and (code == [5, 6, 7, 8] or (isinstance(code, int) and code <= 4))
+            ):
+                assert (
+                    row["metadata"]["activation_status"]
+                    == "parked_census_private_dwelling_vs_erp_scope_gap"
+                )
+                assert row["metadata"]["criticality"] == "diagnostic"
+            else:
+                assert "G8-w4" in row["metadata"]["parking_reason"]
+                assert (
+                    row["metadata"]["activation_status"]
+                    == "requires_household_structure_release_evidence"
+                )
         if row["family"] == "housing_tenure":
             assert row["metadata"]["activation_status"] == (
                 "requires_region_99_release_evidence"
@@ -770,9 +1275,21 @@ def test_receipt_snapshots_activate_thirteen_targets_and_keep_vp_unsupported():
             for row in _rows(filename)
             if row["ledger_selector"]["source_name"] == "msd"
         ]
-        assert len(rows) == 14
+        expected_count = 296 if filename == "target_references.json" else 14
+        assert len(rows) == expected_count
+        core_rows = [
+            row
+            for row in rows
+            if row["metadata"]["contract_target_id"]
+            in {
+                "msd_main_benefit_recipients_by_program_age",
+                "msd_nz_super_recipients",
+                "msd_veterans_pension_recipients",
+            }
+        ]
+        assert len(core_rows) == 14
         source_sets.append(
-            {json.dumps(row["ledger_selector"], sort_keys=True) for row in rows}
+            {json.dumps(row["ledger_selector"], sort_keys=True) for row in core_rows}
         )
         pensions = [row for row in rows if row["family"] == "superannuation"]
         assert {row["measure"] for row in pensions} == {
@@ -785,17 +1302,47 @@ def test_receipt_snapshots_activate_thirteen_targets_and_keep_vp_unsupported():
         }
         for row in rows:
             assert row["period"] == row["ledger_selector"]["period_value"] == "2026-06"
-            assert "snapshot stock" in row["metadata"]["measurement_basis"]
+            assert "stock" in row["metadata"]["measurement_basis"]
             if row["family"] == "main_benefits":
                 assert row["metadata"]["activation_status"] == "active"
-                assert row["filter"].startswith("age_")
-                assert row["ledger_selector"]["dimension_values"][
-                    "msd_main_benefit_type"
-                ] in {
-                    "jobseeker_support",
-                    "sole_parent_support",
-                    "supported_living_payment",
-                }
+                contract = row["metadata"]["contract_target_id"]
+                if contract == "msd_main_benefit_recipients_by_program_age":
+                    assert row["filter"].startswith("age_")
+                    assert row["ledger_selector"]["dimension_values"][
+                        "msd_main_benefit_type"
+                    ] in {
+                        "jobseeker_support",
+                        "sole_parent_support",
+                        "supported_living_payment",
+                    }
+                elif contract == "msd_main_benefit_recipients_by_program_region":
+                    assert row["filter"].startswith("person_region_")
+                    assert row["ledger_selector"]["dimension_values"][
+                        "msd_main_benefit_type"
+                    ] in {
+                        "jobseeker_support",
+                        "sole_parent_support",
+                        "supported_living_payment",
+                    }
+                elif contract == "msd_main_benefit_recipients_by_ta":
+                    assert row["measure"] == "receives_any_main_benefit"
+                    assert row["value_operation"] == "sum"
+                    assert row["expected_member_count"] == 3
+                    assert row["ledger_selector"]["dimension_values"][
+                        "msd_main_benefit_type"
+                    ] == [
+                        "jobseeker_support",
+                        "sole_parent_support",
+                        "supported_living_payment",
+                    ]
+                else:
+                    assert row["measure"] == "receives_any_main_benefit"
+                    assert (
+                        row["ledger_selector"]["dimension_values"][
+                            "msd_main_benefit_type"
+                        ]
+                        == "all_main_benefits"
+                    )
             if row["measure"] == "receives_veterans_pension":
                 assert (
                     row["metadata"]["activation_status"]
@@ -810,6 +1357,16 @@ def test_receipt_snapshots_activate_thirteen_targets_and_keep_vp_unsupported():
                     "msd_nzs_vp.benefit_type": "vp",
                     "msd_nzs_vp.recipient_total": "all",
                 }
+            elif row["name"] in {
+                "msd_nz_super_recipients__ta055",
+                "msd_nz_super_recipients__ta056",
+                "msd_nz_super_recipients__ta057",
+            }:
+                assert (
+                    row["metadata"]["activation_status"]
+                    == "parked_vintage_gap_nzs2026_exceeds_erp2025_65plus"
+                )
+                assert row["metadata"]["criticality"] == "diagnostic"
             else:
                 assert row["metadata"]["activation_status"] == "active"
     assert source_sets[0] == source_sets[1]
@@ -1036,7 +1593,7 @@ def test_nz_super_proxy_is_selected_by_the_national_aggregate_gate(nz_super_ta_f
     (target,) = registry.specs
     parameters = next(
         gate["parameters"]
-        for gate in _document("gates.json")["gates"]
+        for gate in _document("checks.json")["checks"]
         if gate["id"] == "national_and_region_admin_aggregates"
     )
     assert "superannuation" in parameters["families"]
@@ -1164,8 +1721,14 @@ def test_active_references_resolve_their_declared_member_counts(facts_by_key):
             base = _matched(ref.ledger_selector, facts_by_key)
             if ref.value_operation == "sum":
                 expected = ref.expected_member_count
+            elif (
+                ref.value_operands
+                and ref.value_operands[0].get("role") == "base"
+                and "expected_member_count" in ref.value_operands[0]
+            ):
+                expected = ref.value_operands[0]["expected_member_count"]
             else:
-                expected = 2 if ref.name.endswith("__owned") else 1
+                expected = 1
             assert len(base) == expected, ref.name
             if ref.name.endswith("__owned"):
                 codes = [
@@ -1291,7 +1854,13 @@ def test_source_discrepancies_remain_unreconciled_and_no_totals_enter_the_fit(
     for row in _rows():
         assert "residual" not in row["name"].lower()
         if row["family"] in {"demography", "housing_tenure", "household_structure"}:
-            assert row["ledger_selector"]["dimensions"], row["name"]
+            if (
+                row["metadata"]["contract_target_id"]
+                == "stats_nz_population_by_territorial_authority"
+            ):
+                assert row["ledger_selector"]["geography_level"] == "local_authority"
+            else:
+                assert row["ledger_selector"]["dimensions"], row["name"]
     assert (
         _document("target_references.json")["target_profile"][
             "hierarchy_reconciliations"
@@ -1492,7 +2061,12 @@ def test_no_native_ird_taxable_row_sits_in_an_executable_document():
         assert all(
             "ird_taxable_income_distribution.ty2024.income_bands"
             != row.get("ledger_selector", {}).get("record_set_id")
-            or row["name"].startswith("ird_taxable_income_standin_")
+            or row["name"].startswith(
+                (
+                    "ird_taxable_income_standin_",
+                    "ird_tax_on_taxable_income_standin_",
+                )
+            )
             for row in _rows(filename)
         ), filename
     diagnostic = _document("income_diagnostic_references.json")
