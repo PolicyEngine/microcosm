@@ -1159,6 +1159,7 @@ def _recipient_frame(components: np.ndarray) -> Frame:
     person = base.table("person")
     person["SS_VAL"] = components.sum(axis=1)
     person[_COMPONENTS] = components
+    base = base.replace_tables(person=person)
     return clone_us_frame_for_puf_support(base)
 
 
@@ -1332,7 +1333,7 @@ def test_frame_refuses_malformed_numbers_without_quoting_them(column, capsys) ->
     if column == "household_weight":
         weights = np.full(len(weights), _SENTINEL)
     else:
-        frame.table("person")[column] = _SENTINEL
+        frame = frame.with_columns("person", **{column: _SENTINEL})
     malformed = SimpleNamespace(
         table=frame.table, weights_for=lambda entity: SimpleNamespace(values=weights)
     )

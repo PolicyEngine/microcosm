@@ -220,7 +220,7 @@ def test__given_greenfield_country_packages__then_canada_uses_the_typed_schema()
         "vintages",
     }
     assert legacy_paths == {
-        "gates.json",
+        "checks.json",
         "geography_spine.json",
         "mass_references.json",
         "source_stages.json",
@@ -290,9 +290,9 @@ def test__given_a_concept_mapping_module__then_only_a_rulespec_path_is_data(
     ("resource_path", "document", "refused"),
     [
         (
-            "packages/microcosm-build/src/microcosm/build/nz/gates.json",
+            "packages/microcosm-build/src/microcosm/build/nz/checks.json",
             {
-                "gates": [
+                "checks": [
                     {
                         "name": "exported_nonzero",
                         "parameters": {
@@ -308,9 +308,9 @@ def test__given_a_concept_mapping_module__then_only_a_rulespec_path_is_data(
             False,
         ),
         (
-            "packages/microcosm-build/src/microcosm/build/nz/gates.json",
+            "packages/microcosm-build/src/microcosm/build/nz/checks.json",
             {
-                "gates": [
+                "checks": [
                     {
                         "name": "exported_nonzero",
                         "parameters": {
@@ -345,7 +345,7 @@ def test__given_a_concept_mapping_module__then_only_a_rulespec_path_is_data(
         (
             "packages/microcosm-build/src/microcosm/build/nz/transport_graph.json",
             {
-                "pkg/nz/gates.json.gates[0].parameters.exemptions": {
+                "pkg/nz/checks.json.checks[0].parameters.exemptions": {
                     "social_security_only_temporary_entry_class_visa_holder": (
                         "Axiom input closure default (False): not observed."
                     ),
@@ -354,9 +354,9 @@ def test__given_a_concept_mapping_module__then_only_a_rulespec_path_is_data(
             True,
         ),
         (
-            "packages/microcosm-build/src/microcosm/build/nz/gates.json",
+            "packages/microcosm-build/src/microcosm/build/nz/checks.json",
             {
-                "gates[0].parameters.exemptions": {
+                "checks[0].parameters.exemptions": {
                     "social_security_only_temporary_entry_class_visa_holder": (
                         "Axiom input closure default (False): not observed."
                     ),
@@ -865,15 +865,24 @@ def _is_compiler_identity_field(
     # addressing data, never an entrypoint; the colon separates the key kind
     # from its digest and the digest can happen to start with a letter. A
     # diagnostic reference pins the same identity as its ``ledger_fact_key``.
-    # A composed ``sum`` selector pins a non-empty list of unique aggregate
-    # fact keys under ``ledger_selector.aggregate_fact_key``.
+    # A composed ``sum`` selector or ``scaled_by_ratio`` numerator operand pins
+    # a non-empty list of unique aggregate fact keys under
+    # ``ledger_selector.aggregate_fact_key`` or
+    # ``value_operands[i].aggregate_fact_key``.
     ledger_fact_identity = (
         key in {"aggregate_fact_key", "ledger_fact_key"}
         and isinstance(value, str)
         and re.fullmatch(r"ledger\.[a-z_]+\.v\d+:[0-9a-f]{24}", value) is not None
     ) or (
         key == "aggregate_fact_key"
-        and ancestry[-1:] == ("ledger_selector",)
+        and (
+            ancestry[-1:] == ("ledger_selector",)
+            or (
+                len(ancestry) >= 2
+                and ancestry[-2] == "value_operands"
+                and type(ancestry[-1]) is int
+            )
+        )
         and isinstance(value, list)
         and bool(value)
         and all(
@@ -897,14 +906,14 @@ def _is_compiler_identity_field(
     # A gate's ``parameters.exemptions`` maps exported column names to plain
     # rationale strings (e.g. NZ's ``social_security_only_temporary_entry_class_visa_holder``
     # contains the statutory word ``entry``). Admit only identifier keys at the
-    # exact structural ``gates[i].parameters.exemptions`` path inside
-    # ``gates.json`` whose values are non-empty plain-text rationales that do
+    # exact structural ``checks[i].parameters.exemptions`` path inside
+    # ``checks.json`` whose values are non-empty plain-text rationales that do
     # not look like Python entrypoints.
     gate_exemption_column = (
         resource_path is not None
-        and PurePosixPath(resource_path).name == "gates.json"
+        and PurePosixPath(resource_path).name == "checks.json"
         and len(ancestry) == 4
-        and ancestry[0] == "gates"
+        and ancestry[0] == "checks"
         and type(ancestry[1]) is int
         and ancestry[2] == "parameters"
         and ancestry[3] == "exemptions"

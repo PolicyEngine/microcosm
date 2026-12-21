@@ -88,7 +88,7 @@
       "schema_id": "legacy_json"
     },
     {
-      "path": "gates.json",
+      "path": "checks.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },
@@ -119,6 +119,11 @@
     },
     {
       "path": "hmrc_stamp_tax_facts.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "hmrc_stamp_tax_purchaser_facts.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },

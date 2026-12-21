@@ -1223,7 +1223,9 @@ def test_main_evaluates_the_release_checks_once_and_keeps_every_line(release) ->
         for keyword in assign.value.keywords
         if keyword.arg == "degraded"
     ]
-    assert degraded == "bool(early_terminal_gate_failures)"
+    # An export check whose block waits for the release checks keeps them in
+    # degraded mode too (microcosm#779).
+    assert degraded == "bool(early_terminal_gate_failures) or pending_terminal_blocks"
     assert "early_terminal_gate_failures.extend(release_gate_crashes)" in [
         ast.unparse(statement) for statement in body
     ]

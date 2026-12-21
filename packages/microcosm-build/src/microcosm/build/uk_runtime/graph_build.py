@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from microcosm.build.graph_frames import created_frame
 from microcosm.frame import Frame
 from microcosm.graph import (
     ArtifactOutput,
@@ -47,7 +48,6 @@ from .graph_calibration import (
     uk_calibration_nodes,
 )
 from .graph_evidence import SPINE_BUILD_STATE_TYPE
-from .graph_frames import normalize_create_frame
 from .graph_kernels import UKClaimKernel, UKIdentityKernel
 from .graph_population import (
     UKPoolCheckpointKernel,
@@ -279,15 +279,15 @@ class UKBoundSpineKernel(KernelBase):
     )
 
     def implementation_hash(self) -> str:
+        from microcosm.diagnostics import check_constants
         from microcosm.frame import materialize as frame_materialize
+        from microcosm.frame import table_copies as frame_table_copies
         from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
 
-        from .. import gate_battery, gates, input_mass, trace
+        from .. import gate_battery, gates, graph_frames, input_mass, trace
         from . import (
             content_identity,
-            gate_scopes,
             geographic_clones,
-            graph_frames,
             hmrc_uprating,
         )
 
@@ -297,17 +297,16 @@ class UKBoundSpineKernel(KernelBase):
         # geographic clone count it holds the sidecar's to (geographic_clones),
         # the gate digests it derives through a battery run (gate_battery,
         # gates, with the structural columns the shared input-mass check
-        # skips, input_mass, and trace) over the spine gate scope and its
-        # scoped manifest
-        # (gate_scopes), the create-frame normalisation it shares with the
-        # spine's root (graph_frames, not the spine's kernel module, so an
-        # edit there does not re-key the national line) and the canonical
-        # encoding of its artifacts (microcosm#931).
+        # skips, input_mass, and trace) over the spine part of the check file,
+        # which gate_battery selects, the first frame it builds as the spine's
+        # root does (graph_frames, not the spine's kernel module, so an edit
+        # there does not re-key the national line, and table_copies, which
+        # copies the frame's tables) and the canonical encoding of its
+        # artifacts (microcosm#931).
         return source_hash(
             type(self),
             national_frame,
             calibration_run,
-            gate_scopes,
             geographic_clones,
             release_certification,
             frame_materialize,
@@ -315,10 +314,12 @@ class UKBoundSpineKernel(KernelBase):
             content_identity,
             hmrc_uprating,
             gate_battery,
+            check_constants,
             gates,
             input_mass,
             trace,
             graph_frames,
+            frame_table_copies,
             canonical_json,
         )
 
@@ -338,7 +339,14 @@ class UKBoundSpineKernel(KernelBase):
         provenance = calibration_run.strict_spine_provenance_from_sidecar(
             sidecar_path, sidecar, gate_report_path=context.sources["uk_spine_gates"]
         )
-        created = normalize_create_frame(frame, context)
+        created = created_frame(
+            frame,
+            context.node.outputs,
+            metadata={
+                **frame.metadata,
+                "time_period": str(context.params.get("time_period", "2024")),
+            },
+        )
         return KernelResult(
             frame=created,
             artifacts={

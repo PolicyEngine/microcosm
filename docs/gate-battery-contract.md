@@ -467,13 +467,13 @@ spine's: its preflight node `national.preflight`, and its end node
 in declared order, writing one stage report per stage.
 
 US adoption is in progress (microcosm#1585 item 11), in four steps, and
-`us/checks.json` now declares 152 entries in four parts, one for each US
+`us/checks.json` now declares 154 entries in four parts, one for each US
 build tool: `base` (Route A's base, 37), `pool` (the multispine pool's
-stacked path, 6), `national` (the national release, 80) and `local` (ACS
+stacked path, 7), `national` (the national release, 81) and `local` (ACS
 local, 29). Each entry id still starts with `us_<part>`. The `base`,
 `national` and `local` parts have one stage per place where their tool hands
 its checks evidence, listed in the order the build reaches them
-(microcosm#2172): 36 `base` stages, 77 `national` ones, and 29 `local` ones,
+(microcosm#2172): 36 `base` stages, 78 `national` ones, and 29 `local` ones,
 which are 28 places and `local.finalize`.
 A one-entry stage is named for its entry without the `us_<part>_` prefix,
 such as `base.relationship_inputs`. `base.location` holds the block-location

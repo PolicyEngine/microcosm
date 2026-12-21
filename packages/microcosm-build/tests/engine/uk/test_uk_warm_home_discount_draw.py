@@ -21,7 +21,6 @@ from microcosm.build.uk_runtime.frs_household_draws import (
     add_frs_household_draws,
 )
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
-from microcosm.build.uk_runtime.take_up_contract import load_uk_take_up_contract
 from microcosm.frame import WeightKind
 from microcosm.frame.adapters.policyengine_uk import PolicyEngineUKEngine
 from test_support.microcosm_build.uk_clone_first_frames import clone_first_frame
@@ -72,7 +71,7 @@ def _frame() -> object:
 
 
 def _stored(frame: object) -> object:
-    return add_frs_household_draws(frame, contract=load_uk_take_up_contract())
+    return add_frs_household_draws(frame)
 
 
 def _read(engine, frame, name: str, year: int) -> np.ndarray:

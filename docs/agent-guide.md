@@ -894,6 +894,20 @@ A new model validator also needs an entry in
 document in `test_json_schema_v9.py` (or `test_json_schema.py`) that the schema
 accepts and the models refuse; the diagnostics tests fail until both exist.
 
+## Check results and verification report JSON Schemas
+
+`packages/microcosm-diagnostics/src/microcosm/diagnostics/schemas/check_results.v1.schema.json`
+and `verification_report.v1.schema.json` beside it are generated from
+`CheckResultsV1` and `VerificationReportV1` in `microcosm.diagnostics`. After
+changing either model, regenerate both with
+`uv run --no-sync python tools/generate_check_results_json_schemas.py`. A new
+model validator also needs an entry in `CHECK_RESULTS_V1_JSON_SCHEMA_GAPS` (or
+`VERIFICATION_REPORT_V1_JSON_SCHEMA_GAPS`) and a document in
+`test_check_results_schema.py` (or `test_verification_report_schema.py`) that
+the schema accepts and the models refuse. The check values both files carry
+are defined once, in `microcosm.diagnostics.check_constants`; import them
+rather than spelling them again.
+
 ## Review this guide
 
 Update this guide in the same PR whenever the workspace layout, test
@@ -973,8 +987,14 @@ to the NZ spec or the generator, regenerate the case with
 diff. The extract changes only with its pinned oracle files or the extractor:
 rebuild it with `uv run --no-sync python tools/extract_nz_golden08_oracle.py
 --requests <requests.json> --full-responses <full-responses.json>` from local
-copies of the two pinned files, then regenerate the case. The packaged NZ spec
-remains inactive; real WFF inputs and law certification remain deferred.
+copies of the two pinned files, then regenerate the case. For calibration changes,
+regenerate the [NZ target inventory](nz-calibration-targets.md) with
+`python tools/generate_nz_target_references.py --artifact <pinned Chronicle NZ artifact>`,
+then run `python tools/build_nz_transport_graph.py` and
+`python tools/build_nz_entitlement_graph.py`. Working for Families counts use
+calculated positive entitlement. Keep Accommodation Supplement strictly held
+out of calibration. The golden case covers the AS bridge and provides no
+certification of the WFF calculations.
 
 UK size experiments use `microcosm-build-uk --release-role dense --dataset-households`
 (`tools/build_uk_full.py`; `tools/build_uk_rowwise_candidate.py` is a stub over it)

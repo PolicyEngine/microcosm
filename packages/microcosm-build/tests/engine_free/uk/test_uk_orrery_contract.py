@@ -573,3 +573,92 @@ def test_a_gate_summary_counts_failure_lines_without_carrying_them():
     assert public_summary_findings([{**summary, "data": data}]) == [
         "uk.full.gates.calibrated/gate_report carries gate failure lines"
     ]
+
+
+def test_a_full_gate_summary_lists_every_stage_report_in_one_object():
+    """The full check document holds one report per stage (1.1 · 4). Its
+    summary is still one object: the rows of every stage under
+    ``tables.gates``, in declared order, the counts summed, and each stage's
+    own overview under ``stages``."""
+    from types import SimpleNamespace
+
+    from microcosm.build.uk_runtime.orrery_contract import (
+        _gate_report_summary,
+        public_summary_findings,
+    )
+
+    def outcome(entry_id, stage, status, failures):
+        return {
+            "id": entry_id,
+            "gate": "target_fit",
+            "phase": stage,
+            "criticality": "release_blocking",
+            "status": status,
+            "reason": None,
+            "failures": failures,
+            "evidence_sha256": "0" * 64,
+        }
+
+    def stage_report(stage, outcomes):
+        return {
+            "schema_version": 1,
+            "phase": stage,
+            "gates_manifest_sha256": "1" * 64,
+            "outcomes": outcomes,
+        }
+
+    document = {
+        "schema_version": 2,
+        "kind": "uk_full_gate_report",
+        "sample_fraction": 1.0,
+        "release_candidate": True,
+        "enforcement": {"artifact_permitted": False},
+        "upstream_phase_reports": {
+            "full_preflight": stage_report(
+                "national.preflight",
+                [outcome("uk_support", "national.preflight", "passed", [])],
+            )
+        },
+        "stage_reports": [
+            stage_report(
+                "calibration.end",
+                [outcome("uk_target_fit", "calibration.end", "passed", [])],
+            ),
+            stage_report(
+                "local.end",
+                [
+                    outcome("uk_local_target_fit", "local.end", "failed", ["E1: 3"]),
+                    outcome("uk_local_area_support", "local.end", "passed", []),
+                ],
+            ),
+        ],
+    }
+    data = _gate_report_summary(SimpleNamespace(payload=json.dumps(document).encode()))
+    assert [row["id"] for row in data["tables"]["gates"]] == [
+        "uk_target_fit",
+        "uk_local_target_fit",
+        "uk_local_area_support",
+    ]
+    assert [row["phase"] for row in data["tables"]["gates"]] == [
+        "calibration.end",
+        "local.end",
+        "local.end",
+    ]
+    overview = data["overview"]
+    assert "phase" not in overview and "gates_manifest_sha256" not in overview
+    assert overview["kind"] == "uk_full_gate_report"
+    assert overview["gates"] == 3
+    assert overview["status_counts"]["failed"] == 1
+    assert overview["status_counts"]["passed"] == 2
+    assert [stage["phase"] for stage in overview["stages"]] == [
+        "calibration.end",
+        "local.end",
+    ]
+    assert [stage["gates"] for stage in overview["stages"]] == [1, 2]
+    assert overview["upstream_phases"]["full_preflight"]["phase"] == (
+        "national.preflight"
+    )
+    assert overview["release_candidate"] is True
+    assert "E1: 3" not in json.dumps(data)
+    summary = {"node": "uk.full.gates.end", "artifact": "gate_report"}
+    assert public_summary_findings([{**summary, "data": data}]) == []

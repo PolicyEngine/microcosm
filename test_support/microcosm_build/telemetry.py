@@ -41,6 +41,18 @@ _TRANSITION_STATUSES = {
     "started": "started",
     "running": "started",
 }
+#: The figures the adapter attaches to the end of each step it recorded
+#: (``microcosm.build.stage_resource_use.FIGURE_NAMES``).
+STEP_FIGURE_NAMES = (
+    "tree_peak_footprint_bytes",
+    "main_process_peak_footprint_bytes",
+    "largest_child_peak_footprint_bytes",
+    "main_and_largest_child_peak_footprint_bytes",
+    "tree_cpu_user_seconds",
+    "tree_cpu_system_seconds",
+    "footprint_readings",
+    "wall_seconds",
+)
 #: The adapter's own ``LocalTelemetryEmitter.start``, kept before the shared
 #: fixture replaces it with one that returns a ``FakeTelemetryEmitter``. The
 #: fixture imports this module before it replaces the method. A test of what
@@ -201,6 +213,39 @@ def telemetry_events(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, An
     for message in messages:
         lifecycle.apply(message)
     return lifecycle.events
+
+
+def started_step_ends(
+    events: Sequence[Mapping[str, Any]],
+) -> list[tuple[str, dict[str, Any] | None]]:
+    """Each started step and the details of the stage event that ended it.
+
+    A step starts at a ``started`` stage event and ends at the next
+    ``completed`` or ``failed`` stage event with its ID. The steps are listed
+    in the order they ended, then each step that never ended, with ``None``.
+    """
+    open_steps: list[str] = []
+    ends: list[tuple[str, dict[str, Any] | None]] = []
+    for event in events:
+        if event["event_type"] != "stage":
+            continue
+        stage_id, event_status = event["stage_id"], event["status"]
+        if event_status == "started" and stage_id not in open_steps:
+            open_steps.append(stage_id)
+        elif event_status in {"completed", "failed"} and stage_id in open_steps:
+            open_steps.remove(stage_id)
+            ends.append((stage_id, dict(event["details"])))
+    ends.extend((stage_id, None) for stage_id in open_steps)
+    return ends
+
+
+def steps_without_figures(events: Sequence[Mapping[str, Any]]) -> list[str]:
+    """The started steps whose end carries no figures, or that never ended."""
+    return [
+        stage_id
+        for stage_id, details in started_step_ends(events)
+        if details is None or not set(STEP_FIGURE_NAMES) <= set(details)
+    ]
 
 
 #: Makes the in-memory client of each ``FakeTelemetryEmitter`` built without

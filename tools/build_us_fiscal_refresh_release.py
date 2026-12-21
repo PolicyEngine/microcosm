@@ -75,7 +75,15 @@ import tomllib
 import traceback
 import uuid
 import weakref
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    MutableMapping,
+    Sequence,
+)
 from contextlib import ExitStack, nullcontext
 from datetime import UTC, datetime
 from functools import cache, partial
@@ -391,10 +399,7 @@ from microcosm.build.us_runtime.educational_attainment import (
     us_cps_educational_attainment_signal_gate,
     with_us_cps_educational_attainment,
 )
-from microcosm.build.us_runtime.engine_lifecycle import (
-    EngineVariableModuleScope,
-    release_engine_simulation,
-)
+from microcosm.build.us_runtime.engine_lifecycle import EngineVariableModuleScope
 from microcosm.build.us_runtime.exact_k_ladder import (
     ExactKLadderCalibration,
     assert_exact_k_realized_count,
@@ -444,14 +449,10 @@ from microcosm.build.us_runtime.household_batches import (
     HouseholdBatchPlan,
     assert_group_entities_nest_in_households,
     assert_medicaid_claiming_tax_units_local,
-    automatic_gc_suspended,
     checked_batch_engine,
-    collect_batch_garbage,
-    collect_pass_garbage,
     group_to_household_positions,
     household_batch_plan,
     household_position_batches,
-    one_pass_garbage_collection,
     record_engine_branches,
     refuse_batch_population_aggregates,
     run_input_batches_here,
@@ -459,6 +460,10 @@ from microcosm.build.us_runtime.household_batches import (
 )
 from microcosm.build.us_runtime.household_pass_inputs import (
     us_household_pass_inputs,
+)
+from microcosm.build.us_runtime.immigration import (
+    us_immigration_controls,
+    us_immigration_humanitarian_draw_mask,
 )
 from microcosm.build.us_runtime.input_mass import (
     us_input_mass_totals,
@@ -653,6 +658,7 @@ from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
     US_FISCAL_TARGET_LOSS_WEIGHTING,
     US_FISCAL_TARGET_VALUE_WEIGHT_POWER,
     parse_target_family_loss_multipliers,
+    parse_target_loss_multipliers,
 )
 from microcosm.build.us_runtime.target_loss_weights import (
     fiscal_target_loss_weights as _fiscal_target_loss_weights,
@@ -763,6 +769,13 @@ from microcosm.frame import (
     Weights,
     read_frame_table,
 )
+from microcosm.frame.adapters.engine_release import (
+    automatic_gc_suspended,
+    collect_batch_garbage,
+    collect_pass_garbage,
+    one_pass_garbage_collection,
+    release_engine_simulation,
+)
 from microcosm.frame.adapters.policyengine_us import (
     PolicyEngineUSEngine,
     PolicyEngineUSVariableMetadataIndex,
@@ -850,7 +863,8 @@ POST_EXPORT_RELATIVE_TOLERANCE = 5e-4
 # arm (--dense-default-dataset) therefore FENCES its adult bands — the
 # under-18 pattern extended: the miss ships in the scorecard as a known
 # boundary, never as an enforced contract and never as saturation-as-success.
-# The L0+refit and --exact-k arms pass no fences and keep hard enforcement.
+# The --exact-k arm passes no fences and keeps hard enforcement, and so does
+# the L0+refit arm unless --fence-ssi-adult-bands is set (see below).
 # RE-ADJUDICATES when microcosm#566's damped fixed-point protocol lands.
 _US_DENSE_SSI_FENCE_ADJUDICATION = (
     "Fenced for the --dense-default-dataset arm (microcosm#566/#567): "
@@ -863,8 +877,8 @@ _US_DENSE_SSI_FENCE_ADJUDICATION = (
     "deleted microcosm#463-class loop. This band's miss ships in the "
     "scorecard as a known boundary — never as an enforced contract. "
     "Re-adjudicates when the microcosm#566 damped fixed-point protocol "
-    "lands. The L0+refit and --exact-k arms pass no fences and keep hard "
-    "enforcement."
+    "lands. The --exact-k arm passes no fences and keeps hard enforcement, "
+    "and so does the L0+refit arm unless --fence-ssi-adult-bands is set."
 )
 US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES: dict[str, str] = {
     "18_64": _US_DENSE_SSI_FENCE_ADJUDICATION,
@@ -878,6 +892,44 @@ assert set(US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES) == set(
     "adjudication first: fence it here with its documented reason, or "
     "amend this assertion as the record of the decision to enforce it "
     "on the dense arm too."
+)
+# The L0+refit arm's fence, passed only with --fence-ssi-adult-bands. The 51
+# state SSI recipient totals count children, and a build without the child
+# disability stage (microcosm#453 / PR #509) cannot deliver most under-18
+# recipients: about 80% of the band is missing, on build
+# 12693b9db's dense frame and on the current default alike. A solve that hits
+# the state totals then fills the gap with adult recipients, so the adult
+# bands cannot both land: build 12693b9db's dense frame delivered 18-64 at
+# +21.6% with the state totals hit, where the current default
+# (populace-us-2024-spm-20260915) delivered its adult bands and left the
+# state totals 10.8% short. The sparse cut of build 12693b9db (microcosm#1928,
+# 7 December 2026) accepts the same child gap as the current default, so its adult
+# bands' misses ship in the scorecard with this text instead of failing the
+# build. The stage reached main on 18 December 2026 (microcosm#2166), after
+# the builds this fence was decided for: it RE-ADJUDICATES before a build that
+# carries the stage uses it.
+_US_L0_SSI_FENCE_ADJUDICATION = (
+    "Fenced for the L0+refit arm by --fence-ssi-adult-bands (microcosm#1928, "
+    "7 December 2026), for builds without the child disability stage "
+    "(microcosm#453): such a build cannot deliver most under-18 SSI "
+    "recipients, and a solve that hits the 51 state SSI recipient totals, "
+    "which count children, fills that gap with adult recipients. The "
+    "current default, populace-us-2024-spm-20260915, carries the same child "
+    "gap. This band's miss ships in the scorecard as a known boundary — "
+    "never as an enforced contract. The stage reached main in "
+    "microcosm#2166; the fence re-adjudicates before a build with the stage "
+    "uses it. Without the flag the L0+refit arm keeps hard enforcement; the "
+    "--exact-k arm always does."
+)
+US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES: dict[str, str] = {
+    "18_64": _US_L0_SSI_FENCE_ADJUDICATION,
+    "65_plus": _US_L0_SSI_FENCE_ADJUDICATION,
+}
+assert set(US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES) == set(
+    US_SSI_TAKE_UP_ENFORCED_BAND_KEYS
+), (
+    "The L0+refit fence adjudication must cover exactly the "
+    "normally-enforced SSI bands, as the dense arm's does."
 )
 
 US_FISCAL_TARGET_LOSS_CAP = 1.0
@@ -970,8 +1022,8 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # 11: target-frame checkpoint columns now preserve nullable booleans as
 # canonical bool values plus an explicit uint8 null mask. Older checkpoints
 # cannot attest this lossless physical representation.
-# 12: the identity now carries staged_frame_sha256, a digest of the staged
-# frame handed to the materializer (microcosm#1018), so a staging change that
+# 12: the identity carries staged_frame_sha256, a digest of the staged frame
+# handed to the materializer (microcosm#1018), so a staging change that
 # forgets this bump can no longer reuse stale target columns. Checkpoints
 # written without the digest cannot attest their staged frame.
 # 13: the base simulation runs over household batches and its compilation
@@ -983,9 +1035,16 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # credits, floored at zero and rounded to whole dollars
 # (SOI_DIFFERENCE_CONCEPTS), in place of the positive part of income_tax
 # (microcosm#1539).
-TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 15
+# 16: source-aware humanitarian-stock targets materialize from the paired
+# immigration labels and native ASEC/ACS origin/arrival evidence
+# (microcosm#767); earlier checkpoints cannot attest those per-draw
+# calibration columns or mask semantics.
+TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 16
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
 DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
+# The most selection solves an --l0-target-records search may spend: the
+# solver's own default, passed explicitly so the build records it.
+L0_TARGET_RECORDS_BUDGET_ITERS = 10
 DEFAULT_US_FISCAL_CALIBRATION_EPOCHS = 1_500
 
 
@@ -1717,6 +1776,24 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--target-loss-multiplier",
+        action="append",
+        default=[],
+        metavar="NAME@PERIOD=MULTIPLIER",
+        help=(
+            "Multiply the compiled loss weight of one target, named by its "
+            "diagnostic row name (e.g. irs_soi.ty2022.historic_table_2.us.all."
+            "income_tax_liability_amount@2024=4), by MULTIPLIER before "
+            "calibration (repeatable). Applied after the family multipliers, "
+            "after which the weight vector is renormalized to mean 1. Both "
+            "stages of the L0+refit arm, and the dense arm, use the weights. "
+            "The build fails if NAME@PERIOD matches no compiled target; "
+            "refused with --exact-k, whose loss basis records family "
+            "multipliers only. Multipliers are recorded in the calibration "
+            "diagnostics."
+        ),
+    )
+    parser.add_argument(
         "--l0-refit-lambda-share",
         type=float,
         default=DEFAULT_L0_REFIT_LAMBDA_SHARE,
@@ -1728,11 +1805,32 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "divides the share by the candidate household count and uses the "
             "result as a fixed L0 penalty; the L0+refit arm then refits "
             "ordinary calibration on the households its L0 gates keep. "
+            "With --l0-target-records, that penalty is only the first one the "
+            "household-count search tries. "
             "--dense-default-dataset ignores it. As of 2026-11-15, none of "
             "the US national calibrations that PolicyEngine had tagged in "
             "policyengine/populace-us since 2026-07-01 ran an L0 stage; "
             "docs/us-release-build-rule.md lists the households each one "
             "calibrated."
+        ),
+    )
+    parser.add_argument(
+        "--l0-target-records",
+        type=int,
+        default=None,
+        metavar="HOUSEHOLDS",
+        help=(
+            "L0+refit arm only: the number of households the L0 selection "
+            "should keep. The solver searches the L0 penalty, starting from "
+            "--l0-refit-lambda-share divided by the candidate household "
+            "count, and stops at the first penalty whose selection keeps "
+            "HOUSEHOLDS within 5%%, or at the closest one after at most "
+            f"{L0_TARGET_RECORDS_BUDGET_ITERS} selection solves; the refit "
+            "then calibrates the households it kept. Each try is a full "
+            "selection solve. The build record keeps every penalty tried "
+            "and the households it kept. Without it the fixed penalty sets "
+            "the count. The builder refuses it with --dense-default-dataset "
+            "and with --exact-k."
         ),
     )
     parser.add_argument(
@@ -1773,7 +1871,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "so a delivery miss there ships in the scorecard. The other arms "
             "count a miss of more than 5%% as a release-gate failure, which "
             "fails the build; only an evidence-tier certification, with an "
-            "owner for the miss, can ship it. As of 2026-11-15, every US "
+            "owner for the miss, can ship it, unless the L0+refit arm sets "
+            "--fence-ssi-adult-bands. As of 2026-11-15, every US "
             "national calibration that PolicyEngine had tagged in "
             "policyengine/populace-us since 2026-07-01 came from this arm, "
             "and docs/us-release-build-rule.md lists them. A selection source "
@@ -1782,6 +1881,24 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "solve covers every household the builder loads. The builder "
             "refuses to combine this flag with --exact-k, and the L0+refit "
             "arm runs when the caller sets neither."
+        ),
+    )
+    parser.add_argument(
+        "--fence-ssi-adult-bands",
+        action="store_true",
+        help=(
+            "L0+refit arm only: fence the SSI take-up bands for ages 18-64 "
+            "and 65+ as --dense-default-dataset does, so a delivery miss "
+            "there ships in the scorecard, with the adjudication text, "
+            "instead of failing the build. The state SSI recipient totals "
+            "count children, whom a build without the child disability stage "
+            "(microcosm#453) cannot deliver, so a solve that hits them fills "
+            "the gap with adult recipients; the fence was decided for such "
+            "builds and re-adjudicates before a build with the stage "
+            "(microcosm#2166) uses it. The build and release manifests record "
+            "the fenced bands. The builder refuses it with "
+            "--dense-default-dataset, which fences these bands already, and "
+            "with --exact-k, which keeps hard enforcement."
         ),
     )
     parser.add_argument(
@@ -2289,6 +2406,23 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "--refit-l2-lambda sets the refit stage's penalty, but "
             "--dense-default-dataset has no refit stage (use --l2-lambda)."
         )
+    if args.l0_target_records is not None:
+        if args.dense_default_dataset or args.exact_k is not None:
+            parser.error(
+                "--l0-target-records sets the L0+refit arm's household count: "
+                "--dense-default-dataset keeps every household, and --exact-k "
+                "sets its own count."
+            )
+        if args.l0_target_records <= 0:
+            parser.error("--l0-target-records must be a positive household count.")
+    if args.fence_ssi_adult_bands and (
+        args.dense_default_dataset or args.exact_k is not None
+    ):
+        parser.error(
+            "--fence-ssi-adult-bands fences the L0+refit arm's adult SSI "
+            "bands: --dense-default-dataset fences them already, and --exact-k "
+            "keeps hard enforcement."
+        )
     if not args.no_staging and not args.staging_dir and not args.staging_repo_id:
         # Staging with nowhere to write is a configuration error, not a quiet
         # skip. Turning staging off is an explicit decision, never a side
@@ -2423,8 +2557,16 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         args.target_family_loss_multipliers = parse_target_family_loss_multipliers(
             args.target_family_loss_multiplier
         )
+        args.target_loss_multipliers = parse_target_loss_multipliers(
+            args.target_loss_multiplier
+        )
     except ValueError as error:
         parser.error(str(error))
+    if args.target_loss_multipliers and args.exact_k is not None:
+        parser.error(
+            "--target-loss-multiplier cannot be combined with --exact-k: the "
+            "exact-k ladder's loss basis records family multipliers only."
+        )
     for attribute, flag in _REFERENCE_OPTIONS:
         path = getattr(args, attribute)
         sample_build = None if path is None else _sample_build_holding(path)
@@ -3767,6 +3909,96 @@ def _selection_mass_protection_specs(
             )
         )
     return tuple(specs)
+
+
+def _humanitarian_immigration_stock_specs(
+    *,
+    time_period: int = PERIOD,
+) -> tuple[TargetSpec, ...]:
+    """Return one positive calibration target per manifest humanitarian draw.
+
+    These are builder-owned preservation targets, not Ledger fiscal facts, so
+    the caller adds them only after the fiscal target-parity gate has checked
+    the feed registry. Values and citations come directly from the same
+    immigration source-stage manifest that assigns the person labels.
+    """
+
+    specs: list[TargetSpec] = []
+    for draw in us_immigration_controls().humanitarian:
+        if draw.target <= 0:
+            continue
+        measure = f"humanitarian_immigration_stock.{draw.label.replace(':', '.')}"
+        metadata = {
+            "materializer": "humanitarian_immigration_stock",
+            "measure_mode": "indicator_sum",
+            "target_role": "humanitarian_immigration_stock",
+            "humanitarian_draw": draw.label,
+            "humanitarian_category": draw.category,
+            "humanitarian_status": draw.status,
+            "issue": "PolicyEngine/microcosm#767",
+        }
+        if draw.origin is not None:
+            metadata["humanitarian_origin"] = draw.origin
+        specs.append(
+            TargetSpec(
+                name=measure,
+                entity="household",
+                value=draw.target,
+                measure=measure,
+                period=time_period,
+                source=draw.source,
+                family="humanitarian_immigration_stock",
+                metadata=metadata,
+            )
+        )
+    return tuple(specs)
+
+
+def _materialize_humanitarian_immigration_stock_targets(
+    *,
+    frame: Frame,
+    household: MutableMapping[str, np.ndarray],
+    target_specs: Sequence[TargetSpec],
+    time_period: int = PERIOD,
+) -> None:
+    """Collapse source-aware humanitarian person indicators to households.
+
+    Every mask is person-local (emitted status plus that person's own source
+    evidence), so the base pass may run this per household batch.
+    """
+
+    humanitarian_specs = [
+        spec
+        for spec in target_specs
+        if spec.metadata.get("materializer") == "humanitarian_immigration_stock"
+    ]
+    if not humanitarian_specs:
+        return
+    controls = us_immigration_controls()
+    draws = {draw.label: draw for draw in controls.humanitarian}
+    if len(draws) != len(controls.humanitarian):
+        raise RuntimeError("Humanitarian immigration controls have duplicate draws.")
+    for spec in humanitarian_specs:
+        draw_label = spec.metadata.get("humanitarian_draw")
+        if draw_label not in draws:
+            raise RuntimeError(
+                f"Humanitarian target {spec.name!r} refers to unknown manifest "
+                f"draw {draw_label!r}."
+            )
+        mask = np.asarray(
+            us_immigration_humanitarian_draw_mask(
+                frame,
+                draws[draw_label],
+                time_period=time_period,
+            ),
+            dtype=bool,
+        )
+        if mask.shape != (frame.n("person"),):
+            raise RuntimeError(
+                f"Humanitarian draw {draw_label!r} returned mask shape "
+                f"{mask.shape}; expected {(frame.n('person'),)}."
+            )
+        household[spec.measure] = _collapse_person(frame, mask.astype(np.float64))
 
 
 # The byte framing of _staged_frame_sha256. It is the first field hashed, so a
@@ -5388,9 +5620,12 @@ class _InputRunWorker:
     the keyword arguments the run hands its per-batch function. Each unit is
     then one :meth:`run`: the run's per-batch function
     (:func:`_input_run_batch_function`) on one batch, as the build process
-    runs it. Arguments are unpickled once per worker, so an adapter among
-    them (the other-health-insurance premiums') is this worker's own and
-    serves every batch it runs. (A plain class, for the reason
+    runs it, after the unit's cells (``InputRunUnit.columns``) are set on the
+    batch. Arguments are unpickled once per worker, so an adapter among them
+    (the other-health-insurance premiums') is this worker's own and serves
+    every batch it runs. The local-area release's SSI, Medicaid and SNAP
+    take-up runs (``tools/build_us_acs_local_release.py``) run their batches
+    in these workers too (tracker task 3.1 · 4a). (A plain class, for the reason
     :class:`_ReleaseDryRun` gives.)
     """
 
@@ -5424,6 +5659,8 @@ class _InputRunWorker:
         try:
             with automatic_gc_suspended():
                 batch_frame = self._batches[unit.batch]
+                if unit.columns is not None:
+                    batch_frame = _with_input_run_unit_columns(batch_frame, unit)
                 values = _input_run_batch_function(unit.run)(
                     batch_frame,
                     batch=unit.batch + 1,
@@ -5446,6 +5683,24 @@ class _InputRunWorker:
         return InputRunUnitResult(values=values, failure=None, worker_pid=os.getpid())
 
 
+def _with_input_run_unit_columns(batch_frame: Frame, unit: InputRunUnit) -> Frame:
+    """``batch_frame`` with each of ``unit``'s cells set on its table, in the
+    batch's row order (:meth:`Frame.with_columns`, so the batch frame's
+    tables, which are read-only, are not written into); cells whose length
+    is not the table's are refused (:exc:`RuntimeError`, which the worker
+    returns as the unit's failure)."""
+    for table_name, cells_by_column in unit.columns.items():
+        rows = len(batch_frame.table(table_name))
+        for column, cells in cells_by_column.items():
+            if len(cells) != rows:
+                raise RuntimeError(
+                    f"{unit.describe()} carries {len(cells)} {column} cell(s) "
+                    f"for the {rows} row(s) of its {table_name} table."
+                )
+        batch_frame = batch_frame.with_columns(table_name, **cells_by_column)
+    return batch_frame
+
+
 def _describe_input_run_unit(index: int, unit: InputRunUnit) -> str:
     return unit.describe()
 
@@ -5466,89 +5721,83 @@ def _input_run_batch_frames(frame: Frame, plan: HouseholdBatchPlan) -> Iterator[
 
 
 def _run_input_batches_in_pool(
-    frame: Frame,
-    plan: HouseholdBatchPlan,
+    files: HouseholdBatchFiles,
+    units: Sequence[InputRunUnit],
     place: Callable[[Any], None],
     *,
     run: str,
-    input_run_workers: _InputRunPooling,
-    worker_plan: PooledStagePlan,
+    settings: WorkerPoolSettings,
+    worker_setup: Callable[[Any], None] | None,
     arguments: Mapping[str, Any],
 ) -> WorkerPoolReport:
-    """Run the run's batches in one pool of its own and place their results.
+    """Run one input run's units, one per batch file, in one pool of its own
+    and place their results.
 
-    Each household batch is written once to its own file; each unit is one
-    batch. Results are handed to ``place`` in batch order, with automatic
-    garbage collection suspended, as the run in this process places them;
-    the first failure in batch order is raised as that run would raise it
-    (:func:`_raise_pool_unit_failure`). The batch files are removed when this
-    returns or raises. Returns the pool's report.
+    ``files`` are the run's household batches, written by the caller, who
+    removes them; ``units`` are one per batch, in batch order. The pool runs
+    with ``settings`` (a worker plan's pool settings), with no more workers
+    than units and this process's policyengine-us lock-check record added
+    (:func:`_release_pool_settings`); each worker is this tool's
+    :class:`_InputRunWorker`, built by the shared worker loader
+    (``start_release_tool_worker``) after ``worker_setup``, an importable
+    function or ``None``, is called with the tool the worker loaded.
+    Results are handed to ``place`` in batch order, with automatic garbage
+    collection suspended, as the run in this process places them; the first
+    failure in batch order is raised as that run would raise it
+    (:func:`_raise_pool_unit_failure`). Returns the pool's report.
+
+    The national input runs call this from :func:`_run_input_batches`; the
+    local-area release's SSI, Medicaid and SNAP take-up runs
+    (``tools/build_us_acs_local_release.py``) call it with their own batch
+    files and units (tracker task 3.1 · 4a).
     """
-    n_batches = len(plan.batches)
-    units = tuple(
-        InputRunUnit(
-            run=run,
-            batch=batch,
-            n_batches=n_batches,
-            refuse_population_aggregates=plan.refuse_population_aggregates,
+    n_batches = len(files)
+    if [(unit.run, unit.batch, unit.n_batches) for unit in units] != [
+        (run, batch, n_batches) for batch in range(n_batches)
+    ]:
+        raise ValueError(
+            f"The {INPUT_RUN_LABELS[run]} run's units are not one per batch "
+            f"file, in batch order, of its {n_batches} batch files."
         )
-        for batch in range(n_batches)
+    settings = _release_pool_settings(settings, units=n_batches)
+    print(
+        f"Running the {INPUT_RUN_LABELS[run]} run's {n_batches} household "
+        f"batches on up to {settings.workers} pool worker(s).",
+        flush=True,
     )
-    directory, made_parent = new_household_batch_directory(
-        input_run_workers.batch_parent,
-        prefix=f"{_INPUT_RUN_BATCH_DIRECTORY_PREFIX}{run}-",
-    )
-    remove_batch_files = weakref.finalize(
-        input_run_workers, remove_household_batch_directory, directory, made_parent
-    )
-    try:
-        files = HouseholdBatchFiles(
-            directory,
-            _input_run_batch_frames(frame, plan),
-            label=_input_run_batch_file_label(run),
-            writer=_INPUT_RUN_BATCH_FILE_WRITER,
-        )
-        settings = _release_pool_settings(worker_plan.pool_settings(), units=n_batches)
-        print(
-            f"Running the {INPUT_RUN_LABELS[run]} run's {n_batches} household "
-            f"batches on up to {settings.workers} pool worker(s).",
-            flush=True,
-        )
-        with WorkerPool(
-            settings,
-            unit_function=run_release_tool_unit,
-            initializer=start_release_tool_worker,
-            initargs=(
-                __name__,
-                str(Path(__file__).resolve()),
-                _RELEASE_TOOL_SHA256,
-                input_run_workers.worker_setup,
-                "_InputRunWorker",
-                files.files,
-                run,
-                dict(arguments),
-            ),
-            describe_unit=_describe_input_run_unit,
-            report_hold=partial(_print_pool_hold, f"The {INPUT_RUN_LABELS[run]} run"),
-        ) as pool:
-            # Each result is taken with next() and every reference to it is
-            # dropped before the pool is asked again, as target compilation
-            # does (_compile_targets_in_pool).
-            results = pool.map(units)
-            for _unit in units:
-                result = next(results)
-                if result.failure is not None:
-                    _raise_pool_unit_failure(result.failure)
-                values = result.values
-                del result
-                with automatic_gc_suspended():
-                    place(values)
-                    del values
-                collect_batch_garbage()
-            del results
-        report = pool.report()
-    finally:
-        remove_batch_files()
+    with WorkerPool(
+        settings,
+        unit_function=run_release_tool_unit,
+        initializer=start_release_tool_worker,
+        initargs=(
+            __name__,
+            str(Path(__file__).resolve()),
+            _RELEASE_TOOL_SHA256,
+            worker_setup,
+            "_InputRunWorker",
+            files.files,
+            run,
+            dict(arguments),
+        ),
+        describe_unit=_describe_input_run_unit,
+        report_hold=partial(_print_pool_hold, f"The {INPUT_RUN_LABELS[run]} run"),
+    ) as pool:
+        # Each result is taken with next() and every reference to it is
+        # dropped before the pool is asked again, as target compilation
+        # does (_compile_targets_in_pool).
+        results = pool.map(units)
+        for _unit in units:
+            result = next(results)
+            if result.failure is not None:
+                _raise_pool_unit_failure(result.failure)
+            values = result.values
+            del result
+            with automatic_gc_suspended():
+                place(values)
+                del values
+            collect_batch_garbage()
+        del results
+    report = pool.report()
     collect_pass_garbage()
     return report
 
@@ -5574,7 +5823,10 @@ def _run_input_batches(
     (:func:`_run_input_batches_in_pool`) unless the plan keeps them here. The
     request's ``records`` keep ``{"plan": ..., "pool": ...}`` for the run,
     ``"pool"`` being ``None`` when the batches ran here; a pooled run's record
-    is reported once more when its pool has closed.
+    is reported once more when its pool has closed. A pooled run writes each
+    household batch once to its own file, in a new directory inside the
+    request's ``batch_parent``, and removes that directory when the pool
+    returns or raises.
     ``arguments`` go to every call of ``batch_function``, which must be the
     run's own (:func:`_input_run_batch_function`), since a worker looks it
     up by the run's name.
@@ -5605,15 +5857,41 @@ def _run_input_batches(
             "pool": None,
         }
         return
-    report = _run_input_batches_in_pool(
-        frame,
-        plan,
-        place,
-        run=run,
-        input_run_workers=input_run_workers,
-        worker_plan=worker_plan,
-        arguments=arguments,
+    n_batches = len(plan.batches)
+    directory, made_parent = new_household_batch_directory(
+        input_run_workers.batch_parent,
+        prefix=f"{_INPUT_RUN_BATCH_DIRECTORY_PREFIX}{run}-",
     )
+    remove_batch_files = weakref.finalize(
+        input_run_workers, remove_household_batch_directory, directory, made_parent
+    )
+    try:
+        files = HouseholdBatchFiles(
+            directory,
+            _input_run_batch_frames(frame, plan),
+            label=_input_run_batch_file_label(run),
+            writer=_INPUT_RUN_BATCH_FILE_WRITER,
+        )
+        units = tuple(
+            InputRunUnit(
+                run=run,
+                batch=batch,
+                n_batches=n_batches,
+                refuse_population_aggregates=plan.refuse_population_aggregates,
+            )
+            for batch in range(n_batches)
+        )
+        report = _run_input_batches_in_pool(
+            files,
+            units,
+            place,
+            run=run,
+            settings=worker_plan.pool_settings(),
+            worker_setup=input_run_workers.worker_setup,
+            arguments=arguments,
+        )
+    finally:
+        remove_batch_files()
     record = {"plan": worker_plan.record(), "pool": pool_report_record(report)}
     input_run_workers.records[record_name] = record
     if input_run_workers.report is not None:
@@ -9918,7 +10196,7 @@ def _print_pool_hold(work: str, hold: MemoryHold) -> None:
     """One line, naming ``work``, when a pool starts holding new units for
     lack of free memory, and one when it stops: post-export scoring's, target
     compilation's and each input run's pool, and the local-area release's
-    materialize pool and SSI and Medicaid take-up runs
+    materialize pool and SSI, Medicaid and SNAP take-up runs
     (``tools/build_us_acs_local_release.py``), through ``report_hold``."""
 
     def gibibytes(count: int) -> str:
@@ -10866,6 +11144,12 @@ def _base_simulation_household_columns(
         system=system,
         variable="state_income_tax",
         tax_unit_positions=tax_unit_positions,
+    )
+    _materialize_humanitarian_immigration_stock_targets(
+        frame=frame,
+        household=columns,
+        target_specs=target_specs,
+        time_period=PERIOD,
     )
     # Federal Student Aid portfolio targets (microcosm#1074) read the SCF
     # education-debt stage's stored person balances, not an engine variable:
@@ -15221,6 +15505,25 @@ def _diagnostic_relative_error(diagnostic, failures: list[str]) -> float | None:
     return (final_estimate - target_value) / target_value
 
 
+def _target_loss_target_multipliers_record(
+    multipliers: Mapping[str, float] | None,
+) -> dict[str, object]:
+    """The diagnostics' record of ``--target-loss-multiplier``.
+
+    Empty without multipliers, so a build without the option records what it
+    recorded before; otherwise the multipliers by row name, sorted.
+    """
+
+    if not multipliers:
+        return {}
+    return {
+        "target_loss_target_multipliers": {
+            str(name): float(multiplier)
+            for name, multiplier in sorted(multipliers.items())
+        }
+    }
+
+
 def _write_release_calibration_diagnostics(
     *,
     result,
@@ -15259,12 +15562,16 @@ def _write_release_calibration_diagnostics(
     calibration_runtime: Mapping[str, object] | None = None,
     post_export_scoring: Mapping[str, object] | None = None,
     input_run_workers: Mapping[str, object] | None = None,
+    target_loss_target_multipliers: Mapping[str, float] | None = None,
 ) -> DiagnosticsWriteOutcome:
     """Write calibration diagnostics even when hard release gates fail.
 
     ``input_run_workers`` is each input run's worker plan and pool report
     (``None`` for a run in the build process; :class:`_InputRunPooling`), run
     metadata recorded under ``build.input_run_workers`` when given.
+    ``target_loss_target_multipliers`` (``--target-loss-multiplier``) is
+    recorded only when set (:func:`_target_loss_target_multipliers_record`),
+    so a build without it writes what it wrote before.
     """
     failures = list(gate_failures)
     incumbent_rows = incumbent_diagnostics or {}
@@ -15302,6 +15609,7 @@ def _write_release_calibration_diagnostics(
                 if target_loss_family_multipliers
                 else None
             ),
+            **_target_loss_target_multipliers_record(target_loss_target_multipliers),
             "target_loss_cap": US_FISCAL_TARGET_LOSS_CAP,
             **(
                 {"target_loss_basis": dict(target_loss_basis)}
@@ -22002,8 +22310,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         "national.target_parity",
         EvidenceContext(artifacts={"target_parity_registry": parity_registry}),
     )
-    target_specs = target_registry.specs
-    active_target_registry = TargetRegistry(target_specs, country="us")
+    target_specs = (
+        *target_registry.specs,
+        *_humanitarian_immigration_stock_specs(time_period=PERIOD),
+    )
     # SSI take-up wiring resolves as soon as the registry exists (fail-fast,
     # microcosm#507/#508): the band targets come from the same ledger-fed
     # registry rows the solve enforces, and an invalid delivered-weight
@@ -22454,7 +22764,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         )
     immigration_gate = _national_check(
         "national.immigration_composition",
-        base_frame,
+        EvidenceContext(frame=base_frame, artifacts={"time_period": PERIOD}),
         telemetry=telemetry,
         telemetry_stage="immigration_gate",
         telemetry_message="Immigration composition gate failed.",
@@ -23616,7 +23926,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         else args.l0_refit_lambda_share / float(candidate_households)
     )
     target_loss_weights = _fiscal_target_loss_weights(
-        registry, args.target_family_loss_multipliers
+        registry,
+        args.target_family_loss_multipliers,
+        getattr(args, "target_loss_multipliers", None),
     )
     target_loss_basis = (
         _fiscal_target_loss_basis(
@@ -23654,6 +23966,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             max_weight_ratio=args.max_weight_ratio,
             target_family_loss_multipliers=(
                 dict(args.target_family_loss_multipliers) or None
+            ),
+            **(
+                {"target_loss_multipliers": dict(args.target_loss_multipliers)}
+                if getattr(args, "target_loss_multipliers", None)
+                else {}
             ),
             n_targets=len(registry),
             n_candidate_households=candidate_households,
@@ -23828,7 +24145,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             max_weight_ratio=args.max_weight_ratio,
             seed=args.seed,
             mass="conserve",
+            # With --l0-target-records this fixed penalty is the household-
+            # count search's first try, and the search settles the penalty.
             l0_lambda=float(l0_refit_lambda),
+            target_records=args.l0_target_records,
+            budget_iters=L0_TARGET_RECORDS_BUDGET_ITERS,
             l2_lambda=args.l2_lambda,
             refit_l2_lambda=args.refit_l2_lambda,
             target_loss_weights=target_loss_weights,
@@ -23860,6 +24181,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "refit_initial_loss": _finite_or_none(result.initial_loss),
             "refit_final_loss": _finite_or_none(result.final_loss),
         }
+        if args.l0_target_records is not None:
+            # The household count asked for, and each penalty the search
+            # tried with the households it kept. Recorded only with the flag,
+            # so a run without it keeps the record it had.
+            default_dataset["l0_target_records"] = int(args.l0_target_records)
+            default_dataset["l0_budget_search"] = dict(
+                result.selection.options.get("budget_search") or {}
+            )
     # A calibrated frame built from target_frame by Frame.with_weights (the
     # exact-k result, an L0 selection) shares the target tables' memory with
     # it, so the tables are freed only once both references are gone: drop
@@ -24010,12 +24339,18 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         release_dir=release_dir,
         telemetry=telemetry,
         # The dense arm (--dense-default-dataset) fences its adult bands
-        # per the microcosm#566/#567 fence adjudication; the L0+refit and
-        # --exact-k arms pass no fences and keep hard enforcement.
+        # per the microcosm#566/#567 fence adjudication, and the L0+refit
+        # arm fences them only with --fence-ssi-adult-bands (the parser
+        # refuses that flag beside --exact-k, which keeps hard
+        # enforcement).
         enforcement_fences=(
             US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES
             if args.dense_default_dataset
-            else None
+            else (
+                US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES
+                if args.fence_ssi_adult_bands
+                else None
+            )
         ),
     )
     ssi_take_up_delivery_gate_result = ssi_take_up_delivery.verdict
@@ -24086,11 +24421,16 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # gate that crashed stops the green path as before; in degraded mode
     # (microcosm#547) it records a line instead of masking the earlier
     # failures, and its verdict is None, so the downstream gate-failure
-    # evaluation cannot re-destroy the evidence.
+    # evaluation cannot re-destroy the evidence. A blocking export verdict
+    # that waits for the release checks (``national.release_checks``) to
+    # read it leaves ``early_terminal_gate_failures`` untouched (preserving
+    # single forwarding), so it is tracked separately to keep later checks
+    # in degraded mode.
+    pending_terminal_blocks = False
     health_input_export = _national_waiting_check(
         "national.health_input_export",
         EvidenceContext(frame=export_frame),
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     health_input_gate: GateResult | None = health_input_export.verdict
     if health_input_export.error is not None:
@@ -24100,10 +24440,12 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "recorded instead of masking earlier failures: "
             f"{health_input_export.error_message}"
         )
+    elif health_input_export.blocks:
+        pending_terminal_blocks = True
     reported_coverage_vintage_export = _national_waiting_check(
         "national.reported_coverage_vintage_export",
         EvidenceContext(frame=export_frame),
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     reported_coverage_vintage_gate: GateResult | None = (
         reported_coverage_vintage_export.verdict
@@ -24115,6 +24457,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "mode; recorded instead of masking earlier failures: "
             f"{reported_coverage_vintage_export.error_message}"
         )
+    elif reported_coverage_vintage_export.blocks:
+        pending_terminal_blocks = True
     # The release checks below read the export frame's verdict only when its
     # entry blocks: a sample build lets its failure through; its diagnostics
     # still read it.
@@ -24123,10 +24467,35 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         if reported_coverage_vintage_gate is None
         else reported_coverage_vintage_export.enforced
     )
+    # Calibration can redistribute person stocks even though the persisted
+    # labels remain structurally valid, so the composition contract is
+    # checked again at the delivered weights (microcosm#767). The diagnostics
+    # and manifests record this verdict; the release checks read it only when
+    # its entry blocks, as for the coverage vintage above.
+    immigration_composition_export = _national_waiting_check(
+        "national.immigration_composition_export",
+        EvidenceContext(frame=export_frame, artifacts={"time_period": PERIOD}),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
+    )
+    final_immigration_gate: GateResult | None = immigration_composition_export.verdict
+    if immigration_composition_export.error is not None:
+        final_immigration_gate = None
+        early_terminal_gate_failures.append(
+            "Immigration composition evaluation at delivered weights crashed in "
+            "degraded mode; recorded instead of masking earlier failures: "
+            f"{immigration_composition_export.error_message}"
+        )
+    elif immigration_composition_export.blocks:
+        pending_terminal_blocks = True
+    enforced_final_immigration_gate = (
+        None
+        if final_immigration_gate is None
+        else immigration_composition_export.enforced
+    )
     other_health_insurance_export = _national_waiting_check(
         "national.other_health_insurance_export",
         EvidenceContext(frame=export_frame),
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     if other_health_insurance_export.error is not None:
         early_terminal_gate_failures.append(
@@ -24144,7 +24513,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     esi_premiums_export = _national_waiting_check(
         "national.esi_premiums_export",
         EvidenceContext(frame=export_frame),
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     esi_premiums_export_gate: GateResult | None = esi_premiums_export.verdict
     if esi_premiums_export.error is not None:
@@ -24173,7 +24542,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "period": PERIOD,
             },
         ),
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     infant_support_gate: GateResult | None = infant_support.verdict
     if infant_support.error is not None:
@@ -24218,7 +24587,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # Degraded-mode guard (microcosm#547): telemetry writes locally and
         # sits in the corridor between SSI collection and the diagnostics
         # write. Green path raises as before.
-        if not early_terminal_gate_failures:
+        if not (early_terminal_gate_failures or pending_terminal_blocks):
             raise
         early_terminal_gate_failures.append(
             "Release-gates telemetry crashed in degraded mode; recorded "
@@ -24264,7 +24633,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # pending, an incumbent load/validation crash must record a line and
         # fall back to the no-incumbent gate shape, not mask the failures
         # and destroy the diagnostics artifact. Green path raises as before.
-        if not early_terminal_gate_failures:
+        if not (early_terminal_gate_failures or pending_terminal_blocks):
             raise
         incumbent_diagnostics = {}
         incumbent_diagnostics_path = None
@@ -24334,7 +24703,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                         "health_input_gate": health_input_gate,
                         "base_population_gate": base_population_gate,
                         "incumbent_diagnostics": incumbent_diagnostics,
-                        "immigration_gate": immigration_gate,
+                        "immigration_gate": enforced_final_immigration_gate,
                         "degenerate_input_gate": enforced_degenerate_input_gate,
                         "ecps_parity_gate": enforced_ecps_parity_gate,
                         "hours_worked_gate": hours_worked_gate,
@@ -24352,7 +24721,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 },
             }
         ),
-        degraded=bool(early_terminal_gate_failures),
+        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     early_terminal_gate_failures.extend(release_gate_crashes)
     # The early terminal failures (SSI gates, other-health signal, degraded-
@@ -24395,7 +24764,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         target_profile_gate=target_profile_gate,
         health_input_gate=health_input_gate,
         base_population_gate=base_population_gate,
-        immigration_gate=immigration_gate,
+        immigration_gate=final_immigration_gate,
         hours_worked_gate=hours_worked_gate,
         snap_take_up_gate=snap_take_up_gate,
         eligibility_inputs_gate=eligibility_inputs_gate,
@@ -24425,6 +24794,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         calibration_runtime=calibration_runtime,
         post_export_scoring=post_export_scoring_plan.record(),
         input_run_workers=input_run_pooling.records,
+        target_loss_target_multipliers=getattr(args, "target_loss_multipliers", None),
     )
     # Terminal-gate batching: evaluate EVERY terminal gate
     # group and raise once with the full failure list, instead of aborting at
@@ -24978,7 +25348,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "ssi_take_up_delivery_gate_result": ssi_take_up_delivery_gate_result,
                 "health_input_gate": health_input_gate,
                 "base_population_gate": base_population_gate,
-                "immigration_gate": immigration_gate,
+                "immigration_gate": final_immigration_gate,
                 "degenerate_input_gate": degenerate_input_gate,
                 "ecps_parity_gate": enforced_ecps_parity_gate,
                 "hours_worked_gate": hours_worked_gate,
@@ -25496,7 +25866,7 @@ def _certify_us_build(
     ssi_take_up_delivery_gate_result = gates["ssi_take_up_delivery_gate_result"]
     health_input_gate = gates["health_input_gate"]
     base_population_gate = gates["base_population_gate"]
-    immigration_gate = gates["immigration_gate"]
+    final_immigration_gate = gates["immigration_gate"]
     degenerate_input_gate = gates["degenerate_input_gate"]
     enforced_ecps_parity_gate = gates["ecps_parity_gate"]
     hours_worked_gate = gates["hours_worked_gate"]
@@ -25962,7 +26332,7 @@ def _certify_us_build(
         health_input_gate=health_input_gate,
         base_population_gate=base_population_gate,
         incumbent_diagnostics=incumbent_diagnostics,
-        immigration_gate=immigration_gate,
+        immigration_gate=final_immigration_gate,
         degenerate_input_gate=degenerate_input_gate,
         ecps_parity_gate=enforced_ecps_parity_gate,
         hours_worked_gate=hours_worked_gate,

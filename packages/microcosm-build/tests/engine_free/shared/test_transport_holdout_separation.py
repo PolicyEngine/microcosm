@@ -314,7 +314,15 @@ def test_packaged_precalibration_stages_pass_the_stage_guard(country):
     """
 
     stages = compose_module._precalibration_stages(load_transport_spec(country))
-    expected = {"income_tax_schedule_1", "main_benefits_rates", "nz_super"}
+    expected = {
+        "income_tax_schedule_1",
+        "main_benefits_rates",
+        "nz_super",
+        "family_tax_credits_best_start",
+        "family_tax_credits",
+        "individual_credits",
+        "winter_energy_payment",
+    }
     assert set(stages) == (expected if country == "nz" else set())
 
 

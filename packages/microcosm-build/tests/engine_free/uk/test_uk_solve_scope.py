@@ -388,15 +388,17 @@ def test_the_gate_only_set_is_the_gate_registers_in_lockstep():
             resource = (entry.parameters or {}).get(key)
             if resource is not None:
                 named.setdefault(resource, set()).add(entry.phase)
-    # Each gate-only register is a gate's own register, read at the terminal
-    # phase only. The degenerate register is a gate register too, but stays
+    # Each gate-only register is a gate's own register, read at an end stage
+    # only. The degenerate register is a gate register too, but stays
     # solve-scoped by ruling: the release contract pins its digest.
     assert set(named) - UK_GATE_ONLY_RESOURCES == {
         "degenerate_reviewed_exclusions.json"
     }
     assert UK_GATE_ONLY_RESOURCES <= set(named)
     for resource in UK_GATE_ONLY_RESOURCES:
-        assert named[resource] == {"terminal"}, resource
+        assert {stage.rpartition(".")[2] for stage in named[resource]} == {"end"}, (
+            resource
+        )
 
 
 def test_the_solve_reuse_refusal_reads_every_gate_only_register():
@@ -471,7 +473,10 @@ def test_every_gate_reading_a_gate_only_register_is_terminal():
     for entry in country_spec.load_country_spec("uk").gates.gates:
         if entry.gate in gates:
             phases.setdefault(entry.gate, set()).add(entry.phase)
-    assert phases and all(found == {"terminal"} for found in phases.values()), phases
+    assert phases and all(
+        {stage.rpartition(".")[2] for stage in found} == {"end"}
+        for found in phases.values()
+    ), phases
 
 
 # ---------------------------------------------------------------------------
@@ -499,7 +504,7 @@ def test_fingerprint_excluding_refuses_what_it_cannot_honour():
     with pytest.raises(ValueError, match="country_package.json"):
         spec.fingerprint_excluding({"country_package.json"})
     with pytest.raises(TypeError, match="collection"):
-        spec.fingerprint_excluding("gates.json")
+        spec.fingerprint_excluding("checks.json")
     # The excluded names are bound: another set is another fingerprint, and
     # excluding nothing is not the full fingerprint.
     assert spec.fingerprint_excluding(()) != spec.fingerprint
@@ -521,7 +526,7 @@ def test_fingerprint_excluding_refuses_what_it_cannot_honour():
     # every resource hashed by its bytes is another fingerprint.
     assert spec.fingerprint_excluding(excluded) != solve
     with pytest.raises(ValueError, match="have no content hash"):
-        spec.fingerprint_excluding(excluded, by_content={"gates.json"})
+        spec.fingerprint_excluding(excluded, by_content={"checks.json"})
     with pytest.raises(ValueError, match="both excluded and hashed by content"):
         spec.fingerprint_excluding(excluded | by_content, by_content=by_content)
     with pytest.raises(TypeError, match="collection"):
@@ -993,7 +998,16 @@ _POST_SOLVE_LEAVES = frozenset(
     {
         "microcosm.build.uk_runtime.household_land_leaf",
         "microcosm.build.uk_runtime.household_land_overlay",
+        # The main-home purchase report (microcosm#1521, workstream 6). The
+        # rule it reads, purchase_probability, is the property purchases
+        # spine stage's too, so the solve reaches that module.
+        "microcosm.build.uk_runtime.purchase_report_leaf",
     }
+)
+#: The leaves the dense line composes, which reach every module above.
+_POST_SOLVE_LEAF_ROOTS = (
+    "microcosm.build.uk_runtime.household_land_leaf",
+    "microcosm.build.uk_runtime.purchase_report_leaf",
 )
 
 
@@ -1117,14 +1131,14 @@ def _import_closure(roots) -> set[str]:
 
 
 def test_no_solve_module_reaches_a_post_solve_leaf():
-    """The household land leaf and the overlay it calls (microcosm#1521) are
+    """The household land leaf and the overlay it calls, and the purchase
+    probability leaf and the probability it calls (microcosm#1521), are
     outside every import chain of the solve's modules, so no solve kernel can
-    read the land model; the leaf itself reaches the overlay (the control)."""
+    read the land model or the probability; the leaves themselves reach both
+    (the control)."""
     roots = (*UK_TARGET_COMPILE_MODULE_NAMES, *_SOLVE_MODULES)
     assert all(_source_of(name) is not None for name in roots)
     solve = _import_closure(roots)
     assert "microcosm.build.uk_runtime.graph_terminal" in solve
     assert not solve & _POST_SOLVE_LEAVES, sorted(solve & _POST_SOLVE_LEAVES)
-    assert _POST_SOLVE_LEAVES <= _import_closure(
-        ("microcosm.build.uk_runtime.household_land_leaf",)
-    )
+    assert _POST_SOLVE_LEAVES <= _import_closure(_POST_SOLVE_LEAF_ROOTS)

@@ -46,13 +46,14 @@ from __future__ import annotations
 import hashlib
 import json
 from argparse import ArgumentParser, Namespace
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from microcosm.build.chronicle_epoch import (
     ACCEPTED_CONSUMER_ARTIFACT_SCHEMA_VERSIONS,
+    FACT_KEY_EPOCH_LABELS,
     MICROCOSM_CONSUMER_ARTIFACT_SCHEMA_VERSION,
     consumer_artifact_schema_epoch,
     describe_accepted_consumer_artifact_schema_versions,
@@ -60,6 +61,7 @@ from microcosm.build.chronicle_epoch import (
     feed_undeclared_fact_key_domains,
     is_accepted_consumer_artifact_schema_version,
     require_accepted_consumer_fact_schema_versions,
+    row_fact_key_epochs,
 )
 
 __all__ = [
@@ -165,6 +167,14 @@ class LedgerConsumerArtifact:
     published: an ``assertion`` field is validated when present and never
     fabricated when absent (missing means observation-by-default to readers).
 
+    ``facts`` holds the rows the reader kept (``keep_fact`` of
+    :func:`load_ledger_consumer_artifact`; every row when it is unset).
+    ``fact_row_count``, ``fact_schema_versions``, ``fact_key_epochs`` and
+    ``undeclared_fact_key_domains`` describe every row of the file, kept or
+    not: the loader stores them as it reads, so the pin checks and
+    :meth:`provenance` read the file a reader that keeps fewer rows was given.
+    An artifact built without them describes its ``facts``.
+
     The class name is ledger-era and stays: renaming an exported symbol
     Microcosm's tools and experiments import buys nothing the alias in
     :mod:`microcosm.build` does not, and chronicle#143 migrates identities,
@@ -176,11 +186,42 @@ class LedgerConsumerArtifact:
     facts_sha256: str
     manifest: dict[str, Any] | None = None
     manifest_sha256: str | None = None
+    #: Number of consumer fact rows in the file.
+    fact_row_count: int = None  # type: ignore[assignment]
+    #: Distinct per-row ``schema_version`` values in the file, sorted.
+    #: Reported verbatim; the loader does not check them (see
+    #: :func:`_checked_fact_rows`). :func:`validate_chronicle_feed_pin` and the
+    #: UK and US builds' checks (:func:`validate_pinned_row_contracts`) hold
+    #: them to a reviewed pin and the declared row contracts. Empty when no
+    #: row declares one; more than one entry when a feed mixes producers.
+    fact_schema_versions: tuple[str, ...] = None  # type: ignore[assignment]
+    #: Epoch labels observed across the file's Chronicle fact keys. Empty
+    #: when the feed carries only Microcosm-minted keys, and both epochs when
+    #: a cutover-window feed mixes ledger-era history with chronicle-era
+    #: rows. A Chronicle-namespace key whose exact spelling is undeclared
+    #: appears as ``"undeclared"``: reported, never folded into an era it was
+    #: not declared for.
+    fact_key_epochs: tuple[str, ...] = None  # type: ignore[assignment]
+    #: Chronicle-namespace key domains the declaration table lacks. Normally
+    #: empty. A non-empty tuple means the feed carried a spelling this build
+    #: was not told about, and names it, so the manifest says *what* went
+    #: unrecognised instead of only that something did.
+    undeclared_fact_key_domains: tuple[str, ...] = None  # type: ignore[assignment]
 
-    @property
-    def fact_row_count(self) -> int:
-        """Number of consumer fact rows in the feed."""
-        return len(self.facts)
+    def __post_init__(self) -> None:
+        described = {
+            "fact_row_count": lambda: len(self.facts),
+            "fact_schema_versions": lambda: consumer_fact_schema_versions_of(
+                self.facts
+            ),
+            "fact_key_epochs": lambda: feed_fact_key_epochs(self.facts),
+            "undeclared_fact_key_domains": lambda: feed_undeclared_fact_key_domains(
+                self.facts
+            ),
+        }
+        for name, describe in described.items():
+            if getattr(self, name) is None:
+                object.__setattr__(self, name, describe())
 
     @property
     def schema_version(self) -> str | None:
@@ -194,40 +235,6 @@ class LedgerConsumerArtifact:
     def schema_epoch(self) -> str | None:
         """``"ledger"`` or ``"chronicle"`` for the declared schema id."""
         return consumer_artifact_schema_epoch(self.schema_version)
-
-    @property
-    def fact_key_epochs(self) -> tuple[str, ...]:
-        """Epoch labels observed across the feed's Chronicle fact keys.
-
-        Empty when the feed carries only Microcosm-minted keys, and both
-        epochs when a cutover-window feed mixes ledger-era history with
-        chronicle-era rows. A Chronicle-namespace key whose exact spelling is
-        undeclared appears as ``"undeclared"`` — reported, never folded into
-        an era it was not declared for.
-        """
-        return feed_fact_key_epochs(self.facts)
-
-    @property
-    def undeclared_fact_key_domains(self) -> tuple[str, ...]:
-        """Chronicle-namespace key domains the declaration table lacks.
-
-        Normally empty. A non-empty tuple means the feed carried a spelling
-        this build was not told about, and names it, so the manifest says
-        *what* went unrecognised instead of only that something did.
-        """
-        return feed_undeclared_fact_key_domains(self.facts)
-
-    @property
-    def fact_schema_versions(self) -> tuple[str, ...]:
-        """Distinct per-row ``schema_version`` values in the feed, sorted.
-
-        Reported verbatim; the loader does not check them (see
-        :func:`_load_fact_rows`). :func:`validate_chronicle_feed_pin` and the
-        UK and US builds' checks (:func:`validate_pinned_row_contracts`) hold
-        them to a reviewed pin and the declared row contracts. Empty when no
-        row declares one; more than one entry when a feed mixes producers.
-        """
-        return consumer_fact_schema_versions_of(self.facts)
 
     def provenance(self) -> dict[str, Any]:
         """Chronicle-artifact identity block for build and release manifests.
@@ -369,6 +376,7 @@ def load_ledger_consumer_artifact(
     expected_manifest_sha256: str | None = None,
     feed_pin: Mapping[str, Any] | None = None,
     lexical_floats: bool = False,
+    keep_fact: Callable[[dict[str, Any]], bool] | None = None,
 ) -> LedgerConsumerArtifact:
     """Load a Ledger consumer artifact directory or bare consumer-facts file.
 
@@ -380,6 +388,13 @@ def load_ledger_consumer_artifact(
     the manifest integrity checks or either optional hash check.
     ``lexical_floats=True`` retains numeric tokens for factor verification;
     otherwise JSON decimals load as plain ``float`` instances.
+
+    ``keep_fact``, when given, is called once on every row, in file order,
+    after the row is checked, and the artifact holds only the rows it
+    accepts. Every row is still read and checked, the hash, pin and manifest
+    checks run as without it, and the row count, row contracts and key
+    domains the artifact reports are the whole file's. A file whose rows it
+    drops all is not refused as empty; a file with no rows is.
     """
     artifact_path = Path(path)
     if not artifact_path.exists():
@@ -433,9 +448,11 @@ def load_ledger_consumer_artifact(
     # Without a full pin, reject known digest mismatches before parsing rows.
     artifact = None
     if feed_pin is not None:
-        artifact = LedgerConsumerArtifact(
-            path=artifact_path,
-            facts=_load_fact_rows(facts_path, lexical_floats=lexical_floats),
+        artifact = _artifact_from_rows(
+            artifact_path,
+            _load_fact_rows(
+                facts_path, lexical_floats=lexical_floats, keep_fact=keep_fact
+            ),
             facts_sha256=facts_sha256,
             manifest=manifest,
             manifest_sha256=manifest_sha256,
@@ -459,14 +476,37 @@ def load_ledger_consumer_artifact(
             )
 
     if artifact is None:
-        artifact = LedgerConsumerArtifact(
-            path=artifact_path,
-            facts=_load_fact_rows(facts_path, lexical_floats=lexical_floats),
+        artifact = _artifact_from_rows(
+            artifact_path,
+            _load_fact_rows(
+                facts_path, lexical_floats=lexical_floats, keep_fact=keep_fact
+            ),
             facts_sha256=facts_sha256,
             manifest=manifest,
             manifest_sha256=manifest_sha256,
         )
     return artifact
+
+
+def _artifact_from_rows(
+    path: Path,
+    rows: _FactRows,
+    *,
+    facts_sha256: str,
+    manifest: dict[str, Any] | None,
+    manifest_sha256: str | None,
+) -> LedgerConsumerArtifact:
+    return LedgerConsumerArtifact(
+        path=path,
+        facts=rows.kept,
+        facts_sha256=facts_sha256,
+        manifest=manifest,
+        manifest_sha256=manifest_sha256,
+        fact_row_count=rows.row_count,
+        fact_schema_versions=rows.schema_versions,
+        fact_key_epochs=rows.fact_key_epochs,
+        undeclared_fact_key_domains=rows.undeclared_fact_key_domains,
+    )
 
 
 def add_ledger_artifact_args(parser: ArgumentParser) -> None:
@@ -510,55 +550,115 @@ def resolve_ledger_artifact(args: Namespace) -> LedgerConsumerArtifact | None:
     )
 
 
+@dataclass(frozen=True)
+class _FactRows:
+    """The rows a reader kept, and what every row of the file carried."""
+
+    kept: tuple[dict[str, Any], ...]
+    row_count: int
+    schema_versions: tuple[str, ...]
+    fact_key_epochs: tuple[str, ...]
+    undeclared_fact_key_domains: tuple[str, ...]
+
+
 def _load_fact_rows(
-    path: Path, *, lexical_floats: bool = False
-) -> tuple[dict[str, Any], ...]:
-    rows: list[dict[str, Any]] = []
+    path: Path,
+    *,
+    lexical_floats: bool = False,
+    keep_fact: Callable[[dict[str, Any]], bool] | None = None,
+) -> _FactRows:
+    kept: list[dict[str, Any]] = []
+    schema_versions: set[str] = set()
+    row_count = 0
+
+    def checked_rows(file) -> Iterator[dict[str, Any]]:
+        nonlocal row_count
+        for row in _checked_fact_rows(file, lexical_floats=lexical_floats):
+            row_count += 1
+            if row.get("schema_version") is not None:
+                schema_versions.add(str(row["schema_version"]))
+            if keep_fact is None or keep_fact(row):
+                kept.append(row)
+            yield row
+
     with path.open() as file:
-        for line_number, line in enumerate(file, start=1):
-            stripped = line.strip()
-            if not stripped:
-                continue
-            try:
-                row = json.loads(
-                    stripped, parse_float=LexicalFloat if lexical_floats else float
-                )
-            except json.JSONDecodeError as exc:
-                raise ValueError(
-                    f"Invalid Ledger facts JSONL row {line_number}: {exc.msg}"
-                ) from exc
-            if not isinstance(row, dict):
-                raise ValueError(
-                    f"Invalid Chronicle facts JSONL row {line_number}: expected "
-                    f"object, got {type(row).__name__}."
-                )
-            # A per-row ``schema_version`` is carried here, not checked. This
-            # loader also serves feeds loaded by path for diagnostics and
-            # experiments, and bare feeds with no manifest, some stamped from
-            # namespaces that are neither era (the July 2026 US fiscal-refresh
-            # feed, consumer_facts_buildn_v9_4.jsonl, mixes
-            # 'arch.consumer_fact.v1' with 'ledger.consumer_fact.v1'). The
-            # observed ids are reported through
-            # :attr:`LedgerConsumerArtifact.fact_schema_versions`; the checks
-            # that hold a reviewed feed to its pin refuse an undeclared one:
-            # :func:`validate_chronicle_feed_pin` for a full pin, and
-            # :func:`validate_pinned_row_contracts` in the UK and US builds,
-            # which hold their feeds to committed pins by digest.
-            assertion = row.get("assertion", DEFAULT_LEDGER_ASSERTION)
-            if assertion not in ALLOWED_LEDGER_ASSERTIONS:
-                raise ValueError(
-                    f"Ledger facts JSONL row {line_number} has unsupported "
-                    f"assertion {assertion!r}; expected one of "
-                    f"{sorted(ALLOWED_LEDGER_ASSERTIONS)}."
-                )
-            # Do not stamp the default onto rows that omit the field: legacy
-            # feeds predate the assertion schema, and fabricating the key
-            # would make downstream assertion checks treat unlabeled
-            # publisher projections as mistyped observations.
-            rows.append(row)
-    if not rows:
+        fact_key_epochs, undeclared_domains = _key_domains_of_rows(checked_rows(file))
+    if not row_count:
         raise ValueError(f"Ledger facts feed is empty: {path}")
-    return tuple(rows)
+    return _FactRows(
+        kept=tuple(kept),
+        row_count=row_count,
+        schema_versions=tuple(sorted(schema_versions)),
+        fact_key_epochs=fact_key_epochs,
+        undeclared_fact_key_domains=undeclared_domains,
+    )
+
+
+def _key_domains_of_rows(
+    rows: Iterable[Any],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The fact-key epochs and undeclared key domains of ``rows``, in one pass.
+
+    Equal to ``(feed_fact_key_epochs(rows), feed_undeclared_fact_key_domains(rows))``
+    on the same rows, read once, so the loader can describe a file whose
+    rows it does not keep.
+    """
+
+    epochs: set[str] = set()
+    undeclared: set[str] = set()
+    for row in rows:
+        epochs |= row_fact_key_epochs(row)
+        undeclared.update(feed_undeclared_fact_key_domains((row,)))
+    return (
+        tuple(label for label in FACT_KEY_EPOCH_LABELS if label in epochs),
+        tuple(sorted(undeclared)),
+    )
+
+
+def _checked_fact_rows(file, *, lexical_floats: bool) -> Iterator[dict[str, Any]]:
+    """Each nonblank row of a facts file, parsed and checked, in file order."""
+
+    for line_number, line in enumerate(file, start=1):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            row = json.loads(
+                stripped, parse_float=LexicalFloat if lexical_floats else float
+            )
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"Invalid Ledger facts JSONL row {line_number}: {exc.msg}"
+            ) from exc
+        if not isinstance(row, dict):
+            raise ValueError(
+                f"Invalid Chronicle facts JSONL row {line_number}: expected "
+                f"object, got {type(row).__name__}."
+            )
+        # A per-row ``schema_version`` is carried here, not checked. This
+        # loader also serves feeds loaded by path for diagnostics and
+        # experiments, and bare feeds with no manifest, some stamped from
+        # namespaces that are neither era (the July 2026 US fiscal-refresh
+        # feed, consumer_facts_buildn_v9_4.jsonl, mixes
+        # 'arch.consumer_fact.v1' with 'ledger.consumer_fact.v1'). The
+        # observed ids are reported through
+        # :attr:`LedgerConsumerArtifact.fact_schema_versions`; the checks
+        # that hold a reviewed feed to its pin refuse an undeclared one:
+        # :func:`validate_chronicle_feed_pin` for a full pin, and
+        # :func:`validate_pinned_row_contracts` in the UK and US builds,
+        # which hold their feeds to committed pins by digest.
+        assertion = row.get("assertion", DEFAULT_LEDGER_ASSERTION)
+        if assertion not in ALLOWED_LEDGER_ASSERTIONS:
+            raise ValueError(
+                f"Ledger facts JSONL row {line_number} has unsupported "
+                f"assertion {assertion!r}; expected one of "
+                f"{sorted(ALLOWED_LEDGER_ASSERTIONS)}."
+            )
+        # Do not stamp the default onto rows that omit the field: legacy
+        # feeds predate the assertion schema, and fabricating the key
+        # would make downstream assertion checks treat unlabeled
+        # publisher projections as mistyped observations.
+        yield row
 
 
 def _sha256_file(path: Path) -> str:

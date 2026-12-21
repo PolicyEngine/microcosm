@@ -78,7 +78,9 @@ SHADOW_PARTS = ("pool",)
 #: shadow sentence moved every part's manifest digest and fingerprint
 #: (review of #1635, round 3). One check file per country (1.1 · 4) moved
 #: them all: a part's stages are named part.step, its entries' keys are
-#: check and stage, and its policy line names the part.
+#: check and stage, and its policy line names the part. The pool's
+#: immigration check and the national and local parts' humanitarian bands
+#: moved those three parts (#779).
 PART_PINS: dict[str, dict[str, str]] = {
     "base": {
         # Moved by the child-support channel floor (0.002 to 0.001, #1676),
@@ -99,13 +101,13 @@ PART_PINS: dict[str, dict[str, str]] = {
     "pool": {
         # Moved by the policy text's rewrite (review of #2023).
         "gates_manifest_sha256": (
-            "7f6a0fe61e95f9c69330939a737a8470c1c892acbe402c917005fc1d8bcd1d94"
+            "ed2fdcaedd60fb690a9e4250494fcf38034f3e70f25fa69b58db5e8f17bf67bd"
         ),
         "policy_sha256": (
-            "1f5ae120a39b09f221f39dfdaf0cec2ee0ca39c6f7646dd6c137881f41855c6c"
+            "a3fb0f8bd32d6f03b2016bcf9137fe20796eb9989b9cca37d53117a00adfb993"
         ),
         "spec_fingerprint": (
-            "c1357d096a297b2bae4eb6a23855e362a5bf2c22e73bbec403f2471a34cc83e3"
+            "897a9cfd9514dfc18ceb35970ce4cec098618067c4a6f17ebab0aec4f5ea6a1b"
         ),
     },
     "national": {
@@ -124,14 +126,21 @@ PART_PINS: dict[str, dict[str, str]] = {
         # national line's current build on the shared rule (microcosm#2088),
         # then by its values, structural columns and summed term (María's
         # ruling of 16 December 2026).
+        # Moved by the humanitarian immigration target band on
+        # us_national_immigration_composition and the delivered-weight
+        # terminal entry us_national_immigration_composition_export
+        # (microcosm#767).
+        # Moved by 1.1 · 4's second part: the entries a sample build may fail
+        # are declared size-dependent, and the release checks' three target
+        # fits are entries of their own.
         "gates_manifest_sha256": (
-            "497ac8b2e46a9bc86f9fa8a0725d048e4ce098c7d694aaeb0e8680887a7633b9"
+            "93042770cc53be0a371c1baa379cd57dc368b799989201b26b968408bff6e760"
         ),
         "policy_sha256": (
-            "94cce5a6dbfb378ca4d162a83fd08908df7592fdb3d58fdc7f58feb1840aba7b"
+            "458e44312f8486178fc70edf4875d178eece91c891d34122f05b77410a075b35"
         ),
         "spec_fingerprint": (
-            "1bdc8fb8bedacea638e1bfee82bf6cbfb45a6b331472c248d936d87a1c824344"
+            "efd3962a12d303bd8c91a2fde1c7ccea12152d022df539c41f4fa3c9c35c7b56"
         ),
     },
     "local": {
@@ -147,13 +156,13 @@ PART_PINS: dict[str, dict[str, str]] = {
         # entry (microcosm#1712 part B), and by the take-up gate's ACS SNAP
         # share band leaving it (review of #2135).
         "gates_manifest_sha256": (
-            "b2c6f09bc8cc100b0393bd8f2bd6c66375f997c5120a04f8407f67f92e5d2010"
+            "7cb92375745b13ec967a7cbd272874517e8ab828733562147f1fa2a56752300f"
         ),
         "policy_sha256": (
-            "8b965f99c8289cb6718eac8c628e6c64a09c3e56c7764d452ba518b1d4c65ebe"
+            "31109319cf394e7ef8adb46861f4194b73dcbff77a2632abf99b39560105ab20"
         ),
         "spec_fingerprint": (
-            "449ce9176cc7f8046adade3047f81424835f9bbf902da470dd12c1e5e3be6590"
+            "51dd0ea70c07adb668ec689911f972c9c1b350d9cee5b6300eee5152c2aaace6"
         ),
     },
 }

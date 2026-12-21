@@ -258,6 +258,19 @@ def test_authored_imputation_sha256_fields_are_assets_or_policy_identity(
                 ]["sha256"]
             ),
         ),
+        (
+            (
+                "transfer_execution",
+                "structural_target_policies",
+                "taxable_federal_pension_income",
+                "sha256",
+            ),
+            str(
+                imputation["transfer_execution"]["structural_target_policies"][
+                    "taxable_federal_pension_income"
+                ]["sha256"]
+            ),
+        ),
     ]
     assert len(asset_pins) == 2
     assert set(asset_pins) == {

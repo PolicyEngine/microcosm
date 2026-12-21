@@ -908,7 +908,10 @@ def test_dense_ssi_fences_cover_the_enforced_bands_and_cite_the_adjudication() -
         assert "microcosm#508" in text, band
         assert "Re-adjudicates" in text, band
         assert "--dense-default-dataset arm" in text, band
-        assert "The L0+refit and --exact-k arms pass no fences" in text, band
+        assert (
+            "The --exact-k arm passes no fences and keeps hard enforcement, and "
+            "so does the L0+refit arm unless --fence-ssi-adult-bands is set"
+        ) in text, band
         # The text names arms by builder flag, not by the retired
         # "dense diagnostic" and "sparse certified default" labels.
         assert "diagnostic arm" not in text, band
@@ -925,11 +928,13 @@ def test_dense_ssi_fences_cover_the_enforced_bands_and_cite_the_adjudication() -
         assert "oscillat" not in source_path.read_text().lower(), source_path
 
 
-def test_ssi_delivery_fences_are_passed_on_the_dense_arm_only() -> None:
-    """The L0+refit and --exact-k arms must keep hard enforcement: structurally,
-    main()'s single _enforce_ssi_take_up_delivery call may pass the fence
-    table only under args.dense_default_dataset, with None otherwise (the
-    #443 AST-guard pattern)."""
+def test_ssi_delivery_fences_follow_the_arm_and_the_l0_flag() -> None:
+    """The --exact-k arm, and the L0+refit arm without --fence-ssi-adult-bands,
+    must keep hard enforcement: structurally, main()'s single
+    _enforce_ssi_take_up_delivery call passes the dense table under
+    args.dense_default_dataset, the L0+refit table under
+    args.fence_ssi_adult_bands, and None otherwise (the #443 AST-guard
+    pattern); the parser refuses the flag beside --exact-k."""
     import ast
 
     builder = _load_builder_module()
@@ -954,7 +959,133 @@ def test_ssi_delivery_fences_are_passed_on_the_dense_arm_only() -> None:
     assert getattr(value.test.value, "id", "") == "args"
     assert value.test.attr == "dense_default_dataset"
     assert getattr(value.body, "id", "") == "US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES"
-    assert isinstance(value.orelse, ast.Constant) and value.orelse.value is None
+    nested = value.orelse
+    assert isinstance(nested, ast.IfExp), "the L0+refit fence must be flag-gated"
+    assert isinstance(nested.test, ast.Attribute)
+    assert getattr(nested.test.value, "id", "") == "args"
+    assert nested.test.attr == "fence_ssi_adult_bands"
+    assert getattr(nested.body, "id", "") == "US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES"
+    assert isinstance(nested.orelse, ast.Constant) and nested.orelse.value is None
+
+
+def test_l0_ssi_fences_cover_the_enforced_bands_and_cite_the_child_gap() -> None:
+    """The L0+refit arm's fence table covers exactly the normally-enforced
+    bands with its own adjudication: the flag that sets it, the child gap it
+    accepts (microcosm#453), the current default that carries the same gap,
+    its re-adjudication trigger, and the arms that keep hard enforcement."""
+    from microcosm.build.us_runtime.ssi_take_up import (
+        US_SSI_TAKE_UP_ENFORCED_BAND_KEYS,
+    )
+
+    builder = _load_builder_module()
+    fences = builder.US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES
+    assert set(fences) == set(US_SSI_TAKE_UP_ENFORCED_BAND_KEYS)
+    for band, text in fences.items():
+        assert "--fence-ssi-adult-bands" in text, band
+        assert "microcosm#1928" in text, band
+        assert "L0+refit arm" in text, band
+        assert "microcosm#453" in text, band
+        assert "populace-us-2024-spm-20260915" in text, band
+        assert "microcosm#2166" in text, band
+        assert "re-adjudicates before a build with the stage uses it" in text, band
+        assert "the --exact-k arm always does" in text, band
+        assert text != builder.US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES[band], band
+
+
+def _l0_builder_argv(*extra: str) -> list[str]:
+    return ["--ledger-facts", "facts.jsonl", "--out", "release", *extra]
+
+
+def test_l0_target_records_and_the_adult_band_fence_parse_on_the_l0_arm() -> None:
+    builder = _load_builder_module()
+    plain = builder._parse_args(_l0_builder_argv())
+    assert plain.l0_target_records is None
+    assert plain.fence_ssi_adult_bands is False
+    cut = builder._parse_args(
+        _l0_builder_argv("--l0-target-records", "57240", "--fence-ssi-adult-bands")
+    )
+    assert cut.l0_target_records == 57_240
+    assert cut.fence_ssi_adult_bands is True
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (
+            ("--l0-target-records", "57240", "--dense-default-dataset"),
+            "--dense-default-dataset keeps every household",
+        ),
+        (("--l0-target-records", "0"), "must be a positive household count"),
+        (("--l0-target-records", "-5"), "must be a positive household count"),
+        (
+            ("--fence-ssi-adult-bands", "--dense-default-dataset"),
+            "--dense-default-dataset fences them already",
+        ),
+    ],
+)
+def test_the_l0_count_and_fence_are_refused_off_the_l0_arm(
+    capsys, extra: tuple[str, ...], message: str
+) -> None:
+    builder = _load_builder_module()
+    with pytest.raises(SystemExit) as raised:
+        builder._parse_args(_l0_builder_argv(*extra))
+    assert raised.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("flag", "message"),
+    [
+        (("--l0-target-records", "20000"), "--exact-k sets its own count"),
+        (("--fence-ssi-adult-bands",), "--exact-k keeps hard enforcement"),
+    ],
+)
+def test_the_l0_count_and_fence_are_refused_beside_exact_k(
+    capsys, flag: tuple[str, ...], message: str
+) -> None:
+    builder = _load_builder_module()
+    builder._parse_args(_exact_k_builder_argv("20000"))
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as raised:
+        builder._parse_args([*_exact_k_builder_argv("20000"), *flag])
+    assert raised.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+def test_the_l0_refit_call_takes_the_household_count_and_records_its_search() -> None:
+    """The L0+refit arm hands --l0-target-records to calibrate_l0_refit with
+    the search's solve budget and keeps the fixed penalty as its first try.
+    Only with the flag does the default-dataset block record the count and
+    the search receipt, so a run without it keeps the record it had."""
+    import ast
+
+    builder = _load_builder_module()
+    main_fn = _builder_function(builder, "_main")
+    (call,) = _calls_named(main_fn, "calibrate_l0_refit")
+    keywords = {keyword.arg: keyword.value for keyword in call.keywords}
+    assert ast.unparse(keywords["target_records"]) == "args.l0_target_records"
+    assert ast.unparse(keywords["budget_iters"]) == "L0_TARGET_RECORDS_BUDGET_ITERS"
+    assert ast.unparse(keywords["l0_lambda"]) == "float(l0_refit_lambda)"
+    assert builder.L0_TARGET_RECORDS_BUDGET_ITERS == 10
+    recorded = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.If)
+        and ast.unparse(node.test) == "args.l0_target_records is not None"
+        and any(
+            "default_dataset['l0_budget_search']" in ast.unparse(statement)
+            for statement in node.body
+        )
+    ]
+    assert len(recorded) == 1
+    body = [ast.unparse(statement) for statement in recorded[0].body]
+    assert body == [
+        "default_dataset['l0_target_records'] = int(args.l0_target_records)",
+        "default_dataset['l0_budget_search'] = dict(result.selection.options."
+        "get('budget_search') or {})",
+    ]
+    source = ast.unparse(main_fn)
+    assert source.count("'l0_target_records'") == 1
 
 
 def test_delivery_gate_result_reaches_the_manifest_gates_block() -> None:
@@ -1201,7 +1332,8 @@ def test__given_target_frame_checkpoint__then_builder_round_trips_rows(
         staged_frame_sha256="staged-frame-sha",
     )
     # 12 = the identity carries the staged-frame digest (microcosm#956); 13 =
-    # the batched base pass. Schema 3 stores the target rows and the household
+    # the batched base pass. Versions 14 and 15 revise SOI, and 16 adds the
+    # humanitarian stock columns. Schema 3 stores target rows and household
     # weights instead of the target frame's tables (decision 1.1 · 3).
     assert identity["schema_version"] == 3
     assert (
@@ -1312,10 +1444,10 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
     """A checkpoint stored under a superseded materializer version must not load.
 
     Version 12 adds the staged-frame digest to the identity (microcosm#956)
-    and 13 the batched base pass. The version constant participates in the
-    identity comparison; this pins rejection of the immediately preceding
-    version and the one before it, derived from the current constant so every
-    bump moves the test with it.
+    and 13 the batched base pass. Versions 14 and 15 revise SOI. Version 16
+    adds the source-aware humanitarian stock targets (microcosm#767).
+    Derive both preceding versions from the current constant so each bump
+    checks that the builder rejects both stale identities.
     """
     builder = _load_builder_module()
     monkeypatch.setattr(builder, "US_SCHEMA", small_frame.schema)
@@ -1343,7 +1475,7 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
         staged_frame_sha256="staged-frame-sha",
     )
     current = builder.TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION
-    assert current >= 14  # Version 13 includes non-filers in SOI rows (#1644).
+    assert current >= 16  # SOI revisions (#1644, #1539) and humanitarian stocks (#767).
     assert identity["materializer_version"] == current
     assert identity["soi_population"] == "files_return_for_aca_ptc"
     # The two preceding versions must both miss against the current version.
@@ -6709,6 +6841,37 @@ def test_fiscal_target_loss_weights_apply_family_multipliers() -> None:
     with pytest.raises(ValueError, match="matches no compiled target"):
         builder._fiscal_target_loss_weights(registry, {"missing_family": 2.0})
 
+    # One row's own multiplier (--target-loss-multiplier), by its row name,
+    # on top of the family's.
+    name = builder._target_row_name(registry.specs[1])
+    both = builder._fiscal_target_loss_weights(
+        registry, {"usda_snap": 8.0}, {name: 4.0}
+    )
+    assert np.isclose(both.mean(), 1.0)
+    assert np.isclose(both[0] / both[1], 2.0 * base_weights[0] / base_weights[1])
+    np.testing.assert_array_equal(
+        builder._fiscal_target_loss_weights(registry, {"usda_snap": 8.0}, {}),
+        boosted_weights,
+    )
+
+
+def test_target_loss_multiplier_is_refused_with_exact_k(capsys) -> None:
+    builder = _load_builder_module()
+    argv = _exact_k_builder_argv("20000")
+    assert builder._parse_args(argv).target_loss_multipliers == {}
+    with pytest.raises(SystemExit):
+        builder._parse_args([*argv, "--target-loss-multiplier", "a@2024=4"])
+    assert "cannot be combined with --exact-k" in capsys.readouterr().err
+
+
+def test_target_loss_target_multipliers_are_recorded_only_when_set() -> None:
+    builder = _load_builder_module()
+    assert builder._target_loss_target_multipliers_record(None) == {}
+    assert builder._target_loss_target_multipliers_record({}) == {}
+    record = builder._target_loss_target_multipliers_record({"b@2024": 2, "a@2024": 4})
+    assert record == {"target_loss_target_multipliers": {"a@2024": 4.0, "b@2024": 2.0}}
+    assert list(record["target_loss_target_multipliers"]) == ["a@2024", "b@2024"]
+
 
 def test_fiscal_target_loss_weights_split_evenly_between_amount_and_count() -> None:
     builder = _load_builder_module()
@@ -6883,7 +7046,7 @@ def test_release_calibration_diagnostics_include_gate_failures(
         details={"population": 334_200_000.0},
     )
 
-    builder._write_release_calibration_diagnostics(
+    writer_kwargs = dict(
         result=result,
         target_surface={"sha256": "b" * 64, "n_targets": 1},
         release_dir=tmp_path,
@@ -6901,6 +7064,7 @@ def test_release_calibration_diagnostics_include_gate_failures(
             "calibration_seconds": 2.5,
         },
     )
+    builder._write_release_calibration_diagnostics(**writer_kwargs)
 
     assert captured["path"] == tmp_path / "calibration_diagnostics.json"
     assert captured["target_surface"] == {"sha256": "b" * 64, "n_targets": 1}
@@ -6908,6 +7072,8 @@ def test_release_calibration_diagnostics_include_gate_failures(
     assert build["base_dataset_sha256"] == "base-sha"
     assert build["target_loss_weighting"].endswith("_cap_100pct")
     assert build["target_loss_cap"] == 1.0
+    # Recorded only when --target-loss-multiplier is set.
+    assert "target_loss_target_multipliers" not in build
     assert build["release_gates"] == {
         "passed": False,
         "failures": ["ctc failed"],
@@ -6928,6 +7094,15 @@ def test_release_calibration_diagnostics_include_gate_failures(
     assert build["timing"] == {
         "target_compilation_seconds": 1.25,
         "calibration_seconds": 2.5,
+    }
+
+    builder._write_release_calibration_diagnostics(
+        **writer_kwargs,
+        target_loss_target_multipliers={"b@2024": 2.0, "a@2024": 4.0},
+    )
+    assert captured["build"]["target_loss_target_multipliers"] == {
+        "a@2024": 4.0,
+        "b@2024": 2.0,
     }
 
 
@@ -8451,6 +8626,9 @@ def _run_green_register_release(
         "crash",
         "telemetry",
         "puf_tail",
+        "immigration_drift",
+        "health_input_then_immigration_crash",
+        "immigration_drift_then_other_health_crash",
         "spm_missing_pool",
         "qrf_tail_register",
         "qrf_tail_register_clean",
@@ -8498,6 +8676,20 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     ``puf_tail``: exact-k selection loses the original PUF capital-gains tail;
     the failure is batched while diagnostics and final-weight evidence remain,
     every later terminal group runs, and release artifacts stay suppressed.
+    ``immigration_drift``: the source-frame immigration composition passes, then
+    calibrated weights make the same selected status mix fail on the final
+    export-frame recheck; that final verdict reaches diagnostics and aborts
+    publication.
+    ``health_input_then_immigration_crash``: the export health-input gate
+    returns a blocking verdict (with no earlier failures in
+    ``early_terminal_gate_failures``) and the delivered-weight immigration
+    recheck then crashes; degraded mode must preserve both the crash line and
+    the health-input failure while still writing diagnostics.
+    ``immigration_drift_then_other_health_crash``: the delivered-weight
+    immigration recheck returns a blocking drift verdict (with no earlier
+    failures in ``early_terminal_gate_failures``) and the export other-health
+    check then crashes; degraded mode must preserve both the crash line and the
+    immigration drift while still writing diagnostics.
     ``spm_missing_pool``: a prepared pool without the source role fails at
     the real SPM signal gate before calibration or terminal coverage checks.
     ``qrf_tail_register``: the per-run tail register carries a stale and an
@@ -8579,6 +8771,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "qrf_tail_register_clean",
         *green_modes,
     }
+    immigration_export_modes = {
+        "immigration_drift",
+        "health_input_then_immigration_crash",
+        "immigration_drift_then_other_health_crash",
+    }
     clean_run = terminal_mode == "qrf_tail_register_clean" or green_run
     dry_run_modes = {
         "dry_run",
@@ -8654,11 +8851,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     )
 
     class FakeFrame:
-        # Household-only, shaped like the real ``Frame`` contract: ``schema``
-        # is always present, and ``table`` raises ``ValueError`` for an entity
-        # the schema does not declare (``Frame.table``). That is what lets the
-        # pre-calibration SPM composition advisory degrade to a notice here
-        # instead of aborting the run before the gate under test.
+        # Household and person only, shaped like the real ``Frame`` contract:
+        # ``schema`` is always present, and ``table`` raises ``ValueError`` for
+        # an entity the schema does not declare (``Frame.table``). That is what
+        # lets the pre-calibration SPM composition advisory degrade to a notice
+        # here instead of aborting the run before the gate under test; the
+        # person table carries the immigration statuses the composition gate
+        # reads.
         schema = EntitySchema(group_entities=("household",))
 
         def n(self, entity):
@@ -8667,21 +8866,45 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
         def table(self, entity):
             if terminal_mode == "spm_missing_pool" and entity == "person":
+                # A prepared pool carries its immigration statuses; only the
+                # SPM source role is missing.
                 return pd.DataFrame(
-                    {"person_id": [1, 2, 3, 4], "age": [30, 40, 16, 17]}
+                    {
+                        "person_id": [1, 2, 3, 4],
+                        "age": [30, 40, 16, 17],
+                        "immigration_status_str": [
+                            "REFUGEE",
+                            "LEGAL_PERMANENT_RESIDENT",
+                            "ASYLEE",
+                            "LEGAL_PERMANENT_RESIDENT",
+                        ],
+                    }
                 )
-            if entity != "household":
+            if entity not in self.schema.entities:
                 raise ValueError(
                     f"Unknown entity {entity!r}; schema declares "
                     f"{list(self.schema.entities)}."
                 )
             size = self.n("household")
-            households = pd.DataFrame(
-                {"household_id": np.arange(1, size + 1, dtype="int64")}
+            if entity == "household":
+                households = pd.DataFrame(
+                    {"household_id": np.arange(1, size + 1, dtype="int64")}
+                )
+                if infant_support_sample:
+                    households["household_source_id"] = [1, 1, 2, 2]
+                return households
+            assert entity == "person"
+            return pd.DataFrame(
+                {
+                    "household_id": np.arange(1, size + 1, dtype="int64"),
+                    "immigration_status_str": [
+                        "REFUGEE",
+                        "LEGAL_PERMANENT_RESIDENT",
+                        "ASYLEE",
+                        "LEGAL_PERMANENT_RESIDENT",
+                    ][:size],
+                }
             )
-            if infant_support_sample:
-                households["household_source_id"] = [1, 1, 2, 2]
-            return households
 
         def weights_for(self, entity):
             assert entity == "household"
@@ -8691,8 +8914,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             )
 
     class FakeExportFrame:
-        # Household-only, shaped like the real ``Frame`` contract for the same
-        # reason ``FakeFrame`` above is: ``schema`` is always present and
+        # Household and person only, shaped like the real ``Frame`` contract for
+        # the same reason ``FakeFrame`` above is: ``schema`` is always present and
         # ``table`` raises ``ValueError`` for an entity the schema does not
         # carry. That is what lets the batched SPM composition gate contribute
         # one "cannot be classified" failure line to this run's report — the
@@ -8712,12 +8935,25 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             )
 
         def table(self, entity):
-            if entity != "household":
+            if entity not in self.schema.entities:
                 raise ValueError(
                     f"Unknown entity {entity!r}; schema declares "
                     f"{list(self.schema.entities)}."
                 )
-            return pd.DataFrame({"household_id": np.asarray([10, 20], dtype="int64")})
+            if entity == "household":
+                return pd.DataFrame(
+                    {"household_id": np.asarray([10, 20], dtype="int64")}
+                )
+            assert entity == "person"
+            return pd.DataFrame(
+                {
+                    "household_id": np.asarray([10, 20], dtype="int64"),
+                    "immigration_status_str": [
+                        "REFUGEE",
+                        "LEGAL_PERMANENT_RESIDENT",
+                    ],
+                }
+            )
 
     if prepared_pool:
         loss_basis = builder._fiscal_target_loss_basis(registry, np.ones(1))
@@ -8981,6 +9217,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "retirement",
         "telemetry",
         "puf_tail",
+        *immigration_export_modes,
         "spm_missing_pool",
         *qrf_tail_register_modes,
     }:
@@ -9583,14 +9820,65 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "with_us_immigration_inputs",
         lambda frame, *, seed, time_period: frame,
     )
+
+    def fake_immigration_composition_gate(frame, *, time_period):
+        assert time_period == builder.PERIOD
+        if "immigration_status_str" not in frame.table("person"):
+            # The SSI retry case exports a two-state SPM frame with no
+            # immigration labels, so there is no composition to drift.
+            return builder.GateResult(
+                name="immigration_composition",
+                passed=True,
+                details={"checked": True},
+            )
+        statuses = frame.table("person")["immigration_status_str"].astype(str)
+        household_weights = frame.weights_for("household")
+        weights = np.asarray(household_weights.values, dtype=np.float64)
+        assert len(statuses) == len(weights)
+        humanitarian = statuses.isin(
+            {"REFUGEE", "ASYLEE", "DEPORTATION_WITHHELD", "CUBAN_HAITIAN_ENTRANT"}
+        ).to_numpy(dtype=bool)
+        humanitarian_share = float(np.average(humanitarian, weights=weights))
+        calls = captured.setdefault("immigration_gate_calls", [])
+        if (
+            terminal_mode == "health_input_then_immigration_crash"
+            and household_weights.kind == WeightKind.CALIBRATED
+        ):
+            raise RuntimeError("immigration exploded [imm-crash-sentinel]")
+        is_final_drift = (
+            terminal_mode
+            in {"immigration_drift", "immigration_drift_then_other_health_crash"}
+            and household_weights.kind == WeightKind.CALIBRATED
+        )
+        calls.append(
+            {
+                "weight_kind": household_weights.kind.value,
+                "weights": weights.tolist(),
+                "statuses": statuses.tolist(),
+                "humanitarian_share": humanitarian_share,
+                "passed": not is_final_drift,
+            }
+        )
+        failure = (
+            "weighted humanitarian status share drifted from 0.500000 to "
+            f"{humanitarian_share:.6f} after calibration "
+            "[final-immigration-sentinel]"
+        )
+        return builder.GateResult(
+            name="immigration_composition",
+            passed=not is_final_drift,
+            failures=(failure,) if is_final_drift else (),
+            details={
+                "checked": True,
+                "weight_kind": household_weights.kind.value,
+                "humanitarian_share": humanitarian_share,
+            },
+        )
+
     monkeypatch.setattr(
         builder,
         "us_immigration_composition_gate",
-        lambda frame: builder.GateResult(
-            name="immigration_composition",
-            passed=True,
-            details={"checked": True},
-        ),
+        fake_immigration_composition_gate,
     )
     monkeypatch.setattr(
         builder,
@@ -10520,6 +10808,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         # corridor call exercises the #547 degraded-mode guard.
         if terminal_mode == "crash" and calls > 1:
             raise RuntimeError("health-input exploded [crash-sentinel]")
+        if terminal_mode == "health_input_then_immigration_crash" and calls > 1:
+            return builder.GateResult(
+                name="health_input_signal",
+                passed=False,
+                failures=("health input flattened [health-block-sentinel]",),
+                details={"checked": True},
+            )
         return builder.GateResult(
             name="health_input_signal",
             passed=True,
@@ -10595,6 +10890,17 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             # Staging call on the base frame passes: the pre-solve gate
             # fails fast by design (nothing to preserve yet). The clean run
             # passes the export-frame call too.
+            return builder.GateResult(
+                name="other_health_insurance_premiums_signal",
+                passed=True,
+                details={"checked": True},
+            )
+        if terminal_mode == "immigration_drift_then_other_health_crash":
+            raise RuntimeError("other-health exploded [other-health-crash-sentinel]")
+        if terminal_mode in {
+            "immigration_drift",
+            "health_input_then_immigration_crash",
+        }:
             return builder.GateResult(
                 name="other_health_insurance_premiums_signal",
                 passed=True,
@@ -10779,6 +11085,15 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                             if "calibration_runtime" in build
                             else {}
                         ),
+                        **(
+                            {
+                                "immigration_composition": build[
+                                    "immigration_composition"
+                                ]
+                            }
+                            if "immigration_composition" in build
+                            else {}
+                        ),
                     }
                 },
                 allow_nan=False,
@@ -10907,6 +11222,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "integrity",
             "retirement",
             "puf_tail",
+            *immigration_export_modes,
             "qrf_tail_register_clean",
             *green_modes,
         }
@@ -10951,6 +11267,26 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             return []
         if terminal_mode == "crash":
             raise RuntimeError("release-gate evaluation exploded [crash-sentinel]")
+        if terminal_mode == "health_input_then_immigration_crash":
+            health_input_gate = kwargs["health_input_gate"]
+            assert health_input_gate is not None
+            assert not health_input_gate.passed
+            assert kwargs["immigration_gate"] is None
+            return [
+                f"Health input signal failed: {failure}"
+                for failure in health_input_gate.failures
+            ]
+        if terminal_mode in {
+            "immigration_drift",
+            "immigration_drift_then_other_health_crash",
+        }:
+            final_immigration_gate = kwargs["immigration_gate"]
+            assert final_immigration_gate.name == "immigration_composition"
+            assert not final_immigration_gate.passed
+            return [
+                f"Immigration composition failed: {failure}"
+                for failure in final_immigration_gate.failures
+            ]
         if terminal_mode == "retirement":
             # The degraded pre-solve contract (PR #557 round 3): the failing
             # degenerate gate is NOT raised early — the gate object itself
@@ -11129,6 +11465,39 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "Bernoulli-law violation [final-integrity-sentinel]"
             )
             assert "SSI take-up delivery failed:" not in message
+        elif terminal_mode == "immigration_drift":
+            # The drift leads; the only other line is the SPM composition
+            # gate's degraded-mode refusal on the household/person-only fake
+            # export frame, which this cofailure contract expects.
+            assert message == (
+                "Release gates failed: Immigration composition failed: weighted "
+                "humanitarian status share drifted from 0.500000 to 0.255319 "
+                "after calibration [final-immigration-sentinel]; SPM measurement "
+                "composition failed (export frame): the export frame cannot be "
+                "classified, so the rule the engine applies to it cannot be "
+                "checked: Unknown entity 'spm_unit'; schema declares "
+                "['person', 'household']."
+            )
+        elif terminal_mode == "health_input_then_immigration_crash":
+            assert message.startswith(
+                "Release gates failed: Immigration composition evaluation at "
+                "delivered weights crashed in degraded mode; recorded instead "
+                "of masking earlier failures: immigration exploded "
+                "[imm-crash-sentinel]; Health input signal failed: health "
+                "input flattened [health-block-sentinel]"
+            )
+            assert "SSI take-up delivery failed:" not in message
+        elif terminal_mode == "immigration_drift_then_other_health_crash":
+            assert message.startswith(
+                "Release gates failed: Other-health signal evaluation crashed "
+                "in degraded mode; recorded instead of masking earlier "
+                "failures: other-health exploded "
+                "[other-health-crash-sentinel]; Immigration composition "
+                "failed: weighted humanitarian status share drifted from "
+                "0.500000 to 0.255319 after calibration "
+                "[final-immigration-sentinel]"
+            )
+            assert "SSI take-up delivery failed:" not in message
         elif clean_run:
             # The register mismatch is the run's only terminal failure, yet
             # it reaches the batched raise (the old register raise escaped
@@ -11146,14 +11515,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "Release gates failed: SSI take-up delivery failed: "
                 "18_64 delivered over envelope [cofailure-sentinel]"
             )
-        if not clean_run:
+        if terminal_mode not in immigration_export_modes and not clean_run:
             assert (
                 "Other health insurance signal failed on the export frame: "
                 "premiums signal flattened [cofailure-sentinel]" in message
             )
         if clean_run:
             pass
-        elif terminal_mode != "crash":
+        elif terminal_mode not in {"crash", *immigration_export_modes}:
             assert "ctc failed" in message
             if terminal_mode == "telemetry":
                 assert (
@@ -11161,7 +11530,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                     "attach_artifact('calibration_diagnostics') crashed" in message
                 )
                 assert "telemetry-crash-sentinel" in message
-        else:
+        elif terminal_mode == "crash":
             assert "health-input exploded [crash-sentinel]" in message
             assert "release-gate evaluation exploded [crash-sentinel]" in message
             assert "ctc failed" not in message
@@ -11180,6 +11549,34 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             assert "QRF tail-concentration evaluation failed" not in message
     else:  # pragma: no cover - defensive assertion
         raise AssertionError("Expected post-calibration gate failure.")
+
+    if terminal_mode in {
+        "immigration_drift",
+        "immigration_drift_then_other_health_crash",
+    }:
+        immigration_calls = captured["immigration_gate_calls"]
+        assert len(immigration_calls) == 2
+        source_call, final_call = immigration_calls
+        assert source_call["weight_kind"] == "importance"
+        assert source_call["weights"] == [1.0, 1.0, 1.0, 1.0]
+        assert source_call["statuses"] == [
+            "REFUGEE",
+            "LEGAL_PERMANENT_RESIDENT",
+            "ASYLEE",
+            "LEGAL_PERMANENT_RESIDENT",
+        ]
+        assert source_call["humanitarian_share"] == pytest.approx(0.5)
+        assert source_call["passed"] is True
+        assert final_call["weight_kind"] == "calibrated"
+        assert final_call["weights"] == [12.0, 35.0]
+        assert final_call["statuses"] == ["REFUGEE", "LEGAL_PERMANENT_RESIDENT"]
+        assert final_call["humanitarian_share"] == pytest.approx(12.0 / 47.0)
+        assert final_call["passed"] is False
+    elif terminal_mode == "health_input_then_immigration_crash":
+        immigration_calls = captured["immigration_gate_calls"]
+        assert len(immigration_calls) == 1
+        assert immigration_calls[0]["weight_kind"] == "importance"
+        assert immigration_calls[0]["passed"] is True
 
     # A failed build's files are in its own directory (microcosm#1585 item 11).
     release_dir = out / builder.US_BUILD_FILES_DIRECTORY
@@ -11233,6 +11630,30 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "Bernoulli-law violation [final-integrity-sentinel]"
             in written_diagnostics["build"]["release_gates"]["failures"]
         )
+    elif terminal_mode == "immigration_drift":
+        assert written_diagnostics["build"]["release_gates"]["failures"] == [
+            "Immigration composition failed: weighted humanitarian status share "
+            "drifted from 0.500000 to 0.255319 after calibration "
+            "[final-immigration-sentinel]"
+        ]
+    elif terminal_mode == "health_input_then_immigration_crash":
+        assert written_diagnostics["build"]["release_gates"]["failures"] == [
+            "Immigration composition evaluation at delivered weights crashed "
+            "in degraded mode; recorded instead of masking earlier failures: "
+            "immigration exploded [imm-crash-sentinel]",
+            "Health input signal failed: health input flattened "
+            "[health-block-sentinel]",
+        ]
+        assert written_diagnostics["build"]["immigration_composition"] is None
+    elif terminal_mode == "immigration_drift_then_other_health_crash":
+        assert written_diagnostics["build"]["release_gates"]["failures"] == [
+            "Other-health signal evaluation crashed in degraded mode; "
+            "recorded instead of masking earlier failures: other-health "
+            "exploded [other-health-crash-sentinel]",
+            "Immigration composition failed: weighted humanitarian status share "
+            "drifted from 0.500000 to 0.255319 after calibration "
+            "[final-immigration-sentinel]",
+        ]
     # The SSI retry-basis artifact is written even though the run fails
     # terminally — it IS the remedy input for the next attempt.
     recorded_child = {
@@ -11270,6 +11691,15 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     cache_context = captured["materialize_kwargs"][
         "target_materialization_cache_context"
     ]
+    active_specs = captured["ssi_band_targets_specs"]
+    assert any(
+        spec.metadata.get("target_role") == "humanitarian_immigration_stock"
+        for spec in active_specs
+    )
+    assert (
+        cache_context["target_registry_version"]
+        == TargetRegistry(active_specs, country="us").version
+    )
     expected_evidence_identity = builder._target_frame_checkpoint_identity(
         base_dataset_sha256=cache_context["base_dataset_sha256"],
         policyengine_us_version=cache_context["policyengine_us_version"],
@@ -11395,6 +11825,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "retirement",
         "telemetry",
         "puf_tail",
+        *immigration_export_modes,
         "qrf_tail_register",
         "qrf_tail_register_clean",
     }:
@@ -11437,6 +11868,29 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "Other health insurance signal failed on the export frame: "
                 "premiums signal flattened [cofailure-sentinel]",
                 "ctc failed",
+            ]
+        elif terminal_mode == "immigration_drift":
+            expected_gate_failures = [
+                "Immigration composition failed: weighted humanitarian status share "
+                "drifted from 0.500000 to 0.255319 after calibration "
+                "[final-immigration-sentinel]"
+            ]
+        elif terminal_mode == "health_input_then_immigration_crash":
+            expected_gate_failures = [
+                "Immigration composition evaluation at delivered weights crashed "
+                "in degraded mode; recorded instead of masking earlier "
+                "failures: immigration exploded [imm-crash-sentinel]",
+                "Health input signal failed: health input flattened "
+                "[health-block-sentinel]",
+            ]
+        elif terminal_mode == "immigration_drift_then_other_health_crash":
+            expected_gate_failures = [
+                "Other-health signal evaluation crashed in degraded mode; "
+                "recorded instead of masking earlier failures: other-health "
+                "exploded [other-health-crash-sentinel]",
+                "Immigration composition failed: weighted humanitarian status "
+                "share drifted from 0.500000 to 0.255319 after calibration "
+                "[final-immigration-sentinel]",
             ]
         elif clean_run:
             # Nothing failed before the terminal tail gate.
@@ -11743,7 +12197,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "integrity_gate",  # persisted-flag recheck on the export frame
         "delivery_gate",  # enforced-band delivery, after the artifact exists
     ]
-    if terminal_mode not in {"integrity", "retirement", "qrf_tail_register_clean"}:
+    if terminal_mode not in {
+        "integrity",
+        "retirement",
+        *immigration_export_modes,
+        "qrf_tail_register_clean",
+    }:
         # A delivery miss rewrites the final measurement as the retry basis.
         expected_ssi_event_order.append("write:us_ssi_take_up.json")
     assert captured["ssi_event_order"] == expected_ssi_event_order
@@ -15307,6 +15766,284 @@ def test_population_age_targets_materialize_person_age_counts(
     assert compilation["dropped_target_names"] == []
 
 
+def test_humanitarian_stock_specs_follow_positive_manifest_draws(
+    monkeypatch,
+) -> None:
+    builder = _load_builder_module()
+    draws = (
+        SimpleNamespace(
+            label="paroled_one_year:afghanistan",
+            category="paroled_one_year",
+            origin="afghanistan",
+            status="PAROLED_ONE_YEAR",
+            target=75_000.0,
+            source="https://example.test/parole",
+        ),
+        SimpleNamespace(
+            label="refugee",
+            category="refugee",
+            origin=None,
+            status="REFUGEE",
+            target=160_000.0,
+            source="https://example.test/refugee",
+        ),
+        SimpleNamespace(
+            label="deportation_withheld",
+            category="deportation_withheld",
+            origin=None,
+            status="DEPORTATION_WITHHELD",
+            target=0.0,
+            source="https://example.test/withheld",
+        ),
+        SimpleNamespace(
+            label="tps:venezuela",
+            category="tps",
+            origin="venezuela",
+            status="TPS",
+            target=344_335.0,
+            source="https://example.test/tps",
+        ),
+    )
+    monkeypatch.setattr(
+        builder,
+        "us_immigration_controls",
+        lambda: SimpleNamespace(humanitarian=draws),
+    )
+
+    specs = builder._humanitarian_immigration_stock_specs(time_period=2024)
+
+    assert [spec.name for spec in specs] == [
+        "humanitarian_immigration_stock.paroled_one_year.afghanistan",
+        "humanitarian_immigration_stock.refugee",
+        "humanitarian_immigration_stock.tps.venezuela",
+    ]
+    assert [spec.value for spec in specs] == [75_000.0, 160_000.0, 344_335.0]
+    assert [spec.source for spec in specs] == [
+        "https://example.test/parole",
+        "https://example.test/refugee",
+        "https://example.test/tps",
+    ]
+    assert all(spec.period == 2024 for spec in specs)
+    assert all(
+        spec.metadata["materializer"] == "humanitarian_immigration_stock"
+        for spec in specs
+    )
+    assert specs[0].metadata["humanitarian_origin"] == "afghanistan"
+    assert "humanitarian_origin" not in specs[1].metadata
+    # The active-registry content hash therefore binds the manifest controls;
+    # removing even one draw produces a different checkpoint registry id.
+    assert (
+        TargetRegistry(specs, country="us").version
+        != TargetRegistry(specs[:-1], country="us").version
+    )
+
+
+def test_humanitarian_stock_materializer_collapses_source_aware_person_masks(
+    monkeypatch,
+    small_frame,
+) -> None:
+    from microcosm.calibrate import build_constraint_matrix
+
+    builder = _load_builder_module()
+    draws = (
+        SimpleNamespace(
+            label="paroled_one_year:afghanistan",
+            category="paroled_one_year",
+            origin="afghanistan",
+            status="PAROLED_ONE_YEAR",
+            target=1.0,
+            source="fixture",
+        ),
+        SimpleNamespace(
+            label="refugee",
+            category="refugee",
+            origin=None,
+            status="REFUGEE",
+            target=2.0,
+            source="fixture",
+        ),
+    )
+    controls = SimpleNamespace(humanitarian=draws)
+    monkeypatch.setattr(builder, "us_immigration_controls", lambda: controls)
+    observed: list[tuple[str, int]] = []
+
+    def draw_mask(frame, draw, *, time_period):
+        assert frame is small_frame
+        observed.append((draw.label, time_period))
+        return {
+            "paroled_one_year:afghanistan": np.asarray([True, False, False, False]),
+            "refugee": np.asarray([False, True, True, False]),
+        }[draw.label]
+
+    monkeypatch.setattr(builder, "us_immigration_humanitarian_draw_mask", draw_mask)
+    specs = builder._humanitarian_immigration_stock_specs(time_period=2024)
+    household = small_frame.table("household").copy()
+
+    builder._materialize_humanitarian_immigration_stock_targets(
+        frame=small_frame,
+        household=household,
+        target_specs=specs,
+        time_period=2024,
+    )
+
+    np.testing.assert_array_equal(
+        household[
+            "humanitarian_immigration_stock.paroled_one_year.afghanistan"
+        ].to_numpy(),
+        np.asarray([1.0, 0.0]),
+    )
+    np.testing.assert_array_equal(
+        household["humanitarian_immigration_stock.refugee"].to_numpy(),
+        np.asarray([1.0, 1.0]),
+    )
+    assert observed == [
+        ("paroled_one_year:afghanistan", 2024),
+        ("refugee", 2024),
+    ]
+
+    target_frame = Frame(
+        {
+            "person": small_frame.table("person"),
+            "household": household,
+        },
+        small_frame.schema,
+        {"household": small_frame.weights_for("household")},
+        small_frame.strata,
+    )
+    registry, compilation = builder._compile_materialized_target_registry(
+        household.columns,
+        specs,
+    )
+    target_set = registry.to_target_set()
+
+    assert compilation["dropped_target_names"] == []
+    assert tuple(target.row_name for target in target_set) == (
+        "humanitarian_immigration_stock.paroled_one_year.afghanistan@2024",
+        "humanitarian_immigration_stock.refugee@2024",
+    )
+    problem = build_constraint_matrix(target_frame, target_set)
+    assert problem.names == tuple(target.row_name for target in target_set)
+    assert problem.skipped == ()
+    np.testing.assert_array_equal(
+        problem.matrix.toarray(),
+        np.asarray([[1.0, 0.0], [1.0, 1.0]]),
+    )
+    np.testing.assert_array_equal(
+        problem.target_vector,
+        np.asarray([1.0, 2.0]),
+    )
+
+
+def test_dense_and_l0_solvers_consume_compiled_registry_target_set() -> None:
+    import ast
+
+    builder = _load_builder_module()
+    tree = ast.parse(Path(builder.__file__).read_text())
+    main_fn = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_main"
+    )
+
+    for solver_name in ("calibrate", "calibrate_l0_refit"):
+        calls = [
+            node
+            for node in ast.walk(main_fn)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == solver_name
+        ]
+        assert len(calls) == 1
+        assert ast.unparse(calls[0].args[0]) == "target_frame"
+        assert ast.unparse(calls[0].args[1]) == "registry.to_target_set()"
+
+
+def test_main_rechecks_immigration_composition_on_export_for_terminal_gates() -> None:
+    import ast
+
+    builder = _load_builder_module()
+    tree = ast.parse(Path(builder.__file__).read_text())
+    main_fn = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_main"
+    )
+    stage = "national.immigration_composition_export"
+
+    def calls_naming_the_stage(helper: str) -> list[ast.Call]:
+        return [
+            node
+            for node in ast.walk(main_fn)
+            if isinstance(node, ast.Call)
+            and getattr(node.func, "id", None) == helper
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and node.args[0].value == stage
+        ]
+
+    # The run checks the recheck at the delivered weights as its own stage,
+    # which waits for the end of the build like every other export-frame
+    # check.
+    (site,) = calls_naming_the_stage("_national_waiting_check")
+    assert ast.unparse(site.args[1]) == (
+        "EvidenceContext(frame=export_frame, artifacts={'time_period': PERIOD})"
+    )
+    assert not [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", None) == "us_immigration_composition_gate"
+    ]
+    # The release checks read the verdict only when its entry blocks; the
+    # diagnostics and manifests record the measured verdict.
+    (enforced,) = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Assign)
+        and ast.unparse(node.targets[0]) == "enforced_final_immigration_gate"
+    ]
+    assert ast.unparse(enforced.value) == (
+        "None if final_immigration_gate is None "
+        "else immigration_composition_export.enforced"
+    )
+    # The release checks' parts (beside the target registry) take the
+    # enforced verdict and the build record's gates (beside the SSI delivery
+    # result) the measured one; the dry run grades the pre-solve verdict.
+    by_mapping = {
+        (
+            "release checks"
+            if "target_registry" in keys
+            else "build record"
+            if "ssi_take_up_delivery_gate_result" in keys
+            else "dry run"
+        ): [
+            ast.unparse(value)
+            for key, value in zip(node.keys, node.values, strict=True)
+            if isinstance(key, ast.Constant) and key.value == "immigration_gate"
+        ]
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Dict)
+        and "immigration_gate"
+        in (keys := {key.value for key in node.keys if isinstance(key, ast.Constant)})
+    }
+    assert by_mapping == {
+        "dry run": ["immigration_gate"],
+        "release checks": ["enforced_final_immigration_gate"],
+        "build record": ["final_immigration_gate"],
+    }
+    (diagnostics,) = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", None) == "_write_release_calibration_diagnostics"
+    ]
+    assert [
+        ast.unparse(keyword.value)
+        for keyword in diagnostics.keywords
+        if keyword.arg == "immigration_gate"
+    ] == ["final_immigration_gate"]
+
+
 def test_unknown_ledger_filter_metadata_fails_closed() -> None:
     builder = _load_builder_module()
     target = TargetSpec(
@@ -18049,7 +18786,7 @@ def test_export_frame_rejects_generated_formula_owned_columns(
 
     generated = ("AK", "ar_agi", "mi_surtax")
     for column in generated:
-        small_frame.table("person")[column] = 0.0
+        small_frame = small_frame.with_columns("person", **{column: 0.0})
     monkeypatch.setattr(builder, "_FORMULA_OWNED_GATE_ADAPTER", index)
 
     with pytest.raises(
