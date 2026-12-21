@@ -31,7 +31,9 @@ commit ``42ed5d45`` (``utils/asset_imputation.py``) with savings bonds added:
   (U.S. savings bonds, X3902). SIPP's ``TVAL_BOND`` already includes savings
   bonds in government securities. SCF records face values, which can differ
   from redemption values. The archive kept savings bonds in a separate
-  net-worth component. Here they enter just this one liquid-asset leaf.
+  net-worth component. Here they enter just this one liquid-asset leaf, so
+  never add ``scf_savings_bonds``, which the manifest declares and no stage
+  builds, to ``bond_assets``: that would count them twice.
 
 The SCF QRFs share eight predictors: age, sex, race, marriage, own children,
 employment income, interest/dividend income, and Social Security/pension
@@ -96,8 +98,9 @@ have negative net worth; it is never clipped.
 Healing behavior: a frame already carrying all three person columns, the blend
 audit, and household net worth with signal passes through untouched. Supplying
 a SIPP donor to an old SCF-only frame (no audit) redraws the three leaves, and
-so does an audit that names another SCF predictor set; a constant asset or
-net-worth surface is likewise healed.
+so does an audit that names another SCF predictor set or an older record
+version; a constant asset or net-worth surface is likewise healed. Net worth
+with signal is kept when only the leaves are redrawn.
 """
 
 from __future__ import annotations
@@ -185,6 +188,8 @@ FINANCIAL_ASSET_BLEND_AUDIT_KEY = "sipp_scf_financial_asset_blend"
 #: 2 on separate branches, so a version 2 record can lack either one; it is
 #: redrawn. Version 4 counts SCF savings bonds and carries both draws on
 #: the declared head. Older draws can differ even with identical predictors.
+#: Net worth reads the same head's predictors, but the audit doesn't cover it:
+#: a frame carrying an older audit keeps its net worth.
 _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION = 4
 
 #: The Federal Reserve SCF 2022 public summary extract (SAS/Stata ``.dta``
