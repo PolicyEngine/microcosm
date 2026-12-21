@@ -59,11 +59,12 @@ A release build whose target compilation or population-wide input runs ran
 in the worker pool gives each pool's reading (tracker task 2.6 · 5, Anthony,
 9 December 2026), and so does a local-area release build whose
 ``materialize`` pools did (tracker task 3.1 · 2): its matrix chunks, and the
-SSI and Medicaid and the SNAP take-up steps' engine runs. Each pool reports
-its plan and, once it has closed, its plan and the pool's report, as
-progress within its telemetry stage, under :data:`POOL_RECORDS_DETAIL` by
-its stage's name in the pooled-stage planner. That name is looked up among
-the stages planned for the run's pipeline and run kind: the release build's
+take-up steps' engine runs (the SSI and Medicaid step's, the ACA step's and
+the SNAP step's). Each pool reports its plan and, once it has closed, its
+plan and the pool's report, as progress within its telemetry stage, under
+:data:`POOL_RECORDS_DETAIL` by its stage's name in the pooled-stage planner.
+That name is looked up among the stages planned for the run's pipeline and
+run kind: the release build's
 (``STAGES_PLANNED_WHEN_THEY_START``: ``pooled_target_compilation`` and the
 input runs, where a rerun after calibration, :data:`AFTER_CALIBRATION_SUFFIX`,
 is its run's pool) and the local-area build's (``LOCAL_AREA_STAGES``), whose
