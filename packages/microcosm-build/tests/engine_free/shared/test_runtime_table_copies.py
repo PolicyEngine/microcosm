@@ -92,8 +92,14 @@ _US_COPYING_A_TABLE = {
     "congressional_district_geography.assign_congressional_districts_to_households": (
         "returns its table parameter with the district column added"
     ),
+    "education_assistance_source.fill_asec_labor_force_status_source": (
+        "returns its person table parameter with the labour force status filled"
+    ),
     "geography_ladder.assign_us_geography_ladder": (
         "returns its table parameter with the geography columns added"
+    ),
+    "immigration.reconcile_us_immigration_humanitarian_transfer": (
+        "returns its person table parameter with the immigration columns redrawn"
     ),
     "l0_refit_export.load_us_frame": (
         "copies the tables of the dataset object that read the H5 file"
