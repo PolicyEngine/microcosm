@@ -612,6 +612,48 @@ def test_an_item_write_into_a_taken_interval_column_leaves_the_frame_unchanged(
     before.assert_unchanged(frame)
 
 
+def _frame_with_labelled_persons() -> Frame:
+    """The frame of ``_frame``, its persons labelled 5, 6 and 7, not 0, 1 and 2."""
+
+    frame = _frame()
+    labels = pd.Index([5, 6, 7], dtype="int64")
+    return Frame(
+        {
+            "person": frame._tables["person"].set_axis(labels),
+            "household": frame._tables["household"],
+            "jobs": frame._link_tables["jobs"],
+        },
+        _SCHEMA,
+        {"household": Weights(np.array([10.0, 20.0, 30.0]), WeightKind.DESIGN)},
+    )
+
+
+def _rename_index(series: pd.Series) -> None:
+    series.index.name = "renamed"
+
+
+def _write_index_item(series: pd.Series) -> None:
+    _write_item(np.asarray(series.index), 999)
+
+
+@pytest.mark.parametrize(
+    "write", [_rename_index, _write_index_item], ids=["index_name", "index_item"]
+)
+@pytest.mark.parametrize("column", ["person_float64", "household_float64"])
+def test_a_write_into_the_index_of_a_broadcast_column_leaves_the_frame_unchanged(
+    column: str, write: Callable[[pd.Series], None]
+) -> None:
+    """Review round 3: ``Frame.broadcast`` returned its column over the stored
+    person index."""
+
+    frame = _frame_with_labelled_persons()
+    before = _FrameContents(frame)
+
+    write(frame.broadcast(column))
+
+    before.assert_unchanged(frame)
+
+
 def test_a_deep_copy_of_a_taken_table_can_be_written_into() -> None:
     frame = _frame()
     before = _FrameContents(frame)
