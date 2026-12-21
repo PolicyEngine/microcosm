@@ -5039,6 +5039,33 @@ def test_a_never_default_filled_null_is_refused_before_a_failing_conversion(
     )
 
 
+def test_a_kept_fill_failure_holds_none_of_the_counted_rows(tmp_path) -> None:
+    """Counting keeps a column's failing fill until the decision raises it,
+    without the traceback of any exception in its chain, whose frames hold
+    the rows counted. Filling a nullable Boolean null with an integer default
+    raises an exception chained to another."""
+
+    module = _load_tool_module()
+    frame = _batch_fill_frame()
+    frame.table("person")["own_children_in_household"] = pd.array(
+        [None, *[True] * (_FILL_HOUSEHOLDS - 1)], dtype="boolean"
+    )
+    summary = _write_fill_register(tmp_path / "summary.json", _FILL_REGISTER)
+    rules = module.read_reviewed_null_rules(summary, **_fill_engine())
+    person = frame.table("person")
+    counts = module.count_reviewed_nulls(
+        "person", person, module.reviewed_null_origin_tags("person", person), rules
+    )
+
+    failure = counts[("person", "own_children_in_household")].fill_failure
+    chain = []
+    while failure is not None:
+        chain.append(failure)
+        failure = failure.__cause__ or failure.__context__
+    assert len(chain) == 2
+    assert [error.__traceback__ for error in chain] == [None, None]
+
+
 def test_an_infinite_value_in_a_column_without_nulls_is_kept(tmp_path) -> None:
     """A registered column with no null in any batch isn't filled, so a value
     its variable's type can't hold refuses nothing, as before."""
