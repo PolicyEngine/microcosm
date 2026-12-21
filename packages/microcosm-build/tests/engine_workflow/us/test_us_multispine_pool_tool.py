@@ -416,7 +416,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # The US runtime stage functions building their results without
             # copying every table move it again through the seed protocol.
             # microcosm#1973's local ssa clause moves it again.
-            "spec_sha256": 'c52ce845a15df00a3f26128f95a218dc1f01958636f94ace1853c1cf08b10804',
+            "spec_sha256": "380c7959db2284ad8e10d588b50a7c3ab6a05c3ac73d3bea82d509880aa75aeb",
         },
     }
 
