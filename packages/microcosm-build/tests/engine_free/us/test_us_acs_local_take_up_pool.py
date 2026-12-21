@@ -1690,10 +1690,9 @@ def test_batch_files_are_reused_only_for_a_run_they_hold_the_values_of() -> None
     assert not written.matches(frame, batches, entity="person", handed=(_MEDICAID,))
     other_batches = (np.arange(1), np.arange(1, n_households))
     assert not written.matches(frame, other_batches, entity="person", handed=(_SSI,))
-    everyone = np.ones(frame.n("person"), dtype=bool)
-    other_dtype = frame.select(everyone)
-    other_dtype.table("person")["value"] = (
-        other_dtype.table("person")["value"].to_numpy().astype(np.float32)
+    other_dtype = frame.with_columns(
+        "person",
+        value=frame.table("person")["value"].to_numpy().astype(np.float32),
     )
     assert not written.matches(other_dtype, batches, entity="person", handed=(_SSI,))
     first_household = frame.table("person")["person_household_id"].iloc[0]
