@@ -4189,6 +4189,19 @@ def _local_checks_mode(args) -> CheckGroupMode:
     return getattr(args, "checks", "enforce")
 
 
+def _recorded_verdict_taken(verdict: object, mode: CheckGroupMode) -> bool:
+    """Whether a step takes the verdict an earlier step recorded for one of
+    the part's checks: a passing one, or, under ``--checks report`` or
+    ``skip`` (``mode``), a failed or skipped one too. A verdict whose
+    ``passed`` is not a boolean is never taken."""
+
+    if not isinstance(verdict, dict):
+        return False
+    if mode == "enforce":
+        return verdict.get("passed") is True
+    return isinstance(verdict.get("passed"), bool)
+
+
 def _blocker_a_relaxed_run_packages(name: object) -> bool:
     """Whether package takes a finalized summary that names ``name`` among
     its blockers, under ``--checks report`` or ``skip``: an entry of the
@@ -5882,13 +5895,17 @@ def _write_ssi_medicaid_take_up(frame, path: Path) -> str:
     return _sha256(path)
 
 
-def _recorded_ssi_medicaid_take_up(identity: dict, checkpoint_dir: Path):
+def _recorded_ssi_medicaid_take_up(
+    identity: dict, checkpoint_dir: Path, *, mode: CheckGroupMode = "enforce"
+):
     """The ACS SSI/Medicaid take-up materialize assigned, or refuse.
 
     Returns the run-identity receipt and the recorded assignment file. A
     checkpoint without a passing receipt, or whose file is missing or changed,
     was materialized with every eligible ACS person taking SSI and Medicaid
     up (the engine default), or cannot prove what it calibrated against.
+    Under ``--checks report`` or ``skip`` (``mode``) the receipt's verdict may
+    be failed or skipped (:func:`_recorded_verdict_taken`).
     """
 
     receipt = identity.get("acs_local_ssi_medicaid_take_up")
@@ -5900,8 +5917,7 @@ def _recorded_ssi_medicaid_take_up(identity: dict, checkpoint_dir: Path):
         or receipt.get("method") != ACS_LOCAL_SSI_MEDICAID_TAKE_UP_METHOD
         or type(receipt.get("seed")) is not int
         or not isinstance(receipt.get("assigned_sha256"), str)
-        or not isinstance(gate, dict)
-        or gate.get("passed") is not True
+        or not _recorded_verdict_taken(gate, mode)
         or not isinstance(recorded, dict)
         or recorded.get("name") != ACS_SSI_MEDICAID_TAKE_UP_FILENAME
         or not isinstance(recorded.get("sha256"), str)
@@ -6292,14 +6308,18 @@ def _write_snap_take_up(frame, path: Path) -> str:
     return _sha256(path)
 
 
-def _recorded_snap_take_up(identity: dict, checkpoint_dir: Path):
+def _recorded_snap_take_up(
+    identity: dict, checkpoint_dir: Path, *, mode: CheckGroupMode = "enforce"
+):
     """The ACS SNAP take-up materialize assigned, or refuse.
 
     Returns the run-identity receipt and the recorded assignment file. A
     checkpoint without a passing receipt, or whose file is missing or
     changed, was materialized with the ACS rows' SNAP take-up at the
     engine-free stage's national-rate draw, or cannot prove what it
-    calibrated against.
+    calibrated against. Under ``--checks report`` or ``skip`` (``mode``) the
+    receipt's verdict may be failed or skipped
+    (:func:`_recorded_verdict_taken`).
     """
 
     receipt = identity.get("acs_local_snap_take_up")
@@ -6311,8 +6331,7 @@ def _recorded_snap_take_up(identity: dict, checkpoint_dir: Path):
         or receipt.get("method") != ACS_LOCAL_SNAP_TAKE_UP_METHOD
         or type(receipt.get("seed")) is not int
         or not isinstance(receipt.get("assigned_sha256"), str)
-        or not isinstance(gate, dict)
-        or gate.get("passed") is not True
+        or not _recorded_verdict_taken(gate, mode)
         or not isinstance(recorded, dict)
         or recorded.get("name") != ACS_SNAP_TAKE_UP_FILENAME
         or not isinstance(recorded.get("sha256"), str)
@@ -7809,11 +7828,13 @@ def do_calibrate(args) -> None:
     _require_reviewed_donor_lineage(staging_summary)
     # microcosm#1022: and a checkpoint without the recorded ACS SSI/Medicaid
     # take-up the export must apply.
-    _recorded_ssi_medicaid_take_up(identity, args.checkpoint_dir)
+    _recorded_ssi_medicaid_take_up(
+        identity, args.checkpoint_dir, mode=_local_checks_mode(args)
+    )
     # microcosm#1720: likewise the recorded ACS ACA take-up and plan ratio.
     _recorded_aca_take_up(identity, args.checkpoint_dir)
     # microcosm#1712 part B: and the recorded ACS SNAP take-up.
-    _recorded_snap_take_up(identity, args.checkpoint_dir)
+    _recorded_snap_take_up(identity, args.checkpoint_dir, mode=_local_checks_mode(args))
     _apply_county_solver_profile(args, identity=identity)
     frame, design_weights, registry, roles, matrix = load_checkpoint_surface(
         args.checkpoint_dir, identity
@@ -8848,10 +8869,12 @@ def _write_calibrated_artifact(
     _require_local_spm_units(staging_summary)
     _require_local_pensions(staging_summary)
     ssi_medicaid, ssi_medicaid_path = _recorded_ssi_medicaid_take_up(
-        identity, args.checkpoint_dir
+        identity, args.checkpoint_dir, mode=_local_checks_mode(args)
     )
     aca, aca_path = _recorded_aca_take_up(identity, args.checkpoint_dir)
-    snap, snap_path = _recorded_snap_take_up(identity, args.checkpoint_dir)
+    snap, snap_path = _recorded_snap_take_up(
+        identity, args.checkpoint_dir, mode=_local_checks_mode(args)
+    )
     staging = _open_staging_for_calibrated_write(
         args.staging_h5, expected_sha256=identity["staging_sha256"]
     )
@@ -12407,7 +12430,9 @@ def _checkpoint_fill_manifests(checkpoint_dir: Path) -> dict[str, object]:
     return {name: _load_json(checkpoint_dir / name) for name in REVIEWED_FILL_MANIFESTS}
 
 
-def _recorded_ssi_take_up_handling(identity: dict, checkpoint_dir: Path) -> dict | None:
+def _recorded_ssi_take_up_handling(
+    identity: dict, checkpoint_dir: Path, *, mode: CheckGroupMode = "enforce"
+) -> dict | None:
     """The run's recorded SSI take-up handling for ACS rows, or ``None``.
 
     The ACS SSI/Medicaid take-up stage assigns ``takes_up_ssi_if_eligible`` on
@@ -12416,12 +12441,13 @@ def _recorded_ssi_take_up_handling(identity: dict, checkpoint_dir: Path) -> dict
     is the handling; a run without it has none. A present receipt that is
     not a passing one, or whose file changed, is refused outright. Packaging
     separately requires the ``acs_local_ssi_medicaid_take_up_signal``
-    finalize gate bound to the packaged bytes.
+    finalize gate bound to the packaged bytes. Under ``--checks report`` or
+    ``skip`` (``mode``) the receipt's verdict may be failed or skipped.
     """
 
     if "acs_local_ssi_medicaid_take_up" not in identity:
         return None
-    receipt, _ = _recorded_ssi_medicaid_take_up(identity, checkpoint_dir)
+    receipt, _ = _recorded_ssi_medicaid_take_up(identity, checkpoint_dir, mode=mode)
     return {
         "stage": "acs_local_ssi_medicaid_take_up",
         "issue": receipt["issue"],
@@ -12433,7 +12459,11 @@ def _recorded_ssi_take_up_handling(identity: dict, checkpoint_dir: Path) -> dict
 
 
 def _require_ssi_take_up_handling(
-    staging_summary: dict, identity: dict, checkpoint_dir: Path
+    staging_summary: dict,
+    identity: dict,
+    checkpoint_dir: Path,
+    *,
+    mode: CheckGroupMode = "enforce",
 ) -> dict:
     """Refuse to package SSI criteria that universal SSI take-up would pay.
 
@@ -12468,7 +12498,7 @@ def _require_ssi_take_up_handling(
     }
     if positive == 0:
         return block
-    handling = _recorded_ssi_take_up_handling(identity, checkpoint_dir)
+    handling = _recorded_ssi_take_up_handling(identity, checkpoint_dir, mode=mode)
     if handling is None:
         raise SystemExit(
             f"Refusing to package: {positive:,} ACS person(s) meet "
@@ -13625,7 +13655,7 @@ def do_package(
     # microcosm#1022 (review of #1058): ACS persons the SSI disability-criteria
     # stage made criteria-positive must not ship at universal SSI take-up.
     ssi_take_up_block = _require_ssi_take_up_handling(
-        staging_summary, identity, args.checkpoint_dir
+        staging_summary, identity, args.checkpoint_dir, mode=checks_mode
     )
     log("hashing calibrated H5 …")
     h5_sha = _sha256(calibrated_h5)
