@@ -2552,6 +2552,33 @@
       "notes": "Exact measured ASEC mapping from archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py line 1584: medicare_enrolled <- MCARE == 1. Archived calibration/puf_impute.py lines 608-629 duplicates non-imputed CPS variables onto the PUF support half, and datasets/cps/extended_cps.py lines 1747-1754 renames medicare_enrolled to the leaf takes_up_medicare_if_eligible before export. No take-up rate or stochastic draw is used."
     },
     {
+      "stage": "ssdi_medicare_months",
+      "survey": "Census CPS ASEC",
+      "source": "https://www.census.gov/programs-surveys/cps.html",
+      "grain": "person",
+      "artifacts": [
+        {
+          "kind": "public_microdata",
+          "format": "census_asec",
+          "vintage": "2022-2024 pooled",
+          "locator": "Census CPS ASEC person Social Security income (SS_VAL) and Medicare coverage last year (MCARE)"
+        }
+      ],
+      "operations": [
+        {
+          "kind": "read_table",
+          "table": "person"
+        },
+        {
+          "kind": "derive_ssdi_medicare_months"
+        }
+      ],
+      "outputs": [
+        "months_receiving_social_security_disability"
+      ],
+      "notes": "The national build uses 24 months as the statutory waiting period for Medicare through disability (42 U.S.C. 426(b)). ASEC does not measure this duration. Each ASEC row and each of its tax-file copies must have age 20 through 64, SS_VAL > 0, social_security_disability > 0 after benefit repair, and MCARE == 1. The age floor is a modeling assumption. All other rows receive zero. People who did not report Medicare may still have coverage."
+    },
+    {
       "stage": "retirement_distributions",
       "survey": "Census CPS ASEC",
       "source": "https://www.census.gov/programs-surveys/cps.html",
