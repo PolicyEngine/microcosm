@@ -503,6 +503,7 @@ def test_real_engine_pays_entitled_children_only(real_engine, path, output):
         path,
         output,
     ).astype(np.float64)
+    assert amounts.shape == (len(entitled) + len(outside),)
     assert np.isfinite(amounts).all()
     assert (amounts >= 0).all()
     assert (amounts[: len(entitled)] > 0).any()

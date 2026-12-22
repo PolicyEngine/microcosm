@@ -883,7 +883,7 @@ def _observed(reference, fact):
         or reference["assertion_policy"] != "observed_only"
         or reference["ledger_selector"] != _selector(fact)
         or fact["period"]["value"] != POLICY_YEAR
-        or fact.get("assertion", "observation") != "observation"
+        or fact.get("assertion") != "observation"
     ):
         raise ValueError(f"{reference['name']} is not a {POLICY_YEAR} observation")
     if fact["observed_measure"]["source_name"] == "fpb_economic_outlook":

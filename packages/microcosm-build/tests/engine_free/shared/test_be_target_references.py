@@ -2547,6 +2547,16 @@ def test_rows_equal_to_the_fpb_level_declare_it():
     assert len(flagged) == 3
 
 
+# FPB's 2025 levels, copied by hand from the pinned Chronicle feed. The generator
+# holds its own copy, so a slip in either one fails here.
+FPB_LEVELS_2025 = {
+    "social_benefits_detail.social_security_cash_unemployment": 5_602_000_000,
+    "social_benefits_detail.federal_government_cash_income_guarantee_for_older_people": 1_025_000_000,
+    "household_account.net_mixed_income": 39_834_000_000,
+    "household_account.gross_wages_and_salaries": 240_536_000_000,
+}
+
+
 def _direct_fpb(rows):
     """The rows that read an FPB level with no ratio, by name."""
 
@@ -2583,15 +2593,11 @@ def _synthetic_feed():
     """
 
     reviewed = {
-        f"{generator.FPB}cy{year}.{row}": int(token)
-        for row, levels in (
-            *(
-                (pair["row"], pair["operands"])
-                for pair in generator.AGEING_PAIRS.values()
-            ),
-            *generator.FPB_DIRECT_LEVELS.items(),
-        )
-        for year, token in levels.items()
+        f"{generator.FPB}cy{year}.{pair['row']}": int(token)
+        for pair in generator.AGEING_PAIRS.values()
+        for year, token in pair["operands"].items()
+    } | {
+        f"{generator.FPB}cy2025.{row}": level for row, level in FPB_LEVELS_2025.items()
     }
     facts = {}
     for row in (*_rows("calibration"), *_rows("holdout"), *_rows("diagnostic")):
@@ -2638,7 +2644,9 @@ def _feed_with(record_set, **changes):
 
     feed = _synthetic_feed()
     (cell,) = [cell for cell in feed if cell[0] == record_set]
-    feed[cell] = {**feed[cell], **changes}
+    changed = {**feed[cell], **changes}
+    # A None change removes the field.
+    feed[cell] = {key: value for key, value in changed.items() if value is not None}
     return feed.values()
 
 
@@ -2646,7 +2654,10 @@ def test_direct_fpb_rows_rebuild_from_their_reviewed_levels():
     committed = _direct_fpb(row for name in SETS for row in _rows(name))
     assert _direct_fpb(_rebuilt(_synthetic_feed().values())) == committed
     assert {row["ledger_selector"]["record_set_id"] for row in committed.values()} == {
-        f"{generator.FPB}cy2025.{row}" for row in generator.FPB_DIRECT_LEVELS
+        f"{generator.FPB}cy2025.{row}" for row in FPB_LEVELS_2025
+    }
+    assert generator.FPB_DIRECT_LEVELS == {
+        row: {2025: str(level)} for row, level in FPB_LEVELS_2025.items()
     }
 
 
@@ -2656,8 +2667,9 @@ def test_direct_fpb_rows_rebuild_from_their_reviewed_levels():
     [
         ({"value": 1}, "Reviewed FPB level .* 2025 changed"),
         ({"assertion": "source_projection"}, "is not a 2025 observation"),
+        ({"assertion": None}, "is not a 2025 observation"),
     ],
-    ids=["value", "assertion"],
+    ids=["value", "projection", "unlabelled"],
 )
 def test_a_changed_direct_fpb_fact_refuses_generation(row, changes, message):
     facts = _feed_with(f"{generator.FPB}cy2025.{row}", **changes)
@@ -2676,7 +2688,8 @@ def test_a_direct_fpb_row_without_a_reviewed_level_refuses(row):
         _rebuilt(facts)
 
 
-def test_a_projected_income_tax_holdout_refuses_generation():
+@pytest.mark.parametrize("assertion", ["source_projection", None])
+def test_an_income_tax_fact_that_is_no_observation_refuses_generation(assertion):
     """Eurostat's row is the one direct 2025 observation outside FPB and Statbel."""
 
     row = next(
@@ -2684,9 +2697,7 @@ def test_a_projected_income_tax_holdout_refuses_generation():
         for row in _rows("holdout")
         if row["name"] == "eurostat_d51a_c1_individual_income_tax"
     )
-    facts = _feed_with(
-        row["ledger_selector"]["record_set_id"], assertion="source_projection"
-    )
+    facts = _feed_with(row["ledger_selector"]["record_set_id"], assertion=assertion)
     with pytest.raises(ValueError, match="is not a 2025 observation"):
         _rebuilt(facts)
 
