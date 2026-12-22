@@ -71,6 +71,24 @@ def _only_logbook_row(tmp_path: Path):
     return load_logbook_row(path)
 
 
+def _logbook_row_after(tmp_path: Path, predecessor_digest: str):
+    """The Logbook row the attempt after ``predecessor_digest``'s wrote."""
+
+    rows = [
+        load_logbook_row(path) for path in (tmp_path / "logbook-spool").glob("*.json")
+    ]
+    return next(row for row in rows if row.prev_row_digest == predecessor_digest)
+
+
+def _saved_stages(tmp_path: Path) -> dict[str, list[str]]:
+    """Each checkpoint's saved check results: the stages its file holds."""
+
+    return {
+        path.stem: [stage["stage"] for stage in _part(path)["stages"]]
+        for path in tmp_path.rglob("check_results/*.json")
+    }
+
+
 def test_a_failed_puma_ladder_stops_a_cold_pool_at_its_location_stage(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
@@ -272,25 +290,35 @@ def test_a_resumed_pool_carries_the_stages_its_checkpoints_saved(
     assert pool_tool.main(_stacked_main_argv(tmp_path)) == 0
     first = _tool_results(tmp_path)
     assert first["finished"] is True and first["stopped_at"] is None
-    saved = {
-        path.stem: [stage["stage"] for stage in _part(path)["stages"]]
-        for path in tmp_path.rglob("check_results/*.json")
-    }
     # Each checkpoint saved the stages decided since the one before it.
-    assert saved == {
+    each_checkpoints_stages = {
         "assembled": ["pool.location"],
         "transferred": ["pool.weights_audit"],
         "simulated": [],
     }
-    first_row = _only_logbook_row(tmp_path)
-
-    assert (
-        pool_tool.main(_stacked_main_argv(tmp_path, predecessor=first_row.row_digest))
-        == 0
+    assert _saved_stages(tmp_path) == each_checkpoints_stages
+    row = _only_logbook_row(tmp_path)
+    checkpoint_root = next(
+        (tmp_path / "stacked-pool.checkpoints" / "stacked").iterdir()
     )
 
-    resumed = _tool_results(tmp_path)
-    assert resumed["finished"] is True and resumed["stopped_at"] is None
-    for name in ("pool.location", "pool.weights_audit"):
-        assert _stage(resumed, name) == _stage(first, name)
-    assert _stage(resumed, "pool.end")["status"] == "passed"
+    # Resumed from the simulated checkpoint, then, with the later checkpoints
+    # removed, from the transferred and the assembled ones: each resume
+    # carries the stages its checkpoints saved, decides the rest, and saves
+    # the checkpoints it writes again with only the stages it decided.
+    for removed in ((), ("simulated",), ("transferred", "simulated")):
+        for checkpoint in removed:
+            for suffix in (".h5", ".manifest.json"):
+                (checkpoint_root / f"{checkpoint}.checkpoint{suffix}").unlink()
+        assert (
+            pool_tool.main(_stacked_main_argv(tmp_path, predecessor=row.row_digest))
+            == 0
+        )
+        row = _logbook_row_after(tmp_path, row.row_digest)
+
+        resumed = _tool_results(tmp_path)
+        assert resumed["finished"] is True and resumed["stopped_at"] is None
+        for name in ("pool.location", "pool.weights_audit"):
+            assert _stage(resumed, name) == _stage(first, name)
+        assert _stage(resumed, "pool.end")["status"] == "passed"
+        assert _saved_stages(tmp_path) == each_checkpoints_stages
