@@ -18,12 +18,25 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import sys
 from collections.abc import Callable
-from types import ModuleType
+from contextlib import nullcontext
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
+from microcosm.diagnostics.check_results import CheckResultsV1
+from test_support.microcosm_build.us_base_check_places import run_step_stages
+from test_support.microcosm_build.us_gate_shadow import (
+    load_us_gate_tool,
+    stand_in_gates,
+)
+from test_support.microcosm_build.us_local_check_places import (
+    run_place,
+    step_stages,
+)
 from test_support.paths import paths_for
 
 _TOOLS_DIRECTORY = paths_for("microcosm-build").repository / "tools"
@@ -135,9 +148,165 @@ def test_each_mode_on_each_tool(tool, mode, tmp_path, monkeypatch) -> None:
     _MODE_CASES[tool](mode, tmp_path, monkeypatch)
 
 
+def _exit_code(run: Callable[..., object], *arguments: object) -> int:
+    """The exit code of a process that runs ``run(*arguments)``: 0 when it
+    returns, and a ``SystemExit`` message exits 1, as Python exits."""
+
+    try:
+        run(*arguments)
+    except SystemExit as exited:
+        if exited.code is None:
+            return 0
+        return exited.code if isinstance(exited.code, int) else 1
+    return 0
+
+
+def _validated_part(path: Path) -> dict:
+    """The one part a check results file holds, once the file validates
+    against ``CheckResultsV1``."""
+
+    document = json.loads(path.read_text())
+    CheckResultsV1.model_validate(document)
+    (part,) = document["parts"]
+    return part
+
+
+def _failed_stages(part: dict) -> list[str]:
+    return [stage["stage"] for stage in part["stages"] if stage["status"] == "failed"]
+
+
+def _outcome(part: dict, entry_id: str) -> dict:
+    (row,) = [
+        outcome
+        for stage in part["stages"]
+        for outcome in stage["outcomes"]
+        if outcome["entry"] == entry_id
+    ]
+    return row
+
+
 # ---------------------------------------------------------------------------
 # base: tools/build_us_puf_support_base.py
 # ---------------------------------------------------------------------------
+
+#: The failing entry of the base case, which the
+#: ``prior_year_income_post_clone`` step runs, and its check.
+_BASE_FAILING_ENTRY = "us_base_qbi_inputs"
+_BASE_FAILING_CHECK = "us_qbi_inputs_signal"
+_BASE_FAILING_STAGE = "base.qbi_inputs"
+
+
+def _base_step_arguments(base, root: Path, mode: str, step: str):
+    """A checkpointed base build's arguments for ``step``, as its parent
+    passes them to the step's process, parsed by the tool."""
+
+    puf = root / "puf.h5"
+    puf.write_bytes(b"puf")
+    return base._parse_args(
+        [
+            "--base-h5",
+            str(root / "base.h5"),
+            "--puf-h5",
+            str(puf),
+            "--out",
+            str(root / "out"),
+            "--without-block-ladder",
+            "--stage",
+            step,
+            "--checkpoint-dir",
+            str(root / "checkpoints"),
+            "--checks",
+            mode,
+        ]
+    )
+
+
+def _run_base_build(base, root: Path, mode: str, monkeypatch) -> int:
+    """Run each step of a checkpointed base build in a check run of its own,
+    as the step's process does, and return the build's exit code: the first
+    step that exits ends the build.
+
+    The steps before ``final_export`` run their stages through the base
+    check-run fixture and save them. ``final_export`` runs the tool's own
+    ``_run_outer_step``, which finishes the check run and then exports; the
+    export is a stand-in that writes the base H5 and its summary JSON where
+    the tool writes them, and the step reads no checkpoint.
+    """
+
+    def export(args, frame, stage_metadata):
+        out_dir = args.out.resolve()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        output_h5 = out_dir / base._dataset_filename(args.target_year)
+        output_h5.write_bytes(b"base h5")
+        summary = out_dir / base._summary_filename(args.target_year)
+        summary.write_text("{}")
+        return {"output_h5": str(output_h5), "summary_path": str(summary)}
+
+    monkeypatch.setattr(base, "_export_staged_result", export)
+    monkeypatch.setattr(
+        base, "profile_stage", lambda stage, checkpoint_dir: nullcontext()
+    )
+    monkeypatch.setattr(
+        base,
+        "_predecessor_checkpoint",
+        lambda args, runtime, carried: SimpleNamespace(frame=None, identity=None),
+    )
+    monkeypatch.setattr(
+        base, "_link_all_stage_checkpoint", lambda checkpoint_dir, source: None
+    )
+    completed: list[str] = []
+
+    def run_build() -> None:
+        first = _base_step_arguments(base, root, mode, "source_construction")
+        for step in base._pipeline_steps_for(first):
+            args = _base_step_arguments(base, root, mode, step)
+            if step == "final_export":
+                runtime = SimpleNamespace(
+                    context=SimpleNamespace(completed=tuple(completed)),
+                    metadata={},
+                    complete_without_frame=lambda stage, metadata: root / "frame.h5",
+                )
+                base._run_outer_step(args, runtime)
+            else:
+                with base._step_check_run(args, tuple(completed)) as check_run:
+                    run_step_stages(base, args, step)
+                    check_run.save()
+            completed.append(step)
+
+    return _exit_code(run_build)
+
+
+@_mode_case("base")
+def _base_case(mode, tmp_path, monkeypatch) -> None:
+    base = load_us_gate_tool("base")
+    stand_in_gates(monkeypatch, "base", base, failing={_BASE_FAILING_CHECK})
+    exit_code = _run_base_build(base, tmp_path, mode, monkeypatch)
+    final = _base_step_arguments(base, tmp_path, mode, "final_export")
+    written = [
+        final.out / base._dataset_filename(final.target_year),
+        final.out / base._summary_filename(final.target_year),
+    ]
+    part = _validated_part(base._check_results_path(final))
+    for saved in (tmp_path / "checkpoints").glob("check_results/*.json"):
+        _validated_part(saved)
+    assert part["run"]["mode"] == mode
+    if mode == "enforce":
+        # As before --checks: the step stops the build, and no base is written.
+        assert exit_code == 1
+        assert not any(path.exists() for path in written)
+        assert part["stopped_at"] == _BASE_FAILING_STAGE
+        assert _outcome(part, _BASE_FAILING_ENTRY)["blocking"] is True
+        return
+    assert exit_code == 0
+    assert all(path.exists() for path in written)
+    assert (part["finished"], part["stopped_at"]) == (True, None)
+    if mode == "report":
+        assert _failed_stages(part) == [_BASE_FAILING_STAGE]
+        assert _outcome(part, _BASE_FAILING_ENTRY)["blocking"] is True
+    else:
+        assert part["stages"] == []
+        # A skipped run saves no step's stages.
+        assert not list((tmp_path / "checkpoints").glob("check_results/*.json"))
 
 
 # ---------------------------------------------------------------------------
@@ -153,6 +322,99 @@ def test_each_mode_on_each_tool(tool, mode, tmp_path, monkeypatch) -> None:
 # ---------------------------------------------------------------------------
 # local-area: tools/build_us_acs_local_release.py
 # ---------------------------------------------------------------------------
+
+#: The failing entry of the local-area case, which finalize runs, and its
+#: check, which has the entry's name.
+_LOCAL_FAILING_ENTRY = "us_local_esi_premiums_anchor"
+_LOCAL_FAILING_STAGE = "local.esi_premiums_anchor"
+_LOCAL_STEPS = ("materialize", "calibrate", "finalize", "package")
+
+
+def _local_step_arguments(acs, root: Path, mode: str, step: str):
+    """The local-area tool's arguments for one ``--stage``, parsed by the
+    tool, on a full staging run."""
+
+    staging = root / "staging.h5"
+    staging.write_bytes(b"staging")
+    staging.with_suffix(".summary.json").write_text(
+        json.dumps({"orchestration": {"max_households": None}})
+    )
+    stage_arguments = {
+        "materialize": ["--feed", str(root / "feed.json")],
+        "package": ["--out", str(root / "release")],
+    }.get(step, [])
+    return acs._parse_args(
+        [
+            "--stage",
+            step,
+            "--staging-h5",
+            str(staging),
+            "--checkpoint-dir",
+            str(root / "checkpoints"),
+            "--out-h5",
+            str(root / "out.h5"),
+            *stage_arguments,
+            "--checks",
+            mode,
+        ]
+    )
+
+
+def _run_local_step(acs, args, step: str) -> None:
+    """Run ``step``'s places through the tool's own step decorator, as the
+    tool's step does: finalize decides its stages together, package finishes
+    the part, and every other step saves its stages when it returns."""
+
+    def places(args) -> None:
+        results: list = []
+        for stage in step_stages(step, acs._local_gate_conditions(args)):
+            run_place(acs, step, stage, results)
+        if step == "finalize":
+            acs._decide_finalize_stages(hint="finalize: see gate_summary.json.")
+        if step == "package":
+            acs._finish_check_run()
+
+    acs._local_gate_stage(step)(places)(args)
+
+
+@_mode_case("local-area")
+def _local_area_case(mode, tmp_path, monkeypatch) -> None:
+    """Each step's exit code and the check results each step writes.
+
+    What finalize and package write in each mode (the summary that is not
+    simulation_ready, the gate report and the release directory) is tested
+    on the tool's finalize and package fixtures, in
+    ``test_us_acs_local_release_tool.py``
+    (``test_each_checks_mode_through_finalize_and_package``)."""
+
+    acs = load_us_gate_tool("local")
+    stand_in_gates(monkeypatch, "local", acs, failing={_LOCAL_FAILING_ENTRY})
+    exit_codes = {}
+    for step in _LOCAL_STEPS:
+        args = _local_step_arguments(acs, tmp_path, mode, step)
+        exit_codes[step] = _exit_code(_run_local_step, acs, args, step)
+        if exit_codes[step]:
+            break
+    saved = sorted((tmp_path / "checkpoints").glob("check_results/*.json"))
+    for path in saved:
+        assert _validated_part(path)["run"]["mode"] == mode
+    part = _validated_part(acs._local_check_results_path(args))
+    assert part["run"]["mode"] == mode
+    if mode == "enforce":
+        # As before --checks: finalize stops, and package does not run.
+        assert exit_codes == {"materialize": 0, "calibrate": 0, "finalize": 1}
+        assert part["stopped_at"] == _LOCAL_FAILING_STAGE
+        assert _outcome(part, _LOCAL_FAILING_ENTRY)["blocking"] is True
+        return
+    assert exit_codes == dict.fromkeys(_LOCAL_STEPS, 0)
+    assert (part["finished"], part["stopped_at"]) == (True, None)
+    if mode == "report":
+        assert [path.stem for path in saved] == ["calibrate", "finalize", "materialize"]
+        assert _failed_stages(part) == [_LOCAL_FAILING_STAGE]
+        assert _outcome(part, _LOCAL_FAILING_ENTRY)["blocking"] is True
+    else:
+        assert saved == []
+        assert part["stages"] == []
 
 
 # ---------------------------------------------------------------------------
