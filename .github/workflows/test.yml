@@ -2,7 +2,8 @@ name: Tests
 
 on:
   push:
-    branches: [main]
+    # The county build runs from this branch, which can't merge into main.
+    branches: [main, us-county-dependent-answers]
   pull_request:
     branches: [main]
 
