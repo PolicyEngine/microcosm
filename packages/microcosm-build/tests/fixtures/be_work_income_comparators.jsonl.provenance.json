@@ -9,7 +9,7 @@
     "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
     "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3"
   },
-  "selection": "Five consumer_facts.jsonl lines, copied byte for byte in the order below: from FPB's outlook table 11, household social contributions for 2024 and 2025, net mixed income for 2025, and gross wages and salaries for 2025; from ONSS, worker-borne personal contributions for 2024. The income tax fact isn't here, because its row can't compile.",
+  "selection": "Six consumer_facts.jsonl lines, copied byte for byte in the order below: from FPB's outlook table 11, household social contributions for 2024 and 2025, net mixed income for 2025, and gross wages and salaries for 2025; from ONSS, worker-borne personal contributions for 2024; and from Eurostat, taxes on individual or household income (D51A_C1) for 2025.",
   "line_sha256": "Each lines entry's sha256 is of that line's bytes without its trailing newline.",
   "lines": [
     {
@@ -36,8 +36,13 @@
       "artifact_line": 1270,
       "aggregate_fact_key": "ledger.aggregate_fact.v2:b6355af1bd917ae71a7df3ae",
       "sha256": "360f66a7d3a7b461327ee2f61b2fa0d0740cf6c2b3c8b068f9dbd019050bbf5e"
+    },
+    {
+      "artifact_line": 95,
+      "aggregate_fact_key": "ledger.aggregate_fact.v2:e3c28f2774b8452eeb2acd91",
+      "sha256": "f64f87ea2d13b92bc51132adc248a7c297f8f318abeae85240248d3dc57d006c"
     }
   ],
-  "output_sha256": "69a2c2d62c052b342329c3c3b7ed0d5e1f8289442a081095af70087e3b5a9061",
+  "output_sha256": "1d6610c959f777a8bce6eee30c5f5a72422ef872216a0db4832e32cc03353bd3",
   "refresh": "Re-extract when be/chronicle_feed.json's pin moves or a compared row selects another fact."
 }

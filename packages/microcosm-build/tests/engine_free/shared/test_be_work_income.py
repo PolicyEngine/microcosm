@@ -160,6 +160,12 @@ def test_switch_on_says_who_set_the_income_defaults(merged):
         text, packaged = merged[f"{resource}.json"][key], READ(resource)[key]
         assert text.endswith(f": {packaged}"), (resource, key)
         assert "three income" in text.removesuffix(packaged), (resource, key)
+    made, packaged = merged["axiom_rules_bindings.json"], READ("axiom_rules_bindings")
+    for block, key in (("rulespec", "verification"), ("input_surface", "notes")):
+        text = made[block][key]
+        assert text.endswith(f": {packaged[block][key]}"), (block, key)
+        assert "three income modules" in text.removesuffix(packaged[block][key])
+        assert {**made[block], key: None} == {**packaged[block], key: None}
 
 
 def test_the_graph_says_pay_waits_only_while_it_does(merged):
@@ -248,6 +254,43 @@ def _set_year(income):
     income["periods"] = {
         "2026": {"kind": "calendar_year", "start": "2026-01-01", "end": "2026-12-31"}
     }
+
+
+def _check_suppliers(documents):
+    builder.validate_other_bindings(
+        documents["transport_graph.json"],
+        documents["axiom_rules_bindings.json"],
+        documents["axiom_input_closure.json"],
+    )
+
+
+def test_only_the_encoder_may_supply_a_household_default(merged):
+    """No bound output reads these, so only this check would see a wrong value."""
+    _check_suppliers(merged)
+    names = [
+        row["input"]
+        for row in _income_file()["entries"]
+        if row["entity"] == "Household"
+    ]
+    assert len(names) == 11 and "belgium_pit_spouse_a_taxable_income" in names
+    for name in names:
+        made = deepcopy(merged)
+        nodes = _nodes(made)
+        outputs, flags = nodes["be.encode.work"]["outputs"], nodes["be.work.flags"]
+        (moved,) = (item for item in outputs if item["column"] == name)
+        assert moved["entity"] == "household"
+        outputs.remove(moved)
+        with pytest.raises(ValueError, match=f"{name} needs exactly one supplier"):
+            _check_suppliers(made)
+        # EUR 42 from another node, where the closure declares a default of zero.
+        declaration = json.loads(flags["params"]["declaration"])
+        declaration["columns"].append(
+            {"entity": "household", "column": name, "expression": 42.0}
+        )
+        flags["params"]["declaration"] = canonical_json(declaration).decode()
+        flags["outputs"].append(moved)
+        with pytest.raises(ValueError, match=f"{name} comes from be.work.flags"):
+            _check_suppliers(made)
 
 
 @pytest.mark.parametrize(
@@ -675,13 +718,10 @@ def test_income_rules_compose_and_never_reach_the_weights(switch_on, merged):
 
 
 def test_income_comparisons_compose_after_calibration(switch_on):
-    """Uses the shared kernel list as it is, so it fails without compose.py's line.
-
-    The income tax row stays parked: it can't compile from the pinned feed, and a
-    graph that composed with it would look as if it could.
-    """
+    """Uses the shared kernel list as it is, so it fails without compose.py's line."""
     compared = {
         "holdout_references": {
+            "eurostat_d51a_c1_individual_income_tax",
             "fpb_net_mixed_income",
             "onss_worker_personal_contributions",
         },
@@ -721,6 +761,9 @@ def test_income_comparisons_compose_after_calibration(switch_on):
         moved = deepcopy(graph)
         (row,) = (row for row in moved["nodes"] if row["id"] == f"be.{name}")
         row["population"] = "be.central"
+        # First, so the refusal names it before the nodes that it reads.
+        moved["nodes"].remove(row)
+        moved["nodes"].insert(0, row)
         with pytest.raises(ValueError, match=f"selects or embeds {resource}"):
             builder.check_comparison_ancestry(moved, documents)
 
@@ -770,6 +813,44 @@ def test_other_nodes_never_read_the_rules_pay_or_profit(merged, node_id, name):
     assert str(error.value) == (
         f"{node_id} must not read ['{name}']: these rules inputs hold pay or profit."
     )
+
+
+def test_a_node_that_rewrites_a_rules_input_reads_it(merged):
+    output = builder.owned("person", builder.REFERENCE_PAY, "float64")
+    merged["transport_graph.json"]["nodes"].append(
+        builder.node(
+            "toy.rewriter",
+            "transport.group_columns@1",
+            population=builder.FAMILY_BENEFITS,
+            outputs=[{**output, "rewrite": True}],
+        )
+    )
+    with pytest.raises(ValueError, match="be.toy.rewriter must not read"):
+        _check_money_inputs(merged)
+
+
+def test_a_rewrite_waits_for_the_column_it_rewrites():
+    def step(name, kernel="toy@1", **fields):
+        return {"id": name, "kernel": kernel, "population": "people", **fields}
+
+    def writes(column, **fields):
+        return [{"entity": "person", "column": column, **fields}]
+
+    graph = {
+        "endpoints": {"calibration": "fit"},
+        "nodes": [
+            {"id": "people", "kernel": "create@1"},
+            step("first", outputs=writes("pay")),
+            step("second", outputs=[*writes("pay", rewrite=True), *writes("flag")]),
+            step("unrelated", outputs=writes("rent")),
+            step(
+                "fit",
+                "calibrate.toy@1",
+                inputs=[{"entity": "person", "columns": ["flag"]}],
+            ),
+        ],
+    }
+    assert builder.calibration_ancestors(graph) == {"people", "first", "second", "fit"}
 
 
 def test_a_comparison_may_read_them_and_nothing_may_borrow_its_name(merged):

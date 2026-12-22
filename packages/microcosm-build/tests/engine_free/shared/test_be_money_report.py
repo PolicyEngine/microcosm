@@ -53,14 +53,38 @@ def test_the_report_splits_each_column_by_donor_half_and_holder():
         "negative": -15.0,
         "weighted_count_nonzero": 7.0,
     }
+    # Worked out by hand: weights 2, 3 and 1 on households 1, 2 and 3.
+    assert rent["by_donor_stratum"] == {
+        "us:asec": {
+            "total": 7.0,
+            "positive": 7.0,
+            "negative": 0.0,
+            "weighted_count_nonzero": 1.0,
+        },
+        "us:puf_tax_detail": {
+            "total": 75.0,
+            "positive": 90.0,
+            "negative": -15.0,
+            "weighted_count_nonzero": 6.0,
+        },
+    }
     assert rent["held_by"]["under_18"]["us:puf_tax_detail"]["total"] == 90.0
     assert rent["held_by"]["under_18"]["us:asec"]["total"] == 0.0
     pay = result["columns"]["person.employment_income"]
     assert pay["label"] == report.PAY_LABEL
+    assert {half: row["total"] for half, row in pay["by_donor_stratum"].items()} == {
+        "us:asec": 410.0,
+        "us:puf_tax_detail": 300.0,
+    }
     # The 20-year-old student with a parent at home isn't under 18.
     assert pay["held_by"]["likely_dependents"]["us:asec"]["total"] == 10.0
     assert pay["held_by"]["under_18"]["us:asec"]["total"] == 0.0
-    assert result["columns"]["household.rent"]["all"]["total"] == 5000.0
+    paid = result["columns"]["household.rent"]
+    assert paid["all"]["total"] == 5000.0
+    assert {half: row["total"] for half, row in paid["by_donor_stratum"].items()} == {
+        "us:asec": 2000.0,
+        "us:puf_tax_detail": 3000.0,
+    }
     assert "held_by" not in result["columns"]["household.rent"]
 
 
@@ -75,16 +99,21 @@ def test_the_report_refuses_a_missing_amount_or_an_unknown_household():
         report.money_report(person, household, weights, _COLUMNS)
 
 
-def test_the_report_reads_a_built_frame():
-    # A Frame refuses tables whose id or membership columns have other names.
+def _frame():
     person, household, weights = _tables()
-    assert BE_SCHEMA.membership_column("household") == "person_household_id"
-    frame = Frame(
+    return Frame(
         {"person": person, "household": household},
         BE_SCHEMA,
         {"household": Weights(np.array(weights), WeightKind.CALIBRATED)},
     )
-    declared = {**_COLUMNS, "person": ["rental_income"]}
-    assert report.frame_report(frame, declared) == report.money_report(
-        person, household, weights, _COLUMNS
+
+
+_DECLARED = {**_COLUMNS, "person": ["rental_income"]}
+
+
+def test_the_report_reads_a_built_frame():
+    # A Frame refuses tables whose id or membership columns have other names.
+    assert BE_SCHEMA.membership_column("household") == "person_household_id"
+    assert report.frame_report(_frame(), _DECLARED) == report.money_report(
+        *_tables(), _COLUMNS
     )

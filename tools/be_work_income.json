@@ -32,7 +32,7 @@
         "last_day": "2025-12-31",
         "basis": "2025 law. Asked for 2026, the module returns 2025's amounts without an error, so the end date is declared here."
       },
-      "notes": "One worker rate, 13.07%, for everyone. Civil servants pay about 3.55% on this line, which makes the total too high. Two gaps make it too low: manual workers pay on 108% of their pay, and the special social security contribution is left out. The work bonus assumes a full-time year unless reference pay says otherwise, and no part-time fraction applies."
+      "notes": "One worker rate, 13.07%, for everyone. Civil servants pay about 3.55% on this line, which makes the total too high. One gap makes it too low: manual workers whose holiday pay comes through a holiday fund pay on 108% of their pay. The special social security contribution is a separate liability that this module leaves out. Whether that affects the comparison with ONSS's personal contributions isn't confirmed. The work bonus assumes a full-time year unless reference pay says otherwise, and no part-time fraction applies."
     },
     {
       "id": "self_employed_contributions",
@@ -53,7 +53,7 @@
         "last_day": "2025-12-31",
         "basis": "2025 law. Asked for 2026, the module returns 2025's amounts without an error, so the end date is declared here."
       },
-      "notes": "One annual rule for 2025. People past pension age without a pension pay the main minimum by default only since October 2025, so their amount is too high for the first nine months. Anyone below pension age with a positive profit and no pay owes at least the main minimum, EUR 3,486.82 in 2025. That includes profit the US donor puts on children (microcosm#2105), so the total is too high there."
+      "notes": "One annual rule for 2025. People past pension age without a pension pay the main minimum by default only since October 2025, so their amount is too high for the first nine months. The module assigns at least the main minimum, EUR 3,486.82 in 2025, to anyone below pension age with a positive profit and no pay, because it treats that profit as main-activity income. That includes profit the US donor puts on children (microcosm#2105). It doesn't mean a child owes it in law, so the total is too high there."
     },
     {
       "id": "individual_income_tax",
@@ -120,7 +120,9 @@
   "texts": {
     "bindings": {
       "description": "This file binds fourteen modules. The three income modules compute worker contributions, self-employed contributions, and income tax on work income with each person assessed alone. They run on Person for the calendar year 2025 and declare no view. The rest of this text covers only the eleven family-benefit modules:",
-      "period_note": "There are two period labels. The three income bindings run for 2025, a calendar year, because their rules are annual. The rest of this text covers only the eleven family-benefit bindings and their month:"
+      "period_note": "There are two period labels. The three income bindings run for 2025, a calendar year, because their rules are annual. The rest of this text covers only the eleven family-benefit bindings and their month:",
+      "rulespec.verification": "This check covers fourteen modules. The committed input surface also holds the three income modules, and each one's SHA-256 at the pin equals the surface's. In the rest of this text, the eleven bound modules are the family-benefit modules:",
+      "input_surface.notes": "The root_input_count of the three income modules counts Person inputs and, for the tax module, Household inputs too. The rest of this text covers only the eleven family-benefit modules:"
     },
     "closure": {
       "description": "This closure covers fourteen modules. The three income modules have 83 entries, 67 of them defaults, on Person and, for couples' rules that no bound output reads, on Household. The rest of this text covers only the eleven family-benefit modules:",
@@ -141,7 +143,7 @@
       "input": "belgium_employee_social_security_supplied_other_worker_reduction",
       "class": "defaulted",
       "value": 0.0,
-      "reason": "No donor column identifies another reduction of personal contributions, such as the one for restructured firms. Contributions are too high for the workers who get one.",
+      "reason": "No donor column identifies another reduction of personal contributions, such as the one for restructured firms. Contributions are too high for the workers who get one and still owe something after the work bonus.",
       "citation": "Law of 29 June 1981, article 38; Law of 20 December 1999, article 2; Royal Decree of 17 January 2000, article 1",
       "new_default": true
     },
@@ -243,7 +245,7 @@
       "input": "belgium_self_employed_is_starter_main_activity",
       "class": "defaulted",
       "value": false,
-      "reason": "The donor doesn't say when an activity began. Contributions are too high for starters whose profit is below the main minimum income, EUR 17,008.88 in 2025.",
+      "reason": "The donor doesn't say when an activity began. Contributions are too high only for starters below pension age who have no pay and a positive profit below the main minimum income, EUR 17,008.88 in 2025. With pay or without a profit, the secondary rule applies and this flag isn't read.",
       "citation": "Royal Decree No. 38 of 27 July 1967, article 12 section 1bis",
       "new_default": true
     },
@@ -253,7 +255,7 @@
       "input": "belgium_self_employed_is_student",
       "class": "defaulted",
       "value": false,
-      "reason": "The donor doesn't record student self-employed status. Contributions are too high for students who hold it.",
+      "reason": "The donor doesn't record student self-employed status. For people below pension age who hold it, contributions are too high only when profit is positive and below the main minimum income, EUR 17,008.88 in 2025. With pay as well, profit must also reach the secondary threshold, EUR 1,881.76, or nothing is due either way.",
       "citation": "Royal Decree No. 38 of 27 July 1967, article 12bis",
       "new_default": true
     },
@@ -585,7 +587,7 @@
       "input": "belgium_pit_self_employment_prior_period_professional_losses",
       "class": "defaulted",
       "value": 0.0,
-      "reason": "The donor holds one year, so losses carried forward are unknown. Tax is too high for people who have them.",
+      "reason": "The donor holds one year, so losses carried forward are unknown. Tax is too high for people who have them only when this year's net professional income is above the tax-free amount, EUR 10,910 in 2025. Up to that amount, tax before credits is already zero.",
       "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 23 paragraph 2",
       "new_default": true
     },
@@ -696,7 +698,7 @@
       "input": "belgium_self_employed_is_starter_main_activity",
       "class": "defaulted",
       "value": false,
-      "reason": "The donor doesn't say when an activity began. Contributions are too high for starters whose profit is below the main minimum income, EUR 17,008.88 in 2025.",
+      "reason": "The donor doesn't say when an activity began. Contributions are too high only for starters below pension age who have no pay and a positive profit below the main minimum income, EUR 17,008.88 in 2025. With pay or without a profit, the secondary rule applies and this flag isn't read.",
       "citation": "Royal Decree No. 38 of 27 July 1967, article 12 section 1bis",
       "new_default": true
     },
@@ -706,7 +708,7 @@
       "input": "belgium_self_employed_is_student",
       "class": "defaulted",
       "value": false,
-      "reason": "The donor doesn't record student self-employed status. Contributions are too high for students who hold it.",
+      "reason": "The donor doesn't record student self-employed status. For people below pension age who hold it, contributions are too high only when profit is positive and below the main minimum income, EUR 17,008.88 in 2025. With pay as well, profit must also reach the secondary threshold, EUR 1,881.76, or nothing is due either way.",
       "citation": "Royal Decree No. 38 of 27 July 1967, article 12bis",
       "new_default": true
     },

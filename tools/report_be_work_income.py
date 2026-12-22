@@ -22,6 +22,7 @@ ROWS = {
         "published_as": "Eurostat D51A_C1, 2025",
         "overlaps": "It depends on the same pay as the contributions row.",
         "caveats": [
+            "Eurostat's figure is general government revenue in the national accounts, and it includes tax on holding gains. Ours is the tax assessed on residents' work income.",
             DONOR,
             "The module's work-bonus credit is wrong (rulespec-be#162), so tax on low pay is too low.",
         ],
@@ -34,7 +35,7 @@ ROWS = {
         "caveats": [
             DONOR,
             "FPB's figure is national accounts net mixed income, for households and non-profit institutions. Ours is US tax-return profit, converted and aged. No Belgian rule touches it.",
-            "The wage index leaves the total 4.98% short of published growth. That says nothing about the 2024 level.",
+            "From an equal 2024 base, the wage-indexed 2025 level is 4.98% below the mixed-income-indexed one. No comparison of real donor totals has established the gap.",
         ],
     },
     "onss_worker_personal_contributions": {
@@ -43,9 +44,10 @@ ROWS = {
         "published_as": "ONSS 2024, grown to 2025 by FPB's household social contributions, a wider series",
         "overlaps": "13.07% of a pay column shaped by RSZ. ONSS and RSZ are the same office.",
         "caveats": [
+            "ONSS counts the contributions that employers declare for the workers it covers. Ours are worked out for residents who have pay. The two groups differ.",
             "One rate for everyone. Civil servants pay about 3.55% on this line, which makes the total too high.",
-            "Manual workers pay on 108% of their pay. Leaving that out makes the total too low.",
-            "The special social security contribution is left out of ours. ONSS lists it apart from personal contributions, so we don't expect it in this figure.",
+            "Manual workers whose holiday pay comes through a holiday fund pay on 108% of their pay. Leaving that out makes the total too low.",
+            "The special social security contribution is a separate liability, and ours leaves it out. ONSS lists it under its own heading, apart from ordinary personal contributions. We haven't confirmed whether ONSS's figure includes it, so its effect on the comparison is unconfirmed.",
             "ONSS has published 2025, EUR 21,567.4m, but the pinned feed doesn't hold it. It is 0.5% below the grown figure.",
         ],
     },
@@ -65,7 +67,7 @@ ROWS = {
         "overlaps": "Both facts enter the pay map's 224.1 factor. The ordinary total is in both RSZ wage factors too.",
         "caveats": [
             "RSZ counts pay for work in Belgium, wherever the worker lives, and leaves out posted workers. Ours is residents' pay, and its total also depends on how many people the donor gives pay to.",
-            "RSZ's 2025 figures are pre-publication.",
+            "The pinned RSZ figures are a pre-publication version. They predate the 2025 wage statistics that ONSS published on 3 December 2026, and we haven't compared the two.",
             "Double holiday pay, severance, departure holiday pay and manual workers' holiday pay from a holiday fund are outside both figures.",
         ],
     },
@@ -75,7 +77,8 @@ ROWS = {
         "published_as": "FPB gross wages and salaries, 2025",
         "overlaps": "It is the numerator of the factor that ages money to 2025.",
         "caveats": [
-            "FPB's total is about EUR 57bn above RSZ's. It is a wider concept and covers different people. We haven't split the gap. One pay column can't match both."
+            "FPB's figure is national accounts wages for the sector of households and the non-profit institutions that serve them. Ours is residents' pay on RSZ's narrower concept.",
+            "FPB's total is about EUR 57bn above RSZ's. We haven't split the gap. One pay column can't match both.",
         ],
     },
 }
@@ -86,7 +89,7 @@ TAX_LEAVES_OUT = (
     "movable income, savings, and regional reductions and credits",
     "the refundable credits for low self-employment income and for own funds",
     "part-time and part-year work, beyond one average number of paid days",
-    "manual workers' 108% base and civil servants' lower rate",
+    "the 108% base of manual workers with a holiday fund, and civil servants' lower rate",
     "the special social security contribution",
     "double holiday pay",
     "self-employed starters, students and helping spouses",
@@ -114,7 +117,7 @@ TOTALS = {
         "label": "self-employed contributions, no published total found",
         "caveats": [
             DONOR,
-            "Someone under pension age without pay owes at least the main minimum, EUR 3,486.82 in 2025, on any positive profit. That includes profit the donor puts on children: a 10-year-old with EUR 500 owes it.",
+            "For someone under pension age with no pay, the model treats any positive donor profit as main-activity income. So it assigns them at least the main minimum, EUR 3,486.82 in 2025. That includes children: it assigns it to a 10-year-old with EUR 500 of donor profit. This comes from the model, not from the law: a child doesn't owe it, because Belgium requires self-employed people to be adults.",
         ],
     },
     "mean_pay_per_person_with_pay": {
@@ -130,8 +133,15 @@ TOTALS = {
     "under_18": {"label": "held by people under 18", "caveats": [DONOR]},
     "partner_couples": {"label": "couples who live together", "caveats": COUPLES},
     "married_couples": {
-        "label": "couples the donor records as married",
+        "label": "couples the donor records as married, both partners",
         "caveats": COUPLES,
+    },
+    "one_sided_marriages": {
+        "label": "couples where the donor records only one partner as married",
+        "caveats": [
+            *COUPLES,
+            "The donor's two records disagree, so these couples are not in the married count.",
+        ],
     },
 }
 RUNS_BASIS = (
@@ -155,9 +165,14 @@ RUNS = {
         "caveat": "ONSS names unpaid service as a cause, so the run may give pay to people who had none.",
     },
     "uneven_work_time": {
-        "change": "A quarter of each pay class works half as much as the rest. Average paid time stays the same.",
+        "change": "A quarter of each pay class works half as much as the rest. Average paid time stays the same. The run regroups the half-time workers into whole pay bands and spreads them evenly inside each closed band, which also changes the distribution.",
         "weak_spot": PART_TIME,
-        "caveat": "The work bonus is too high in this run, because the module can't scale it by hours worked. The quarter and the half are assumptions.",
+        "caveat": (
+            "The work bonus is too high in this run, because the module can't scale it by hours worked. The quarter and the half are assumptions. "
+            "The regrouping lowers pay by more than the assumption does. In a synthetic example with 100,000 equal earners, which is not a population estimate, mean pay is EUR 43,730.97 in the main run and EUR 42,847.63 in this one, 2.02% lower. "
+            "If each half-time worker had exactly half the pay and each band kept its shape, the mean would be EUR 43,728.53, 0.01% lower, from rounding the annual factor. "
+            "The regrouping causes the rest, and it lowers pay in the lowest band."
+        ),
     },
     "residents_low": {
         "change": "1% of workers with known pay live abroad and leave the lowest two classes.",
@@ -223,27 +238,72 @@ def comparison_rows(holdouts, diagnostics):
     return rows
 
 
+def one_per_person(name, values, count, *, signed=False):
+    """The values as floats. Refuse any shape but one finite number per person."""
+    values = np.asarray(values, dtype=float)
+    if values.shape != (count,):
+        raise ValueError(
+            f"{name} must hold one number per person: it has shape {values.shape}, "
+            f"not ({count},)."
+        )
+    if not np.isfinite(values).all():
+        raise ValueError(f"{name} holds a value that isn't finite.")
+    if not signed and (values < 0).any():
+        raise ValueError(f"{name} holds a negative value.")
+    return values
+
+
+def couple_counts(person, weights):
+    """Weighted couples, each counted once, by what the donor says of marriage."""
+    partner = person["partner_person_id"]
+    paired = partner.notna().to_numpy()
+    ids = person["person_id"][paired].astype("int64").tolist()
+    married = person["legal_marital_status"].eq("married").fillna(False)
+    says_married = dict(zip(ids, married[paired].tolist(), strict=True))
+    partner_of = dict(zip(ids, partner[paired].astype("int64").tolist(), strict=True))
+    weight_of = dict(zip(ids, weights[paired].tolist(), strict=True))
+    counts = dict.fromkeys(
+        ("partner_couples", "married_couples", "one_sided_marriages"), 0.0
+    )
+    for one, other in partner_of.items():
+        if one == other or partner_of.get(other) != one:
+            raise ValueError(f"Person {one}'s partner doesn't name them back.")
+        if one > other:
+            continue
+        if weight_of[one] != weight_of[other]:
+            raise ValueError(f"Person {one} and their partner have different weights.")
+        counts["partner_couples"] += weight_of[one]
+        both = says_married[one] + says_married[other]
+        if both == 2:
+            counts["married_couples"] += weight_of[one]
+        elif both == 1:
+            counts["one_sided_marriages"] += weight_of[one]
+    return counts
+
+
+# A loss is below zero, and so is a tax refund.
+SIGNED = {SELF_EMPLOYMENT, TAX}
+
+
 def work_income_totals(person, weights):
     """Totals with no published row, each with its label and caveats.
 
     ``person`` has the graph's columns. ``weights`` are each person's household
     weight, in the same order.
     """
-    weights = np.asarray(weights, dtype=float)
-    if len(weights) != len(person):
-        raise ValueError("Weights must match the person table.")
+    count = len(person)
+    weights = one_per_person("The weights", weights, count)
     under_18 = person["age"].to_numpy() < 18
 
     def total(column, mask=slice(None)):
-        return float((person[column].to_numpy(float)[mask] * weights[mask]).sum())
+        values = one_per_person(column, person[column], count, signed=column in SIGNED)
+        return float((values[mask] * weights[mask]).sum())
 
     pay, before, people = total(PAY), total(BEFORE), total("people_with_pay")
     if not pay or not people:
         raise ValueError(
             "The person table holds no pay, so nothing can be divided by it."
         )
-    has_partner = person["partner_person_id"].notna().to_numpy()
-    married = has_partner & person["legal_marital_status"].eq("married").to_numpy()
     values = {
         "work_bonus": total(BONUS),
         "self_employed_contributions": total(SELF_EMPLOYED),
@@ -253,8 +313,6 @@ def work_income_totals(person, weights):
             column: total(column, under_18)
             for column in (SELF_EMPLOYMENT, SELF_EMPLOYED, TAX)
         },
-        # Each couple is two people.
-        "partner_couples": float(weights[has_partner].sum() / 2),
-        "married_couples": float(weights[married].sum() / 2),
+        **couple_counts(person, weights),
     }
     return {name: {"value": value, **TOTALS[name]} for name, value in values.items()}

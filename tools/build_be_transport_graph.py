@@ -43,6 +43,7 @@ from microcosm.frame.concepts import (
 )
 from microcosm.graph.canonical import canonical_json
 from tools.build_be_additional_tax_rates import communal_rates, regional_rate
+from tools.generate_be_target_references import selector_digest
 
 ROOT = Path(__file__).resolve().parents[1]
 BE = ROOT / "packages/microcosm-build/src/microcosm/build/be"
@@ -120,6 +121,32 @@ DIAGNOSTICS = "diagnostic_references"
 COMPARISON_NODES = {
     "holdout_references": "evidence.work_income_holdouts",
     DIAGNOSTICS: "evidence.work_income_diagnostics",
+}
+# The reference files a node that calibration waits for may take.
+CALIBRATION_REFERENCES = ("mass_references", "precal_references", "target_references")
+# Fields that only a reference document, a reference row or a fact selector has.
+REFERENCE_FIELDS = {
+    "target_references",
+    "value_operands",
+    "ledger_selector",
+    "ledger_fact_key",
+    "ledger_source_record_id",
+    "aggregate_fact_key",
+    "semantic_fact_key",
+    "legacy_fact_key",
+    "fact_key",
+    "source_record_id",
+    "record_set_id",
+    "layout_record_set_id",
+    "record_set_spec_id",
+    "layout_record_set_spec_id",
+}
+# The operations whose reads reference_inventory.json lists in full.
+INVENTORIED_OPERATIONS = {
+    "identity",
+    "sum",
+    "rolled_forward_by_ratio",
+    "linear_combination",
 }
 
 
@@ -845,6 +872,25 @@ def money_cells(declaration):
     }
 
 
+def cells_read(row):
+    """Every cell a node's kernel can see.
+
+    A rewrite hands the kernel the column's old values, listed as an input or not.
+    materialized_expand_outputs would do the same, so check_money_reads refuses it.
+    """
+    listed = [
+        (item["entity"], column)
+        for item in row.get("inputs", ())
+        for column in item["columns"]
+    ]
+    rewritten = [
+        (output["entity"], output["column"])
+        for output in row.get("outputs", ())
+        if output.get("rewrite")
+    ]
+    return list(dict.fromkeys([*listed, *rewritten]))
+
+
 def check_money_reads(graph, declaration, money_columns):
     """Refuse any reader of money that isn't named, wherever it sits."""
     suffix = declaration["cents_suffix"]
@@ -858,21 +904,22 @@ def check_money_reads(graph, declaration, money_columns):
         for end in ("", suffix)
     }
     for row in graph["nodes"]:
+        # It hands a kernel a column's values without an input or a rewrite.
+        if "materialized_expand_outputs" in row.get("params", {}):
+            raise ValueError(
+                f"{row['id']} declares a materialized_expand_outputs parameter."
+            )
         if row["kernel"] == "money.normalize@1" and row["id"] != MONEY_NORMALIZER:
             raise ValueError(
                 f"{row['id']} normalizes money. Only {MONEY_NORMALIZER} may."
             )
-        for item in row.get("inputs", ()):
-            for column in item["columns"]:
-                cell = (item["entity"], column)
-                if cell in barred and row["id"] != MONEY_NORMALIZER:
-                    raise ValueError(
-                        f"{row['id']} reads barred money column {cell[0]}.{column}."
-                    )
-                if cell in money_columns and cell not in readers.get(row["id"], ()):
-                    raise ValueError(
-                        f"{row['id']} reads money column {cell[0]}.{column}."
-                    )
+        for cell in cells_read(row):
+            if cell in barred and row["id"] != MONEY_NORMALIZER:
+                raise ValueError(
+                    f"{row['id']} reads barred money column {'.'.join(cell)}."
+                )
+            if cell in money_columns and cell not in readers.get(row["id"], ()):
+                raise ValueError(f"{row['id']} reads money column {'.'.join(cell)}.")
         if row["id"] in readers and row.get("population") != FAMILY_BENEFITS:
             raise ValueError(f"{row['id']} may read money only on {FAMILY_BENEFITS}.")
 
@@ -909,12 +956,11 @@ def check_money_inputs(graph, bindings, closure, mapping, money):
     for row in graph["nodes"]:
         if readers.get(row["id"]) == row["kernel"]:
             continue
-        for item in row.get("inputs", ()):
-            if held := copies & {(item["entity"], name) for name in item["columns"]}:
-                raise ValueError(
-                    f"{row['id']} must not read {sorted(name for _, name in held)}: "
-                    "these rules inputs hold pay or profit."
-                )
+        if held := copies.intersection(cells_read(row)):
+            raise ValueError(
+                f"{row['id']} must not read {sorted(name for _, name in held)}: "
+                "these rules inputs hold pay or profit."
+            )
 
 
 def calibration_ancestors(graph):
@@ -922,7 +968,7 @@ def calibration_ancestors(graph):
 
     A structural node waits for its base and for every node on it. Any other
     node waits for its population, for the artifacts it reads and for the nodes
-    on that population that write a column it reads.
+    on that population that write a column it reads. A rewrite reads the column.
     """
     rows = {row["id"]: row for row in graph["nodes"]}
 
@@ -931,11 +977,7 @@ def calibration_ancestors(graph):
         version = row.get("base") or row.get("population")
         if version is None:
             return found
-        reads = {
-            (item["entity"], column)
-            for item in row.get("inputs", ())
-            for column in item["columns"]
-        }
+        reads = set(cells_read(row))
         for name, other in rows.items():
             writes = {
                 (item["entity"], item["column"]) for item in other.get("outputs", ())
@@ -957,34 +999,75 @@ def calibration_ancestors(graph):
     return ancestors
 
 
-def carries_compared_rows(value, resource, references):
-    """Whether a parameter selects a compared document or holds a row of it.
-
-    A row is known by its name, its reference_set, its selector or the fact key
-    in that selector. Rows reach a node as JSON text, so text is parsed until it
-    is no longer text.
-    """
+def from_json(value):
+    """Parse JSON text until it is no longer JSON text."""
     while isinstance(value, str):
         try:
             value = json.loads(value)
         except ValueError:
-            return False
+            break
+    return value
+
+
+def carries_compared_rows(value, resource, references, facts):
+    """Whether a parameter selects a compared document or holds a row of it.
+
+    A row is known by its name, its reference_set, its selector or any fact key
+    that the inventory lists for it. Rows reach a node as JSON text, so text is
+    parsed until it is no longer text.
+    """
+    value = from_json(value)
+    if isinstance(value, str):
+        return value in facts
     if isinstance(value, dict):
         rows = references["target_references"]
-        selectors = [row["ledger_selector"] for row in rows]
-        key = value.get("aggregate_fact_key")
         if (
             str(value.get("resource")).removesuffix(".json") == resource
             or value.get("reference_set") == references["reference_set"]
             or value.get("name") in [row["name"] for row in rows]
-            or value in selectors
-            or (key and key in [item.get("aggregate_fact_key") for item in selectors])
+            or value in [row["ledger_selector"] for row in rows]
         ):
+            return True
+        value = [*value, *value.values()]
+    return isinstance(value, list | tuple) and any(
+        carries_compared_rows(item, resource, references, facts) for item in value
+    )
+
+
+def carries_other_references(value):
+    """Whether a parameter holds references that aren't a whole approved file."""
+    value = from_json(value)
+    if isinstance(value, dict):
+        if "target_references" in value and canonical_json(value) in [
+            canonical_json(read(resource)) for resource in CALIBRATION_REFERENCES
+        ]:
+            return False
+        # An empty list or selector names no reference.
+        if REFERENCE_FIELDS & {key for key, item in value.items() if item}:
             return True
         value = list(value.values())
     return isinstance(value, list | tuple) and any(
-        carries_compared_rows(item, resource, references) for item in value
+        carries_other_references(item) for item in value
     )
+
+
+def selected_resources(value):
+    """Each resource a parameter selects, wherever composition would load it."""
+    if isinstance(value, dict) and "resource" in value:
+        return {str(value["resource"]).removesuffix(".json")}
+    if isinstance(value, list | tuple):
+        return set().union(*map(selected_resources, value))
+    return set()
+
+
+def fact_keys(entry):
+    """Every fact and semantic key that one resolved_reads entry lists."""
+    return {
+        key
+        for field in ("base_facts", "operand_facts", "semantic_facts")
+        for fact in entry[field]
+        for key in fact.values()
+    }
 
 
 def check_comparison_ancestry(graph, documents):
@@ -993,7 +1076,24 @@ def check_comparison_ancestry(graph, documents):
     The shared validate_transport_calibration_ancestry refuses a selection of
     holdout_references and a source named for holdouts. This also refuses
     embedded holdout rows, and does all of it for the diagnostic document.
+
+    The shared compiler takes many names and selectors for one fact, so this
+    doesn't try to list them. A node that calibration waits for may take
+    references only from CALIBRATION_REFERENCES, by selection or as content equal
+    to the packaged file. Any other resource it selects is opened and must hold
+    none. check_calibration_reads then checks what the approved rows read.
     """
+    reads = read("reference_inventory")["resolved_reads"]
+    facts = {
+        resource: set().union(
+            *(
+                fact_keys(entry)
+                for entry in reads
+                if entry["reference_set"] == references["reference_set"]
+            )
+        )
+        for resource, references in documents.items()
+    }
     ancestors = calibration_ancestors(graph)
     for row in graph["nodes"]:
         if row["id"] not in ancestors:
@@ -1002,21 +1102,108 @@ def check_comparison_ancestry(graph, documents):
             raise ValueError(
                 f"{row['id']} reads a diagnostic source, and calibration waits for it."
             )
+        # Walk the dictionary itself: a parameter's own name can name a row.
+        params = row.get("params") or {}
+        opened = selected_resources(list(params.values())) - {
+            *CALIBRATION_REFERENCES,
+            *documents,
+        }
+        held = [params, *map(read, sorted(opened))]
         for resource, references in documents.items():
-            if carries_compared_rows(row.get("params"), resource, references):
+            if carries_compared_rows(held, resource, references, facts[resource]):
                 raise ValueError(
-                    f"{row['id']} selects or embeds {resource}.json, and calibration "
-                    "waits for it. Those rows are compared with the calibrated model, "
-                    "so nothing that can move its weights may hold them."
+                    f"{row['id']} selects or embeds {resource}.json, or a fact its "
+                    "rows read, and calibration waits for it. Those rows are compared "
+                    "with the calibrated model, so nothing that can move its weights "
+                    "may hold them."
+                )
+        if carries_other_references(held):
+            raise ValueError(
+                f"{row['id']} holds references that aren't a whole approved file, "
+                "and calibration waits for it. It may take references only from "
+                f"{', '.join(f'{name}.json' for name in CALIBRATION_REFERENCES)}."
+            )
+
+
+def reviewed_reads(row, reference_set, entries):
+    """The keys of the facts one reference row reads, from the reviewed inventory.
+
+    The generator resolves each selector and operand in the pinned feed and lists
+    every fact it finds, so equivalent selectors and rosters list the same facts.
+    The entry holds only for the selector it was made from. mass_references has no
+    entry, so its row must pin one aggregate fact key, which is all it can match.
+    """
+    name, selector = row["name"], row.get("ledger_selector") or {}
+    operation = row.get("value_operation") or "identity"
+    operands = row.get("value_operands") or []
+    if row.get("ledger_fact_key") or row.get("ledger_source_record_id"):
+        raise ValueError(f"{name} names a fact outside its selector.")
+    if reference_set == "mass":
+        key = selector.get("aggregate_fact_key")
+        if not key or not isinstance(key, str) or operation != "identity" or operands:
+            raise ValueError(f"{name} must read one fact, by its aggregate fact key.")
+        return {key}
+    entry = entries.get((reference_set, name))
+    if entry is None or entry["selector_sha256"] != selector_digest(row):
+        raise ValueError(
+            f"{name} reads facts that reference_inventory.json doesn't list. "
+            "Run tools/generate_be_target_references.py."
+        )
+    if (
+        operation not in INVENTORIED_OPERATIONS
+        # A linear combination reads nothing through its own selector.
+        or bool(entry["base_facts"]) == (operation == "linear_combination")
+        or any(
+            operand.get("role") == "base"
+            and operand.keys() - {"role", "expected_member_count"}
+            for operand in operands
+        )
+    ):
+        raise ValueError(
+            f"{name} may read facts that its reference_inventory.json entry leaves "
+            f"out, because of its operation {operation} or its base operand."
+        )
+    return fact_keys(entry)
+
+
+def check_calibration_reads(documents, compared, inventory):
+    """Refuse an active calibration-side row that reads a compared fact.
+
+    ``documents`` are the approved files, ``compared`` the holdouts and
+    diagnostics. A parked compared row counts, because activating it must not
+    reveal that calibration has already read its fact.
+    """
+    entries = {
+        (entry["reference_set"], entry["name"]): entry
+        for entry in inventory["resolved_reads"]
+    }
+    readers = {}
+    for references in compared.values():
+        for row in references["target_references"]:
+            for key in reviewed_reads(row, references["reference_set"], entries):
+                readers.setdefault(key, set()).add(row["name"])
+    for references in documents:
+        for row in active_rows(references):
+            reads = reviewed_reads(row, references["reference_set"], entries)
+            if shared := reads & readers.keys():
+                names = sorted(set().union(*(readers[key] for key in shared)))
+                raise ValueError(
+                    f"{row['name']} runs before calibration and reads a fact that "
+                    f"{names} compare with the calibrated model."
                 )
 
 
 def validate_money(graph, money, aging, year):
-    """Refuse a factor that ends outside the policy year, or a changed node.
+    """Refuse a factor profile, a factor for another year, or a changed node.
 
     check_policy_year has already compared the file's own year.
     """
     declaration = validate_money_normalization(money)
+    if declaration["factor_profile"] is not None:
+        raise ValueError(
+            "Belgium's money factors must be named directly, not chosen through "
+            "a factor profile."
+        )
     selected = sorted(
         {
             entry["factor_id"]
@@ -1063,12 +1250,14 @@ def pay_step_released(references, selection):
             "precal_references", {"exempt": []}
         )["exempt"]
     }
-    # A missing or empty status counts as active, as in shared code.
+    # Shared activation takes an empty status for a placeholder and a missing one
+    # for active. This switch takes neither: each row must state its own.
+    if unstated := [
+        row["name"] for row in rows if not row["metadata"].get("activation_status")
+    ]:
+        raise ValueError(f"RSZ pay rows must state activation_status: {unstated}.")
     states = {
-        (
-            (row["metadata"].get("activation_status") or "active") == "active",
-            row["name"] in exempt,
-        )
+        (row["metadata"]["activation_status"] == "active", row["name"] in exempt)
         for row in rows
     }
     if len(rows) != PAY_ROWS or states not in ({(True, False)}, {(False, True)}):
@@ -1152,17 +1341,40 @@ def check_pay_nodes(graph, released, compared):
         raise ValueError(
             f"Pay nodes {found} don't match the pay switch, which allows {expected}."
         )
+    # A listed node could still write pay a second time.
+    writers = [
+        row["id"]
+        for row in graph["nodes"]
+        for item in row.get("outputs", ())
+        if (item["entity"], item["column"]) == PAY
+    ]
+    if released and writers != ["be.earnings.map"]:
+        raise ValueError(
+            f"Only be.earnings.map may write {'.'.join(PAY)}, once. Found {writers}."
+        )
+
+
+def pay_row_facts(references):
+    """The five pay rows without their labels: what each one counts."""
+    return [
+        {key: value for key, value in row.items() if key not in ("metadata", "notes")}
+        for row in references["target_references"]
+        if row["metadata"].get("precal_use") == PAY_USE
+    ]
 
 
 def apply_pay_run(name, references, selection, scenarios):
     """One pay run's precal references and band file, under the same switch.
 
-    Returns copies; the packaged documents don't change.
+    It starts from the packaged pay rows, the main run's, so no run builds on
+    another run's classes. Returns copies; its arguments don't change.
     """
     if not pay_step_released(references, selection):
         raise ValueError(f"Pay run {name!r} is refused while the pay switch is off.")
     if name not in scenarios["runs"]:
         raise ValueError(f"Unknown pay run {name!r}.")
+    if pay_row_facts(references) != pay_row_facts(read("precal_references")):
+        raise ValueError(f"Pay run {name!r} must start from the main run's pay rows.")
     run = scenarios["runs"][name]
     references = deepcopy(references)
     if run["class_rows"] != "main":
@@ -1180,7 +1392,7 @@ def apply_pay_run(name, references, selection, scenarios):
             if row["name"] in changed:
                 changed[row["name"]]["metadata"]["activation_status"] = "active"
                 rows[index] = changed[row["name"]]
-    bands = {"map_bands": run["map_bands"], "tail": run["tail"]}
+    bands = deepcopy({"map_bands": run["map_bands"], "tail": run["tail"]})
     return references, bands
 
 
@@ -1366,6 +1578,24 @@ def work_rule_nodes(bindings, closure, mapping):
     ]
 
 
+# Why a run's reference pay isn't the main run's. Each follows the run's formula.
+RUN_REFERENCE_PAY = {
+    "known_pay_days": (
+        "235.7 is the average paid days, premiums included, of workers with known "
+        "pay. 260 is the main run's assumption. It gives everyone the average work "
+        "time, so it misses part-time work."
+    ),
+    "uneven_work_time": (
+        "256.1 is the paid days, premiums included, of a full worker in this run. "
+        "Half-time workers keep the same ratio, so their reference pay is too low. "
+        "260 is the main run's assumption."
+    ),
+    "reference_pay_251": (
+        "224.1 is the main run's average paid days, premiums included. 251 replaces "
+        "the main run's 260, which has no legal basis that we found. It gives "
+        "everyone the average work time, so it misses part-time work."
+    ),
+}
 # Why a run's annual factor isn't the main run's. Each ends before its rounding.
 RUN_FACTOR_BASIS = {
     "known_pay_days": (
@@ -1380,13 +1610,56 @@ RUN_FACTOR_BASIS = {
 }
 
 
+def run_reference_pay(name, mapping, factor, days=REFERENCE_DAYS):
+    """The mapping for one run. A run that changes reference pay says so."""
+    mapping = reference_pay_mapping(mapping, factor, days)
+    if name in RUN_REFERENCE_PAY:
+        for row in mapping["bindings"]:
+            if row["engine_input"] == REFERENCE_PAY:
+                row["note"] = (
+                    f"Pay for a full-time year in the {name} run: pay x {days} / "
+                    f"{factor}. {RUN_REFERENCE_PAY[name]}"
+                )
+    return mapping
+
+
+def unaged_pending(lines, year):
+    """The graph's pending list for the no-ageing run, which keeps 2024 values."""
+    aged, unaged = f"are normalized to {year} euros", "are in euros at 2024 values"
+    if sum(aged in line for line in lines) != 1:
+        raise ValueError(f"Exactly one pending line must say that amounts {aged}.")
+    return [line.replace(aged, unaged) for line in lines]
+
+
+def run_references(name, references, change):
+    """Say on a run's reference file what its pay rows now hold."""
+    rows = [
+        row
+        for row in references["target_references"]
+        if row["metadata"].get("precal_use") == PAY_USE
+    ]
+    allowed = references["allowed_value_operations"]
+    references["allowed_value_operations"] = allowed + sorted(
+        {row.get("value_operation", "identity") for row in rows} - set(allowed)
+    )
+    references["description"] = (
+        f"Sensitivity run {name}. {change}. The rest of this text describes the "
+        f"main run's file: {references['description']}"
+    )
+    if name == "q4_classes":
+        labels = references["hierarchy"]["target_labels"]
+        for contract in {row["metadata"]["contract_target_id"] for row in rows}:
+            labels[contract] = labels[contract].replace("31 March", "31 December")
+    return references
+
+
 def run_documents(name):
     """The documents one sensitivity run changes, as copies. The package keeps none.
 
     Each run makes one declared change and should keep the main run's weights.
     be.facts.precal does run before calibration, and five runs change the file it
-    reads. But they change only the five pay rows, and geography support, its only
-    reader before calibration, resolves only the commune rows.
+    reads. But the only rows they change are the five pay rows, and geography
+    support, its only reader before calibration, resolves only the commune rows.
     """
     references, selection = read("precal_references"), read("reference_selection")
     if not pay_step_released(references, selection):
@@ -1403,9 +1676,13 @@ def run_documents(name):
         graph["nodes"] = [
             changed if row["id"] == changed["id"] else row for row in graph["nodes"]
         ]
+        if name == "no_ageing":
+            graph["pending_outputs"] = unaged_pending(
+                graph["pending_outputs"], policy_year()
+            )
         return {"transport_graph.json": graph}
     if name == "reference_pay_251":
-        mapping = reference_pay_mapping(mapping, bands["annual_factor"], 251)
+        mapping = run_reference_pay(name, mapping, bands["annual_factor"], 251)
         return {"concept_mapping.json": mapping}
     scenarios = json.loads(PAY_SCENARIOS.read_text())
     references, shape = apply_pay_run(name, references, selection, scenarios)
@@ -1415,15 +1692,27 @@ def run_documents(name):
     if factor != bands["annual_factor"]:
         bands["annual_factor"] = factor
         bands["annual_factor_basis"] = f"{run['change']}. {RUN_FACTOR_BASIS[name]}"
-    return {
+    if run["class_rows"] != "main":
+        references = run_references(name, references, run["change"])
+    result = {
         "precal_references.json": references,
         "earnings_bands.json": bands,
-        "concept_mapping.json": reference_pay_mapping(mapping, factor),
+        "concept_mapping.json": run_reference_pay(name, mapping, factor),
     }
+    if name == "q4_classes":
+        bands["source_period"] = "2025-Q4"
+        (cents,) = (row for row in graph["nodes"] if row["id"] == "be.earnings.cents")
+        cents["params"]["measurement_id"] = "rsz_daily_wage_class_2025q4_v1"
+        result["transport_graph.json"] = graph
+    return result
 
 
 def active_rows(references):
-    """A missing or empty status counts as active, as in shared code."""
+    """The rows that count as active, a missing or empty status included.
+
+    That is as in the shared compiler; the shared activation check refuses an
+    empty one.
+    """
     return [
         row
         for row in references["target_references"]
@@ -1512,8 +1801,12 @@ def merge_work_income(work_income, bindings, closure, mapping, checks):
     # The packaged texts describe the family-benefit modules alone. Each opening
     # says what was added and who decided it.
     for name, document in (("bindings", bindings), ("closure", closure)):
-        for key, opening in work_income["texts"][name].items():
-            document[key] = f"{opening} {document[key]}"
+        for path, opening in work_income["texts"][name].items():
+            *parents, key = path.split(".")
+            holder = document
+            for parent in parents:
+                holder = holder[parent]
+            holder[key] = f"{opening} {holder[key]}"
     (check,) = (row for row in checks["checks"] if row["id"] == "formula_owned_export")
     check["parameters"]["formula_owned_columns"] = sorted(
         {name for row in bindings["bindings"] for name in row["variables"]}
@@ -1845,12 +2138,17 @@ def validate_other_bindings(graph, bindings, closure):
     ids = {binding["id"] for binding in bindings["bindings"]}
     if len(ids) != len(bindings["bindings"]):
         raise ValueError("Belgian rules bindings must have unique ids.")
+
+    def cell(entry):
+        table = "household" if entry["entity"] == "Household" else "person"
+        return table, entry["input"]
+
     paths = {}
     namers = {}
     for entry in closure["entries"]:
-        paths.setdefault(entry["input"], set()).add(entry["rulespec_path"])
+        paths.setdefault(cell(entry), set()).add(entry["rulespec_path"])
         named = entry.get("node") if entry.get("encoded_by") == "graph_node" else None
-        namers.setdefault(entry["input"], set()).add(named)
+        namers.setdefault(cell(entry), set()).add(named)
     rules = {}
     suppliers = {}
     for row in graph["nodes"]:
@@ -1862,8 +2160,8 @@ def validate_other_bindings(graph, bindings, closure):
         # An encoder can skip an absent concept. Only declared graph outputs
         # tell us which inputs an encoder or another operation supplies.
         for output in row.get("outputs", ()):
-            if output.get("entity") == "person":
-                suppliers.setdefault(output.get("column"), []).append((row, output))
+            place = output.get("entity"), output.get("column")
+            suppliers.setdefault(place, []).append((row, output))
 
     for binding in others:
         binding_id = binding["id"]
@@ -1889,12 +2187,12 @@ def validate_other_bindings(graph, bindings, closure):
             raise ValueError(
                 f"{row['id']} must use {FAMILY_BENEFITS}, {RULESPEC} and its bound variables."
             )
-        inputs = sorted(
-            entry["input"]
+        closed = sorted(
+            cell(entry)
             for entry in closure["entries"]
             if entry["rulespec_path"] == binding["rulespec_path"]
-            and entry["entity"] == "Person"
         )
+        inputs = [name for table, name in closed if table == "person"]
         if row.get("inputs") != [slice_("person", inputs)]:
             raise ValueError(f"{row['id']} must read its sorted person closure inputs.")
         if row.get("outputs") != [
@@ -1904,13 +2202,16 @@ def validate_other_bindings(graph, bindings, closure):
                 f"{row['id']} must output exactly its bound variables as person float64 columns."
             )
         for name in variables:
-            producers = [producer["id"] for producer, _ in suppliers[name]]
+            producers = [producer["id"] for producer, _ in suppliers["person", name]]
             if producers != [row["id"]]:
                 raise ValueError(
                     f"{row['id']} must be the only producer of {name}. Found {producers}."
                 )
-        for name in inputs:
-            found = suppliers.get(name, [])
+        # The rules read only the person inputs, but the closure evidence reads
+        # the household defaults too, so each of those also needs its encoder.
+        for place in closed:
+            _, name = place
+            found = suppliers.get(place, [])
             if len(found) != 1 or any(
                 supplier is row
                 or supplier.get("population") != FAMILY_BENEFITS
@@ -1929,18 +2230,18 @@ def validate_other_bindings(graph, bindings, closure):
             encodes = supplier["kernel"] == "concepts.encode@1"
             # A default or a binding is the encoder's to write. Another node
             # may write an input only when the closure says that it does.
-            if namers[name] != {None if encodes else supplier["id"]}:
+            if namers[place] != {None if encodes else supplier["id"]}:
                 raise ValueError(
                     f"{binding_id} input {name} comes from {supplier['id']}. Its "
                     "closure entry must be encoded_by graph_node and name that node, "
                     "or an encoder must write it."
                 )
-            if encodes and paths[name].isdisjoint(
+            if encodes and paths[place].isdisjoint(
                 supplier["params"].get("rulespec_paths", ())
             ):
                 raise ValueError(
                     f"{binding_id} input {name} needs {supplier['id']} to encode one "
-                    f"of {sorted(paths[name])}."
+                    f"of {sorted(paths[place])}."
                 )
 
     variables = {name for binding in others for name in binding["variables"]}
@@ -2198,7 +2499,7 @@ def documents():
         },
         "pending_outputs": [
             "Family benefits remain diagnostic at nominal reform amounts. The Flemish and Walloon older cohorts are excluded. Brussels and German-speaking older children stay in at reform amounts. BE-MC10 was adopted by Max, 2026-12-07, d3517.",
-            "The export projects no money columns. Self-employment, capital, private pension, housing and asset amounts are normalized to 2025 euros inside the build only.",
+            f"The export projects no money columns. Self-employment, capital, private pension, housing and asset amounts are normalized to {year} euros inside the build only.",
             "The export leaves out pay, contributions and income tax. Pay is mapped to RSZ's 2025 pay classes, and only nodes after calibration read it."
             if released
             else "Pay waits for Max's answer to d4552. Until then it stays in raw US dollars, and no node reads or exports it.",
@@ -2212,6 +2513,11 @@ def documents():
     validate_money(graph, money, read(AGING), year)
     check_pay_nodes(graph, released, bool(active_rows(compared[DIAGNOSTICS])))
     check_comparison_ancestry(graph, compared)
+    check_calibration_reads(
+        [read(resource) for resource in CALIBRATION_REFERENCES],
+        compared,
+        read("reference_inventory"),
+    )
     validate_closure(graph, bindings, closure, mapping)
     validate_family_benefits(graph, bindings, closure, receipts, year)
     validate_other_bindings(graph, bindings, closure)

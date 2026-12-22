@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "description": "session_decision_2026-12-22. The donor's unmapped money columns, converted once to euros at Eurostat's 2024 average (choice 19) and stated in 2025. Self-employment income, capital income, private pensions, mortgage interest and property tax are aged by FPB gross wages. Liquid assets and rent paid are not aged. Pay is not converted: it waits for d4552.",
-  "status": "session_decision_2026-12-22: the Belgium session decided every choice here except pay, after an independent review (choices 18 to 20, M4 and M6 to M15). Pay is open with Max (d4552). be.money.normalize reads this file after calibration. No target, rule or export reads its output.",
+  "status": "session_decision_2026-12-22: the Belgium session decided every choice here except pay, after an independent review (choices 10, 18 to 20, M4 and M6 to M15). Pay is open with Max (d4552). be.money.normalize reads this file after calibration. No target, rule or export reads its output.",
   "from_currency": "USD",
   "to_currency": "EUR",
   "rate": {
@@ -98,7 +98,7 @@
   "index_family_factors": {
     "mixed_income": {
       "factor_id": "fpb_t11_gross_wages_and_salaries_cy2024_to_cy2025_observed",
-      "disclosure": "session_decision_2026-12-22, choice 20 and M4: converted once at the rate, then aged from 2024 to 2025 by FPB gross wages. Both self-employment columns are signed. FPB's net mixed income grew faster, by 1.086046 in total and 1.069430 per self-employed person, so the total falls 4.98% short of published growth and closing that takes 5.24% more. This is for diagnostics; review it before any fit."
+      "disclosure": "session_decision_2026-12-22, choice 10, 20 and M4: converted once at the rate, then aged from 2024 to 2025 by FPB gross wages. Both self-employment columns are signed. FPB gross wages grew 3.1993% and its net mixed income 8.6046%, 5.4053 percentage points apart. Per self-employed person, mixed income grew 6.9430%. From an equal 2024 base, the wage-indexed 2025 level is 4.98% below the mixed-income-indexed one, and raising it to that level takes 5.24%. No comparison of real donor totals has established the gap. This is for diagnostics; review it before any fit."
     },
     "capital_income": {
       "factor_id": "fpb_t11_gross_wages_and_salaries_cy2024_to_cy2025_observed",

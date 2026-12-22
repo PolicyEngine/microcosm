@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from microcosm.build.ledger_targets import LedgerFactIndex
+from microcosm.build.money_normalization import validate_money_normalization
 from microcosm.build.spec_engine import load_yaml12_file
 from microcosm.build.transport.cli import through
 from microcosm.build.transport.compose import (
@@ -985,6 +987,11 @@ def test_documents_follow_the_policy_year(packaged_documents, monkeypatch):
     }
     assert changed == {"be.family_benefits.selectors", "be.export.prepare"}
     assert _node(graph, "be.export.prepare")["params"]["time_period"] == 2026
+    for document, year in ((packaged, 2025), (graph, 2026)):
+        (status,) = [
+            text for text in document["pending_outputs"] if "are normalized to" in text
+        ]
+        assert f"are normalized to {year} euros inside the build only." in status
     builder.check_family_benefit_geography(graph)
 
 
@@ -998,6 +1005,24 @@ def test_money_aged_to_another_year_is_refused(monkeypatch):
     builder.validate_money(graph, money, aging, 2025)
     with pytest.raises(ValueError, match="cy2025_observed doesn't cover 2026"):
         builder.validate_money(graph, money, aging, 2026)
+
+
+def test_a_factor_chosen_through_a_profile_is_refused():
+    graph, money = _read("transport_graph"), _read("money_normalization")
+    # This factor carries the wrong purpose, so choosing it must never pass.
+    unfit = "rsz_ordinary_remuneration_cy2024_to_cy2025_observed"
+    money["factor_profile"] = {
+        "dimension": "money_factor",
+        "profiles": ["central"],
+        "central_profile": "central",
+    }
+    for entry in money["index_family_factors"].values():
+        if entry.pop("factor_id", None) is not None:
+            entry["factors"] = {"central": unfit}
+    # The shared schema accepts the file, so only the builder can refuse it.
+    validate_money_normalization(deepcopy(money))
+    with pytest.raises(ValueError, match="not chosen through a factor profile"):
+        builder.validate_money(graph, money, _read("reference_aging"), 2025)
 
 
 def _money_reads(graph):
@@ -1034,6 +1059,91 @@ def test_calibration_and_export_nodes_never_read_money(
     assert str(error.value) == f"{node_id} {message} {entity}.{column}."
 
 
+@pytest.mark.parametrize(
+    ("column", "message"),
+    [
+        ("employment_income", "reads money column"),
+        ("employment_income_cents", "reads money column"),
+        ("public_pension_income", "reads money column"),
+        ("interest_income", "reads money column"),
+        ("rental_income", "reads barred money column"),
+    ],
+)
+def test_a_node_that_only_rewrites_money_still_reads_it(column, message):
+    # The executor gives a kernel the old values of every column it rewrites,
+    # so the node reads money that its inputs don't name.
+    output = builder.owned("person", column, "float64")
+    node = builder.node(
+        "toy.map",
+        "transport.quantile_map@1",
+        population=builder.FAMILY_BENEFITS,
+        inputs=[builder.slice_("person", ("age",))],
+        outputs=[output],
+    )
+    graph = _read("transport_graph")
+    graph["nodes"].append(node)
+    _money_reads(graph)
+    output["rewrite"] = True
+    with pytest.raises(ValueError) as error:
+        _money_reads(graph)
+    assert str(error.value) == f"be.toy.map {message} person.{column}."
+
+
+@pytest.mark.parametrize(
+    "node_id", [row["id"] for row in _read("transport_graph")["nodes"]]
+)
+def test_no_node_may_declare_materialized_expand_outputs(node_id):
+    # Even an empty list is refused, so no node can start to use the parameter.
+    graph = _read("transport_graph")
+    params = _node(graph, node_id).setdefault("params", {})
+    params["materialized_expand_outputs"] = []
+    with pytest.raises(ValueError) as error:
+        _money_reads(graph)
+    assert str(error.value) == (
+        f"{node_id} declares a materialized_expand_outputs parameter."
+    )
+
+
+def test_a_named_money_reader_may_not_claim_materialized_outputs(monkeypatch):
+    # The executor gives a kernel the old values of the columns it claims here,
+    # though the node lists them as neither inputs nor rewrites.
+    pay = ("person", "employment_income")
+    monkeypatch.setitem(builder.MONEY_READERS, "be.toy.map", {pay})
+    node = builder.node(
+        "toy.map",
+        "transport.quantile_map@1",
+        population=builder.FAMILY_BENEFITS,
+        outputs=[builder.owned(*pay, "float64")],
+    )
+    graph = _read("transport_graph")
+    graph["nodes"].append(node)
+    _money_reads(graph)
+    node["params"] = {"materialized_expand_outputs": ["person.employment_income"]}
+    with pytest.raises(ValueError, match=r"be\.toy\.map declares a materialized_"):
+        _money_reads(graph)
+
+
+def test_a_named_reader_may_rewrite_only_the_money_it_is_named_for(monkeypatch):
+    pay = ("person", "employment_income")
+    monkeypatch.setitem(builder.MONEY_READERS, "be.toy.map", {pay})
+    node = builder.node(
+        "toy.map",
+        "transport.quantile_map@1",
+        population=builder.FAMILY_BENEFITS,
+        outputs=[{**builder.owned(*pay, "float64"), "rewrite": True}],
+    )
+    graph = _read("transport_graph")
+    graph["nodes"].append(node)
+    _money_reads(graph)
+    node["outputs"].append(
+        {**builder.owned("person", "interest_income", "float64"), "rewrite": True}
+    )
+    with pytest.raises(
+        ValueError, match=r"be\.toy\.map reads money column person\.interest_income"
+    ):
+        _money_reads(graph)
+
+
 def test_a_listed_money_reader_must_run_after_calibration(monkeypatch):
     graph = _read("transport_graph")
     cell = ("person", "interest_income")
@@ -1043,6 +1153,11 @@ def test_a_listed_money_reader_must_run_after_calibration(monkeypatch):
 
 
 _COMPARED = {resource: _read(resource) for resource in builder.COMPARISON_NODES}
+_COMPARED_ENTRIES = {
+    entry["name"]: entry
+    for entry in _read("reference_inventory")["resolved_reads"]
+    if entry["reference_set"] in {"holdout", "diagnostic"}
+}
 
 
 def _check_ancestry(graph):
@@ -1068,6 +1183,12 @@ def _carriers(resource):
     """Parameters that select a compared document or hold a row of it."""
     row = _COMPARED[resource]["target_references"][0]
     selector = row["ledger_selector"]
+    (semantic,) = _COMPARED_ENTRIES[row["name"]]["semantic_facts"]
+    operand = next(
+        fact
+        for item in _COMPARED[resource]["target_references"]
+        for fact in _COMPARED_ENTRIES[item["name"]]["operand_facts"]
+    )
     unlabelled = {**row, "name": "other", "metadata": {}}
     return {
         "document": {"references": builder.select(resource)},
@@ -1081,6 +1202,12 @@ def _carriers(resource):
         "encoded-twice": {"references": json.dumps(json.dumps([unlabelled]))},
         "encoded-inside": _embedded({"row": json.dumps(row)}),
         "fact-key": {"keys": [{"aggregate_fact_key": selector["aggregate_fact_key"]}]},
+        "listed-fact-key": {"keys": [selector["aggregate_fact_key"]]},
+        "semantic-key": {"keys": [semantic["semantic_fact_key"]]},
+        "operand-key": {"keys": {operand["aggregate_fact_key"]: 1}},
+        # The parameters themselves name the row or its document.
+        "row-name": {"name": row["name"]},
+        "reference-set": {"reference_set": _COMPARED[resource]["reference_set"]},
     }
 
 
@@ -1102,8 +1229,8 @@ def test_compared_rows_never_run_before_calibration(population, resource, params
     with pytest.raises(ValueError) as error:
         _check_ancestry(graph)
     assert str(error.value) == (
-        f"be.toy.reader selects or embeds {resource}.json, and calibration "
-        "waits for it. Those rows are compared with the calibrated model, so nothing "
+        f"be.toy.reader selects or embeds {resource}.json, or a fact its rows read, "
+        "and calibration waits for it. Those rows are compared with the calibrated model, so nothing "
         "that can move its weights may hold them."
     )
     reader["population"] = builder.FAMILY_BENEFITS
@@ -1120,12 +1247,336 @@ def test_every_compared_row_is_known_by_its_selector(resource):
             _check_ancestry(graph)
 
 
-def test_other_reference_rows_may_run_before_calibration():
-    graph = _read("transport_graph")
-    for name in ("precal_references", "target_references"):
-        params = _embedded(*_read(name)["target_references"])
+_NOT_APPROVED = "be.toy.reader holds references that aren't a whole approved file"
+
+
+@pytest.mark.parametrize("resource", builder.CALIBRATION_REFERENCES)
+def test_an_approved_file_may_run_before_calibration(resource):
+    """By selection, or as a copy equal to the packaged file."""
+    copied = _read(resource)
+    for params in (
+        {"references": builder.select(resource)},
+        {"references": builder.select(f"{resource}.json")},
+        {"references": json.dumps(copied, indent=1)},
+        {"references": json.dumps(json.dumps(copied, sort_keys=True))},
+    ):
+        graph = _read("transport_graph")
         graph["nodes"].append(_reader("be.central", params))
+        _check_ancestry(graph)
+
+
+@pytest.mark.parametrize("resource", builder.CALIBRATION_REFERENCES)
+def test_part_of_an_approved_file_or_a_changed_one_is_refused(resource):
+    rows = _read(resource)["target_references"]
+    changed = _read(resource)
+    changed["target_references"][0]["period"] = 2026
+    for params in (
+        _embedded(*rows),
+        {"references": json.dumps(changed)},
+        {"rows": [rows[0]]},
+        {"selector": {"record_set_id": rows[0]["ledger_selector"]["record_set_id"]}},
+    ):
+        graph = _read("transport_graph")
+        graph["nodes"].append(_reader("be.central", params))
+        with pytest.raises(ValueError, match=_NOT_APPROVED):
+            _check_ancestry(graph)
+
+
+def test_a_selected_resource_is_opened(monkeypatch):
+    graph = _read("transport_graph")
+    graph["nodes"].append(
+        _reader("be.central", {"rows": [builder.select("toy_rows.json")]})
+    )
+    toy = {"rows": [{"name": "toy"}]}
+    _replace_documents(monkeypatch, {"toy_rows": toy})
     _check_ancestry(graph)
+    toy["rows"][0]["ledger_source_record_id"] = "any.record"
+    with pytest.raises(ValueError, match=_NOT_APPROVED):
+        _check_ancestry(graph)
+    # The inventory names every compared fact.
+    graph["nodes"][-1] = _reader(
+        "be.central", {"rows": builder.select("reference_inventory")}
+    )
+    with pytest.raises(ValueError, match="be.toy.reader selects or embeds"):
+        _check_ancestry(graph)
+
+
+_FACTS = [
+    json.loads(line)
+    for line in (
+        paths_for("microcosm-build").tests / "fixtures/be_work_income_comparators.jsonl"
+    )
+    .read_text()
+    .splitlines()
+]
+_MIXED = next(
+    fact
+    for fact in _FACTS
+    if fact["layout"]["record_set_id"].endswith(
+        "cy2025.household_account.net_mixed_income"
+    )
+)
+_MIXED_RECORD = _MIXED["lineage"]["source_record_id"]
+_MIXED_SELECTOR = {
+    "source_name": "fpb_economic_outlook",
+    "period_value": 2025,
+    "record_set_id": _MIXED["layout"]["record_set_id"],
+}
+
+
+def _compared_row(name):
+    return next(
+        row
+        for document in _COMPARED.values()
+        for row in document["target_references"]
+        if row["name"] == name
+    )
+
+
+def _with_assertion(name):
+    """A combination's selector with one more field, and its operands."""
+    row = _compared_row(name)
+    return {
+        "ledger_selector": {**row["ledger_selector"], "assertion": "observation"},
+        "value_operation": row["value_operation"],
+        "value_operands": row["value_operands"],
+    }
+
+
+def _one_table_7_cell():
+    row = _compared_row("rsz_people_with_pay")
+    (operand, *_) = row["value_operands"]
+    pins = dict(operand["dimension_values"])
+    pins["rsz.nace2025_activity"] = pins["rsz.nace2025_activity"][:1]
+    return {
+        "ledger_selector": {
+            **row["ledger_selector"],
+            "record_set_id": operand["record_set_id"],
+            "dimension_values": pins,
+        }
+    }
+
+
+#: Other names for FPB's net mixed income that the shared compiler accepts.
+_MIXED_NAMES = {
+    "fact-key-aggregate": {"ledger_fact_key": _MIXED["aggregate_fact_key"]},
+    "fact-key-semantic": {"ledger_fact_key": _MIXED["semantic_fact_key"]},
+    "fact-key-legacy": {"ledger_fact_key": _MIXED["legacy_fact_key"]},
+    "source-record-id": {"ledger_source_record_id": _MIXED_RECORD},
+    **{
+        f"selector-{field}-{form}": {"ledger_selector": {field: value}}
+        for field, key in (
+            ("aggregate_fact_key", _MIXED["aggregate_fact_key"]),
+            ("semantic_fact_key", _MIXED["semantic_fact_key"]),
+            ("legacy_fact_key", _MIXED["legacy_fact_key"]),
+            ("source_record_id", _MIXED_RECORD),
+        )
+        for form, value in (("text", key), ("list", [key]))
+    },
+    "equivalent-selector": {"ledger_selector": _MIXED_SELECTOR},
+}
+#: What the review put in place of the first Statbel row's selector, and more.
+_REPLACED = {
+    **_MIXED_NAMES,
+    "headcount-with-assertion": _with_assertion("rsz_people_with_pay"),
+    "pay-with-assertion": _with_assertion("rsz_pay"),
+    "one-roster-member": _one_table_7_cell(),
+}
+
+
+def _rewritten(change):
+    """target_references.json whose first active row reads something else."""
+    references = _read("target_references")
+    row = references["target_references"][0]
+    assert row["name"].startswith("statbel_population_by_region_sex_age")
+    del row["ledger_selector"]
+    row.update(deepcopy(change))
+    return references, row
+
+
+@pytest.mark.parametrize("change", _MIXED_NAMES.values(), ids=_MIXED_NAMES)
+def test_the_shared_compiler_accepts_each_name_for_the_fact(change):
+    """So each refusal below stops a row that would compile."""
+    index = LedgerFactIndex.build(_FACTS)
+    if "ledger_selector" in change:
+        found = index.matching(change["ledger_selector"])
+    else:
+        (identifier,) = change.values()
+        found = index.lookup(identifier)
+    assert [fact["value"] for fact in found] == [39_834_000_000]
+
+
+@pytest.mark.parametrize("change", _REPLACED.values(), ids=_REPLACED)
+def test_a_calibration_node_never_embeds_a_rewritten_row(change):
+    graph = _read("transport_graph")
+    params = _node(graph, "be.targets.compile")["params"]
+    params["references"] = json.dumps(_read("target_references"))
+    _check_ancestry(graph)
+    params["references"] = json.dumps(_rewritten(change)[0])
+    with pytest.raises(
+        ValueError, match="be.targets.compile (selects or embeds|holds references)"
+    ):
+        _check_ancestry(graph)
+
+
+@pytest.mark.parametrize("params", _MIXED_NAMES.values(), ids=_MIXED_NAMES)
+def test_a_parameter_never_names_a_fact_itself(params):
+    """The node's own parameters, with no row or document around them."""
+    graph = _read("transport_graph")
+    reader = _reader("be.central", deepcopy(params))
+    graph["nodes"].append(reader)
+    with pytest.raises(
+        ValueError, match="be.toy.reader (selects or embeds|holds references)"
+    ):
+        _check_ancestry(graph)
+    if params == {"ledger_source_record_id": _MIXED_RECORD}:
+        # The inventory lists no record id, so only the field's name gives it away.
+        with pytest.raises(ValueError, match=_NOT_APPROVED):
+            _check_ancestry(graph)
+    reader["population"] = builder.FAMILY_BENEFITS
+    _check_ancestry(graph)
+
+
+def _check_reads(references, inventory=None):
+    builder.check_calibration_reads(
+        [references], _COMPARED, inventory or _read("reference_inventory")
+    )
+
+
+@pytest.mark.parametrize("change", _REPLACED.values(), ids=_REPLACED)
+def test_an_approved_file_never_carries_a_rewritten_row(change):
+    references, row = _rewritten(change)
+    with pytest.raises(ValueError, match=f"{row['name']} (reads|names) (facts|a fact)"):
+        _check_reads(references)
+    # Shared code refuses to compile a parked row.
+    row["metadata"]["activation_status"] = "parked"
+    _check_reads(references)
+    # A missing or empty status is active there.
+    for status in ({}, {"activation_status": ""}):
+        row["metadata"].pop("activation_status", None)
+        row["metadata"].update(status)
+        with pytest.raises(ValueError, match=row["name"]):
+            _check_reads(references)
+
+
+def test_the_builder_checks_what_the_approved_files_read(monkeypatch):
+    references, row = _rewritten(_REPLACED["equivalent-selector"])
+    _replace_documents(monkeypatch, {"target_references": references})
+    with pytest.raises(ValueError, match=f"{row['name']} reads facts that"):
+        builder.documents()
+
+
+def _reviewed_again(change, **reads):
+    """The rewritten file, and an inventory generated again from it."""
+    references, row = _rewritten(change)
+    inventory = _read("reference_inventory")
+    entry = next(
+        entry for entry in inventory["resolved_reads"] if entry["name"] == row["name"]
+    )
+    entry.update(deepcopy(reads), selector_sha256=generator.selector_digest(row))
+    return references, inventory
+
+
+_FIELDS = ("base_facts", "operand_facts", "semantic_facts")
+
+
+@pytest.mark.parametrize("name", _COMPARED_ENTRIES)
+def test_a_new_inventory_never_admits_a_compared_fact(name):
+    compared = _compared_row(name)
+    change = {
+        key: compared[key]
+        for key in ("ledger_selector", "value_operation", "value_operands")
+        if key in compared
+    }
+    entry = _COMPARED_ENTRIES[name]
+    reads = {field: entry[field] for field in _FIELDS}
+    with pytest.raises(ValueError, match=f"reads a fact that .*'{name}'.* compare"):
+        _check_reads(*_reviewed_again(change, **reads))
+
+
+@pytest.mark.parametrize(
+    ("name", "field"),
+    [
+        ("fpb_net_mixed_income", "semantic_facts"),
+        ("onss_worker_personal_contributions", "operand_facts"),
+        ("rsz_people_with_pay", "operand_facts"),
+        ("rsz_pay", "semantic_facts"),
+    ],
+)
+def test_one_shared_fact_is_enough(name, field):
+    """A semantic key, an operand or one roster member, whatever else is read."""
+    change = _REPLACED["equivalent-selector"]
+    own = {
+        "base_facts": [{"aggregate_fact_key": "ledger.aggregate_fact.v2:toy"}],
+        "operand_facts": [],
+        "semantic_facts": [{"semantic_fact_key": "ledger.semantic_fact.v2:toy"}],
+    }
+    _check_reads(*_reviewed_again(change, **own))
+    own[field] = [*own[field], _COMPARED_ENTRIES[name][field][-1]]
+    with pytest.raises(ValueError, match=f"reads a fact that .*'{name}'.* compare"):
+        _check_reads(*_reviewed_again(change, **own))
+
+
+@pytest.mark.parametrize("resource", builder.CALIBRATION_REFERENCES)
+def test_an_identifier_outside_the_selector_is_refused(resource):
+    references = _read(resource)
+    _check_reads(references)
+    row = references["target_references"][0]
+    for field in ("ledger_fact_key", "ledger_source_record_id"):
+        row[field] = "any"
+        with pytest.raises(ValueError, match="names a fact outside its selector"):
+            _check_reads(references)
+        del row[field]
+
+
+def test_reads_the_inventory_leaves_out_are_refused():
+    """The digest covers neither the operation nor what a base operand moves."""
+    references, row = _rewritten({})
+    row["ledger_selector"] = _read("target_references")["target_references"][0][
+        "ledger_selector"
+    ]
+    _check_reads(references)
+    for operation in ("linear_combination", "scaled_by_ratio"):
+        row["value_operation"] = operation
+        with pytest.raises(ValueError, match=f"because of its operation {operation}"):
+            _check_reads(references)
+    moved = {**_REPLACED["equivalent-selector"], "value_operation": "sum"}
+    moved["value_operands"] = [{"role": "base", "geography_id": "BE2"}]
+    own = {
+        "base_facts": [{"aggregate_fact_key": "ledger.aggregate_fact.v2:toy"}],
+        "operand_facts": [],
+        "semantic_facts": [],
+    }
+    with pytest.raises(ValueError, match="or its base operand"):
+        _check_reads(*_reviewed_again(moved, **own))
+
+
+def test_the_mass_row_reads_one_fact_by_its_aggregate_key():
+    references = _read("mass_references")
+    (row,) = references["target_references"]
+    _check_reads(references)
+    row["ledger_selector"]["aggregate_fact_key"] = _MIXED["aggregate_fact_key"]
+    with pytest.raises(ValueError, match="'fpb_net_mixed_income'.* compare"):
+        _check_reads(references)
+    for selector in (
+        {"aggregate_fact_key": [_MIXED["aggregate_fact_key"]]},
+        {"semantic_fact_key": _MIXED["semantic_fact_key"]},
+        {"legacy_fact_key": _MIXED["legacy_fact_key"]},
+        {"source_record_id": _MIXED_RECORD},
+        _MIXED_SELECTOR,
+    ):
+        row["ledger_selector"] = selector
+        with pytest.raises(ValueError, match="must read one fact, by its aggregate"):
+            _check_reads(references)
+
+
+def test_a_compared_row_the_inventory_misses_is_refused():
+    inventory = _read("reference_inventory")
+    inventory["resolved_reads"] = [
+        entry for entry in inventory["resolved_reads"] if entry["name"] != "rsz_pay"
+    ]
+    with pytest.raises(ValueError, match="rsz_pay reads facts that"):
+        _check_reads(_read("target_references"), inventory)
 
 
 def test_a_diagnostic_source_never_runs_before_calibration():
@@ -1185,10 +1636,21 @@ def test_no_calibration_waits_for_a_diagnostic_comparison(mutate):
     graph = _read("transport_graph")
     column = builder.owned("person", "toy_column", "float64")
     params = _CARRIES_DIAGNOSTICS["document"]
-    graph["nodes"].append(_reader(builder.FAMILY_BENEFITS, params, outputs=[column]))
+    # First, so the refusal names it before the money normalizer.
+    reader = _reader(builder.FAMILY_BENEFITS, params, outputs=[column])
+    graph["nodes"].insert(0, reader)
     _check_ancestry(graph)
     mutate(graph)
     with pytest.raises(ValueError, match="be.toy.reader selects or embeds"):
+        _check_ancestry(graph)
+
+
+def test_calibration_never_waits_for_money_aged_by_a_compared_fact():
+    """The factor context names FPB's 2025 gross wages, which is a diagnostic."""
+    graph = _read("transport_graph")
+    _check_ancestry(graph)
+    _node(graph, builder.MONEY_NORMALIZER)["population"] = "be.central"
+    with pytest.raises(ValueError, match="be.money.normalize selects or embeds"):
         _check_ancestry(graph)
 
 

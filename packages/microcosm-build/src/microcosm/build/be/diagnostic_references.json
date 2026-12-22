@@ -21,9 +21,13 @@
         "provider_id": "fpb",
         "label": "Household account"
       },
-      "onss.social_security": {
+      "onss.employment": {
         "provider_id": "onss",
-        "label": "Social security contributions"
+        "label": "Employment counts"
+      },
+      "onss.wages": {
+        "provider_id": "onss",
+        "label": "Wages"
       }
     },
     "target_labels": {
@@ -99,7 +103,7 @@
       "measure": "people_with_pay",
       "period": "2025-Q1",
       "family": "wages",
-      "category_id": "onss.social_security",
+      "category_id": "onss.employment",
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "rsz_people_with_pay",
@@ -1684,7 +1688,7 @@
       "measure": "employment_income",
       "period": 2025,
       "family": "wages",
-      "category_id": "onss.social_security",
+      "category_id": "onss.wages",
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "rsz_pay",
@@ -1706,6 +1710,7 @@
         ]
       },
       "notes": "Dependent diagnostic: compared, never fitted. RSZ's ordinary remuneration plus premiums for 2025. RSZ publishes both in thousands of euros, so each has weight 1,000. Severance and simple departure holiday pay are left out. It isn't independent of our inputs: both RSZ factors in reference_aging.json read the same ordinary total, as reuses_inputs says. The euro wage column has no producer. It waits for Max's answer to d4552: a yes would let a transport quantile map write it from RSZ/ONSS's daily-wage classes.",
+      "period_match_policy": "exact",
       "value_operation": "linear_combination",
       "value_operands": [
         {
@@ -1724,8 +1729,7 @@
           "record_set_id": "rsz.annual_wages.year2025.premiums",
           "aggregate_fact_key": "ledger.aggregate_fact.v2:c330ad154075a5435a16a63f"
         }
-      ],
-      "period_match_policy": "exact"
+      ]
     }
   ],
   "target_profile": {
