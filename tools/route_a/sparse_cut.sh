@@ -26,9 +26,10 @@
 #                       directory, run-<12-character commit> under its
 #                       RUN_ROOT: no base is built, and the release starts
 #                       from that run's compiled targets
-#   RELEASE_EXTRA_ARGS  the dense release's, without --dense-default-dataset,
-#                       with --l0-target-records SPARSE_CUT_HOUSEHOLDS
-#                       (required) and --fence-ssi-adult-bands; with
+#   RELEASE_EXTRA_ARGS  the dense release's, without --dense-default-dataset
+#                       (or --fence-ssi-adult-bands, an option the release
+#                       no longer has), with --l0-target-records
+#                       SPARSE_CUT_HOUSEHOLDS (required); with
 #                       SPARSE_CUT_MAX_WEIGHT_RATIO, --max-weight-ratio as
 #                       well (otherwise the release tool's default, 5); with
 #                       SPARSE_CUT_TARGET_LOSS_MULTIPLIERS, space-separated
@@ -36,8 +37,9 @@
 #                       name of the calibration diagnostics), one
 #                       --target-loss-multiplier each, their names checked
 #                       first against the dense build's diagnostics
-#   certification       --certify at the certified tier; the release-gate dry
-#                       run stays on
+#   certification       --certify at the certified tier, with
+#                       ROUTE_A_CHECKS=enforce; the release-gate dry run
+#                       stays on
 # The settings it runs with are written to <RUN_ROOT>/route_a.sparse_cut.env.
 # Rerunning it resumes: accepted stages are skipped.
 #
@@ -166,11 +168,12 @@ COMMIT=$(git -C "$SCRIPT_DIR" rev-parse --verify --quiet 'HEAD^{commit}') \
 # The dense release's own arguments, as its supervisor recorded them: the
 # driver appends RELEASE_EXTRA_ARGS after its own flags, the last of which is
 # --seed <seed> (then --no-staging when staging was off). The cut keeps them,
-# drops --dense-default-dataset and adds the household count and the fence,
-# and the weight cap and per-target loss weights when they are set (each in
-# place of any the dense release set). It drops the export-mass reference the
-# dense release named by hand (--export-input-mass-reference-h5), a flag since
-# retired: the driver resolves the reference at --resolve (microcosm#2088).
+# drops --dense-default-dataset and adds the household count, and the weight
+# cap and per-target loss weights when they are set (each in place of any the
+# dense release set). It drops the export-mass reference the dense release
+# named by hand (--export-input-mass-reference-h5), a flag since retired: the
+# driver resolves the reference at --resolve (microcosm#2088). It drops
+# --fence-ssi-adult-bands too, an option the release tool no longer has.
 # Prints the cut's extra arguments and the dense build's commit, one per line.
 derive_release_args() {  # $1 = the dense run's release-config.json, $2 = households, $3 = the cap or empty, $4 = the per-target weights or empty
   "$PYTHON_BIN" -I - "$1" "$2" "$3" "$4" <<'EOF'
@@ -212,7 +215,7 @@ for token in extras:
         skip = "=" not in token
         continue
     kept.append(token)
-kept += ["--l0-target-records", households, "--fence-ssi-adult-bands"]
+kept += ["--l0-target-records", households]
 if ratio:
     kept += ["--max-weight-ratio", ratio]
 for entry in weights:
@@ -243,6 +246,12 @@ OVERLAY=$NEW_ROOT/route_a.sparse_cut.env
   # The dense run's settings may still name its reference by hand, which the
   # driver refuses: it resolves the reference itself (microcosm#2088).
   echo "EXPORT_MASS_REF_H5="
+  # So may the settings Route A has since retired, which it refuses too.
+  echo "RELEASE_DESPITE_PREFLIGHT_FAIL="
+  echo "QRF_TAIL_EXCLUSIONS="
+  echo "QRF_TAIL_EXCLUSIONS_SHA="
+  # A certified cut runs every check and stops on a failed one.
+  echo "ROUTE_A_CHECKS=enforce"
   echo "STOP_BEFORE_RELEASE=0"
   echo "ROUTE_A_DRY_RUN=1"
   echo "ROUTE_A_CERTIFY=1"
