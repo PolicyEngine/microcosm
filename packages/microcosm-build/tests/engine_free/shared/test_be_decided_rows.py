@@ -49,6 +49,7 @@ from pathlib import Path
 
 import pytest
 
+from microcosm.build.reference_profiles import REFERENCE_DOCUMENT_KEYS
 from microcosm.build.transport.compose import (
     load_transport_spec,
     reference_profile_views,
@@ -56,6 +57,7 @@ from microcosm.build.transport.compose import (
 )
 from microcosm.build.transport.entitlement import ENTITLEMENT_RESOURCE
 from microcosm.build.transport.reference_selection import selection_resources
+from microcosm.build.transport.target_kernels import parse_reference_document
 from microcosm.graph.canonical import canonical_json
 from test_support.paths import paths_for
 from tools import generate_be_target_references as generator
@@ -804,6 +806,11 @@ def _next_year_mass(spec):
         record_set_id=NEXT_YEAR_RECORD_SET, aggregate_fact_key=NEXT_YEAR_KEY
     )
     row["assertion_policy"] = "allow_source_projection"
+    # A graph selection drops the file-only fields, which the parser refuses.
+    document = {
+        key: value for key, value in document.items() if key in REFERENCE_DOCUMENT_KEYS
+    }
+    parse_reference_document(document, country="be")
     return document
 
 
