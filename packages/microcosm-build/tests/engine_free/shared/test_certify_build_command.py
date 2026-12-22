@@ -355,6 +355,11 @@ def test_a_uk_build_derives_every_certification_input_from_its_folder(
         "release_id": "microcosm-uk-2024-25-national",
         "release_cut_gate_json": build / "microcosm_uk_2024_25.release_cut_gates.json",
         "certification_json": build / "microcosm_uk_2024_25.release_certification.json",
+        # The certifier's two part files (2.1 · 1).
+        "national_release_check_results": build
+        / "microcosm_uk_2024_25.national_release.check_results.json",
+        "national_check_results": build
+        / "microcosm_uk_2024_25.national.check_results.json",
         "spine_supports": {
             system: paths.work_dir
             / "inputs"
