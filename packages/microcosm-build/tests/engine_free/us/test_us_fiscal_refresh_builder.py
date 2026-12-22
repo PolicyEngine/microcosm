@@ -6530,7 +6530,9 @@ def test_builder_critical_gate_matches_publish_role_aliases() -> None:
     [
         (264_848_000_000.0, False),
         (110_000_000_000.0, False),
+        (106_196_250_000.0, True),
         (100_000_000_000.0, True),
+        (63_717_750_000.0, True),
         (60_000_000_000.0, False),
     ],
 )
@@ -6538,7 +6540,8 @@ def test_builder_stops_a_national_build_far_off_its_rental_income(
     final_estimate, passes
 ) -> None:
     """microcosm#2254: a national file passed every check with 3.1 times its
-    rental income target. A worse incumbent doesn't excuse a new miss."""
+    rental income target. A build exactly 25% off still passes. A worse
+    incumbent doesn't excuse a new miss."""
 
     builder = _load_builder_module()
     name = "irs_soi.ty2023.historic_table_2.us.all.rental_royalty_income_amount@2024"
@@ -6569,6 +6572,31 @@ def test_builder_stops_a_national_build_far_off_its_rental_income(
         (failure,) = failures
         assert "rental and royalty income less loss" in failure
         assert "exceeding 0.25" in failure
+
+
+def test_builder_stops_a_national_build_without_its_rental_income_row() -> None:
+    """The publication contract passes a release without this row, so the
+    builder's own gate has to refuse a build that lost it."""
+
+    builder = _load_builder_module()
+    name = "irs_soi.ty2023.historic_table_2.us.all.rental_royalty_income_amount@2024"
+    surface = _passing_critical_diagnostics(builder)
+    without = tuple(row for row in surface if row.name != name)
+    assert len(without) == len(surface) - 1
+
+    def failures_for(diagnostics) -> list[str]:
+        return builder._release_critical_target_fit_failures(
+            SimpleNamespace(
+                skipped=(),
+                diagnostics=diagnostics,
+                initial_loss=10.0,
+                final_loss=5.0,
+            )
+        )
+
+    assert failures_for(surface) == []
+    (failure,) = failures_for(without)
+    assert "rental and royalty income less loss" in failure
 
 
 def test_builder_critical_gate_rejects_medical_incumbent_escape() -> None:
