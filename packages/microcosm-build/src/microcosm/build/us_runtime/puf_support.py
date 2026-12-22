@@ -67,6 +67,11 @@ from microcosm.build.us_runtime.support_provenance import (
     support_source_id_column,
     validate_assembly_provenance,
 )
+from microcosm.build.us_runtime.unit_placement import (
+    TAX_UNIT_ROLE_COLUMN,
+    TAX_UNIT_ROLES,
+    tax_unit_filer_mask,
+)
 from microcosm.frame import (
     US_SCHEMA,
     Frame,
@@ -254,9 +259,12 @@ PUF_TAX_DETAIL_DEMOGRAPHIC_SOURCES = (
     "head_is_female",
     "dependent_count",
 )
-#: The income items whose unit total ranks each tax unit within its own
+#: The income items whose filers' total ranks each tax unit within its own
 #: population (microcosm#982). The same six concepts exist on both sides, so
-#: the survey household and the PUF return are ranked on one definition.
+#: the survey household and the PUF return are ranked on one definition. A PUF
+#: total holds only the filer's and spouse's amounts, so the survey side adds
+#: up the unit's HEAD and SPOUSE and leaves out its dependents' own income
+#: (microcosm#2105).
 PUF_TAX_DETAIL_INCOME_RANK_COMPONENTS = (
     "employment_income",
     "self_employment_income",
@@ -266,14 +274,17 @@ PUF_TAX_DETAIL_INCOME_RANK_COMPONENTS = (
     "long_term_capital_gains",
 )
 PUF_TAX_DETAIL_INCOME_RANK_SOURCE = "income_rank_share"
-#: Earnings participation (microcosm#982): 1.0 when the unit has nonzero wages
-#: or self-employment income, else 0.0. The PUF covers filers only, so without
-#: it the rank maps the survey's large zero-income group onto low but positive
-#: PUF incomes and hands wages to survey non-workers (measured before this
-#: predictor: 51% of survey zero-wage units). Surveys observe whether anyone in
-#: the unit works well; the PUF still supplies how much. The donor's value
-#: comes from its own wage and self-employment outputs, so it fixes only
-#: participation, never an income level.
+#: Earnings participation (microcosm#982): 1.0 when the unit's head and spouse
+#: have nonzero wages or self-employment income, else 0.0. The PUF covers
+#: filers only, so without it the rank maps the survey's large zero-income
+#: group onto low but positive PUF incomes and hands wages to survey
+#: non-workers (measured before this predictor: 51% of survey zero-wage units).
+#: Surveys observe well whether the head or spouse works; the PUF still
+#: supplies how much. A dependent's job does not count: it is not on the
+#: return, so counting it would draw a worker's wage for a parent who reported
+#: none (microcosm#2105). The donor's value comes from its own wage and
+#: self-employment outputs, so it fixes only participation, never an income
+#: level.
 PUF_TAX_DETAIL_EARNINGS_COMPONENTS = ("employment_income", "self_employment_income")
 PUF_TAX_DETAIL_EARNINGS_INDICATOR_SOURCE = "has_earnings"
 _PUF_COMPOSITE_INCOME_SOURCES: Mapping[str, tuple[str, ...]] = {
@@ -294,7 +305,12 @@ _PUF_COMPOSITE_INCOME_SOURCES: Mapping[str, tuple[str, ...]] = {
 #: survey household draw a top-ranked PUF return's income vector while ordinary
 #: households keep their position; the earnings flag reduces earnings
 #: assignments to survey non-earners (7 of 67,908 units in the offline
-#: evaluation, experiments/982-puf-self-prediction).
+#: evaluation, experiments/982-puf-self-prediction, which counted every
+#: member's income).
+#:
+#: The rank and the flag read the head and spouse only, as a return does. The
+#: person count and the dependent count cover everybody in the unit, which the
+#: donor's do too (microcosm#2105).
 PUF_TAX_DETAIL_DEFAULT_PREDICTORS = (
     "puf_predictor_filing_status_code",
     "puf_predictor_tax_unit_person_count",
@@ -1530,6 +1546,11 @@ def puf_tax_unit_donor_from_arrays(
     arrays in one HDF file. This helper reduces person-grain PUF variables to
     tax-unit aggregates so the shared QRF imputer can fit one tax-unit model
     and later distribute person outputs over the cloned CPS people.
+
+    An aggregate is the filer's and spouse's: the archived generator divides a
+    return between the two and writes zero for every dependent's amounts
+    (policyengine-us-data ``datasets/puf/puf.py`` at 42ed5d45).
+    Adding up every person of a unit therefore gives the return's total.
 
     Args:
         arrays: Mapping from column name to array-like values.
@@ -3525,6 +3546,13 @@ def _strict_recipient_predictor_surface(
         )
         for predictor in predictors
     }
+    if any(
+        plan.source_column in _PUF_COMPOSITE_INCOME_SOURCES
+        for plan in source_plans.values()
+    ):
+        # Refuse a missing or unknown role by name here; the completeness
+        # check below would name only the predictors it leaves missing.
+        _recipient_filer_rows(frame, recipient_mask)
     source_mapping = {
         predictor: {
             "entity": plan.entity,
@@ -3660,18 +3688,20 @@ def _predictor_person_source_columns(
     if source == "filing_status_code" or source == "tax_unit_person_count":
         return ()
     if source in ("head_age", "spouse_age"):
-        return ("age", _TAX_UNIT_ROLE_COLUMN)
+        return ("age", TAX_UNIT_ROLE_COLUMN)
     if source == "head_is_female":
-        return ("is_female", _TAX_UNIT_ROLE_COLUMN)
+        return ("is_female", TAX_UNIT_ROLE_COLUMN)
     if source == "dependent_count":
-        return (_TAX_UNIT_ROLE_COLUMN,)
+        return (TAX_UNIT_ROLE_COLUMN,)
     if source in _PUF_COMPOSITE_INCOME_SOURCES:
-        return tuple(
-            dict.fromkeys(
+        # The role says whose amounts count: the head's and spouse's.
+        return (
+            *dict.fromkeys(
                 column
                 for component in _PUF_COMPOSITE_INCOME_SOURCES[source]
                 for column in _predictor_person_source_columns(component, person)
-            )
+            ),
+            TAX_UNIT_ROLE_COLUMN,
         )
     if source == "dividend_income" and source not in person.columns:
         return ("non_qualified_dividend_income", "qualified_dividend_income")
@@ -3784,11 +3814,27 @@ def _tax_unit_feature_frame(
     materialized on the person table by their named rule, so ordinary addition
     handles child-only units without a special null coercion. Structural person
     counts are not absence and stay zero-filled.
+
+    The income rank and the earnings flag add up each recipient unit's head and
+    spouse, because a donor total holds nobody else's income; both policies
+    refuse a missing or unknown role (microcosm#2105). Every other predictor
+    covers all of the unit's people. The rank and the flag are NaN outside the
+    recipient rows.
     """
 
     tax_unit = frame.table("tax_unit")
     person = frame.table("person")
     result = pd.DataFrame(index=tax_unit.index)
+    recipient_rows = np.zeros(0, dtype=bool)
+    filer_rows = np.zeros(0, dtype=bool)
+    if any(
+        _predictor_source_column(column) in _PUF_COMPOSITE_INCOME_SOURCES
+        for column in columns
+    ):
+        recipient_rows = np.asarray(
+            puf_tax_detail_clone_mask(tax_unit, entity="tax_unit"), dtype=bool
+        )
+        filer_rows = _recipient_filer_rows(frame, recipient_rows)
 
     def resolve(
         source_column: str,
@@ -3839,30 +3885,35 @@ def _tax_unit_feature_frame(
                 )
             result[column] = demographics[source_column].to_numpy(dtype=np.float64)
         elif source_column in _PUF_COMPOSITE_INCOME_SOURCES:
-            components = [
-                np.asarray(
-                    resolve(
+            components = []
+            for component in _PUF_COMPOSITE_INCOME_SOURCES[source_column]:
+                if component in tax_unit.columns and not any(
+                    person_column in person.columns
+                    for person_column in _predictor_person_source_columns(
+                        component, person
+                    )
+                ):
+                    raise ValueError(
+                        f"PUF {source_column} component {component!r} is only a "
+                        "tax-unit total, which does not say how much of it the "
+                        "head and spouse have; it must be a person amount "
+                        "(microcosm#2105)."
+                    )
+                components.append(
+                    _person_tax_unit_sum(
+                        frame,
                         component,
-                        None
-                        if source_plans is None
-                        else _strict_predictor_source_plan(
-                            _PUF_PREDICTOR_PREFIX + component,
-                            tax_unit=tax_unit,
-                            person=person,
-                        ),
-                    ),
-                    dtype=np.float64,
+                        preserve_nulls=preserve_nulls,
+                        people=filer_rows,
+                    )
                 )
-                for component in _PUF_COMPOSITE_INCOME_SOURCES[source_column]
-            ]
             if source_column == PUF_TAX_DETAIL_INCOME_RANK_SOURCE:
-                # The unit's weighted rank within the PUF-detail recipient
+                # The filers' weighted rank within the PUF-detail recipient
                 # rows (microcosm#982). Those rows hold each survey unit
                 # exactly once, so this is its rank in the survey population,
                 # independent of any other spine or clone channel the frame
                 # carries. The donor is ranked in the PUF population the same
                 # way; other rows get NaN.
-                recipient_rows = puf_tax_detail_clone_mask(tax_unit, entity="tax_unit")
                 total = np.zeros(len(tax_unit), dtype=np.float64)
                 for values in components:
                     total += values
@@ -3872,7 +3923,9 @@ def _tax_unit_feature_frame(
                     frame.resolve_weights("tax_unit").values,
                 )
             else:
-                result[column] = _earnings_indicator(components)
+                flag = _earnings_indicator(components)
+                flag[~recipient_rows] = np.nan
+                result[column] = flag
         else:
             result[column] = resolve(source_column, plan)
     return result
@@ -3889,7 +3942,7 @@ def _recipient_tax_unit_demographics(
     person = frame.table("person")
     missing = [
         column
-        for column in ("age", "is_female", _TAX_UNIT_ROLE_COLUMN)
+        for column in ("age", "is_female", TAX_UNIT_ROLE_COLUMN)
         if column not in person.columns
     ]
     if missing:
@@ -3901,9 +3954,30 @@ def _recipient_tax_unit_demographics(
         person["person_tax_unit_id"].to_numpy(),
         age=person["age"].to_numpy(),
         is_female=person["is_female"].to_numpy(),
-        role=person[_TAX_UNIT_ROLE_COLUMN].to_numpy(),
+        role=person[TAX_UNIT_ROLE_COLUMN].to_numpy(),
         preserve_nulls=preserve_nulls,
     )
+
+
+def _recipient_filer_rows(frame: Frame, recipient_rows: np.ndarray) -> np.ndarray:
+    """Mark the head and spouse of every recipient tax unit (microcosm#2105).
+
+    Only recipients' roles are read: nobody else's income enters a predictor
+    that asks for the filers. A recipient without one of the three declared
+    roles is refused, never counted as a filer or as a dependent.
+    """
+
+    person = frame.table("person")
+    if TAX_UNIT_ROLE_COLUMN not in person.columns:
+        raise ValueError(
+            "PUF recipient income predictors read the tax unit's filers and "
+            f"need person column {TAX_UNIT_ROLE_COLUMN!r} (microcosm#2105)."
+        )
+    recipient_ids = frame.table("tax_unit").loc[recipient_rows, "tax_unit_id"]
+    members = person["person_tax_unit_id"].isin(recipient_ids).to_numpy(dtype=bool)
+    filers = np.zeros(len(person), dtype=bool)
+    filers[members] = tax_unit_filer_mask(person.loc[members, TAX_UNIT_ROLE_COLUMN])
+    return filers
 
 
 def _person_tax_unit_sum(
@@ -3911,7 +3985,13 @@ def _person_tax_unit_sum(
     column: str,
     *,
     preserve_nulls: bool = False,
+    people: np.ndarray | None = None,
 ) -> np.ndarray:
+    """Add up a person column by tax unit, over ``people`` or over everybody.
+
+    A unit with nobody to add up is null when nulls are preserved, else 0.
+    """
+
     person = frame.table("person")
     tax_unit = frame.table("tax_unit")
     if column == "dividend_income" and column not in person.columns:
@@ -3945,12 +4025,15 @@ def _person_tax_unit_sum(
         if not preserve_nulls:
             numeric = numeric.fillna(0.0)
         values = numeric
-    grouped_frame = pd.DataFrame(
+    amounts = pd.DataFrame(
         {
             "person_tax_unit_id": person["person_tax_unit_id"],
             column: np.asarray(values, dtype=np.float64),
         }
-    ).groupby("person_tax_unit_id", sort=False)[column]
+    )
+    if people is not None:
+        amounts = amounts.loc[people]
+    grouped_frame = amounts.groupby("person_tax_unit_id", sort=False)[column]
     if preserve_nulls:
         # ``sum`` normally skips partial nulls, which would turn a missing
         # member-level source into an observed unit total.  Poison any such
@@ -5660,10 +5743,6 @@ def _puf_partnership_se_net_earnings_from_raw_columns(
     return np.where(has_partnership, gross_se - schedule_c_f_income, 0.0)
 
 
-_TAX_UNIT_ROLE_COLUMN = "tax_unit_role_input"
-_TAX_UNIT_ROLES = ("HEAD", "SPOUSE", "DEPENDENT")
-
-
 def _weighted_top_rank_share(values: Any, weights: Any) -> np.ndarray:
     """Return each row's weighted mid-rank share, counted from the top.
 
@@ -5709,9 +5788,10 @@ def _weighted_top_rank_share(values: Any, weights: Any) -> np.ndarray:
 def _earnings_indicator(components: Sequence[Any]) -> np.ndarray:
     """Return 1.0 where any earnings component is nonzero, else 0.0 (#982).
 
-    One definition serves both sides of the PUF imputation. A row with a
-    non-finite component gets NaN, so strict recipient validation names it
-    instead of reading a missing amount as "does not work".
+    One definition serves both sides of the PUF imputation: each row's
+    components are a return's totals, or a surveyed unit's totals over its head
+    and spouse. A row with a non-finite component gets NaN, so strict recipient
+    validation names it instead of reading a missing amount as "does not work".
     """
 
     stacked = np.vstack([np.asarray(values, dtype=np.float64) for values in components])
@@ -5741,12 +5821,12 @@ def _tax_unit_demographics(
     """
 
     roles = pd.Series(role, dtype="object").astype("string").str.upper()
-    unknown = roles.notna() & ~roles.isin(_TAX_UNIT_ROLES)
+    unknown = roles.notna() & ~roles.isin(TAX_UNIT_ROLES)
     if unknown.any():
         raise ValueError(
             "PUF predictor demographics found unrecognized tax-unit role(s) "
             f"{sorted(roles[unknown].unique().tolist())}; expected one of "
-            f"{list(_TAX_UNIT_ROLES)}."
+            f"{list(TAX_UNIT_ROLES)}."
         )
     missing_role = roles.isna().to_numpy()
     if missing_role.any() and not preserve_nulls:
@@ -5933,7 +6013,9 @@ def _add_predictor_aliases(
         if source in _PUF_COMPOSITE_INCOME_SOURCES:
             # Built from the donor's own outputs on the same component
             # concepts the survey recipient uses (microcosm#982): the rank in
-            # the PUF population, or earnings participation.
+            # the PUF population, or earnings participation. An output is the
+            # return's total, which holds no dependent's income, so the survey
+            # side reads its head and spouse only (microcosm#2105).
             components = [
                 _donor_rank_component_values(table, component)
                 for component in _PUF_COMPOSITE_INCOME_SOURCES[source]

@@ -1,0 +1,1 @@
+When the US build draws PUF tax detail for a survey tax unit, it now ranks the unit's income, and tells whether the unit has earnings, from the head and spouse only. A dependent's own income no longer counts towards either.
