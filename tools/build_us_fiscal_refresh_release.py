@@ -640,6 +640,7 @@ from microcosm.build.us_runtime.ssi_take_up import (
     US_SSI_TAKE_UP_OUTPUT_COLUMNS,
     SSITakeUpPriorBasis,
 )
+from microcosm.build.us_runtime.support_half_levels import us_support_half_levels_gate
 from microcosm.build.us_runtime.target_compilation_pool import (
     REFORM_UNIT_BATCHES,
     TargetCompilationUnit,
@@ -21119,6 +21120,7 @@ _NATIONAL_GATE_BATTERY_CALLS = (
     us_ssi_disability_criteria_signal_gate,
     us_ssi_take_up_delivery_gate,
     us_ssi_take_up_gate,
+    us_support_half_levels_gate,
     us_take_up_signal_gate,
     us_validation_input_coverage_gate,
     us_voluntary_filing_signal_gate,
@@ -23701,6 +23703,31 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         telemetry_stage="other_health_insurance_input_gate",
         telemetry_message="Other-health-insurance premium signal gate failed.",
     )
+    # The last survey-trained predictions are the two premium inputs above.
+    # Like retirement distributions, keep failures in the terminal batch.
+    support_half_levels = _national_waiting_check(
+        "national.support_half_levels",
+        EvidenceContext(frame=base_frame),
+        degraded=bool(early_terminal_gate_failures),
+    )
+    if support_half_levels.blocks:
+        early_terminal_gate_failures.extend(
+            "Support half levels failed: " + failure
+            for failure in support_half_levels.verdict.failures
+        )
+        try:
+            if telemetry is not None:
+                telemetry.stage(
+                    "support_half_levels_gate",
+                    status="failed",
+                    message="Support half levels gate failed.",
+                    failures=list(support_half_levels.verdict.failures),
+                )
+        except Exception as error:
+            early_terminal_gate_failures.append(
+                "Support half levels gate failure telemetry crashed; "
+                f"recorded instead of masking the failure: {error}"
+            )
     # microcosm#454: the meps_esi_premiums base stage owns the ESI employer
     # premium input; refuse a base that lacks or flattens it before the solve.
     esi_premiums_base_gate = _national_check(

@@ -64,6 +64,7 @@ from test_support.microcosm_build.us_gate_shadow import (
     load_us_gate_tool,
     shadow_wiring,
 )
+from test_support.paths import paths_for
 
 #: The parts of us/checks.json, each wired in its tool.
 WIRED_PARTS = ("base", "pool", "national", "local")
@@ -264,6 +265,19 @@ def test_the_parts_partition_the_spec() -> None:
     owned = [entry.id for part in gates.parts for entry in us_part_manifest(part).gates]
     assert sorted(owned) == sorted(entry.id for entry in gates.gates)
     assert len(owned) == len(set(owned))
+
+
+def test_the_contract_doc_counts_each_parts_entries() -> None:
+    root = paths_for("microcosm-build").repository
+    doc = (root / "docs" / "gate-battery-contract.md").read_text(encoding="utf-8")
+    counts = {part: len(us_part_manifest(part).gates) for part in WIRED_PARTS}
+    assert (
+        f"declares {sum(counts.values())} entries in four parts, one for each US "
+        f"build tool: `base` (Route A's base, {counts['base']}), `pool` (the "
+        f"multispine pool's stacked path, {counts['pool']}), `national` (the "
+        f"national release, {counts['national']}) and `local` (ACS local, "
+        f"{counts['local']})."
+    ) in " ".join(doc.split())
 
 
 def test_an_undeclared_part_is_refused() -> None:

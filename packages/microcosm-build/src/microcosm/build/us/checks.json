@@ -103,6 +103,9 @@
       "name": "base.retirement_distributions"
     },
     {
+      "name": "base.support_half_levels"
+    },
+    {
       "name": "base.education_inputs"
     },
     {
@@ -290,6 +293,9 @@
     },
     {
       "name": "national.other_health_insurance"
+    },
+    {
+      "name": "national.support_half_levels"
     },
     {
       "name": "national.esi_premiums"
@@ -1149,6 +1155,46 @@
         }
       },
       "notes": "Route A base (tools/build_us_puf_support_base.py): retirement distributions after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_support_half_levels",
+      "check": "us_support_half_levels",
+      "stage": "base.support_half_levels",
+      "criticality": "release_blocking",
+      "parameters": {
+        "columns": [
+          "traditional_401k_contributions_desired",
+          "roth_401k_contributions_desired",
+          "traditional_ira_contributions_desired",
+          "roth_ira_contributions_desired",
+          "self_employed_pension_contributions_desired",
+          "spm_unit_pre_subsidy_childcare_expenses",
+          "spm_unit_energy_subsidy",
+          "child_support_received",
+          "child_support_expense",
+          "disability_benefits",
+          "workers_compensation",
+          "weeks_unemployed",
+          "employment_income_last_year",
+          "self_employment_income_last_year",
+          "taxable_401k_distributions",
+          "taxable_403b_distributions",
+          "keogh_distributions",
+          "taxable_sep_distributions",
+          "receives_housing_assistance",
+          "takes_up_housing_assistance_if_eligible",
+          "health_insurance_premiums_without_medicare_part_b",
+          "other_health_insurance_premiums"
+        ],
+        "optional_columns": [
+          "employment_income_last_year",
+          "health_insurance_premiums_without_medicare_part_b",
+          "other_health_insurance_premiums"
+        ],
+        "max_ratio": 5,
+        "min_tax_file_rows": 250
+      },
+      "notes": "Check survey-trained predictions after support cloning. The prior-year fit drops the formula-owned wage column, and only the national build writes other_health_insurance_premiums. The base carries health_insurance_premiums_without_medicare_part_b from the ASEC; the national build predicts it on the copies. The minimum is 250 rows because chance alone can put a thin column over the limit: keogh_distributions has 16 survey holders in populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z, and its limit on the copies is only about $0.05bn."
     },
     {
       "id": "us_base_education_inputs",
@@ -2491,6 +2537,44 @@
         ]
       },
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): other health insurance premiums. Raises at once today."
+    },
+    {
+      "id": "us_national_support_half_levels",
+      "check": "us_support_half_levels",
+      "stage": "national.support_half_levels",
+      "criticality": "release_blocking",
+      "parameters": {
+        "columns": [
+          "traditional_401k_contributions_desired",
+          "roth_401k_contributions_desired",
+          "traditional_ira_contributions_desired",
+          "roth_ira_contributions_desired",
+          "self_employed_pension_contributions_desired",
+          "spm_unit_pre_subsidy_childcare_expenses",
+          "spm_unit_energy_subsidy",
+          "child_support_received",
+          "child_support_expense",
+          "disability_benefits",
+          "workers_compensation",
+          "weeks_unemployed",
+          "employment_income_last_year",
+          "self_employment_income_last_year",
+          "taxable_401k_distributions",
+          "taxable_403b_distributions",
+          "keogh_distributions",
+          "taxable_sep_distributions",
+          "receives_housing_assistance",
+          "takes_up_housing_assistance_if_eligible",
+          "health_insurance_premiums_without_medicare_part_b",
+          "other_health_insurance_premiums"
+        ],
+        "optional_columns": [
+          "employment_income_last_year"
+        ],
+        "max_ratio": 5,
+        "min_tax_file_rows": 250
+      },
+      "notes": "Check survey-trained predictions once the premium inputs are available. The prior-year fit drops the formula-owned wage column. The minimum is 250 rows because chance alone can put a thin column over the limit: keogh_distributions has 16 survey holders in populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z, and its limit on the copies is only about $0.05bn."
     },
     {
       "id": "us_national_esi_premiums",

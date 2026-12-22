@@ -167,7 +167,7 @@ def test_every_stage_has_one_entry_but_the_location_stage() -> None:
     for stage, entry_ids in by_stage.items():
         (entry_id,) = entry_ids
         assert stage == "base." + entry_id.removeprefix("us_base_")
-    assert len(_STAGES) == 36
+    assert len(_STAGES) == 37
 
 
 def test_a_place_outside_an_open_check_run_raises(base) -> None:

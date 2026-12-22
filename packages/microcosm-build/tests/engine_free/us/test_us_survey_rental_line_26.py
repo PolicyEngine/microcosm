@@ -451,7 +451,7 @@ def test_both_fits_hand_the_record_to_the_thinning(monkeypatch, tmp_path):
     }
     monkeypatch.setattr(
         builder,
-        "_battery_gate",
+        "_base_check",
         lambda *args, **kwargs: SimpleNamespace(passed=True, details={}, failures=[]),
     )
     whole, staged = {}, {}
@@ -490,7 +490,7 @@ def test_builder_paths_map_rent_before_the_tail(monkeypatch, tmp_path):
     def pass_gate(*args, **kwargs):
         return SimpleNamespace(passed=True, details={}, failures=[])
 
-    monkeypatch.setattr(builder, "_battery_gate", pass_gate)
+    monkeypatch.setattr(builder, "_base_check", pass_gate)
     monkeypatch.setattr(builder, "finalize_primary_puf_qrf_chain", finalize)
     staged, metadata = builder._qrf_finalization_stage(args, frame)
     assert metadata["survey_rental_map"]["donor_rates"]["negative"] == pytest.approx(
@@ -501,7 +501,6 @@ def test_builder_paths_map_rent_before_the_tail(monkeypatch, tmp_path):
     # invented returns in place of model fitting and source reads.
     monkeypatch.setattr(builder, "_load_base_frame_from_args", lambda args: (frame, {}))
     monkeypatch.setattr(builder, "impute_and_audit_us_puf_support", finalize)
-    monkeypatch.setattr(builder, "_battery_frame_gate", pass_gate)
     monkeypatch.setattr(builder, "us_housing_inputs_signal_gate", pass_gate)
     for name in (
         "_asec_education_source_paths",

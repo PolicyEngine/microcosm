@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import importlib.util
 import json
@@ -3877,6 +3878,43 @@ def test_main_summary_records_retirement_distribution_gate() -> None:
     assert '"passed": retirement_distributions_gate.passed' in source
     assert '"failures": list(retirement_distributions_gate.failures)' in source
     assert '"details": dict(retirement_distributions_gate.details)' in source
+
+
+def test_both_build_paths_compare_the_support_halves() -> None:
+    """The single-process build and the staged step each compare the halves
+    right after the retirement gate, on the same frame, and both summaries
+    carry the result."""
+    builder = _load_support_builder_module()
+    source = Path(builder.__file__).read_text(encoding="utf-8")
+    functions = {
+        node.name: node
+        for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef)
+    }
+    for name, frame in (
+        ("_run_all_steps", "imputed"),
+        ("_post_qrf_frame_stage", "frame"),
+    ):
+        calls = sorted(
+            (
+                call
+                for call in ast.walk(functions[name])
+                if isinstance(call, ast.Call)
+                and ast.unparse(call.func) == "_base_check"
+            ),
+            key=lambda call: call.lineno,
+        )
+        sites = [tuple(ast.unparse(value) for value in call.args) for call in calls]
+        retirement = sites.index(("'base.retirement_distributions'", frame))
+        assert sites[retirement + 1] == ("'base.support_half_levels'", frame), name
+        assert sum("base.support_half_levels" in site[0] for site in sites) == 1
+
+    assert (
+        '"support_half_levels": _checked_gate_payload(support_half_levels_gate)'
+        in source
+    )
+    assert 'signals["support_half_levels"] = _checked_gate_payload(' in source
+    assert '        "support_half_levels",' in source  # the staged summary requires it
 
 
 def test_main_summary_records_esi_premium_gates() -> None:

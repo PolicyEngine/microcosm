@@ -665,6 +665,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Bake-off arm accounting, split mirror and ESS; evaluates support mixes,
         # never transforms a population.
         "support_mix.py",
+        # Compares the survey records with their tax-file copies by clone role;
+        # it changes no values and treats no population.
+        "support_half_levels.py",
         # d2283's one-population selection over support_mix's order: unit
         # keys, eligibility flags, the nested plan, starting weights and a
         # manifest. Reads no frame and treats no population itself.

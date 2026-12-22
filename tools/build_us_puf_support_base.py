@@ -292,6 +292,7 @@ from microcosm.build.us_runtime.puf_support import (
     US_PERSON_REFERENCE_ID_COLUMNS,
     with_us_survey_rental_on_line_26,
 )
+from microcosm.build.us_runtime.support_half_levels import us_support_half_levels_gate
 from microcosm.build.us_runtime.take_up_contract import check_us_engine_abi_lock
 from microcosm.build.us_runtime.unit_placement import split_by_weights
 from microcosm.frame import Frame, WeightKind, Weights
@@ -1744,6 +1745,7 @@ _BATTERY_GATE_FUNCTIONS = (
     us_retirement_distributions_signal_gate,
     us_salt_refund_income_signal_gate,
     us_spm_independence_role_signal_gate,
+    us_support_half_levels_gate,
     us_weeks_unemployed_signal_gate,
     us_wic_claim_signal_gate,
     us_workers_compensation_signal_gate,
@@ -3064,6 +3066,7 @@ def _run_all_steps(
     retirement_distributions_gate = _base_check(
         "base.retirement_distributions", imputed
     )
+    support_half_levels_gate = _base_check("base.support_half_levels", imputed)
     _observe_frame_boundary(
         boundary_observer, "retirement_distributions_post_clone", imputed
     )
@@ -3408,6 +3411,7 @@ def _run_all_steps(
             "failures": list(retirement_distributions_gate.failures),
             "details": dict(retirement_distributions_gate.details),
         },
+        "support_half_levels": _checked_gate_payload(support_half_levels_gate),
         "relationship_inputs_signal": {
             "passed": relationship_inputs_gate.passed,
             "failures": list(relationship_inputs_gate.failures),
@@ -4717,6 +4721,9 @@ def _post_qrf_frame_stage(
         signals["retirement_distributions_signal"] = _checked_gate_payload(
             _base_check("base.retirement_distributions", frame)
         )
+        signals["support_half_levels"] = _checked_gate_payload(
+            _base_check("base.support_half_levels", frame)
+        )
     elif stage == "education_inputs_post_clone":
         education_assistance_source = load_asec_education_assistance_sources(
             _asec_education_source_paths(args),
@@ -4925,6 +4932,7 @@ def _export_staged_result(
         "education_inputs_signal",
         "retirement_contributions_signal",
         "retirement_distributions_signal",
+        "support_half_levels",
         "relationship_inputs_signal",
         "medicare_take_up_input_signal",
         "housing_inputs_signal",
