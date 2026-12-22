@@ -1096,12 +1096,16 @@ def _numeric_columns(text: pd.DataFrame) -> pd.DataFrame:
     text converts as pandas' own parse would: numbers to numbers, any other
     text (a field of spaces, a date) to NaN. A column holding integer text of
     16 or more digits goes through that typed read (``_typed_read_of_text``),
-    so each value gets the same float as there.
+    so each value gets the same float as there. A tab with no rows gives
+    empty object columns there, which the conversion leaves as they are.
     """
 
     converted = {}
     for name in text.columns:
         values = text[name]
+        if not len(values):
+            converted[name] = values.astype(object)
+            continue
         present = values.notna()
         lowered = values.str.lower()
         truth_values = lowered[present]

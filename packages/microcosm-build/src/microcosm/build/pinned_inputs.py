@@ -173,6 +173,11 @@ def read_pinned_columns(
     them under the header's names, in the file's column order, with the
     file's own text: a field pandas reads as missing by default (an empty
     one, say) is missing, and nothing is converted.
+
+    A first row of data with more fields than the header has names (every
+    row ending in a separator, say) is refused, naming the file: pandas would
+    read its first field as a row label and shift each column. A later row's
+    fields past the header's names are left out, as pandas leaves them out.
     """
 
     verify_pinned_file(path, entry)
@@ -197,6 +202,24 @@ def read_pinned_columns(
     if repeated:
         raise ValueError(
             f"{path.name} has duplicate column(s) after lower-casing: {repeated}."
+        )
+    try:
+        first_row_fields = pd.read_csv(
+            path,
+            sep=separator,
+            header=None,
+            skiprows=1,
+            nrows=1,
+            dtype=str,
+            na_filter=False,
+        ).shape[1]
+    except pd.errors.EmptyDataError:  # a header and no rows
+        first_row_fields = len(header)
+    if first_row_fields > len(header):
+        raise ValueError(
+            f"{path.name}: its first row of data has {first_row_fields} fields, "
+            f"but its header has {len(header)} names, so pandas would read the "
+            "first field as a row label and shift each column."
         )
     positions = sorted(positions_by_name[name][0] for name in wanted)
     blocks_by_position: dict[int, list[pd.Series]] = {
