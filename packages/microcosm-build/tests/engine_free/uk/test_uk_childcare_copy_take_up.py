@@ -392,12 +392,12 @@ def test_stage_records_the_redrawn_flags_for_its_signal_gate() -> None:
 
 
 def test_the_copy_stage_gate_passes_end_to_end_through_the_spine_battery() -> None:
-    """The copy stage's receipt, read through the battery's stage_health
-    binding with the committed gate parameters, passes on a frame whose flags
-    vary (the re-review of microcosm#1422)."""
+    """The copy stage's receipt, read through the binding of its check,
+    ``uk_stage_take_up_signal``, with the committed gate parameters, passes on
+    a frame whose flags vary (the re-review of microcosm#1422)."""
     from microcosm.build import load_country_spec
+    from microcosm.build.check_registry import check_bindings
     from microcosm.build.gate_battery import EvidenceContext
-    from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
 
     contract = load_uk_take_up_contract()
     stage = UKChildcareCopyTakeUpStageTransform(contract=contract, stage=_stage())
@@ -408,8 +408,9 @@ def test_the_copy_stage_gate_passes_end_to_end_through_the_spine_battery() -> No
         if entry.id == "uk_stage_childcare_copy_take_up_signal"
     )
     assert gate.phase == "spine.transferred"
+    assert gate.gate == "uk_stage_take_up_signal"
     evidence = {"childcare_copy_take_up": stage.checkpoint_metadata()["evidence"]}
-    result = UK_GATE_REGISTRY["stage_health"].evaluator(
+    result = check_bindings("uk")[gate.gate].evaluate(
         EvidenceContext(artifacts={"stage_evidence": evidence}), dict(gate.parameters)
     )
     assert result.passed, result.failures

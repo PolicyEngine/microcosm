@@ -15,12 +15,12 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 import microcosm.build.transport.registry as registry_module
+from microcosm.build.check_registry import shared_check_bindings
 from microcosm.build.transport.codecs import (
     DONOR_SOURCE_CODEC,
     FACTS_SOURCE_CODEC,
     RULESPEC_SOURCE_CODEC,
 )
-from microcosm.build.transport.gate_bindings import TRANSPORT_GATE_REGISTRY
 from microcosm.build.transport.registry import (
     binding_relation_dependencies,
     build_transport_registry,
@@ -68,6 +68,9 @@ from test_support.microcosm_build.transport_composed import (
     write_rulespec_tree,
 )
 from test_support.microcosm_build.transport_population import UNIT_RULE
+
+#: The checks Belgium, New Zealand, Armenia and Canada share, by name.
+SHARED_BINDINGS = shared_check_bindings()
 
 
 class _ToyEngine:
@@ -196,8 +199,7 @@ def test_registers_available_kernels_and_codecs(tmp_path):
     } <= set(result.kernels.refs())
     gate = result.kernels.get("gates.battery@1")
     assert all(
-        gate.registry[name] is binding
-        for name, binding in TRANSPORT_GATE_REGISTRY.items()
+        gate.registry[name] is binding for name, binding in SHARED_BINDINGS.items()
     )
     for codec in (
         DONOR_SOURCE_CODEC,

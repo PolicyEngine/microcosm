@@ -913,17 +913,14 @@ class UKFullGateKernel(KernelBase):
         # test_uk_graph derives it from the gates each declares and the branch
         # of run each takes: this kernel's run, with the manifests,
         # enforcement and source registries it reads and the reports it
-        # encodes; the battery, the gate registry and the shared gates'
-        # evaluators, with the structural columns the shared input-mass check
-        # skips on both sides (input_mass; microcosm#931, microcosm#2088);
-        # and what both phases' gates compute through, among it
-        # the release input coverage, the frame surface it reads, the cut's
-        # reference surface it requires and the true-source counts it
-        # withholds by (reference_surface, receipt_counts; microcosm#1095),
-        # the target surfaces and their expected sets, the register loaders
-        # (terminal_gates). The parts of the check file each run evaluates
-        # come from gate_battery (part_manifest). What only one phase computes
-        # through is that phase's own code, a node param that run checks
+        # encodes; the battery, the check registry and the UK bindings it
+        # hands a UK run, and the shared gates' evaluators; and what both
+        # phases' gates compute through, among it the release input coverage
+        # manifest, the target surfaces and their expected sets, and the
+        # register loaders (terminal_gates). The parts of the check file each
+        # run evaluates come from gate_battery (part_manifest). What only one
+        # phase computes through is that phase's own code, a node param that
+        # run checks
         # (UK_FULL_GATE_PHASE_CODE, in gate_phase_codes, which this hash
         # leaves out), so the preflight's own key, and with it the dense
         # solve's, carries none of the terminal phase's; an edit to one of
@@ -933,27 +930,21 @@ class UKFullGateKernel(KernelBase):
         import microcosm.calibrate.hierarchy as calibrate_hierarchy
         import microcosm.calibrate.registry as calibrate_registry
         import microcosm.calibrate.target as calibrate_target
-        import microcosm.frame.materialize as frame_materialize
         import microcosm.graph.canonical as canonical_encoder
         from microcosm.diagnostics import check_constants
-        from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
 
-        from .. import gate_battery, gates, input_mass, stage_evidence
+        from .. import check_registry, gate_battery, gates, stage_evidence
         from . import (
             battery_bindings,
             council_tax_constants,
             frs_area_draw_columns,
             full_gates,
-            geography_ladder,
             graph_evidence,
             graph_targets,
             high_value_homes,
             ledger_targets,
             local_targets,
-            national_frame,
             parity_reference,
-            receipt_counts,
-            reference_surface,
             release_identity,
             release_input_coverage,
             spi_support,
@@ -968,7 +959,7 @@ class UKFullGateKernel(KernelBase):
                         gate_battery,
                         check_constants,
                         gates,
-                        input_mass,
+                        check_registry,
                         battery_bindings,
                         full_gates,
                         terminal_gates,
@@ -976,19 +967,13 @@ class UKFullGateKernel(KernelBase):
                         graph_evidence,
                         graph_targets,
                         release_input_coverage,
-                        reference_surface,
-                        receipt_counts,
-                        national_frame,
                         frs_area_draw_columns,
                         spi_support,
-                        uk_engine_adapter,
-                        frame_materialize,
                         release_identity,
                         parity_reference,
                         ledger_targets,
                         local_targets,
                         high_value_homes,
-                        geography_ladder,
                         council_tax_constants,
                         geography_constants,
                         calibrate_registry,
@@ -1013,13 +998,14 @@ class UKFullGateKernel(KernelBase):
                 f"phase only, not {phase!r}."
             )
 
+        from ..check_registry import check_bindings
         from ..gate_battery import (
             EvidenceContext,
             evaluate_phase,
             gate_phase_report_payload,
         )
         from ..stage_evidence import encode_stage_evidence
-        from .battery_bindings import UK_GATE_REGISTRY, uk_area_support_below_floor
+        from .battery_bindings import uk_area_support_below_floor
         from .full_gates import (
             build_full_gate_context,
             uk_full_gate_manifest,
@@ -1240,10 +1226,9 @@ class UKFullGateKernel(KernelBase):
             raise ValueError(f"Unknown full gate phase {phase!r}.")
         # Every stage of the node's step, in declared order, without stopping
         # between them: the build decides on all of them together.
+        registry = check_bindings("uk")
         stage_reports = tuple(
-            evaluate_phase(
-                gates, phase=stage, context=evidence, registry=UK_GATE_REGISTRY
-            )
+            evaluate_phase(gates, phase=stage, context=evidence, registry=registry)
             for stage in full_gate_step_stages(gates, phase)
         )
         payload = {

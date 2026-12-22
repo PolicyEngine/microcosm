@@ -140,15 +140,6 @@ _UK_TABLE_NAMES = {
 
 #: UK functions that still copy, under the conversion that removes the copies.
 _UK_WAITING: dict[str, frozenset[str]] = {
-    "frames that share the tables they are given": frozenset(
-        {
-            "frs_pool.mint_frs_frame_ids",
-            "frs_pool.mint_frs_pool_ids",
-            "national_frame.uk_national_frame",
-            "national_frame.uk_release_identifier_tables",
-            "national_sampling.UKSampledSpineRootTransform._sample",
-        }
-    ),
     "imputation steps": frozenset(
         {
             "aps_occupation.UKAPSOccupationStageTransform.__call__",

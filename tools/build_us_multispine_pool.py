@@ -66,6 +66,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.check_registry import check_bindings
 from microcosm.build.frame_checkpoint import (
     load_frame_checkpoint,
     write_frame_checkpoint,
@@ -118,7 +119,6 @@ from microcosm.build.us_runtime.acs_transfer_bank import AcsTransferTargetBankSt
 from microcosm.build.us_runtime.asec_checkpoint import (
     load_asec_raw_stage_checkpoint,
 )
-from microcosm.build.us_runtime.battery_bindings import us_gate_registry
 from microcosm.build.us_runtime.block_location import (
     US_BLOCK_LOCATION_RULE_ID,
     US_LOCATION_RULE_BLOCK_V1,
@@ -7160,13 +7160,16 @@ def _pool_gate_shadow(args: argparse.Namespace) -> GateBatteryShadow:
     report_path, comparison_path = shadow_file_paths(
         _pool_gate_shadow_directory(args), US_POOL_PART
     )
+    gates = us_part_manifest(US_POOL_PART)
     return GateBatteryShadow(
-        us_part_manifest(US_POOL_PART),
+        gates,
         part=US_POOL_PART,
         release_id=f"us-multispine-pool:{Path(args.out).name}",
         report_path=report_path,
         comparison_path=comparison_path,
-        registry=us_gate_registry(US_POOL_PART, tool=globals()),
+        registry=check_bindings(
+            "us", checks={entry.gate for entry in gates.gates}, tool=globals()
+        ),
     )
 
 
