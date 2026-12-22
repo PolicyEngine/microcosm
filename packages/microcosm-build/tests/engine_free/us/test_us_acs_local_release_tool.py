@@ -8990,6 +8990,80 @@ def _refuse_failed_results_as_the_contract_does(monkeypatch) -> None:
     monkeypatch.setattr(contract, "validate_release_dir", refusing_contract)
 
 
+_EARLIER_STEP_ENTRY = "us_local_snap_take_up_materialize"
+
+
+@requires_pytables
+@pytest.mark.parametrize("mode", ["enforce", "report"])
+def test_finalize_names_a_check_an_earlier_step_recorded_as_failed(
+    tmp_path, monkeypatch, mode
+) -> None:
+    """A check materialize recorded as failed under ``--checks report`` is one
+    of finalize's blockers and a failed result in ``gate_summary.json``.
+
+    ``report``: finalize writes a summary that is not simulation_ready and
+    names the entry, and ends; package writes the release directory, which
+    the release contract refuses, without the record of its checks or
+    ``package_result.json``. ``enforce``: finalize stops on it.
+    """
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path, "--checks", mode)
+    save_passing_local_check_results(
+        args.checkpoint_dir, ("materialize",), failing={_EARLIER_STEP_ENTRY}
+    )
+    _write_frame_h5(args.out_h5, _plausible_hours_frame())
+    artifact_sha = module._sha256(args.out_h5)
+    evidence = {
+        "run_identity.json": {
+            "staging_sha256": module._sha256(args.staging_h5),
+            "ladder_sha256": module._sha256(args.ladder),
+            "population_cells_dropped": [],
+            "sampling": _FULL_RUNG,
+        },
+        "spine_qa.json": {
+            "plain_consumption": True,
+            "artifact_sha256": artifact_sha,
+            "per_spine": {},
+        },
+        "consumer_export.json": {
+            "staging_sha256": artifact_sha,
+            "code": _writer_code(module),
+        },
+        "consumer_reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
+    }
+    for name, value in evidence.items():
+        (args.checkpoint_dir / name).write_text(json.dumps(value))
+    _patch_finalize_collaborators(module, monkeypatch, identity=False)
+    _refuse_failed_results_as_the_contract_does(monkeypatch)
+
+    if mode == "enforce":
+        with pytest.raises(SystemExit, match=_EARLIER_STEP_ENTRY):
+            module.do_finalize(args)
+    else:
+        module.do_finalize(args)
+    summary = json.loads(args.out_summary.read_text())
+    assert summary["simulation_ready"] is False
+    assert summary["simulation_readiness_blockers"] == [_EARLIER_STEP_ENTRY]
+    recorded = json.loads(args.gate_report.read_text())["gates"][_EARLIER_STEP_ENTRY]
+    assert recorded["passed"] is False
+    assert recorded["failures"]
+    if mode == "enforce":
+        return
+
+    args.out = tmp_path / "release"
+    args.allow_dirty = True
+    result = module.do_package(args)
+    release_dir = Path(result["release_dir"])
+    shipped = json.loads((release_dir / "gate_summary.json").read_text())["gates"]
+    assert shipped[_EARLIER_STEP_ENTRY]["passed"] is False
+    assert any(
+        f"{_EARLIER_STEP_ENTRY!r} did not pass" in failure
+        for failure in result["release_contract_failures"]
+    )
+    assert not (args.out / "package_result.json").exists()
+
+
 @requires_pytables
 @pytest.mark.parametrize("mode", ["enforce", "report", "skip"])
 def test_each_checks_mode_through_finalize_and_package(

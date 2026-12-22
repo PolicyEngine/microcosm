@@ -594,6 +594,135 @@ def test_under_earlier_failures_a_crash_is_one_more_line(
         )
 
 
+_INPUT_MASS_STAGE = "national.export_input_mass"
+
+
+def _report_past_a_pregnancy_failure(release, args, stage: str) -> None:
+    """Open a ``--checks report`` run, fail the pregnancy entry, which the
+    run goes on past, and run every other stage the build reaches before
+    ``stage``."""
+
+    _open(release, args)
+    before = pass_national_stages_before(release, _PREGNANCY_STAGE, args)
+    release._national_check(_PREGNANCY_STAGE, object())
+    pass_national_stages_before(release, stage, args, skip=(*before, _PREGNANCY_STAGE))
+    assert release._reported_national_failures() == [
+        f"[{_PREGNANCY}] us_pregnancy_signal: stand-in."
+    ]
+
+
+def test_under_checks_report_a_failure_gone_past_keeps_a_crash_one_more_line(
+    tmp_path, monkeypatch, release
+) -> None:
+    # A failure a --checks report run went on past is an earlier failure on
+    # record (microcosm#547): a crash at a place that records its own is one
+    # more line of the build's failures, as under an earlier waiting failure.
+    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_pregnancy_signal"})
+    args = _args(tmp_path, checks="report")
+    _report_past_a_pregnancy_failure(release, args, _INPUT_MASS_STAGE)
+
+    def crashes(*args, **kwargs):
+        raise KeyError("input mass reference")
+
+    monkeypatch.setitem(vars(release), "_export_input_mass_gate", crashes)
+    failures: list[str] = []
+    checked = release._record_export_input_mass_gate(
+        object(),
+        reference=object(),
+        reviewed_exclusions={},
+        terminal_gate_failures=failures,
+    )
+    assert checked is None
+    assert failures == [
+        "Input mass parity failed: evaluation error under earlier gate "
+        "failures: KeyError: 'input mass reference'"
+    ]
+
+
+def test_under_checks_report_a_crash_that_stops_the_build_writes_its_results(
+    tmp_path, monkeypatch, release, capsys
+) -> None:
+    # A crash at a place that cannot go on without its check stops a
+    # --checks report build as it stops an enforcing one; the run's results
+    # are written as the build ends, with the failure it went on past and the
+    # crash, and the build prints the failures it went on past.
+    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_pregnancy_signal"})
+    args = _args(tmp_path, checks="report")
+
+    def crashes(frame, engine):
+        raise KeyError("coverage manifest")
+
+    def build(argv):
+        _report_past_a_pregnancy_failure(release, args, _COVERAGE_STAGE)
+        monkeypatch.setitem(vars(release), "us_release_input_coverage_gate", crashes)
+        release._national_waiting_check(
+            _COVERAGE_STAGE, _coverage_context(), degraded=False
+        )
+
+    monkeypatch.setattr(release, "_main", build)
+    with pytest.raises(RuntimeError, match=re.escape(f"[{_COVERAGE}] ")):
+        release.main([])
+    assert f"  - [{_PREGNANCY}] us_pregnancy_signal: stand-in." in (
+        capsys.readouterr().err
+    )
+    part = _results(release, args)
+    assert (part["run"]["mode"], part["finished"], part["stopped_at"]) == (
+        "report",
+        True,
+        None,
+    )
+    outcomes = _outcomes(part)
+    assert (outcomes[_PREGNANCY]["status"], outcomes[_PREGNANCY]["blocking"]) == (
+        "failed",
+        True,
+    )
+    assert outcomes[_COVERAGE]["status"] == "failed"
+
+
+def test_under_checks_report_a_failed_stage_writes_what_its_place_writes(
+    tmp_path, monkeypatch, release
+) -> None:
+    # The place's own handling of its failure runs under --checks report as
+    # it does before an enforcing build stops: what it writes, and its
+    # telemetry stage marked failed. The build goes on.
+    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_pregnancy_signal"})
+    args = _args(tmp_path, checks="report")
+    _open(release, args)
+    pass_national_stages_before(release, _PREGNANCY_STAGE, args)
+    handled: list[tuple[GateResult, ...]] = []
+    marked: list[tuple[str, dict]] = []
+    telemetry = SimpleNamespace(
+        stage=lambda stage_id, **fields: marked.append((stage_id, fields))
+    )
+
+    def on_block(verdicts):
+        handled.append(verdicts)
+        return "Receipt: written"
+
+    verdict = release._national_check(
+        _PREGNANCY_STAGE,
+        object(),
+        telemetry=telemetry,
+        telemetry_stage="pregnancy_gate",
+        telemetry_message="Pregnancy signal gate failed.",
+        on_block=on_block,
+    )
+    assert verdict.passed is False
+    assert [tuple(one.failures) for (one,) in handled] == [
+        ("us_pregnancy_signal: stand-in.",)
+    ]
+    assert marked == [
+        (
+            "pregnancy_gate",
+            {
+                "status": "failed",
+                "message": "Pregnancy signal gate failed.",
+                "failures": ["us_pregnancy_signal: stand-in."],
+            },
+        )
+    ]
+
+
 @pytest.mark.parametrize("sample", [False, True])
 def test_only_a_full_build_cannot_go_on_without_an_entrys_outcome(
     tmp_path, monkeypatch, release, sample
@@ -1246,7 +1375,10 @@ def test_main_evaluates_the_release_checks_once_and_keeps_every_line(release) ->
     ]
     # An export check whose block waits for the release checks keeps them in
     # degraded mode too (microcosm#779).
-    assert degraded == "bool(early_terminal_gate_failures) or pending_terminal_blocks"
+    # Under --checks report the failures the run went on past count too.
+    assert degraded == (
+        "_failures_on_record(early_terminal_gate_failures) or pending_terminal_blocks"
+    )
     assert "early_terminal_gate_failures.extend(release_gate_crashes)" in [
         ast.unparse(statement) for statement in body
     ]

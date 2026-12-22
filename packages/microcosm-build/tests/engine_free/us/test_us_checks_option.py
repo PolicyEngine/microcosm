@@ -64,6 +64,27 @@ _TOOLS: dict[str, tuple[str, str, tuple[str, ...]]] = {
 }
 
 _ALL_MODES = ("enforce", "report", "skip")
+#: The pool tool's --checks comes with its check run (task 2.1 · 3), which this
+#: task's pull request merges before it adds the option: until then its cases
+#: are expected to fail, and a strict mark fails them once they pass.
+_POOL_WAITS_FOR_ITS_CHECK_RUN = pytest.mark.xfail(
+    strict=True, reason="the pool tool's --checks comes with task 2.1 · 3"
+)
+
+
+def _tool_cases(cases: list) -> list:
+    """``cases``, each a tool's name or a tuple starting with it, with the
+    pool tool's marked as waiting for its check run."""
+
+    return [
+        pytest.param(
+            *(case if isinstance(case, tuple) else (case,)),
+            marks=_POOL_WAITS_FOR_ITS_CHECK_RUN,
+        )
+        if (case[0] if isinstance(case, tuple) else case) == "pool"
+        else case
+        for case in cases
+    ]
 
 
 def _load_tool(module_name: str) -> ModuleType:
@@ -105,7 +126,7 @@ def _tool_parser(tool: str, monkeypatch: pytest.MonkeyPatch) -> argparse.Argumen
     return returned
 
 
-@pytest.mark.parametrize("tool", list(_TOOLS))
+@pytest.mark.parametrize("tool", _tool_cases(list(_TOOLS)))
 def test_each_tool_declares_its_modes(tool, monkeypatch) -> None:
     parser = _tool_parser(tool, monkeypatch)
     actions = [
@@ -136,7 +157,7 @@ def _mode_case(tool: str) -> Callable[[Callable[..., None]], Callable[..., None]
 
 @pytest.mark.parametrize(
     ("tool", "mode"),
-    [(tool, mode) for tool in _TOOLS for mode in _ALL_MODES],
+    _tool_cases([(tool, mode) for tool in _TOOLS for mode in _ALL_MODES]),
 )
 def test_each_mode_on_each_tool(tool, mode, tmp_path, monkeypatch) -> None:
     """``mode`` on ``tool``'s check-run fixture with one failing
