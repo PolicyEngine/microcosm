@@ -264,10 +264,13 @@ is a member of the calibration base would re-key calibration on any
 
 ### Gate bindings
 
-`transport/gate_bindings.py` holds `TRANSPORT_GATE_REGISTRY`, the registry a
-transport country passes to `gates.battery@1`: `DEFAULT_REGISTRY` plus a
-`FunctionBinding` for each implemented gate below and two frozen pending
-bindings. The implemented bindings read evidence the transport graph
+`transport/gate_bindings.py` holds `SHARED_CHECK_BINDINGS`, the bindings of
+the checks the transport countries share, which
+`microcosm.build.check_registry.shared_check_bindings()` (or
+`check_bindings("<cc>")`) hands to `gates.battery@1`: the shared
+`column_implication`, `input_mass_parity` and `tail_concentration` bindings,
+a `FunctionBinding` for each implemented check below and two frozen pending
+bindings, one per check name. The implemented bindings read evidence the transport graph
 produces, under the alias of the producing output, and take their thresholds
 and declared surfaces only from the entry's `parameters` in `checks.json`.
 No tunable threshold has a Python default: an entry that omits one fails
@@ -354,7 +357,7 @@ the artifact.
 
 `macro_realism` still has no transport binding and remains `not_applicable`
 until destination national-accounts metrics and reviewed bands are packaged.
-`weights_audit` keeps its `DEFAULT_REGISTRY` binding, but no transport
+`weights_audit` has its shared binding in `SHARED_CHECK_BINDINGS`, but no transport
 kernel emits its `fit_weight_records` evidence yet, so it resolves to a named
 `evidence_absent` gap that blocks New Zealand builds.
 

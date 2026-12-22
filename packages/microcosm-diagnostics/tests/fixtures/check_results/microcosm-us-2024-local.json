@@ -23,13 +23,13 @@
       "stopped_at": null,
       "stages": [
         {
-          "stage": "local.assembled",
+          "stage": "local.hours_materialize",
           "status": "passed",
-          "decided_at": "local.end",
+          "decided_at": null,
           "outcomes": [
             {
               "entry": "us_local_hours_materialize",
-              "check": "stage_health",
+              "check": "us_local_hours_staging",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -41,10 +41,17 @@
                 "missing_hours": 0
               },
               "evidence_sha256": "4841ce62a1717b94fac66c9ad6878a92b4ff458125291a58031c731d0c77a4cb"
-            },
+            }
+          ]
+        },
+        {
+          "stage": "local.aca_take_up_materialize",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
             {
               "entry": "us_local_aca_take_up_materialize",
-              "check": "stage_health",
+              "check": "us_aca_take_up_signal",
               "criticality": "diagnostic",
               "status": "passed",
               "blocking": false,
@@ -60,13 +67,13 @@
           ]
         },
         {
-          "stage": "local.end",
+          "stage": "local.puma_ladder",
           "status": "passed",
-          "decided_at": null,
+          "decided_at": "local.finalize",
           "outcomes": [
             {
               "entry": "us_local_puma_ladder",
-              "check": "stage_health",
+              "check": "us_puma_ladder",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -78,10 +85,17 @@
                 "pumas": 2462
               },
               "evidence_sha256": "fd058e285f12690b03b891c7df781ded4d7bc3de3b29b89ccb76d118a30c97cc"
-            },
+            }
+          ]
+        },
+        {
+          "stage": "local.block_location",
+          "status": "passed",
+          "decided_at": "local.finalize",
+          "outcomes": [
             {
               "entry": "us_local_block_location",
-              "check": "stage_health",
+              "check": "us_block_location",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -93,10 +107,17 @@
                 "households_without_block": 0
               },
               "evidence_sha256": "21a60425f48d26f09260207d68659da559446fe5624b42a2e240acddf07b5087"
-            },
+            }
+          ]
+        },
+        {
+          "stage": "local.district_ess_collapse",
+          "status": "passed",
+          "decided_at": "local.finalize",
+          "outcomes": [
             {
               "entry": "us_local_district_ess_collapse",
-              "check": "stage_health",
+              "check": "us_district_ess_collapse",
               "criticality": "diagnostic",
               "status": "failed",
               "blocking": false,
@@ -113,6 +134,12 @@
               "evidence_sha256": "1a90c47dee7ad2f8085294d4cc6d93e829063e8d89a65ad617365e66c22c804b"
             }
           ]
+        },
+        {
+          "stage": "local.finalize",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": []
         }
       ]
     }

@@ -93,6 +93,7 @@ unchanged.
 
 from __future__ import annotations
 
+import functools
 import math
 import warnings
 from collections.abc import Callable, Mapping
@@ -611,7 +612,50 @@ _SPARSE_DENSITY_CUTOFF = 0.25
 _SPARSE_MIN_CELLS = 1_000_000
 
 
-def _torch_constraint_matrix(matrix) -> torch.Tensor:
+@functools.cache
+def _cached_transpose_product():
+    """The autograd function behind :class:`_CachedTransposeCSR`.
+
+    Defined on first use, so importing this module does not import torch.
+    """
+
+    import torch
+
+    class CachedTransposeProduct(torch.autograd.Function):
+        @staticmethod
+        def forward(ctx, weights, operator):
+            ctx.operator = operator
+            return operator.matrix @ weights
+
+        @staticmethod
+        def backward(ctx, grad):
+            return ctx.operator.transpose @ grad, None
+
+    return CachedTransposeProduct
+
+
+class _CachedTransposeCSR:
+    """A constant sparse-CSR ``A`` whose transpose is built once.
+
+    The gradient of ``A @ W`` with respect to a dense 2-D ``W`` is ``A.T @ G``.
+    Torch's own backward transposes ``A`` to CSC and converts that to CSR on
+    every call; this holds the same conversion's result for the solve's
+    lifetime, one more copy of ``A``'s nonzeros. ``A`` must not change after
+    construction and gets no gradient. It carries the ``shape``, ``layout``
+    and ``@`` that :func:`_apply_constraint` and the solve read.
+    """
+
+    def __init__(self, matrix: torch.Tensor) -> None:
+        self.matrix = matrix
+        self.transpose = matrix.t().to_sparse_csr()
+        self.shape = matrix.shape
+        self.layout = matrix.layout
+
+    def __matmul__(self, weights: torch.Tensor) -> torch.Tensor:
+        return _cached_transpose_product().apply(weights, self)
+
+
+def _torch_constraint_matrix(matrix) -> torch.Tensor | _CachedTransposeCSR:
     """Torch operator for ``A`` (targets x records): sparse CSR when it pays.
 
     The dense path materializes ``A`` as a float32 tensor — fine for small
@@ -619,7 +663,8 @@ def _torch_constraint_matrix(matrix) -> torch.Tensor:
     pool would need ~44 GB). Above :data:`_SPARSE_MIN_CELLS` cells and below
     :data:`_SPARSE_DENSITY_CUTOFF` density, the scipy CSR converts directly
     to a torch sparse-CSR tensor and every epoch runs SpMM instead; autograd
-    flows to the dense weight operand.
+    flows to the dense weight operand through a transpose built once
+    (:class:`_CachedTransposeCSR`).
     """
 
     import torch
@@ -628,11 +673,13 @@ def _torch_constraint_matrix(matrix) -> torch.Tensor:
     density = (matrix.nnz / cells) if cells else 1.0
     if cells >= _SPARSE_MIN_CELLS and density <= _SPARSE_DENSITY_CUTOFF:
         as_f32 = matrix.astype(np.float32)
-        return torch.sparse_csr_tensor(
-            torch.from_numpy(np.asarray(as_f32.indptr, dtype=np.int64)),
-            torch.from_numpy(np.asarray(as_f32.indices, dtype=np.int64)),
-            torch.from_numpy(as_f32.data),
-            size=as_f32.shape,
+        return _CachedTransposeCSR(
+            torch.sparse_csr_tensor(
+                torch.from_numpy(np.asarray(as_f32.indptr, dtype=np.int64)),
+                torch.from_numpy(np.asarray(as_f32.indices, dtype=np.int64)),
+                torch.from_numpy(as_f32.data),
+                size=as_f32.shape,
+            )
         )
     return torch.tensor(matrix.toarray(), dtype=torch.float32)
 

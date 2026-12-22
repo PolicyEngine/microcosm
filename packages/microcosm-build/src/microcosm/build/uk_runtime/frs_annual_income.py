@@ -150,7 +150,11 @@ from microcosm.build.uk_runtime.receipt_counts import (
     small_cell_share,
     support_band,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 FRS_ANNUAL_INCOME_STAGE_NAME = "frs_annual_income_spells"
 FRS_ANNUAL_INCOME_OPERATION_KIND = "derive_annual_income_spells"
@@ -391,6 +395,7 @@ def frs_annual_income_operation_parameters() -> tuple[
     )
 
 
+@fragmentation_warnings_silenced()
 def add_frs_annual_income_spells(
     frame: Frame,
     raw_dir: str | Path,
@@ -446,7 +451,7 @@ def add_frs_annual_income_spells(
             frame, "person", stage=FRS_ANNUAL_INCOME_STAGE_NAME, before_copies=True
         ),
     )
-    output = person.copy()
+    output = copy_for_pandas_writes(person)
     for column in FRS_ANNUAL_INCOME_OUTPUT_COLUMNS:
         output[column] = descriptors[column].to_numpy(dtype=np.float64)
     result = uk_national_frame(
