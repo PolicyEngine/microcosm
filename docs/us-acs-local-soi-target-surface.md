@@ -831,15 +831,15 @@ read from a file of its own:
   `reviewed_null_fills.json` (`decide_reviewed_fills`): a registered column
   whose fill fails in any chunk stops the stage, the first in fill order,
   before `reviewed_null_fills.json` is written and before any chunk runs.
-  Then a kept nesting failure stops it. Next the stage refuses a staging H5 whose bytes changed while it was read,
-  closes it and drops every reference to it, so that its decoded text
-  columns leave memory before the chunks' pool is planned. It keeps only
-  what the steps after the engine pass read (`frame_for_later_steps`): the
-  household table, each person's id and memberships, the county
-  validation's person earnings and income inputs
-  (`county_surface.VALIDATION_PERSON_COLUMNS`) and each group's id, the
-  person and group columns copied into new arrays so that no array of a
-  dropped column stays in memory. The chunk files' directory is removed
+  Then a kept nesting failure stops it. Next the stage keeps only what the
+  steps after the engine pass read (`frame_for_later_steps`): the household
+  table, each person's id and memberships, the county validation's person
+  earnings and income inputs (`county_surface.VALIDATION_PERSON_COLUMNS`)
+  and each group's id, the person and group columns copied into new arrays
+  so that no array of a dropped column stays in memory. It then refuses a
+  staging H5 whose bytes changed while it was read, closes it and drops
+  every reference to it, so that its decoded text columns leave memory
+  before the chunks' pool is planned. The chunk files' directory is removed
   when the stage leaves the chunks, also when it fails, a refusal above
   included. Before its first step, `do_materialize` removes
   every directory in the checkpoint directory whose name starts with
