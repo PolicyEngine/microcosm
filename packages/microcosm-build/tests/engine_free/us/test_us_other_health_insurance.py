@@ -1,6 +1,9 @@
 """Tests split from packages/microcosm-build/tests/test_us_other_health_insurance.py."""
 
 # ruff: noqa: F403, F405
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
+
 from microcosm.build.us_runtime.household_batches import run_input_batches_here
 from test_support.microcosm_build.us_other_health_insurance import *
 
@@ -86,6 +89,7 @@ def test_stage_manifest_pins_residual_and_joint_puf_qrf() -> None:
         "output_self_employed_flag": US_SE_HEALTH_ATTRIBUTION_OUTPUT_COLUMNS[1],
     }
     assert "PUF-only residual-order exceedances remain diagnostics" in spec.notes
+    assert "departs from that rule: it splits each modeled premium" in spec.notes
 
     handlers = us_source_operation_handlers()
     assert (
@@ -163,23 +167,202 @@ def test_with_inputs_preserves_measured_asec_and_carries_signal(
     assert gate.passed, gate.failures
 
 
-def test_tax_unit_premiums_are_allocated_wholly_to_first_person() -> None:
+def test_tax_unit_premiums_are_split_by_reported_premium() -> None:
     frame = _frame()
     person = frame.table("person")
     person.loc[1, "person_tax_unit_id"] = person.loc[0, "person_tax_unit_id"]
+    person.loc[3, "person_tax_unit_id"] = person.loc[5, "person_tax_unit_id"]
     frame = frame.replace_tables(
-        person=person, tax_unit=frame.table("tax_unit").drop(index=[1])
+        person=person, tax_unit=frame.table("tax_unit").drop(index=[1, 3])
     )
 
-    allocated = module._tax_unit_values_on_first_person(
+    allocated = module._tax_unit_values_by_reported_premium(
         frame,
         np.arange(1.0, frame.n("tax_unit") + 1.0) * 100.0,
         variable="chip_premium",
     )
 
-    assert allocated[0] == 100.0
-    assert allocated[1] == 0.0
-    assert np.count_nonzero(allocated) == frame.n("tax_unit")
+    # The first two people share a unit, and only the second reports a premium.
+    assert allocated[:2].tolist() == [0.0, 100.0]
+    # The fourth and sixth share a unit with 400 and report 2,000 and 3,000.
+    np.testing.assert_allclose(allocated[[3, 5]], [160.0, 240.0], rtol=1e-12)
+    # The eighth person, alone in a unit with 600, reports 4,000.
+    assert allocated[7] == 600.0
+    # Nobody else reports a premium, so their units' amounts go to nobody.
+    assert np.flatnonzero(allocated).tolist() == [1, 3, 5, 7]
+
+
+@pytest.mark.parametrize(
+    ("values", "person_units", "reported", "error", "message"),
+    [
+        ([1.0], [1, 2], [5.0, 5.0], ValueError, "expected \\(2,\\) for tax units"),
+        ([1.0, -1.0], [1, 2], [5.0, 5.0], ValueError, "finite and nonnegative"),
+        ([1.0, np.nan], [1, 2], [5.0, 5.0], ValueError, "finite and nonnegative"),
+        ([1.0, 1.0], [1, 9], [5.0, 5.0], ValueError, "unknown person tax-unit"),
+        ([1.0, 1.0], [1, 1], [5.0, 5.0], ValueError, "tax units without people"),
+        ([1.0, 1.0], [1, 2], None, SourceRuntimeError, "requires source column"),
+        ([1.0, 1.0], [1, 2], [5.0, np.nan], SourceRuntimeError, "nonfinite"),
+        ([1.0, 1.0], [1, 2], [5.0, -5.0], SourceRuntimeError, "negative"),
+    ],
+    ids=[
+        "wrong-length",
+        "negative-premium",
+        "missing-premium",
+        "unknown-unit",
+        "empty-unit",
+        "no-reported-column",
+        "missing-report",
+        "negative-report",
+    ],
+)
+def test_the_premium_split_refuses_bad_inputs(
+    values, person_units, reported, error, message
+) -> None:
+    person = pd.DataFrame({"person_tax_unit_id": person_units})
+    if reported is not None:
+        person[_REPORTED] = reported
+    tables = {"person": person, "tax_unit": pd.DataFrame({"tax_unit_id": [1, 2]})}
+
+    # A Frame refuses some of these tables itself, so this stands in for one.
+    with pytest.raises(error, match=message):
+        module._tax_unit_values_by_reported_premium(
+            SimpleNamespace(table=tables.__getitem__),
+            np.asarray(values),
+            variable="chip_premium",
+        )
+
+
+_GROUP_ENTITIES = ("household", "tax_unit", "spm_unit", "family", "marital_unit")
+
+
+def _other_premiums(
+    reported_by_unit: list[list[float]],
+    modeled_by_unit: list[tuple[float, float, float]],
+    *,
+    row_order: list[int] | None = None,
+) -> pd.DataFrame:
+    """Run the stage on tax units given as their members' reported premiums and
+    their modeled CHIP, Marketplace and Medicaid premiums. The rows come back in
+    member order, whatever ``row_order`` the stage saw."""
+
+    units = np.repeat(
+        np.arange(1, len(reported_by_unit) + 1),
+        [len(unit) for unit in reported_by_unit],
+    )
+    count = len(units)
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(1, count + 1),
+            **{f"person_{entity}_id": units for entity in _GROUP_ENTITIES},
+            _REPORTED: np.concatenate(reported_by_unit).astype(np.float64),
+            "age": 40,
+            "has_esi": False,
+            "self_employment_income_before_lsr": 0.0,
+            "sstb_self_employment_income_before_lsr": 0.0,
+            "social_security_disability": 0.0,
+        }
+    )
+    if row_order is not None:
+        person = person.iloc[row_order].reset_index(drop=True)
+    unit_ids = np.unique(units)
+    frame = Frame(
+        {
+            "person": person,
+            **{
+                entity: pd.DataFrame({f"{entity}_id": unit_ids})
+                for entity in _GROUP_ENTITIES
+            },
+        },
+        US_SCHEMA,
+        {"household": Weights(np.ones(len(unit_ids)), WeightKind.DESIGN)},
+    )
+
+    class UnitPremiumEngine(_StandInPremiumEngine):
+        def premiums(self, batch: Frame) -> dict[str, np.ndarray]:
+            rows = batch.table("tax_unit")["tax_unit_id"].to_numpy() - 1
+            return dict(
+                zip(
+                    module.US_OTHER_HEALTH_INSURANCE_MODELED_PREMIUM_VARIABLES,
+                    np.asarray(modeled_by_unit, dtype=np.float64)[rows].T,
+                    strict=True,
+                )
+            )
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(module, "PolicyEngineUSEngine", UnitPremiumEngine)
+        result = with_us_other_health_insurance_inputs(frame, seed=0, time_period=2024)
+    return result.table("person").sort_values("person_id", ignore_index=True)
+
+
+def test_the_member_who_reports_a_premium_takes_the_subtraction() -> None:
+    """The first person reports nothing, so subtracting there loses the 400."""
+
+    person = _other_premiums([[0.0, 1_000.0]], [(400.0, 0.0, 0.0)])
+
+    assert person[_OTHER].tolist() == [0.0, 600.0]
+    assert person[_REPORTED].tolist() == [0.0, 1_000.0]
+
+
+def test_two_reporters_share_the_subtraction() -> None:
+    """The first person reports 100, so subtracting there loses 300 of the 400."""
+
+    person = _other_premiums([[100.0, 900.0]], [(100.0, 250.0, 50.0)])
+
+    np.testing.assert_allclose(person[_OTHER], [60.0, 540.0], rtol=1e-12)
+
+
+_DOLLARS = st.one_of(st.just(0), st.integers(0, 30_000))
+
+
+@settings(max_examples=100, deadline=None)
+@given(
+    units=st.lists(
+        st.tuples(
+            st.lists(_DOLLARS, min_size=1, max_size=5),
+            st.tuples(_DOLLARS, _DOLLARS, _DOLLARS),
+        ),
+        min_size=1,
+        max_size=4,
+    ),
+    shuffler=st.randoms(use_true_random=False),
+)
+@example(units=[([0, 1_000], (400, 0, 0))], shuffler=None)
+def test_each_units_other_premium_is_its_report_less_its_modeled_premium(
+    units, shuffler
+) -> None:
+    """Each unit is its members' reports and its three modeled premiums."""
+
+    reports = [unit_reports for unit_reports, _ in units]
+    row_order = list(range(sum(map(len, reports))))
+    if shuffler is not None:
+        shuffler.shuffle(row_order)
+
+    person = _other_premiums(
+        reports, [premiums for _, premiums in units], row_order=row_order
+    )
+
+    reported = np.asarray([sum(unit_reports) for unit_reports in reports], dtype=float)
+    modeled = np.asarray([sum(premiums) for _, premiums in units], dtype=float)
+    other = person.groupby("person_tax_unit_id")[_OTHER].sum().to_numpy()
+    np.testing.assert_allclose(
+        other, np.maximum(reported - modeled, 0.0), rtol=0.0, atol=1e-6
+    )
+    # What came off is the modeled premium, up to what the unit reported.
+    subtracted = (
+        (person[_REPORTED] - person[_OTHER])
+        .groupby(person["person_tax_unit_id"])
+        .sum()
+        .to_numpy()
+    )
+    np.testing.assert_allclose(
+        subtracted, np.minimum(modeled, reported), rtol=0.0, atol=1e-6
+    )
+    # Nobody's residual is negative or above their own report, and the reports
+    # themselves don't change.
+    assert person[_OTHER].between(0.0, person[_REPORTED]).all()
+    assert person[_REPORTED].tolist() == [
+        float(report) for unit_reports in reports for report in unit_reports
+    ]
 
 
 def test_modeled_premiums_batch_by_household_and_realign_tax_units(

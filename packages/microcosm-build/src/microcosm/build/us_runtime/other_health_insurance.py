@@ -8,7 +8,14 @@ person in each tax unit before subtraction.  The retired extended-CPS stage
 then jointly QRF-imputed the reported and residual leaves onto its PUF clone
 half using eight documented predictors and at most 5,000 ASEC people.
 
-This port preserves measured ASEC values exactly and replaces only the PUF
+This port departs from the first-person rule.  Under it, when the first person
+reported less than the modeled premiums, the clip at zero dropped the rest of
+the subtraction, even if other members reported premiums.  Here each modeled
+premium is split over the unit's members by their reported premiums, so the
+unit's residual is the larger of zero and its reported premium less its
+modeled premiums.
+
+The port preserves measured ASEC values exactly and replaces only the PUF
 support channel.  It pins 100 trees and supplies typed person weights as
 Microcosm reproducibility hardening; the archive left the tree count implicit
 and did not weight the fit.  The separate employer-premium target is not
@@ -715,13 +722,18 @@ def _person_other_health_insurance_predictors(frame: Frame) -> pd.DataFrame:
     return predictors
 
 
-def _tax_unit_values_on_first_person(
+def _tax_unit_values_by_reported_premium(
     frame: Frame,
     values: np.ndarray,
     *,
     variable: str,
 ) -> np.ndarray:
-    """Allocate each tax-unit formula amount only to its first person."""
+    """Split each tax-unit formula amount by its members' reported premiums.
+
+    A member who reported no premium gets zero, and so does everyone in a unit
+    where nobody reported one: with nothing to subtract from, the residual is
+    zero either way.
+    """
 
     tax_unit = frame.table("tax_unit")
     person = frame.table("person")
@@ -742,9 +754,6 @@ def _tax_unit_values_on_first_person(
         raise ValueError(
             f"Cannot allocate {variable!r}; unknown person tax-unit IDs {missing}."
         )
-    allocated = np.zeros(len(person), dtype=np.float64)
-    first_person = ~memberships.duplicated(keep="first")
-    allocated[first_person.to_numpy()] = mapped[first_person].to_numpy(dtype=np.float64)
     represented = set(memberships.tolist())
     missing_tax_units = sorted(set(tax_unit["tax_unit_id"].tolist()) - represented)
     if missing_tax_units:
@@ -752,7 +761,21 @@ def _tax_unit_values_on_first_person(
             f"Cannot allocate {variable!r}; tax units without people "
             f"{missing_tax_units}."
         )
-    return allocated
+    reported = _strict_nonnegative_values(person, _REPORTED_OUTPUT)
+    unit_reported = (
+        pd.Series(reported)
+        .groupby(memberships.to_numpy())
+        .transform("sum")
+        .to_numpy(dtype=np.float64)
+    )
+    # The share comes first, so a unit's only reporter gets the exact amount.
+    share = np.divide(
+        reported,
+        unit_reported,
+        out=np.zeros_like(reported),
+        where=unit_reported > 0.0,
+    )
+    return mapped.to_numpy(dtype=np.float64) * share
 
 
 #: The pass the premium loop's refusals name.
@@ -947,7 +970,7 @@ def with_us_other_health_insurance_inputs(
     )
     stage_person = copy_for_pandas_writes(person)
     for variable in US_OTHER_HEALTH_INSURANCE_MODELED_PREMIUM_VARIABLES:
-        stage_person[variable] = _tax_unit_values_on_first_person(
+        stage_person[variable] = _tax_unit_values_by_reported_premium(
             frame,
             np.asarray(modeled[variable]),
             variable=variable,
