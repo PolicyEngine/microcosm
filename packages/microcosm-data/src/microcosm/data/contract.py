@@ -715,6 +715,7 @@ _UK_GATE_BATTERY_PHASES = (
     "national.end",
     "local.end",
     "local_diagnostic.end",
+    "local_release.final",
 )
 _UK_GATE_BATTERY_SHIPPABLE_STATUSES = frozenset({"passed", "not_applicable"})
 # The run policy a report and its attestation carry beside their schema 5 / 7
@@ -727,13 +728,13 @@ _UK_GATE_BATTERY_RUN_POLICY_FIELDS = frozenset({"conditions", "waivers"})
 # fingerprint derives from the manifest digest. Editing the spec moves all
 # three here in the same reviewed change.
 _UK_GATE_BATTERY_POLICY_SHA256 = (
-    "1e33c50d17b8e3e9cae4c34e5fa2a10f88ac8e668f0ad034ced2dd1fe932e28e"
+    "f059685419e34b9212a98009330857dfdf88959c1804fe789cfd44e751068b2c"
 )
 _UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "cee01b77bc87a709da6fd67949cc24a044b152a0e50bd9cf50bc948a8427d1be"
+    "ebfdaed12750cebde3d114a02c46fdb19b9c139b624d347a1e8803b91884e16e"
 )
 _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "58109449b5ee095924ef8f4177309c1f9dcabd6365854ec67570e15b9ddd137a"
+    "c21955cc235d8f83664c7a4d5817584b17c8d7630f526dfc2b85352321806ac4"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -1028,6 +1029,18 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
     "uk_high_value_homes_support": (
         "uk_high_value_home_support",
         "local_diagnostic.end",
+    ),
+    "uk_local_doctrine": ("uk_local_doctrine", "local_release.final"),
+    "uk_local_size_doctrine": ("uk_local_size_doctrine", "local_release.final"),
+    "uk_local_measure_resolution": (
+        "uk_local_measure_resolution",
+        "local_release.final",
+    ),
+    "uk_local_holdout_record": ("uk_local_holdout_record", "local_release.final"),
+    "uk_local_census_uprating": ("uk_local_census_uprating", "local_release.final"),
+    "uk_local_measure_exclusions_in_force": (
+        "uk_local_measure_exclusions_in_force",
+        "local_release.final",
     ),
 }
 _UK_GATE_BATTERY_ENTRY_IDS = frozenset(_UK_GATE_BATTERY_ENTRY_GATES)
@@ -1375,6 +1388,12 @@ _UK_CERTIFICATION_EXCLUDED_GATE_IDS = frozenset(
         "uk_local_weight_ess",
         "uk_high_value_homes_benchmarks",
         "uk_high_value_homes_support",
+        "uk_local_doctrine",
+        "uk_local_size_doctrine",
+        "uk_local_measure_resolution",
+        "uk_local_holdout_record",
+        "uk_local_census_uprating",
+        "uk_local_measure_exclusions_in_force",
     }
 )
 _UK_CERTIFICATION_PART_PHASES: Mapping[str, tuple[str, ...]] = {

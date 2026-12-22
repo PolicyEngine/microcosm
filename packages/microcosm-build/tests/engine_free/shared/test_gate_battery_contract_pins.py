@@ -616,11 +616,12 @@ class TestCertificationMirrors:
             ), part_name
         assert not hasattr(data_contract, "_UK_CERTIFICATION_SHARED_GATE_IDS")
         # microcosm#1240: the two report-only high-value homes gates sit
-        # outside certification beside the local battery: the local and
-        # local_diagnostic parts.
+        # outside certification beside the local battery, and so do the
+        # local-area candidate's release checks: the local, local_diagnostic
+        # and local_release parts.
         assert data_contract._UK_CERTIFICATION_EXCLUDED_GATE_IDS == frozenset(
             entry.id
-            for part in ("local", "local_diagnostic")
+            for part in ("local", "local_diagnostic", "local_release")
             for entry in _uk_part(part).gates
         )
 

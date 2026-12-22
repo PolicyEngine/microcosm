@@ -176,13 +176,13 @@ UK_GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
 #: The schema-5 report's attestation schema: no HMAC-SHA256 signature fields.
 UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 UK_GATE_BATTERY_POLICY_SHA256 = (
-    "1e33c50d17b8e3e9cae4c34e5fa2a10f88ac8e668f0ad034ced2dd1fe932e28e"
+    "f059685419e34b9212a98009330857dfdf88959c1804fe789cfd44e751068b2c"
 )
 UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "cee01b77bc87a709da6fd67949cc24a044b152a0e50bd9cf50bc948a8427d1be"
+    "ebfdaed12750cebde3d114a02c46fdb19b9c139b624d347a1e8803b91884e16e"
 )
 UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "58109449b5ee095924ef8f4177309c1f9dcabd6365854ec67570e15b9ddd137a"
+    "c21955cc235d8f83664c7a4d5817584b17c8d7630f526dfc2b85352321806ac4"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
     "d0bd6ef71b9c74582d9c022d4bcb81ffbe51e7d6ed6ad9868cda0e771167ca31"
@@ -212,6 +212,7 @@ UK_STAGES = (
     "national.end",
     "local.end",
     "local_diagnostic.end",
+    "local_release.final",
 )
 UK_GATE_BATTERY_ENTRIES = {
     "uk_release_input_coverage_manifest_current": (
@@ -636,6 +637,24 @@ UK_GATE_BATTERY_ENTRIES = {
     "uk_high_value_homes_support": (
         "uk_high_value_home_support",
         "local_diagnostic.end",
+        None,
+    ),
+    "uk_local_doctrine": ("uk_local_doctrine", "local_release.final", None),
+    "uk_local_size_doctrine": ("uk_local_size_doctrine", "local_release.final", None),
+    "uk_local_measure_resolution": (
+        "uk_local_measure_resolution",
+        "local_release.final",
+        None,
+    ),
+    "uk_local_holdout_record": ("uk_local_holdout_record", "local_release.final", None),
+    "uk_local_census_uprating": (
+        "uk_local_census_uprating",
+        "local_release.final",
+        None,
+    ),
+    "uk_local_measure_exclusions_in_force": (
+        "uk_local_measure_exclusions_in_force",
+        "local_release.final",
         None,
     ),
 }
@@ -1615,6 +1634,11 @@ def _gate_battery_payload(
         elif gate == "uk_spine_agreement":
             # The spine's ladder gate (microcosm#931): the contract checks no
             # detail of it, so the fixture needs only its envelope.
+            details = {}
+        elif phase == "local_release.final":
+            # The local-area candidate's release checks, which the candidate
+            # preflight decides; national certification leaves them out, so
+            # this full-report fixture needs only their envelope.
             details = {}
         elif gate.startswith("uk_stage_"):
             details = {
