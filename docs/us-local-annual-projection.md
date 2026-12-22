@@ -257,12 +257,14 @@ step.
    its receipts. It cannot establish whether the target method is right.
    The runner checks the H5 and receipt digests, stored and native-loader
    years, all six fixed tables, column order, dtypes, row counts, metadata and root
-   attributes. It reads which columns scale, and by which series, from the
-   installed US model, and refuses a receipt that names any others. A
-   projected year must store each of those columns as float64, which is
-   what the builder's `apply_scale` returns, and every other column in the
-   base's dtype. The evidence lists each scaled column that the base
-   stores in another dtype under `schema.promoted`.
+   attributes. It reads from the installed US model which columns scale, by
+   which series, whether each series is a national total or an index, and
+   its levels in 2024 and the projected year. It refuses a receipt that
+   differs on any of these. A projected year must store each of those
+   columns as float64, which is what the builder's `apply_scale` returns,
+   and every other column in the base's dtype. The evidence lists each
+   scaled column that the base stores in another dtype under
+   `schema.promoted`.
    The runner counts people at their
    household weights, derives targets from the pinned population series
    and checks every original cell against the receipt, including cells
@@ -306,7 +308,9 @@ step.
    by 2024's level in the receipt's `totals` or `indices`. It also applies
    `--max-total-relative-error` to every factored row and weighted total
    against the recorded factors. Offsetting row errors cannot hide a miss.
-   These checks rely on the series levels in the receipt.
+   The installed model must give the same levels. The runner compares
+   package versions, so it can't detect an edited model that keeps its
+   version.
 
    The runtime check constructs policyengine-us's `Microsimulation`
    directly in whole-household batches and checks the installed country

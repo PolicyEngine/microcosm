@@ -381,17 +381,44 @@ def _base_schema(args, base, schema):
                 raise ValueError(f"Base {name} differs from schema manifest")
 
 
-def _uprated_columns(columns: dict, base_year: int, year: int) -> dict[str, str]:
-    """The column to series mapping the installed model gives the builder.
+def _model_uprating(columns: dict, base_year: int, year: int) -> dict[str, dict]:
+    """The growth the installed model gives the builder, in the receipt's fields.
 
-    ``_simulate`` refuses an installed model that isn't the projection's.
+    ``_simulate`` compares the installed package versions with the
+    projection's. It can't see an edited checkout that keeps its version.
     """
-    _, _, mapping = aging.uprating_series(
+    totals, indices, mapping = aging.uprating_series(
         [name for names in columns.values() for name in names],
         (base_year, year),
         system=None,
     )
-    return mapping
+    return {
+        "column_series": mapping,
+        **{
+            field: {
+                name: {str(at): level for at, level in levels.items()}
+                for name, levels in series.items()
+            }
+            for field, series in (("totals", totals), ("indices", indices))
+        },
+    }
+
+
+def _check_uprating(receipt: dict, model: dict, base_year: int, year: int) -> None:
+    """Require the model's series, their categories and both years' levels.
+
+    A total grows a column's weighted sum and an index grows each amount, so a
+    receipt that moves a series between the two changes the formula.
+    """
+    for field, expected in model.items():
+        recorded = receipt.get(field)
+        if field != "column_series" and isinstance(recorded, dict):
+            recorded = {
+                name: {str(at): levels.get(str(at)) for at in (base_year, year)}
+                for name, levels in recorded.items()
+            }
+        if recorded != expected:
+            raise ValueError(f"Receipt {field} differs from the installed model's")
 
 
 def _check_dtypes(schema: dict, original: dict, uprated: dict) -> None:
@@ -493,17 +520,17 @@ def _measure_files(args, manifest, paths, receipts, evidence):
                     f"Expected {year}, stored {result['stored']}, native {result['native']}"
                 )
 
-        uprated = None
+        uprating = None
         with _check(checks, "schema") as schema:
             if base_schema is not None:
-                uprated = _uprated_columns(base_schema["columns"], base_year, year)
+                uprating = _model_uprating(base_schema["columns"], base_year, year)
             tables = _schema(
                 path,
                 year,
                 manifest["artifacts"][row["dataset"]],
                 schema,
                 base_schema,
-                uprated,
+                uprating and uprating["column_series"],
             )
             if year == base_year:
                 _base_schema(args, evidence["base"], schema)
@@ -528,10 +555,8 @@ def _measure_files(args, manifest, paths, receipts, evidence):
                 require_no_skipped_cells=args.require_no_skipped_cells,
             )
         with _check(checks, "input_aggregates") as result:
-            if receipt is not None and receipt.get("column_series") != uprated:
-                raise ValueError(
-                    "Receipt column_series differs from the model's uprating map"
-                )
+            if receipt is not None:
+                _check_uprating(receipt, uprating, base_year, year)
             check_aggregates(
                 base_tables,
                 tables,

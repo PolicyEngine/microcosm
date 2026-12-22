@@ -587,7 +587,51 @@ def test_receipt_cannot_make_a_column_scalable(inputs, capsys):
             inputs, capsys, "schema", f"person.{column} is float64, expected int64"
         )
     else:
-        _refused(inputs, capsys, "input_aggregates", "differs from the model")
+        _refused(inputs, capsys, "input_aggregates", "column_series differs from")
+
+
+@pytest.mark.parametrize(
+    ("claim", "field"),
+    [("category", "totals"), ("series", "column_series"), ("levels", "indices")],
+)
+def test_receipt_cannot_change_how_a_column_grows(
+    inputs, capsys, monkeypatch, claim, field
+):
+    """The files match the receipt, so only the installed model can refuse it."""
+    column = "employment_income_before_lsr"
+    path = inputs["candidate"] / "projection_2026.json"
+    receipt = read_json(path)
+    factor, people_factor = receipt["factors"][column], 1.0
+    if claim == "category":
+        # Grow each amount by a series that should grow the weighted sum.
+        column = "self_employment_income_before_lsr"
+        levels = receipt["indices"]["wages"] = receipt["totals"].pop("wages")
+        by_sign = receipt["factors"][column]
+        factor = receipt["factors"][column] = levels["2026"] / levels["2024"]
+        people_factor = {sign: factor / by_sign[sign] for sign in by_sign}
+    elif claim == "series":
+        receipt["indices"]["other"] = dict(receipt["indices"]["cpi"])
+        receipt["column_series"][column] = "other"
+    else:
+        receipt["indices"]["cpi"]["2026"] *= 1.1
+        receipt["factors"][column] = factor * 1.1
+        people_factor = 1.1
+    write_json(path, receipt)
+    with pd.HDFStore(inputs["candidate"] / f"{projected_key(2026)}.h5", "a") as store:
+        people = store["person"]
+        if isinstance(people_factor, dict):
+            people_factor = np.where(
+                people[column] < 0, people_factor["negative"], people_factor["positive"]
+            )
+        people[column] *= people_factor
+        store.put("person", people, format="fixed")
+    _repin(inputs)
+    _repin(inputs, receipt=True)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runner, "_check_uprating", lambda *_: None)
+        assert runner.main(inputs["argv"]) == 0
+    _refused(inputs, capsys, "input_aggregates", f"Receipt {field} differs from")
 
 
 @pytest.mark.parametrize("limit", [0.5, math.nextafter(0.5, 0)])
@@ -1076,11 +1120,8 @@ def test_scalar_cannot_hide_wrong_growth_even_when_gains_cancel_losses(values):
 
 
 @pytest.mark.parametrize("damage", ["ambiguous", "missing", "zero", "negative"])
-def test_projection_needs_unambiguous_series_and_positive_growth(
-    inputs, capsys, damage
-):
-    path = inputs["candidate"] / "projection_2026.json"
-    receipt = read_json(path)
+def test_projection_needs_unambiguous_series_and_positive_growth(inputs, damage):
+    receipt = read_json(inputs["candidate"] / "projection_2026.json")
     index = receipt["indices"]["cpi"]
     if damage == "ambiguous":
         receipt["totals"]["cpi"] = index
@@ -1090,6 +1131,5 @@ def test_projection_needs_unambiguous_series_and_positive_growth(
         index["2024"] = 0
     else:
         index["2026"] = -1
-    write_json(path, receipt)
-    _repin(inputs, receipt=True)
-    _refused(inputs, capsys, "input_aggregates", "series")
+    with pytest.raises(ValueError, match="series"):
+        aggregates._series(receipt, "employment_income_before_lsr")

@@ -104,7 +104,11 @@ def test_runner_scores_base_and_projections_on_installed_engine(tmp_path, monkey
     # The installed model scales pay, never an age or a survey vintage.
     pay = {"employment_income_before_lsr", "self_employment_income_before_lsr"}
     columns = {"person": [*sorted(pay), "age", "source_year", "person_id"]}
-    assert set(runner._uprated_columns(columns, 2024, 2026)) == pay
+    model = runner._model_uprating(columns, 2024, 2026)
+    assert set(model["column_series"]) == pay
+    # Both follow national totals, so neither may be grown as an index.
+    assert set(model["column_series"].values()) == set(model["totals"])
+    assert not model["indices"]
 
     # The synthetic builder uses its own uprating map and placeholder versions.
     # Give the runner that map, and the local release and its candidate the
