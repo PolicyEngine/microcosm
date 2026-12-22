@@ -229,6 +229,19 @@ T24_UNEMPLOYMENT_2025 = {
         "740000000",
     ),
 }
+# The FPB rows a reference reads directly, with no ratio, by their reviewed level at
+# the policy year. Like the pair operands, each token asserts the feed and is never
+# an arithmetic input.
+FPB_DIRECT_LEVELS = {
+    f"social_benefits_detail.{T24_UNEMPLOYMENT_2025['chosen'][0]}": {
+        2025: T24_UNEMPLOYMENT_2025["chosen"][1]
+    },
+    "social_benefits_detail.federal_government_cash_income_guarantee_for_older_people": {
+        2025: "1025000000"
+    },
+    "household_account.net_mixed_income": {2025: "39834000000"},
+    "household_account.gross_wages_and_salaries": {2025: "240536000000"},
+}
 RSZ_SOURCE_SHA256 = "7f97f510d332a0966b1afba110ce448f4a4a83d9d58fd5c3bb4d8d36d1aeca97"
 RSZ_OPERANDS = {2023: "160796591.5", 2024: "165739460", 2025: "171074878.6"}
 RSZ_FACTORS = {
@@ -535,10 +548,11 @@ MONEY_TEXT = {
     "because CREATE cannot define it from this donor.",
     "status": "proposed_pending_d1902: the 2025 target period is the policy year "
     "the Belgium session decided on Max's delegation (d4540), but every normalization choice "
-    "here is a proposal of Belgium's method card (BE-MC3) awaiting Max's "
-    "ruling on d1902 items 18 to 20 "
-    "and on the new d1902 items this declaration proposes, its interim hold-fixed "
-    "rules among them. No transport graph node reads this declaration, and "
+    "here is still a proposal of Belgium's method card (BE-MC3). d1902 items 18 to 20 "
+    "and the new d1902 items this declaration proposes, its interim hold-fixed "
+    "rules among them, are the Belgium session's to settle. No decision on them is "
+    "recorded here yet. The wage map that would write the mapped wages is open with "
+    "Max in d4552. No transport graph node reads this declaration, and "
     "Belgium refuses to activate.",
     "notes": "proposed_pending_d1902. The rate is Eurostat ert_bil_eur_a's 2024 "
     "annual average in US dollars per euro, an observation with calendar-2024 "
@@ -814,14 +828,35 @@ def _roll(reference, pair_id, numerator, denominator, *, base_fact=None, members
     )
 
 
-def _observed(reference):
-    """Mark a row whose base is already the policy year's own observation."""
+def _check_direct_fpb_level(fact):
+    """Refuse an FPB fact read directly unless it holds its reviewed level."""
+
+    record_set = fact["layout"]["record_set_id"]
+    row = record_set.removeprefix(f"{FPB}cy{POLICY_YEAR}.")
+    reviewed = FPB_DIRECT_LEVELS.get(row, {}).get(POLICY_YEAR)
+    if reviewed is None:
+        raise ValueError(f"{record_set} has no reviewed {POLICY_YEAR} FPB level")
+    if _token(fact["value"]) != reviewed:
+        raise ValueError(f"Reviewed FPB level {row} {POLICY_YEAR} changed")
+
+
+def _observed(reference, fact):
+    """Mark a row whose base is already the policy year's own observation.
+
+    ``observed_only`` is this module's own label, so the fact must also say it is
+    an observation. An FPB fact must hold its reviewed level too.
+    """
 
     if (
         reference["period"] != POLICY_YEAR
         or reference["assertion_policy"] != "observed_only"
+        or reference["ledger_selector"] != _selector(fact)
+        or fact["period"]["value"] != POLICY_YEAR
+        or fact.get("assertion", "observation") != "observation"
     ):
         raise ValueError(f"{reference['name']} is not a {POLICY_YEAR} observation")
+    if fact["observed_measure"]["source_name"] == "fpb_economic_outlook":
+        _check_direct_fpb_level(fact)
     reference["period_match_policy"] = "exact"
     reference["metadata"].update(
         ageing="none: observation for the target year",
@@ -1331,8 +1366,9 @@ def calibration_references(inventory, pairs, members):
             "FPB household net mixed income, 2025 (parked)",
         ),
     ):
+        fact = _fpb(inventory, fpb_row, POLICY_YEAR)
         row = _reference(
-            _fpb(inventory, fpb_row, POLICY_YEAR),
+            fact,
             name=name,
             contract=name,
             category=category,
@@ -1347,7 +1383,7 @@ def calibration_references(inventory, pairs, members):
             reason=reason,
             tolerance="0.05",
         )
-        _observed(row)
+        _observed(row, fact)
         rows.append(row)
         labels[name] = label
     return rows, labels
@@ -2057,7 +2093,7 @@ def holdout_references(inventory, pairs):
             reason="Held out of calibration; compared, never fitted. " + reason,
         )
         if pair_id is None:
-            _observed(row)
+            _observed(row, fact)
         else:
             _roll(row, pair_id, *pairs[pair_id], base_fact=fact)
         row["metadata"]["holdout_use"] = "validation_comparator"
