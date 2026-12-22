@@ -22,6 +22,7 @@ from microcosm.build.donor_aging import (
     RECEIPT_MIN_RECORDS as DONOR_AGING_RECEIPT_MIN_RECORDS,
 )
 from microcosm.build.gates import FitWeightRecord
+from microcosm.build.stochastic_assignment import keyed_tie_order, keyed_tie_uniforms
 from microcosm.build.us_runtime.acs_income_universe import (
     ACS_INCOME_UNIVERSE_INPUTS,
     ACS_PUMS_EARNINGS_MINIMUM_AGE,
@@ -147,7 +148,9 @@ __all__ = [
     "support_clone_index_column",
     "support_role_series",
     "support_source_id_column",
+    "us_survey_rental_map_identity",
     "validate_puf_clone_attachment",
+    "with_us_survey_rental_on_line_26",
 ]
 
 US_PUF_SUPPORT_STAGE_NAME = "puf_support_channel"
@@ -686,6 +689,29 @@ def puf_tax_detail_donor_level_pin_identity() -> dict[str, object]:
         "channel": "puf_clone_arm_only",
         "seam": "after_placement_and_sparsification_before_cps_social_security_restore",
         "receipt_min_carriers": _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RECEIPT_MIN_CARRIERS,
+    }
+
+
+_RENTAL_SEED = 26
+_RENTAL_MAP_SALT = "survey_rental_line_26"
+_RENTAL_CARRIER_SALT = "puf_rental_carriers"
+_RENTAL_GROUP_MIN_CARRIERS = 50
+
+
+def us_survey_rental_map_identity() -> dict[str, object]:
+    """Describe the national base's two rental assignments."""
+
+    return {
+        "rule": "survey_rental_line_26",
+        "schema_version": 1,
+        "seed": _RENTAL_SEED,
+        "map_salt": _RENTAL_MAP_SALT,
+        "carrier_salt": _RENTAL_CARRIER_SALT,
+        "unit": "tax_unit",
+        "people": "head_and_spouse",
+        "weights": "household_design_weight",
+        "rank_components": list(PUF_TAX_DETAIL_INCOME_RANK_COMPONENTS),
+        "min_carriers_per_half": _RENTAL_GROUP_MIN_CARRIERS,
     }
 
 
@@ -2058,6 +2084,7 @@ def impute_us_puf_tax_detail_support(
     fit_records: list[FitWeightRecord] | None = None,
     raw_predictions_callback: Callable[[pd.DataFrame], None] | None = None,
     tail_bound_diagnostics: list[dict[str, object]] | None = None,
+    survey_rental_map: dict[str, object] | None = None,
     tail_bound_quantiles: Mapping[str, float] | None = None,
     recipient_share_bound_outputs: Sequence[str] | None = None,
     donor_level_pin_outputs: Sequence[str] | None = None,
@@ -2092,6 +2119,8 @@ def impute_us_puf_tax_detail_support(
         raw_predictions_callback: Test-only observer called synchronously with
             the complete raw chained draws before any clipping, snapping, or
             finalization. Production callers leave it unset.
+        survey_rental_map: Supply the national base's record to thin rental
+            carriers by sign before the donor-level pin.
         tail_bound_diagnostics: Optional output sink for the per-target tail-bound
             records produced during finalization. Build callers publish these
             records with the QRF-finalization telemetry.
@@ -2207,6 +2236,7 @@ def impute_us_puf_tax_detail_support(
         person_outputs=person_outputs,
         tax_unit_outputs=tax_unit_outputs,
         tail_bound_diagnostics=tail_bound_diagnostics,
+        survey_rental_map=survey_rental_map,
         tail_bound_quantiles=tail_bound_quantiles,
         recipient_share_bound_outputs=recipient_share_bound_outputs,
         donor_level_pin_outputs=donor_level_pin_outputs,
@@ -2318,6 +2348,7 @@ def finalize_us_puf_tax_detail_predictions(
     person_outputs: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     tax_unit_outputs: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     tail_bound_diagnostics: list[dict[str, object]] | None = None,
+    survey_rental_map: dict[str, object] | None = None,
     tail_bound_quantiles: Mapping[str, float] | None = None,
     recipient_share_bound_outputs: Sequence[str] | None = None,
     donor_level_pin_outputs: Sequence[str] | None = None,
@@ -2366,11 +2397,12 @@ def finalize_us_puf_tax_detail_predictions(
     per bounded output, including outputs it leaves unchanged. It holds on the
     raw tax-unit draws and, for snapped outputs, after snapping; a snapped
     output's cap is never below its smallest positive donor value, so the
-    bound moves no draw to zero. Three later steps move bounded values, and
-    each keeps every value's share of its column or leg. The donor-rate
+    bound moves no draw to zero. Later steps move bounded values. The donor-rate
     sparsification of sparse outputs restores the column's mass after zeroing
     carriers. The Social Security reconciliation re-splits the four
-    components' bounded total by the CPS shares, keeping the total. Last, the
+    components' bounded total by the CPS shares, keeping the total. The national
+    base supplies ``survey_rental_map`` to thin rental carriers separately for
+    gains and losses, without restoring the previous mass. Last, the
     donor-level pin (see :func:`puf_tax_detail_donor_level_pin_identity`)
     multiplies each sign leg of every amount output by one factor, so the PUF
     arm's weighted level per carrier equals the donor's; it can add or remove
@@ -2817,6 +2849,7 @@ def finalize_us_puf_tax_detail_predictions(
             person_clone_index=person_clone_index,
             tax_unit_clone_index=tax_unit_clone_index,
             diagnostics=tail_bound_diagnostics,
+            survey_rental_map=survey_rental_map,
         )
     if federal_shares is not None:
         # Only the allocated person amount can be split by that person's
@@ -5468,6 +5501,55 @@ def _donor_level_pin_units(
     return tuple(unit for unit in units if chosen.intersection(unit[2]))
 
 
+def _rental_carriers(values: np.ndarray, weights: np.ndarray) -> dict[str, float]:
+    return {
+        "positive": float(weights[values > 0].sum()),
+        "negative": float(weights[values < 0].sum()),
+    }
+
+
+def _thin_puf_rental_carriers(
+    values: np.ndarray,
+    weights: np.ndarray,
+    source_ids: np.ndarray,
+    donor_values: np.ndarray,
+    donor_weights: np.ndarray,
+    *,
+    diagnostics: dict[str, object],
+) -> np.ndarray:
+    """Mark excess returns in keyed order, independent of the amount drawn."""
+
+    before = _rental_carriers(values, weights)
+    donor = _rental_carriers(donor_values, donor_weights)
+    donor_total = float(donor_weights.sum())
+    if donor_total <= 0:
+        raise ValueError("rental_income needs positive total donor weight.")
+    rates = {leg: weight / donor_total for leg, weight in donor.items()}
+    removed = np.zeros(len(values), dtype=bool)
+    for leg, sign in (("positive", 1), ("negative", -1)):
+        target = donor[leg] * float(weights.sum()) / donor_total
+        if before[leg] <= target:
+            continue
+        carriers = np.flatnonzero(sign * values > 0)
+        order = keyed_tie_order(
+            np.zeros(len(carriers)),
+            source_ids[carriers],
+            seed=_RENTAL_SEED,
+            salt=_RENTAL_CARRIER_SALT,
+        )
+        ordered = carriers[order]
+        # Include the return that crosses the target. A missing donor leg
+        # goes to zero in the subsequent pin.
+        stop = np.searchsorted(np.cumsum(weights[ordered]), target, side="left")
+        removed[ordered[stop + 1 :]] = True
+    diagnostics.update(
+        donor_rates=rates,
+        puf_carriers_before=before,
+        puf_carriers_after=_rental_carriers(values[~removed], weights[~removed]),
+    )
+    return removed
+
+
 def _pin_puf_arm_levels_to_donor(
     tables: Mapping[str, pd.DataFrame],
     *,
@@ -5478,6 +5560,7 @@ def _pin_puf_arm_levels_to_donor(
     person_clone_index: str,
     tax_unit_clone_index: str,
     diagnostics: list[dict[str, object]] | None,
+    survey_rental_map: dict[str, object] | None = None,
 ) -> None:
     """Set the PUF arm's level per carrier, by sign leg, to the donor's.
 
@@ -5487,10 +5570,11 @@ def _pin_puf_arm_levels_to_donor(
     of a leg is multiplied by that leg's factor from
     :func:`_donor_level_pin_legs`, and every member of a joint unit by the same
     factor, so each value keeps its share of its leg and each holder keeps
-    their share of the unit. Signs, zeros and carriers do not change, except
-    that a leg the donor lacks goes to zero. Only the PUF clone arm moves: the
-    ASEC arm holds measured source values, and so does a dependent on the
-    clone arm, whose own amounts are on no drawn return (microcosm#2105). When
+    their share of the unit. The national base first thins excess rental
+    carriers by sign. The pin itself removes only legs the donor lacks.
+    The ASEC arm keeps its survey values here. The national base then maps
+    filers' reported rent to line 26. Dependents keep their own survey rent
+    on both arms (microcosm#2105). When
     a sink is given, one diagnostics record per unit gives each leg's factor
     and its level ratio before the pin; build callers always give one, because
     the recipient-share bound needs it.
@@ -5567,13 +5651,26 @@ def _pin_puf_arm_levels_to_donor(
             )
         else:
             arm_values = row_totals
+        unit_factor = np.ones(len(arm_values), dtype=np.float64)
+        if name == "rental_income" and survey_rental_map is not None:
+            removed = _thin_puf_rental_carriers(
+                arm_values,
+                tax_unit_weight,
+                tax_unit.loc[
+                    arm_tax_unit, support_source_id_column("tax_unit")
+                ].to_numpy(),
+                donor_values,
+                donor_weights,
+                diagnostics=survey_rental_map,
+            )
+            unit_factor[removed] = 0.0
+            arm_values[removed] = 0.0
         legs = _donor_level_pin_legs(
             arm_values,
             tax_unit_weight,
             donor_values,
             donor_weights,
         )
-        unit_factor = np.ones(len(arm_values), dtype=np.float64)
         unit_factor[arm_values > 0.0] = legs["positive"].factor
         unit_factor[arm_values < 0.0] = legs["negative"].factor
         if (unit_factor != 1.0).any():
@@ -5596,6 +5693,167 @@ def _pin_puf_arm_levels_to_donor(
                 "legs": {leg: pin.receipt for leg, pin in legs.items()},
             }
         )
+
+
+def _rental_groups(
+    cells: np.ndarray, reported: np.ndarray, taxable: np.ndarray
+) -> list[range]:
+    """Pool adjacent deciles until each side has enough returns."""
+
+    counts = np.column_stack(
+        [
+            np.bincount(cells[values != 0], minlength=10)
+            for values in (reported, taxable)
+        ]
+    )
+    groups = []
+    start = 0
+    for end in range(1, 11):
+        if np.all(counts[start:end].sum(axis=0) >= _RENTAL_GROUP_MIN_CARRIERS):
+            groups.append(range(start, end))
+            start = end
+    if not groups:
+        return [range(10)]
+    groups[-1] = range(groups[-1].start, 10)
+    return groups
+
+
+def _rental_slice_means(
+    weights: np.ndarray, values: np.ndarray, donor_weights: np.ndarray
+) -> np.ndarray:
+    """Average the ordered taxable amounts over successive survey slices."""
+
+    # Interpolate cumulative dollars at each survey boundary on a common
+    # weight scale. Differencing takes just the fraction of each edge return
+    # that belongs to the slice.
+    edges = np.r_[0.0, np.cumsum(weights)]
+    donor_edges = np.r_[0.0, np.cumsum(donor_weights)]
+    edges = edges / edges[-1] * donor_edges[-1]
+
+    def between(amounts: np.ndarray) -> np.ndarray:
+        mass = np.r_[0.0, np.cumsum(amounts * donor_weights)]
+        return np.diff(np.interp(edges, donor_edges, mass))
+
+    first = np.searchsorted(donor_edges[1:], edges[:-1], side="right")
+    low = values[np.minimum(first, len(values) - 1)]
+    high = values[np.searchsorted(donor_edges[1:], edges[1:], side="left")]
+    # A survey unit with no weight has no width. It takes the return at its
+    # place in the order.
+    net, width = between(values), np.diff(edges)
+    means = np.divide(net, width, out=low.astype(float), where=width > 0)
+    # Restore exact bounds in single-value slices despite roundoff in the
+    # cumulative sums. Only one slice can straddle zero. If its two signs
+    # cancel, keep a carrier at the adjacent loss (gain if this is the last
+    # slice and there are already losses).
+    means = np.clip(means, low, high)
+    crossing = (low < 0) & (high > 0)
+    means[crossing & (np.abs(net) <= 1e-9 * between(np.abs(values)))] = 0.0
+    weighted = np.flatnonzero(width > 0)
+    if means[weighted[-1]] == 0 and len(weighted) > 1:
+        means[weighted[-1]] = high[weighted[-1]]
+    return np.where(means == 0, low, means)
+
+
+def with_us_survey_rental_on_line_26(
+    frame: Frame, *, diagnostics: dict[str, object]
+) -> Frame:
+    """Map survey filers' reported rent to the pinned Schedule E distribution.
+
+    Survey reports select and order carriers within income groups. The PUF
+    copies supply the distribution, including losses, and the national level
+    per carrier of each sign. Dependents keep their own reports on both arms.
+    """
+
+    person = frame.table("person")
+    for column in ("RNT_VAL", "rental_income"):
+        if column not in person:
+            raise ValueError(f"Survey rental mapping requires person.{column}.")
+    units = frame.table("tax_unit")
+    source = support_source_id_column("tax_unit")
+    clone = units[support_clone_index_column("tax_unit")].to_numpy()
+    survey = np.flatnonzero(clone == 0)
+    copies = np.flatnonzero(clone == PUF_TAX_DETAIL_CLONE_INDEX)
+    ids = units[source].to_numpy()
+    survey = survey[np.argsort(ids[survey])]
+    source_ids = ids[survey]
+    if not pd.Index(source_ids).is_unique or not pd.Index(ids[copies]).is_unique:
+        raise ValueError(f"Expected one tax unit per {source} on each half.")
+    pair = pd.Index(source_ids).get_indexer(ids[copies])
+    if (pair < 0).any():
+        raise ValueError(f"PUF rental_income copy has no survey match on {source}.")
+
+    filers = tax_unit_filer_mask(person[TAX_UNIT_ROLE_COLUMN])
+    survey_filers = (
+        filers
+        & person["person_tax_unit_id"]
+        .isin(units["tax_unit_id"].to_numpy()[survey])
+        .to_numpy()
+    )
+    x = _person_tax_unit_sum(frame, "RNT_VAL", people=survey_filers)[survey]
+    y = np.zeros(len(survey))
+    y[pair] = _person_tax_unit_sum(frame, "rental_income", people=filers)[copies]
+    weights = _tax_unit_household_weights(frame, units["tax_unit_id"])
+    wx = weights[survey]
+    wy = np.zeros(len(survey))
+    wy[pair] = weights[copies]
+    # A return with no weight stands for nobody, so it supplies no amount.
+    y[wy <= 0] = 0.0
+    for column, amounts, weight in (("RNT_VAL", x, wx), ("rental_income", y, wy)):
+        if not np.any((amounts != 0) & (weight > 0)):
+            raise ValueError(f"No head or spouse carriers of {column}.")
+
+    income = sum(
+        _person_tax_unit_sum(frame, column, people=survey_filers)[survey]
+        for column in PUF_TAX_DETAIL_INCOME_RANK_COMPONENTS
+    )
+    cells = np.minimum(9, np.floor(10 * _weighted_top_rank_share(income, wx))).astype(
+        int
+    )
+    draws = keyed_tie_uniforms(source_ids, seed=_RENTAL_SEED, salt=_RENTAL_MAP_SALT)
+
+    def ordered(values: np.ndarray, inside: np.ndarray) -> np.ndarray:
+        rows = np.flatnonzero(inside & (values != 0))
+        return rows[np.lexsort((source_ids[rows], draws[rows], values[rows]))]
+
+    mapped = np.zeros(len(survey))
+    groups = []
+    for group in _rental_groups(cells, np.where(wx > 0, x, 0.0), y):
+        inside = (cells >= group.start) & (cells < group.stop)
+        recipients = ordered(x, inside)
+        donors = ordered(y, inside)
+        mapped[recipients] = _rental_slice_means(wx[recipients], y[donors], wy[donors])
+        groups.append(
+            {
+                "cells": list(group),
+                "survey_carriers": _rental_carriers(mapped[inside], wx[inside]),
+                "puf_carriers": _rental_carriers(y[inside], wy[inside]),
+            }
+        )
+
+    legs = _donor_level_pin_legs(mapped, wx, y, wy)
+    mapped[mapped > 0] *= legs["positive"].factor
+    mapped[mapped < 0] *= legs["negative"].factor
+    diagnostics.update(
+        us_survey_rental_map_identity(),
+        groups=groups,
+        survey_carriers_before=_rental_carriers(x, wx),
+        survey_carriers_after=_rental_carriers(mapped, wx),
+        puf_carriers_pinned=_rental_carriers(y, wy),
+        legs={leg: pin.receipt for leg, pin in legs.items()},
+    )
+    positions = pd.Index(units["tax_unit_id"].to_numpy()[survey]).get_indexer(
+        person.loc[survey_filers, "person_tax_unit_id"]
+    )
+    basis = person.loc[survey_filers, "RNT_VAL"].fillna(0).to_numpy(dtype=float)
+    basis = np.abs(basis)
+    total = np.bincount(positions, weights=basis, minlength=len(survey))
+    rental = person["rental_income"].to_numpy(dtype=float, copy=True)
+    rental[survey_filers] = (
+        mapped[positions]
+        * basis
+        / np.where(total[positions] > 0, total[positions], 1.0)
+    )
+    return frame.with_columns("person", rental_income=rental)
 
 
 def _preserve_cps_reported_social_security(

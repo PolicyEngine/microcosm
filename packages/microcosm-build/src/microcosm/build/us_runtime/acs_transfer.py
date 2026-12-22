@@ -83,6 +83,7 @@ __all__ = [
     "ACS_PERSON_TRANSFER_PREDICTORS",
     "ACS_SELF_EMPLOYMENT_COMPONENT_INPUTS",
     "ACS_SEMP_COVERED_LINE_32_INPUTS",
+    "ACS_TRANSFER_SURVEY_COMPONENT_INPUTS",
     "ASEC_PUF_DONOR_SPINE",
     "AcsImputedInput",
     "AcsPersonPredictorExtension",
@@ -364,9 +365,19 @@ _DONOR_COMBINED_COMPONENTS: Mapping[str, tuple[str, ...]] = {
         "tax_exempt_interest_income",
         "qualified_dividend_income",
         "non_qualified_dividend_income",
-        "rental_income",
+        # The ACS amount is reported income, so read the survey report. On
+        # both halves of the national base, filers' rental_income holds
+        # Schedule E line 26.
+        "RNT_VAL",
         "estate_income",
     ),
+}
+
+#: A donor component that is a raw survey column, with the model input it
+#: stands for. ACS rows hold the drawn input and leave the raw column blank,
+#: and contracts sealed before the component was read name the input.
+ACS_TRANSFER_SURVEY_COMPONENT_INPUTS: Mapping[str, str] = {
+    "RNT_VAL": "rental_income",
 }
 
 _RECIPIENT_COMBINED_SOURCES: Mapping[str, str] = {

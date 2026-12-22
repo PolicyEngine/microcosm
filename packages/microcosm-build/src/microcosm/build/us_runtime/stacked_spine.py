@@ -3623,9 +3623,11 @@ def _legacy_late_transfer_execution_contract_identity(
         )
     )
     contract.pop("sha256", None)
+    # Schema 9 summed the model input where today's donor reads the survey report.
+    inputs = acs_transfer_runtime.ACS_TRANSFER_SURVEY_COMPONENT_INPUTS
     combined = {
         feature: [
-            column
+            inputs.get(column, column)
             for column in columns
             if column not in _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS
         ]

@@ -123,6 +123,36 @@ primary PUF execution config (schema 8) binds the pin's identity, so a pool
 built without the pin, or with the pin that read everybody (schema 7), does not
 pass the late-resource check.
 
+### Rent and royalties in the national base
+
+Before the pin, the build compares the weighted share of PUF copies with
+rental gains to the donor share and repeats the comparison for losses.
+Where the share is higher, it keeps returns in a seeded order until their
+household weights reach the donor share of the arm's total weight. The
+pin then sets the amount per carrier of each sign.
+
+Before the capital gains tail adds copies, each survey tax unit and its
+copy share the survey unit's income decile. Adjacent deciles form a group
+once both halves have at least 50 rental carriers. Any remaining deciles
+join the last group. The head and spouse alone supply the income rank
+and the rental totals. A zero sum of reported rent clears both filers'
+amounts. Dependents keep their own survey rent on both halves.
+
+Within each group, the build orders survey carriers by reported rent
+and PUF carriers by pinned rent, breaking ties with a seeded draw keyed
+to the source tax unit. Each survey carrier takes the average over its
+share of the PUF distribution by weight. If the gains and losses in one
+slice cancel exactly, using zero would erase a survey carrier. The build
+uses the loss at the lower edge of that slice, except in a last slice
+preceded by losses, where it uses the gain at the upper edge.
+
+The build pins the survey amount per carrier to the PUF half's separately
+for gains and losses, then divides the result in proportion to the absolute
+reported amounts. If a sign has no mapped carriers, the pin records that
+it cannot set a level for that sign.
+The `survey_rental_map` record gives the seed and salts, grouped deciles,
+weighted carriers by sign, donor rates and pin receipts without dollar levels.
+
 ## Receipts
 
 - The donor build summary's `donor_aging` entry gives, for each group and

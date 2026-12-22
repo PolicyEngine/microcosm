@@ -511,7 +511,8 @@ def _conditioning_frames() -> tuple[Frame, Frame]:
                 200.0,
                 0.0,
             ],
-            "rental_income": [0.0, 0.0, 0.0, 0.0, 300.0, 0.0, 500.0, 0.0],
+            "RNT_VAL": [0.0, 0.0, 0.0, 0.0, 300.0, 0.0, 500.0, 0.0],
+            "rental_income": [-100_000.0] * 8,
             "estate_income": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 100.0, np.nan],
         },
     )
@@ -2794,6 +2795,20 @@ def test_pattern_fits_use_observed_native_and_complete_donor_analogs(
         if "__acs_transfer_interest_dividend_rental_income" in call["predictors"]
     ]
     assert investment_calls
+    features = acs_transfer_module._person_optional_features(donor, role="donor")
+    expected = donor.person[
+        [
+            "taxable_interest_income",
+            "tax_exempt_interest_income",
+            "qualified_dividend_income",
+            "non_qualified_dividend_income",
+            "RNT_VAL",
+            "estate_income",
+        ]
+    ].sum(axis=1, skipna=False)
+    np.testing.assert_allclose(
+        features["__acs_transfer_interest_dividend_rental_income"], expected
+    )
     assert all(len(call["features"]) < len(donor.person) for call in investment_calls)
     for column, before in native_columns.items():
         pd.testing.assert_series_equal(result.frame.person[column], before)
@@ -3624,14 +3639,15 @@ def test_adult_care_qualifying_rows_fails_closed_on_missing_structure(
 #: post_transfer_structure entry immigration_clock_age_bound (enabled
 #: only when the clock is a target). Since microcosm#2105 it also names the
 #: under_15_income rule, which is always enabled, so all three moved.
+#: All three also bind RNT_VAL in the donor investment predictor.
 _DEFAULT_CONTRACT_SHA256 = (
-    "898ca37fb874cdded10978d8f96ec4dfd86b2b58518ba5df562eb24b0e7953f2"
+    "754049c30c36742bf7b80cbee2e130c6d895241044e8d4df9bab01a346305636"
 )
 _DECLARED_PLAN_CONTRACT_SHA256 = (
-    "e9d12f8348d54d239be9f4e31924104ce32f11900319a4f7bda2779682b936c9"
+    "5283024bbcda66e5b46b0528e41d5c959963776feebea0039060985e3ebd6616"
 )
 _PREGNANCY_CONTRACT_SHA256 = (
-    "af81e30b5963ea06040dface21540dfe13076aaed72f750cb1e11f4fed771992"
+    "e5429d6fecfaeeaff59ba5d885682091907d5a71cd632c327f8ae95dcab021be"
 )
 _EXTENSION_FEATURE = "__acs_transfer_fixture_interest_total"
 _EXTENSION_FAMILIES = {

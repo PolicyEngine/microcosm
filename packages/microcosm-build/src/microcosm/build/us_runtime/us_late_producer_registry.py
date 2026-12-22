@@ -28,7 +28,10 @@ from types import MappingProxyType
 from microcosm.build.us_runtime.acs_income_universe import (
     ACS_PUMS_EARNINGS_SOURCE_COLUMNS,
 )
-from microcosm.build.us_runtime.acs_transfer import TargetFamilies
+from microcosm.build.us_runtime.acs_transfer import (
+    ACS_TRANSFER_SURVEY_COMPONENT_INPUTS,
+    TargetFamilies,
+)
 from microcosm.build.us_runtime.education_inputs import (
     US_EDUCATION_INPUTS_OUTPUT_COLUMNS,
     US_EDUCATION_INPUTS_OWNED_OUTPUT_COLUMNS,
@@ -1400,7 +1403,7 @@ def _transfer_input_inventory(group: TransferProducerGroup) -> SourceInputInvent
                     "non_qualified_dividend_income",
                     value_kind="finite_numeric",
                 ),
-                _column("person", "rental_income", value_kind="finite_numeric"),
+                _column("person", "RNT_VAL", value_kind="finite_numeric"),
                 _column("person", "estate_income", value_kind="finite_numeric"),
             ),
             (
@@ -2205,11 +2208,14 @@ _LEGACY_SCHEMA_16_EXCLUDED_SOURCE_INPUT_LABELS: Mapping[str, frozenset[str]] = (
 def _strip_legacy_transfer_inventory(
     inventory: SourceInputInventory,
 ) -> SourceInputInventory:
+    # Schema 16 declared the model input where today's transfer reads the
+    # survey report.
+    inputs = ACS_TRANSFER_SURVEY_COMPONENT_INPUTS
     stripped_requirements: list[EffectiveInputRequirement] = []
     for requirement in inventory.requirements:
         kept_alternatives = tuple(
             tuple(
-                item
+                replace(item, column=inputs.get(item.column, item.column))
                 for item in alternative
                 if (item.entity, item.column)
                 not in _LEGACY_SCHEMA_16_EXCLUDED_TRANSFER_INPUT_COLUMNS

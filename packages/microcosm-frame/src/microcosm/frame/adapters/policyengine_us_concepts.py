@@ -286,7 +286,10 @@ POLICYENGINE_US_CONCEPT_MAPPING = ConceptMapping(
             (
                 "Engine documentation 'Income from rental of property' does not "
                 "say whether subletting part of the own dwelling counts; the "
-                "concept excludes it. Builds copy CPS RNT_VAL."
+                "concept excludes it. In the US national base, tax-file copies "
+                "supply Schedule E line 26 amounts. Survey heads and spouses "
+                "receive amounts from that distribution by CPS RNT_VAL rank "
+                "within income groups. Dependents keep their own CPS reports."
             ),
         ),
         bind(

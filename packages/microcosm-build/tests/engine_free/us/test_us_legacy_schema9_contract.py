@@ -200,8 +200,9 @@ def test_legacy_contracts_restore_schema16_immigration_pension_and_tenure() -> N
     assert len(legacy[IMMIGRATION_SOURCE].inputs) == 57
     assert len(live[IMMIGRATION_SOURCE].inputs) == 56
     assert len(legacy[IMMIGRATION_TRANSFER].inputs) == 93
-    # Seven evidence requirements, plus clock and public pension inputs.
-    assert len(live[IMMIGRATION_TRANSFER].inputs) == 93 + 7 + 1 + 1
+    # Seven evidence requirements, plus clock and public pension inputs, less
+    # the primary rental_income: the transfer now reads the survey's RNT_VAL.
+    assert len(live[IMMIGRATION_TRANSFER].inputs) == 93 + 7 + 1 + 1 - 1
     for name in (IMMIGRATION_SOURCE, IMMIGRATION_TRANSFER):
         assert legacy[name].outputs == tuple(
             output

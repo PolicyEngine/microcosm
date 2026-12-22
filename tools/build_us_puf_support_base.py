@@ -290,6 +290,7 @@ from microcosm.build.us_runtime.puf_qrf_chain import (
 from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
     US_PERSON_REFERENCE_ID_COLUMNS,
+    with_us_survey_rental_on_line_26,
 )
 from microcosm.build.us_runtime.take_up_contract import check_us_engine_abi_lock
 from microcosm.build.us_runtime.unit_placement import split_by_weights
@@ -367,7 +368,10 @@ STAGE_BOUNDARIES: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     ("primary_qrf_chain", ("run_primary_puf_qrf_chain[target_subprocesses]",)),
-    ("qrf_finalization", ("finalize_primary_puf_qrf_chain",)),
+    (
+        "qrf_finalization",
+        ("finalize_primary_puf_qrf_chain", "with_us_survey_rental_on_line_26"),
+    ),
     (
         PUF_CAPITAL_GAINS_TAIL_STAGE_NAME,
         ("transfer_puf_capital_gains_tail",),
@@ -2906,6 +2910,7 @@ def _run_all_steps(
     )
     _observe_frame_boundary(boundary_observer, "clone_feature_extraction", expanded)
     tail_bound_diagnostics: list[dict[str, object]] = []
+    survey_rental_map: dict[str, object] = {}
     if boundary_observer is None:
         imputed, weights_audit = impute_and_audit_us_puf_support(
             expanded,
@@ -2913,6 +2918,7 @@ def _run_all_steps(
             seed=args.seed,
             n_estimators=args.n_estimators,
             tail_bound_diagnostics=tail_bound_diagnostics,
+            survey_rental_map=survey_rental_map,
         )
     else:
         imputed, weights_audit = impute_and_audit_us_puf_support(
@@ -2924,7 +2930,9 @@ def _run_all_steps(
                 boundary_observer.observe_primary_qrf(expanded, predictions)
             ),
             tail_bound_diagnostics=tail_bound_diagnostics,
+            survey_rental_map=survey_rental_map,
         )
+    imputed = with_us_survey_rental_on_line_26(imputed, diagnostics=survey_rental_map)
     _observe_frame_boundary(boundary_observer, "qrf_finalization", imputed)
     imputed, capital_gains_tail_transfer = _capital_gains_tail_transfer_stage(
         args,
@@ -3273,6 +3281,7 @@ def _run_all_steps(
         "puf_e01000_reconciliation": e01000_reconciliation,
         "weights_audit": weights_audit,
         "puf_tax_detail_tail_bounds": tail_bound_diagnostics,
+        "survey_rental_map": survey_rental_map,
         "puf_capital_gains_tail_transfer": capital_gains_tail_transfer,
         "qbi_inputs_signal": {
             "passed": qbi_inputs_gate.passed,
@@ -4259,11 +4268,14 @@ def _qrf_finalization_stage(
     expanded: Frame,
 ) -> tuple[Frame, dict[str, object]]:
     tail_bound_diagnostics: list[dict[str, object]] = []
+    survey_rental_map: dict[str, object] = {}
     imputed, weight_kind = finalize_primary_puf_qrf_chain(
         expanded,
         args.checkpoint_dir / PRIMARY_QRF_DIRECTORY,
         tail_bound_diagnostics=tail_bound_diagnostics,
+        survey_rental_map=survey_rental_map,
     )
+    imputed = with_us_survey_rental_on_line_26(imputed, diagnostics=survey_rental_map)
     fit_records = [FitWeightRecord(US_PUF_SUPPORT_FIT_NAME, weight_kind)]
     report = _base_check(
         "base.weights_audit",
@@ -4276,6 +4288,7 @@ def _qrf_finalization_stage(
             "details": dict(report.details),
         },
         "puf_tax_detail_tail_bounds": tail_bound_diagnostics,
+        "survey_rental_map": survey_rental_map,
     }
 
 
@@ -4959,6 +4972,7 @@ def _export_staged_result(
         "puf_e01000_reconciliation": e01000_reconciliation,
         "weights_audit": qrf["weights_audit"],
         "puf_tax_detail_tail_bounds": qrf["puf_tax_detail_tail_bounds"],
+        "survey_rental_map": qrf["survey_rental_map"],
         "puf_capital_gains_tail_transfer": capital_gains_tail,
         **{name: signals[name] for name in required_signals},
         "congressional_district_assignment": congressional,
@@ -5002,6 +5016,7 @@ def impute_and_audit_us_puf_support(
     tax_unit_outputs: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     raw_predictions_callback: Callable[[pd.DataFrame], None] | None = None,
     tail_bound_diagnostics: list[dict[str, object]] | None = None,
+    survey_rental_map: dict[str, object] | None = None,
 ) -> tuple[Frame, dict]:
     """Impute the PUF support channel and audit the fit's resolved weight kind.
 
@@ -5034,6 +5049,8 @@ def impute_and_audit_us_puf_support(
             chained draws before finalization.
         tail_bound_diagnostics: Optional output sink for publishable per-target
             tail-bound finalization records.
+        survey_rental_map: Supply the national rental record to thin carriers
+            before pinning the PUF arm.
 
     Returns:
         ``(imputed_frame, weights_audit)`` where ``weights_audit`` is the gate's
@@ -5057,6 +5074,7 @@ def impute_and_audit_us_puf_support(
         fit_records=fit_records,
         raw_predictions_callback=raw_predictions_callback,
         tail_bound_diagnostics=tail_bound_diagnostics,
+        survey_rental_map=survey_rental_map,
     )
     report = _base_check(
         "base.weights_audit",

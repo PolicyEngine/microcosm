@@ -367,6 +367,7 @@ def _asec_gap_source() -> Frame:
         ("qualified_dividend_income", 50.0),
         ("non_qualified_dividend_income", 25.0),
         ("rental_income", 0.0),
+        ("RNT_VAL", 0.0),
         ("estate_income", 0.0),
     ):
         person[column] = np.linspace(base, base * 2 if base else 0.0, count)
@@ -1218,6 +1219,7 @@ def _humanitarian_late_executor_entry_fixture() -> Frame:
         ("qualified_dividend_income", 50.0),
         ("non_qualified_dividend_income", 25.0),
         ("rental_income", 0.0),
+        ("RNT_VAL", 0.0),
         ("estate_income", 0.0),
     ):
         asec_person[column] = value
@@ -2039,6 +2041,7 @@ def _asec_e2e_source() -> Frame:
         "qualified_dividend_income",
         "non_qualified_dividend_income",
         "rental_income",
+        "RNT_VAL",
         "estate_income",
     ):
         person[column] = 0.0
