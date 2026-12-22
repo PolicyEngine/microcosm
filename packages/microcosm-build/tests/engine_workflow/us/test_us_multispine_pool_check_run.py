@@ -131,7 +131,7 @@ def test_a_failed_weights_audit_stops_the_pool_before_its_transferred_checkpoint
         name="weights_audit", passed=False, failures=("fixture audit failure",)
     )
     # The check calls the shared fit weight audit on its own module.
-    monkeypatch.setattr(gates_module, "weights_audit_gate", lambda _records: failing)
+    monkeypatch.setattr(gates_module, "weights_audit_gate", lambda fit_records: failing)
 
     with pytest.raises(StageBlockedError) as raised:
         pool_tool.main(_stacked_main_argv(tmp_path))
@@ -155,19 +155,21 @@ def test_a_failed_weights_audit_stops_the_pool_before_its_transferred_checkpoint
 
 
 @pytest.mark.parametrize(
-    ("terminal", "entry_id", "record_name", "line"),
+    ("terminal", "entry_id", "record_name", "line", "failed_stage"),
     [
         (
             "red",
             "us_pool_by_origin_battery",
             "us_by_origin_battery",
             "fixture terminal failure",
+            "pool.end",
         ),
         (
             "immigration_red",
             "us_pool_immigration_composition",
             "immigration_composition",
             "fixture immigration terminal failure",
+            "pool.immigration",
         ),
     ],
 )
@@ -179,6 +181,7 @@ def test_a_failed_end_check_marks_the_pool_not_ready_and_returns_1(
     entry_id: str,
     record_name: str,
     line: str,
+    failed_stage: str,
 ) -> None:
     pytest.importorskip("tables", exc_type=ModuleNotFoundError)
     _install_stacked_entrypoint_stubs(
@@ -205,7 +208,9 @@ def test_a_failed_end_check_marks_the_pool_not_ready_and_returns_1(
     assert row.gate_verdicts[record_name]["verdict"] == "failed"
     part = _tool_results(tmp_path)
     assert part["finished"] is True
-    assert part["stopped_at"] == "pool.end"
+    # The results name the first failed stage in the check file's order as
+    # where the run stopped, whichever call decided it.
+    assert part["stopped_at"] == failed_stage
     failed = _outcome(part, entry_id)
     assert (failed["status"], failed["blocking"], failed["failures"]) == (
         "failed",
@@ -215,7 +220,7 @@ def test_a_failed_end_check_marks_the_pool_not_ready_and_returns_1(
     # The immigration check runs on the persistent frame in a stage of its
     # own, which the end stage decides.
     assert _stage(part, "pool.immigration")["decided_at"] == "pool.end"
-    assert _stage(part, "pool.end")["status"] == "failed"
+    assert _stage(part, failed_stage)["status"] == "failed"
 
 
 def test_a_resumed_pool_carries_the_stages_its_checkpoints_saved(

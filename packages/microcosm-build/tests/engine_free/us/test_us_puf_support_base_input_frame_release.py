@@ -28,7 +28,7 @@ from microcosm.build import outer_stage_runtime
 from microcosm.build.check_run import current_check_run
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from microcosm.frame.shared_columns import memory_owner
-from test_support.microcosm_build.us_gate_shadow import stand_in_gates
+from test_support.microcosm_build.us_tool_checks import stand_in_gates
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")

@@ -422,7 +422,11 @@ def _parser(*, selection_source_required: bool = True) -> argparse.ArgumentParse
         "--json-out",
         type=Path,
         default=None,
-        help="Write the machine-readable report JSON to this path.",
+        help=(
+            "Write the machine-readable report JSON to this path, and the "
+            "release_check_preflight part's check results beside it, as "
+            "<stem>.check_results.json."
+        ),
     )
     return parser
 
@@ -462,6 +466,11 @@ def main(argv: list[str] | None = None) -> int:
     except (TypeError, ValueError):
         target_period = args.target_period
 
+    check_results_path = (
+        None
+        if args.json_out is None
+        else args.json_out.with_name(f"{args.json_out.stem}.check_results.json")
+    )
     report = run_preflight(
         base_h5=args.base_h5,
         selection_source_manifest=args.selection_source_manifest,
@@ -474,6 +483,7 @@ def main(argv: list[str] | None = None) -> int:
         ),
         target_period=target_period,
         allow_gate_failed_base_pool=args.allow_gate_failed_base_pool,
+        check_results_path=check_results_path,
         **(
             {}
             if args.max_reported_spm_units is None
@@ -496,6 +506,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.json_out is not None:
         args.json_out.write_text(json.dumps(payload, indent=2, sort_keys=False))
         print(f"\nWrote machine-readable report to {args.json_out}")
+        print(f"Wrote the checks' results to {check_results_path}")
     else:
         print("\n--- machine-readable report ---")
         print(json.dumps(payload, indent=2, sort_keys=False))

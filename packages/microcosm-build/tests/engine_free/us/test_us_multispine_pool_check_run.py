@@ -15,14 +15,18 @@ which reads the US engine's variable metadata, are in
 from __future__ import annotations
 
 import json
+import types
 from pathlib import Path
 
 import pytest
 
-from microcosm.build.check_run import StageBlockedError
+import microcosm.build.gates as gates_module
+from microcosm.build.check_run import StageBlockedError, run_stage
+from microcosm.build.gates import GateResult
 from microcosm.build.us_runtime.multispine_pool import (
     prepare_multispine_source_inputs_for_clone,
 )
+from microcosm.build.us_runtime.pool_checks import pool_end_verdicts
 from microcosm.build.us_runtime.spine_assembly import assemble_spines
 from test_support.microcosm_build import us_multispine_pool as pool_runtime_fixtures
 from test_support.microcosm_build.us_pool_check_run import (
@@ -49,6 +53,7 @@ def test_a_failed_hours_worked_check_stops_the_pre_clone_preparation(
         prepare_multispine_source_inputs_for_clone(
             assembled,
             acs_rent_donor=pool_runtime_fixtures._rent_donor(),
+            hours_worked_check=pool_runtime_fixtures.pool_hours_worked_check,
         )
 
     message = str(raised.value)
@@ -62,3 +67,35 @@ def test_a_failed_hours_worked_check_stops_the_pre_clone_preparation(
     (hours,) = stage["outcomes"]
     assert hours["entry"] == "us_pool_hours_worked"
     assert (hours["status"], hours["blocking"]) == ("failed", True)
+
+
+def test_the_end_checks_sealed_results_reach_the_pool_unchanged(tmp_path) -> None:
+    # The stacked completeness and by-origin checks seal their results, and
+    # the pool's manifest refuses a result whose seal is missing; the check
+    # run hands the pool the very results the checks returned.
+    sealed = {
+        name: gates_module._sealed_stacked_gate_result(
+            name=name, passed=True, failures=(), details={"fixture": name}
+        )
+        for name in ("us_stacked_completeness", "us_by_origin_battery")
+    }
+    tool = types.ModuleType("pool_tool_stand_in")
+    tool.stacked_completeness_gate = lambda _frame, *, tail_manifest: sealed[
+        "us_stacked_completeness"
+    ]
+    tool.by_origin_battery = lambda _frame, *, tail_manifest: sealed[
+        "us_by_origin_battery"
+    ]
+    tool.us_immigration_composition_gate = lambda _frame, *, time_period: GateResult(
+        name="immigration_composition", passed=True
+    )
+
+    with open_pool_check_run(tmp_path, tool=tool):
+        run_stage("pool.immigration", object(), decide_at="pool.end", time_period=2024)
+        verdicts = pool_end_verdicts(run_stage("pool.end", object(), tail_manifest={}))
+
+    assert verdicts["us_pool_stacked_completeness"] is sealed["us_stacked_completeness"]
+    assert verdicts["us_pool_by_origin_battery"] is sealed["us_by_origin_battery"]
+    assert verdicts["us_pool_immigration_composition"].name == (
+        "immigration_composition"
+    )

@@ -10,13 +10,14 @@ tool would have opened around it.
 
 from __future__ import annotations
 
+import functools
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import ModuleType
 
-from microcosm.build.check_run import CheckRun, open_check_run
+from microcosm.build.check_run import CheckRun, current_check_run, open_check_run
 from microcosm.build.us_runtime.battery_bindings import us_part_manifest
 
 #: The pool's part of us/checks.json.
@@ -78,3 +79,27 @@ def open_pool_check_run(
             )
         )
         yield run
+
+
+def in_pool_check_run[**Parameters, Returned](
+    function: Callable[Parameters, Returned],
+    *,
+    tool: ModuleType | None = None,
+    legacy_two_spine: bool = False,
+) -> Callable[Parameters, Returned]:
+    """``function``, called inside a ``pool`` check run of its own when no
+    run of the part is open, as a test that calls one of the pool's check
+    places directly needs. A call inside an open run uses that run.
+    ``legacy_two_spine`` is the run's condition for the legacy two-spine
+    path, whose end stage runs its spine agreement."""
+
+    @functools.wraps(function)
+    def called(*args: Parameters.args, **kwargs: Parameters.kwargs) -> Returned:
+        try:
+            current_check_run(POOL_PART)
+        except RuntimeError:
+            with open_pool_check_run(tool=tool, legacy_two_spine=legacy_two_spine):
+                return function(*args, **kwargs)
+        return function(*args, **kwargs)
+
+    return called
