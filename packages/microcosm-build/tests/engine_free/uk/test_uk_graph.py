@@ -3510,6 +3510,7 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
     (microcosm#931)."""
     import ast
 
+    from microcosm.build import check_run
     from microcosm.build.uk_runtime import (
         graph_evidence,
         graph_kernels,
@@ -3627,14 +3628,20 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
     # alone. The gate batteries' runs evaluate through it, and each phase is
     # followed past it into the checks it declares; the national gates' run
     # evaluates through it too, and is followed past it into the UK
-    # bindings' whole reach (_whole_registry_walk).
+    # bindings' whole reach (_whole_registry_walk). The spine and national
+    # gates' runs also open the shared check runner's run, which evaluates
+    # through it (check_run.open_check_run); the national gates' whole reach
+    # holds release_certification, whose _manifest_digests names it (2.1 · 1).
     registry = _GATE_REGISTRY
     assert namers[registry] == {
         "uk.full.bound_spine@1": frozenset(
             {(release_certification.__name__, "_manifest_digests")}
         ),
         "uk.spine-gates@1": frozenset(
-            {(graph_evidence.__name__, "UKSpineGateKernel.run")}
+            {
+                (graph_evidence.__name__, "UKSpineGateKernel.run"),
+                (check_run.__name__, "open_check_run"),
+            }
         ),
         "uk.full-gates.preflight@1": frozenset(
             {(graph_terminal.__name__, "UKFullGateKernel.run")}
@@ -3643,7 +3650,11 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
             {(graph_terminal.__name__, "UKFullGateKernel.run")}
         ),
         "uk.full.national-gates@1": frozenset(
-            {(graph_national.__name__, "UKNationalGateKernel.run")}
+            {
+                (graph_national.__name__, "UKNationalGateKernel.run"),
+                (check_run.__name__, "open_check_run"),
+                (release_certification.__name__, "_manifest_digests"),
+            }
         ),
     }
     assert set(namers[registry]) - {"uk.full.bound_spine@1"} == set(
@@ -3653,7 +3664,12 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
         assert registry in _kernel_rule_walks()[ref][ref].walk.met, ref
     assert _kernel_walk(type(kernels["uk.full.national-gates@1"])).met[
         registry
-    ] == frozenset({(graph_national.__name__, "UKNationalGateKernel.run")})
+    ] == frozenset(
+        {
+            (graph_national.__name__, "UKNationalGateKernel.run"),
+            (check_run.__name__, "open_check_run"),
+        }
+    )
     digests = _module_definitions(
         release_certification.__name__, _HELPER_SCOPE
     ).definitions["_manifest_digests"]
