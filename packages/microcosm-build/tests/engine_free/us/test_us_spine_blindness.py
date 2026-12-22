@@ -228,6 +228,7 @@ _SPINE_BLIND_OPERATOR_MODULES = (
     "retirement_distributions.py",
     "salt_refund_income.py",
     "sipp_head_start.py",
+    "ssdi_medicare_months.py",
     "ssi_disability_criteria.py",
     "ssi_take_up.py",
     "unit_placement.py",
@@ -244,6 +245,8 @@ _GATE_SOURCE_CHANNEL_CALLERS = {
     "relationship_inputs.py": frozenset({"_verified_acs_group_quarters_households"}),
     "retirement_contributions.py": frozenset({"_asec_source_mask"}),
     "retirement_distributions.py": frozenset({"_asec_source_mask"}),
+    # Capture ASEC reports on each national row, including its PUF copies.
+    "ssdi_medicare_months.py": frozenset({"_asec_medicare_reports"}),
     "ssi_take_up.py": frozenset({"us_ssi_take_up_reporter_source_ids"}),
     "weeks_unemployed.py": frozenset({"_weeks_unemployed_gate_scopes"}),
     "workers_compensation.py": frozenset({"us_workers_compensation_summary"}),

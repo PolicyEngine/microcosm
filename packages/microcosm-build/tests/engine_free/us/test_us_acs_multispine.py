@@ -57,6 +57,9 @@ from microcosm.build.us_runtime.puma_ladder import UsPumaLadder
 from microcosm.build.us_runtime.relationship_inputs import US_UNMARRIED_PARTNER_FLAG
 from microcosm.build.us_runtime.spm_composition import check_spm_composition
 from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
+from microcosm.build.us_runtime.ssdi_medicare_months import (
+    US_SSDI_MEDICARE_MONTHS_OUTPUT_COLUMNS,
+)
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_acs_local_esi_premiums import (
     build_lane,
@@ -1381,6 +1384,33 @@ def test__given_a_base_without_the_attainment_columns__then_provenance_omits_the
     result = _build_tiny_multispine(monkeypatch, tmp_path, _base_donor_frame())
 
     assert "dropped_base_person_columns" not in result.provenance
+
+
+@pytest.mark.parametrize("carried", [True, False])
+def test__given_a_base_with_or_without_disability_months__then_no_acs_row_is_blank(
+    monkeypatch, tmp_path, carried
+) -> None:
+    """microcosm#876: ACS rows get 0 months when the national file has the column.
+    An older national file leaves it off both spines."""
+
+    (column,) = US_SSDI_MEDICARE_MONTHS_OUTPUT_COLUMNS
+    base = _base_donor_frame()
+    if carried:
+        base = base.with_columns("person", **{column: [24, 0, 0, 0]})
+
+    result = _build_tiny_multispine(monkeypatch, tmp_path, base)
+
+    person = result.frame.table("person")
+    assert (column in person) is carried
+    assert (column in base.person) is carried
+    zeroed = result.provenance.get("zeroed_acs_person_columns")
+    assert zeroed == ([column] if carried else None)
+    if carried:
+        acs = person[spine_column("person")].eq("acs_2024_1yr")
+        assert pd.api.types.is_integer_dtype(person[column])
+        assert person.loc[~acs, column].tolist() == [24, 0, 0, 0]
+        assert person.loc[acs, column].tolist() == [0, 0]
+    json.dumps(result.provenance, allow_nan=False)
 
 
 def _base_donor_frame() -> Frame:

@@ -330,6 +330,7 @@ from microcosm.build.us_runtime import (
     with_us_snap_state_take_up,
     with_us_snap_take_up_inputs,
     with_us_spm_independence_role,
+    with_us_ssdi_medicare_months,
     with_us_ssi_disability_criteria,
     with_us_ssi_take_up,
     with_us_take_up_inputs,
@@ -22961,6 +22962,13 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         telemetry_stage="medicare_take_up_input_gate",
         telemetry_message="Medicare take-up input signal gate failed.",
     )
+    base_frame, ssdi_medicare_diagnostics = with_us_ssdi_medicare_months(base_frame)
+    if telemetry is not None:
+        telemetry.stage(
+            "ssdi_medicare_months",
+            message="Inferred Medicare disability months from ASEC coverage and final benefits.",
+            details=ssdi_medicare_diagnostics,
+        )
     prior_year_income_gate = _national_check(
         "national.prior_year_income",
         base_frame,
