@@ -4238,9 +4238,36 @@ def _loan_type_fact(
             dimensions={"sex": "all"},
             dimension_value_labels={"sex": {"all": "All people"}},
         ),
+        # The same id and label in another dimension, which nothing pairs with
+        # this one.
+        _loan_type_fact(
+            "unpaired-dimension",
+            own="a",
+            row="all",
+            row_label="All",
+            value_labels={"a": "Type A"},
+            dimensions={"sex": "all"},
+            dimension_value_labels={"sex": {"all": "All"}},
+        ),
         # Case alone tells two listed values apart.
         _loan_type_fact(
             "case", own="M", row="m", value_labels={"M": "Mortgage", "m": "Medical"}
+        ),
+        # The two spellings have different labels, though only one is listed.
+        _loan_type_fact(
+            "case-labels",
+            own="M",
+            row="m",
+            row_label="Medical",
+            value_labels={"M": "Mortgage"},
+        ),
+        # The row is listed as a value of its own, without a label.
+        _loan_type_fact(
+            "listed-without-label",
+            own="M",
+            row="m",
+            row_label="Mortgage",
+            value_labels={"M": "Mortgage", "m": None},
         ),
         # "All areas" is the whole country only.
         _loan_type_fact(
@@ -4249,6 +4276,13 @@ def _loan_type_fact(
             row="all_areas_aged",
             value_labels={"aged": "Aged"},
             geography={"level": "state", "id": "0400000US39", "name": "Ohio"},
+        ),
+        _loan_type_fact(
+            "area-named-all-areas",
+            own="aged",
+            row="all_areas_aged",
+            value_labels={"aged": "Aged"},
+            geography={"level": "state", "id": "0400000US39", "name": "All Areas"},
         ),
     ],
     ids=lambda fact: fact["legacy_fact_key"].rsplit(":")[-1],
@@ -4263,6 +4297,27 @@ def test_a_row_name_the_fact_does_not_explain_is_refused(conflicting: dict) -> N
     with pytest.raises(LedgerHierarchyMetadataError, match="conflicting values"):
         compile_ledger_target_references(
             [conflicting], [replace(reference, ledger_selector=selector)], country="us"
+        )
+
+
+def test_an_unpaired_dimension_cannot_name_the_rows_of_an_aggregate() -> None:
+    """Both rows are "all", but the facts measure different loan types."""
+    facts = [
+        _loan_type_fact(
+            own,
+            own=own,
+            row="all",
+            row_label="All",
+            value_labels={own: own.title()},
+            dimensions={"sex": "all"},
+            dimension_value_labels={"sex": {"all": "All"}},
+        )
+        for own in ("direct", "private")
+    ]
+
+    with pytest.raises(LedgerHierarchyMetadataError, match="conflicting values"):
+        compile_ledger_target_references(
+            facts, [_sum_hierarchy_reference(hierarchy=None)], country="us"
         )
 
 
@@ -4360,6 +4415,28 @@ def test_hierarchy_takes_the_source_rows_name_for_the_groupby_value(shape: str) 
             for other in sorted(set(dimensions) - {groupby_id})
         ),
     )
+
+
+@pytest.mark.parametrize("change", ["row label", "entity label", "entity"])
+def test_a_program_row_takes_only_its_administering_entitys_name(change: str) -> None:
+    fact = _row_named_fact("liheap_state_programs", key="liheap", value=10.0)
+    if change == "row label":
+        fact["layout"] = {**fact["layout"], "groupby_value_label": "Tribal programs"}
+    elif change == "entity label":
+        fact["dimension_value_labels"] = {
+            **fact["dimension_value_labels"],
+            "administering_entity": {"state_programs": "Tribal programs"},
+        }
+    else:
+        fact["dimensions"] = {
+            **fact["dimensions"],
+            "administering_entity": "tribal_programs",
+        }
+
+    with pytest.raises(LedgerHierarchyMetadataError, match="conflicting values"):
+        compile_ledger_target_references(
+            [fact], [_sum_hierarchy_reference()], country="us"
+        )
 
 
 def _state_ssi_fact(state: str, category: str, *, ordinal: int, key: str = "") -> dict:
@@ -4507,16 +4584,17 @@ def test_two_facts_that_swap_their_names_give_the_same_value_in_either_order() -
         return fact
 
     facts = [swapped("upper", "A038RC", "a038rc"), swapped("lower", "a038rc", "A038RC")]
-    dimensions = {
-        compile_ledger_target_references(
-            order, [_sum_hierarchy_reference()], country="us"
+    # The resolver sorts the facts it passes on, so compile each order directly.
+    names = [
+        target_spec_from_ledger_reference(
+            tuple(order), _sum_hierarchy_reference(), country="us"
         )
-        .specs[0]
-        .hierarchy.dimensions
+        .hierarchy.dimensions[0]
+        .value_id
         for order in (facts, facts[::-1])
-    }
+    ]
 
-    assert [value.value_id for (value,) in dimensions] == ["A038RC"]
+    assert names == ["A038RC", "A038RC"]
 
 
 @pytest.mark.parametrize("missing", ["row", "measure"])
@@ -4530,6 +4608,41 @@ def test_a_row_named_fact_must_label_both_of_its_names(missing: str) -> None:
     with pytest.raises(LedgerHierarchyMetadataError, match="requires exactly one"):
         compile_ledger_target_references(
             [fact], [_sum_hierarchy_reference()], country="us"
+        )
+
+
+@pytest.mark.parametrize("missing", ["row", "measure"])
+def test_every_row_named_fact_must_label_both_of_its_names(missing: str) -> None:
+    """The facts share "aged", so nothing else reads the missing label."""
+    labelled = _row_named_fact("ssi_area_and_category", key="all-areas", value=10.0)
+    unlabelled = _row_named_fact(
+        "ssi_area_and_category",
+        key="united-states",
+        value=20.0,
+        groupby_value_id="united_states_aged",
+        groupby_value_label=None if missing == "row" else "United States aged SSI",
+    )
+    if missing == "measure":
+        unlabelled["dimension_value_labels"] = {"ssi_category": {}}
+
+    with pytest.raises(LedgerHierarchyMetadataError, match="requires exactly one"):
+        compile_ledger_target_references(
+            [labelled, unlabelled], [_sum_hierarchy_reference()], country="us"
+        )
+
+
+def test_one_facts_row_name_cannot_relabel_what_another_measures() -> None:
+    row_named = _row_named_fact("bea_series_code_case", key="row", value=10.0)
+    measured = _row_named_fact("bea_series_code_case", key="measured", value=20.0)
+    measured["dimensions"] = {"bea_nipa.series_code": "a038rc"}
+    measured["dimension_value_labels"] = {
+        "bea_nipa.series_code": {"a038rc": "Another series"}
+    }
+    measured["layout"] = {"record_set_id": "irs_soi.ty2023.table_1_1"}
+
+    with pytest.raises(LedgerHierarchyMetadataError, match="conflicting labels"):
+        compile_ledger_target_references(
+            [row_named, measured], [_sum_hierarchy_reference()], country="us"
         )
 
 

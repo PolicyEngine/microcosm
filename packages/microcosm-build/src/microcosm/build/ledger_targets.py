@@ -2116,8 +2116,9 @@ def _fact_dimension_values(
     row's name comes first. Otherwise they contradict each other, and the fact
     is refused.
 
-    A Microcosm-derived fact keeps a copy of its source row's layout but
-    describes another value, so only its own ``dimensions`` value counts.
+    A Microcosm-derived fact keeps a copy of its source row's layout but can
+    describe another value. If its ``dimensions`` give a value that differs from
+    the row's name, only that value counts, and the two aren't compared.
     """
 
     values = {
@@ -2149,6 +2150,13 @@ def _fact_dimension_values(
     return values
 
 
+#: A dimension whose source rows Chronicle names after another dimension's
+#: value. LIHEAP's national total measures the program, and its row is its
+#: administering entity ("state_programs"). Another dimension that happens to
+#: hold the row's id ("all") explains nothing, so each pair is listed here.
+_ROW_NAMED_AFTER_DIMENSION: Mapping[str, str] = {"program": "administering_entity"}
+
+
 def _row_name_fits_measured_value(
     fact: object, dimension_id: str, row_value_id: str, measured_value_id: str
 ) -> bool:
@@ -2156,40 +2164,40 @@ def _row_name_fits_measured_value(
 
     Chronicle names a row differently from the measured value in three ways:
 
-    - the same id in another case ("a038rc" for "A038RC");
-    - the fact's area, then the value ("hawaii_aged" for "aged", or
-      "all_areas_aged" for the whole country);
-    - the value of another of the fact's dimensions, with the same label (the
-      LIHEAP total's row is "state_programs", its administering entity).
+    - the same id in another case, under the same label ("a038rc" for
+      "A038RC");
+    - the fact's area, then the value ("hawaii_aged" for "aged"). The whole
+      country's area is its name or "all_areas", which no smaller area can use;
+    - the id and label of the dimension that ``_ROW_NAMED_AFTER_DIMENSION``
+      pairs with this one ("state_programs" for "liheap").
 
     A row name that the fact's own ``dimension_value_labels`` list as another
-    value of the dimension never fits.
+    value of the dimension never fits, even if its entry there is empty.
     """
 
-    if (
-        _nested_mapping_value(
-            fact, "dimension_value_labels", dimension_id, row_value_id
-        )
-        is not None
-    ):
+    listed = _mapping_value(fact, "dimension_value_labels", dimension_id)
+    if isinstance(listed, Mapping) and row_value_id in listed:
         return False
+    row_label = _str_at(fact, "layout", "groupby_value_label").strip()
     if row_value_id.casefold() == measured_value_id.casefold():
-        return True
+        return bool(row_label) and _fact_dimension_value_labels(
+            fact, dimension_id, measured_value_id
+        ) == {row_label}
     area = re.sub(
         r"[^a-z0-9]+", "_", _str_at(fact, "geography", "name").casefold()
     ).strip("_")
-    areas = {area} if area else set()
+    areas = {area} - {"", "all_areas"}
     if _str_at(fact, "geography", "level") == "country":
         areas.add("all_areas")
     if row_value_id in {f"{area}_{measured_value_id}" for area in areas}:
         return True
-    row_label = _str_at(fact, "layout", "groupby_value_label").strip()
-    return bool(row_label) and any(
-        str(other_id) != dimension_id
-        and _dimension_value_id(value) == row_value_id
-        and _fact_dimension_value_labels(fact, str(other_id), row_value_id)
-        == {row_label}
-        for other_id, value in _dimensions(fact).items()
+    dimensions = _dimensions(fact)
+    other_id = _ROW_NAMED_AFTER_DIMENSION.get(dimension_id)
+    return (
+        bool(row_label)
+        and other_id in dimensions
+        and _dimension_value_id(dimensions[other_id]) == row_value_id
+        and _fact_dimension_value_labels(fact, other_id, row_value_id) == {row_label}
     )
 
 
@@ -2201,8 +2209,9 @@ def _common_dimensions(
     """Return the dimensions whose value every fact shares under one name.
 
     Facts from different rows of one table can still share what they measure:
-    "hawaii_aged" and "ohio_aged" are both "aged". Facts from one row share its
-    name. The order of the facts never matters.
+    "hawaii_aged" and "ohio_aged" are both "aged". Facts whose rows have one
+    name take it if they share it. Otherwise the dimension takes the shared name
+    that sorts first, so the order of the facts never matters.
     """
 
     if not facts:

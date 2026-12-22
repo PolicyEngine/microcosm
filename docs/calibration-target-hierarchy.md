@@ -109,18 +109,27 @@ metadata, not hints for constructing display text.
 - A merged dimension can have two value ids on one fact: its row in the source
   table (`layout.groupby_value_id`, such as `hawaii_aged`) and what the fact
   measures (`dimensions`, such as `aged`). The fact must show how the two
-  relate, or compilation fails. It can do so in three ways: the ids differ only
-  in case (`a038rc`, `A038RC`); the row's id is the fact's area, or `all_areas`
-  for the whole country, then the measured value; or the row's id and label are
-  those of another of the fact's dimensions. A fact whose own
-  `dimension_value_labels` list the row's id as another value always fails.
-- Every fact that supplies a target's hierarchy must label both ids, and the
-  target takes the row's. A Microcosm-derived fact copies its source row's
-  layout but describes another value, so the target takes its `dimensions`
-  value.
+  relate, or compilation fails. It can do so in three ways:
+  - the ids differ only in case and have the same label (`a038rc`, `A038RC`);
+  - the row's id is the fact's area, then the measured value. For the whole
+    country the area is its name or `all_areas`;
+  - the row's id and label are those of the dimension paired with this one in
+    `_ROW_NAMED_AFTER_DIMENSION`. The only pair is `program`, named after
+    `administering_entity`.
+
+  A fact whose own `dimension_value_labels` list the row's id as another value
+  always fails.
+- That comparison covers the facts that supply a target's hierarchy and every
+  fact of a target built from more than one. A target with one fact and no
+  hierarchy isn't checked. A Microcosm-derived fact copies its source row's
+  layout but can describe another value, so its two ids aren't compared, and the
+  target takes the `dimensions` value where there is one.
+- Every fact that supplies a target's hierarchy must label both ids. A target
+  from one fact takes the row's id and label.
 - A multi-fact aggregate inherits only dimensions present with the same value
   on every member fact, by either id. Facts from the rows `hawaii_aged` and
-  `ohio_aged` share `aged`. The ids of dimensions that vary across every fact
+  `ohio_aged` share `aged`. If the rows' ids differ and the facts share more
+  than one id, the target takes the one that sorts first. The ids of dimensions that vary across every fact
   the target's value uses are serialized in
   `metadata.ledger_aggregation_varying_dimensions` as provenance. The key is
   absent when none vary.
