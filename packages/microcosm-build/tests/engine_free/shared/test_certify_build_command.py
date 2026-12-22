@@ -509,6 +509,38 @@ def test_a_uk_build_whose_progress_uploads_never_arrived_is_refused_before_certi
     assert not paths.release_dir.parent.exists()
 
 
+def test_a_certification_stopped_by_a_check_stage_exits_naming_the_entry(tmp_path):
+    """The UK certifier stops with ``StageBlockedError`` when an entry of
+    its own checks or of the national checks blocks (2.1 · 1); the command
+    exits with that stop's message, as it did with the certifier's
+    ``SystemExit``, not with a traceback, and assembles nothing."""
+    from microcosm.build.check_run import StageBlockedError
+
+    paths = _uk_cut(tmp_path)
+    stopped = StageBlockedError(
+        "national_release.final",
+        ["[uk_national_score_receipt] the score receipt is missing"],
+        paths.build_files / "national_release.check_results.json",
+    )
+
+    def certify(inputs):
+        raise stopped
+
+    with pytest.raises(SystemExit) as refused:
+        certify_build.certify_uk_build(
+            paths.cut,
+            certify=certify,
+            assemble=lambda argv: pytest.fail("assembled a refused build"),
+        )
+
+    message = str(refused.value.code)
+    assert message.startswith("error: Checks stopped the build at stage ")
+    assert "national_release.final" in message
+    assert "[uk_national_score_receipt] the score receipt is missing" in message
+    assert refused.value.__cause__ is stopped
+    assert not paths.release_dir.parent.exists()
+
+
 def test_an_existing_release_folder_is_refused_before_certification(
     tmp_path: Path,
 ) -> None:
