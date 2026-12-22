@@ -350,8 +350,10 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         # 3.1 times this row's target. No escape for a file that improves on
         # its incumbent, because the incumbent may be one of them.
         #
-        # It names the tax year 2023 row only. The releases that carry the tax
-        # year 2022 row were published before this entry, and some miss it. It
+        # It names the tax year 2023 row only, so it doesn't reach back to the
+        # releases that carry the tax year 2022 row. One release published
+        # before this entry, f50bd5d-36d85b031e01, carries the 2023 row at 3.1
+        # times its target, and it fails if it is validated again. The entry
         # isn't required, so the publication contract passes a release without
         # the row. The builder's gate still fails a national build without it.
         max_abs_relative_error=0.25,
