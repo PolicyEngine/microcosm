@@ -8,7 +8,7 @@ Gate evaluation and persistence use the shared battery and graph artifacts.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
@@ -17,7 +17,7 @@ import numpy as np
 from scipy import sparse
 
 from microcosm.build.country_spec import GatesManifest, load_country_spec
-from microcosm.build.gate_battery import EvidenceContext
+from microcosm.build.gate_battery import EvidenceContext, GateOutcome
 from microcosm.build.uk_runtime.calibration_run import (
     uk_aggregate_admin_totals,
     uk_cgt_projection_artifact,
@@ -341,30 +341,32 @@ def build_full_gate_context(
 
 
 def classify_full_gate_outcomes(
-    report,
+    outcomes: Iterable[GateOutcome],
     *,
     sample_fraction: float,
     release_candidate: bool,
 ) -> dict[str, object]:
     """Preserve declaration enforcement and the existing local export exception.
 
-    The combined driver exports a diagnostic candidate after failures of its
-    five local fit/support/weight checks, but stops on a non-passing geography
-    ladder check. Below f100 those five checks are recorded without
-    enforcement. The local BRMA domain recheck retired when the dense line
-    took its areas from the spine, whose transferred gate checks the column
-    (``uk_brma_enum_domain``, microcosm#931).
+    ``outcomes`` are the outcomes of one or more stages, as a stage run
+    returns them. The combined driver exports a diagnostic candidate after
+    failures of its five local fit/support/weight checks, but stops on a
+    non-passing geography ladder check. Below f100 those five checks are
+    recorded without enforcement. The local BRMA domain recheck retired when
+    the dense line took its areas from the spine, whose transferred gate
+    checks the column (``uk_brma_enum_domain``, microcosm#931).
     All newly included national/source checks keep the shared battery's own
     BLOCKS_ARTIFACT policy, including its declared missing-evidence rules.
     """
     from microcosm.build.gate_battery import (
-        GatePhaseReport,
         GateStatus,
+        blocking_outcomes,
         part_manifest,
     )
 
-    if not isinstance(report, GatePhaseReport):
-        raise TypeError("Classify a validated GatePhaseReport, not unbound JSON.")
+    outcomes = tuple(outcomes)
+    if not all(isinstance(outcome, GateOutcome) for outcome in outcomes):
+        raise TypeError("Classify validated GateOutcome objects, not unbound JSON.")
     if not 0.0 < sample_fraction <= 1.0:
         raise ValueError("sample_fraction must be in (0, 1].")
     structural_local = {"uk_local_geography_ladder_post_calibration"}
@@ -374,10 +376,10 @@ def classify_full_gate_outcomes(
     } - structural_local
     blocking = {
         outcome.entry.id
-        for outcome in report.blocking_outcomes(release_candidate=release_candidate)
+        for outcome in blocking_outcomes(outcomes, release_candidate=release_candidate)
     }
     stop, exported_failures, unenforced, diagnostic = [], [], [], []
-    for outcome in report.outcomes:
+    for outcome in outcomes:
         gate_id = outcome.entry.id
         if gate_id in structural_local and outcome.status is not GateStatus.PASSED:
             stop.append(gate_id)

@@ -704,7 +704,7 @@ def _full_gate_enforcement(document: Mapping, stage_reports, *, step: str):
     reports.extend(stage_reports)
     classifications = [
         classify_full_gate_outcomes(
-            item,
+            item.outcomes,
             sample_fraction=document["sample_fraction"],
             release_candidate=document["release_candidate"],
         )
