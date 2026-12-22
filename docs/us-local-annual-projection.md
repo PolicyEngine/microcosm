@@ -131,8 +131,8 @@ any value's share.
 Every projected year is a forecast from the 2024 base. That includes 2026,
 and 2027 is three years after the base year.
 
-Static aging changes nothing else. Every column the year's uprating did not
-factor is checked equal to the base's, in value and dtype, before the year is
+Static aging changes nothing else. Apart from the household weights, every
+column the year's uprating did not factor is checked equal to the base's, in value and dtype, before the year is
 written. That covers ids, memberships, every geography column (`state_fips`,
 `county_fips`, `county_fips_2023`, `congressional_district_geoid`, `puma`,
 `block_geoid`, `tract_geoid`, `place_fips`, `sldu`, `sldl`, `cbsa_code`) and
@@ -257,10 +257,12 @@ step.
    its receipts. It cannot establish whether the target method is right.
    The runner checks the H5 and receipt digests, stored and native-loader
    years, all six fixed tables, column order, dtypes, row counts, metadata and root
-   attributes. A projected year must store each factored column as
-   float64, which is what the builder's `apply_scale` returns, and every
-   other column in the base's dtype. The evidence lists each factored
-   column that the base stores in another dtype under `schema.promoted`.
+   attributes. It reads which columns scale, and by which series, from the
+   installed US model, and refuses a receipt that names any others. A
+   projected year must store each of those columns as float64, which is
+   what the builder's `apply_scale` returns, and every other column in the
+   base's dtype. The evidence lists each scaled column that the base
+   stores in another dtype under `schema.promoted`.
    The runner counts people at their
    household weights, derives targets from the pinned population series
    and checks every original cell against the receipt, including cells

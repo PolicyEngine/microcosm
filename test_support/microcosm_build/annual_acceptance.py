@@ -9,7 +9,7 @@ from test_support.microcosm_build import us_annual_local as aging
 from test_support.microcosm_data import local_annual as local
 
 
-def _signed_uprating(columns, years, *, system):
+def signed_uprating(columns, years, *, system):
     """Put the aggregate series on the column with both gains and losses."""
     totals, indices, mapping = aging.uprating_map(columns, years, system=system)
     wages, business = aging.MONETARY
@@ -42,6 +42,9 @@ def acceptance_inputs(
         )
     frame = aging.local_frame(households)
     if person_dtypes:
+        # A column the builder only carries, such as a survey vintage.
+        if "source_year" in person_dtypes:
+            frame.person["source_year"] = 2024
         for column, dtype in person_dtypes.items():
             frame.person[column] = frame.person[column].astype(dtype)
         assert dict(frame.person.dtypes[list(person_dtypes)]) == person_dtypes
@@ -55,7 +58,7 @@ def acceptance_inputs(
 
     with monkeypatch.context() as patch:
         aging.install_engine_stand_ins(patch)
-        patch.setattr(annual, "uprating_series", _signed_uprating)
+        patch.setattr(annual, "uprating_series", signed_uprating)
         patch.setattr(
             local,
             "write_local_h5",

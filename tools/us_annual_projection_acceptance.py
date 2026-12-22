@@ -381,11 +381,25 @@ def _base_schema(args, base, schema):
                 raise ValueError(f"Base {name} differs from schema manifest")
 
 
-def _check_dtypes(schema: dict, original: dict, factors: dict) -> None:
-    """Require the base's dtypes, with float64 for each factored column.
+def _uprated_columns(columns: dict, base_year: int, year: int) -> dict[str, str]:
+    """The column to series mapping the installed model gives the builder.
+
+    ``_simulate`` refuses an installed model that isn't the projection's.
+    """
+    _, _, mapping = aging.uprating_series(
+        [name for names in columns.values() for name in names],
+        (base_year, year),
+        system=None,
+    )
+    return mapping
+
+
+def _check_dtypes(schema: dict, original: dict, uprated: dict) -> None:
+    """Require the base's dtypes, with float64 for each column the model uprates.
 
     The builder scales through ``apply_scale``, which returns float64 whatever
-    the base stores. Any other change of dtype is refused.
+    the base stores. ``uprated`` comes from the model, never from the receipt,
+    so a receipt can't excuse any other change of dtype.
     """
     schema["promoted"] = promoted = []
     wrong = []
@@ -393,13 +407,14 @@ def _check_dtypes(schema: dict, original: dict, factors: dict) -> None:
         for name, stored, base in zip(
             columns, schema["dtypes"][entity], original["dtypes"][entity], strict=True
         ):
-            if stored != ("float64" if name in factors else base):
-                wrong.append(f"{entity}.{name} {base} to {stored}")
+            expected = "float64" if name in uprated else base
+            if stored != expected:
+                wrong.append(f"{entity}.{name} is {stored}, expected {expected}")
             elif stored != base:
                 promoted.append({"entity": entity, "column": name, "base": base})
     if wrong:
         raise ValueError(
-            f"Stored dtypes differ from the base in {len(wrong)} columns, "
+            f"Stored dtypes are wrong in {len(wrong)} columns, "
             f"starting with {', '.join(wrong[:5])}"
         )
 
@@ -410,7 +425,7 @@ def _schema(
     entry: dict,
     schema: dict,
     original: dict | None,
-    receipt: dict | None = None,
+    uprated: dict | None = None,
 ):
     from microcosm.build.us_runtime import h5_io
 
@@ -445,8 +460,7 @@ def _schema(
         for field in ("root_attributes", "rows", "columns"):
             if schema[field] != original[field]:
                 raise ValueError(f"Stored {field} differ from the base")
-        factors = (receipt or {}).get("factors")
-        _check_dtypes(schema, original, factors if isinstance(factors, dict) else {})
+        _check_dtypes(schema, original, uprated or {})
     return tables
 
 
@@ -479,14 +493,17 @@ def _measure_files(args, manifest, paths, receipts, evidence):
                     f"Expected {year}, stored {result['stored']}, native {result['native']}"
                 )
 
+        uprated = None
         with _check(checks, "schema") as schema:
+            if base_schema is not None:
+                uprated = _uprated_columns(base_schema["columns"], base_year, year)
             tables = _schema(
                 path,
                 year,
                 manifest["artifacts"][row["dataset"]],
                 schema,
                 base_schema,
-                receipts.get(year),
+                uprated,
             )
             if year == base_year:
                 _base_schema(args, evidence["base"], schema)
@@ -511,6 +528,10 @@ def _measure_files(args, manifest, paths, receipts, evidence):
                 require_no_skipped_cells=args.require_no_skipped_cells,
             )
         with _check(checks, "input_aggregates") as result:
+            if receipt is not None and receipt.get("column_series") != uprated:
+                raise ValueError(
+                    "Receipt column_series differs from the model's uprating map"
+                )
             check_aggregates(
                 base_tables,
                 tables,

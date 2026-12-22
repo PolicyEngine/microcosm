@@ -12,7 +12,10 @@ from hypothesis import strategies as st
 
 from microcosm.data.annual_projections import validate_annual_projection_extension
 from microcosm.data.contract import US_LOCAL_ANNUAL_RELEASE_ID
-from test_support.microcosm_build.annual_acceptance import acceptance_inputs
+from test_support.microcosm_build.annual_acceptance import (
+    acceptance_inputs,
+    signed_uprating,
+)
 from test_support.microcosm_data.local_annual import (
     ACCEPTANCE_CHECKS,
     LOCAL_DATASET_KEY,
@@ -62,6 +65,7 @@ def inputs(tmp_path, monkeypatch, sample):
             )
 
     monkeypatch.setattr(runner, "check_runtime", runtime)
+    monkeypatch.setattr(runner.aging, "uprating_series", signed_uprating)
     monkeypatch.setattr(
         runner,
         "native_year",
@@ -478,8 +482,8 @@ def test_recheck_both_measures_files_after_simulation(
     ("edit", "check", "reason"),
     [
         ("reorder", "schema", "order"),
-        ("retype", "schema", "person.age int64 to float64"),
-        ("narrow", "schema", "employment_income_before_lsr float64 to float32"),
+        ("retype", "schema", "person.age is float64, expected int64"),
+        ("narrow", "schema", "_before_lsr is float32, expected float64"),
         ("period", "year", "2025"),
         ("attribute", "schema", "root_attributes"),
         ("weight", "demographics", "achieved"),
@@ -545,7 +549,45 @@ def test_factored_columns_may_only_widen_to_float64(inputs, capsys):
         store.put("person", people.astype(_PROMOTED), format="fixed")
     _repin(inputs)
     evidence = _refused(inputs, capsys, "schema", "in 2 columns")
+    assert (
+        "is int64, expected float64"
+        in (evidence["years"]["2026"]["checks"]["schema"]["error"])
+    )
     assert evidence["years"]["2027"]["checks"]["schema"]["status"] == "passed"
+
+
+@pytest.mark.parametrize(
+    "sample",
+    [
+        {"person_dtypes": {"source_year": "int64"}},
+        {"person_dtypes": {"source_year": "float64"}},
+    ],
+    indirect=True,
+    ids=["int64", "float64"],
+)
+def test_receipt_cannot_make_a_column_scalable(inputs, capsys):
+    """The model decides what scales, however consistent the receipt is."""
+    column = "source_year"
+    path = inputs["candidate"] / "projection_2026.json"
+    receipt = read_json(path)
+    levels = receipt["indices"]["cpi"]
+    factor = levels["2026"] / levels["2024"]
+    receipt["factors"][column] = factor
+    receipt["column_series"][column] = "cpi"
+    write_json(path, receipt)
+    with pd.HDFStore(inputs["candidate"] / f"{projected_key(2026)}.h5", "a") as store:
+        people = store["person"]
+        widened = people[column].dtype != "float64"
+        people[column] = people[column].astype("float64") * factor
+        store.put("person", people, format="fixed")
+    _repin(inputs)
+    _repin(inputs, receipt=True)
+    if widened:
+        _refused(
+            inputs, capsys, "schema", f"person.{column} is float64, expected int64"
+        )
+    else:
+        _refused(inputs, capsys, "input_aggregates", "differs from the model")
 
 
 @pytest.mark.parametrize("limit", [0.5, math.nextafter(0.5, 0)])

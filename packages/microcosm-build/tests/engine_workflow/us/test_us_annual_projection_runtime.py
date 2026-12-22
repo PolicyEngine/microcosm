@@ -94,12 +94,22 @@ def test_misaligned_base_cannot_supply_the_2025_extension(tmp_path):
 
 
 def test_runner_scores_base_and_projections_on_installed_engine(tmp_path, monkeypatch):
-    from test_support.microcosm_build.annual_acceptance import acceptance_inputs
+    from test_support.microcosm_build.annual_acceptance import (
+        acceptance_inputs,
+        signed_uprating,
+    )
     from test_support.microcosm_data.local_annual import read_json, write_json
     from tools import us_annual_projection_acceptance as runner
 
-    # The synthetic builder uses placeholder versions. Give the local release
-    # and its candidate the versions being exercised here. No runtime mocks.
+    # The installed model scales pay, never an age or a survey vintage.
+    pay = {"employment_income_before_lsr", "self_employment_income_before_lsr"}
+    columns = {"person": [*sorted(pay), "age", "source_year", "person_id"]}
+    assert set(runner._uprated_columns(columns, 2024, 2026)) == pay
+
+    # The synthetic builder uses its own uprating map and placeholder versions.
+    # Give the runner that map, and the local release and its candidate the
+    # versions being exercised here. No runtime mocks.
+    monkeypatch.setattr(runner.aging, "uprating_series", signed_uprating)
     files = acceptance_inputs(tmp_path, monkeypatch)
     release_path = files["base"] / "release_manifest.json"
     manifest_path = files["candidate"] / "annual_manifest.json"
