@@ -119,6 +119,7 @@ from microcosm.build.us_runtime.acs_transfer_bank import AcsTransferTargetBankSt
 from microcosm.build.us_runtime.asec_checkpoint import (
     load_asec_raw_stage_checkpoint,
 )
+from microcosm.build.us_runtime.battery_bindings import us_part_manifest
 from microcosm.build.us_runtime.block_location import (
     US_BLOCK_LOCATION_RULE_ID,
     US_LOCATION_RULE_BLOCK_V1,
@@ -149,7 +150,6 @@ from microcosm.build.us_runtime.eligibility_inputs import (
     US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS,
     US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS,
 )
-from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 from microcosm.build.us_runtime.gate_shadow import (
     GATE_BATTERY_SHADOW_DIRECTORY,
     GateBatteryShadow,

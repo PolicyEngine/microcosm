@@ -1,5 +1,5 @@
-"""Loaders for the ACS local release chain's two tools, and the gate battery
-the release tool's stages arm.
+"""Loaders for the ACS local release chain's two tools, and the check runs the
+release tool's steps open.
 
 ``tools/`` is not a package, so tests in more than one category load the
 tools by path through these helpers.
@@ -12,8 +12,12 @@ from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
+from typing import TYPE_CHECKING
 
 from test_support.paths import paths_for
+
+if TYPE_CHECKING:
+    from microcosm.build.check_run import CheckRun
 
 _TOOLS = paths_for("microcosm-build").repository / "tools"
 
@@ -39,58 +43,16 @@ def load_staging_builder_module() -> ModuleType:
 
 
 # ---------------------------------------------------------------------------
-# The release tool's gate battery (the local part of us/checks.json)
+# The release tool's check runs (the local part of us/checks.json)
 # ---------------------------------------------------------------------------
-
-#: Which tool stage evaluates each ``local`` entry (qa evaluates none). The
-#: block location runs only on block_v1 staging.
-US_LOCAL_STAGE_ENTRIES: Mapping[str, tuple[str, ...]] = {
-    "materialize": (
-        "us_local_hours_materialize",
-        "us_local_self_employment_identity_materialize",
-        "us_local_ssi_medicaid_take_up_materialize",
-        "us_local_aca_take_up_materialize",
-        "us_local_snap_take_up_materialize",
-    ),
-    "calibrate": (
-        "us_local_hours_calibrate",
-        "us_local_self_employment_identity_calibrate",
-    ),
-    "finalize": (
-        "us_local_hours_finalize",
-        "us_local_puma_ladder",
-        "us_local_block_location",
-        "us_local_hours_worked",
-        "us_local_take_up",
-        "us_local_immigration",
-        "us_local_work_disability",
-        "us_local_income_transfer",
-        "us_local_ssi_disability",
-        "us_local_ssi_medicaid_take_up_finalize",
-        "us_local_receipt_anchors",
-        "us_local_esi_premiums_signal",
-        "us_local_esi_premiums_anchor",
-        "us_local_spm_units",
-        "us_local_reviewed_fill_consumers_finalize",
-        "us_local_district_ess_collapse",
-    ),
-    "package": (
-        "us_local_stored_inputs",
-        "us_local_work_experience_inputs",
-        "us_local_spm_measurement",
-        "us_local_hours_package",
-        "us_local_self_employment_identity_package",
-        "us_local_reviewed_fill_consumers_package",
-    ),
-}
 
 
 def passing_self_employment_identity(*_args, **_kwargs):
     """A stand-in for the release tool's ``_require_acs_self_employment_identity``
     in a test whose fixture it does not check.
 
-    A passing verdict, since the gate battery's binding of the check reads
-    its result: a stand-in that returns nothing fails the entry closed.
+    A passing verdict, since the binding of the check reads its result: a
+    stand-in that returns nothing fails the entry closed.
     """
 
     from microcosm.build.gates import GateResult
@@ -104,7 +66,7 @@ def _passing_registry():
 
     from microcosm.build.gate_battery import FunctionBinding
     from microcosm.build.gates import GateResult
-    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
+    from microcosm.build.us_runtime.battery_bindings import us_part_manifest
 
     entries = us_part_manifest("local").gates
     keys = frozenset(key for entry in entries for key in entry.parameters)
@@ -121,89 +83,85 @@ def _passing_registry():
     }
 
 
-def save_passing_local_gate_outcomes(
+def save_passing_local_check_results(
     checkpoint_dir: Path | str,
-    stages: Iterable[str] = ("materialize", "calibrate", "finalize"),
+    steps: Iterable[str] = ("materialize", "calibrate", "finalize"),
     *,
     block_v1: bool = False,
 ) -> None:
-    """Save, under ``checkpoint_dir``, the gate outcomes ``stages`` save when
-    every gate they evaluate passes, as each stage process would.
+    """Save, under ``checkpoint_dir``, the check results ``steps`` save when
+    every check they run passes, as each step's process would.
 
-    A test that runs a later stage on a checkpoint whose earlier stages it
-    never ran calls it, since a full build cannot ship without them.
-    ``block_v1`` is the staging's location rule: on legacy staging finalize
-    does not evaluate the block location.
+    A test that runs a later step on a checkpoint whose earlier steps it never
+    ran calls it, since a full build cannot ship without them. ``block_v1`` is
+    the staging's location rule: on legacy staging finalize does not run the
+    block location.
     """
 
-    from microcosm.build.gate_battery import EvidenceContext
-    from microcosm.build.us_runtime.gate_enforcement import (
-        USGateEnforcement,
-        gate_battery_report_path,
-        stage_outcomes_path,
-        us_part_manifest,
+    from microcosm.build.check_run import (
+        CHECK_RESULTS_FILENAME,
+        STEP_CHECK_RESULTS_DIRECTORY,
+        open_check_run,
+        run_stage,
     )
+    from microcosm.build.us_runtime.battery_bindings import us_part_manifest
     from microcosm.data.contract import US_LOCAL_RELEASE_ID
+    from test_support.microcosm_build.us_local_check_places import (
+        US_LOCAL_FINALIZE_STAGE,
+        step_stages,
+    )
 
-    for stage in stages:
-        battery = USGateEnforcement(
+    conditions = {"staging_location_rule_block_v1": block_v1}
+    directory = Path(checkpoint_dir)
+    for step in steps:
+        with open_check_run(
             us_part_manifest("local"),
-            part="local",
+            "local",
             release_id=US_LOCAL_RELEASE_ID,
-            report_path=gate_battery_report_path(checkpoint_dir, "local"),
+            results_path=directory / CHECK_RESULTS_FILENAME,
+            save_path=directory / STEP_CHECK_RESULTS_DIRECTORY / f"{step}.json",
             registry=_passing_registry(),
             release_candidate=True,
-            conditions={"staging_location_rule_block_v1": block_v1},
-        )
-        battery.evaluate(
-            [
-                entry_id
-                for entry_id in US_LOCAL_STAGE_ENTRIES[stage]
-                if block_v1 or entry_id != "us_local_block_location"
-            ],
-            EvidenceContext(),
-        )
-        battery.save_outcomes(stage_outcomes_path(checkpoint_dir, stage))
+            conditions=conditions,
+        ) as check_run:
+            finalize = step == "finalize"
+            for stage in step_stages(step, conditions):
+                run_stage(
+                    stage, decide_at=US_LOCAL_FINALIZE_STAGE if finalize else None
+                )
+            if finalize:
+                run_stage(US_LOCAL_FINALIZE_STAGE)
+            check_run.save()
 
 
 @contextmanager
-def armed_local_gate_battery(
+def open_local_check_run(
     tool: ModuleType,
     directory: Path | str,
     *,
     release_candidate: bool = False,
     block_v1: bool = False,
     waivers: Mapping[str, tuple[str, ...]] | None = None,
-) -> Iterator[object]:
-    """Arm a ``local`` gate battery over ``tool``'s gates, for a test that
-    calls one of its gate sites outside the stage that arms one.
+) -> Iterator[CheckRun]:
+    """Open a ``local`` check run over ``tool``'s checks, for a test that calls
+    one of its check places outside the step that opens one.
 
-    A sample build by default, so an entry the call gives no evidence does
-    not stop it; its report goes under ``directory``. Each entry is
-    evaluated once per battery, so a test that calls a site again arms a
-    new one.
+    A sample build by default, so a stage the call leaves out does not stop
+    it; its results go under ``directory``. Each stage runs once per check
+    run, so a test that calls a place again opens a new one.
     """
 
-    from microcosm.build.check_registry import check_bindings
-    from microcosm.build.us_runtime.gate_enforcement import (
-        USGateEnforcement,
-        active_gate_enforcement,
-        gate_battery_report_path,
-        us_part_manifest,
-    )
+    from microcosm.build.check_run import CHECK_RESULTS_FILENAME, open_check_run
+    from microcosm.build.us_runtime.battery_bindings import us_part_manifest
 
-    gates = us_part_manifest("local")
-    battery = USGateEnforcement(
-        gates,
-        part="local",
+    with open_check_run(
+        us_part_manifest("local"),
+        "local",
         release_id=tool.US_LOCAL_RELEASE_ID,
-        report_path=gate_battery_report_path(directory, "local"),
-        registry=check_bindings(
-            "us", checks={entry.gate for entry in gates.gates}, tool=vars(tool)
-        ),
+        results_path=Path(directory) / CHECK_RESULTS_FILENAME,
+        tool=vars(tool),
         release_candidate=release_candidate,
         conditions={"staging_location_rule_block_v1": block_v1},
         waivers=waivers,
-    )
-    with active_gate_enforcement(battery):
-        yield battery
+    ) as check_run:
+        yield check_run
