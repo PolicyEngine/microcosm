@@ -139,6 +139,11 @@ class HouseholdBatchFiles(Sequence):
 
     ``label`` names the work in refusals ("Post-export"), and ``writer`` the
     process that wrote the files ("scorer").
+
+    With ``required_free_bytes``, a directory whose file system has less free
+    space than that (``shutil.disk_usage``) is refused before the first batch
+    is asked for, so no file is written (tracker task 3.1 · 7); ``None``, the
+    default, checks nothing.
     """
 
     def __init__(
@@ -148,10 +153,19 @@ class HouseholdBatchFiles(Sequence):
         *,
         label: str,
         writer: str,
+        required_free_bytes: int | None = None,
     ) -> None:
         self.directory = Path(directory)
         self.label = label
         self.writer = writer
+        if required_free_bytes is not None:
+            free_bytes = shutil.disk_usage(self.directory).free
+            if free_bytes < required_free_bytes:
+                raise HouseholdBatchFileError(
+                    f"{label} batch files need {int(required_free_bytes):,} bytes "
+                    f"free, and {self.directory} has {int(free_bytes):,}; no batch "
+                    "file was written."
+                )
         files: list[tuple[Path, str]] = []
         # A plain counter, not enumerate: enumerate keeps the tuple it last
         # returned, and so the last batch, until it is asked for the next.
