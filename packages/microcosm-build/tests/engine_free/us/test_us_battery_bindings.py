@@ -91,13 +91,13 @@ PART_PINS: dict[str, dict[str, str]] = {
         # Moved by the housing gate's two owner property tax bands
         # (microcosm#2242).
         "gates_manifest_sha256": (
-            "82a93d3db3502f89bc728432119b8ded9b72479d0388ae133c68a69dc5191393"
+            "ffd3a49a703570e6702d4037c44ed9980576a6e4eba2c7f6bf678dceda853c77"
         ),
         "policy_sha256": (
-            "01ce79f94d949bc7ed888b85125a55f52f5d18bb4e3e8beb34d460a0f0e106f6"
+            "0dde56950dd74f8b2996081951ac938ee52fb81fbbc894344ba04b7e65a582b2"
         ),
         "spec_fingerprint": (
-            "7da031fb23189caac85251f32ff3a917ef2b19997b6d0bae054a4dd9046007cd"
+            "438cac9dd376135ee53e38053e601c0973bc57271c5d21f0e355ac40768995f2"
         ),
     },
     "pool": {
@@ -141,13 +141,13 @@ PART_PINS: dict[str, dict[str, str]] = {
         # Moved by the housing gate's two owner property tax bands
         # (microcosm#2242).
         "gates_manifest_sha256": (
-            "c156f98f21bf94453d06ea8731630ca1d8b26662521810364097aab34ff47e53"
+            "01f41bdb761a9509160b664d8441be4d75f3d702d61ab274a2aaf24eed192e1d"
         ),
         "policy_sha256": (
-            "e919387ad32cf5e6474f4c002fed09f58e5d12672b4d80857b8d580d4e7dcd56"
+            "b9a7470d7ddc58574381677f91cca067175942d0fdf9a0cd66cc62d2b03687a6"
         ),
         "spec_fingerprint": (
-            "b39d5905dc4fcf459bae74d82fa21e1b54984c15f80bd5bd22c376bcd41bf10f"
+            "ad71b485addd92074201a82522d24f4734be22ced559f572ddf90e690f35265e"
         ),
     },
     "local": {

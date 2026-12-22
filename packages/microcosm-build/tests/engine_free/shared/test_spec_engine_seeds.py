@@ -636,7 +636,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # QRF seed site's rng_version names the installed scikit-learn.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "2e7ad224e24ea6beb6479a2cfcc6e54bf4097516ce937909a605155e81bd5e08"
+        == '8337817b7618eaa5d47d56c378b5e9134e229fad6e5e2d20491cfdac6bcbde54'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
