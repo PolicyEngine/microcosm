@@ -1060,6 +1060,14 @@ def selected_resources(value):
     return set()
 
 
+def selects_part(value):
+    """Whether a parameter selects a path inside an approved reference file."""
+    if isinstance(value, dict) and "resource" in value:
+        approved = selected_resources(value) & set(CALIBRATION_REFERENCES)
+        return bool(approved and value.get("path"))
+    return isinstance(value, list | tuple) and any(map(selects_part, value))
+
+
 def fact_keys(entry):
     """Every fact and semantic key that one resolved_reads entry lists."""
     return {
@@ -1079,9 +1087,9 @@ def check_comparison_ancestry(graph, documents):
 
     The shared compiler takes many names and selectors for one fact, so this
     doesn't try to list them. A node that calibration waits for may take
-    references only from CALIBRATION_REFERENCES, by selection or as content equal
-    to the packaged file. Any other resource it selects is opened and must hold
-    none. check_calibration_reads then checks what the approved rows read.
+    references only from CALIBRATION_REFERENCES, by selecting the whole file or as
+    content equal to it. Any other resource it selects is opened and must hold
+    none. check_calibration_reads then checks what the approved files hold.
     """
     reads = read("reference_inventory")["resolved_reads"]
     facts = {
@@ -1117,6 +1125,12 @@ def check_comparison_ancestry(graph, documents):
                     "with the calibrated model, so nothing that can move its weights "
                     "may hold them."
                 )
+        # A part could be a second document that check_calibration_reads never sees.
+        if selects_part(list(params.values())):
+            raise ValueError(
+                f"{row['id']} selects part of an approved reference file, and "
+                "calibration waits for it. It must select the whole file."
+            )
         if carries_other_references(held):
             raise ValueError(
                 f"{row['id']} holds references that aren't a whole approved file, "
@@ -1167,11 +1181,12 @@ def reviewed_reads(row, reference_set, entries):
 
 
 def check_calibration_reads(documents, compared, inventory):
-    """Refuse an active calibration-side row that reads a compared fact.
+    """Refuse an approved file that reads or names a compared fact.
 
     ``documents`` are the approved files, ``compared`` the holdouts and
     diagnostics. A parked compared row counts, because activating it must not
-    reveal that calibration has already read its fact.
+    reveal that calibration has already read its fact. The inventory covers what
+    an active row reads. No other text in the file may hold a compared key.
     """
     entries = {
         (entry["reference_set"], entry["name"]): entry
@@ -1191,6 +1206,24 @@ def check_calibration_reads(documents, compared, inventory):
                     f"{row['name']} runs before calibration and reads a fact that "
                     f"{names} compare with the calibrated model."
                 )
+        rest = {
+            **references,
+            "target_references": [
+                {
+                    key: value
+                    for key, value in row.items()
+                    if key not in ("ledger_selector", "value_operands")
+                }
+                for row in active_rows(references)
+            ],
+        }
+        text = json.dumps(rest)
+        if named := sorted(key for key in readers if key in text):
+            raise ValueError(
+                f"The {references['reference_set']} references name {named} outside "
+                "a selector or operand. Those facts are compared with the "
+                "calibrated model."
+            )
 
 
 def validate_money(graph, money, aging, year):
@@ -1363,11 +1396,17 @@ def pay_row_facts(references):
     ]
 
 
+#: What a pay row's metadata says about its decision, not about its facts.
+PAY_DECISION = ("activation_status", "method_card_status", "parking_reason")
+
+
 def apply_pay_run(name, references, selection, scenarios):
     """One pay run's precal references and band file, under the same switch.
 
     It starts from the packaged pay rows, the main run's, so no run builds on
-    another run's classes. Returns copies; its arguments don't change.
+    another run's classes. A run's rows take their decision labels and notes from
+    the main rows. Their selectors differ, so test_be_decided_rows still wants a
+    decision for each run. Returns copies; its arguments don't change.
     """
     if not pay_step_released(references, selection):
         raise ValueError(f"Pay run {name!r} is refused while the pay switch is off.")
@@ -1390,8 +1429,12 @@ def apply_pay_run(name, references, selection, scenarios):
             raise ValueError(f"Pay run {name!r} doesn't carry the five pay rows.")
         for index, row in enumerate(rows):
             if row["name"] in changed:
-                changed[row["name"]]["metadata"]["activation_status"] = "active"
-                rows[index] = changed[row["name"]]
+                made = rows[index] = changed[row["name"]]
+                made["notes"] = row["notes"]
+                for key in PAY_DECISION:
+                    made["metadata"].pop(key, None)
+                    if key in row["metadata"]:
+                        made["metadata"][key] = row["metadata"][key]
     bands = deepcopy({"map_bands": run["map_bands"], "tail": run["tail"]})
     return references, bands
 

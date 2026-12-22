@@ -1377,9 +1377,6 @@ def _pay_on(spec, run="main"):
             scenarios,
         )
         spec["resources"]["precal_references"] = document
-        for name in names:
-            metadata = _row(spec, "precal_references", name)["metadata"]
-            metadata["method_card_status"] = "adopted_d4552"
     return [_row(spec, "precal_references", name) for name in names]
 
 
@@ -1391,6 +1388,16 @@ _PAY_SETS = [
     "residents_low",
     "residents_high",
 ]
+
+
+@pytest.mark.parametrize("run", _PAY_SETS)
+def test_a_runs_pay_rows_carry_the_main_rows_decision(spec, run):
+    main = {row["name"]: row["notes"] for row in _pay_on(copy.deepcopy(spec))}
+    for row in _pay_on(spec, run):
+        assert row["metadata"]["activation_status"] == "active"
+        assert row["metadata"]["method_card_status"] == "adopted_d4552"
+        assert "parking_reason" not in row["metadata"]
+        assert row["notes"] == main[row["name"]]
 
 
 @pytest.mark.parametrize("run", _PAY_SETS)

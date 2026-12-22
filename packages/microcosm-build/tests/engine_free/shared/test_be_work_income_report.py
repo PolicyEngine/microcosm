@@ -654,7 +654,10 @@ def test_each_run_has_its_text():
         "residents_high": "people who work in Belgium and live abroad",
     }
     for name in ("residents_low", "residents_high"):
-        assert "per 1% of workers" in report.RUNS[name]["caveat"]
+        assert (
+            "1% of the 3,926,862 workers with known pay"
+            in (report.RUNS[name]["caveat"])
+        )
     uneven = report.RUNS["uneven_work_time"]
     assert "bonus is too high" in uneven["caveat"]
     assert "regroups the half-time workers into whole pay bands" in uneven["change"]
@@ -662,6 +665,10 @@ def test_each_run_has_its_text():
     # test_be_pay_map.py computes these figures.
     assert "synthetic example" in uneven["caveat"]
     assert "not a population estimate" in uneven["caveat"]
+    assert (
+        "equally weighted earners who all start with different pay"
+        in (uneven["caveat"])
+    )
     for figure in ("43,730.97", "42,847.63", "2.02%", "43,728.53", "0.01%"):
         assert figure in uneven["caveat"]
     assert "not bounds" in report.RUNS_BASIS

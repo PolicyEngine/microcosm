@@ -1282,6 +1282,65 @@ def test_part_of_an_approved_file_or_a_changed_one_is_refused(resource):
             _check_ancestry(graph)
 
 
+def _with_a_second_document():
+    """mass_references with calibration's rows nested in it, one of them swapped."""
+    mass, nested = _read("mass_references"), _read("target_references")
+    holdout = next(
+        row
+        for row in _COMPARED["holdout_references"]["target_references"]
+        if row["name"] == "fpb_net_mixed_income"
+    )
+    nested["target_references"][0]["ledger_selector"] = holdout["ledger_selector"]
+    return {**mass, "other": nested}
+
+
+def test_calibration_never_selects_part_of_an_approved_file(monkeypatch):
+    changed = _with_a_second_document()
+    _replace_documents(monkeypatch, {"mass_references": changed})
+    graph = _read("transport_graph")
+    _check_ancestry(graph)
+    part = builder.select("mass_references", "json", "other")
+    for name in ("be.targets.prepare", "be.targets.compile"):
+        for selection in (part, [part], {**part, "resource": "mass_references.json"}):
+            graph = _read("transport_graph")
+            _node(graph, name)["params"]["references"] = selection
+            with pytest.raises(
+                ValueError, match=f"{name} selects part of an approved reference file"
+            ):
+                _check_ancestry(graph)
+
+
+def test_an_approved_file_never_names_a_compared_fact():
+    """In a second document, in a label or inside other text."""
+    inventory = _read("reference_inventory")
+
+    def check(references):
+        builder.check_calibration_reads([references], _COMPARED, inventory)
+
+    for resource in builder.CALIBRATION_REFERENCES:
+        check(_read(resource))
+    with pytest.raises(ValueError, match="mass references name .* outside a selector"):
+        check(_with_a_second_document())
+    row = _COMPARED["holdout_references"]["target_references"][0]
+    (semantic,) = _COMPARED_ENTRIES[row["name"]]["semantic_facts"]
+    for key in (
+        row["ledger_selector"]["aggregate_fact_key"],
+        semantic["semantic_fact_key"],
+    ):
+        for value in (key, f"see {key}", json.dumps({"fact": key}), {key: 1}):
+            references = _read("target_references")
+            references["target_references"][0]["metadata"]["source_snapshot"] = value
+            with pytest.raises(ValueError, match=f"references name .*{key}"):
+                check(references)
+            references["target_references"][0]["metadata"]["activation_status"] = (
+                "parked"
+            )
+            check(references)
+            references["description"] = value
+            with pytest.raises(ValueError, match=f"references name .*{key}"):
+                check(references)
+
+
 def test_a_selected_resource_is_opened(monkeypatch):
     graph = _read("transport_graph")
     graph["nodes"].append(

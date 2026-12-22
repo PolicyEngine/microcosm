@@ -487,7 +487,7 @@ def test_distinct_pay_reproduces_the_class_shares_and_the_mean(facts):
 
 
 def test_the_uneven_run_lowers_pay_beyond_its_assumption(facts):
-    """A synthetic example with equal earners, not a population estimate.
+    """A synthetic example with distinct pay and equal weights, not an estimate.
 
     In the intended mixture a quarter of each class earns exactly half as much a
     year as the rest, and each class keeps its shape.

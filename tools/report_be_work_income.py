@@ -11,8 +11,9 @@ from __future__ import annotations
 import numpy as np
 
 DONOR = (
-    "The US donor puts some tax-return income on children and other dependents "
-    "(microcosm#2105) and holds too much self-employment income."
+    "The US donor gives some children and other dependents self-employment income, "
+    "mostly in its tax-return half. microcosm#2105 describes the same fault for "
+    "other income. We haven't compared the donor's total with a US one."
 )
 REUSES = "reuses our inputs"
 ROWS = {
@@ -122,7 +123,9 @@ TOTALS = {
     },
     "mean_pay_per_person_with_pay": {
         "label": "mean pay per person with pay",
-        "caveats": ["The pay map sets it, so it checks the map and nothing else."],
+        "caveats": [
+            "The pay map sets it, but ties in the donor's pay and its weights move it too. It is no check on Belgian pay."
+        ],
     },
     "contributions_before_bonus_over_pay": {
         "label": "worker contributions before the work bonus, over pay",
@@ -150,7 +153,10 @@ RUNS_BASIS = (
 PART_TIME = "part-time and part-year work"
 UNKNOWN_PAY = "the 5.0% of workers with unknown pay"
 LIVE_ABROAD = "people who work in Belgium and live abroad"
-PER_1_PERCENT = "Read it per 1% of workers: nobody has found ONSS's count yet."
+PER_1_PERCENT = (
+    "Read it per 1% of the 3,926,862 workers with known pay. We haven't found ONSS's "
+    "count of employees who live abroad."
+)
 # The ten runs of build_be_transport_graph.run_documents. weak_spot is the one
 # that card d4552 names and the run covers, or None.
 RUNS = {
@@ -169,7 +175,7 @@ RUNS = {
         "weak_spot": PART_TIME,
         "caveat": (
             "The work bonus is too high in this run, because the module can't scale it by hours worked. The quarter and the half are assumptions. "
-            "The regrouping lowers pay by more than the assumption does. In a synthetic example with 100,000 equal earners, which is not a population estimate, mean pay is EUR 43,730.97 in the main run and EUR 42,847.63 in this one, 2.02% lower. "
+            "The regrouping lowers pay by more than the assumption does. In a synthetic example with 100,000 equally weighted earners who all start with different pay, which is not a population estimate, mean pay is EUR 43,730.97 in the main run and EUR 42,847.63 in this one, 2.02% lower. "
             "If each half-time worker had exactly half the pay and each band kept its shape, the mean would be EUR 43,728.53, 0.01% lower, from rounding the annual factor. "
             "The regrouping causes the rest, and it lowers pay in the lowest band."
         ),

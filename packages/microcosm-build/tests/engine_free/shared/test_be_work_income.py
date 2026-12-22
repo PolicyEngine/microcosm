@@ -26,10 +26,13 @@ from microcosm.frame.concept_mapping import ConceptMapping
 from microcosm.frame.input_closure import InputClosure
 from microcosm.graph import (
     ArtifactOutput,
+    Graph,
     KernelContext,
     Node,
     Owned,
     Slice,
+    SourceRef,
+    StructuralDelta,
     compile_graph,
 )
 from microcosm.graph.canonical import canonical_json
@@ -702,8 +705,8 @@ def _compose(changed, made):
     return compile_graph(graph)
 
 
-def _calibration_ancestors(compiled):
-    ancestors, waiting = set(), ["be.calibrate"]
+def _calibration_ancestors(compiled, calibration="be.calibrate"):
+    ancestors, waiting = set(), [calibration]
     while waiting:
         new = set(compiled.predecessors[waiting.pop()]) - ancestors
         ancestors |= new
@@ -830,27 +833,71 @@ def test_a_node_that_rewrites_a_rules_input_reads_it(merged):
 
 
 def test_a_rewrite_waits_for_the_column_it_rewrites():
-    def step(name, kernel="toy@1", **fields):
-        return {"id": name, "kernel": kernel, "population": "people", **fields}
+    """The builder's ancestors are the shared compiler's, on a graph it accepts."""
 
-    def writes(column, **fields):
-        return [{"entity": "person", "column": column, **fields}]
+    def step(name, version, reads=(), writes=(), rewrites=()):
+        return {
+            "id": name,
+            "kernel": "toy@1",
+            "population": version,
+            "inputs": [{"entity": "person", "columns": list(reads)}] if reads else [],
+            "outputs": [
+                *({"entity": "person", "column": name} for name in writes),
+                *(
+                    {"entity": "person", "column": name, "rewrite": True}
+                    for name in rewrites
+                ),
+            ],
+        }
 
-    graph = {
-        "endpoints": {"calibration": "fit"},
-        "nodes": [
-            {"id": "people", "kernel": "create@1"},
-            step("first", outputs=writes("pay")),
-            step("second", outputs=[*writes("pay", rewrite=True), *writes("flag")]),
-            step("unrelated", outputs=writes("rent")),
-            step(
-                "fit",
-                "calibrate.toy@1",
-                inputs=[{"entity": "person", "columns": ["flag"]}],
+    rows = [
+        {
+            "id": "made",
+            "kernel": "toy@1",
+            "sources": ["toy"],
+            "outputs": [{"entity": "person", "column": "age"}],
+        },
+        step("first", "made", writes=["pay", "rent"]),
+        {"id": "people", "kernel": "toy@1", "base": "made"},
+        step("second", "people", rewrites=["pay"]),
+        step("unrelated", "people", rewrites=["rent"]),
+        step("fit", "people", reads=["pay"]),
+    ]
+    graph = {"endpoints": {"calibration": "fit"}, "nodes": rows}
+    found = builder.calibration_ancestors(graph)
+    assert found == {"made", "first", "people", "second", "fit"}
+    structural = {"made": StructuralDelta.CREATE, "people": StructuralDelta.FILTER}
+    compiled = compile_graph(
+        Graph(
+            "be",
+            (SourceRef("toy", "toy"),),
+            tuple(
+                Node(
+                    row["id"],
+                    row["kernel"],
+                    base=row.get("base"),
+                    sources=tuple(row.get("sources", ())),
+                    population=row.get("population"),
+                    structural=structural.get(row["id"], StructuralDelta.NONE),
+                    inputs=tuple(
+                        Slice(item["entity"], tuple(item["columns"]))
+                        for item in row.get("inputs", ())
+                    ),
+                    outputs=tuple(
+                        Owned(
+                            item["entity"],
+                            item["column"],
+                            "float64",
+                            rewrite=item.get("rewrite", False),
+                        )
+                        for item in row.get("outputs", ())
+                    ),
+                )
+                for row in rows
             ),
-        ],
-    }
-    assert builder.calibration_ancestors(graph) == {"people", "first", "second", "fit"}
+        )
+    )
+    assert _calibration_ancestors(compiled, "fit") | {"fit"} == found
 
 
 def test_a_comparison_may_read_them_and_nothing_may_borrow_its_name(merged):
