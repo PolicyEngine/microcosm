@@ -12,6 +12,8 @@ and solves.
 
 from __future__ import annotations
 
+import contextlib
+
 import numpy as np
 import pytest
 import torch
@@ -149,8 +151,31 @@ def _random_csr() -> torch.Tensor:
     return _csr(m.indptr, m.indices, m.data * 1e4 - 3e3, m.shape)
 
 
+def _long_rows_csr() -> torch.Tensor:
+    """About 1,000 nonzeros per row and 120 per column, of mixed sign."""
+
+    scipy_matrix = sparse.random(600, 5_000, density=0.2, format="csr", random_state=4)
+    return _csr(
+        scipy_matrix.indptr,
+        scipy_matrix.indices,
+        scipy_matrix.data * 1e4 - 3e3,
+        scipy_matrix.shape,
+    )
+
+
+@contextlib.contextmanager
+def _torch_thread_count(thread_count: int):
+    previous_thread_count = torch.get_num_threads()
+    torch.set_num_threads(thread_count)
+    try:
+        yield
+    finally:
+        torch.set_num_threads(previous_thread_count)
+
+
 _CSR_CASES = {
     "random": _random_csr,
+    "long_rows": _long_rows_csr,
     # Row 1 and columns 0 and 3 hold nothing.
     "empty_row_and_columns": lambda: _csr(
         [0, 2, 2, 3], [1, 2, 2], [1.5, -2.0, 3.0], (3, 4)
@@ -165,20 +190,29 @@ _CSR_CASES = {
 class TestCachedTranspose:
     @pytest.mark.parametrize("case_id", sorted(_CSR_CASES))
     def test_product_and_gradient_equal_the_plain_tensor_bytes(self, case_id) -> None:
+        """At one thread and at four, as builds solve with several threads.
+
+        On Linux x86_64 torch hands both products to MKL, whose thread count
+        follows ``torch.set_num_threads`` whatever ``MKL_NUM_THREADS`` says.
+        """
         plain = _CSR_CASES[case_id]()
         cached = _CachedTransposeCSR(plain)
         rng = np.random.default_rng(5)
         start = rng.uniform(0.1, 3.0, plain.shape[1])
         pull = torch.tensor(rng.normal(size=plain.shape[0]), dtype=torch.float32)
-        outputs = []
-        for matrix in (plain, cached):
-            log_w = torch.tensor(np.log(start), dtype=torch.float32, requires_grad=True)
-            out = _apply_constraint(matrix, torch.exp(log_w))
-            (out * pull).sum().backward()
-            outputs.append(
-                (out.detach().numpy().tobytes(), log_w.grad.numpy().tobytes())
-            )
-        assert outputs[1] == outputs[0]
+        for thread_count in (1, 4):
+            outputs = []
+            with _torch_thread_count(thread_count):
+                for matrix in (plain, cached):
+                    log_w = torch.tensor(
+                        np.log(start), dtype=torch.float32, requires_grad=True
+                    )
+                    out = _apply_constraint(matrix, torch.exp(log_w))
+                    (out * pull).sum().backward()
+                    outputs.append(
+                        (out.detach().numpy().tobytes(), log_w.grad.numpy().tobytes())
+                    )
+            assert outputs[1] == outputs[0], f"{thread_count} threads"
 
     def test_backward_multiplies_by_the_stored_transpose(self) -> None:
         cached = _CachedTransposeCSR(_CSR_CASES["empty_row_and_columns"]())
