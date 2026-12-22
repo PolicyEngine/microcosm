@@ -179,6 +179,42 @@ _HELD_OUT_SUFFIX = ".held_out"
 _DIAGNOSTIC_SUFFIX = ".diagnostic"
 
 
+def _check_diagnostic_references(
+    diagnostic_references: object,
+    target_references: Mapping,
+    holdout_references: Mapping | None,
+) -> None:
+    """Refuse a diagnostics document whose rows this check can't tell apart.
+
+    The check matches a build's rows by name. A document with no rows where
+    :func:`_references` looks for them would protect nothing, and a name that
+    two documents share would count toward only one of them.
+    """
+    label = "diagnostic_references.json"
+    rows = (
+        diagnostic_references.get("target_references")
+        if isinstance(diagnostic_references, Mapping)
+        else None
+    )
+    if not isinstance(rows, list | tuple) or not rows:
+        raise ValueError(f"{label} must hold a non-empty target_references list.")
+    names = [row.get("name") if isinstance(row, Mapping) else None for row in rows]
+    if not all(isinstance(name, str) and name for name in names):
+        raise ValueError(f"Every row of {label} must be an object with a name.")
+    documents = {
+        "target_references.json": _references(target_references),
+        "holdout_references.json": _references(holdout_references),
+        label: rows,
+    }
+    owner: dict[object, str] = {}
+    for document, members in documents.items():
+        for name in {row.get("name") for row in members}:
+            if owner.setdefault(name, document) != document:
+                raise ValueError(
+                    f"Reference {name!r} is in both {owner[name]} and {document}."
+                )
+
+
 def _source_families(
     target_references: Mapping,
     holdout_references: Mapping | None,
@@ -266,7 +302,15 @@ def source_coverage_payload(
             contract's name and country.
         diagnostic_references: The spec's ``diagnostic_references.json``, if
             any: references compared with the build and never calibrated.
+
+    Raises:
+        ValueError: If ``diagnostic_references`` is given and holds no rows, a
+            row without a name, or if two of the three documents share a name.
     """
+    if diagnostic_references is not None:
+        _check_diagnostic_references(
+            diagnostic_references, target_references, holdout_references
+        )
     targets, holdouts = _source_families(
         target_references, holdout_references, diagnostic_references
     )

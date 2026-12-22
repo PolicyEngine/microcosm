@@ -303,6 +303,106 @@ def test_a_diagnostic_family_sharing_another_familys_id_is_its_own(
     assert fitted["validation_only_activated"] == [f"{family}.diagnostic"]
 
 
+@pytest.mark.parametrize(
+    "document",
+    [
+        [],
+        {},
+        {"target_references": None},
+        {"target_references": []},
+        {"target_references": {"name": "x"}},
+        {"target_references": ["fpb_gross_wages_and_salaries"]},
+        {"target_references": [{"family": "wages"}]},
+        {"target_references": [{"name": ""}]},
+    ],
+)
+def test_source_coverage_refuses_diagnostics_it_cannot_read(
+    be_spec: dict, document: object
+) -> None:
+    spec = {
+        **be_spec,
+        "resources": {**be_spec["resources"], "diagnostic_references": document},
+    }
+    with pytest.raises(ValueError, match="diagnostic_references.json"):
+        _source_coverage(spec, calibration_diagnostics("be"))
+
+
+def test_source_coverage_refuses_rows_filed_under_another_key(be_spec: dict) -> None:
+    # NZ's income diagnostics have this shape. Read as they are, the check would
+    # find no row to protect.
+    document = load_transport_spec("nz")["resources"]["income_diagnostic_references"]
+    assert document["diagnostic_references"] and "target_references" not in document
+    spec = {
+        **be_spec,
+        "resources": {**be_spec["resources"], "diagnostic_references": document},
+    }
+    with pytest.raises(ValueError, match="non-empty target_references list"):
+        _source_coverage(spec, calibration_diagnostics("be"))
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("target_references", "holdout_references"),
+        ("target_references", "diagnostic_references"),
+        ("holdout_references", "diagnostic_references"),
+    ],
+)
+def test_source_coverage_refuses_a_name_in_two_files(
+    be_spec: dict, first: str, second: str
+) -> None:
+    resources = be_spec["resources"]
+    name = resources[first]["target_references"][0]["name"]
+    rows = resources[second]["target_references"]
+    repeated = {
+        **resources[second],
+        "target_references": [*rows, {**rows[0], "name": name}],
+    }
+    spec = {**be_spec, "resources": {**resources, second: repeated}}
+    with pytest.raises(
+        ValueError, match=rf"{name}' is in both {first}.json and {second}.json"
+    ):
+        _source_coverage(spec, calibration_diagnostics("be"))
+
+
+def test_source_coverage_leaves_out_nz_income_diagnostics() -> None:
+    # NZ keeps diagnostics in a file of another name, which the check doesn't read.
+    resources = load_transport_spec("nz")["resources"]
+    assert "diagnostic_references" not in resources
+    unread = {
+        row["name"]
+        for row in resources["income_diagnostic_references"]["diagnostic_references"]
+    }
+    targets, holdouts = (
+        {row["name"] for row in resources[name]["target_references"]}
+        for name in ("target_references", "holdout_references")
+    )
+    active = [
+        row["name"]
+        for row in resources["target_references"]["target_references"]
+        if row.get("metadata", {}).get("activation_status", "") in ("", "active")
+    ]
+
+    payload = source_coverage_payload(
+        country="nz",
+        target_references=resources["target_references"],
+        holdout_references=resources["holdout_references"],
+        diagnostic_references=resources.get("diagnostic_references"),
+        diagnostics={"targets": [{"name": name} for name in active]},
+        source_contract={},
+    )
+
+    assert payload["gate"]["passed"] is True
+    validated = {
+        name
+        for family in payload["validation_only_families"].values()
+        for name in family["package_aliases"]
+    }
+    assert validated == holdouts
+    assert not unread & (validated | set(payload["active_target_aliases"]))
+    assert not unread & (targets | holdouts)
+
+
 def test_source_coverage_without_diagnostic_references_is_unchanged() -> None:
     # Every field and value of the file for a spec with no diagnostics document.
     payload = source_coverage_payload(

@@ -676,7 +676,12 @@ def assemble_spec_release(
         resources.get("target_references"), "The spec's target references"
     )
     holdout_references = resources.get("holdout_references")
-    diagnostic_references = resources.get("diagnostic_references")
+    # A country without the file has no diagnostics. One it can't read is refused.
+    diagnostic_references = (
+        _mapping(resources["diagnostic_references"], "The spec's diagnostic references")
+        if "diagnostic_references" in resources
+        else None
+    )
     payloads: dict[str, object] = {}
     if SPEC_RELEASE_FILES["source_coverage"] in required:
         coverage = source_coverage_payload(
@@ -685,11 +690,7 @@ def assemble_spec_release(
             holdout_references=(
                 holdout_references if isinstance(holdout_references, Mapping) else None
             ),
-            diagnostic_references=(
-                diagnostic_references
-                if isinstance(diagnostic_references, Mapping)
-                else None
-            ),
+            diagnostic_references=diagnostic_references,
             diagnostics=diagnostics,
             source_contract={
                 "chronicle_repository": feed.get("source_repo"),

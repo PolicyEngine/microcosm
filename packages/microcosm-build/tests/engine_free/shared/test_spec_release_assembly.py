@@ -365,6 +365,11 @@ def test_the_source_coverage_names_the_reference_files_the_spec_has(
                 for part in ("resources", "resource_hashes")
             },
         }
+        # NZ has diagnostics under another file name. The check must not read them.
+        other = "income_diagnostic_references"
+        nz = load_transport_spec("nz")
+        for part in ("resources", "resource_hashes"):
+            spec[part][other] = nz[part][other]
     monkeypatch.setattr(
         spec_release_assembly, "load_transport_spec", lambda _country: spec
     )
@@ -384,6 +389,22 @@ def test_the_source_coverage_names_the_reference_files_the_spec_has(
     }
     families = coverage["validation_only_families"]
     assert ("fpb.household_account" in families) is has_diagnostics
+
+
+@pytest.mark.parametrize("document", [None, [], "rows"])
+def test_assembly_refuses_diagnostic_references_that_are_no_object(
+    tmp_path: Path, be_spec: dict, monkeypatch, document: object
+) -> None:
+    resources = {**be_spec["resources"], "diagnostic_references": document}
+    spec = {**be_spec, "resources": resources}
+    monkeypatch.setattr(
+        spec_release_assembly, "load_transport_spec", lambda _country: spec
+    )
+    build = write_transport_build_folder(tmp_path / "out")
+    with pytest.raises(
+        SpecReleaseAssemblyError, match="diagnostic references must be an object"
+    ):
+        assemble_spec_release(build.path, country="be", out_dir=tmp_path / "releases")
 
 
 def test_assembly_refuses_a_build_of_another_spec(tmp_path: Path) -> None:
