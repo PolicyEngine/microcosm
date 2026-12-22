@@ -199,11 +199,11 @@ The certifier also requires the spine's build sidecar to be the one the build
 record names. Before it checks its commits or reads the Ledger, it runs its own
 checks, stage `national_release.final` of `uk/checks.json`: that sidecar's
 geography binding at one clone, with the helper the dense pre-flight uses
-(`uk_household_base_geography`), its resource and stage artifact pins
-(`uk_household_base_package`), the complete reform validation
-(`uk_reform_validation_complete`), no clone index in the candidate
-(`uk_no_clone_index`, microcosm#931) and the score receipt
-(`uk_score_receipt`). A failing entry stops the certifier there.
+(`uk_national_household_base_geography`), its resource and stage artifact pins
+(`uk_national_household_base_package`), the complete reform validation
+(`uk_national_reform_validation_complete`), no clone index in the candidate
+(`uk_national_no_clone_index`, microcosm#931) and the score receipt
+(`uk_national_score_receipt`). A failing entry stops the certifier there.
 
 This writes `microcosm_uk_2024_25.release_cut_gates.json` and
 `microcosm_uk_2024_25.release_certification.json` in `<candidate-dir>/build/`,
