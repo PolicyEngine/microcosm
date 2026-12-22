@@ -177,21 +177,21 @@ def _location_args(tmp_path: Path, **overrides) -> SimpleNamespace:
 
 
 def _locate(builder, args: SimpleNamespace, frame):
-    """The block draw, inside a gate battery of its own, as each run arms.
+    """The block draw, inside a check run of its own, as each run opens.
 
-    The draw runs alone, so its battery is a sample build's: the gates before
-    it, which never ran here, do not stop it, while its own failures still
-    do unless the run's allow flag waives them.
+    The draw runs alone, so its check run is a sample build's: the stages
+    before it, which never ran here, do not stop it, while its own failures
+    still do unless the run's allow flag waives them.
     """
 
-    battery_args = SimpleNamespace(
+    check_run_args = SimpleNamespace(
         out=args.out,
         asec_max_households=1,
         block_ladder_artifact=args.block_ladder_artifact,
         location_rule=args.location_rule,
         allow_geography_ladder_gate_failures=args.allow_geography_ladder_gate_failures,
     )
-    with builder._armed_base_gate_battery(battery_args):
+    with builder._base_check_run(check_run_args):
         return builder._block_v1_household_location(args, frame)
 
 

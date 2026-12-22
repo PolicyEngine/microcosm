@@ -31,6 +31,7 @@ import pytest
 
 from microcosm.build import FitWeightRecord
 from microcosm.build.check_registry import check_bindings
+from microcosm.build.check_run import StageResult, open_check_run, run_stage
 from microcosm.build.country_spec import load_gates_manifest
 from microcosm.build.gate_battery import (
     EvidenceContext,
@@ -45,9 +46,6 @@ from microcosm.build.us_runtime.battery_bindings import (
     declared_value,
     resolve_reference,
     us_declared_thresholds,
-)
-from microcosm.build.us_runtime.gate_enforcement import (
-    USGateEnforcement,
     us_part_digests,
     us_part_manifest,
 )
@@ -89,14 +87,15 @@ PART_PINS: dict[str, dict[str, str]] = {
         # (#1585 item 11, PR 3b).
         # Moved by the policy text's rewrite (review of #2023).
         # Moved by each entry naming its own check, with no check parameter.
+        # Moved by each entry running at its part's own stage (microcosm#2172).
         "gates_manifest_sha256": (
-            "fdcf04ab1e47fb33f6853f3c9866f61d393e1887b3516a85624a7187c3ac56e7"
+            "82a93d3db3502f89bc728432119b8ded9b72479d0388ae133c68a69dc5191393"
         ),
         "policy_sha256": (
-            "b8b8013f43c96e577021743b69832a11b65e95bae8989f5e15f2a7cb5c21c869"
+            "01ce79f94d949bc7ed888b85125a55f52f5d18bb4e3e8beb34d460a0f0e106f6"
         ),
         "spec_fingerprint": (
-            "46aa4e3216b2f83194eecfa886abd4492756962ab663c188ac88b968befec59d"
+            "7da031fb23189caac85251f32ff3a917ef2b19997b6d0bae054a4dd9046007cd"
         ),
     },
     "pool": {
@@ -136,14 +135,15 @@ PART_PINS: dict[str, dict[str, str]] = {
         # are declared size-dependent, and the release checks' three target
         # fits are entries of their own.
         # Moved by each entry naming its own check, with no check parameter.
+        # Moved by each entry running at its part's own stage (microcosm#2172).
         "gates_manifest_sha256": (
-            "3e7dc44d5b387a021cb7810182ed1db0d2de1a3aae15578e661f79608230b12d"
+            "c156f98f21bf94453d06ea8731630ca1d8b26662521810364097aab34ff47e53"
         ),
         "policy_sha256": (
-            "694c0ce226f3d706e4f8b3733a21d4363e58586d58abdc7a4f053287e995224d"
+            "e919387ad32cf5e6474f4c002fed09f58e5d12672b4d80857b8d580d4e7dcd56"
         ),
         "spec_fingerprint": (
-            "ae6811f15cc33a51a908825ff59f581b641748543fefcdfbff5b8bbd8bb95ba1"
+            "b39d5905dc4fcf459bae74d82fa21e1b54984c15f80bd5bd22c376bcd41bf10f"
         ),
     },
     "local": {
@@ -159,14 +159,15 @@ PART_PINS: dict[str, dict[str, str]] = {
         # entry (microcosm#1712 part B), and by the take-up gate's ACS SNAP
         # share band leaving it (review of #2135).
         # Moved by each entry naming its own check, with no check parameter.
+        # Moved by each entry running at its part's own stage (microcosm#2172).
         "gates_manifest_sha256": (
-            "c90daf39e8ee14ed1062d0995a12bbfe9e0b6731d145a827117c3ff11079505b"
+            "d424e0377e0814eb5d562bfdbfebbc3f8bb1187a183a39f35faf597af9d79ec4"
         ),
         "policy_sha256": (
-            "00a904d5ca9dbfda713a1029719ead275955c9f4f8ebd74d6971c56b312406a5"
+            "2ed117a57155441a992567bc635c9fcdf081518f09804c1d66ed3d087b116d7e"
         ),
         "spec_fingerprint": (
-            "a866cf99de8d6b86709e45d0927b129a413fa225909735e0a317ee6679f71f56"
+            "3f8ca6a29173d056a358c800f6e1c4e8c1960aaa9941331211f8c94151a0a779"
         ),
     },
 }
@@ -361,17 +362,17 @@ def test_a_declared_local_threshold_is_the_one_its_gate_grades_with(
             for entry in part_gates.gates
         ),
     )
-    battery = USGateEnforcement(
+    with open_check_run(
         altered,
-        part="local",
+        "local",
         release_id="us_local-declared-threshold",
-        report_path=tmp_path / "us_local.gate_battery_report.json",
+        results_path=tmp_path / "check_results.json",
         registry=_registry("local"),
         release_candidate=True,
         conditions={"staging_location_rule_block_v1": False},
-    )
-    battery.gate(["us_local_take_up"], EvidenceContext(frame=object()))
-    assert battery.outcome("us_local_take_up").status is GateStatus.PASSED
+    ) as check_run:
+        check_run.run_stage("local.take_up", EvidenceContext(frame=object()))
+    assert check_run.outcome("us_local_take_up").status is GateStatus.PASSED
     # The gate takes the altered entry's values, in the form the threshold
     # reader gives the stage that records them.
     declared = us_declared_thresholds("us_local_take_up")
@@ -636,7 +637,7 @@ def test_the_shared_weights_audit_fails_both_verdicts_alike(tmp_path, part) -> N
 def test_the_audit_site_calls_the_shared_bindings_own_gate(part) -> None:
     # The us_weights_audit check calls the shared fit weight audit on its
     # own module, never a tool global, so the tool must call that same
-    # object. The base builder's audit site calls no gate: its battery does.
+    # object. The base builder's audit site calls no gate: its check run does.
     tool = load_us_gate_tool(part)
     reference = US_CHECK_SPECS[SHARED_AUDIT_CHECK].gate
     assert reference == "microcosm.build.gates:weights_audit_gate"
@@ -661,23 +662,26 @@ def test_a_declared_threshold_off_todays_constant_fails_closed_and_blocks(
 ) -> None:
     # The pin is live where a constant stays (code outside the battery still
     # reads it): a spec edit that the constant does not follow fails the gate
-    # closed at its next evaluation, and the base builder's battery, which
-    # decides, blocks there.
+    # closed at its next evaluation, and the base builder's check run, which
+    # decides, blocks there. (Not a release candidate, on which the stages
+    # this test leaves out would block too.)
     entry_id = "us_base_housing_inputs_pre_clone"
     altered = _altered_base_manifest(entry_id, rent_share_band=[0.0, 1.0])
-    battery = USGateEnforcement(
+    with open_check_run(
         altered,
-        part="base",
+        "base",
         release_id="us-base-altered",
-        report_path=tmp_path / "us_base.gate_battery_report.json",
+        results_path=tmp_path / "check_results.json",
         registry=_registry("base"),
-        release_candidate=True,
+        release_candidate=False,
         conditions={"block_ladder_artifact": True, "location_rule_block_v1": False},
-    )
-    with pytest.raises(GateBatteryBlockedError) as blocked:
-        battery.gate([entry_id], EvidenceContext(frame=object()))
+    ) as check_run:
+        with pytest.raises(GateBatteryBlockedError) as blocked:
+            check_run.run_stage(
+                "base.housing_inputs_pre_clone", EvidenceContext(frame=object())
+            )
+        outcome = check_run.outcome(entry_id)
     assert blocked.value.blocking_gate_ids == (entry_id,)
-    outcome = battery.outcome(entry_id)
     assert outcome.status is GateStatus.FAILED
     assert "evaluation_error" in outcome.result.details
     assert "differs from today's" in outcome.result.failures[0]
@@ -698,30 +702,37 @@ def test_a_routed_threshold_reaches_its_gate_from_the_entry(
         return GateResult(name="pregnancy_signal", passed=True)
 
     monkeypatch.setitem(tool, "us_pregnancy_signal_gate", gate)
-    battery = USGateEnforcement(
+    with open_check_run(
         altered,
-        part="base",
+        "base",
         release_id="us-base-altered",
-        report_path=tmp_path / "us_base.gate_battery_report.json",
+        results_path=tmp_path / "check_results.json",
         registry=check_bindings("us", checks=("us_pregnancy_signal",), tool=tool),
         release_candidate=True,
         conditions={"block_ladder_artifact": True, "location_rule_block_v1": False},
-    )
-    battery.gate(["us_base_pregnancy"], EvidenceContext(frame=object()))
+    ) as check_run:
+        check_run.run_stage("base.pregnancy", EvidenceContext(frame=object()))
     assert seen == [{"pregnant_share_band": (0.0, 1.0)}]
-    assert battery.outcome("us_base_pregnancy").status is GateStatus.PASSED
+    assert check_run.outcome("us_base_pregnancy").status is GateStatus.PASSED
 
 
-def _local_battery(tmp_path, *, release_candidate: bool = True) -> USGateEnforcement:
-    return USGateEnforcement(
+def _run_district_collapse_stage(tmp_path, origin, *, blocking: bool) -> StageResult:
+    """The result of the district ESS stage on a full local build's check run."""
+
+    with open_check_run(
         us_part_manifest("local"),
-        part="local",
+        "local",
         release_id="us_local-district-ess",
-        report_path=tmp_path / "us_local.gate_battery_report.json",
+        results_path=tmp_path / "check_results.json",
         registry=_registry("local"),
-        release_candidate=release_candidate,
+        release_candidate=True,
         conditions={"staging_location_rule_block_v1": False},
-    )
+    ):
+        return run_stage(
+            "local.district_ess_collapse",
+            weight_origin=origin,
+            district_ess_blocking=blocking,
+        )
 
 
 def test_a_blocking_district_collapse_fails_on_one_line_and_does_not_block(
@@ -730,10 +741,9 @@ def test_a_blocking_district_collapse_fails_on_one_line_and_does_not_block(
     # The district ESS gate fails a blocking collapse on its counts, with no
     # failure line, and a result that fails must name why: the binding reads
     # the line district_ess_collapse_failures makes from the counts. The
-    # entry is diagnostic, so the battery records the failure and does not
+    # entry is diagnostic, so the check run records the failure and does not
     # stop; under --district-ess-gate-blocking the tool's own code does.
     tool = vars(load_us_gate_tool("local"))
-    battery = _local_battery(tmp_path)
     origin = {
         "design": {"effective_sample_size_by_district": {"0601": 100.0, "0602": 80.0}},
         "calibrated": {
@@ -749,12 +759,8 @@ def test_a_blocking_district_collapse_fails_on_one_line_and_does_not_block(
         [],
         1,
     )
-    (outcome,) = battery.gate(
-        ["us_local_district_ess_collapse"],
-        EvidenceContext(
-            artifacts={"weight_origin": origin, "district_ess_blocking": True}
-        ),
-    )
+    result = _run_district_collapse_stage(tmp_path, origin, blocking=True)
+    (outcome,) = result.outcomes.values()
     line = (
         "blocking district ESS gate: congressional districts with a calibrated "
         "Kish ESS 1 of 2 below 0.25 x their design-weight Kish ESS; 0 of 2 "
@@ -763,7 +769,7 @@ def test_a_blocking_district_collapse_fails_on_one_line_and_does_not_block(
     assert outcome.status is GateStatus.FAILED
     assert outcome.result.failures == (line,)
     assert tool["district_ess_collapse_failures"](entry) == [line]
-    assert battery.blocked_at_phase is None
+    assert result.blocking == ()
 
 
 @pytest.mark.parametrize(
@@ -788,19 +794,14 @@ def test_a_report_only_district_entry_it_cannot_evaluate_passes(
     # gives no line for a passing entry; before, the binding kept the entry's
     # line and GateResult refused it (review of #1635).
     tool = vars(load_us_gate_tool("local"))
-    battery = _local_battery(tmp_path)
     # The tool's own entry is written as before: passing, with its reason.
     entry = tool["district_ess_collapse_gate"](
         origin, relative_floor=0.25, absolute_floor=15.0, blocking=False
     )
     assert entry["passed"] is True and entry["criteria_met"] is None
     assert len(entry["failures"]) == 1
-    (outcome,) = battery.gate(
-        ["us_local_district_ess_collapse"],
-        EvidenceContext(
-            artifacts={"weight_origin": origin, "district_ess_blocking": False}
-        ),
-    )
+    result = _run_district_collapse_stage(tmp_path, origin, blocking=False)
+    (outcome,) = result.outcomes.values()
     assert outcome.status is GateStatus.PASSED
     assert outcome.result.failures == ()
     assert tool["district_ess_collapse_failures"](entry) == []
@@ -862,14 +863,14 @@ def _age_0_target(value: float, period: int) -> TargetSpec:
 def test_the_infant_support_binding_passes_every_argument(tmp_path, period) -> None:
     # The binding maps the registry, the base frame and the period onto the
     # gate. A mixed-year registry needs the period, and the starting ESS
-    # comes from the base frame, so the battery's verdict and details match a
+    # comes from the base frame, so the run's verdict and details match a
     # direct call only when every argument arrives (review of #1892, round 2).
     tool = vars(load_us_gate_tool("national"))
-    battery = USGateEnforcement(
+    check_run = open_check_run(
         us_part_manifest("national"),
-        part="national",
+        "national",
         release_id="us-national-infant-support",
-        report_path=tmp_path / "us_national.gate_battery_report.json",
+        results_path=tmp_path / "check_results.json",
         registry=check_bindings("us", checks=("us_infant_support_signal",), tool=tool),
         release_candidate=True,
         conditions={
@@ -885,18 +886,16 @@ def test_the_infant_support_binding_passes_every_argument(tmp_path, period) -> N
     export = _infant_frame([100.0], infants=1)
     base = _infant_frame([50.0, 50.0], infants=2)
 
-    # The terminal batch's path: evaluated without stopping.
-    (outcome,) = battery.evaluate(
-        ("us_national_infant_support",),
-        EvidenceContext(
-            frame=export,
-            artifacts={
-                "target_registry": registry,
-                "base_frame": base,
-                "period": period,
-            },
-        ),
+    # As the build runs it: the stage waits, so its failure stops nothing here.
+    evidence = EvidenceContext(
+        frame=export,
+        artifacts={"target_registry": registry, "base_frame": base, "period": period},
     )
+    with check_run:
+        result = run_stage(
+            "national.infant_support", evidence, decide_at="national.end"
+        )
+    (outcome,) = result.outcomes.values()
     expected = tool["us_infant_support_signal_gate"](
         export,
         target_registry=registry,

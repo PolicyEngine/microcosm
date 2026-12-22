@@ -1,15 +1,18 @@
-"""Route A's base builder: the gate battery decides its gates (microcosm#1585 item 11).
+"""Route A's base builder: its checks run one stage at a time (microcosm#2172).
 
-``tools/build_us_puf_support_base.py`` evaluates each entry of its part of
-``us/checks.json`` (``base``) through the shared gate battery, which stops
-the build only where its rule blocks under the run's posture, conditions and
-waivers. A full build is a release candidate and a sample build is not; the
-geography ladder and the block draw apply on the runs that assign them; and
+``tools/build_us_puf_support_base.py`` runs the ``base`` part of
+``us/checks.json`` through ``check_run``: each place calls ``run_stage`` with
+its stage's name and evidence, and the run stops the build only where an entry
+blocks under the run's release-candidate status, conditions and waivers. A
+full build is a release candidate and a sample build is not; the geography
+ladder and the block draw apply on the runs that assign them; and
 ``--allow-geography-ladder-gate-failures`` waives exactly the two location
-entries. The single-process build arms one battery around its pipeline; a
-checkpointed build arms one in each step's process, which saves its outcomes
-for the steps after it. These tests drive those seams with stand-in gates;
-the stages themselves are not run.
+entries. The single-process build opens one check run around its pipeline and
+writes ``<out>/check_results.json``; a checkpointed build opens one in each
+step's process, which saves its stages to
+``<checkpoint dir>/check_results/<step>.json`` for the steps after it. These
+tests drive those places with stand-in check functions; the steps themselves
+are not run.
 """
 
 from __future__ import annotations
@@ -20,16 +23,23 @@ from types import SimpleNamespace
 import pytest
 
 from microcosm.build import FitWeightRecord, GateResult
+from microcosm.build.check_run import current_check_run
 from microcosm.build.gate_battery import EvidenceContext, ReducedBuild
 from microcosm.build.gates import UNWEIGHTED_KIND
-from microcosm.build.us_runtime.gate_enforcement import (
-    current_gate_enforcement,
-    us_part_manifest,
+from microcosm.diagnostics.check_results import CheckResultsV1
+from test_support.microcosm_build.us_base_check_places import (
+    US_BASE_LOCATION_EVIDENCE,
+    run_step_stages,
+    stage_evidence,
+    step_stages,
+    us_base_entries,
+    us_base_part_stages,
 )
 from test_support.microcosm_build.us_gate_shadow import (
     gate_namespace,
     load_us_gate_tool,
     part_check_specs,
+    stage_places_in_call_order,
     stand_in_gates,
 )
 
@@ -37,17 +47,10 @@ _ALLOW = "--allow-geography-ladder-gate-failures"
 _LADDER = "us_base_geography_ladder"
 _LOCATION = "us_base_block_location"
 _AUDIT = "us_base_weights_audit"
-_MANIFEST = us_part_manifest("base")
-_ENTRIES = {entry.id: entry for entry in _MANIFEST.gates}
+_ENTRIES = us_base_entries()
+_STAGES = us_base_part_stages()
 #: The spec of each check the part names, but the fit weight audit.
 _SPECS = part_check_specs("base")
-_LOCATION_ARTIFACTS = EvidenceContext(
-    artifacts={
-        "household": object(),
-        "household_weights": object(),
-        "location_ladder": object(),
-    }
-)
 
 
 @pytest.fixture
@@ -73,45 +76,43 @@ def _args(tmp_path, *, location: str = "legacy_ladder", **overrides):
     return SimpleNamespace(**values)
 
 
-def _report(base, args) -> dict:
-    return json.loads(base._gate_battery_report_path(args).read_text())
+def _read(path) -> dict:
+    document = json.loads(path.read_text())
+    CheckResultsV1.model_validate(document)
+    return document
 
 
-def _applies(base, args, entry) -> bool:
-    condition = entry.applies_when
-    return condition is None or base._gate_conditions(args)[condition.condition]
+def _part(base, args) -> dict:
+    (part,) = _read(base._check_results_path(args))["parts"]
+    return part
 
 
-def _evidence(entry) -> EvidenceContext:
-    """Evidence of the right shape; the stand-in gates ignore its values."""
-
-    if entry.gate == "us_weights_audit":
-        records = [FitWeightRecord("us_puf_tax_detail_support", "design")]
-        return EvidenceContext(artifacts={"fit_weight_records": records})
-    spec = _SPECS[entry.gate]
-    return EvidenceContext(
-        frame=object() if spec.needs_frame else None,
-        artifacts={key: object() for key in spec.artifact_keys},
-    )
+def _outcomes(part: dict) -> dict[str, dict]:
+    return {
+        outcome["entry"]: outcome
+        for stage in part["stages"]
+        for outcome in stage["outcomes"]
+    }
 
 
-def _order(entry) -> tuple[int, int]:
-    return _MANIFEST.phases.index(entry.phase), list(_ENTRIES).index(entry.id)
+def _stage_statuses(part: dict) -> dict[str, str]:
+    return {stage["stage"]: stage["status"] for stage in part["stages"]}
 
 
-def _pass_entries(base, args, *, before=None, skip=()) -> list[str]:
-    """Evaluate, as the build reaches them, the entries that apply on this
-    run: every one, or those the build reaches before ``before``."""
+def _run_stages(base, args, *, before: str | None = None, skip=()) -> list[str]:
+    """Run, as the build reaches them, the stages the build runs on this run:
+    every one, or those before ``before``."""
 
-    evaluated = []
-    for entry in sorted(_ENTRIES.values(), key=_order):
-        if before is not None and _order(entry) >= _order(before):
-            break
-        if entry.id in skip or not _applies(base, args, entry):
-            continue
-        base._battery_gate(entry.id, _evidence(entry))
-        evaluated.append(entry.id)
-    return evaluated
+    reached: list[str] = []
+    for step in base._pipeline_steps_for(args):
+        for stage in step_stages(base, args, step):
+            if stage == before:
+                return reached
+            if stage in skip:
+                continue
+            base._base_stage(stage, stage_evidence(stage))
+            reached.append(stage)
+    return reached
 
 
 def test_the_tool_keeps_every_gate_its_bindings_call(base) -> None:
@@ -134,40 +135,78 @@ def test_the_tool_keeps_every_gate_its_bindings_call(base) -> None:
     }
 
 
-def test_a_gate_site_outside_an_armed_run_raises(base) -> None:
-    with pytest.raises(RuntimeError, match="no 'base' gate battery is armed"):
-        base._battery_frame_gate("us_base_pregnancy", object())
+def test_the_build_reaches_the_stages_in_file_order(base) -> None:
+    # A stage listed before the one that stops the run, and not run yet, is
+    # recorded as absent evidence, so the file's order must be the build's.
+    in_one_process = stage_places_in_call_order("base", "_run_all_steps")
+    assert tuple(dict.fromkeys(place.stage for place in in_one_process)) == _STAGES
+    # One step per process: the same order, except that the source has the
+    # block draw's branch before the steps it runs after.
+    by_step = [
+        place.stage for place in stage_places_in_call_order("base", "_run_outer_step")
+    ]
+    assert by_step.count("base.location") == 2
+    by_step.remove("base.location")
+    assert tuple(by_step) == _STAGES
+    for pipeline, location_step in (
+        (base.OUTER_STAGE_PIPELINE, "block_ladder_assignment"),
+        (base.BLOCK_V1_OUTER_STAGE_PIPELINE, base.HOUSEHOLD_LOCATION_STAGE_NAME),
+    ):
+        last_steps = pipeline.names[pipeline.index("education_inputs_post_clone") + 1 :]
+        assert last_steps[-2:] == (location_step, "final_export")
+
+
+def test_every_stage_has_one_entry_but_the_location_stage() -> None:
+    by_stage = {
+        stage: [
+            entry_id for entry_id, entry in _ENTRIES.items() if entry.phase == stage
+        ]
+        for stage in _STAGES
+    }
+    assert set(by_stage.pop("base.location")) == {_LOCATION, _LADDER}
+    for stage, entry_ids in by_stage.items():
+        (entry_id,) = entry_ids
+        assert stage == "base." + entry_id.removeprefix("us_base_")
+    assert len(_STAGES) == 36
+
+
+def test_a_place_outside_an_open_check_run_raises(base) -> None:
+    with pytest.raises(RuntimeError, match="no check run of part 'base' is open"):
+        base._base_check("base.pregnancy", object())
 
 
 @pytest.mark.parametrize("location", ["without_ladder", "legacy_ladder", "block_v1"])
-def test_a_passing_build_writes_a_shippable_report(
+def test_a_passing_build_writes_finished_check_results(
     tmp_path, monkeypatch, base, location
 ) -> None:
     stand_in_gates(monkeypatch, "base", base)
     args = _args(tmp_path, location=location)
-    with base._armed_base_gate_battery(args):
-        _pass_entries(base, args)
-        base._finish_gate_battery()
-    report = _report(base, args)
-    assert report["release_candidate"] is True
-    assert report["blocked_at_phase"] is None
-    assert report["shippable"] is True
-    assert report["conditions"] == {
+    with base._base_check_run(args):
+        _run_stages(base, args)
+        base._finish_check_run()
+    part = _part(base, args)
+    assert (part["part"], part["finished"], part["stopped_at"]) == ("base", True, None)
+    assert [stage["stage"] for stage in part["stages"]] == list(_STAGES)
+    assert part["run"]["release_candidate"] is True
+    assert part["run"]["reduced_build"] is None
+    assert part["run"]["conditions"] == {
         "block_ladder_artifact": location != "without_ladder",
         "location_rule_block_v1": location == "block_v1",
     }
-    assert "waivers" not in report
+    assert part["run"]["waivers"] == {}
     applies = {
         "without_ladder": set(),
         "legacy_ladder": {_LADDER},
         "block_v1": {_LADDER, _LOCATION},
     }[location]
-    for entry_id, row in report["gates"].items():
+    for entry_id, row in _outcomes(part).items():
+        assert row["blocking"] is False, entry_id
         if entry_id in {_LADDER, _LOCATION} - applies:
             assert row["status"] == "not_applicable"
             assert row["reason"] == _ENTRIES[entry_id].applies_when.otherwise
         else:
             assert row["status"] == "passed", entry_id
+    assert set(_stage_statuses(part).values()) == {"passed"}
 
 
 def _fault_cases():
@@ -180,7 +219,7 @@ def _fault_cases():
 
 @pytest.mark.parametrize("entry_id", _fault_cases())
 @pytest.mark.parametrize("fault", ["fails", "crashes"])
-def test_an_injected_fault_stops_the_build_at_its_entry(
+def test_an_injected_fault_stops_the_build_at_its_stage(
     tmp_path, monkeypatch, base, entry_id, fault
 ) -> None:
     # A block_v1 run, where every entry applies.
@@ -206,29 +245,29 @@ def test_an_injected_fault_stops_the_build_at_its_entry(
             "mapping": {"passed": False, "failures": [line]},
         }[spec.returns]
 
-    with base._armed_base_gate_battery(args):
-        reached = _pass_entries(base, args, before=entry)
+    with base._base_check_run(args):
+        reached = _run_stages(base, args, before=entry.phase)
         monkeypatch.setitem(target, name, injected)
         with pytest.raises(SystemExit) as stopped:
-            base._battery_gate(entry_id, _evidence(entry))
+            base._base_stage(entry.phase, stage_evidence(entry.phase))
     message = str(stopped.value)
-    assert message.startswith(f"Gate battery blocked at phase {entry.phase!r}")
+    assert message.startswith(f"Checks stopped the build at stage {entry.phase!r}")
     assert f"[{entry_id}]" in message
-    report = _report(base, args)
-    assert report["blocked_at_phase"] == entry.phase
-    assert report["shippable"] is False
-    row = report["gates"][entry_id]
-    assert row["status"] == "failed"
+    part = _part(base, args)
+    assert part["stopped_at"] == entry.phase
+    row = _outcomes(part)[entry_id]
+    assert (row["status"], row["blocking"]) == ("failed", True)
     if fault == "fails":
         assert row["failures"] == [line]
     else:
         assert "evaluation_error" in row["details"]
-    # What the build reached before passed; nothing after it ran.
-    for other, other_row in report["gates"].items():
-        if other in reached:
-            assert other_row["status"] == "passed", other
-        elif other != entry_id:
-            assert other_row["status"] == "unreached", other
+    # The stages the build reached before passed; nothing after it ran.
+    statuses = _stage_statuses(part)
+    for stage in _STAGES:
+        if stage in reached:
+            assert statuses[stage] == "passed", stage
+        elif stage != entry.phase:
+            assert statuses[stage] == "unreached", stage
 
 
 def test_an_unweighted_fit_stops_the_build_at_the_weights_audit(
@@ -237,15 +276,16 @@ def test_an_unweighted_fit_stops_the_build_at_the_weights_audit(
     stand_in_gates(monkeypatch, "base", base)
     args = _args(tmp_path)
     records = [FitWeightRecord("us_puf_tax_detail_support", UNWEIGHTED_KIND)]
-    with base._armed_base_gate_battery(args):
-        _pass_entries(base, args, before=_ENTRIES[_AUDIT])
+    with base._base_check_run(args):
+        _run_stages(base, args, before="base.weights_audit")
         with pytest.raises(SystemExit, match=r"\[us_base_weights_audit\]"):
-            base._battery_gate(
-                _AUDIT, EvidenceContext(artifacts={"fit_weight_records": records})
+            base._base_check(
+                "base.weights_audit",
+                EvidenceContext(artifacts={"fit_weight_records": records}),
             )
-    report = _report(base, args)
-    assert report["blocked_at_phase"] == "base.transferred"
-    assert report["gates"][_AUDIT]["status"] == "failed"
+    part = _part(base, args)
+    assert part["stopped_at"] == "base.weights_audit"
+    assert _outcomes(part)[_AUDIT]["status"] == "failed"
 
 
 @pytest.mark.parametrize("allowed", [True, False])
@@ -263,26 +303,30 @@ def test_the_allow_flag_waives_a_location_failure_the_gate_measured(
         location="block_v1",
         allow_geography_ladder_gate_failures=allowed,
     )
-    with base._armed_base_gate_battery(args):
-        _pass_entries(base, args, skip=(_LADDER, _LOCATION))
+    with base._base_check_run(args):
+        _run_stages(base, args, skip=("base.location",))
         if not allowed:
             # Both are evaluated before either stops the build.
             with pytest.raises(SystemExit, match=r"\[us_base_block_location\]"):
-                base._battery_gates((_LOCATION, _LADDER), _LOCATION_ARTIFACTS)
-            report = _report(base, args)
-            assert report["gates"][_LADDER]["status"] == "failed"
-            assert report["blocked_at_phase"] == "base.end"
+                base._base_stage("base.location", US_BASE_LOCATION_EVIDENCE)
+            part = _part(base, args)
+            assert _outcomes(part)[_LADDER]["status"] == "failed"
+            assert part["stopped_at"] == "base.location"
             return
-        location, ladder = base._battery_gates(
-            (_LOCATION, _LADDER), _LOCATION_ARTIFACTS
+        result = base._base_stage("base.location", US_BASE_LOCATION_EVIDENCE)
+        assert not result.verdicts[_LOCATION].passed
+        assert not result.verdicts[_LADDER].passed
+        base._finish_check_run()
+    part = _part(base, args)
+    assert part["run"]["waivers"] == {_LADDER: [_ALLOW], _LOCATION: [_ALLOW]}
+    for entry_id in (_LADDER, _LOCATION):
+        row = _outcomes(part)[entry_id]
+        assert (row["status"], row["blocking"], row["waived"]) == (
+            "failed",
+            False,
+            True,
         )
-        assert not location.passed and not ladder.passed
-        base._finish_gate_battery()
-    report = _report(base, args)
-    assert report["waivers"] == {_LADDER: [_ALLOW], _LOCATION: [_ALLOW]}
-    assert report["gates"][_LADDER]["status"] == "failed"
-    assert report["gates"][_LOCATION]["status"] == "failed"
-    assert report["shippable"] is True
+    assert part["stopped_at"] is None
 
 
 def test_the_allow_flag_does_not_excuse_a_location_gate_that_could_not_measure(
@@ -297,10 +341,10 @@ def test_the_allow_flag_does_not_excuse_a_location_gate_that_could_not_measure(
     args = _args(
         tmp_path, location="block_v1", allow_geography_ladder_gate_failures=True
     )
-    with base._armed_base_gate_battery(args):
-        _pass_entries(base, args, skip=(_LADDER, _LOCATION))
+    with base._base_check_run(args):
+        _run_stages(base, args, skip=("base.location",))
         with pytest.raises(SystemExit, match=r"\[us_base_geography_ladder\]"):
-            base._battery_gates((_LOCATION, _LADDER), _LOCATION_ARTIFACTS)
+            base._base_stage("base.location", US_BASE_LOCATION_EVIDENCE)
 
 
 @pytest.mark.parametrize("sample", [False, True])
@@ -309,17 +353,18 @@ def test_only_a_full_build_cannot_go_on_without_an_entrys_outcome(
 ) -> None:
     stand_in_gates(monkeypatch, "base", base)
     args = _args(tmp_path, asec_max_households=1_000 if sample else None)
-    with base._armed_base_gate_battery(args):
-        _pass_entries(base, args, skip=("us_base_pregnancy",))
+    with base._base_check_run(args):
+        _run_stages(base, args, skip=("base.pregnancy",))
         if sample:
-            base._finish_gate_battery()
+            base._finish_check_run()
         else:
             with pytest.raises(SystemExit, match=r"\[us_base_pregnancy\] no outcome"):
-                base._finish_gate_battery()
-    report = _report(base, args)
-    assert report["release_candidate"] is not sample
-    assert report["gates"]["us_base_pregnancy"]["status"] == "evidence_absent"
-    assert report["shippable"] is False
+                base._finish_check_run()
+    part = _part(base, args)
+    assert part["run"]["release_candidate"] is not sample
+    row = _outcomes(part)["us_base_pregnancy"]
+    assert (row["status"], row["blocking"]) == ("evidence_absent", not sample)
+    assert part["stopped_at"] == (None if sample else "base.pregnancy")
 
 
 def test_a_sample_build_still_stops_on_a_failed_gate(
@@ -327,24 +372,37 @@ def test_a_sample_build_still_stops_on_a_failed_gate(
 ) -> None:
     stand_in_gates(monkeypatch, "base", base, failing={"us_pregnancy_signal"})
     args = _args(tmp_path, asec_max_households=1_000)
-    with base._armed_base_gate_battery(args):
-        _pass_entries(base, args, before=_ENTRIES["us_base_pregnancy"])
+    with base._base_check_run(args):
+        _run_stages(base, args, before="base.pregnancy")
         with pytest.raises(SystemExit, match=r"\[us_base_pregnancy\]"):
-            base._battery_frame_gate("us_base_pregnancy", object())
+            base._base_check("base.pregnancy", object())
 
 
-def test_a_sample_build_from_raw_sources_is_a_reduced_build(tmp_path, base) -> None:
-    sample = _args(tmp_path, asec_max_households=1_000)
+def test_a_sample_build_from_raw_sources_is_a_reduced_build(
+    tmp_path, monkeypatch, base
+) -> None:
+    sample = _args(tmp_path / "sample", asec_max_households=1_000)
     assert base._gate_reduced_build(sample) == ReducedBuild(household_cap=1_000)
     assert base._gate_reduced_build(_args(tmp_path)) is None
     # A base read whole from --base-h5 ignores the cap, so it is not reduced.
-    from_base = _args(tmp_path, asec_max_households=1_000, base_h5=tmp_path / "base.h5")
+    from_base = _args(
+        tmp_path / "from_base",
+        asec_max_households=1_000,
+        base_h5=tmp_path / "base.h5",
+    )
     assert base._gate_reduced_build(from_base) is None
-    with base._armed_base_gate_battery(sample) as battery:
-        assert battery.reduced_build == ReducedBuild(household_cap=1_000)
-        assert battery.release_candidate is False
-    with base._armed_base_gate_battery(from_base) as battery:
-        assert battery.reduced_build is None
+    stand_in_gates(monkeypatch, "base", base)
+    for args in (sample, from_base):
+        with base._base_check_run(args):
+            _run_stages(base, args)
+            base._finish_check_run()
+    sample_run = _part(base, sample)["run"]
+    assert sample_run["reduced_build"] == {
+        "sample_fraction": None,
+        "household_cap": 1_000,
+    }
+    assert sample_run["release_candidate"] is False
+    assert _part(base, from_base)["run"]["reduced_build"] is None
 
 
 def _base_command(tmp_path, *households: str) -> list[str]:
@@ -376,18 +434,18 @@ def test_a_household_cap_below_one_is_refused(tmp_path, base, households) -> Non
 
 
 def _sample_run(root, base) -> tuple[dict, str | None]:
-    """A sample base run's report, and the message it stopped with (None
-    when it ran to the end), with the run's directory written ``<run>``."""
+    """A sample base run's part results, and the message it stopped with
+    (None when it ran to the end), with the run's directory written ``<run>``."""
 
     args = _args(root, location="block_v1", asec_max_households=1_000)
     stop = None
-    with base._armed_base_gate_battery(args):
+    with base._base_check_run(args):
         try:
-            _pass_entries(base, args)
-            base._finish_gate_battery()
+            _run_stages(base, args)
+            base._finish_check_run()
         except SystemExit as stopped:
             stop = str(stopped).replace(str(root), "<run>")
-    return _report(base, args), stop
+    return _part(base, args), stop
 
 
 @pytest.mark.parametrize(
@@ -400,21 +458,20 @@ def _sample_run(root, base) -> tuple[dict, str | None]:
 def test_the_reduction_changes_no_outcome_of_the_base_checks(
     tmp_path, monkeypatch, base, failing
 ) -> None:
-    # No entry of the base part declares size_dependent, so a sample base's checks
-    # decide what they decided before the reduction existed.
-    assert all(entry.size_dependent is None for entry in _MANIFEST.gates)
+    # No entry of the base part declares size_dependent, so a sample base's
+    # checks decide what they decided before the reduction existed.
+    assert all(entry.size_dependent is None for entry in _ENTRIES.values())
     stand_in_gates(monkeypatch, "base", base, failing=failing)
     reduced, reduced_stop = _sample_run(tmp_path / "reduced", base)
     monkeypatch.setattr(base, "_gate_reduced_build", lambda args: None)
     not_reduced, not_reduced_stop = _sample_run(tmp_path / "not_reduced", base)
-    assert reduced["reduced_build"] == {
+    assert reduced["run"]["reduced_build"] == {
         "sample_fraction": None,
         "household_cap": 1_000,
     }
-    assert "reduced_build" not in not_reduced
-    assert reduced["gates"] == not_reduced["gates"]
-    assert reduced["blocked_at_phase"] == not_reduced["blocked_at_phase"]
-    assert reduced["phases_evaluated"] == not_reduced["phases_evaluated"]
+    assert not_reduced["run"]["reduced_build"] is None
+    assert reduced["stages"] == not_reduced["stages"]
+    assert reduced["stopped_at"] == not_reduced["stopped_at"]
     assert reduced_stop == not_reduced_stop
     assert (reduced_stop is None) is (not failing)
 
@@ -423,164 +480,184 @@ def test_the_housing_hint_follows_a_housing_block(tmp_path, monkeypatch, base) -
     stand_in_gates(monkeypatch, "base", base)
     args = _args(tmp_path)
     entry = _ENTRIES["us_base_housing_inputs_pre_clone"]
-    with base._armed_base_gate_battery(args):
-        _pass_entries(base, args, before=entry)
+    with base._base_check_run(args):
+        _run_stages(base, args, before=entry.phase)
         stand_in_gates(monkeypatch, "base", base, failing={entry.gate})
         with pytest.raises(SystemExit) as stopped:
-            base._battery_frame_gate(
-                entry.id, object(), hint=base._HOUSING_RESTORATION_HINT
-            )
+            base._base_check(entry.phase, object(), hint=base._HOUSING_RESTORATION_HINT)
     message = str(stopped.value)
     assert "[us_base_housing_inputs_pre_clone]" in message
     assert message.endswith("\n" + base._HOUSING_RESTORATION_HINT)
 
 
-def test_the_single_process_build_arms_the_battery_around_its_pipeline(
+def test_the_single_process_build_opens_a_check_run_around_its_pipeline(
     tmp_path, monkeypatch, base
 ) -> None:
     # The tests run with the US shadow switch off (tests/conftest.py); the
-    # base builder reads no switch, so its battery decides regardless.
+    # base builder reads no switch, so its checks decide regardless.
     stand_in_gates(monkeypatch, "base", base)
     args = _args(tmp_path, checkpoint_dir=None)
     monkeypatch.setattr(base, "_verify_asec_source_digests", lambda args: None)
     monkeypatch.setattr(base, "_verify_puf_donor_aging_feed", lambda args: None)
 
     def run_all_steps(args, *, boundary_observer):
-        _pass_entries(base, args)
-        base._finish_gate_battery()
+        _run_stages(base, args)
+        base._finish_check_run()
 
     monkeypatch.setattr(base, "_run_all_steps", run_all_steps)
     base._dispatch(args, None)
-    assert _report(base, args)["shippable"] is True
-    with pytest.raises(RuntimeError, match="no 'base' gate battery is armed"):
-        current_gate_enforcement("base")
+    part = _part(base, args)
+    assert (part["finished"], part["stopped_at"]) == (True, None)
+    with pytest.raises(RuntimeError, match="no check run of part 'base' is open"):
+        current_check_run("base")
 
 
 @pytest.mark.parametrize("staged", [False, True])
-def test_a_run_removes_an_earlier_report_before_its_gates_run(
+def test_a_run_removes_earlier_check_results_before_its_checks_run(
     tmp_path, base, staged
 ) -> None:
     args = _args(tmp_path, stage="qrf_finalization" if staged else "all")
-    stale = base._gate_battery_report_path(args)
+    stale = base._check_results_path(args)
     stale.parent.mkdir(parents=True)
     stale.write_text("{}\n")
-    armed = (
-        base._armed_stage_gate_battery(args, ())
-        if staged
-        else base._armed_base_gate_battery(args)
-    )
-    with armed:
+    opened = base._step_check_run(args, ()) if staged else base._base_check_run(args)
+    with opened:
         assert not stale.exists()
 
 
 # ---------------------------------------------------------------------------
-# A checkpointed build: each step's process carries its outcomes forward
+# A checkpointed build: each step's process carries its stages forward
 # ---------------------------------------------------------------------------
 
 
-def _phase_entries(base, args, phase: str) -> list[str]:
-    return [
-        entry_id
-        for entry_id, entry in _ENTRIES.items()
-        if entry.phase == phase and _applies(base, args, entry)
-    ]
+def _run_steps(base, root, steps, *, completed=(), **settings) -> list[str]:
+    """Run each step's stages in its own check run, as the step's process
+    does, saving them before the step completes."""
+
+    completed = list(completed)
+    for step in steps:
+        args = _args(root, stage=step, **settings)
+        with base._step_check_run(args, tuple(completed)) as check_run:
+            run_step_stages(base, args, step)
+            check_run.save()
+        completed.append(step)
+    return completed
 
 
-def test_each_step_carries_its_outcomes_to_the_steps_after_it(
+def _steps_before_final_export(base, args) -> list[str]:
+    steps = list(base._pipeline_steps_for(args))
+    return steps[: steps.index("final_export")]
+
+
+def test_each_step_carries_its_stages_to_the_steps_after_it(
     tmp_path, monkeypatch, base
 ) -> None:
     stand_in_gates(monkeypatch, "base", base)
-    completed: list[str] = []
-    for stage, phase in (
-        ("pre_clone_enrichment", "base.assembled"),
-        ("qrf_finalization", "base.transferred"),
-        ("block_ladder_assignment", "base.end"),
-    ):
-        args = _args(tmp_path, stage=stage)
-        entry_ids = _phase_entries(base, args, phase)
-        with base._armed_stage_gate_battery(args, tuple(completed)) as save:
-            for entry_id in entry_ids:
-                base._battery_gate(entry_id, _evidence(_ENTRIES[entry_id]))
-            save()
-        completed.append(stage)
-        # Only the step that blocks or finishes writes the report.
-        assert not base._gate_battery_report_path(args).exists()
-        saved = json.loads(base._stage_gate_outcomes_path(args, stage).read_text())
-        assert [row["id"] for row in saved["outcomes"]] == entry_ids
+    steps = _steps_before_final_export(base, _args(tmp_path))
+    completed = _run_steps(base, tmp_path, steps)
+    for step in steps:
+        args = _args(tmp_path, stage=step)
+        saved = base._step_check_results_path(args, step)
+        ran = step_stages(base, args, step)
+        # A step that runs no stage saves a file without stages, so a missing
+        # file always means a step that recorded nothing.
+        (part,) = _read(saved)["parts"]
+        assert part["finished"] is False
+        assert [stage["stage"] for stage in part["stages"]] == list(ran), step
+    # Only the step that stops the build or finishes the part writes the
+    # part's check results.
+    assert not base._check_results_path(_args(tmp_path)).exists()
     final = _args(tmp_path, stage="final_export")
-    with base._armed_stage_gate_battery(final, tuple(completed)) as save:
-        base._finish_gate_battery()
-        save()
-    report = _report(base, final)
-    assert report["phases_evaluated"] == [
-        "base.assembled",
-        "base.transferred",
-        "base.end",
-    ]
-    assert report["shippable"] is True
+    with base._step_check_run(final, tuple(completed)):
+        base._finish_check_run()
+    part = _part(base, final)
+    assert (part["finished"], part["stopped_at"]) == (True, None)
+    assert set(_stage_statuses(part).values()) == {"passed"}
+    assert not base._step_check_results_path(final, "final_export").exists()
 
 
-def test_a_step_that_blocks_records_the_earlier_steps_outcomes(
+def test_a_step_that_stops_records_the_earlier_steps_stages(
     tmp_path, monkeypatch, base
 ) -> None:
     stand_in_gates(monkeypatch, "base", base)
-    first = _args(tmp_path, stage="pre_clone_enrichment")
-    assembled = _phase_entries(base, first, "base.assembled")
-    with base._armed_stage_gate_battery(first, ()) as save:
-        for entry_id in assembled:
-            base._battery_gate(entry_id, _evidence(_ENTRIES[entry_id]))
-        save()
+    steps = _steps_before_final_export(base, _args(tmp_path))
+    earlier = steps[: steps.index("prior_year_income_post_clone")]
+    completed = _run_steps(base, tmp_path, earlier)
     stand_in_gates(monkeypatch, "base", base, failing={"us_qbi_inputs_signal"})
-    second = _args(tmp_path, stage="qbi_inputs")
+    stopping = _args(tmp_path, stage="prior_year_income_post_clone")
     with pytest.raises(SystemExit, match=r"\[us_base_qbi_inputs\]"):
-        with base._armed_stage_gate_battery(second, ("pre_clone_enrichment",)):
-            base._battery_frame_gate("us_base_qbi_inputs", object())
-    report = _report(base, second)
-    assert report["phases_evaluated"] == ["base.assembled", "base.transferred"]
-    assert report["blocked_at_phase"] == "base.transferred"
-    assert {report["gates"][entry_id]["status"] for entry_id in assembled} == {"passed"}
-    # The step that blocked saved nothing: it never completed.
-    assert not base._stage_gate_outcomes_path(second, "qbi_inputs").exists()
+        with base._step_check_run(stopping, tuple(completed)):
+            run_step_stages(base, stopping, "prior_year_income_post_clone")
+    part = _part(base, stopping)
+    assert part["stopped_at"] == "base.qbi_inputs"
+    statuses = _stage_statuses(part)
+    carried = [
+        stage
+        for step in earlier
+        for stage in step_stages(base, _args(tmp_path, stage=step), step)
+    ]
+    assert "base.weights_audit" in carried
+    for stage in carried:
+        assert statuses[stage] == "passed", stage
+    assert statuses["base.prior_year_income"] == "passed"
+    assert statuses["base.farm_business_income"] == "unreached"
+    # The step that stopped saved nothing: it never completed.
+    assert not base._step_check_results_path(
+        stopping, "prior_year_income_post_clone"
+    ).exists()
 
 
 def test_a_sample_step_saves_its_reduction_for_the_steps_after_it(
     tmp_path, monkeypatch, base
 ) -> None:
     stand_in_gates(monkeypatch, "base", base)
-    first = _args(tmp_path, stage="pre_clone_enrichment", asec_max_households=1_000)
-    with base._armed_stage_gate_battery(first, ()) as save:
-        for entry_id in _phase_entries(base, first, "base.assembled"):
-            base._battery_gate(entry_id, _evidence(_ENTRIES[entry_id]))
-        save()
-    path = base._stage_gate_outcomes_path(first, "pre_clone_enrichment")
-    saved = json.loads(path.read_text())
-    assert saved["schema_version"] == 2
-    assert saved["release_candidate"] is False
-    assert saved["reduced_build"] == {"sample_fraction": None, "household_cap": 1_000}
+    _run_steps(base, tmp_path, ["pre_clone_enrichment"], asec_max_households=1_000)
+    first = _args(tmp_path, stage="pre_clone_enrichment")
+    (part,) = _read(base._step_check_results_path(first, "pre_clone_enrichment"))[
+        "parts"
+    ]
+    assert part["run"]["release_candidate"] is False
+    assert part["run"]["reduced_build"] == {
+        "sample_fraction": None,
+        "household_cap": 1_000,
+    }
     later = _args(tmp_path, stage="qrf_finalization", asec_max_households=1_000)
-    with base._armed_stage_gate_battery(later, ("pre_clone_enrichment",)):
-        assert base._gate_battery().missing_outcomes == ()
+    with base._step_check_run(later, ("pre_clone_enrichment",)) as check_run:
+        assert check_run.missing == ()
+    full = _args(tmp_path, stage="qrf_finalization")
+    with base._step_check_run(full, ("pre_clone_enrichment",)) as check_run:
+        (note,) = check_run.missing
+        assert note.startswith("the pre_clone_enrichment step's check results: ")
+        assert note.endswith(" was saved with another run release_candidate.")
 
 
-def test_a_completed_step_without_readable_outcomes_stops_a_full_build(
+def test_a_completed_step_without_readable_check_results_stops_a_full_build(
     tmp_path, monkeypatch, base
 ) -> None:
     stand_in_gates(monkeypatch, "base", base)
     final = _args(tmp_path, stage="final_export")
-    unreadable = base._stage_gate_outcomes_path(final, "source_construction")
+    unreadable = base._step_check_results_path(final, "source_construction")
     unreadable.parent.mkdir(parents=True)
     unreadable.write_text("not json")
-    with base._armed_stage_gate_battery(
+    with base._step_check_run(
         final, ("source_construction", "pre_clone_enrichment")
-    ):
-        missing = base._gate_battery().missing_outcomes
-        assert missing[0].startswith("the source_construction step's gate outcomes:")
-        assert missing[1] == "the pre_clone_enrichment step saved no gate outcomes"
+    ) as check_run:
+        missing = check_run.missing
+        assert missing[0].startswith("the source_construction step's check results:")
+        assert missing[1] == (
+            "the pre_clone_enrichment step saved no check results: start the "
+            "build again in a new checkpoint directory, because a completed step "
+            "does not run again"
+        )
         with pytest.raises(SystemExit, match="no outcome reached the process"):
-            base._finish_gate_battery()
-    row = _report(base, final)["gates"]["us_base_relationship_inputs"]
+            base._finish_check_run()
+    part = _part(base, final)
+    assert part["stopped_at"] == "base.relationship_inputs"
+    row = _outcomes(part)["us_base_relationship_inputs"]
     assert row["status"] == "evidence_absent"
-    assert "the pre_clone_enrichment step saved no gate outcomes" in row["reason"]
+    assert "the pre_clone_enrichment step saved no check results" in row["reason"]
+    # Question 5's answer A: the stages after the stop are not reached.
+    assert _outcomes(part)["us_base_pregnancy"]["status"] == "unreached"
 
 
 def test_the_run_config_holds_no_shadow_switch(tmp_path, monkeypatch, base) -> None:

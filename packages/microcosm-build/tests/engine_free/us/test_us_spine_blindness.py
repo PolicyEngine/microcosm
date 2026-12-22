@@ -480,11 +480,6 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # facts into target specs and sums the stored person balances for
         # them; no population treatment.
         "fsa_student_loan_targets.py",
-        # The gate battery deciding a US tool's gates (#1585 item 11): holds
-        # one part's battery run, stops the build where its rule blocks and
-        # carries outcomes between stage processes; no population treatment.
-        # Remains subject to the all-runtime source-identity scan.
-        "gate_enforcement.py",
         # The gate battery in shadow beside today's US gates (#1585 item 11):
         # compares verdicts and writes shadow files; no population treatment.
         # Remains subject to the all-runtime source-identity scan.
@@ -4308,11 +4303,11 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # 91 adds puf_donor_aging.py, which ages the PUF donor
         # (microcosm#1248), and target_aging.py, whose projection factors the
         # donor shares with the targets.
-        # Still 91: gate_scopes.py went when each tool selected its part of
-        # us/checks.json, which the pool tool does through
-        # gate_enforcement.py (1.1 · 4).
-        assert len(runtime_graph) == 91, (
-            f"{tool.name} must reach the pinned 91-module runtime graph; "
+        # 90: gate_scopes.py went when each tool selected its part of
+        # us/checks.json, and the US runtime's own enforcement module went when
+        # the tools' checks ran one stage at a time (microcosm#2172).
+        assert len(runtime_graph) == 90, (
+            f"{tool.name} must reach the pinned 90-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (

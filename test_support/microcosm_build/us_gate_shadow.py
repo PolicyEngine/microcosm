@@ -2,9 +2,10 @@
 
 Each part of us/checks.json is evaluated by one build tool whose gate functions the
 bindings call through the tool's own globals, so the tests load the tools
-the way their own tests do: by path, without engines. The base
-builder's, the national release's and the ACS local tool's gates are the
-battery's; the pool tool still runs it in shadow.
+the way their own tests do: by path, without engines. The base builder, the
+national release and the ACS local tool decide their parts' checks through a
+check run (``check_run``); the pool tool still runs the shared runner in
+shadow.
 """
 
 from __future__ import annotations
@@ -12,6 +13,8 @@ from __future__ import annotations
 import ast
 import importlib.util
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from types import ModuleType
@@ -85,28 +88,31 @@ US_GATE_PART_RUNTIME_SITES = {
     "pool": ("microcosm.build.us_runtime.multispine_pool",),
 }
 
-_HELPERS = frozenset(
+#: The tools' helpers that run a stage at a place of their check run: the
+#: first argument names the stage.
+CHECK_PLACE_HELPERS = frozenset(
     {
-        # The base builder's sites, where the battery decides.
-        "_battery_gate",
-        "_battery_gates",
-        "_battery_frame_gate",
-        # The national release's sites, where the battery decides.
-        "_national_gate",
-        "_national_gates",
-        "_national_frame_gate",
-        "_national_batched_gate",
+        "_base_check",
+        "_base_stage",
+        "_national_check",
+        "_national_stage",
         "_national_tail_survival",
-        # The ACS local tool's batched sites, where the battery decides.
-        "_battery_evaluate",
-        # The shadow sites.
-        "shadow_gate",
-        "shadow_failures",
-        "shadow_check",
-        "shadow_not_run",
-        "shadow_value",
+        "_national_waiting_check",
+        "_finalize_check",
+        "_local_check",
+        "_local_stage",
     }
 )
+#: Those of them whose stage a later stage's call decides.
+_WAITING_PLACE_HELPERS = frozenset({"_national_waiting_check", "_finalize_check"})
+
+_HELPERS = CHECK_PLACE_HELPERS | {
+    "shadow_gate",
+    "shadow_failures",
+    "shadow_check",
+    "shadow_not_run",
+    "shadow_value",
+}
 
 
 def _module_path(module: str) -> Path:
@@ -118,8 +124,84 @@ def _module_path(module: str) -> Path:
     )
 
 
+def _name_reader(tree: ast.Module) -> Callable[[ast.AST], str | None]:
+    """Reads the string a place names its stage with: a literal, or one of
+    the module's constants."""
+
+    constants = {
+        target.id: value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and (value := _literal_string(node.value)) is not None
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+
+    def named(node: ast.AST) -> str | None:
+        if isinstance(node, ast.Name):
+            return constants.get(node.id)
+        return _literal_string(node)
+
+    return named
+
+
+@dataclass(frozen=True)
+class StagePlace:
+    """One place of a build tool that runs a stage: whether the stage waits
+    there for a later stage's call to decide it, and whether a check that
+    crashes there always stops the build (``degraded=False``)."""
+
+    stage: str
+    waits: bool
+    stops_on_a_crash: bool = False
+
+
+def stage_places_in_call_order(part: str, *starts: str) -> list[StagePlace]:
+    """The places the part's tool runs its stages at, in the order its source
+    reaches them from the functions ``starts``, one after another.
+
+    Walks each function and, in place of each call, the tool function it
+    calls, so it reads the tool itself and not a table of its places. Every
+    branch counts, whatever its condition.
+    """
+
+    tree = ast.parse(us_gate_tool_path(part).read_text(encoding="utf-8"))
+    named = _name_reader(tree)
+    functions = {
+        node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)
+    }
+    places: list[StagePlace] = []
+
+    def visit(node: ast.AST, calling: tuple[str, ...]) -> None:
+        for child in ast.iter_child_nodes(node):
+            visit(child, calling)
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+            return
+        name = node.func.id
+        if name in CHECK_PLACE_HELPERS or name == "run_stage":
+            stage = named(node.args[0]) if node.args else None
+            if stage is not None:
+                waits = name in _WAITING_PLACE_HELPERS or any(
+                    keyword.arg == "decide_at" for keyword in node.keywords
+                )
+                stops_on_a_crash = any(
+                    keyword.arg == "degraded"
+                    and isinstance(keyword.value, ast.Constant)
+                    and keyword.value.value is False
+                    for keyword in node.keywords
+                )
+                places.append(StagePlace(stage, waits, stops_on_a_crash))
+        elif name in functions and name not in calling:
+            visit(functions[name], (*calling, name))
+
+    for start in starts:
+        visit(functions[start], (start,))
+    return places
+
+
 def _sites(path: Path, namespace: str) -> list[tuple[str, str | None, str]]:
     tree = ast.parse(path.read_text())
+    named = _name_reader(tree)
     sites = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or not node.args:
@@ -132,9 +214,9 @@ def _sites(path: Path, namespace: str) -> list[tuple[str, str | None, str]]:
         # A site that evaluates several entries together names them in a
         # tuple of literals.
         entry_ids = (
-            [_literal_string(element) for element in first.elts]
+            [named(element) for element in first.elts]
             if isinstance(first, (ast.Tuple, ast.List))
-            else [_literal_string(first)]
+            else [named(first)]
         )
         if not entry_ids or None in entry_ids:
             continue
@@ -151,19 +233,29 @@ def shadow_wiring(part: str) -> list[tuple[str, str | None, str]]:
     """Every gate site of a part: (entry id, gate reference, where).
 
     Reads the part's tool and the runtime modules it observes gates in: a
-    call to one of the shadow helpers, or to one of the battery helpers of a
-    tool whose gates the battery decides, whose first argument is an entry
-    id literal or a tuple of them. The gate reference names the function
-    today's lambda calls at a shadow site, as a binding names it
-    (``tool:<name>`` in the tool, ``<module>:<name>`` in a runtime module),
-    when the site has one; a battery site has none, since the battery's
-    binding calls the gate.
+    call to one of the shadow helpers, whose first argument is an entry id
+    literal or a tuple of them, or to one of a deciding tool's check run
+    helpers, whose first argument is a stage name, as a literal or a constant
+    of the module, which stands for each entry of that stage. The gate reference names the function today's
+    lambda calls at a shadow site, as a binding names it (``tool:<name>`` in
+    the tool, ``<module>:<name>`` in a runtime module), when the site has
+    one; a check run place has none, since the entry's binding calls the
+    gate.
     """
 
+    from microcosm.build.us_runtime.battery_bindings import us_part_manifest
+
+    stages: dict[str, list[str]] = {}
+    for entry in us_part_manifest(part).gates:
+        stages.setdefault(entry.phase, []).append(entry.id)
     sites = _sites(us_gate_tool_path(part), "tool")
     for module in US_GATE_PART_RUNTIME_SITES.get(part, ()):
         sites.extend(_sites(_module_path(module), module))
-    return sites
+    return [
+        (entry_id, reference, where)
+        for name, reference, where in sites
+        for entry_id in stages.get(name, [name])
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -187,8 +279,10 @@ def part_check_specs(part: str) -> dict:
     over the fits' real records, which no stand-in replaces.
     """
 
-    from microcosm.build.us_runtime.battery_bindings import US_CHECK_SPECS
-    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
+    from microcosm.build.us_runtime.battery_bindings import (
+        US_CHECK_SPECS,
+        us_part_manifest,
+    )
 
     names = {entry.gate for entry in us_part_manifest(part).gates}
     return {
