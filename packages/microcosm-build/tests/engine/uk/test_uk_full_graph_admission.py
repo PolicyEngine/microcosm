@@ -101,7 +101,7 @@ class IncompleteSource(Source):
         )
 
 
-def test_real_full_graph_preflight_replays_and_blocks_dense_export_and_certification(
+def test_real_full_graph_preflight_replays_and_blocks_dense_export(
     target_inputs, toy_ladder, tmp_path, monkeypatch, gate_only_register_trap
 ):
     """Source adapters are synthetic; gate, solver and terminal owners are real.

@@ -1643,9 +1643,9 @@ def replay_uk_dense_gate_battery(
     under :data:`UK_DENSE_UNBOUND_RELEASE_ID`, and it is never shippable.
 
     A target filter that selects no local targets drops the local fit claim:
-    the graph excluded the local fit entries, and recording them as
-    ``not_applicable`` would read as shippable, so no report is written and
-    ``None`` is returned.
+    the graph recorded the local fit entries ``not_applicable`` (their run
+    condition ``uk_local_targets_selected`` is false), which would read as
+    shippable, so no report is written and ``None`` is returned.
     """
 
     from microcosm.build.gate_battery import (

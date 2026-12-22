@@ -46,7 +46,7 @@ CANDIDATE_MANIFEST = "uk_local_candidate_manifest"
 EVALUATED_ON = "uk_local_exclusions_evaluated_on"
 
 
-def _plain(value: object) -> object:
+def plain_json(value: object) -> object:
     """``value`` with the check file's frozen containers made plain again.
 
     The loader freezes an entry's parameters (mappings become read-only
@@ -55,9 +55,9 @@ def _plain(value: object) -> object:
     """
 
     if isinstance(value, Mapping):
-        return {key: _plain(item) for key, item in value.items()}
+        return {key: plain_json(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_plain(item) for item in value]
+        return [plain_json(item) for item in value]
     return value
 
 
@@ -84,7 +84,7 @@ def local_doctrine(
         "target_weight_rule": target_weight_rule,
         "solve_epochs": solve_epochs,
         "clone_count": clone_count,
-        "frs_vintages": _plain(frs_vintages),
+        "frs_vintages": plain_json(frs_vintages),
     }
     failures = [
         f"doctrine.{key} = {doctrine.get(key)!r}, expected {value!r}."
@@ -137,8 +137,8 @@ def local_size_doctrine(
         "selection_pi_hi": selection_pi_hi,
         "baseline_pi_floor": baseline_pi_floor,
     }
-    refit_doctrine = _plain(refit_l2)
-    bracket = _plain(selection_search_bracket)
+    refit_doctrine = plain_json(refit_l2)
+    bracket = plain_json(selection_search_bracket)
     failures = [
         f"parameters.{key} = {parameters.get(key)!r}, expected the size "
         f"doctrine's {value!r}."

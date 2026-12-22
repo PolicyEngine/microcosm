@@ -36,7 +36,6 @@ import glob
 import hashlib
 import json
 import sys
-from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 
@@ -134,19 +133,12 @@ def ruled_parameters(entry_id: str) -> dict:
     the ruled values a release candidate is checked against."""
 
     from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.uk_runtime.local_release_checks import plain_json
 
     (entry,) = [
         entry for entry in load_country_spec("uk").gates.gates if entry.id == entry_id
     ]
-    return _plain(entry.parameters)
-
-
-def _plain(value: object) -> object:
-    if isinstance(value, Mapping):
-        return {key: _plain(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_plain(item) for item in value]
-    return value
+    return plain_json(entry.parameters)
 
 
 def _part_file_failures(candidate_dir: Path, manifest: dict) -> list[str]:

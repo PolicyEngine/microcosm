@@ -3671,7 +3671,8 @@ def _check_uk_gate_battery_report(
         if status == "not_applicable":
             failures.append(
                 f"{owner} claims not_applicable, but no entry in this spec "
-                "vintage declares an excuse."
+                "vintage declares an excuse, and the dense local report runs "
+                "with every run condition true."
             )
         pinned = _UK_GATE_BATTERY_ENTRY_GATES.get(str(entry_id))
         if pinned is not None:
