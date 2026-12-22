@@ -90,6 +90,9 @@ metadata, not hints for constructing display text.
   (FSA's debt-size bands from "Less than 5K" to "200K+") rather than by
   label. Every selected fact must give the same ordinal; otherwise, and for a
   Microcosm-derived fact (`microcosm.derived_fact.*`), the value has no rank.
+  The ordinal places the row, so a target that takes the `dimensions` value
+  instead of the row's id (below) has no rank, and takes the value's label from
+  `dimension_value_labels`.
   Chronicle gives the remaining dimensions' values no position, so they have
   none either.
 - Remaining Chronicle `dimensions` ids are sorted. Chronicle must supply
@@ -108,8 +111,8 @@ metadata, not hints for constructing display text.
   are exactly equal. Similar labels do not establish identity.
 - A merged dimension can have two value ids on one fact: its row in the source
   table (`layout.groupby_value_id`, such as `hawaii_aged`) and what the fact
-  measures (`dimensions`, such as `aged`). The fact must show how the two
-  relate, or compilation fails. It can do so in three ways:
+  measures (`dimensions`, such as `aged`). The fact can show in three ways that
+  both describe it:
   - the ids differ only in case and have the same label (`a038rc`, `A038RC`);
   - the row's id is the fact's area, then the measured value. For the whole
     country the area is its name or `all_areas`;
@@ -117,20 +120,25 @@ metadata, not hints for constructing display text.
     `_ROW_NAMED_AFTER_DIMENSION`. The only pair is `program`, named after
     `administering_entity`.
 
-  A fact whose own `dimension_value_labels` list the row's id as another value
-  always fails.
+  If it shows none of these, but `layout.source_row_id` equals the row's id,
+  that id only names the row (`p58.panel1.row2.category1`, for the band
+  `0,01 - 124,99`). Only the `dimensions` value counts then. Any other
+  difference fails compilation. A fact whose own `dimension_value_labels` list
+  the row's id as another value always fails.
 - That comparison covers the facts that supply a target's hierarchy and every
   fact of a target built from more than one. A target with one fact and no
   hierarchy isn't checked. A Microcosm-derived fact copies its source row's
   layout but can describe another value, so its two ids aren't compared, and the
   target takes the `dimensions` value where there is one.
-- Every fact that supplies a target's hierarchy must label both ids. A target
-  from one fact takes the row's id and label.
+- Every fact that supplies a target's hierarchy must label each id that
+  describes it. A target from one fact takes the row's id and label if the row's
+  id is one of them, and the `dimensions` value and its label if not.
 - A multi-fact aggregate inherits only dimensions present with the same value
-  on every member fact, by either id. Facts from the rows `hawaii_aged` and
-  `ohio_aged` share `aged`. If the rows' ids differ and the facts share more
-  than one id, the target takes the one that sorts first. The ids of dimensions that vary across every fact
-  the target's value uses are serialized in
+  on every member fact, by any id that describes it. Facts from the rows
+  `hawaii_aged` and `ohio_aged` share `aged`. If the rows' ids differ and the
+  facts share more than one id, the target takes the one that sorts first. The
+  ids of dimensions that vary across every fact the target's value uses are
+  serialized in
   `metadata.ledger_aggregation_varying_dimensions` as provenance. The key is
   absent when none vary.
 

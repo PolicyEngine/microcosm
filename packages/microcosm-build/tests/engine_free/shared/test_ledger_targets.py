@@ -1,6 +1,7 @@
 import json
 from copy import deepcopy
 from dataclasses import asdict, replace
+from pathlib import Path
 
 import pytest
 
@@ -4643,6 +4644,214 @@ def test_one_facts_row_name_cannot_relabel_what_another_measures() -> None:
     with pytest.raises(LedgerHierarchyMetadataError, match="conflicting labels"):
         compile_ledger_target_references(
             [row_named, measured], [_sum_hierarchy_reference()], country="us"
+        )
+
+
+#: Two facts exactly as Chronicle publishes them, from Belgium's pinned feed:
+#: Eurostat's household income tax and one SFPD pension amount band. Their rows'
+#: names say nothing about what they measure.
+_ROW_ID_FACTS = {
+    fact["layout"]["source_row_id"]: fact
+    for fact in json.loads(
+        (
+            Path(__file__).resolve().parents[2]
+            / "fixtures"
+            / "chronicle_row_id_facts.json"
+        ).read_text(encoding="utf-8")
+    )
+}
+
+
+@pytest.mark.parametrize(
+    ("row_id", "groupby_id", "value_id", "label"),
+    [
+        (
+            "d51a_c1_be",
+            "na_item",
+            "D51A_C1",
+            "National accounts indicator (ESA 2010)",
+        ),
+        (
+            "p58.panel1.row2.category1",
+            "sfpd.monthly_amount_band",
+            "0,01 - 124,99",
+            "Schijf van maandbedrag (EUR)",
+        ),
+    ],
+)
+def test_a_real_fact_whose_row_name_is_only_an_id_takes_its_measured_value(
+    row_id: str, groupby_id: str, value_id: str, label: str
+) -> None:
+    """microcosm#2280: 31,446 of the 87,112 facts in that feed are like these."""
+    fact = _ROW_ID_FACTS[row_id]
+    assert fact["layout"]["groupby_value_id"] == row_id
+    assert fact["layout"]["groupby_ordinal"] is not None
+
+    (spec,) = compile_ledger_target_references(
+        [fact],
+        [
+            _exact_agi_reference(
+                name=row_id,
+                ledger_selector={},
+                ledger_fact_key=fact["aggregate_fact_key"],
+                entity=fact["entity"]["name"],
+                measure="amount",
+                period=fact["period"]["value"],
+            )
+        ],
+        country="be",
+    ).specs
+
+    assert spec.value == fact["value"]
+    assert spec.hierarchy is not None
+    first, *others = spec.hierarchy.dimensions
+    # The row's position says nothing about the value, so it has no rank.
+    assert first == HierarchyDimension(
+        id=groupby_id, label=label, value_id=value_id, value_label=value_id
+    )
+    assert [dimension.id for dimension in others] == sorted(
+        set(fact["dimensions"]) - {groupby_id}
+    )
+
+
+def _row_id_fact(
+    key: str, *, own: str, row: str, source_row_id: str | None, **overrides
+) -> dict:
+    fact = _loan_type_fact(
+        key,
+        own=own,
+        row=row,
+        value_labels=overrides.pop("value_labels", {own: f"Type {own}"}),
+        **overrides,
+    )
+    fact["layout"] = {**fact["layout"], "groupby_ordinal": 3}
+    if source_row_id is not None:
+        fact["layout"]["source_row_id"] = source_row_id
+    return fact
+
+
+@pytest.mark.parametrize(
+    "conflicting",
+    [
+        _row_id_fact("no-source-row", own="a", row="r1", source_row_id=None),
+        _row_id_fact("blank-source-row", own="a", row="r1", source_row_id=" "),
+        _row_id_fact("another-source-row", own="a", row="r1", source_row_id="r2"),
+        _row_id_fact(
+            "listed",
+            own="a",
+            row="b",
+            source_row_id="b",
+            value_labels={"a": "Type a", "b": "Type b"},
+        ),
+        _row_id_fact(
+            "listed-without-label",
+            own="a",
+            row="b",
+            source_row_id="b",
+            value_labels={"a": "Type a", "b": None},
+        ),
+    ],
+    ids=lambda fact: fact["legacy_fact_key"].rsplit(":")[-1],
+)
+def test_a_row_name_that_is_not_only_an_id_is_still_refused(conflicting: dict) -> None:
+    with pytest.raises(LedgerHierarchyMetadataError, match="conflicting values"):
+        compile_ledger_target_references(
+            [conflicting], [_sum_hierarchy_reference()], country="us"
+        )
+
+
+@pytest.mark.parametrize("shape", sorted(_ROW_NAMED_FACTS))
+def test_a_row_name_that_fits_wins_even_when_it_is_the_rows_id(shape: str) -> None:
+    """In all 346 such facts of the pinned US feed, it is."""
+    layout = _ROW_NAMED_FACTS[shape][3]
+    plain = _row_named_fact(shape, key=shape, value=10.0)
+    with_id = _row_named_fact(
+        shape, key=shape, value=10.0, source_row_id=layout["groupby_value_id"]
+    )
+
+    specs = [
+        compile_ledger_target_references(
+            [fact], [_sum_hierarchy_reference()], country="us"
+        ).specs
+        for fact in (plain, with_id)
+    ]
+
+    assert specs[0] == specs[1]
+    (spec,) = specs[1]
+    assert spec.hierarchy.dimensions[0].value_id == layout["groupby_value_id"]
+    assert spec.hierarchy.dimensions[0].value_rank == layout["groupby_ordinal"]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("rows", [("r1", "r2"), ("r1", "r1")])
+@pytest.mark.parametrize("second", ["a", "b"])
+def test_facts_named_by_row_ids_share_only_what_they_measure(
+    rows: tuple[str, str], second: str, reverse: bool
+) -> None:
+    facts = [
+        _row_id_fact("first", own="a", row=rows[0], source_row_id=rows[0]),
+        _row_id_fact("second", own=second, row=rows[1], source_row_id=rows[1]),
+    ]
+
+    (spec,) = compile_ledger_target_references(
+        facts[::-1] if reverse else facts, [_sum_hierarchy_reference()], country="us"
+    ).specs
+
+    assert spec.value == 20.0
+    assert spec.hierarchy is not None
+    varying = spec.metadata.get("ledger_aggregation_varying_dimensions")
+    if second == "a":
+        assert spec.hierarchy.dimensions == (
+            HierarchyDimension(
+                id="loan_type", label="Loan type", value_id="a", value_label="Type a"
+            ),
+        )
+        assert varying is None
+    else:
+        assert spec.hierarchy.dimensions == ()
+        assert varying == '["loan_type"]'
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_a_row_id_fact_and_a_row_named_fact_share_what_both_measure(
+    reverse: bool,
+) -> None:
+    named = _row_named_fact("ssi_area_and_category", key="named", value=10.0)
+    by_id = _row_named_fact(
+        "ssi_area_and_category",
+        key="by-id",
+        value=20.0,
+        groupby_value_id="table3.row9",
+        groupby_value_label="Row 9",
+        source_row_id="table3.row9",
+    )
+
+    (spec,) = compile_ledger_target_references(
+        [by_id, named] if reverse else [named, by_id],
+        [_sum_hierarchy_reference()],
+        country="us",
+    ).specs
+
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="ssi_category",
+            label="SSI eligibility category",
+            value_id="aged",
+            value_label="Aged",
+        ),
+    )
+    assert "ledger_aggregation_varying_dimensions" not in spec.metadata
+
+
+def test_a_row_id_fact_must_label_what_it_measures() -> None:
+    fact = _row_id_fact(
+        "unlabelled", own="a", row="r1", source_row_id="r1", value_labels={}
+    )
+
+    with pytest.raises(LedgerHierarchyMetadataError, match="requires exactly one"):
+        compile_ledger_target_references(
+            [fact], [_sum_hierarchy_reference()], country="us"
         )
 
 

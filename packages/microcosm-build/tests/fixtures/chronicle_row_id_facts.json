@@ -1,0 +1,356 @@
+[
+ {
+  "aggregate_fact_key": "ledger.aggregate_fact.v2:e3c28f2774b8452eeb2acd91",
+  "aggregation": {
+   "method": "sum"
+  },
+  "assertion": "observation",
+  "concept_alignment": {
+   "authority": "eurostat",
+   "canonical_concept": "eurostat.gov_10a_taxag.revenue",
+   "concept_alignment_key": "ledger.concept_alignment.v2:b194fcdc8f16d85ec7584018",
+   "evidence_notes": "Source na_item codes identify the published tax and net social contribution categories.",
+   "evidence_url": "https://ec.europa.eu/eurostat/databrowser/view/gov_10a_taxag/default/table?lang=en",
+   "relation": "source_label",
+   "source_concept": "eurostat.gov_10a_taxag.value"
+  },
+  "dimension_labels": {
+   "freq": "Time frequency",
+   "geo": "Geopolitical entity (reporting)",
+   "na_item": "National accounts indicator (ESA 2010)",
+   "sector": "Sector",
+   "time": "Time",
+   "unit": "Unit of measure"
+  },
+  "dimension_set_key": "ledger.dimension_set.v2:e67abb4b42af89d55be21bd7",
+  "dimension_value_labels": {
+   "freq": {
+    "A": "Annual"
+   },
+   "geo": {
+    "BE": "BE"
+   },
+   "na_item": {
+    "D51A_C1": "D51A_C1"
+   },
+   "sector": {
+    "S13": "S13"
+   },
+   "time": {
+    "2025": "2025"
+   },
+   "unit": {
+    "MIO_EUR": "MIO_EUR"
+   }
+  },
+  "dimensions": {
+   "freq": "A",
+   "geo": "BE",
+   "na_item": "D51A_C1",
+   "sector": "S13",
+   "time": 2025,
+   "unit": "MIO_EUR"
+  },
+  "entity": {
+   "name": "government",
+   "role": "general_government"
+  },
+  "geography": {
+   "id": "BE",
+   "level": "country",
+   "name": "Belgium",
+   "vintage": "current"
+  },
+  "label": "Belgium 2025 calendar year sum eurostat gov 10a taxag revenue for government (freq=A, geo=BE, na item=D51A C1, sector=S13, time=2025, unit=MIO EUR) [eurostat Eurostat gov_10a_taxag Main national accounts tax aggregates for Belgium gov_10a_taxag_2022_2025.json eurostat_gov_10a_taxag_2025]",
+  "layout": {
+   "groupby_dimension": "na_item",
+   "groupby_dimension_label": "National accounts indicator (ESA 2010)",
+   "groupby_ordinal": 0,
+   "groupby_value_id": "d51a_c1_be",
+   "groupby_value_label": "Belgium taxes on individual or household income including holding gains",
+   "measure_id": "revenue",
+   "measure_label": "Tax or net social contribution revenue",
+   "measure_ordinal": 0,
+   "record_set_id": "eurostat.gov_10a_taxag.cy2025.income_tax_revenue_by_taxpayer.country",
+   "record_set_spec_hash": "f4a57260eb80032a7c7d20ac",
+   "record_set_spec_id": "eurostat.gov_10a_taxag.income_tax_revenue_by_taxpayer.country.v1",
+   "source_column_id": "value",
+   "source_row_id": "d51a_c1_be",
+   "table_record_kind": "detail"
+  },
+  "legacy_fact_key": "ledger.fact.v1:f2afc7527d051d95d443242d",
+  "lineage": {
+   "source_cell_keys": [
+    "ledger.source_cell.v1:6e81dbb397ad187831e5d5b6",
+    "ledger.source_cell.v1:f96c88978f3112843b4721d8",
+    "ledger.source_cell.v1:2ecd56f8205a640017c6a4ff",
+    "ledger.source_cell.v1:245b1ad9f6fd513573bffe84",
+    "ledger.source_cell.v1:3378bb7ee0ff9392b4f1025f",
+    "ledger.source_cell.v1:19dcd204b50dfc55f789c383"
+   ],
+   "source_record_id": "eurostat.gov_10a_taxag.cy2025.income_tax_revenue_by_taxpayer.country.d51a_c1_be.revenue",
+   "source_row_keys": [
+    "ledger.source_row.v1:162f18b01b22c563c4fa3b6f"
+   ]
+  },
+  "observed_measure": {
+   "source_concept": "eurostat.gov_10a_taxag.value",
+   "source_measure_id": "revenue",
+   "source_name": "eurostat",
+   "source_table": "Eurostat gov_10a_taxag Main national accounts tax aggregates for Belgium",
+   "unit": "eur"
+  },
+  "observed_measure_key": "ledger.observed_measure.v2:9db32dc35aa2800b5f59df2d",
+  "package_dimension_value_labels": {
+   "freq": {
+    "A": "A"
+   }
+  },
+  "period": {
+   "type": "calendar_year",
+   "value": 2025
+  },
+  "provenance_class": "administrative",
+  "schema_version": "chronicle.consumer_fact.v5",
+  "semantic_fact_key": "ledger.semantic_fact.v2:f75f901c14df79e9ba9c3d5f",
+  "source": {
+   "extracted_at": "2026-08-23",
+   "extraction_method": "CellSelectorSpec and SourceRecordSpec resolved from cells",
+   "method_notes": "Each fact carries source_record_id, source_cell_keys, and source_row_keys when available.",
+   "raw_r2_bucket": "ledger-raw",
+   "raw_r2_key": "raw/eurostat/eurostat-gov-10a-taxag/2025/da84f990bbf077162e4f43f64b94a28e376859075d831efdbadbe6aef3eda3ea/gov_10a_taxag_2022_2025.json",
+   "raw_r2_uri": "r2://ledger-raw/raw/eurostat/eurostat-gov-10a-taxag/2025/da84f990bbf077162e4f43f64b94a28e376859075d831efdbadbe6aef3eda3ea/gov_10a_taxag_2022_2025.json",
+   "source_file": "gov_10a_taxag_2022_2025.json",
+   "source_name": "eurostat",
+   "source_sha256": "da84f990bbf077162e4f43f64b94a28e376859075d831efdbadbe6aef3eda3ea",
+   "source_size_bytes": 3502,
+   "source_table": "Eurostat gov_10a_taxag Main national accounts tax aggregates for Belgium",
+   "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/gov_10a_taxag?format=JSON&lang=en&freq=A&unit=MIO_EUR&sector=S13&na_item=D51&na_item=D51A_C1&na_item=D51B_C2&na_item=D5&na_item=D61&na_item=D2&geo=BE&time=2022&time=2023&time=2024&time=2025",
+   "vintage": "eurostat_gov_10a_taxag_2025"
+  },
+  "source_release_key": "ledger.source_release.v2:4e43699ec016f11a5101878d",
+  "source_series_key": "ledger.source_series.v2:aefff638f2543b7794125ddd",
+  "universe_constraint_set_key": "ledger.universe_constraint_set.v2:2d5196c4ca7aa0e9ebe0638c",
+  "universe_constraints": {
+   "constraints": [
+    {
+     "operator": "==",
+     "role": "filter",
+     "value": "A",
+     "variable": "freq"
+    },
+    {
+     "operator": "==",
+     "role": "filter",
+     "value": "BE",
+     "variable": "geo"
+    },
+    {
+     "operator": "==",
+     "role": "filter",
+     "value": "D51A_C1",
+     "variable": "na_item"
+    },
+    {
+     "operator": "==",
+     "role": "filter",
+     "value": "MIO_EUR",
+     "variable": "unit"
+    },
+    {
+     "operator": "==",
+     "role": "filter",
+     "value": "S13",
+     "variable": "sector"
+    },
+    {
+     "operator": "==",
+     "role": "filter",
+     "value": 2025,
+     "variable": "time"
+    }
+   ],
+   "domain": "taxes_and_social_contributions"
+  },
+  "value": 75791100000,
+  "value_type": "integer"
+ },
+ {
+  "aggregate_fact_key": "ledger.aggregate_fact.v2:9a329f9e88fe6b479b5346f9",
+  "aggregation": {
+   "method": "sum"
+  },
+  "assertion": "observation",
+  "concept_alignment": {
+   "authority": "publisher",
+   "canonical_concept": "sfpd_pension_recipients",
+   "concept_alignment_key": "ledger.concept_alignment.v2:b3f01e3a238215154f7c1f5a",
+   "evidence_notes": "Direct published cell; population, amount bands, January reference and gross payment basis are documented in PDF printed pp1–5,47,216–217,229 and package README. Career selects the beneficiary's career, not a scheme-only expenditure component.",
+   "evidence_url": "https://www.sfpd.fgov.be/media/Stat/Jaarlijks/nl_statistiek_2025.pdf",
+   "relation": "exact",
+   "source_concept": "sfpd.pension.recipients"
+  },
+  "dimension_labels": {
+   "sfpd.career": "Loopbaan",
+   "sfpd.monthly_amount_band": "Schijf van maandbedrag (EUR)",
+   "sfpd.pension_category": "Pensioencategorie en burgerlijke staat",
+   "sfpd.population": "FPD published beneficiary population",
+   "sfpd.sex": "Geslacht"
+  },
+  "dimension_set_key": "ledger.dimension_set.v2:d7829a58c925043d600138ac",
+  "dimension_value_labels": {
+   "sfpd.career": {
+    "Alle loopbanen": "Alle loopbanen"
+   },
+   "sfpd.monthly_amount_band": {
+    "0,01 - 124,99": "0,01 - 124,99"
+   },
+   "sfpd.pension_category": {
+    "Totaal": "Totaal"
+   },
+   "sfpd.population": {
+    "Pensioengerechtigden (werknemers en zelfstandigen)": "Pensioengerechtigden (werknemers en zelfstandigen)"
+   },
+   "sfpd.sex": {
+    "Mannen en vrouwen": "Mannen en vrouwen"
+   }
+  },
+  "dimensions": {
+   "sfpd.career": "Alle loopbanen",
+   "sfpd.monthly_amount_band": "0,01 - 124,99",
+   "sfpd.pension_category": "Totaal",
+   "sfpd.population": "Pensioengerechtigden (werknemers en zelfstandigen)",
+   "sfpd.sex": "Mannen en vrouwen"
+  },
+  "entity": {
+   "name": "person",
+   "role": "benefit_recipient"
+  },
+  "geography": {
+   "id": "BE",
+   "level": "country",
+   "name": "Belgium",
+   "vintage": "current"
+  },
+  "label": "Belgium 2025-01 month count sfpd pension recipients for person (sfpd career=Alle loopbanen, sfpd monthly amount band=0,01 124,99, sfpd pension category=Totaal, sfpd population=Pensioengerechtigden (werknemers en zelfstandigen), sfpd sex=Mannen en vrouwen) [sfpd_pension_amount_bands Jaarlijkse statistiek 2025, sections 1.2, 6.2 and 9 pension_amount_bands_2025.csv jaarlijkse_statistiek_2025]",
+  "layout": {
+   "groupby_dimension": "sfpd.monthly_amount_band",
+   "groupby_dimension_label": "Schijf van maandbedrag (EUR)",
+   "groupby_ordinal": 1,
+   "groupby_value_id": "p58.panel1.row2.category1",
+   "groupby_value_label": "0,01 - 124,99",
+   "measure_id": "recipients",
+   "measure_label": "Aantal gerechtigden",
+   "measure_ordinal": 0,
+   "record_set_id": "sfpd.amount_bands.jan2025.group1.recipients",
+   "record_set_spec_hash": "2b89ccaf0df61b724e3fb52d",
+   "record_set_spec_id": "sfpd.amount_bands.jan2025.group1.v1",
+   "source_column_id": "recipients",
+   "source_row_id": "p58.panel1.row2.category1",
+   "table_record_kind": "detail"
+  },
+  "legacy_fact_key": "ledger.fact.v1:7c9b88bf20ac85d406ad3410",
+  "lineage": {
+   "source_cell_keys": [
+    "ledger.source_cell.v1:5bf18d290bac0acfb2d45d11",
+    "ledger.source_cell.v1:de81b5239048db7a563326d2",
+    "ledger.source_cell.v1:3e872757705143e9e8704114"
+   ],
+   "source_record_id": "sfpd.amount_bands.jan2025.group1.p58.panel1.row2.category1.recipients",
+   "source_row_keys": [
+    "ledger.source_row.v1:49e4f30d73afaf71d92f8d23"
+   ]
+  },
+  "observed_measure": {
+   "source_concept": "sfpd.pension.recipients",
+   "source_measure_id": "recipients",
+   "source_name": "sfpd_pension_amount_bands",
+   "source_table": "Jaarlijkse statistiek 2025, sections 1.2, 6.2 and 9",
+   "unit": "count"
+  },
+  "observed_measure_key": "ledger.observed_measure.v2:92b5dac7ab055fbc431f7ab6",
+  "period": {
+   "type": "month",
+   "value": "2025-01"
+  },
+  "period_coverage": {
+   "basis": "calendar",
+   "end_date": "2025-01-01",
+   "notes": "Beneficiary stock on 1 January 2025, not a monthly average. FPD employees/self-employed database; public-sector pension amounts excluded. Includes beneficiaries residing abroad. See package README.",
+   "source_period_label": "Toestand op 1 januari 2025",
+   "start_date": "2025-01-01"
+  },
+  "provenance_class": "administrative",
+  "schema_version": "chronicle.consumer_fact.v5",
+  "semantic_fact_key": "ledger.semantic_fact.v2:be6709ec1b831b78f2a14bb4",
+  "source": {
+   "extracted_at": "2026-10-23",
+   "extraction_method": "CellSelectorSpec and SourceRecordSpec resolved from cells",
+   "method_notes": "Each fact carries source_record_id, source_cell_keys, and source_row_keys when available.",
+   "raw_r2_bucket": "ledger-raw",
+   "raw_r2_key": "raw/belgium/sfpd-pension-amount-bands-2025/2025/21d65f7f39eec6e50bc07beedcef5a2a3742723fc79fa12754478905e74d1644/pension_amount_bands_2025.csv",
+   "raw_r2_uri": "r2://ledger-raw/raw/belgium/sfpd-pension-amount-bands-2025/2025/21d65f7f39eec6e50bc07beedcef5a2a3742723fc79fa12754478905e74d1644/pension_amount_bands_2025.csv",
+   "source_file": "pension_amount_bands_2025.csv",
+   "source_name": "sfpd_pension_amount_bands",
+   "source_sha256": "21d65f7f39eec6e50bc07beedcef5a2a3742723fc79fa12754478905e74d1644",
+   "source_size_bytes": 1509083,
+   "source_table": "Jaarlijkse statistiek 2025, sections 1.2, 6.2 and 9",
+   "url": "https://www.sfpd.fgov.be/media/Stat/Jaarlijks/nl_statistiek_2025.pdf",
+   "vintage": "jaarlijkse_statistiek_2025"
+  },
+  "source_release_key": "ledger.source_release.v2:32750bdcc43ac3785a8ad1b5",
+  "source_series_key": "ledger.source_series.v2:da7c8ac03cf7086651160217",
+  "universe_constraint_set_key": "ledger.universe_constraint_set.v2:53da5cd6be6e33114c31b49b",
+  "universe_constraints": {
+   "constraints": [
+    {
+     "operator": "<=",
+     "role": "filter",
+     "unit": "eur",
+     "value": 124.99,
+     "variable": "sfpd.monthly_amount"
+    },
+    {
+     "operator": "==",
+     "role": "filter",
+     "value": "0,01 - 124,99",
+     "variable": "sfpd.monthly_amount_band"
+    },
+    {
+     "operator": "==",
+     "role": "filter",
+     "value": "Alle loopbanen",
+     "variable": "sfpd.career"
+    },
+    {
+     "operator": "==",
+     "role": "filter",
+     "value": "Mannen en vrouwen",
+     "variable": "sfpd.sex"
+    },
+    {
+     "operator": "==",
+     "role": "filter",
+     "value": "Pensioengerechtigden (werknemers en zelfstandigen)",
+     "variable": "sfpd.population"
+    },
+    {
+     "operator": "==",
+     "role": "filter",
+     "value": "Totaal",
+     "variable": "sfpd.pension_category"
+    },
+    {
+     "operator": ">=",
+     "role": "filter",
+     "unit": "eur",
+     "value": 0.01,
+     "variable": "sfpd.monthly_amount"
+    }
+   ],
+   "domain": "pensions"
+  },
+  "value": 281092,
+  "value_type": "integer"
+ }
+]

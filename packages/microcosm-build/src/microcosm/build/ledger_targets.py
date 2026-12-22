@@ -2046,8 +2046,10 @@ def _inherited_dimensions(
     """Return dimensions constant across all facts in deterministic order.
 
     The group-by dimension's value takes its source position as its
-    ``value_rank`` (:func:`_groupby_value_rank`); Chronicle gives the other
-    dimensions' values none.
+    ``value_rank`` (:func:`_groupby_value_rank`) when it is the row's own name.
+    That position places the row, so a value the facts' ``dimensions`` give
+    under another name has none. Chronicle gives the other dimensions' values
+    none either.
     """
 
     common = _common_dimensions(facts, reference_name=reference_name)
@@ -2062,7 +2064,9 @@ def _inherited_dimensions(
                 label=_dimension_label(facts, groupby_id),
                 value_id=value_id,
                 value_label=_dimension_value_label(facts, groupby_id, value_id),
-                value_rank=_groupby_value_rank(facts),
+                value_rank=(
+                    _groupby_value_rank(facts) if value_id == groupby_value_id else None
+                ),
             )
         )
     for dimension_id in sorted(common):
@@ -2107,14 +2111,16 @@ def _fact_dimension_values(
     fact_id: str | None = None,
     reference_name: str | None = None,
 ) -> dict[str, tuple[str, ...]]:
-    """Return each dimension's value on one fact, by every name the fact gives it.
+    """Return each dimension's value on one fact, by every name that describes it.
 
     A fact can name its group-by dimension's value twice. ``dimensions`` says
     what the fact measures ("aged"), and ``layout.groupby_value_id`` names its
     row in the source table ("hawaii_aged"). Where the fact shows how the two
     relate (:func:`_row_name_fits_measured_value`), both describe it, and the
-    row's name comes first. Otherwise they contradict each other, and the fact
-    is refused.
+    row's name comes first. Where the name is only the row's own id
+    (:func:`_row_name_is_only_a_row_id`), it says nothing about the value, and
+    only the value in ``dimensions`` counts. Otherwise the two contradict each
+    other, and the fact is refused.
 
     A Microcosm-derived fact keeps a copy of its source row's layout but can
     describe another value. If its ``dimensions`` give a value that differs from
@@ -2135,6 +2141,8 @@ def _fact_dimension_values(
     if own and not _row_name_fits_measured_value(
         fact, groupby_id, row_value_id, own[0]
     ):
+        if _row_name_is_only_a_row_id(fact, groupby_id, row_value_id):
+            return values
         resolved_fact_id = (
             fact_id or _fact_key(fact) or _source_record_id(fact) or "<unknown>"
         )
@@ -2175,8 +2183,7 @@ def _row_name_fits_measured_value(
     value of the dimension never fits, even if its entry there is empty.
     """
 
-    listed = _mapping_value(fact, "dimension_value_labels", dimension_id)
-    if isinstance(listed, Mapping) and row_value_id in listed:
+    if _lists_dimension_value(fact, dimension_id, row_value_id):
         return False
     row_label = _str_at(fact, "layout", "groupby_value_label").strip()
     if row_value_id.casefold() == measured_value_id.casefold():
@@ -2199,6 +2206,30 @@ def _row_name_fits_measured_value(
         and _dimension_value_id(dimensions[other_id]) == row_value_id
         and _fact_dimension_value_labels(fact, other_id, row_value_id) == {row_label}
     )
+
+
+def _row_name_is_only_a_row_id(
+    fact: object, dimension_id: str, row_value_id: str
+) -> bool:
+    """Whether a fact's group-by value is its source row's id and nothing more.
+
+    Chronicle writes a package row's own name ("p58.panel1.row2.category1") to
+    ``layout.groupby_value_id``, whatever the row measures ("0,01 - 124,99"),
+    and to ``layout.source_row_id`` unless the package gives the row another
+    id. A name that the fact's own ``dimension_value_labels`` list is another
+    value of the dimension instead.
+    """
+
+    return row_value_id == _str_at(
+        fact, "layout", "source_row_id"
+    ).strip() and not _lists_dimension_value(fact, dimension_id, row_value_id)
+
+
+def _lists_dimension_value(fact: object, dimension_id: str, value_id: str) -> bool:
+    """Whether a fact's ``dimension_value_labels`` list a value, labelled or not."""
+
+    listed = _mapping_value(fact, "dimension_value_labels", dimension_id)
+    return isinstance(listed, Mapping) and value_id in listed
 
 
 def _common_dimensions(
