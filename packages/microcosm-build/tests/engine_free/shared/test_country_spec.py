@@ -575,6 +575,7 @@ class TestBelgianPackage:
             "calibration_settings.json",
             "concept_mapping.json",
             "donor_profile.json",
+            "earnings_bands.json",
             "reference_selection.json",
             "scenarios.json",
             "transport_graph.json",

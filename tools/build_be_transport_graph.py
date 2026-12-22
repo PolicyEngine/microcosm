@@ -28,6 +28,7 @@ from microcosm.build.transport.codecs import (
     RULESPEC_SOURCE_CODEC,
 )
 from microcosm.build.transport.compose import support_roster_slices
+from microcosm.build.transport.reference_selection import selection_resources
 from microcosm.build.transport.terminal_kernels import EXPORT_SOURCE_CODEC
 from microcosm.frame.concepts import (
     CONCEPTS,
@@ -725,8 +726,10 @@ MONEY = "money_normalization"
 AGING = "reference_aging"
 MONEY_NORMALIZER = "be.money.normalize"
 # The only other nodes that may read money, each with the columns it may read.
-# Every one must run on be.family_benefits, after calibration.
-MONEY_READERS = {}
+# Every one must run on be.family_benefits, after calibration. Both are pay
+# nodes, which the graph holds only once pay_step_released says so.
+PAY = ("person", "employment_income")
+MONEY_READERS = {"be.earnings.map": {PAY}, "be.earnings.cents": {PAY}}
 # Only the normalizer may read these. US rental income in this donor is about
 # three times its official total.
 BARRED_MONEY = {("person", "rental_income")}
@@ -846,6 +849,166 @@ def validate_money(graph, money, aging, year):
             f"{MONEY_NORMALIZER} must run once with the packaged declaration "
             "and factor context."
         )
+
+
+PAY_USE = "quantile_surface:wages"
+PAY_ROWS = 5
+
+
+def pay_step_released(references, selection):
+    """True only when all five RSZ pay rows are active and none is exempt.
+
+    The rows are the switch, so there is no flag to forget. Pay is open with Max
+    (d4552), and test_be_decided_rows refuses active rows that no recorded
+    decision names.
+    """
+    rows = [
+        row
+        for row in references["target_references"]
+        if row["metadata"].get("precal_use") == PAY_USE
+    ]
+    exempt = {
+        row["name"]
+        for row in selection_resources(selection).get(
+            "precal_references", {"exempt": []}
+        )["exempt"]
+    }
+    # Shared activation takes an empty status for a placeholder and a missing one
+    # for active. This switch takes neither: each row must state its own.
+    if unstated := [
+        row["name"] for row in rows if not row["metadata"].get("activation_status")
+    ]:
+        raise ValueError(f"RSZ pay rows must state activation_status: {unstated}.")
+    states = {
+        (row["metadata"]["activation_status"] == "active", row["name"] in exempt)
+        for row in rows
+    }
+    if len(rows) != PAY_ROWS or states not in ({(True, False)}, {(False, True)}):
+        raise ValueError(
+            "The five RSZ pay rows switch together: all active and selected, or "
+            "all parked and exempt."
+        )
+    return states == {(True, False)}
+
+
+def pay_nodes(released):
+    """The pay map and its cents, or nothing while d4552 is open."""
+    if not released:
+        return []
+    entity, column = PAY
+    cents = {
+        "entity": entity,
+        "columns": [
+            {
+                "source_column": column,
+                "output_column": f"{column}_cents",
+                "quantum": "0.01",
+                "rounding": "half_even",
+                "universe_output_column": f"{column}_universe_status",
+            }
+        ],
+    }
+    return [
+        node(
+            "earnings.map",
+            "transport.quantile_map@2",
+            population=FAMILY_BENEFITS,
+            inputs=[slice_(entity, (column,))],
+            outputs=[{**owned(entity, column, "float64"), "rewrite": True}],
+            params={
+                "entity": entity,
+                "column": column,
+                "bands": select("earnings_bands", "json", "map_bands"),
+                "bands_sha256": select("earnings_bands", "sha256"),
+                "interpolation": select("earnings_bands", "json", "tail"),
+            },
+            artifact_inputs=[edge("surface", "facts.precal")],
+        ),
+        node(
+            "earnings.cents",
+            "money.minor_units@1",
+            population=FAMILY_BENEFITS,
+            inputs=[slice_(entity, (column,))],
+            outputs=[
+                owned(entity, f"{column}_cents", "int64"),
+                owned(entity, f"{column}_universe_status", "string"),
+            ],
+            params={
+                "declaration": canonical_json(cents).decode(),
+                "measurement_id": "rsz_daily_wage_class_2025q1_v1",
+            },
+        ),
+    ]
+
+
+def check_pay_nodes(graph, released):
+    """The graph runs the pay step exactly when the rows release it."""
+    found = [
+        row["id"]
+        for row in graph["nodes"]
+        if row["id"].startswith("be.earnings.")
+        or any(
+            (item["entity"], item["column"]) == PAY for item in row.get("outputs", ())
+        )
+    ]
+    expected = ["be.earnings.map", "be.earnings.cents"] if released else []
+    if found != expected:
+        raise ValueError(
+            f"Pay nodes {found} don't match the pay switch, which allows {expected}."
+        )
+    # A listed node could still write pay a second time.
+    writers = [
+        row["id"]
+        for row in graph["nodes"]
+        for item in row.get("outputs", ())
+        if (item["entity"], item["column"]) == PAY
+    ]
+    if released and writers != ["be.earnings.map"]:
+        raise ValueError(
+            f"Only be.earnings.map may write {'.'.join(PAY)}, once. Found {writers}."
+        )
+
+
+def pay_row_facts(references):
+    """The five pay rows without their labels: what each one counts."""
+    return [
+        {key: value for key, value in row.items() if key not in ("metadata", "notes")}
+        for row in references["target_references"]
+        if row["metadata"].get("precal_use") == PAY_USE
+    ]
+
+
+def apply_pay_run(name, references, selection, scenarios):
+    """One pay run's precal references and band file, under the same switch.
+
+    It starts from the packaged pay rows, the main run's, so no run builds on
+    another run's classes. Returns copies; its arguments don't change.
+    """
+    if not pay_step_released(references, selection):
+        raise ValueError(f"Pay run {name!r} is refused while the pay switch is off.")
+    if name not in scenarios["runs"]:
+        raise ValueError(f"Unknown pay run {name!r}.")
+    if pay_row_facts(references) != pay_row_facts(read("precal_references")):
+        raise ValueError(f"Pay run {name!r} must start from the main run's pay rows.")
+    run = scenarios["runs"][name]
+    references = deepcopy(references)
+    if run["class_rows"] != "main":
+        changed = {
+            row["name"]: deepcopy(row)
+            for row in scenarios["class_rows"][run["class_rows"]]
+        }
+        rows = references["target_references"]
+        found = [
+            row["name"] for row in rows if row["metadata"].get("precal_use") == PAY_USE
+        ]
+        if list(changed) != found:
+            raise ValueError(f"Pay run {name!r} doesn't carry the five pay rows.")
+        for index, row in enumerate(rows):
+            if row["name"] in changed:
+                changed[row["name"]]["metadata"]["activation_status"] = "active"
+                rows[index] = changed[row["name"]]
+    bands = deepcopy({"map_bands": run["map_bands"], "tail": run["tail"]})
+    return references, bands
 
 
 def validate_rules(graph, assignment, money):
@@ -1368,6 +1531,7 @@ def documents():
     money = read("money_normalization")
     # Check the year before anything uses it, so the error names every file.
     check_policy_year(year, money, read("target_references"), bindings, closure)
+    released = pay_step_released(read("precal_references"), read("reference_selection"))
     assigned = list(assignment["outputs"].values())
     derived = {
         f"household_{layer['output']}": layer["output"]
@@ -1438,6 +1602,7 @@ def documents():
             *family_benefit_rule_nodes(bindings, closure, mapping),
             *takeup_nodes(receipts),
             money_node(money),
+            *pay_nodes(released),
             # A boundary waits for all nodes on its base population, including
             # amount-only rules whose outputs the battery and export omit.
             boundary("terminal", "family_benefits"),
@@ -1460,6 +1625,7 @@ def documents():
     graph["nodes"][index:index] = evidence_nodes(graph, money, bindings, closure)
     validate_rules(graph, assignment, money)
     validate_money(graph, money, read(AGING), year)
+    check_pay_nodes(graph, released)
     validate_closure(graph, bindings, closure, mapping)
     validate_family_benefits(graph, bindings, closure, receipts, year)
     validate_other_bindings(graph, bindings, closure)

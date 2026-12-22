@@ -5,11 +5,15 @@ only: observations stay in Chronicle. The separate inventory resource records th
 diagnostics the method card asks to publish (ageing ratios, stand-in gaps, the
 B.1 checks, the counts behind the quantile surfaces) and every exclusion,
 quantile_surfaces.json holds BE-MC3's band documents, and money_normalization.json
-holds the donor money declaration, with a no-ageing copy beside it. The policy
-year is 2025. The Belgium session decided it on Max's delegation (d4540,
-2026-12-22), replacing the 2026 of BE-MC0. Max adopted BE-MC0's method (facts
-rolled forward by FPB ratio pairs) and BE-MC12 (the commune geography) under
-d1902, and BE-MC6 (2026-12-07, d3517). The Belgium session decided the donor
+holds the donor money declaration, with a no-ageing copy beside it.
+earnings_bands.json holds the annual pay bands, which no graph node reads while
+d4552 is open. The pay runs go to tools/be_pay_scenarios.json, outside the
+package.
+
+The policy year is 2025. The Belgium session decided it on Max's delegation
+(d4540, 2026-12-22), replacing the 2026 of BE-MC0. Max adopted BE-MC0's method
+(facts rolled forward by FPB ratio pairs) and BE-MC12 (the commune geography)
+under d1902, and BE-MC6 (2026-12-07, d3517). The Belgium session decided the donor
 money choices (2026-12-22), except pay and legal pensions. No decision on the
 other reference rows is recorded here yet. Each such row says who decides it: Max
 for pay (d4552) and legal pensions (d4553), the Belgium session for the others.
@@ -395,6 +399,7 @@ SELF_EMPLOYMENT_INCOME = "belgium_self_employed_gross_professional_income"
 WAGE_SPEC = "rsz.t17.daily_wage_class.v1"
 WAGE_CROSS_CHECK_SPEC = "rsz.t7.daily_wage_class.v1"
 WAGE_PERIOD = "2025-Q1"
+WAGE_STOCK_DAY = {"2025-Q1": "31 March 2025", "2025-Q4": "31 December 2025"}
 WAGE_MEASURE = "employed_workers"
 WAGE_CLASS = "rsz.daily_wage_class"
 WAGE_UNKNOWN_CLASS = "Onbekend-Inconnu"
@@ -408,9 +413,9 @@ WAGE_CLASSES = (
 WAGE_CONTRACT = "rsz_employed_workers_by_daily_wage_class"
 WAGE_STATUS = "requires_wage_map"
 WAGE_REASON = (
-    "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them "
-    "until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a "
-    "conversion and a coverage rule before the map runs."
+    "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only "
+    "when all five classes are active and none is exempt. Until then no node "
+    "reads pay."
 )
 # SFPD group 1: every legal-pension recipient (employees and self-employed),
 # all careers, categories and sexes, by gross monthly amount on 1 January 2025.
@@ -437,6 +442,18 @@ PENSION_REASON = (
     "how these monthly amounts are annualized."
 )
 SURFACE_RESOURCE = "quantile_surfaces.json"
+EARNINGS_RESOURCE = "earnings_bands.json"
+PAY_SCENARIOS = Path(__file__).resolve().parents[1] / "tools/be_pay_scenarios.json"
+# RSZ 2025: 208.4275 full-time-equivalent days each, times 1.075248 for
+# premiums, is 224.1113. Rounded once.
+PAY_ANNUAL_FACTOR = "224.1"
+PAY_TAIL_ANCHORS = ("200_299", "300_plus")
+PAY_RUN_FACTORS = {"uneven_work_time": "256.1", "known_pay_days": "235.7"}
+PAY_TAIL_150_ANCHORS = ("150_199", *PAY_TAIL_ANCHORS)
+PAY_WORKERS_ABROAD = Fraction(1, 100)
+# The shared estimator's answer for the main classes, to six places. A test
+# recomputes it.
+PAY_MAIN_EXPONENT = 3.429181
 # The donor's money, decided by the Belgium session on 22 December 2026 after an
 # independent review. tests/fixtures/be_money_decisions.json holds each record.
 MONEY_COLUMNS = {
@@ -1422,19 +1439,19 @@ def _member_selector(facts):
     return selector
 
 
-def _wage_classes(inventory):
-    """Return T17's cells at WAGE_PERIOD by class, each class one cell per age and sex.
+def _wage_classes(inventory, period=WAGE_PERIOD):
+    """Return T17's cells at one quarter by class, each class one cell per age and sex.
 
     The quarter's labels must be exactly the reviewed classes plus unknown pay,
     and each class must lie in one record set per sex.
     """
 
     cells = inventory.cells(
-        spec=WAGE_SPEC, measure=WAGE_MEASURE, geography="BE", period=WAGE_PERIOD
+        spec=WAGE_SPEC, measure=WAGE_MEASURE, geography="BE", period=period
     )
     expected = {label for _, label, _, _ in WAGE_CLASSES} | {WAGE_UNKNOWN_CLASS}
     if {fact["dimensions"].get(WAGE_CLASS) for fact in cells} != expected:
-        raise ValueError(f"RSZ T17's {WAGE_PERIOD} daily-wage classes changed")
+        raise ValueError(f"RSZ T17's {period} daily-wage classes changed")
     if {tuple(sorted(fact["dimensions"])) for fact in cells} != {
         ("rsz.age_class", WAGE_CLASS, "rsz.sex")
     }:
@@ -1474,10 +1491,10 @@ def _wage_classes(inventory):
     return by_class, ages, sexes
 
 
-def wage_surface_references(inventory):
+def wage_surface_references(inventory, period=WAGE_PERIOD):
     """Five parked precal rows, one per known-pay class, each summing 24 cells."""
 
-    by_class, ages, sexes = _wage_classes(inventory)
+    by_class, ages, sexes = _wage_classes(inventory, period)
     rows = []
     for slug, label, lower, upper in WAGE_CLASSES:
         members = by_class[label]
@@ -1507,18 +1524,221 @@ def wage_surface_references(inventory):
                 "daily_wage_class": label,
                 "daily_wage_lower_eur": str(lower),
                 "daily_wage_upper_eur": "open" if upper is None else str(upper),
-                "ageing": "none: quarter-end stock on 31 March 2025",
-                "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1",
+                "ageing": f"none: quarter-end stock on {WAGE_STOCK_DAY[period]}",
+                "source_snapshot": f"RSZ/ONSS employees at the end of {period}",
             }
         )
         rows.append(row)
     labels = {
         WAGE_CONTRACT: (
-            "RSZ/ONSS employees on 31 March 2025 by daily-wage class, summed over "
+            f"RSZ/ONSS employees on {WAGE_STOCK_DAY[period]} by daily-wage class, summed over "
             "age and sex (wage quantile surface)"
         )
     }
     return rows, labels, {"by_class": by_class, "ages": ages, "sexes": sexes}
+
+
+def _wage_row(slug):
+    return f"{WAGE_CONTRACT}__{slug}"
+
+
+def pay_bands(annual_factor):
+    """Daily class edges times one annual factor, computed exactly."""
+
+    factor = Fraction(annual_factor)
+
+    def edge(value):
+        return None if value is None else float(value * factor)
+
+    return {
+        "bands": [
+            {
+                "lower": edge(lower),
+                "upper": edge(upper),
+                "reference": _wage_row(slug),
+            }
+            for slug, _, lower, upper in WAGE_CLASSES
+        ]
+    }
+
+
+def pay_tail(anchors=PAY_TAIL_ANCHORS):
+    return {
+        "method": "pareto",
+        "estimator": {
+            "id": "grouped_pareto_mle@1",
+            "anchor_references": [_wage_row(slug) for slug in anchors],
+            "bracket": ["1.00000095367431640625", "64"],
+            "iterations": 64,
+        },
+    }
+
+
+def earnings_bands_document():
+    return {
+        "schema_version": 1,
+        "country": "be",
+        "generator": "tools/generate_be_target_references.py",
+        "status": PAY_DECISION,
+        "description": (
+            "Annual pay bands in euros for transport.quantile_map@2: RSZ's daily "
+            "wage classes in quantile_surfaces.json times one annual factor. No "
+            "graph node reads this file until Max answers d4552."
+        ),
+        "surface_resource": SURFACE_RESOURCE,
+        "source_period": WAGE_PERIOD,
+        "annual_factor": PAY_ANNUAL_FACTOR,
+        "annual_factor_basis": (
+            "RSZ annual key figures 2025, all employees: 611,652,552 full-time "
+            "paid days plus 1,887,231.3 thousand part-time hours at 7.6 hours a "
+            "day, over 4,126,003 workers (the average of four quarter ends), "
+            "times 1 plus premiums over ordinary pay (12,873,048 over "
+            "171,074,878.6, in thousands of euros). Everyone is assumed to work "
+            "the average year."
+        ),
+        "map_bands": pay_bands(PAY_ANNUAL_FACTOR),
+        "tail": pay_tail(),
+    }
+
+
+def _pay_mix(by_class):
+    """Literal weights for the four runs that mix RSZ classes, to 8 places."""
+
+    count = {
+        label: sum((_value(fact) for fact in facts), Fraction())
+        for label, facts in by_class.items()
+    }
+    labels = [label for _, label, _, _ in WAGE_CLASSES]
+    c1, c2, c3, c4, c5 = labels
+    known = sum(count[label] for label in labels)
+    low, high = count[c1] + count[c2], count[c4] + count[c5]
+
+    def same(**changes):
+        rows = [{label: 1.0} for label in labels]
+        for key, row in changes.items():
+            rows[int(key[1:]) - 1] = row
+        return rows
+
+    def rounded(value):
+        return round(float(value), 8)
+
+    keep_low = rounded(1 - known * PAY_WORKERS_ABROAD / low)
+    keep_high = rounded(1 - known * PAY_WORKERS_ABROAD / high)
+    # Where the top class's half-time workers land on the main run's tail.
+    alpha = PAY_MAIN_EXPONENT
+    third = 1 - (300 / 400) ** alpha
+    fifth = (300 / 600) ** alpha
+    fourth = 1 - third - fifth
+    return {
+        "unknown_low": same(
+            c1={c1: 1.0, WAGE_UNKNOWN_CLASS: rounded(count[c1] / low)},
+            c2={c2: 1.0, WAGE_UNKNOWN_CLASS: rounded(count[c2] / low)},
+        ),
+        "uneven_work_time": [
+            {c1: 1.0, c2: 0.25, c3: 0.25},
+            {c2: 0.75, c4: 0.25},
+            {c3: 0.75, c5: rounded(third / 4)},
+            {c4: 0.75, c5: rounded(fourth / 4)},
+            {c5: rounded(0.75 + fifth / 4)},
+        ],
+        "residents_low": same(c1={c1: keep_low}, c2={c2: keep_low}),
+        "residents_high": same(c4={c4: keep_high}, c5={c5: keep_high}),
+    }
+
+
+def _mixed_rows(rows, by_class, weights):
+    result = []
+    for row, mix in zip(rows, weights, strict=True):
+        row = copy.deepcopy(row)
+        operands = []
+        for label, weight in mix.items():
+            selector = _member_selector(by_class[label])
+            operands.append(
+                {
+                    "label": label,
+                    "weight": weight,
+                    "record_set_id": selector["record_set_id"],
+                    "dimension_values": selector["dimension_values"],
+                    "expected_member_count": len(by_class[label]),
+                }
+            )
+        for key in ("record_set_id", "dimension_values"):
+            row["ledger_selector"].pop(key)
+        row.pop("expected_member_count")
+        row["value_operation"] = "linear_combination"
+        row["value_operands"] = operands
+        result.append(row)
+    return result
+
+
+def pay_scenarios_document(inventory):
+    """The pay runs. None is packaged, and none may run while d4552 is open."""
+
+    rows, _, wages = wage_surface_references(inventory)
+    q4_rows, _, _ = wage_surface_references(inventory, period="2025-Q4")
+    by_class = wages["by_class"]
+    sets = {
+        "q4_classes": q4_rows,
+        **{
+            name: _mixed_rows(rows, by_class, weights)
+            for name, weights in _pay_mix(by_class).items()
+        },
+    }
+
+    def run(change, *, rows="main", factor=PAY_ANNUAL_FACTOR, tail=PAY_TAIL_ANCHORS):
+        return {
+            "change": change,
+            "class_rows": rows,
+            "annual_factor": factor,
+            "map_bands": pay_bands(factor),
+            "tail": pay_tail(tail),
+        }
+
+    return {
+        "schema_version": 1,
+        "country": "be",
+        "generator": "tools/generate_be_target_references.py",
+        "status": PAY_DECISION,
+        "description": (
+            "Sensitivity runs for the Belgian pay map. Each changes one thing "
+            "from the main run and keeps its weights. They are assumptions, not "
+            "bounds or estimates. These rows are not in the package, and the "
+            "builder refuses them while the pay switch is off."
+        ),
+        "class_rows": sets,
+        "runs": {
+            "q4_classes": run(
+                "RSZ classes for 2025-Q4 in place of 2025-Q1", rows="q4_classes"
+            ),
+            "unknown_low": run(
+                "Workers with unknown pay join the lowest two classes in proportion",
+                rows="unknown_low",
+            ),
+            "uneven_work_time": run(
+                "A quarter of each class works half as much as the rest, with "
+                "average paid time unchanged. The quarter and the half are "
+                "assumptions",
+                rows="uneven_work_time",
+                factor=PAY_RUN_FACTORS["uneven_work_time"],
+            ),
+            "residents_low": run(
+                "1% of known-pay workers live abroad, all in the lowest two classes",
+                rows="residents_low",
+            ),
+            "residents_high": run(
+                "1% of known-pay workers live abroad, all in the top two classes",
+                rows="residents_high",
+            ),
+            "tail_150": run(
+                "The top tail is fitted from EUR 150 a day",
+                tail=PAY_TAIL_150_ANCHORS,
+            ),
+            "known_pay_days": run(
+                "Paid days divided by known-pay workers",
+                factor=PAY_RUN_FACTORS["known_pay_days"],
+            ),
+        },
+    }
 
 
 _PENSION_LABEL = re.compile(
@@ -1691,9 +1911,8 @@ def _surface_document(wage_rows, pension_rows, pensions):
             "status": PAY_DECISION,
             "activation": (
                 f"Parked: its references carry activation_status {WAGE_STATUS}. "
-                "Mapping donor wages onto these edges awaits the annual-to-daily "
-                "conversion and coverage rule (BE-MC3's wage map; B4 choices "
-                "21 to 23, which wait for d4552)."
+                "Mapping donor pay onto these edges waits for Max's answer to "
+                "d4552."
             ),
             "ranked_entity": "person",
             "donor_column": "employment_income",
@@ -1716,14 +1935,13 @@ def _surface_document(wage_rows, pension_rows, pensions):
             "coverage": (
                 "The five known-pay classes only. T17's unknown-pay class "
                 f"({WAGE_UNKNOWN_CLASS}) has no numeric interval and gets no "
-                "band, so the shares rank known pay only (d1902 choice 22)."
+                "band, so the shares rank known pay only (choice 22)."
             ),
             "conversion": (
                 "The donor's employment_income is annual gross pay from all "
                 "employee jobs, bonuses included; these edges are euros a day. "
-                "Mapping donor wages onto them awaits the annual-to-daily "
-                "conversion (BE-MC3's wage map; B4 choice 23, which waits for "
-                "d4552)."
+                f"{EARNINGS_RESOURCE} multiplies them by {PAY_ANNUAL_FACTOR} "
+                "(choice 23, provisional, part of d4552)."
             ),
             "edge_closure": (
                 "Left-closed: each class runs from its printed lower bound up to "
@@ -1731,7 +1949,7 @@ def _surface_document(wage_rows, pension_rows, pensions):
             ),
             "top_band": (
                 "Open from EUR 300 a day. Uniform interpolation refuses an open "
-                "top band; the tail is d1902 choice 24."
+                "top band, so the map fits a Pareto tail (choice 24)."
             ),
             "band_provenance": [
                 {
@@ -3043,6 +3261,7 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
         documents[MONEY_RESOURCE]
     )
     documents[SURFACE_RESOURCE] = _surface_document(wage_rows, pension_rows, pensions)
+    documents[EARNINGS_RESOURCE] = earnings_bands_document()
     surfaces = _surface_evidence(inventory, wage_rows, wages, pension_rows, pensions)
     documents["reference_inventory.json"] = _inventory(
         inventory, pairs, documents, feed_pin, members, communes, surfaces
@@ -3350,10 +3569,15 @@ def main():
             _encode(pin_feed(artifact, args.pin_feed))
         )
     documents = build_reference_documents(artifact, package_dir=args.out)
+    destinations = {args.out / name: document for name, document in documents.items()}
+    # The pay runs live beside this tool, never in the package.
+    scenarios = (
+        PAY_SCENARIOS if args.out.resolve() == SPEC else args.out / PAY_SCENARIOS.name
+    )
+    destinations[scenarios] = pay_scenarios_document(Inventory(artifact.facts))
     stale = []
-    for filename, document in documents.items():
+    for destination, document in destinations.items():
         encoded = _encode(document)
-        destination = args.out / filename
         if args.check:
             if not destination.exists() or destination.read_text() != encoded:
                 stale.append(str(destination))
