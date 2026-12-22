@@ -554,8 +554,11 @@ EXPECTED_HASHES = {
     # microcosm#2239's lock move to scikit-learn 1.10.0 moves both again: each
     # QRF seed site's rng_version names the installed scikit-learn. No seed
     # changes.
-    "seed_map": "86b8f58c5102388d9c0d1a00d0d0d6f769d4b22365e89853b842ff9ee784e392",
-    "seed_protocol": "64956ce42edb6556bd8fa7857d95488f2f8190c2eed12f13896f60852974c772",
+    # Multiplying the sparse constraint matrix by a vector in
+    # microcosm.calibrate.solve moves both again through its attested bytes;
+    # no draw or solve changes.
+    "seed_map": "5ca8cf9d60394ea3da09ac3d3455573523b2bbc4ef4b846edbe9d9f369270d31",
+    "seed_protocol": "69fa1c8156a6af2a48a5a86b4ce5fd54a8d9bf8f9144528f5668272af1d4b4dc",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
