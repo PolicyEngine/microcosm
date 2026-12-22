@@ -8,6 +8,13 @@
     "file": "choices-review.md",
     "sha256": "1153b6ca0abf5404c187bed2d49ac7ca39295386b71af162d5d46a7bddbd10ea"
   },
+  "disclosure_rule": {
+    "choices": [
+      "M14"
+    ],
+    "review_verdict": "CHANGE",
+    "scope": "A fixed, structured set for each entry: source, factor, dates, who decided, scope, gap and sensitivity."
+  },
   "entries": [
     {
       "entry": [
@@ -35,7 +42,7 @@
         "to": 2025
       },
       "scope": "Diagnostic only. Review before any fit.",
-      "gap": "FPB net mixed income grew by 1.086046, or 1.069430 per self-employed person. The total falls 4.98% short, and closing that takes 5.24% more.",
+      "gap": "FPB net mixed income grew by 1.086046, or 1.069430 per self-employed person. From an equal 2024 base, the wage-indexed 2025 level is 4.98% below the mixed-income-indexed one, and raising it to that level takes 5.24%. No comparison of real donor totals has established the gap.",
       "sensitivity": "no_ageing"
     },
     {
@@ -232,6 +239,7 @@
       "choices": [
         "M12"
       ],
+      "sensitivity": "no_ageing",
       "review_verdict": "ADOPT",
       "scope": "The no-ageing run only."
     }
@@ -243,6 +251,7 @@
     "edition_choices": [
       "13"
     ],
+    "valid_from": "2026-12-22",
     "valid_until": "2027-06-30",
     "valid_until_decision": {
       "decided_by": "Belgium session",

@@ -869,7 +869,7 @@
           "The ratio measures wages. Its use for profits, capital income, private pensions and owner housing costs is a convention."
         ],
         "decision_references": [
-          "Session decisions, 22 December 2026: choices-ruled.md items 13 and 20, and M4, M6, M7 and M10",
+          "Session decisions, 22 December 2026: choices-ruled.md items 10, 13 and 20, and M4, M6, M7, M10 and M14",
           "G8-r2 factor resolver: projected_period_average_ratio@1"
         ]
       },
@@ -882,7 +882,7 @@
         "operation": "projected_period_average_ratio",
         "operation_version": 1,
         "factor_id": "fpb_t11_gross_wages_and_salaries_cy2024_to_cy2025_observed",
-        "declaration_sha256": "6831ff37a22235d834fd7fa7205a8ceffcd673b6382d1469b1eb06b06f076791",
+        "declaration_sha256": "4abd9b485f7599352ff9841b249d52b4ce16921aaf3494dd7f8b6028ce5748da",
         "feed_identity": {
           "source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
           "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
@@ -1105,10 +1105,10 @@
           "The ratio measures wages. Its use for profits, capital income, private pensions and owner housing costs is a convention."
         ],
         "decision_references": [
-          "Session decisions, 22 December 2026: choices-ruled.md items 13 and 20, and M4, M6, M7 and M10",
+          "Session decisions, 22 December 2026: choices-ruled.md items 10, 13 and 20, and M4, M6, M7, M10 and M14",
           "G8-r2 factor resolver: projected_period_average_ratio@1"
         ],
-        "receipt_sha256": "b1fdc0588a21c8b9ab24880c85582b2d33b9cf2c526d4f51d18fccd270c25afc"
+        "receipt_sha256": "ca882a1f1e6f881e55efb1b3077977c0080e0039683c674934e89d860a780b57"
       }
     }
   ]

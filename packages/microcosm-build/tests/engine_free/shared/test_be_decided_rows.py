@@ -13,11 +13,23 @@ Invariants:
   compared here. This holds for each file as committed and for every profile
   view a run can select.
 - No profile, selected or not, sets a field that says who decided a row.
+- A metadata field this file doesn't know must equal the row's entry, and no
+  listed row has one. The compiler merges a row's metadata over what it read
+  from the fact, so a new field could misstate the fact, its place or the
+  profile it needs.
+- The packaged graph takes reference rows, and the filters that say whom each
+  target counts, only from the whole files pinned in ``_GRAPH_READS``. A node
+  that carries its own copy of a row is refused.
+- The package has no entitlement graph. Composition would add that file's nodes
+  to the packaged graph, and nobody has reviewed what rows they may hold.
+- A resource may go by its file name or its stem, as in shared code.
 - An unrelated activation gap doesn't silence the guard.
 - Each group's record names the decision its status cites, and its decider.
 - Permission under another resource, card row, status or target needs two edits:
   the list, and the groups and counts pinned here. Swapping a listed row for
   another with the same purpose needs only the first.
+
+It reads the packaged graph, not nodes that a tool adds when it runs.
 
 The guard can't show that a decision was made. CI sees neither the decision
 queue nor the review files. It shows that each row matches a record that a
@@ -37,12 +49,16 @@ from pathlib import Path
 
 import pytest
 
+from microcosm.build.reference_profiles import REFERENCE_DOCUMENT_KEYS
 from microcosm.build.transport.compose import (
     load_transport_spec,
     reference_profile_views,
     validate_transport_activation,
 )
+from microcosm.build.transport.entitlement import ENTITLEMENT_RESOURCE
 from microcosm.build.transport.reference_selection import selection_resources
+from microcosm.build.transport.target_kernels import parse_reference_document
+from microcosm.graph.canonical import canonical_json
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 from tools import generate_be_target_references as generator
@@ -90,11 +106,43 @@ _PURPOSE_METADATA = (
     "composed_from_level",
 )
 
+# Labels a listed row may carry. This guard doesn't compare their values.
+_LABEL_METADATA = (
+    "ageing",
+    "criticality",
+    "geography_vintage",
+    "geography_vintage_authority",
+    "measure_kind",
+    "publisher",
+    "source_snapshot",
+    "target_period",
+)
+_KNOWN_METADATA = {
+    "activation_status",
+    *DECISION_FIELDS,
+    *_PURPOSE_METADATA,
+    *_LABEL_METADATA,
+}
+# The graph parameters that hold reference rows or target filters, and the file
+# each must read whole. No other parameter may hold a row.
+_FILTERS = "be.targets.prepare.bindings"
+_GRAPH_READS = {
+    _FILTERS: "calibration_bindings",
+    "be.create.mass_reference": "mass_references",
+    "be.facts.precal.references": "precal_references",
+    "be.targets.prepare.references": "target_references",
+    "be.targets.compile.references": "target_references",
+}
+
 POPULATION = "statbel_population_by_region_sex_age__be1__male__a0_17"
 COMMUNE = "statbel_population_by_commune__nis11001"
 MASS = "fpb_national_population_annual_average_2025"
 PENSION = "sfpd_legal_pension_recipients_by_monthly_amount_band__0_01_to_125"
 PAY = "rsz_employed_workers_by_daily_wage_class__lt100"
+NEXT_YEAR_RECORD_SET = (
+    "fpb.economic_outlook_2026_2031.cy2026.labour_market.levels.total_population"
+)
+NEXT_YEAR_KEY = "ledger.aggregate_fact.v2:c2050b1163ff8bbd91a78d6a"
 STANDIN = "statbel_a1_standin_declarations__under_10k"
 
 
@@ -112,6 +160,96 @@ def _purpose(row):
     }
 
 
+def _unknown_metadata(row):
+    return {
+        key: value
+        for key, value in row.get("metadata", {}).items()
+        if key not in _KNOWN_METADATA
+    }
+
+
+def _stem(name):
+    return name.removesuffix(".json")
+
+
+def _by_stem(spec):
+    """Return the spec with each resource under its stem, as shared code reads it.
+
+    When both spellings exist, shared code reads the stem.
+    """
+
+    resources = spec["resources"]
+    file_names_first = sorted(resources, key=lambda name: not name.endswith(".json"))
+    return {
+        **spec,
+        "resources": {_stem(name): resources[name] for name in file_names_first},
+    }
+
+
+def _has_rows(data):
+    """Whether data holds reference rows at any depth, JSON text included."""
+
+    if isinstance(data, str):
+        try:
+            parsed = json.loads(data)
+        except ValueError:
+            return False
+        return isinstance(parsed, dict | list) and _has_rows(parsed)
+    if isinstance(data, list | tuple):
+        return any(map(_has_rows, data))
+    return isinstance(data, dict) and (
+        bool(data.get("target_references")) or any(map(_has_rows, data.values()))
+    )
+
+
+def _holds_rows(spec, value):
+    """Whether a graph parameter carries reference rows, copied or selected.
+
+    Only the graph itself can select a resource. Text that decodes to an object
+    with a ``resource`` field is data, and so is what a selection returns.
+    """
+
+    if _has_rows(value):
+        return True
+    if isinstance(value, list | tuple):
+        return any(_holds_rows(spec, item) for item in value)
+    if not isinstance(value, dict):
+        return False
+    if "resource" not in value:
+        return any(_holds_rows(spec, item) for item in value.values())
+    if value.get("encoding") == "sha256":
+        return False
+    selected = spec["resources"].get(_stem(value["resource"]))
+    for component in value.get("path", ()):
+        selected = selected.get(component) if isinstance(selected, dict) else None
+    return _has_rows(selected)
+
+
+def _graph_problems(spec):
+    """Name each graph parameter that strays from ``_GRAPH_READS``."""
+
+    params = {
+        f"{node['id']}.{name}": value
+        for node in spec["resources"]["transport_graph"]["nodes"]
+        for name, value in (node.get("params") or {}).items()
+    }
+    for place, resource in _GRAPH_READS.items():
+        whole = {"resource": resource, "path": []}
+        if params.get(place) != {**whole, "encoding": "json"}:
+            yield place
+        digest = params.get(f"{place}_sha256")
+        # The filters' node takes no digest of its file.
+        if place != _FILTERS and digest != {**whole, "encoding": "sha256"}:
+            yield f"{place}_sha256"
+    # The filters' file is pinned too, but it holds no reference rows.
+    row_files = _GRAPH_READS.keys() - {_FILTERS}
+    for place, value in params.items():
+        if place not in row_files and _holds_rows(spec, value):
+            yield place
+    if ENTITLEMENT_RESOURCE in spec["resources"]:
+        yield ENTITLEMENT_RESOURCE
+
+
 def _documents(spec):
     """Yield each reference file as committed, then every profile view."""
 
@@ -120,10 +258,10 @@ def _documents(spec):
         if "target_references" in resources[resource]:
             yield resource, resources[resource]
     if "reference_profiles" in resources:
-        profiled = (
-            resources["reference_profiles"]
-            .get("reference_resource", "target_references")
-            .removesuffix(".json")
+        profiled = _stem(
+            resources["reference_profiles"].get(
+                "reference_resource", "target_references"
+            )
         )
         for document, _, _ in reference_profile_views(spec):
             yield profiled, document
@@ -171,6 +309,8 @@ def _listed_row_problems(row, group, entry, *, exempt):
     periods = (row.get("period"), row.get("ledger_selector", {}).get("period_value"))
     if periods != (group["period"], group["period"]):
         yield "period"
+    if _unknown_metadata(row) != entry.get("metadata", {}):
+        yield "metadata"
     if _purpose(row) != group["purpose"] or row.get("filter") != entry.get("filter"):
         yield "purpose"
 
@@ -182,7 +322,13 @@ def undecided(spec, decided):
     package must not hide an undecided row.
     """
 
-    problems = {("profile_metadata", place) for place in _profile_decision_fields(spec)}
+    names = collections.Counter(map(_stem, spec["resources"]))
+    problems = {("two_spellings", name) for name, count in names.items() if count > 1}
+    spec = _by_stem(spec)
+    problems.update(
+        ("profile_metadata", place) for place in _profile_decision_fields(spec)
+    )
+    problems.update(("graph", place) for place in _graph_problems(spec))
     listed = {}
     for group in decided["decisions"]:
         for entry in group["rows"]:
@@ -492,7 +638,9 @@ def test_swapped_permission_moves_the_pins(spec, decided):
         "name": PENSION,
         "selector_sha256": generator.selector_digest(pension),
         "filter": pension.get("filter"),
+        "metadata": _unknown_metadata(pension),
     }
+    assert "band_upper_eur" in entry["metadata"]
     decided["decisions"].append(
         {
             **communes,
@@ -606,6 +754,188 @@ def test_status_must_equal_the_list(spec, decided, status):
     if status is not None:
         metadata["method_card_status"] = status
     assert undecided(spec, decided) == [("status", f"target_references.{POPULATION}")]
+
+
+def test_card_row_must_equal_the_list(spec, decided):
+    metadata = _row(spec, "target_references", POPULATION)["metadata"]
+    metadata["method_card_row"] = "BE-MC12"
+    assert undecided(spec, decided) == [("status", f"target_references.{POPULATION}")]
+
+
+def test_parked_row_without_its_exemption_is_refused(spec, decided):
+    metadata = _row(spec, "precal_references", PENSION)["metadata"]
+    assert metadata["activation_status"] != "active"
+    _unexempt(spec, "precal_references", PENSION)
+    assert undecided(spec, decided) == [("unlisted", f"precal_references.{PENSION}")]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("ledger_fact_key", "ledger.fact.v2:0"),
+        ("ledger_aggregate_fact_key", "ledger.aggregate_fact.v2:0"),
+        ("ledger_geography_id", "BE3"),
+        ("required_reference_profile", "probe"),
+        ("a_field_nobody_has_added_yet", "x"),
+    ],
+)
+def test_unknown_metadata_on_a_listed_row_is_refused(spec, decided, field, value):
+    _row(spec, "target_references", POPULATION)["metadata"][field] = value
+    assert undecided(spec, decided) == [("metadata", f"target_references.{POPULATION}")]
+
+
+def test_extra_metadata_must_equal_the_list(spec, decided):
+    metadata = _row(spec, "target_references", POPULATION)["metadata"]
+    entry = _group(decided, "target_references")["rows"][0]
+    assert entry["name"] == POPULATION
+    metadata["band_upper_eur"], entry["metadata"] = "100", {"band_upper_eur": "100"}
+    assert undecided(spec, decided) == []
+    metadata["band_upper_eur"] = "200"
+    assert undecided(spec, decided) == [("metadata", f"target_references.{POPULATION}")]
+
+
+def _text_of(document):
+    """The document as a graph parameter carries it."""
+
+    return canonical_json(document).decode()
+
+
+def _node_params(spec, node_id):
+    nodes = spec["resources"]["transport_graph"]["nodes"]
+    (node,) = (node for node in nodes if node["id"] == node_id)
+    return node["params"]
+
+
+def _next_year_mass(spec):
+    """The mass row for 2026, as CREATE accepts it (``test_be_create_inputs.py``)."""
+
+    document = copy.deepcopy(spec["resources"]["mass_references"])
+    (row,) = document["target_references"]
+    row["period"] = row["ledger_selector"]["period_value"] = 2026
+    row["ledger_selector"].update(
+        record_set_id=NEXT_YEAR_RECORD_SET, aggregate_fact_key=NEXT_YEAR_KEY
+    )
+    row["assertion_policy"] = "allow_source_projection"
+    # A graph selection drops the file-only fields, which the parser refuses.
+    document = {
+        key: value for key, value in document.items() if key in REFERENCE_DOCUMENT_KEYS
+    }
+    parse_reference_document(document, country="be")
+    return document
+
+
+def test_node_cannot_carry_its_own_mass_row(spec, decided):
+    params = _node_params(spec, "be.create")
+    params["mass_reference"] = _text_of(_next_year_mass(spec))
+    assert undecided(spec, decided) == [("graph", "be.create.mass_reference")]
+
+
+def test_node_cannot_carry_its_own_filters(spec, decided):
+    """Swapping two filters gives each target the other's people."""
+
+    bindings = copy.deepcopy(spec["resources"]["calibration_bindings"])
+    first, second = [row for row in bindings["columns"] if "predicates" in row][:2]
+    assert first["predicates"] != second["predicates"]
+    first["predicates"], second["predicates"] = (
+        second["predicates"],
+        first["predicates"],
+    )
+    _node_params(spec, "be.targets.prepare")["bindings"] = _text_of(bindings)
+    assert undecided(spec, decided) == [("graph", _FILTERS)]
+
+
+def test_filter_file_cannot_hold_rows(spec, decided):
+    bindings = spec["resources"]["calibration_bindings"]
+    bindings["provenance"] = {"mass": _next_year_mass(spec)}
+    assert undecided(spec, decided) == [("graph", _FILTERS)]
+
+
+def test_entitlement_graph_is_refused_until_reviewed(spec, decided):
+    spec["resources"][ENTITLEMENT_RESOURCE] = {"schema_version": 1, "nodes": []}
+    assert undecided(spec, decided) == [("graph", ENTITLEMENT_RESOURCE)]
+    _use_file_name(spec, ENTITLEMENT_RESOURCE)
+    assert undecided(spec, decided) == [("graph", ENTITLEMENT_RESOURCE)]
+
+
+def test_exemption_under_a_doubled_suffix_does_not_count(spec, decided):
+    selection = spec["resources"]["reference_selection"]["resources"]
+    exempt = selection["precal_references"]["exempt"]
+    (moved,) = (row for row in exempt if row["name"] == PAY)
+    exempt.remove(moved)
+    selection["precal_references.json.json"] = {"exempt": [moved]}
+    assert undecided(spec, decided) == [("unlisted", f"precal_references.{PAY}")]
+
+
+def test_node_cannot_select_rows_nested_in_another_file(spec, decided):
+    # No top-level ``target_references``, so the walk over files can't see it.
+    spec["resources"]["variants"] = {"next_year": _next_year_mass(spec)}
+    params = _node_params(spec, "be.create")
+    params["mass_reference"] = {
+        "resource": "variants",
+        "path": ["next_year"],
+        "encoding": "json",
+    }
+    assert undecided(spec, decided) == [("graph", "be.create.mass_reference")]
+
+
+def test_node_cannot_select_another_listed_file(spec, decided):
+    _node_params(spec, "be.targets.compile")["references"]["resource"] = (
+        "precal_references"
+    )
+    assert undecided(spec, decided) == [("graph", "be.targets.compile.references")]
+
+
+@pytest.mark.parametrize(
+    "carry",
+    [
+        pytest.param(json.dumps, id="text"),
+        pytest.param(lambda document: json.dumps({"a": [document]}), id="nested_text"),
+        pytest.param(lambda document: [json.dumps(document)], id="listed_text"),
+        pytest.param(
+            lambda _: {"resource": "mass_references.json", "encoding": "json"},
+            id="selection",
+        ),
+        pytest.param(
+            lambda document: _text_of(
+                {**document, "resource": "calibration_bindings", "encoding": "sha256"}
+            ),
+            id="text_with_a_resource_field",
+        ),
+    ],
+)
+def test_unpinned_node_cannot_read_rows(spec, decided, carry):
+    params = _node_params(spec, "be.family_benefits.selectors")
+    params["references"] = carry(spec["resources"]["mass_references"])
+    assert undecided(spec, decided) == [
+        ("graph", "be.family_benefits.selectors.references")
+    ]
+
+
+def test_graph_digest_must_name_the_same_file(spec, decided):
+    _node_params(spec, "be.create")["mass_reference_sha256"] = "0" * 64
+    assert undecided(spec, decided) == [("graph", "be.create.mass_reference_sha256")]
+
+
+def test_pinned_read_cannot_disappear(spec, decided):
+    del _node_params(spec, "be.create")["mass_reference"]
+    assert undecided(spec, decided) == [("graph", "be.create.mass_reference")]
+
+
+def _use_file_name(spec, stem):
+    resources = spec["resources"]
+    resources[f"{stem}.json"] = resources.pop(stem)
+
+
+def test_file_names_read_like_stems(spec, decided):
+    for stem in list(spec["resources"]):
+        _use_file_name(spec, stem)
+    assert undecided(spec, decided) == []
+
+
+def test_two_spellings_of_a_file_are_refused(spec, decided):
+    resources = spec["resources"]
+    resources["mass_references.json"] = copy.deepcopy(resources["mass_references"])
+    assert undecided(spec, decided) == [("two_spellings", "mass_references")]
 
 
 def test_renamed_row_is_refused(spec, decided):
@@ -806,6 +1136,23 @@ def test_scenario_cannot_activate_an_undecided_row(spec, decided):
     assert undecided(spec, decided) == [("unlisted", f"target_references.{STANDIN}")]
 
 
+def test_default_profile_cannot_activate_an_undecided_row(spec, decided):
+    # The file parks and exempts the row, so only the resolved view shows it.
+    _declare_profile(spec, STANDIN, selected_by="default")
+    parked = _row(spec, "target_references", STANDIN)["metadata"]["activation_status"]
+    _exempt(spec, "target_references", STANDIN, parked)
+    assert undecided(spec, decided) == [("unlisted", f"target_references.{STANDIN}")]
+
+
+def test_profile_file_name_does_not_hide_a_profile(spec, decided):
+    _declare_profile(spec, POPULATION, selected_by="default", metadata=_RELABEL)
+    found = undecided(spec, decided)
+    assert set(_RELABELLED) < set(found)
+    assert ("facts", f"target_references.{POPULATION}") in found
+    _use_file_name(spec, "reference_profiles")
+    assert undecided(spec, decided) == found
+
+
 def test_unselected_profile_cannot_set_a_status(spec, decided):
     _declare_profile(spec, STANDIN, selected_by=None, metadata=_RELABEL)
     assert undecided(spec, decided) == _RELABELLED
@@ -830,6 +1177,7 @@ def test_profile_cannot_rewrite_a_decided_row(spec, decided, metadata, added):
     assert undecided(spec, decided) == sorted(
         [
             ("facts", f"target_references.{POPULATION}"),
+            ("metadata", f"target_references.{POPULATION}"),
             ("purpose", f"target_references.{POPULATION}"),
             *added,
         ]
@@ -1002,6 +1350,7 @@ def _pay_group(rows):
                 "name": row["name"],
                 "selector_sha256": generator.selector_digest(row),
                 "filter": row.get("filter"),
+                "metadata": _unknown_metadata(row),
             }
             for row in rows
         ],
