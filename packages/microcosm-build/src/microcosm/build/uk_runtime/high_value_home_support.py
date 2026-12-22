@@ -781,7 +781,8 @@ def _with_tables(frame: Frame, household: pd.DataFrame, person: pd.DataFrame) ->
     the frame's memory."""
 
     # The household weights pass through unchanged. Annotated so the stage's
-    # static walk meets microcosm.frame's Weights module.
+    # static walk meets microcosm.frame's Weights module; the check after
+    # replace_tables is what uses the annotated name.
     weights: Weights = frame.weights_for("household")
     result = frame.replace_tables(household=household, person=person)
     if result.weights_for("household") is not weights:

@@ -328,7 +328,8 @@ def key_uk_households_by_clone_path(
     )
     # The household weights pass through unchanged. Annotated so the stage's
     # static walk meets microcosm.frame's Weights module, as
-    # test_the_core_modules_are_on_every_nodes_path requires.
+    # test_the_core_modules_are_on_every_nodes_path requires; the check after
+    # replace_tables is what uses the annotated name.
     weights: Weights = frame.weights_for("household")
     result = frame.replace_tables(household=keyed)
     if result.weights_for("household") is not weights:

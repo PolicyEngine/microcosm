@@ -522,8 +522,8 @@ def derive_uk_ladder_locations(
 ) -> pd.DataFrame:
     """Derive every geography from a validated, already drawn atomic location.
 
-    The result holds ``household``'s columns in ``household``'s memory, and
-    the derived columns after them.
+    The result holds ``household``'s columns, in ``household``'s memory under
+    pandas copy-on-write, and the derived columns after them.
     """
 
     assigned_index = np.asarray(assigned_index)

@@ -381,7 +381,8 @@ def _with_household(frame: Frame, household: pd.DataFrame) -> Frame:
     """
 
     # The household weights pass through unchanged. Annotated so the stage's
-    # static walk meets microcosm.frame's Weights module.
+    # static walk meets microcosm.frame's Weights module; the check after
+    # replace_tables is what uses the annotated name.
     weights: Weights = frame.weights_for("household")
     result = frame.replace_tables(household=household)
     if result.weights_for("household") is not weights:

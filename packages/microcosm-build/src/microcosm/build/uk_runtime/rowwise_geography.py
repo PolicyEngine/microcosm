@@ -501,8 +501,11 @@ def clone_entity_frame(
 ) -> pd.DataFrame:
     """Clone an entity frame and remap each ID/foreign-key column.
 
-    Each clone is a shallow copy of ``frame`` with its id columns replaced, so
-    only the rows the clones are joined into are new memory.
+    Each clone is a ``copy_for_pandas_writes`` copy of ``frame`` with its id
+    columns replaced. Under pandas copy-on-write, only the rows the clones are
+    joined into are new memory, and with one clone the result's unchanged
+    columns are ``frame``'s own memory; without copy-on-write, each clone is a
+    deep copy.
     """
 
     if not isinstance(n_clones, int) or n_clones <= 0:
@@ -551,6 +554,7 @@ def id_multiplier_for_values(*values: Sequence[Any]) -> int:
     return 10 ** max(1, len(str(max_id)))
 
 
+@fragmentation_warnings_silenced()
 def _prepare_households(
     household: pd.DataFrame,
     *,
