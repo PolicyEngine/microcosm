@@ -133,7 +133,12 @@ class _Step:
     ``build`` returns the input frame (or, for a step on a table, the input
     table) before the fixture's receipts. ``keeps_rows`` is whether the
     result holds the input's rows. ``digest_rounded`` is whether the
-    result's floats are rounded before they are digested.
+    result's floats are rounded before they are digested; a step sets it when
+    its floats pass through a NumPy routine whose last bit differs between
+    macOS arm64 and Linux x86-64: exponentials, logarithms, sums of many
+    terms, ``np.interp`` (one fused multiply-add on macOS arm64, two
+    roundings on Linux x86-64) or ``Generator.normal`` and
+    ``Generator.uniform``.
     """
 
     build: Callable[[], Frame | pd.DataFrame]
@@ -328,8 +333,9 @@ STEPS: dict[str, _Step] = {
                 frame, resources=load_committed_private_rent_resources()
             ).frame
         ),
-        digest="542f13256cba509285591f4027ce1c7c16b4083807541f7d0e3f519a9f09700f",
+        digest="93bf9f1abdd11f0bec2e813ee7e683c20dedba54e516336ab12d9d9f3bbe971d",
         keeps_rows=True,
+        digest_rounded=True,
     ),
     "spine_council_tax.localise_uk_spine_council_tax": _Step(
         lambda: council_tax_spine_frame(clones=SPINE_CLONES),
