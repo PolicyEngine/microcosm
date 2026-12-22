@@ -770,6 +770,8 @@ def test_undecided_rows_say_who_decides_them():
         "pending_d4553": 26 + 1,
         "pending_session_decision": 48,
     }
+    # d3517 is closed, so no surface may say it still asks something.
+    assert "d3517" not in json.dumps(_document(SURFACES))
 
 
 def test_row_names_are_unique_across_every_reference_document():
@@ -939,6 +941,55 @@ def test_compared_rows_name_their_measures():
     assert [(row["name"], row["measure"]) for row in _rows("diagnostic")] == [
         (WAGE_DIAGNOSTIC, "employment_income")
     ]
+
+
+def test_compared_rows_read_their_reviewed_facts():
+    """Each row's source, concept, period and operation, written by hand."""
+
+    facts = {}
+    for row in (*_rows("holdout"), *_rows("diagnostic")):
+        if row["name"] in PARKED_ACCOUNTS:
+            continue
+        selector = row["ledger_selector"]
+        facts[row["name"]] = (
+            selector["source_name"],
+            selector["source_measure_id"],
+            selector["source_concept"],
+            selector["period_type"],
+            selector["period_value"],
+            selector["geography_level"],
+            row.get("value_operation", "identity"),
+        )
+    observed = ("calendar_year", 2025, "country", "identity")
+    assert facts == {
+        "eurostat_d51a_c1_individual_income_tax": (
+            "eurostat",
+            "revenue",
+            "eurostat.gov_10a_taxag.value",
+            *observed,
+        ),
+        "onss_worker_personal_contributions": (
+            "onss_contributions",
+            "worker_article_17_uncapped_component_contribution",
+            "onss.declared_contributions.personal_social_security_contributions_worker_borne",
+            "calendar_year",
+            2024,
+            "country",
+            "rolled_forward_by_ratio",
+        ),
+        "fpb_net_mixed_income": (
+            "fpb_economic_outlook",
+            "amount_meur",
+            "fpb.economic_outlook_2026_2031.t11.net_mixed_income",
+            *observed,
+        ),
+        WAGE_DIAGNOSTIC: (
+            "fpb_economic_outlook",
+            "amount_meur",
+            "fpb.economic_outlook_2026_2031.t11.gross_wages_and_salaries",
+            *observed,
+        ),
+    }
 
 
 @pytest.mark.parametrize(

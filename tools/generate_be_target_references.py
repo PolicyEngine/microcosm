@@ -142,7 +142,7 @@ STANDIN_REASON = (
     "B4/W3: the d1952 stand-in measurement statbel_net_taxable_income_proxy_v1 "
     "(rule-computed net professional income per declaration on the S2-d "
     "tax_unit) has no producer, and legal pensions, part of professional "
-    "income, are not modelled until d1902. The band cuts are income-year-2023 "
+    "income, are not modelled while d4553 is open. The band cuts are income-year-2023 "
     "euros: ageing them to 2025 needs a shared operation that scales interval "
     "cuts by a declared annual ratio pair. scale_money_and_intervals needs a "
     "G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs "
@@ -170,12 +170,21 @@ B1_REASON = (
     "the documents (reference_inventory.json b1_checks), so B.1 stays inactive "
     "and unaged at its source period."
 )
+EURO_INPUTS_REASON = (
+    "B4's euro donor inputs it reads: the columns money_normalization.json "
+    "converts once at the donor-year rate, and wages, which an RSZ/ONSS quantile "
+    "map writes from raw donor values (d1902 items 18 and 19, proposed pending "
+    "d1902)."
+)
 RULES_REASON = (
     "W3: needs a pinned rulespec-be binding for {module} on the transported "
-    "frame, the S5 pre-calibration allowlist entry for it, and B4's euro donor "
-    "inputs it reads: the columns money_normalization.json converts once at the "
-    "donor-year rate, and wages, which an RSZ/ONSS quantile map writes from raw "
-    "donor values (d1902 items 18 and 19, proposed pending d1902)."
+    "frame, the S5 pre-calibration allowlist entry for it, and " + EURO_INPUTS_REASON
+)
+# A holdout's module never gets that allowlist entry: shared code refuses a
+# pre-calibration stage that produces a holdout's measure.
+HOLDOUT_RULES_REASON = (
+    "W3: needs a pinned rulespec-be binding for {module}, evaluated on the "
+    "transported frame after calibration, and " + EURO_INPUTS_REASON
 )
 
 # Declared ratio pairs from the FPB June 2026 outlook. Each pair is one
@@ -398,8 +407,8 @@ PENSION_REASON = (
     "The shared transport rule drops the donor's public pension, so a shared "
     "change, still to be agreed with the NZ hub, must keep the donor's receipt "
     "for ranking only, isolated from destination income, before Belgian amounts "
-    "are assigned. d1902 also settles the pension route and how these monthly "
-    "amounts are annualized."
+    "are assigned. BE-MC3's pension route waits for d4553, and no decision says "
+    "how these monthly amounts are annualized."
 )
 SURFACE_RESOURCE = "quantile_surfaces.json"
 # BE-MC3's money declaration (B4b). Every identity reason starts with this
@@ -1297,7 +1306,7 @@ def calibration_references(inventory, pairs, members):
             "requires_pension_route_d1902",
             PENSION_DECISION,
             "GRAPA is means-tested on pension income, and legal pensions are not "
-            "modelled until d1902 settles BE-MC3's pension route. "
+            "modelled while BE-MC3's pension route is open (d4553). "
             + RULES_REASON.format(
                 module="be/statutes/income_guarantee_for_elderly/payable_amount.yaml"
             ),
@@ -1698,8 +1707,8 @@ def _surface_document(wage_rows, pension_rows, pensions):
                 "The donor's employment_income is annual gross pay from all "
                 "employee jobs, bonuses included; these edges are euros a day. "
                 "Mapping donor wages onto them awaits the annual-to-daily "
-                "conversion (BE-MC3's wage map; d1902 B4 choice 23, now asked "
-                "under d3517)."
+                "conversion (BE-MC3's wage map; B4 choice 23, which waits for "
+                "d4552)."
             ),
             "edge_closure": (
                 "Left-closed: each class runs from its printed lower bound up to "
@@ -1730,7 +1739,7 @@ def _surface_document(wage_rows, pension_rows, pensions):
             "activation": (
                 f"Parked: its references carry activation_status {PENSION_STATUS} "
                 "and refuse compilation until shared rank_only support lands and "
-                "d1902 settles the pension route (choice 25)."
+                "the pension route is decided (B4 choice 25, which waits for d4553)."
             ),
             "ranked_entity": "person",
             "donor_column": None,
@@ -1758,7 +1767,8 @@ def _surface_document(wage_rows, pension_rows, pensions):
             "annualization": (
                 "Monthly euros, not annualized. Multiplying January by 12 repeats "
                 "one month's amount rather than observing an annual pension; it "
-                "is d1902's choice (25) and is not applied here."
+                "belongs to B4 choice 25, which waits for d4553, and is not applied "
+                "here."
             ),
             "edge_closure": (
                 "Chronicle bounds each band lower <= amount <= upper in cents; each "
@@ -1949,7 +1959,7 @@ def holdout_references(inventory, pairs):
             "BE-MC5",
             "Eurostat D51A_C1 taxes on individual or household income, 2025",
             "Accrual national-accounts revenue held out against assessed tax (BE-MC5). "
-            + RULES_REASON.format(
+            + HOLDOUT_RULES_REASON.format(
                 module="be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml"
             ),
         ),
@@ -1965,7 +1975,7 @@ def holdout_references(inventory, pairs):
             "BE-MC6",
             "ONSS/RSZ worker-borne personal contributions, 2024, rolled to 2025",
             "The measure is the article 38 contribution before any reduction. "
-            + RULES_REASON.format(
+            + HOLDOUT_RULES_REASON.format(
                 module="be/regulations/social_security/workers/employee_contributions.yaml"
             ),
         ),
@@ -2027,7 +2037,7 @@ def holdout_references(inventory, pairs):
             "requires_holdout_measure",
             "BE-MC5",
             "Eurostat household social benefits received (D62), 2024, rolled to 2025",
-            "No producer: pensions (d1902), child benefits (not modelled at level) and unemployment receipts (W3) are missing.",
+            "No producer: pensions (d4553), child benefits (not modelled at level) and unemployment receipts (W3) are missing.",
         ),
         (
             nasa("D61", "PAID"),
@@ -2495,7 +2505,7 @@ def _standin_gaps(inventory, members):
         "zero_income_declarations_outside_a1": float(zero),
         "zero_handling": "The proxy's zeros (no professional income, or losses floored to zero) are not Statbel's zero-income declarations; the nil band is not fitted.",
         "stress_test": "Declared, not executable in B3: rerun with unemployment and sickness benefits left out of the measure (d1952); a measurement variant owed by B4/W3.",
-        "pension_gap": "Legal pensions are part of net professional income but are not modelled until d1902 settles BE-MC3's pension route, so the proxy cannot yet represent pensioner declarations.",
+        "pension_gap": "Legal pensions are part of net professional income but are not modelled while BE-MC3's pension route is open (d4553), so the proxy cannot yet represent pensioner declarations.",
     }
 
 
@@ -2612,7 +2622,7 @@ def _b1_checks(inventory):
                 "Chronicle's B.1 facts state that B.1 excludes zero-income declarations, as A.1 does; B.1's and A.1's taxable-income totals agree to EUR 0.02, and the published bounds increase.",
             ],
             "missing": [
-                "The stand-in ranks declarations by net professional income only; 42,007 declarations with taxable but no professional income, and every pensioner while pensions are unmodelled (d1902), would rank differently from Statbel's total net taxable income.",
+                "The stand-in ranks declarations by net professional income only; 42,007 declarations with taxable but no professional income, and every pensioner while pensions are unmodelled (d4553), would rank differently from Statbel's total net taxable income.",
                 "B.1 publishes no declaration counts by decile; classifying model declarations needs either model-side ranking or the published bounds, and the bounds are income-year-2023 euros that need the same unavailable cut ageing as A.1.",
             ],
         },
@@ -2876,7 +2886,7 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             "feed. Selectors only: no observation is carried. The 18 BE-MC6 demography "
             "rows target Statbel's 1 January 2025 population directly. BE-MC6 was "
             "adopted (Max, 2026-12-07, d3517). Every other row is parked with a named "
-            "reason. It reads a 2025 observation, rolls a 2023 or 2024 fact to 2025 "
+            "reason. It reads a 2025 observation, rolls a 2023 fact to 2025 "
             "by a declared FPB June 2026 ratio pair of two observations, or stays at "
             "its source period. The policy year is 2025: the Belgium session decided it on Max's "
             "delegation (d4540). The roll-forward method is BE-MC0's, adopted by Max under "
@@ -3017,7 +3027,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
         ),
         (
             "legal_pensions",
-            "FPB pension amounts and SFPD's other beneficiary tables: legal pensions are not modelled until d1902 settles BE-MC3's pension route. SFPD group 1's 26 amount bands are B4a's parked legal-pension surface rows in precal; its Totaal row and expenditure measure are not bands. Groups 2 to 164 split group 1's population, and the FPD-beneficiary and IGO groups count other beneficiary populations, so none is stacked on group 1.",
+            "FPB pension amounts and SFPD's other beneficiary tables: legal pensions are not modelled while BE-MC3's pension route is open (d4553). SFPD group 1's 26 amount bands are B4a's parked legal-pension surface rows in precal; its Totaal row and expenditure measure are not bands. Groups 2 to 164 split group 1's population, and the FPD-beneficiary and IGO groups count other beneficiary populations, so none is stacked on group 1.",
         ),
         (
             "family_allowances",
