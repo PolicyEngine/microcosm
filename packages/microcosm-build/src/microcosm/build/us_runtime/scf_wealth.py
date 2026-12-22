@@ -26,7 +26,8 @@ and savings bonds added.
 - ``bank_account_assets`` ← SCF ``liq`` (checking, savings, money-market and
   call accounts) + ``cds`` (certificates of deposit), both in 2022 dollars.
   SIPP's ``TVAL_BANK`` covers checking, savings and money-market accounts
-  and already includes certificates of deposit. The manifest lists
+  and already includes certificates of deposit: Census's 2023 SIPP schema
+  lists ``TJSCDVAL``, ``TJOCDVAL`` and ``TOCDVAL`` in its sum. The manifest lists
   ``scf_certificates_of_deposit`` separately, but no stage builds it. Adding
   it to the bank draw would count certificates twice.
 - ``stock_assets`` ← SCF ``stocks`` + ``nmmf`` (directly held stock and
