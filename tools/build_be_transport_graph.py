@@ -86,6 +86,7 @@ RULES_WITHOUT_LAST_DAY = {
 }
 CLOSURE_DTYPES = {"bool": "bool", "int": "int64", "float": "float64"}
 WORK_INCOME = ROOT / "tools/be_work_income.json"
+PAY_SCENARIOS = ROOT / "tools/be_pay_scenarios.json"
 RATES = "additional_tax_rates"
 REGIONS = ("BE1", "BE2", "BE3")
 NONFARM = ("person", "nonfarm_self_employment_income")
@@ -114,6 +115,12 @@ HOUSEHOLD_DEFAULT_PATHS = {
 # Only a comparison may read what a non-family binding computes. Refusing every
 # other reader also stops a derived copy from reaching calibration or export.
 OTHER_VARIABLE_READERS = {"takeup.compare@1"}
+DIAGNOSTICS = "diagnostic_references"
+# Each compared document and the node that reports on its active rows.
+COMPARISON_NODES = {
+    "holdout_references": "evidence.work_income_holdouts",
+    DIAGNOSTICS: "evidence.work_income_diagnostics",
+}
 
 
 def read(resource):
@@ -777,17 +784,21 @@ def evidence_nodes(graph, money, bindings, closure):
 
 
 MONEY = "money_normalization"
+MONEY_HOLD_FIXED = "money_normalization_hold_fixed"
 AGING = "reference_aging"
 MONEY_NORMALIZER = "be.money.normalize"
 # The only other nodes that may read money, each with the columns it may read.
 # Every one must run on be.family_benefits, after calibration. The graph holds
 # none of them until pay_step_released says so, and check_pay_nodes holds it to that.
+# The comparison comes only with an active diagnostic row.
 PAY = ("person", "employment_income")
+PAY_COMPARISON = f"be.{COMPARISON_NODES[DIAGNOSTICS]}"
 MONEY_READERS = {
     "be.earnings.map": {PAY},
     "be.earnings.cents": {PAY},
     "be.work.flags": {PAY, NONFARM, FARM},
     "be.encode.work": {PAY, NONFARM, FARM},
+    PAY_COMPARISON: {PAY},
 }
 # Only the normalizer may read these. US rental income in this donor is about
 # three times its official total.
@@ -823,6 +834,17 @@ def money_node(money, resource=MONEY):
     )
 
 
+def money_cells(declaration):
+    """Every column that holds money, and the cents made from it."""
+    cells = set(money_column_rosters(declaration)) | {
+        (item.entity, item.name) for item in CONCEPTS if item.unit is Unit.BASE_CURRENCY
+    }
+    # Scratch cents also carry donor money even though they are not concepts.
+    return cells | {
+        (entity, column + declaration["cents_suffix"]) for entity, column in cells
+    }
+
+
 def check_money_reads(graph, declaration, money_columns):
     """Refuse any reader of money that isn't named, wherever it sits."""
     suffix = declaration["cents_suffix"]
@@ -853,6 +875,126 @@ def check_money_reads(graph, declaration, money_columns):
                     )
         if row["id"] in readers and row.get("population") != FAMILY_BENEFITS:
             raise ValueError(f"{row['id']} may read money only on {FAMILY_BENEFITS}.")
+
+
+def check_money_inputs(graph, bindings, closure, mapping, money):
+    """Refuse any other reader of the rules inputs that hold pay or profit.
+
+    An encoder writes pay and profit again under the rules' own input names,
+    which check_money_reads doesn't know. Only the rules that take them, the
+    closure evidence and the comparisons may read those copies.
+    """
+    cells = money_cells(validate_money_normalization(money))
+    concepts = {
+        (row["module"], row["engine_entity"], row["engine_input"]): row["concepts"]
+        for row in mapping["bindings"]
+    }
+    copies = set()
+    for entry in closure["entries"]:
+        if entry.get("encoded_by") != "concept_binding":
+            continue
+        key = entry["rulespec_path"], entry["entity"], entry["input"]
+        sources = {(item.entity, item.name) for item in map(concept, concepts[key])}
+        if sources & cells:
+            table = "household" if entry["entity"] == "Household" else "person"
+            copies.add((table, entry["input"]))
+    readers = {
+        "be.evidence.input_closure": "transport.input_closure@1",
+        **{
+            f"be.rules.{row['id']}": "simulate.rules_by_ref@1"
+            for row in other_bindings(bindings)
+        },
+        **{f"be.{name}": "takeup.compare@1" for name in COMPARISON_NODES.values()},
+    }
+    for row in graph["nodes"]:
+        if readers.get(row["id"]) == row["kernel"]:
+            continue
+        for item in row.get("inputs", ()):
+            if held := copies & {(item["entity"], name) for name in item["columns"]}:
+                raise ValueError(
+                    f"{row['id']} must not read {sorted(name for _, name in held)}: "
+                    "these rules inputs hold pay or profit."
+                )
+
+
+def calibration_ancestors(graph):
+    """Each calibration node, and every node that runs before one.
+
+    A structural node waits for its base and for every node on it. Any other
+    node waits for its population, for the artifacts it reads and for the nodes
+    on that population that write a column it reads.
+    """
+    rows = {row["id"]: row for row in graph["nodes"]}
+
+    def before(row):
+        found = {item["producer"] for item in row.get("artifact_inputs", ())}
+        version = row.get("base") or row.get("population")
+        if version is None:
+            return found
+        reads = {
+            (item["entity"], column)
+            for item in row.get("inputs", ())
+            for column in item["columns"]
+        }
+        for name, other in rows.items():
+            writes = {
+                (item["entity"], item["column"]) for item in other.get("outputs", ())
+            }
+            if other.get("population") == version and (
+                row.get("base") or reads & writes
+            ):
+                found.add(name)
+        return found | {version}
+
+    waiting = {graph["endpoints"]["calibration"]} | {
+        name for name, row in rows.items() if row["kernel"].startswith("calibrate.")
+    }
+    ancestors = set()
+    while waiting:
+        name = waiting.pop()
+        ancestors.add(name)
+        waiting |= before(rows[name]) - ancestors
+    return ancestors
+
+
+def carries_diagnostics(value, names):
+    """Whether a parameter selects the diagnostic document or holds a row of it.
+
+    Rows reach a node as JSON text, so text that parses is searched too.
+    """
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return False
+    if isinstance(value, dict):
+        if (
+            str(value.get("resource")).removesuffix(".json") == DIAGNOSTICS
+            or value.get("reference_set") == "diagnostic"
+            or value.get("name") in names
+        ):
+            return True
+        value = list(value.values())
+    return isinstance(value, list | tuple) and any(
+        carries_diagnostics(item, names) for item in value
+    )
+
+
+def check_diagnostics_ancestry(graph, diagnostics):
+    """Keep the diagnostic rows away from the weights they are compared with.
+
+    The shared validate_transport_calibration_ancestry looks for
+    holdout_references only, so this covers the other compared document.
+    """
+    names = [row["name"] for row in diagnostics["target_references"]]
+    ancestors = calibration_ancestors(graph)
+    for row in graph["nodes"]:
+        if row["id"] in ancestors and carries_diagnostics(row.get("params"), names):
+            raise ValueError(
+                f"{row['id']} selects or embeds {DIAGNOSTICS}.json, and calibration "
+                "waits for it. Those rows are compared with the calibrated model, so "
+                "nothing that can move its weights may hold them."
+            )
 
 
 def validate_money(graph, money, aging, year):
@@ -974,7 +1116,10 @@ def pay_nodes(released):
 
 
 def check_pay_nodes(graph, released):
-    """The graph holds every pay reader when the rows release them, else none."""
+    """The graph holds every pay reader when the rows release them, else none.
+
+    The comparison may be absent, because it needs an active diagnostic row too.
+    """
     found = [
         row["id"]
         for row in graph["nodes"]
@@ -984,7 +1129,11 @@ def check_pay_nodes(graph, released):
             (item["entity"], item["column"]) == PAY for item in row.get("outputs", ())
         )
     ]
-    expected = list(MONEY_READERS) if released else []
+    expected = [
+        name
+        for name in MONEY_READERS
+        if released and (name != PAY_COMPARISON or name in found)
+    ]
     if found != expected:
         raise ValueError(
             f"Pay nodes {found} don't match the pay switch, which allows {expected}."
@@ -1203,6 +1352,90 @@ def work_rule_nodes(bindings, closure, mapping):
     ]
 
 
+def run_documents(name):
+    """The documents one sensitivity run changes, as copies. The package keeps none.
+
+    Each run makes one declared change. Its weights are the main run's, because
+    nothing here is an ancestor of be.calibrate.
+    """
+    references, selection = read("precal_references"), read("reference_selection")
+    if not pay_step_released(references, selection):
+        raise ValueError(f"Run {name!r} is refused while the pay switch is off.")
+    made = documents()
+    graph, mapping = made["transport_graph.json"], made["concept_mapping.json"]
+    bands = read("earnings_bands")
+    replaced = {
+        "no_ageing": lambda: money_node(read(MONEY_HOLD_FIXED), MONEY_HOLD_FIXED),
+        "no_pension_receipt": lambda: work_flags_node(policy_year(), "none"),
+    }
+    if name in replaced:
+        changed = replaced[name]()
+        graph["nodes"] = [
+            changed if row["id"] == changed["id"] else row for row in graph["nodes"]
+        ]
+        return {"transport_graph.json": graph}
+    if name == "reference_pay_251":
+        mapping = reference_pay_mapping(mapping, bands["annual_factor"], 251)
+        return {"concept_mapping.json": mapping}
+    scenarios = json.loads(PAY_SCENARIOS.read_text())
+    references, shape = apply_pay_run(name, references, selection, scenarios)
+    factor = scenarios["runs"][name]["annual_factor"]
+    return {
+        "precal_references.json": references,
+        "earnings_bands.json": {**bands, **shape, "annual_factor": factor},
+        "concept_mapping.json": reference_pay_mapping(mapping, factor),
+    }
+
+
+def comparison_nodes(documents, selection):
+    """Compare each role's active rows. A node with no active row isn't built.
+
+    takeup.compare@1 compiles every row it gets and refuses an exempt one, so
+    each node carries its active rows, not the whole document.
+    """
+    nodes = []
+    exemptions = selection_resources(selection)
+    for resource, references in documents.items():
+        rows = [
+            row
+            for row in references["target_references"]
+            if (row["metadata"].get("activation_status") or "active") == "active"
+        ]
+        exempt = {
+            row["name"] for row in exemptions.get(resource, {"exempt": []})["exempt"]
+        }
+        if both := sorted(exempt.intersection(row["name"] for row in rows)):
+            raise ValueError(f"{resource} rows are active and exempt: {both}.")
+        if not rows:
+            continue
+        compared = {
+            "country": references["country"],
+            "schema_version": references["schema_version"],
+            "hierarchy": references["hierarchy"],
+            "target_references": rows,
+        }
+        nodes.append(
+            node(
+                COMPARISON_NODES[resource],
+                "takeup.compare@1",
+                population=FAMILY_BENEFITS,
+                sources=[FACTS],
+                inputs=[
+                    slice_("person", sorted({row["measure"] for row in rows})),
+                    slice_("household", (SOURCE_HOUSEHOLD_ID_COLUMN,)),
+                ],
+                params={
+                    "country": "be",
+                    "references": canonical_json(compared).decode(),
+                    "references_sha256": select(resource, "sha256"),
+                    "entities": ["person", WEIGHT_ENTITY],
+                    "weight_entity": WEIGHT_ENTITY,
+                },
+            )
+        )
+    return nodes
+
+
 def merge_work_income(work_income, bindings, closure, mapping, checks):
     """The four packaged documents with the income rules added, as copies."""
     bindings, closure, mapping, checks = deepcopy((bindings, closure, mapping, checks))
@@ -1272,15 +1505,7 @@ def validate_rules(graph, assignment, money):
         raise ValueError("be.create must initialize uniform source-household weights.")
 
     declaration = validate_money_normalization(money)
-    money_columns = set(money_column_rosters(declaration)) | {
-        (item.entity, item.name) for item in CONCEPTS if item.unit is Unit.BASE_CURRENCY
-    }
-    # Scratch cents also carry donor money even though they are not concepts.
-    money_columns |= {
-        (entity, column + declaration["cents_suffix"])
-        for entity, column in money_columns
-    }
-    check_money_reads(graph, declaration, money_columns)
+    check_money_reads(graph, declaration, money_cells(declaration))
     for row in graph["nodes"]:
         if "reference_resolution" in row.get("params", {}):
             raise ValueError(f"{row['id']} declares a reference_resolution parameter.")
@@ -1835,6 +2060,10 @@ def documents():
             work_flags_node(year),
             *rate_nodes(read(RATES), year),
             *work_rule_nodes(bindings, closure, mapping),
+            *comparison_nodes(
+                {resource: read(resource) for resource in COMPARISON_NODES},
+                read("reference_selection"),
+            ),
         ]
     assigned = list(assignment["outputs"].values())
     derived = {
@@ -1933,9 +2162,11 @@ def documents():
     validate_rules(graph, assignment, money)
     validate_money(graph, money, read(AGING), year)
     check_pay_nodes(graph, released)
+    check_diagnostics_ancestry(graph, read(DIAGNOSTICS))
     validate_closure(graph, bindings, closure, mapping)
     validate_family_benefits(graph, bindings, closure, receipts, year)
     validate_other_bindings(graph, bindings, closure)
+    check_money_inputs(graph, bindings, closure, mapping, money)
     check_rule_dates(bindings)
     return {
         "transport_graph.json": graph,

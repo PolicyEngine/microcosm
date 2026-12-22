@@ -199,10 +199,27 @@ def test_the_packaged_switch_is_off():
     with pytest.raises(ValueError, match="don't match the pay switch"):
         builder.check_pay_nodes(graph, True)
     # A listed reader is refused too, even one that writes no pay.
-    for added in (builder.pay_nodes(True), [builder.work_flags_node(2025)]):
+    comparison = {"id": builder.PAY_COMPARISON, "kernel": "takeup.compare@1"}
+    for added in (
+        builder.pay_nodes(True),
+        [builder.work_flags_node(2025)],
+        [comparison],
+    ):
         changed = {**graph, "nodes": [*graph["nodes"], *added]}
         with pytest.raises(ValueError, match="don't match the pay switch"):
             builder.check_pay_nodes(changed, False)
+
+
+def test_only_the_comparison_may_be_missing_while_the_switch_is_on():
+    """It needs an active diagnostic row as well as the switch."""
+    nodes = [{"id": name} for name in builder.MONEY_READERS]
+    assert nodes[-1]["id"] == builder.PAY_COMPARISON
+    builder.check_pay_nodes({"nodes": nodes}, True)
+    builder.check_pay_nodes({"nodes": nodes[:-1]}, True)
+    for index in range(len(nodes) - 1):
+        missing = nodes[:index] + nodes[index + 1 :]
+        with pytest.raises(ValueError, match="don't match the pay switch"):
+            builder.check_pay_nodes({"nodes": missing}, True)
 
 
 @pytest.mark.parametrize("count", [1, 2, 3, 4])

@@ -674,6 +674,126 @@ def test_income_rules_compose_and_never_reach_the_weights(switch_on, merged):
     assert _calibration_ancestors(compiled).isdisjoint(WORK_NODES)
 
 
+def test_income_comparisons_compose_after_calibration(switch_on):
+    """Uses the shared kernel list as it is, so it fails without compose.py's line.
+
+    The income tax row stays parked: it can't compile from the pinned feed, and a
+    graph that composed with it would look as if it could.
+    """
+    compared = {
+        "holdout_references": {
+            "fpb_net_mixed_income",
+            "onss_worker_personal_contributions",
+        },
+        "diagnostic_references": {
+            "fpb_gross_wages_and_salaries",
+            "rsz_pay",
+            "rsz_people_with_pay",
+        },
+    }
+    # switch_on's read serves whatever this dictionary holds.
+    for resource, names in compared.items():
+        switch_on[resource] = READ(resource)
+        for row in switch_on[resource]["target_references"]:
+            if row["name"] in names:
+                row["metadata"]["activation_status"] = "active"
+    switch_on["reference_selection"] = _without(
+        switch_on["reference_selection"], set.union(*compared.values())
+    )
+    made = builder.documents()
+    nodes = _nodes(made)
+    assert len(nodes) == 56
+    comparisons = {f"be.{name}" for name in builder.COMPARISON_NODES.values()}
+    assert comparisons <= nodes.keys()
+    for resource, name in builder.COMPARISON_NODES.items():
+        references = json.loads(nodes[f"be.{name}"]["params"]["references"])
+        assert {row["name"] for row in references["target_references"]} == (
+            compared[resource]
+        )
+    ancestors = _calibration_ancestors(_compose(switch_on, made))
+    assert ancestors.isdisjoint({*WORK_NODES, *comparisons})
+    # The builder's own guard sees the ancestors that the compiler does.
+    graph = made["transport_graph.json"]
+    assert builder.calibration_ancestors(graph) == ancestors | {"be.calibrate"}
+    builder.check_diagnostics_ancestry(graph, switch_on[builder.DIAGNOSTICS])
+    nodes[builder.PAY_COMPARISON]["population"] = "be.central"
+    with pytest.raises(ValueError, match="selects or embeds diagnostic_references"):
+        builder.check_diagnostics_ancestry(graph, switch_on[builder.DIAGNOSTICS])
+
+
+#: What be.encode.work writes from pay or profit.
+PAY_AND_PROFIT_INPUTS = [
+    "belgium_employee_social_security_contribution_base",
+    "belgium_pit_article_23_worker_remuneration",
+    "belgium_self_employed_gross_professional_income",
+    builder.REFERENCE_PAY,
+]
+
+
+def _check_money_inputs(documents):
+    builder.check_money_inputs(
+        *(
+            documents[f"{name}.json"]
+            for name in (
+                "transport_graph",
+                "axiom_rules_bindings",
+                "axiom_input_closure",
+                "concept_mapping",
+            )
+        ),
+        READ("money_normalization"),
+    )
+
+
+@pytest.mark.parametrize("name", PAY_AND_PROFIT_INPUTS)
+@pytest.mark.parametrize(
+    "node_id", ["be.work.flags", "be.gates.terminal", "be.export.prepare"]
+)
+def test_other_nodes_never_read_the_rules_pay_or_profit(merged, node_id, name):
+    # As JSON, so the battery and the export stop sharing one list of columns.
+    made = json.loads(json.dumps(merged))
+    _check_money_inputs(made)
+    columns = next(
+        item["columns"]
+        for item in _nodes(made)[node_id]["inputs"]
+        if item["entity"] == "person"
+    )
+    columns.append("belgium_pit_article_132_child_count")
+    _check_money_inputs(made)
+    columns.append(name)
+    with pytest.raises(ValueError) as error:
+        _check_money_inputs(made)
+    assert str(error.value) == (
+        f"{node_id} must not read ['{name}']: these rules inputs hold pay or profit."
+    )
+
+
+def test_a_comparison_may_read_them_and_nothing_may_borrow_its_name(merged):
+    reader = builder.node(
+        builder.COMPARISON_NODES["holdout_references"],
+        "takeup.compare@1",
+        inputs=[builder.slice_("person", PAY_AND_PROFIT_INPUTS)],
+    )
+    merged["transport_graph.json"]["nodes"].append(reader)
+    _check_money_inputs(merged)
+    reader["kernel"] = "transport.group_columns@1"
+    with pytest.raises(ValueError, match="work_income_holdouts must not read"):
+        _check_money_inputs(merged)
+
+
+def test_the_builder_refuses_a_new_reader_of_the_rules_pay(switch_on, monkeypatch):
+    made = builder.terminal_nodes
+    reader = builder.node(
+        "toy.reader",
+        "transport.group_columns@1",
+        population=builder.TERMINAL,
+        inputs=[builder.slice_("person", [builder.REFERENCE_PAY])],
+    )
+    monkeypatch.setattr(builder, "terminal_nodes", lambda *a: [*made(*a), reader])
+    with pytest.raises(ValueError, match="be.toy.reader must not read"):
+        builder.documents()
+
+
 def test_each_income_assumption_has_its_decision_record(merged):
     """Kept by hand, so a change to either assumption fails here first."""
     records = json.loads(DECISIONS.read_text())

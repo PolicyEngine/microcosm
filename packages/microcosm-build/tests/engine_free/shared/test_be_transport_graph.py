@@ -1042,6 +1042,129 @@ def test_a_listed_money_reader_must_run_after_calibration(monkeypatch):
         _money_reads(graph)
 
 
+def _check_ancestry(graph):
+    builder.check_diagnostics_ancestry(graph, _read("diagnostic_references"))
+
+
+def _reader(population, params, **kwargs):
+    return builder.node(
+        "toy.reader",
+        "targets.compile@1",
+        population=population,
+        sources=[builder.FACTS],
+        params=params,
+        **kwargs,
+    )
+
+
+_DIAGNOSTIC_ROW = _read("diagnostic_references")["target_references"][0]
+
+
+def _embedded(row):
+    return {"references": json.dumps({"target_references": [row]})}
+
+
+_CARRIES_DIAGNOSTICS = {
+    "document": {"references": builder.select("diagnostic_references")},
+    "file-name": {"references": builder.select("diagnostic_references.json")},
+    "digest": {"references_sha256": builder.select("diagnostic_references", "sha256")},
+    "part": {
+        "rows": [builder.select("diagnostic_references", "value", "target_references")]
+    },
+    "row": _embedded(_DIAGNOSTIC_ROW),
+    "renamed-row": _embedded({**_DIAGNOSTIC_ROW, "name": "other"}),
+    "row-without-metadata": _embedded({**_DIAGNOSTIC_ROW, "metadata": {}}),
+}
+
+
+@pytest.mark.parametrize("population", ["be.open", "be.central"])
+@pytest.mark.parametrize(
+    "params", _CARRIES_DIAGNOSTICS.values(), ids=list(_CARRIES_DIAGNOSTICS)
+)
+def test_diagnostic_rows_never_run_before_calibration(population, params):
+    graph = _read("transport_graph")
+    _check_ancestry(graph)
+    reader = _reader(population, params)
+    graph["nodes"].append(reader)
+    with pytest.raises(ValueError) as error:
+        _check_ancestry(graph)
+    assert str(error.value) == (
+        "be.toy.reader selects or embeds diagnostic_references.json, and calibration "
+        "waits for it. Those rows are compared with the calibrated model, so nothing "
+        "that can move its weights may hold them."
+    )
+    reader["population"] = builder.FAMILY_BENEFITS
+    _check_ancestry(graph)
+
+
+def _artifact_into_the_problem(graph):
+    _node(graph, "be.targets.problem")["artifact_inputs"].append(
+        builder.edge("comparison", "toy.reader")
+    )
+
+
+def _later_endpoint(graph):
+    graph["endpoints"]["calibration"] = builder.TERMINAL
+
+
+def _second_reweight(graph):
+    graph["nodes"].append(
+        builder.node(
+            "toy.calibrate",
+            "calibrate.ordered_adam@1",
+            structural="reweight",
+            base=builder.FAMILY_BENEFITS,
+        )
+    )
+
+
+def _second_calibration_reads_its_column(graph):
+    graph["nodes"].append(
+        builder.node(
+            "toy.calibrate",
+            "calibrate.other@1",
+            population=builder.FAMILY_BENEFITS,
+            inputs=[builder.slice_("person", ["toy_column"])],
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        _artifact_into_the_problem,
+        _later_endpoint,
+        _second_reweight,
+        _second_calibration_reads_its_column,
+    ],
+)
+def test_no_calibration_waits_for_a_diagnostic_comparison(mutate):
+    """The comparison sits after calibration, and something calibrates on it."""
+    graph = _read("transport_graph")
+    column = builder.owned("person", "toy_column", "float64")
+    params = _CARRIES_DIAGNOSTICS["document"]
+    graph["nodes"].append(_reader(builder.FAMILY_BENEFITS, params, outputs=[column]))
+    _check_ancestry(graph)
+    mutate(graph)
+    with pytest.raises(ValueError, match="be.toy.reader selects or embeds"):
+        _check_ancestry(graph)
+
+
+def test_calibration_itself_never_selects_diagnostic_rows():
+    graph = _read("transport_graph")
+    _node(graph, "be.calibrate")["params"].update(_CARRIES_DIAGNOSTICS["document"])
+    with pytest.raises(ValueError, match="be.calibrate selects or embeds"):
+        _check_ancestry(graph)
+
+
+def test_the_builder_refuses_diagnostic_rows_before_calibration(monkeypatch):
+    made = builder.calibration_nodes
+    reader = _reader("be.central", _CARRIES_DIAGNOSTICS["document"])
+    monkeypatch.setattr(builder, "calibration_nodes", lambda: [*made(), reader])
+    with pytest.raises(ValueError, match="be.toy.reader selects or embeds"):
+        builder.documents()
+
+
 def test_the_normalizer_runs_once_and_unchanged():
     graph, money = _read("transport_graph"), _read("money_normalization")
     aging = _read("reference_aging")

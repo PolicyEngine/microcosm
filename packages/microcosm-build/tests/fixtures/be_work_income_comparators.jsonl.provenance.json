@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "kind": "be_work_income_comparators_fixture",
+  "use": "test_be_work_income_report.py compares made-up people with the published totals that these facts give.",
+  "source": {
+    "artifact": "Belgium's pinned Chronicle consumer artifact (be/chronicle_feed.json), b4b-rebuild-20261116/artifact/consumer-artifact",
+    "path": "consumer_facts.jsonl",
+    "chronicle_source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
+    "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
+    "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3"
+  },
+  "selection": "Five consumer_facts.jsonl lines, copied byte for byte in the order below: from FPB's outlook table 11, household social contributions for 2024 and 2025, net mixed income for 2025, and gross wages and salaries for 2025; from ONSS, worker-borne personal contributions for 2024. The income tax fact isn't here, because its row can't compile.",
+  "line_sha256": "Each lines entry's sha256 is of that line's bytes without its trailing newline.",
+  "lines": [
+    {
+      "artifact_line": 499,
+      "aggregate_fact_key": "ledger.aggregate_fact.v2:0a8d84668181959ac088e716",
+      "sha256": "206a0389680166c83ff64129e3a023db444fc69f64acef24eca062f4d63623f0"
+    },
+    {
+      "artifact_line": 583,
+      "aggregate_fact_key": "ledger.aggregate_fact.v2:337dc00027bc26bf8ec897ce",
+      "sha256": "4f8ca98d13b99bd0a1544d189e04ab46d8206a181a3660ac1dd966493052aa38"
+    },
+    {
+      "artifact_line": 598,
+      "aggregate_fact_key": "ledger.aggregate_fact.v2:55855ff088c3dcb64883a27c",
+      "sha256": "b484a0a17c7f7bd0e75a29feadd56308e59e284fccb1db49022d1e911c92db2e"
+    },
+    {
+      "artifact_line": 585,
+      "aggregate_fact_key": "ledger.aggregate_fact.v2:6f2ce9ba247d92e9db540c55",
+      "sha256": "7dcd44cd2d522e4da9a0169e47194fbbbca1e125489ab6df1c2f4fb64a3fb471"
+    },
+    {
+      "artifact_line": 1270,
+      "aggregate_fact_key": "ledger.aggregate_fact.v2:b6355af1bd917ae71a7df3ae",
+      "sha256": "360f66a7d3a7b461327ee2f61b2fa0d0740cf6c2b3c8b068f9dbd019050bbf5e"
+    }
+  ],
+  "output_sha256": "69a2c2d62c052b342329c3c3b7ed0d5e1f8289442a081095af70087e3b5a9061",
+  "refresh": "Re-extract when be/chronicle_feed.json's pin moves or a compared row selects another fact."
+}
