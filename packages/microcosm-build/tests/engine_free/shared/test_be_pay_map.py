@@ -1,0 +1,361 @@
+"""Belgium's pay map, run on synthetic people while d4552 is open.
+
+Max hasn't decided whether the diagnostic build may set pay from RSZ's classes
+(d4552). So the package runs no pay node, and these tests turn the step on in
+memory. The class counts come from Belgium's Chronicle facts, copied byte for
+byte into a fixture.
+"""
+
+from __future__ import annotations
+
+import copy
+import gzip
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from microcosm.build.ledger_targets import compile_ledger_target_references
+from microcosm.build.reference_profiles import reference_document_sha256
+from microcosm.build.transport.money_kernels import MONEY_MINOR_UNITS
+from microcosm.build.transport.quantile_kernels import TRANSPORT_QUANTILE_MAP_V2
+from microcosm.build.transport.target_kernels import (
+    TARGET_SURFACE_TYPE,
+    encode_target_surface,
+    parse_reference_document,
+)
+from microcosm.frame.weights import WeightKind, Weights
+from microcosm.graph import Node, Owned, Slice
+from microcosm.graph.canonical import canonical_json
+from microcosm.graph.kernel import ArtifactValue, KernelContext, NumericScope
+from test_support.paths import paths_for
+from tools import build_be_transport_graph as builder
+from tools import generate_be_target_references as generator
+
+_BUILD = paths_for("microcosm-build").package
+_FIXTURE = _BUILD / "tests/fixtures/be_rsz_t17_daily_wage_2025q1_q4.jsonl.gz"
+_SCENARIOS = generator.PAY_SCENARIOS
+_SIX = [0, 10_000, 30_000, 50_000, 80_000, 200_000]
+_TEN = [10_000 * i for i in range(1, 11)]
+_CLASSES = {
+    "main": [129_423, 1_283_577, 1_164_596, 1_013_336, 335_930],
+    "q4_classes": [125_714, 1_296_046, 1_176_108, 998_876, 314_112],
+    "unknown_low": [148_315.6, 1_470_948.4, 1_164_596, 1_013_336, 335_930],
+    "uneven_work_time": [741_466.2, 1_216_016.8, 926_114.6, 783_520.4, 259_744.0],
+    "residents_low": [125_826.2, 1_247_905.2, 1_164_596, 1_013_336, 335_930],
+    "residents_high": [129_423, 1_283_577, 1_164_596, 983_844.2, 326_153.2],
+}
+
+
+def _read(name):
+    return json.loads((builder.BE / f"{name}.json").read_text())
+
+
+def _scenarios():
+    return json.loads(_SCENARIOS.read_text())
+
+
+@pytest.fixture(scope="module")
+def facts():
+    with gzip.open(_FIXTURE, "rt", encoding="utf-8") as lines:
+        return [json.loads(line) for line in lines]
+
+
+def _switch(count=5, *, exempt=False):
+    """The two packaged documents with this many pay rows turned on."""
+    references, selection = _read("precal_references"), _read("reference_selection")
+    rows = [
+        row
+        for row in references["target_references"]
+        if row["metadata"].get("precal_use") == builder.PAY_USE
+    ][:count]
+    for row in rows:
+        row["metadata"]["activation_status"] = "active"
+    if not exempt:
+        names = {row["name"] for row in rows}
+        held = selection["resources"]["precal_references"]
+        held["exempt"] = [row for row in held["exempt"] if row["name"] not in names]
+    return references, selection
+
+
+def _pay_rows(run):
+    references, selection = _switch()
+    bands = _read("earnings_bands")
+    if run != "main":
+        references, bands = builder.apply_pay_run(
+            run, references, selection, _scenarios()
+        )
+    rows = [
+        row
+        for row in references["target_references"]
+        if row["metadata"].get("precal_use") == builder.PAY_USE
+    ]
+    return rows, bands
+
+
+def _compile(rows, facts):
+    labels = {
+        generator.WAGE_CONTRACT: "RSZ/ONSS workers by daily-wage class (synthetic run)"
+    }
+    document = {
+        "country": "be",
+        "schema_version": 2,
+        "target_references": rows,
+        "hierarchy": generator._hierarchy(rows, labels),
+    }
+    parsed = parse_reference_document(document, country="be")
+    registry = compile_ledger_target_references(facts, parsed, country="be")
+    return document, parsed, registry
+
+
+def _node(name):
+    row = next(row for row in builder.pay_nodes(True) if row["id"] == name)
+    return row, Node(
+        row["id"],
+        row["kernel"],
+        inputs=tuple(
+            Slice(item["entity"], tuple(item["columns"])) for item in row["inputs"]
+        ),
+        outputs=tuple(Owned(**item) for item in row["outputs"]),
+    )
+
+
+def _map(pay, weights, facts, run="main"):
+    rows, bands = _pay_rows(run)
+    document, parsed, registry = _compile(rows, facts)
+    surface = ArtifactValue(
+        encode_target_surface(
+            registry,
+            parsed,
+            references_sha256=reference_document_sha256(document),
+            facts={
+                "facts_sha256": "0" * 64,
+                "manifest_sha256": "1" * 64,
+                "n_facts": len(facts),
+            },
+        ),
+        TARGET_SURFACE_TYPE,
+        "0" * 64,
+        "1" * 64,
+        NumericScope(),
+    )
+    people = pd.DataFrame(
+        {
+            "person_id": np.arange(len(pay), dtype="int64"),
+            "employment_income": np.asarray(pay, dtype="float64"),
+        }
+    )
+    _, declared = _node("be.earnings.map")
+    result = TRANSPORT_QUANTILE_MAP_V2.run(
+        KernelContext(
+            node=declared,
+            tables={"person": people},
+            weights={
+                "person": Weights(
+                    np.asarray(weights, dtype="float64"), WeightKind.CALIBRATED
+                )
+            },
+            strata=pd.Series(np.zeros(len(pay))),
+            params={
+                "entity": "person",
+                "column": "employment_income",
+                "bands": canonical_json(bands["map_bands"]).decode(),
+                "bands_sha256": "2" * 64,
+                "interpolation": canonical_json(bands["tail"]).decode(),
+            },
+            rng=np.random.default_rng(0),
+            artifacts={"surface": surface},
+        )
+    )
+    return result.columns["person", "employment_income"].to_numpy(), result.receipt
+
+
+def test_the_packaged_switch_is_off():
+    references, selection = _read("precal_references"), _read("reference_selection")
+    assert builder.pay_step_released(references, selection) is False
+    graph = _read("transport_graph")
+    builder.check_pay_nodes(graph, False)
+    assert "earnings_bands" not in json.dumps(graph)
+    assert _read("earnings_bands")["status"] == "pending_d4552"
+    with pytest.raises(ValueError, match="don't match the pay switch"):
+        builder.check_pay_nodes(graph, True)
+    graph["nodes"].extend(builder.pay_nodes(True))
+    with pytest.raises(ValueError, match="don't match the pay switch"):
+        builder.check_pay_nodes(graph, False)
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 4])
+def test_some_pay_rows_never_release_the_step(count):
+    with pytest.raises(ValueError, match="five RSZ pay rows switch together"):
+        builder.pay_step_released(*_switch(count))
+
+
+def test_an_active_row_that_is_exempt_never_releases_the_step():
+    with pytest.raises(ValueError, match="five RSZ pay rows switch together"):
+        builder.pay_step_released(*_switch(exempt=True))
+
+
+def test_the_switch_adds_exactly_two_nodes(monkeypatch):
+    references, selection = _switch()
+    changed = {"precal_references": references, "reference_selection": selection}
+    read = builder.read
+    monkeypatch.setattr(
+        builder,
+        "read",
+        lambda name: copy.deepcopy(changed[name]) if name in changed else read(name),
+    )
+    graph = json.loads(json.dumps(builder.documents()["transport_graph.json"]))
+    packaged = _read("transport_graph")
+    added = ["be.earnings.map", "be.earnings.cents"]
+    assert [row["id"] for row in graph["nodes"] if row not in packaged["nodes"]] == (
+        added
+    )
+    graph["nodes"] = [row for row in graph["nodes"] if row["id"] not in added]
+    assert graph == packaged
+
+
+def test_the_band_edges_are_the_daily_edges_times_one_factor():
+    bands = _read("earnings_bands")
+    assert bands == generator.earnings_bands_document()
+    daily = _read("quantile_surfaces")["wages"]["band_document"]["bands"]
+    annual = bands["map_bands"]["bands"]
+    assert [row["reference"] for row in annual] == [row["reference"] for row in daily]
+    assert [row["upper"] for row in annual] == [22_410, 33_615, 44_820, 67_230, None]
+    assert [row["lower"] for row in annual] == [0, 22_410, 33_615, 44_820, 67_230]
+
+
+def test_the_scenario_file_is_the_generators(facts):
+    assert _scenarios() == generator.pay_scenarios_document(generator.Inventory(facts))
+
+
+def test_a_pay_run_is_refused_while_the_switch_is_off():
+    with pytest.raises(ValueError, match="refused while the pay switch is off"):
+        builder.apply_pay_run(
+            "unknown_low",
+            _read("precal_references"),
+            _read("reference_selection"),
+            _scenarios(),
+        )
+    with pytest.raises(ValueError, match="Unknown pay run 'nope'"):
+        builder.apply_pay_run("nope", *_switch(), _scenarios())
+
+
+@pytest.mark.parametrize(("run", "expected"), _CLASSES.items())
+def test_class_counts_compile_from_the_facts(run, expected, facts):
+    _, _, registry = _compile(_pay_rows(run)[0], facts)
+    assert [round(spec.value, 1) for spec in registry.specs] == expected
+
+
+@pytest.mark.parametrize("run", ["tail_150", "known_pay_days"])
+def test_runs_without_their_own_rows_keep_the_main_classes(run, facts):
+    _, _, registry = _compile(_pay_rows(run)[0], facts)
+    assert [spec.value for spec in registry.specs] == _CLASSES["main"]
+
+
+@pytest.mark.parametrize(
+    ("run", "expected"),
+    [
+        (
+            "main",
+            [22994.18, 26422.14, 29850.10, 33278.06, 37021.81]
+            + [40799.98, 44578.16, 52948.41, 61632.69, 78628.02],
+        ),
+        (
+            "q4_classes",
+            [23013.71, 26394.85, 29775.99, 33157.13, 36836.38]
+            + [40562.33, 44288.27, 52341.95, 61116.04, 76898.08],
+        ),
+        (
+            "tail_150",
+            [22994.18, 26422.14, 29850.10, 33278.06, 37021.81]
+            + [40799.98, 44578.16, 52948.41, 61632.69, 82731.55],
+        ),
+        (
+            "uneven_work_time",
+            [6781.63, 20344.88, 28139.89, 32274.99, 36410.09]
+            + [41211.99, 46641.50, 53231.78, 66067.04, 83362.51],
+        ),
+    ],
+)
+def test_ten_people_take_the_expected_pay(run, expected, facts):
+    mapped, _ = _map(_TEN, [1] * 10, facts, run)
+    assert np.round(mapped, 2).tolist() == expected
+
+
+@pytest.mark.parametrize(
+    ("weights", "expected"),
+    [
+        ([1] * 6, [0, 24708.16, 31564.08, 38910.90, 48606.26, 65974.83]),
+        ([1, 3, 2, 2, 2, 1], [0, 26422.14, 35132.72, 42689.07, 57290.55, 78628.02]),
+    ],
+)
+def test_six_people_take_the_expected_pay(weights, expected, facts):
+    mapped, _ = _map(_SIX, weights, facts)
+    assert np.round(mapped, 2).tolist() == expected
+    assert mapped[0] == 0
+    assert (np.diff(mapped) > 0).all()
+
+
+def _share_misses(mapped, weights):
+    edges = [row["lower"] for row in _read("earnings_bands")["map_bands"]["bands"]]
+    counts = np.asarray(_CLASSES["main"], dtype=float)
+    found = np.bincount(
+        np.searchsorted(edges, mapped, side="right") - 1, weights, minlength=5
+    )
+    return found / found.sum() - counts / counts.sum()
+
+
+def test_tied_pay_misses_a_class_by_less_than_its_own_share(facts):
+    pay = np.arange(1, 1001, dtype=float)
+    pay[300:400] = pay[300]
+    mapped, _ = _map(pay, np.ones(1000), facts)
+    misses = _share_misses(mapped, np.ones(1000))
+    assert np.round(misses[1:3], 4).tolist() == [0.0401, -0.0406]
+    assert abs(misses).max() < 0.1
+
+
+def test_distinct_pay_reproduces_the_class_shares_and_the_mean(facts):
+    count = 100_000
+    mapped, _ = _map(np.arange(1, count + 1), np.ones(count), facts)
+    assert abs(_share_misses(mapped, np.ones(count))).max() < 1.5e-5
+    assert mapped.mean() == pytest.approx(43_730.97, abs=0.01)
+
+
+def test_mapped_pay_becomes_whole_cents(facts):
+    mapped, _ = _map(_SIX, [1] * 6, facts)
+    row, declared = _node("be.earnings.cents")
+    result = MONEY_MINOR_UNITS.run(
+        KernelContext(
+            node=declared,
+            tables={
+                "person": pd.DataFrame(
+                    {
+                        "person_id": np.arange(len(mapped), dtype="int64"),
+                        "employment_income": mapped,
+                    }
+                )
+            },
+            weights={},
+            strata=pd.Series(np.zeros(len(mapped))),
+            params=row["params"],
+            rng=np.random.default_rng(0),
+        )
+    )
+    cents = result.columns["person", "employment_income_cents"]
+    assert cents.tolist() == [0, 2470816, 3156408, 3891090, 4860626, 6597483]
+
+
+@pytest.mark.parametrize(
+    ("run", "alpha"),
+    [
+        ("main", "3.429181"),
+        ("q4_classes", "3.527581"),
+        ("tail_150", "2.588372"),
+        ("uneven_work_time", "3.429181"),
+    ],
+)
+def test_the_shared_estimator_gives_the_exponent(run, alpha, facts):
+    _, receipt = _map(_TEN, [1] * 10, facts, run)
+    assert receipt["tail_estimator"]["alpha_decimal"] == alpha
+    assert generator.PAY_MAIN_EXPONENT == 3.429181

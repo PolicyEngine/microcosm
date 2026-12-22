@@ -277,6 +277,7 @@ def test_be_generation_zero_views_still_come_from_the_country_spec_seam() -> Non
         "concept_mapping.json",
         "diagnostic_references.json",
         "donor_profile.json",
+        "earnings_bands.json",
         "checks.json",
         "geography_assignment.json",
         "geography_spine.json",

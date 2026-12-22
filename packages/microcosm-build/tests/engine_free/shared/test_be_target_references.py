@@ -134,6 +134,7 @@ GENERATED = (
     SURFACES,
     "money_normalization.json",
     "money_normalization_hold_fixed.json",
+    generator.EARNINGS_RESOURCE,
 )
 BELGIAN_LEVELS = {"country": {"BE"}, "nuts1": {"BE1", "BE2", "BE3"}}
 # B1's schema-2 profile required these; schema 1 can't, so this package test does.
@@ -2760,7 +2761,8 @@ def test_rsz_wage_rows_pin_the_parking_reason():
 
 def test_quantile_surfaces_stay_outside_the_graph():
     assert not (_SPEC / "currency_bridge.json").exists()
-    # Only the surface rows' metadata and the inventory name the band resource.
+    # Only the surface rows' metadata, the inventory and the annual bands, which
+    # no node reads while d4552 is open, name the band resource.
     readers = {
         path.name
         for path in _SPEC.glob("*.json")
@@ -2768,6 +2770,7 @@ def test_quantile_surfaces_stay_outside_the_graph():
     }
     assert readers == {
         "country_package.json",
+        generator.EARNINGS_RESOURCE,
         "precal_references.json",
         "reference_inventory.json",
     }
@@ -2926,6 +2929,9 @@ def test_check_mode_passes_and_refuses_a_stale_copy(artifact, tmp_path, monkeypa
     generator.main()
     for name in ("chronicle_feed.json", *GENERATED):
         (tmp_path / name).write_text((_SPEC / name).read_text())
+    # Outside the package folder the generator writes the pay runs there too.
+    scenarios = generator.PAY_SCENARIOS
+    (tmp_path / scenarios.name).write_text(scenarios.read_text())
     stale = _document("holdout_references.json")
     stale["description"] += " (edited)"
     (tmp_path / "holdout_references.json").write_text(generator._encode(stale))
@@ -2933,8 +2939,9 @@ def test_check_mode_passes_and_refuses_a_stale_copy(artifact, tmp_path, monkeypa
         "sys.argv",
         ["generate", "--artifact", "unused", "--check", "--out", str(tmp_path)],
     )
-    with pytest.raises(SystemExit, match="Stale generated resource"):
+    with pytest.raises(SystemExit, match="Stale generated resource") as error:
         generator.main()
+    assert str([str(tmp_path / "holdout_references.json")]) in str(error.value)
 
 
 def test_every_selector_resolves_to_one_fact_or_its_declared_set(

@@ -44,6 +44,7 @@ from microcosm.build.transport.compose import (
 )
 from microcosm.build.transport.reference_selection import selection_resources
 from test_support.paths import paths_for
+from tools import build_be_transport_graph as builder
 from tools import generate_be_target_references as generator
 
 _PATHS = paths_for("microcosm-build")
@@ -977,3 +978,84 @@ def test_session_record_needs_an_approving_review_of_its_rows(decided):
         "review.sha256",
         "review.verdict",
     ]
+
+
+def _pay_group(rows):
+    """A made-up list entry for five pay rows, as if d4552 were a yes."""
+    (period,) = {row["period"] for row in rows}
+    return {
+        "status": "adopted_d4552",
+        "card_row": rows[0]["metadata"]["method_card_row"],
+        "resource": "precal_references",
+        "period": period,
+        "purpose": _purpose(rows[0]),
+        "decision": {
+            "id": "d4552",
+            "decided_by": "Max",
+            "decided_on": "2026-12-31",
+            "words": "invented for this test",
+            "scope": "invented for this test",
+        },
+        "review": None,
+        "rows": [
+            {
+                "name": row["name"],
+                "selector_sha256": generator.selector_digest(row),
+                "filter": row.get("filter"),
+            }
+            for row in rows
+        ],
+    }
+
+
+def _pay_on(spec, run="main"):
+    """Turn the five pay rows on in memory, with one run's class rows."""
+    names = [
+        row["name"]
+        for row in _rows(spec, "precal_references")
+        if row["metadata"].get("precal_use") == "quantile_surface:wages"
+    ]
+    for name in names:
+        _switch_on(spec, "precal_references", name, "adopted_d4552")
+    if run != "main":
+        scenarios = json.loads(generator.PAY_SCENARIOS.read_text())
+        document, _ = builder.apply_pay_run(
+            run,
+            spec["resources"]["precal_references"],
+            spec["resources"]["reference_selection"],
+            scenarios,
+        )
+        spec["resources"]["precal_references"] = document
+        for name in names:
+            metadata = _row(spec, "precal_references", name)["metadata"]
+            metadata["method_card_status"] = "adopted_d4552"
+    return [_row(spec, "precal_references", name) for name in names]
+
+
+_PAY_SETS = [
+    "main",
+    "q4_classes",
+    "unknown_low",
+    "uneven_work_time",
+    "residents_low",
+    "residents_high",
+]
+
+
+@pytest.mark.parametrize("run", _PAY_SETS)
+def test_each_pay_set_needs_its_own_list_entry(spec, decided, run):
+    rows = _pay_on(spec, run)
+    places = sorted(("unlisted", f"precal_references.{row['name']}") for row in rows)
+    assert undecided(spec, decided) == places
+    group = _pay_group(rows)
+    assert record_problems(group) == []
+    decided["decisions"].append(group)
+    assert undecided(spec, decided) == []
+
+
+@pytest.mark.parametrize("run", _PAY_SETS[1:])
+def test_the_main_entry_doesnt_cover_a_pay_run(spec, decided, run):
+    entry = _pay_group(_pay_on(copy.deepcopy(spec)))
+    decided["decisions"].append(entry)
+    _pay_on(spec, run)
+    assert "facts" in {kind for kind, _ in undecided(spec, decided)}
