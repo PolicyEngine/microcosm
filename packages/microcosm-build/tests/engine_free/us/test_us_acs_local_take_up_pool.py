@@ -1663,6 +1663,39 @@ def test_a_run_whose_batches_leave_rows_without_a_value_is_refused(
         runs.run(label="short")
 
 
+def test_an_aca_run_whose_batches_leave_tax_units_without_a_row_is_refused(
+    monkeypatch, tmp_path
+) -> None:
+    """An ACA batch that returns no row for one of its tax units stops the
+    run, as a batch of any other run does for a row it gives no value: the
+    tax unit would otherwise keep the values the ACA table starts with, as
+    ineligible (review of PR #2236)."""
+
+    steps = _AllSteps(monkeypatch, tmp_path)
+    with armed_local_gate_battery(steps.module, tmp_path / "gates"):
+        frame, _ = steps.module._with_local_ssi_medicaid_take_up(
+            steps.frame(),
+            seed=5,
+            targets=copy.deepcopy(steps.stand_ins.SSI_MEDICAID_TARGETS),
+            engine=steps.engine(),
+        )
+    own_batch = steps.release._aca_source_input_batch
+
+    def short_batch(batch_frame, **options):
+        tax_units = own_batch(batch_frame, **options)
+        return tax_units.iloc[1:] if options["batch"] == 1 else tax_units
+
+    monkeypatch.setattr(steps.release, "_aca_source_input_batch", short_batch)
+    tables = steps.stand_ins.ACA_TARGET_TABLES["target_tables"]
+    everyone = np.ones(frame.n("person"), dtype=bool)
+    with steps.engine().with_frame(frame) as runs:
+        with pytest.raises(
+            RuntimeError,
+            match="ACA source-input take-up batches returned no value for 1 of the",
+        ):
+            runs.aca_tax_units()(everyone, {}, tables)
+
+
 def test_batch_files_are_reused_only_for_a_run_they_hold_the_values_of() -> None:
     """The conditions a run's batch files are reused on, each on its own: the
     same table of handed columns, the writing run's handed columns among the
