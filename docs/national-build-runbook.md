@@ -610,8 +610,10 @@ None runs again at upload for a build certified here:
 | Universal Credit coverage: claimant benefit units and spend in Great Britain within 10% of the figures the build calibrates to (`uk_universal_credit_coverage`, run in the national calibration) | | required passed |
 | The spine's geography binding, its area definition recomputed from the three conditioned supports, and its resource and stage artifact pins held to the checkout's | | yes |
 
-Before any check runs, the UK certification refuses a reform validation that
-is missing, incomplete or for another candidate or release. A US build that
+The UK certification's first checks (part `national_release` of
+`uk/checks.json`) stop it on a reform validation that is missing, incomplete
+or for another candidate or release, before it checks its commits or reads
+the Ledger. A US build that
 fails a check is refused, unless it is certified into the evidence release:
 with `--evidence-release`, every failure must have an owner issue, first in
 `--evidence-failure-owners` and then in the standing register
@@ -656,8 +658,12 @@ the packages' sources), changelog fragments and the standing evidence owners
 register; any other change needs a new build. Route A certifies in the
 build's own worktree; certifying at a later commit is done by hand from a
 checkout of that commit. UK certification refuses no change between the two
-commits; it only records them. The UK builder certifies at the build's own
-commit, since it names each build folder after the checkout's commit.
+commits; it only records them. A UK build that finished before a change to
+its parts' checks merged is also certified (a national build) and assembled
+from a checkout of its build commit, because the certifier and both
+assemblers compare the build's check digests with the checkout's, as upload
+does. The UK builder certifies at the build's own commit, since it names
+each build folder after the checkout's commit.
 
 **When certification refuses.** A failed check writes the reason and stops.
 A US certification that refuses at its final checks, after the manifests
@@ -727,7 +733,11 @@ commands: Route A in `ROUTE_A_DONE.json`, and `tools/run_uk_cut.py` at the end
 of a run (with `--publish` it uploads the build itself, never making it
 current; a rerun uploads nothing once `releases.json` lists the build).
 
-Upload a UK build from a checkout at the build's own commit. On every
+Upload a UK build from a checkout at the build's own commit. A UK build
+that finished before a change to its parts' checks merged is also certified
+(a national build) and assembled from a checkout of its build commit,
+because the certifier and both assemblers compare the build's check digests
+with the checkout's, as upload does. On every
 upload the UK part of the release contract compares the certification
 record's check-declaration digests and scopes with the uploading checkout's
 pins, and those pins change often on `main`, so an upload from a newer

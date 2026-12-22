@@ -84,7 +84,10 @@ anything else.
 - **UK.** It refuses the US-only options, takes every input from the build
   folder and from `<work dir>/inputs/`, and runs the UK certification
   (`microcosm.build.uk_runtime.release_cut_certifier`). Certification runs
-  the UK national checks over the calibrated dataset and composes the
+  its own checks of the spine, the reform validation, the clone index and
+  the score receipt (part `national_release` of `uk/checks.json`), then the
+  UK national checks over the calibrated dataset (part `national`), writing
+  each part's `*.check_results.json`, and composes the
   record from three check reports: the spine build's (`spine_gates.json`),
   the calibration step's (`terminal_gates.json`) and its own
   (`release_cut_gates.json`). It then runs the UK assembly
