@@ -1448,6 +1448,30 @@ def test_signoff_draft_reads_a_local_part_the_manifest_lists(build_1, repo, tmp_
     assert draft(build_1, repo, tmp_path / "draft") == 0
 
 
+def test_signoff_draft_reads_the_part_file_at_the_listed_name(build_1, repo, tmp_path):
+    """With a candidate manifest, the draft reads the part file the manifest
+    lists, as the candidate pre-flight does, not one named after the stem."""
+    import hashlib
+
+    listed_path = build_1 / "listed-under-another-name.check_results.json"
+    _local_part_path(build_1).rename(listed_path)
+    (build_1 / TOOL.CANDIDATE_MANIFEST_FILENAME).write_text(
+        json.dumps(
+            {
+                "measure_exclusions": MEASURE_EXCLUSIONS,
+                "outputs": {
+                    "local_check_results": {
+                        "path": str(listed_path),
+                        "sha256": hashlib.sha256(listed_path.read_bytes()).hexdigest(),
+                        "bytes": listed_path.stat().st_size,
+                    }
+                },
+            }
+        )
+    )
+    assert draft(build_1, repo, tmp_path / "draft") == 0
+
+
 def test_an_unbound_report_is_refused(repo, tmp_path, capsys):
     build = write_run(
         tmp_path / "build-1",

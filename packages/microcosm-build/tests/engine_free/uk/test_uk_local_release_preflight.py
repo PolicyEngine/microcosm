@@ -605,12 +605,20 @@ def _relist(candidate: Path, part: str, document: dict | None) -> None:
         content = json.dumps(document).encode("utf-8")
         Path(manifest["outputs"][key]["path"]).write_bytes(content)
         manifest["outputs"][key]["sha256"] = hashlib.sha256(content).hexdigest()
+        manifest["outputs"][key]["bytes"] = len(content)
     manifest_path.write_text(json.dumps(manifest))
 
 
 def _overwrite_without_relisting(candidate: Path, part: str) -> None:
     manifest = json.loads((candidate / "rowwise_candidate_manifest.json").read_text())
     Path(manifest["outputs"][f"{part}_check_results"]["path"]).write_text("{}")
+
+
+def _misrecord_size(candidate: Path, part: str) -> None:
+    manifest_path = candidate / "rowwise_candidate_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["outputs"][f"{part}_check_results"]["bytes"] += 1
+    manifest_path.write_text(json.dumps(manifest))
 
 
 #: One case for each way a build part file fails the pre-flight: what is done
@@ -624,6 +632,10 @@ _PART_FILE_FAILURES = {
         lambda candidate: _overwrite_without_relisting(candidate, "calibration"),
         "calibration part file digest does not match "
         "outputs.calibration_check_results.sha256.",
+    ),
+    "size_misrecorded": (
+        lambda candidate: _misrecord_size(candidate, "national"),
+        "national part file size does not match outputs.national_check_results.bytes.",
     ),
     "stopped": (
         lambda candidate: _relist(
