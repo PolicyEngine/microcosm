@@ -863,28 +863,21 @@ def _vendored_itl_rows(concept: str) -> tuple[Mapping[str, Any], ...]:
     )
 
 
-def _refuse_several_bands(spec: Any, reference: LedgerTargetReference) -> None:
-    """Refuse a target whose facts are of different income bands.
+def _refuse_several_facts(spec: Any, reference: LedgerTargetReference) -> None:
+    """Refuse a target built from several facts.
 
-    A target built from several facts carries the metadata of one of them, so
-    the band read from it would be that fact's, and the factor would depend on
-    the facts' order. The compiler lists the dimensions the facts don't share.
-    Facts of one band, such as two areas', share the band and pass.
+    It carries the metadata of one of them, so the band read from it would be
+    that fact's, and the factor could depend on the facts' order. The metadata
+    doesn't say whether the others share the band, so none is let through.
     """
 
-    metadata = spec.metadata
-    band_dimensions = {
-        "total_income_lower_bound",
-        "total_income_upper_bound",
-        str(metadata.get("ledger_layout_groupby_dimension") or ""),
-    }
-    varying = json.loads(metadata.get("ledger_aggregation_varying_dimensions") or "[]")
-    mixed = sorted(band_dimensions.intersection(varying))
-    if mixed:
+    count = int(spec.metadata.get("ledger_member_fact_count") or 1)
+    if count > 1:
         raise ValueError(
             f"UK target {spec.name!r}: uprating_index {reference.uprating_index!r} "
-            "moves a target by the growth of its one total-income band, but its "
-            f"facts differ in {', '.join(mixed)}. Declare one target per band."
+            "moves a target by the growth of the one total-income band its fact "
+            f"names, but this one is built from {count} facts. Declare one target "
+            "per fact."
         )
 
 
@@ -901,10 +894,10 @@ def _spi_band_edges(
     edge implied by the next band), the liabilities and regional tables spell
     both edges (``band_200000_300000``) or an open top (``band_200000_plus``).
     The ledger filters supply the lower edge when the id carries none. All of
-    these come from one fact, so a target of several bands is refused.
+    these describe one fact, so a target built from several is refused.
     """
 
-    _refuse_several_bands(spec, reference)
+    _refuse_several_facts(spec, reference)
     lower = _spi_band_lower_edge(spec, reference)
     value_id = str(spec.metadata.get("ledger_layout_groupby_value_id") or "")
     match = _BAND_VALUE_ID.search(value_id)

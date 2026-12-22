@@ -353,27 +353,41 @@ def _moved_by_band_growth(*facts: dict):
     return aligned
 
 
-@pytest.mark.parametrize("last_first", [False, True])
-def test_band_growth_refuses_a_target_that_sums_several_bands(last_first) -> None:
-    """microcosm#2297: its factor was that of whichever fact came last."""
+def _banded_by_constraint_alone(fact: dict) -> dict:
+    """The same fact with its band stated only as universe constraints."""
 
-    facts = (_spi_amount_fact(100_000, 150_000), _spi_amount_fact(150_000, 200_000))
-    if last_first:
-        facts = facts[::-1]
+    lower, upper = (
+        fact["dimensions"][f"total_income_{edge}_bound"] for edge in ("lower", "upper")
+    )
+    return {
+        **fact,
+        "dimensions": {},
+        "layout": {},
+        "universe_constraints": {
+            "constraints": [
+                {"variable": "total_income", "operator": ">=", "value": lower},
+                {"variable": "total_income", "operator": "<", "value": upper},
+            ]
+        },
+    }
 
-    with pytest.raises(ValueError, match="hmrc.total_income_band.*one target per band"):
-        _moved_by_band_growth(*facts)
 
+def test_band_growth_refuses_a_target_built_from_several_facts() -> None:
+    """microcosm#2297: it moved by the band of whichever fact came last."""
 
-def test_band_growth_moves_a_sum_of_one_band_over_areas() -> None:
-    one = _moved_by_band_growth(_spi_amount_fact(100_000, 150_000))
-    both = _moved_by_band_growth(
-        _spi_amount_fact(100_000, 150_000, "E92000001"),
-        _spi_amount_fact(100_000, 150_000, "W92000004"),
+    low, high = _spi_amount_fact(100_000, 150_000), _spi_amount_fact(150_000, 200_000)
+    constrained = tuple(map(_banded_by_constraint_alone, (low, high)))
+    # The metadata can't show that these two share a band, so they stop too.
+    areas = tuple(
+        _spi_amount_fact(100_000, 150_000, area) for area in ("E92000001", "W92000004")
     )
 
-    assert one.value > 100.0
-    assert both.value == pytest.approx(2 * one.value, rel=1e-12)
+    for facts in ((low, high), (high, low), constrained, areas):
+        with pytest.raises(ValueError, match="built from 2 facts"):
+            _moved_by_band_growth(*facts)
+    # Each fact alone moves, however it states its band.
+    for fact in (low, high, *constrained, *areas):
+        assert _moved_by_band_growth(fact).value != 100.0
 
 
 def test_state_pension_amount_moves_with_its_count_rows_recipients_and_the_rate() -> (
