@@ -638,9 +638,15 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # again through its attested bytes; no draw or solve changes.
     # microcosm#2239's lock move to scikit-learn 1.10.0 moves it again: each
     # QRF seed site's rng_version names the installed scikit-learn.
+    # Multiplying the sparse constraint matrix by a vector in
+    # microcosm.calibrate.solve moves it again through its attested bytes. No
+    # draw changes. Calibrations on macOS arm64 keep their bytes. On Linux
+    # x86_64, where torch multiplies through MKL, weights move in their last
+    # bits and loss histories by at most 1e-5 of their largest value, which
+    # Anthony accepted on 2026-12-22.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '8337817b7618eaa5d47d56c378b5e9134e229fad6e5e2d20491cfdac6bcbde54'
+        == "6adc39ef13d70cc41cbc532b193bd1cf758d6dcc71bea1ca7f5462544b060021"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

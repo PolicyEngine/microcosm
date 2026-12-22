@@ -556,9 +556,15 @@ EXPECTED_HASHES = {
     # microcosm#2239's lock move to scikit-learn 1.10.0 moves both again: each
     # QRF seed site's rng_version names the installed scikit-learn. No seed
     # changes.
-    "seed_map": 'af0c7c828b7bf2153ef0bb27fbc513a668eacd77acfa2b56a3bb4dcd4790cd7f',
-    "seed_protocol": '7024ca79e4d028b9e17fda65da10960b3d063bd1f82332ee87c15b29b9d941d2',
-    "source_manifest": '272f75bc49ed3b74f14cdadff317da7afc40f6a6d6e00f6303b6a5eebbf47768',
+    # Multiplying the sparse constraint matrix by a vector in
+    # microcosm.calibrate.solve moves both again through its attested bytes.
+    # No draw changes. Calibrations on macOS arm64 keep their bytes. On Linux
+    # x86_64, where torch multiplies through MKL, weights move in their last
+    # bits and loss histories by at most 1e-5 of their largest value, which
+    # Anthony accepted on 2026-12-22.
+    "seed_map": "7cb9c906671949e70f90529e0469bbe53f0b7b459b3b83c5e9fa735118c3bf65",
+    "seed_protocol": "c78116144a07553b02ca13f437d395ea76c3b4694e4276f7fc610a0dbabadd81",
+    "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
