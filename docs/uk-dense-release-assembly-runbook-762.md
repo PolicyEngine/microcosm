@@ -92,7 +92,8 @@ uv run --no-sync python tools/preflight_uk_local_release_candidate.py --env \
 ```
 
 Fails closed and by name on a missing pin, a digest mismatch, or doctrine
-constants that are not the ruled ones.
+constants that are not the ruled ones (the parameters of the
+`uk_local_doctrine` and `uk_local_size_doctrine` entries in `uk/checks.json`).
 
 ## 2. Run the release candidate
 
@@ -273,9 +274,12 @@ uv run --no-sync python tools/draft_uk_dense_signoff.py --run-dir <build-1> \
   --gate-clock <planned build-2 gate clock> --out <outside-every-git-work-tree>/signoff
 ```
 
-**What the tool checks.** It reads the full gate report, the
-`*.local_gates.json`, `*.targets.csv`, `*.area_support.csv`, the Logbook row
-and the measure exclusions build 1's solve ran under. Those come from
+**What the tool checks.** It reads the full gate report, the `local` part's
+file (`*.local.check_results.json`, whose SHA-256 the candidate manifest
+lists when the build exported one), the `*.local_gates.json` (for the Logbook
+attempt it is bound to), `*.targets.csv`, `*.area_support.csv`, the Logbook
+row and the measure exclusions build 1's solve ran under. The local entries'
+outcomes and the development-build test come from the part file. Those come from
 `rowwise_candidate_manifest.json`, or, when build 1's gates stopped it before
 the export, from `uk.full.target_compilation.surface.json`, which every build
 that reached the calibrated gates leaves. It refuses any of these:
@@ -501,7 +505,13 @@ engine-free tests evaluate the committed registers at today's date.
 uv run --no-sync python tools/preflight_uk_local_release_candidate.py --candidate-dir <candidate-dir>
 ```
 
-The pre-flight checks the manifest and the gate report for everything
+The pre-flight decides the `local_release` part of `uk/checks.json` on the
+manifest and writes `<candidate-dir>/local_release.check_results.json`; each
+failure names its entry. It reads the build's part files for `calibration`,
+`national`, `local` and `local_diagnostic`, which the manifest lists with
+their SHA-256 (`outputs.<part>_check_results`), and requires each to have
+finished as a release candidate with every stage passed. Between them, the
+pre-flight checks the manifest and the gate report for everything
 the contract will demand: release posture attested, shippable, every
 release-blocking gate passed, an exact engine population (a single block, or
 one block per clone that the build recorded exact), the doctrine values (for a
