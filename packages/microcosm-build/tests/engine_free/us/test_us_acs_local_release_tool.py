@@ -4608,6 +4608,75 @@ def test_snap_consumers_accept_a_current_checkpoint(tmp_path) -> None:
     assert path == tmp_path / module.ACS_SNAP_TAKE_UP_FILENAME
 
 
+@pytest.mark.parametrize("mode", ["report", "skip"])
+@pytest.mark.parametrize("program", ["ssi_medicaid", "snap"])
+def test_take_up_consumers_take_a_failed_or_skipped_verdict_under_report_or_skip(
+    tmp_path, program, mode
+) -> None:
+    """Under ``--checks report`` or ``skip`` the steps after materialize take
+    the take-up assignment it recorded with a failed or skipped verdict; the
+    rest of the receipt is held as before, and a verdict that is not a
+    boolean is refused."""
+
+    from microcosm.build.check_run import SKIPPED_CHECK_LINE
+
+    module = _load_tool_module()
+    if program == "ssi_medicaid":
+        receipt = _ssi_medicaid_receipt(module, tmp_path)
+        key, read, issue = (
+            "acs_local_ssi_medicaid_take_up",
+            module._recorded_ssi_medicaid_take_up,
+            r"microcosm#1022",
+        )
+    else:
+        receipt = _snap_receipt(module, tmp_path)
+        key, read, issue = (
+            "acs_local_snap_take_up",
+            module._recorded_snap_take_up,
+            r"microcosm#1712",
+        )
+    failure = "invented band miss" if mode == "report" else SKIPPED_CHECK_LINE
+    receipt["gate"] = {"passed": False, "failures": [failure]}
+    identity = {key: receipt}
+    with pytest.raises(SystemExit, match=issue):
+        read(identity, tmp_path)
+    with pytest.raises(SystemExit, match=issue):
+        read(identity, tmp_path, mode="enforce")
+    recorded, _ = read(identity, tmp_path, mode=mode)
+    assert recorded == receipt
+    receipt["gate"] = {"passed": "false", "failures": [failure]}
+    with pytest.raises(SystemExit, match=issue):
+        read(identity, tmp_path, mode=mode)
+    receipt["gate"] = {"passed": False, "failures": [failure]}
+    receipt["seed"] = "0"
+    with pytest.raises(SystemExit, match=issue):
+        read(identity, tmp_path, mode=mode)
+
+
+def test_each_reader_of_a_recorded_take_up_verdict_gets_the_steps_mode() -> None:
+    """Calibrate, the calibrated export and package read the take-up verdicts
+    materialize recorded; each call passes the step's ``--checks`` mode."""
+
+    module = _load_tool_module()
+    readers = {
+        "_recorded_ssi_medicaid_take_up",
+        "_recorded_snap_take_up",
+        "_recorded_ssi_take_up_handling",
+        "_require_ssi_take_up_handling",
+    }
+    calls = [
+        node
+        for node in ast.walk(ast.parse(Path(module.__file__).read_text()))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in readers
+    ]
+    assert {call.func.id for call in calls} == readers
+    for call in calls:
+        keywords = {keyword.arg for keyword in call.keywords}
+        assert "mode" in keywords, (call.func.id, call.lineno)
+
+
 def _snap_stage_receipt(share: float = 0.8) -> dict:
     return {
         "engine_prepass": {},
@@ -8410,6 +8479,30 @@ def test_an_invalid_ssi_medicaid_take_up_receipt_does_not_lift_the_block(
     with pytest.raises(SystemExit, match=message):
         module.do_package(args)
     assert not (args.out / "releases").exists(), "a blocked release leaves nothing"
+
+
+@pytest.mark.parametrize("mode", ["report", "skip"])
+def test_a_failed_ssi_medicaid_take_up_verdict_lifts_the_block_under_report_or_skip(
+    tmp_path, monkeypatch, mode
+):
+    """The assignment materialize recorded is the handling, whatever its
+    verdict, when the run's checks are relaxed; the verdict ships as
+    recorded."""
+
+    module = _load_tool_module()
+    args = _block_evidence_args(module, tmp_path, monkeypatch, acs_true_rows=12)
+    receipt = _with_recorded_ssi_medicaid_take_up(
+        module, args, gate={"passed": False, "failures": ["x"]}
+    )
+    args.checks = mode
+
+    result = module.do_package(args)
+
+    manifest = json.loads(
+        (Path(result["release_dir"]) / "build_manifest.json").read_text()
+    )
+    handling = manifest["ssi_take_up_release_block"]["take_up_handling"]
+    assert handling["assigned_sha256"] == receipt["assigned_sha256"]
 
 
 @pytest.mark.parametrize(
