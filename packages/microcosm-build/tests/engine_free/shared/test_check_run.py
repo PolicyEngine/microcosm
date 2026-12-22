@@ -1038,6 +1038,39 @@ def test_a_report_step_read_into_an_enforcing_run_blocks_at_finish(tmp_path) -> 
     assert _outcomes(part)["a_first"]["blocking"] is True
 
 
+def test_blocking_results_give_the_decided_stages_that_block_carried_ones_too(
+    tmp_path,
+) -> None:
+    """A later step finds the failures an earlier ``report`` step went on
+    past, and its own decided ones, in file order; a waiting stage is not
+    decided yet, and a skipped run records nothing."""
+
+    first = tmp_path / "check_results" / "first.json"
+    with _open(tmp_path, name="first.json", save_path=first, mode="report") as run:
+        run_stage("base.alpha", {"a_first": False})
+        run_stage("base.beta", {})
+        run.save()
+    with _open(tmp_path, carry_from=[("first", first)], mode="report") as run:
+        assert not run.closed
+        run_stage("base.gamma", {"g_ladder": False}, decide_at="base.finalize")
+        run_stage("base.sized", {"s_sized": False})
+        results = run.blocking_results()
+        assert [result.stage for result in results] == ["base.alpha", "base.sized"]
+        assert [result.blocking for result in results] == [("a_first",), ("s_sized",)]
+        assert results[0].verdicts["a_first"].failures == ("a_first failed",)
+        run_stage("base.finalize", {})
+        assert [result.stage for result in run.blocking_results()] == [
+            "base.alpha",
+            "base.gamma",
+            "base.sized",
+        ]
+        run.finish()
+        assert run.closed
+    with _open(tmp_path, mode="skip") as run:
+        run_stage("base.alpha", {"a_first": False})
+        assert run.blocking_results() == ()
+
+
 def test_a_report_run_names_the_block_it_did_not_raise(tmp_path) -> None:
     """A finished run that records without stopping gives the stop an
     enforcing run would have raised, naming its first failed stage in file

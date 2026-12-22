@@ -723,6 +723,34 @@ def test_under_checks_report_a_failed_stage_writes_what_its_place_writes(
     ]
 
 
+def test_under_checks_report_an_error_writing_a_failure_does_not_end_the_build(
+    tmp_path, monkeypatch, release, capsys
+) -> None:
+    # What a place writes on a failure is a record of it: under --checks
+    # report, where the build goes on, an error writing it is printed and the
+    # build goes on, with the stage's failure kept for its end.
+    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_pregnancy_signal"})
+    args = _args(tmp_path, checks="report")
+    _open(release, args)
+    pass_national_stages_before(release, _PREGNANCY_STAGE, args)
+
+    def unavailable(stage_id, **fields):
+        raise OSError("telemetry unavailable")
+
+    verdict = release._national_check(
+        _PREGNANCY_STAGE,
+        object(),
+        telemetry=SimpleNamespace(stage=unavailable),
+        telemetry_stage="pregnancy_gate",
+        telemetry_message="Pregnancy signal gate failed.",
+    )
+    assert verdict.passed is False
+    assert release._reported_national_failures() == [
+        f"[{_PREGNANCY}] us_pregnancy_signal: stand-in."
+    ]
+    assert "OSError: telemetry unavailable" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("sample", [False, True])
 def test_only_a_full_build_cannot_go_on_without_an_entrys_outcome(
     tmp_path, monkeypatch, release, sample

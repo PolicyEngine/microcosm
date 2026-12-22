@@ -9049,6 +9049,15 @@ def test_finalize_names_a_check_an_earlier_step_recorded_as_failed(
     assert recorded["passed"] is False
     assert recorded["failures"]
     if mode == "enforce":
+        # The check run stops on it, as it would at package, and writes the
+        # part's results first.
+        (part,) = json.loads(module._local_check_results_path(args).read_text())[
+            "parts"
+        ]
+        assert (part["run"]["mode"], part["stopped_at"]) == (
+            "enforce",
+            "local.snap_take_up_materialize",
+        )
         return
 
     args.out = tmp_path / "release"
@@ -9057,6 +9066,65 @@ def test_finalize_names_a_check_an_earlier_step_recorded_as_failed(
     release_dir = Path(result["release_dir"])
     shipped = json.loads((release_dir / "gate_summary.json").read_text())["gates"]
     assert shipped[_EARLIER_STEP_ENTRY]["passed"] is False
+    assert any(
+        f"{_EARLIER_STEP_ENTRY!r} did not pass" in failure
+        for failure in result["release_contract_failures"]
+    )
+    assert not (args.out / "package_result.json").exists()
+
+
+@requires_pytables
+def test_package_names_the_checks_of_a_step_whose_results_never_arrived(
+    tmp_path, monkeypatch
+) -> None:
+    """Under ``--checks report`` a step whose saved check results are missing
+    leaves its checks without evidence, which blocks a full build: package
+    records each in ``gate_summary.json`` as a failed result, so the release
+    contract refuses the release, and writes neither the record of its checks
+    nor ``package_result.json``."""
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path, "--checks", "report")
+    (
+        args.checkpoint_dir / module.STEP_CHECK_RESULTS_DIRECTORY / "materialize.json"
+    ).unlink()
+    _write_frame_h5(args.out_h5, _plausible_hours_frame())
+    artifact_sha = module._sha256(args.out_h5)
+    evidence = {
+        "run_identity.json": {
+            "staging_sha256": module._sha256(args.staging_h5),
+            "ladder_sha256": module._sha256(args.ladder),
+            "population_cells_dropped": [],
+            "sampling": _FULL_RUNG,
+        },
+        "spine_qa.json": {
+            "plain_consumption": True,
+            "artifact_sha256": artifact_sha,
+            "per_spine": {},
+        },
+        "consumer_export.json": {
+            "staging_sha256": artifact_sha,
+            "code": _writer_code(module),
+        },
+        "consumer_reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
+    }
+    for name, value in evidence.items():
+        (args.checkpoint_dir / name).write_text(json.dumps(value))
+    _patch_finalize_collaborators(module, monkeypatch, identity=False)
+    _refuse_failed_results_as_the_contract_does(monkeypatch)
+    module.do_finalize(args)
+
+    args.out = tmp_path / "release"
+    args.allow_dirty = True
+    result = module.do_package(args)
+    release_dir = Path(result["release_dir"])
+    shipped = json.loads((release_dir / "gate_summary.json").read_text())["gates"]
+    recorded = shipped[_EARLIER_STEP_ENTRY]
+    assert recorded["passed"] is False
+    assert any(
+        "materialize step saved no check results" in line
+        for line in recorded["failures"]
+    )
     assert any(
         f"{_EARLIER_STEP_ENTRY!r} did not pass" in failure
         for failure in result["release_contract_failures"]
