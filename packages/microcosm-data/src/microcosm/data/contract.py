@@ -739,15 +739,31 @@ _UK_GATE_BATTERY_SHIPPABLE_STATUSES = frozenset({"passed", "not_applicable"})
 _UK_GATE_BATTERY_RUN_POLICY_FIELDS = frozenset({"conditions", "waivers"})
 # Vintage pins over the committed uk/checks.json: the manifest digest covers
 # phase order and notes, the policy digest the reviewed thresholds, and the
-# fingerprint derives from the manifest digest. Editing the spec moves all
-# three here in the same reviewed change.
+# fingerprint derives from the manifest digest. Editing the spec moves the
+# pins here in the same reviewed change.
+#
+# These three pin the check file as an exact-record-count release's one
+# terminal_gates.json declares it: every stage of _UK_GATE_BATTERY_PHASES and
+# their entries, without calibration.household_base and
+# national_release.final, which run outside the full build (2.1 · 1).
 _UK_GATE_BATTERY_POLICY_SHA256 = (
-    "5d789e04ce15bff42bebc16e0149d63fdb457a62509d7f10206d595adda9f593"
+    "1e33c50d17b8e3e9cae4c34e5fa2a10f88ac8e668f0ad034ced2dd1fe932e28e"
 )
 _UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "77482bccafa3198dab49105455f690c677ab3d48561c3b73201f7c3a144f9b2b"
+    "cee01b77bc87a709da6fd67949cc24a044b152a0e50bd9cf50bc948a8427d1be"
 )
 _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
+    "58109449b5ee095924ef8f4177309c1f9dcabd6365854ec67570e15b9ddd137a"
+)
+# These three pin the whole check file, every stage of _UK_CHECK_FILE_STAGES,
+# which a certification record's spec names (_check_uk_certification_spec).
+_UK_CHECK_FILE_POLICY_SHA256 = (
+    "5d789e04ce15bff42bebc16e0149d63fdb457a62509d7f10206d595adda9f593"
+)
+_UK_CHECK_FILE_GATES_MANIFEST_SHA256 = (
+    "77482bccafa3198dab49105455f690c677ab3d48561c3b73201f7c3a144f9b2b"
+)
+_UK_CHECK_FILE_SPEC_FINGERPRINT = (
     "59c1407ff93332ac2f88fbd402fe1b492be8af315f8530d52ebf8ef3ab066371"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
@@ -4135,9 +4151,9 @@ def _check_uk_certification_spec(
         failures.append(f"{file} {field} must be an object.")
         return
     for digest, expected in (
-        ("gates_manifest_sha256", _UK_GATE_BATTERY_GATES_MANIFEST_SHA256),
-        ("policy_sha256", _UK_GATE_BATTERY_POLICY_SHA256),
-        ("spec_fingerprint", _UK_GATE_BATTERY_SPEC_FINGERPRINT),
+        ("gates_manifest_sha256", _UK_CHECK_FILE_GATES_MANIFEST_SHA256),
+        ("policy_sha256", _UK_CHECK_FILE_POLICY_SHA256),
+        ("spec_fingerprint", _UK_CHECK_FILE_SPEC_FINGERPRINT),
     ):
         if spec.get(digest) != expected:
             failures.append(
