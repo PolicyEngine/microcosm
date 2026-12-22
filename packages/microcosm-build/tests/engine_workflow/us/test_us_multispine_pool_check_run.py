@@ -1,0 +1,258 @@
+"""The pool decides its checks through the shared check runner (microcosm#1585 item 11).
+
+``tools/build_us_multispine_pool.py`` opens the ``pool`` part of
+``us/checks.json`` around its build, and each place that has a stage's
+evidence runs that stage through ``run_stage``. Each of the pool's failures
+stops it where it stopped before the move: a failed location, hours-worked
+or weights-audit check raises, so the process exits 1, and a failed end check
+marks the pool not ready and the tool returns 1. The error names the failed
+entries and their failure lines, and the part's results file,
+``<out dir>/<pool stem>.check_results.json``, records where the run stopped.
+
+These cases run the tool's entry point on the stacked pool's fixtures, which
+read the US engine's variable metadata. The hours-worked case is in
+``tests/engine_free/us/test_us_multispine_pool_check_run.py``, and the
+block-location case in ``test_us_multispine_pool_block_location.py``.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+import microcosm.build.gates as gates_module
+import microcosm.build.us_runtime.puma_ladder as us_puma_ladder_module
+from microcosm.build.check_run import StageBlockedError
+from microcosm.build.gates import GateResult
+from microcosm.build.logbook import load_logbook_row
+from test_support.microcosm_build.us_multispine_pool_tool import (  # noqa: F401
+    _install_stacked_entrypoint_stubs,
+    _prime_worker_identity,
+    _stacked_main_argv,
+    pool_tool,
+)
+
+# Test functions take the imported ``pool_tool`` fixture as a parameter.
+# ruff: noqa: F811
+
+
+def _part(path: Path) -> dict:
+    """The one part a results file holds."""
+
+    (part,) = json.loads(path.read_text(encoding="utf-8"))["parts"]
+    assert part["part"] == "pool"
+    return part
+
+
+def _stage(part: dict, name: str) -> dict:
+    return next(stage for stage in part["stages"] if stage["stage"] == name)
+
+
+def _outcome(part: dict, entry_id: str) -> dict:
+    return next(
+        outcome
+        for stage in part["stages"]
+        for outcome in stage["outcomes"]
+        if outcome["entry"] == entry_id
+    )
+
+
+def _tool_results(tmp_path: Path) -> dict:
+    """The part file the tool writes beside ``--out``'s pool."""
+
+    return _part(tmp_path / "stacked-pool.check_results.json")
+
+
+def _only_logbook_row(tmp_path: Path):
+    (path,) = (tmp_path / "logbook-spool").glob("*.json")
+    return load_logbook_row(path)
+
+
+def test_a_failed_puma_ladder_stops_a_cold_pool_at_its_location_stage(
+    pool_tool: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _install_stacked_entrypoint_stubs(
+        pool_tool,
+        monkeypatch,
+        tmp_path,
+        terminal="success",
+        real_geography_assignment=True,
+    )
+    failing = GateResult(
+        name="us_puma_ladder", passed=False, failures=("fixture ladder failure",)
+    )
+    # The check calls the ladder gate on its own module.
+    monkeypatch.setattr(
+        us_puma_ladder_module,
+        "us_puma_ladder_gate",
+        lambda *_args, **_kwargs: failing,
+    )
+
+    with pytest.raises(StageBlockedError) as raised:
+        pool_tool.main(_stacked_main_argv(tmp_path))
+
+    assert "[us_pool_puma_ladder] fixture ladder failure" in str(raised.value)
+    part = _tool_results(tmp_path)
+    assert part["stopped_at"] == "pool.location"
+    assert _stage(part, "pool.location")["status"] == "failed"
+    ladder = _outcome(part, "us_pool_puma_ladder")
+    assert (ladder["status"], ladder["blocking"], ladder["failures"]) == (
+        "failed",
+        True,
+        ["fixture ladder failure"],
+    )
+    # The legacy location rule draws no block.
+    assert _outcome(part, "us_pool_block_location")["status"] == "not_applicable"
+    assert _stage(part, "pool.end")["status"] == "unreached"
+    row = _only_logbook_row(tmp_path)
+    assert row.disposition == "failed"
+    assert row.gate_verdicts["pipeline_error"]["verdict"] == "error"
+
+
+def test_a_failed_weights_audit_stops_the_pool_before_its_transferred_checkpoint(
+    pool_tool: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("tables", exc_type=ModuleNotFoundError)
+    _install_stacked_entrypoint_stubs(
+        pool_tool,
+        monkeypatch,
+        tmp_path,
+        terminal="success",
+        real_geography_assignment=True,
+    )
+    failing = GateResult(
+        name="weights_audit", passed=False, failures=("fixture audit failure",)
+    )
+    # The check calls the shared fit weight audit on its own module.
+    monkeypatch.setattr(gates_module, "weights_audit_gate", lambda _records: failing)
+
+    with pytest.raises(StageBlockedError) as raised:
+        pool_tool.main(_stacked_main_argv(tmp_path))
+
+    assert "[us_pool_weights_audit] fixture audit failure" in str(raised.value)
+    part = _tool_results(tmp_path)
+    assert part["stopped_at"] == "pool.weights_audit"
+    assert _stage(part, "pool.location")["status"] == "passed"
+    audit = _outcome(part, "us_pool_weights_audit")
+    assert (audit["status"], audit["blocking"], audit["failures"]) == (
+        "failed",
+        True,
+        ["fixture audit failure"],
+    )
+    # The assembled checkpoint saved the location stage it came after; the
+    # transferred checkpoint was never reached.
+    (assembled,) = tmp_path.rglob("check_results/assembled.json")
+    assert [stage["stage"] for stage in _part(assembled)["stages"]] == ["pool.location"]
+    assert not list(tmp_path.rglob("check_results/transferred.json"))
+    assert _only_logbook_row(tmp_path).disposition == "failed"
+
+
+@pytest.mark.parametrize(
+    ("terminal", "entry_id", "record_name", "line"),
+    [
+        (
+            "red",
+            "us_pool_by_origin_battery",
+            "us_by_origin_battery",
+            "fixture terminal failure",
+        ),
+        (
+            "immigration_red",
+            "us_pool_immigration_composition",
+            "immigration_composition",
+            "fixture immigration terminal failure",
+        ),
+    ],
+)
+def test_a_failed_end_check_marks_the_pool_not_ready_and_returns_1(
+    pool_tool: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    terminal: str,
+    entry_id: str,
+    record_name: str,
+    line: str,
+) -> None:
+    pytest.importorskip("tables", exc_type=ModuleNotFoundError)
+    _install_stacked_entrypoint_stubs(
+        pool_tool,
+        monkeypatch,
+        tmp_path,
+        terminal=terminal,
+    )
+
+    assert pool_tool.main(_stacked_main_argv(tmp_path)) == 1
+
+    manifest = json.loads(
+        (tmp_path / "stacked-pool.manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["status"] == "gate_failed"
+    assert manifest["simulation_ready"] is False
+    assert manifest["terminal_gates"]["gates"][record_name] == {
+        "passed": False,
+        "failures": [line],
+        "details": {},
+    }
+    row = _only_logbook_row(tmp_path)
+    assert row.disposition == "failed"
+    assert row.gate_verdicts[record_name]["verdict"] == "failed"
+    part = _tool_results(tmp_path)
+    assert part["finished"] is True
+    assert part["stopped_at"] == "pool.end"
+    failed = _outcome(part, entry_id)
+    assert (failed["status"], failed["blocking"], failed["failures"]) == (
+        "failed",
+        True,
+        [line],
+    )
+    # The immigration check runs on the persistent frame in a stage of its
+    # own, which the end stage decides.
+    assert _stage(part, "pool.immigration")["decided_at"] == "pool.end"
+    assert _stage(part, "pool.end")["status"] == "failed"
+
+
+def test_a_resumed_pool_carries_the_stages_its_checkpoints_saved(
+    pool_tool: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("tables", exc_type=ModuleNotFoundError)
+    _install_stacked_entrypoint_stubs(
+        pool_tool,
+        monkeypatch,
+        tmp_path,
+        terminal="success",
+        real_geography_assignment=True,
+    )
+    assert pool_tool.main(_stacked_main_argv(tmp_path)) == 0
+    first = _tool_results(tmp_path)
+    assert first["finished"] is True and first["stopped_at"] is None
+    saved = {
+        path.stem: [stage["stage"] for stage in _part(path)["stages"]]
+        for path in tmp_path.rglob("check_results/*.json")
+    }
+    # Each checkpoint saved the stages decided since the one before it.
+    assert saved == {
+        "assembled": ["pool.location"],
+        "transferred": ["pool.weights_audit"],
+        "simulated": [],
+    }
+    first_row = _only_logbook_row(tmp_path)
+
+    assert (
+        pool_tool.main(_stacked_main_argv(tmp_path, predecessor=first_row.row_digest))
+        == 0
+    )
+
+    resumed = _tool_results(tmp_path)
+    assert resumed["finished"] is True and resumed["stopped_at"] is None
+    for name in ("pool.location", "pool.weights_audit"):
+        assert _stage(resumed, name) == _stage(first, name)
+    assert _stage(resumed, "pool.end")["status"] == "passed"
