@@ -94,6 +94,10 @@ class CalibrationFrameAdapter(UKFrameTargetAdapter):
         the ``Frame`` constructor's copy gave it: the constraint matrix's sums
         of products over the measured columns then read the same layout, and
         give the same last digit.
+
+        Raises:
+            SharedColumnChangedError: If a raw write changed a column of the
+                given frame that the copies replace.
         """
 
         tables = {**self.tables, **self.link_tables}

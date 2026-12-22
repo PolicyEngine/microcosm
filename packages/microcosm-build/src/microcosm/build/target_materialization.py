@@ -14,6 +14,7 @@ from typing import Any, Protocol
 import numpy as np
 
 from microcosm.calibrate import TargetRegistry
+from microcosm.frame import fragmentation_warnings_silenced
 
 Provider = Callable[[Any, Mapping[str, Any], int | str], np.ndarray]
 
@@ -132,10 +133,17 @@ def measure_input_column(adapter: Any, entity: str, variable: str) -> str:
 def inject_measure_inputs(
     adapter: Any, measure_inputs: Mapping[tuple[str, str], np.ndarray]
 ) -> None:
-    """Write resolved measure inputs into an adapter's working tables."""
+    """Write resolved measure inputs into an adapter's working tables.
 
-    for (entity, variable), values in measure_inputs.items():
-        adapter.tables[entity][measure_input_column(adapter, entity, variable)] = values
+    A working table that shares its frame's columns keeps the frame's pandas
+    blocks, which may be many, so pandas' "highly fragmented" warning is
+    silenced while the columns are inserted.
+    """
+
+    with fragmentation_warnings_silenced():
+        for (entity, variable), values in measure_inputs.items():
+            column = measure_input_column(adapter, entity, variable)
+            adapter.tables[entity][column] = values
 
 
 def drop_injected_measure_inputs(

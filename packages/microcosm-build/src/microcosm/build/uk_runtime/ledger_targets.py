@@ -93,7 +93,11 @@ from microcosm.calibrate.geography_constants import (
     UK_REGION_TIER_ENUM,
 )
 from microcosm.calibrate.target_sets import select_target_set
-from microcosm.frame import Frame, copy_for_pandas_writes
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 
 @dataclass(frozen=True)
@@ -1928,7 +1932,9 @@ class UKFrameTargetAdapter:
         return np.asarray(table[variable])
 
     def set_column(self, entity: str, variable: str, values: object) -> None:
-        self.tables[entity][variable] = np.asarray(values)
+        # The working table keeps the frame's blocks, which may be many.
+        with fragmentation_warnings_silenced():
+            self.tables[entity][variable] = np.asarray(values)
 
     def parameter(self, parameter: str, period: int | str) -> float:
         if parameter == "gov.hmrc.cgt.annual_exempt_amount":
