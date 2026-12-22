@@ -38,6 +38,10 @@ from microcosm.frame import (
 )
 
 ACS_LOCAL_DEPENDENT_INCOME_KEY = "acs_local_dependent_income"
+#: The rule a receipt was written under. The first version turned a child's blank
+#: answers into zeros, which moved the child to another group in the weeks draw.
+ACS_LOCAL_DEPENDENT_INCOME_METHOD = "own_answers_children_keep_blanks_v2"
+_GATE_NAME = f"{ACS_LOCAL_DEPENDENT_INCOME_KEY}_signal"
 _PUBLIC = "taxable_public_pension_income"
 _FEDERAL = "taxable_federal_pension_income"
 _RENT = "rental_income"
@@ -109,6 +113,24 @@ ACS_LOCAL_DEPENDENT_INCOME_COLUMNS = (
 def _numbers(person: pd.DataFrame, column: str, rows: np.ndarray) -> np.ndarray:
     values = pd.to_numeric(person[column].iloc[rows], errors="coerce")
     return values.to_numpy(dtype=np.float64, na_value=np.nan)
+
+
+def _unreadable_incomes(person: pd.DataFrame, rows: np.ndarray) -> list[str]:
+    """Name each income column holding a value that is there but isn't a number.
+
+    ``_numbers`` reads such a value as blank, and a blank passes for a child.
+    """
+    problems = []
+    for column in ACS_INCOME_UNIVERSE_INPUTS:
+        if column not in person or pd.api.types.is_numeric_dtype(person[column]):
+            continue
+        values = person[column].iloc[rows]
+        unread = values.notna().to_numpy() & np.isnan(_numbers(person, column, rows))
+        if unread.any():
+            problems.append(
+                f"{int(unread.sum())} ACS {column} value(s) aren't numbers."
+            )
+    return problems
 
 
 def _required(person: pd.DataFrame, column: str, rows: np.ndarray) -> np.ndarray:
@@ -331,7 +353,10 @@ def with_acs_local_dependent_income(frame: Frame) -> tuple[Frame, dict[str, Any]
     if frame.schema != US_SCHEMA:
         raise ValueError("ACS dependent income requires the US schema.")
     source = frame.table("person")
-    young, dep, filers, age = _population(source, np.arange(len(source)))
+    everyone = np.arange(len(source))
+    if unreadable := _unreadable_incomes(source, everyone):
+        raise ValueError(" ".join(unreadable))
+    young, dep, filers, age = _population(source, everyone)
     answers = _answers(source, dep)
     skipped = [c for c in ACS_INCOME_UNIVERSE_INPUTS if c not in source]
     groups = _present(source, skipped)
@@ -399,6 +424,7 @@ def with_acs_local_dependent_income(frame: Frame) -> tuple[Frame, dict[str, Any]
                 fallback=fallback & (after[:, i] > 0),
             )
     receipt = {
+        "method": ACS_LOCAL_DEPENDENT_INCOME_METHOD,
         "spine": ACS_2024_1YR_SPINE,
         "source_columns": [
             "age",
@@ -427,6 +453,42 @@ def with_acs_local_dependent_income(frame: Frame) -> tuple[Frame, dict[str, Any]
     return frame.replace_tables(person=person), receipt
 
 
+def _receipt_failures(receipt: object) -> list[str]:
+    """What stops a receipt from showing that the current rule ran."""
+    if not isinstance(receipt, Mapping):
+        return ["Missing dependent income receipt."]
+    failures = []
+    if receipt.get("method") != ACS_LOCAL_DEPENDENT_INCOME_METHOD:
+        failures.append(
+            f"The receipt's method isn't {ACS_LOCAL_DEPENDENT_INCOME_METHOD}."
+        )
+    count = receipt.get("dependents_15_plus")
+    if type(count) is not int or count < 0:
+        failures.append("The receipt has no count of dependents aged 15 and over.")
+    digest = receipt.get("untouched_before_sha256")
+    if (
+        not isinstance(digest, str)
+        or len(digest) != 64
+        or digest != receipt.get("untouched_after_sha256")
+    ):
+        failures.append("Untouched people's income SHA-256s are missing or differ.")
+    return failures
+
+
+def acs_local_dependent_income_record_failures(summary: Mapping[str, Any]) -> list[str]:
+    """What stops a staging summary from showing that the step ran and passed."""
+    failures = _receipt_failures(summary.get(ACS_LOCAL_DEPENDENT_INCOME_KEY))
+    gate = summary.get(f"{ACS_LOCAL_DEPENDENT_INCOME_KEY}_gate")
+    if (
+        not isinstance(gate, Mapping)
+        or gate.get("name") != _GATE_NAME
+        or gate.get("passed") is not True
+        or gate.get("failures") != []
+    ):
+        failures.append("The summary has no passing dependent income gate.")
+    return failures
+
+
 def acs_local_dependent_income_signal_gate(
     frame: Frame, *, acs_rows: np.ndarray, receipt: Mapping[str, Any] | None
 ) -> GateResult:
@@ -440,23 +502,12 @@ def acs_local_dependent_income_signal_gate(
     selected = np.asarray(acs_rows, dtype=bool)
     if selected.shape != (len(person),):
         raise ValueError("acs_rows must be a mask aligned to the person table.")
-    failures = []
+    failures = _receipt_failures(receipt)
     details: dict[str, Any] = {}
-    gate_name = f"{ACS_LOCAL_DEPENDENT_INCOME_KEY}_signal"
     if not isinstance(receipt, Mapping):
-        return GateResult(
-            name=gate_name,
-            passed=False,
-            failures=("Missing dependent income receipt.",),
-        )
-    digest = receipt.get("untouched_before_sha256")
-    if (
-        not isinstance(digest, str)
-        or len(digest) != 64
-        or digest != receipt.get("untouched_after_sha256")
-    ):
-        failures.append("Untouched people's income SHA-256s are missing or differ.")
+        return GateResult(name=_GATE_NAME, passed=False, failures=tuple(failures))
     rows = np.flatnonzero(selected)
+    failures.extend(_unreadable_incomes(person, rows))
     try:
         young, dep, filers, _ = _population(person, rows)
         answers = _answers(person, dep)
@@ -465,7 +516,7 @@ def acs_local_dependent_income_signal_gate(
         groups = _present(person, skipped)
     except ValueError as exc:
         failures.append(str(exc))
-        return GateResult(name=gate_name, passed=False, failures=tuple(failures))
+        return GateResult(name=_GATE_NAME, passed=False, failures=tuple(failures))
 
     details["dependents_15_plus"] = len(dep)
     for name, answer in answers.items():
@@ -525,5 +576,5 @@ def acs_local_dependent_income_signal_gate(
             if (_numbers(person, column, dep) != 0).any():
                 failures.append(f"ACS dependent {column} is not zero.")
     return GateResult(
-        name=gate_name, passed=not failures, failures=tuple(failures), details=details
+        name=_GATE_NAME, passed=not failures, failures=tuple(failures), details=details
     )

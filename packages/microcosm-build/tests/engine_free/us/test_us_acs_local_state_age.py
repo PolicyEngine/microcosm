@@ -28,6 +28,7 @@ Properties these tests check for generated inputs:
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import math
@@ -638,7 +639,9 @@ def test_the_level_and_family_rule_keeps_the_cell_budget_with_the_age_groups() -
 def _materialize_parse_args(module, tmp_path, *extra):
     for filename in ("staging.h5", "feed.json", "ladder.npz"):
         (tmp_path / filename).write_bytes(b"fixture")
-    (tmp_path / "staging.summary.json").write_text("{}")
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps({"output": {"sha256": hashlib.sha256(b"fixture").hexdigest()}})
+    )
     return module._parse_args(
         [
             "--stage",

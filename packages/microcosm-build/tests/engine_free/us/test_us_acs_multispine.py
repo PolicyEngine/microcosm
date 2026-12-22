@@ -810,9 +810,9 @@ def test_dependent_income_changes_only_acs_dependents_after_the_draw(
 def test_dependent_income_runs_between_the_asset_and_weeks_draws(
     monkeypatch, tmp_path
 ) -> None:
-    """The step reads the asset draw's frame and hands its own to the weeks
-    pass, which groups its fits by the predictors that are filled in: a child's
-    native blanks reach it as blanks."""
+    """Each step reads the frame the one before it returned. The weeks pass
+    groups its fits by the predictors that are filled in, so a child's native
+    blanks reach it as blanks."""
     small = _raw_acs_frame()
     child = small.person.iloc[[1]].assign(
         person_id=12, AGEP=10, WAGP=np.nan, SEMP=np.nan
@@ -844,12 +844,15 @@ def test_dependent_income_runs_between_the_asset_and_weeks_draws(
 
     def assets(transferred, base, **_kwargs):
         calls.append(("assets", transferred.frame.person.copy()))
-        return SimpleNamespace(transfer=transferred, receipt=receipt)
+        drawn = transferred.frame.with_columns("person", bank_account_assets=7.0)
+        return SimpleNamespace(
+            transfer=replace(transferred, frame=drawn), receipt=receipt
+        )
 
     def weeks(frame, base, **_kwargs):
         calls.append(("weeks", frame.person.copy()))
         return SimpleNamespace(
-            frame=frame,
+            frame=frame.with_columns("person", weeks_unemployed=9.0),
             fit_records=(),
             imputed_inputs=(),
             receipt=receipt,
@@ -886,7 +889,11 @@ def test_dependent_income_runs_between_the_asset_and_weeks_draws(
             dependent_income=dependent_income,
         )
         assert [name for name, _ in calls] == ["assets", "weeks", "car loans"]
-        return result, dict(calls)
+        people = dict(calls)
+        for name in ("weeks", "car loans"):
+            assert people[name]["bank_account_assets"].eq(7).all(), name
+        assert people["car loans"]["weeks_unemployed"].eq(9).all()
+        return result, people
 
     _, off = build(dependent_income=False)
     result, on = build(dependent_income=True)

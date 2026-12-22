@@ -300,6 +300,7 @@ def _write_staging(directory: Path, frame: Frame) -> Path:
         json.dumps(
             {
                 "reviewed_engine_input_nulls": [],
+                "output": {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()},
                 "transfer_coverage": {"registered_inputs": pensions},
                 "orchestration": {
                     "provenance": {

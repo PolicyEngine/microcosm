@@ -1282,7 +1282,12 @@ def write_staging(directory: Path, frame: Frame) -> Path:
         )
     ]
     path.with_suffix(".summary.json").write_text(
-        json.dumps({"reviewed_engine_input_nulls": register})
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": register,
+                "output": {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()},
+            }
+        )
     )
     for name in ("facts.jsonl", "ladder.npz", "county_facts.jsonl"):
         (directory / name).write_bytes(f"invented {name}".encode())
