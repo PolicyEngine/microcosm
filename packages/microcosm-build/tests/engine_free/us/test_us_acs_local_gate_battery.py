@@ -23,7 +23,6 @@ import pytest
 
 from microcosm.build.gate_battery import EvidenceContext, GateStatus
 from microcosm.build.gates import GateResult
-from microcosm.build.us_runtime.battery_bindings import us_gate_specs
 from microcosm.build.us_runtime.gate_enforcement import (
     current_gate_enforcement,
     us_part_manifest,
@@ -34,12 +33,13 @@ from test_support.microcosm_build.us_acs_local_release_tool import (
 from test_support.microcosm_build.us_gate_shadow import (
     gate_namespace,
     load_us_gate_tool,
+    part_check_specs,
     stand_in_gates,
 )
 
 _MANIFEST = us_part_manifest("local")
 _ENTRIES = {entry.id: entry for entry in _MANIFEST.gates}
-_SPECS = {spec.check: spec for spec in us_gate_specs("local")}
+_SPECS = part_check_specs("local")
 _STAGES = ("materialize", "calibrate", "finalize", "package")
 _ALLOW = "--allow-esi-premium-gaps"
 _ESI = ("us_local_esi_premiums_signal", "us_local_esi_premiums_anchor")
@@ -100,7 +100,7 @@ def _stage_entries(acs, args, stage: str) -> list[str]:
 def _evidence(entry_id: str) -> EvidenceContext:
     """Evidence of the right shape; the stand-in gates ignore its values."""
 
-    spec = _SPECS[_ENTRIES[entry_id].parameters["check"]]
+    spec = _SPECS[_ENTRIES[entry_id].gate]
     return EvidenceContext(
         frame=object() if spec.needs_frame else None,
         artifacts={key: object() for key in spec.artifact_keys},
@@ -314,7 +314,7 @@ def test_an_injected_fault_is_decided_by_the_entrys_criticality(
     stage = _stage_of(entry_id)
     for earlier in _STAGES[: _STAGES.index(stage)]:
         _run_stage(acs, args, earlier)
-    spec = _SPECS[entry.parameters["check"]]
+    spec = _SPECS[entry.gate]
     target, name = gate_namespace(acs, spec.gate)
     line = f"{entry_id}: injected failure."
     failing = GateResult(name=spec.legacy_name, passed=False, failures=(line,))
@@ -402,7 +402,7 @@ def test_the_allow_flag_waives_an_esi_failure_the_gate_measured(
         monkeypatch,
         "local",
         acs,
-        failing={"esi_premiums_signal", "esi_premiums_anchor"},
+        failing={"us_local_esi_premiums_signal", "us_local_esi_premiums_anchor"},
     )
     args = _args(tmp_path, allow_esi_premium_gaps=allowed)
     for stage in ("materialize", "calibrate"):
@@ -429,7 +429,7 @@ def test_each_stage_applies_the_waivers_its_own_flags_give(
     # Finalize ran with the flag and went on past the red ESI gates; a
     # package run without it stops on the outcomes finalize saved, as its own
     # check of the gate summary does.
-    stand_in_gates(monkeypatch, "local", acs, failing={"esi_premiums_signal"})
+    stand_in_gates(monkeypatch, "local", acs, failing={"us_local_esi_premiums_signal"})
     allowed = _args(tmp_path, allow_esi_premium_gaps=True)
     for stage in ("materialize", "calibrate", "finalize"):
         _run_stage(acs, allowed, stage)
@@ -512,7 +512,7 @@ def test_a_stage_that_blocks_records_the_earlier_stages_outcomes(
     stand_in_gates(monkeypatch, "local", acs)
     args = _args(tmp_path)
     _run_stage(acs, args, "materialize")
-    stand_in_gates(monkeypatch, "local", acs, failing={"local_hours_staging"})
+    stand_in_gates(monkeypatch, "local", acs, failing={"us_local_hours_staging"})
     with pytest.raises(SystemExit, match=r"\[us_local_hours_calibrate\]"):
         _run_stage(acs, args, "calibrate")
     report = _report(acs, args)
@@ -594,7 +594,7 @@ def test_a_hint_follows_the_batterys_message(tmp_path, monkeypatch, acs) -> None
         monkeypatch,
         "local",
         acs,
-        failing={"take_up_signal", "work_experience_inputs"},
+        failing={"us_local_take_up_signal", "us_work_experience_inputs"},
     )
     args = _args(tmp_path)
     for stage in ("materialize", "calibrate"):
@@ -625,7 +625,7 @@ def test_a_hint_follows_the_batterys_message(tmp_path, monkeypatch, acs) -> None
 
 def test_a_package_check_records_the_entry_its_check_returns(acs) -> None:
     verdict = GateResult(
-        name="stage_health",
+        name="us_local_stored_inputs",
         passed=True,
         details={"passed": True, "engine": "policyengine-us 1.0", "rows": 3},
     )

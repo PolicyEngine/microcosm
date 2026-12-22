@@ -185,6 +185,7 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build import host_resources
+from microcosm.build.check_registry import check_bindings
 from microcosm.build.gate_battery import (
     EvidenceContext,
     GateBatteryBlockedError,
@@ -366,10 +367,7 @@ from microcosm.build.us_runtime.acs_transfer import (
     ACS_SELF_EMPLOYMENT_COMPONENT_INPUTS,
 )
 from microcosm.build.us_runtime.base_pool import spine_column
-from microcosm.build.us_runtime.battery_bindings import (
-    us_entry_thresholds,
-    us_gate_registry,
-)
+from microcosm.build.us_runtime.battery_bindings import us_declared_thresholds
 from microcosm.build.us_runtime.esi_premiums import (
     US_ESI_PREMIUMS_OUTPUT_COLUMNS,
     refuse_unassigned_us_esi_premiums,
@@ -4038,18 +4036,21 @@ def _local_entry_thresholds(entry_id: str) -> dict[str, object]:
     grades against it, and the battery hands that gate the same value.
     """
 
-    return us_entry_thresholds(us_part_manifest(US_LOCAL_PART), entry_id)
+    return us_declared_thresholds(entry_id)
 
 
 def _local_gate_battery(args, stage: str) -> USGateEnforcement:
     """One tool stage's gate battery: the ``local`` part, deciding."""
 
+    gates = us_part_manifest(US_LOCAL_PART)
     return USGateEnforcement(
-        us_part_manifest(US_LOCAL_PART),
+        gates,
         part=US_LOCAL_PART,
         release_id=US_LOCAL_RELEASE_ID,
         report_path=_local_gate_battery_report_path(args),
-        registry=us_gate_registry(US_LOCAL_PART, tool=globals()),
+        registry=check_bindings(
+            "us", checks={entry.gate for entry in gates.gates}, tool=globals()
+        ),
         release_candidate=_local_gate_release_candidate(args, stage),
         conditions=_local_gate_conditions(args),
         waivers=_local_gate_waivers(args),

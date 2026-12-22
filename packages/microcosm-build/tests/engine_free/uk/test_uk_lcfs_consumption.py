@@ -2570,7 +2570,10 @@ def test_stage_transform_prices_bus_fares_from_journeys() -> None:
     assert evidence["energy_pricing"]["level"]["period_type"] == "calendar_year"
     assert evidence["bus_pricing"]["price_year"] == 2024
     for gate in gates:
-        if gate.parameters["check"] == "road_fuel_level":
+        # Each entry's check name is ``uk_stage_<check>``.
+        assert gate.gate.startswith("uk_stage_"), gate.gate
+        check = gate.gate.removeprefix("uk_stage_")
+        if check == "road_fuel_level":
             # The committed level declares K's household mix (microcosm#1095
             # B3), which reads the dropped aging's litre-proxy rows: this
             # run levels by one factor, so the gate refuses on exactly that.
@@ -2578,14 +2581,14 @@ def test_stage_transform_prices_bus_fares_from_journeys() -> None:
                 uk_stage_health_gate(
                     evidence=evidence,
                     stage="lcfs_consumption",
-                    check=gate.parameters["check"],
+                    check=check,
                     parameters=gate.parameters,
                 )
             continue
         checked = uk_stage_health_gate(
             evidence=evidence,
             stage="lcfs_consumption",
-            check=gate.parameters["check"],
+            check=check,
             parameters=gate.parameters,
         )
         assert checked.passed, checked.failures

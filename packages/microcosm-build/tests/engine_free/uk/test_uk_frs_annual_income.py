@@ -477,13 +477,13 @@ def _gate(evidence: dict):
         for gate in gates["checks"]
         if gate["id"] == "uk_stage_frs_annual_income_spells"
     )
-    assert entry["check"] == "stage_health"
+    assert entry["check"] == "uk_stage_frs_annual_income_spells"
     assert entry["evidence_absent_blocks"] is True
     parameters = entry["parameters"]
     return uk_stage_health_gate(
         evidence=evidence,
         stage=parameters["stage"],
-        check=parameters["check"],
+        check="frs_annual_income_spells",
         parameters=parameters,
     )
 

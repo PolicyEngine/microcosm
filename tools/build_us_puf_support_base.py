@@ -81,6 +81,7 @@ from microcosm.build import (
     GateResult,
     host_resources,
 )
+from microcosm.build.check_registry import check_bindings
 from microcosm.build.frame_checkpoint import write_frame_checkpoint
 from microcosm.build.gate_battery import (
     EvidenceContext,
@@ -242,7 +243,6 @@ from microcosm.build.us_runtime import (
     write_puf_capital_gains_tail_manifest,
 )
 from microcosm.build.us_runtime.asec_sources import ASEC_SOURCE_ARTIFACTS
-from microcosm.build.us_runtime.battery_bindings import us_gate_registry
 from microcosm.build.us_runtime.block_location import (
     POPULACE_BLOCK_LADDER_SHA256_ATTR,
     POPULACE_BLOCK_LADDER_VINTAGES_ATTR,
@@ -254,7 +254,6 @@ from microcosm.build.us_runtime.block_location import (
     US_LOCATION_RULE_LEGACY,
     UsLocationLadder,
     load_us_location_ladder,
-    us_block_location_gate,
     us_block_location_manifest,
     with_household_us_block_location,
 )
@@ -1705,15 +1704,15 @@ def _report_step_start(report_fd: int, step: str) -> None:
 #: the battery, which stops the build only when its rule blocks under the
 #: run's posture, conditions and waivers.
 US_BASE_PART = "base"
-#: The gate functions the part's bindings call through this module's globals
-#: (``tool:<name>`` in ``us_runtime.battery_bindings``). The battery looks each
-#: name up when it evaluates, so a stand-in a test puts in its place is the
-#: gate the battery calls; this tuple only keeps every one of them imported
-#: now that no site calls them by name.
+#: The gate functions the part's checks call through this module's globals
+#: (``tool:<name>`` in ``us_runtime.battery_bindings``).
+#: ``us_block_location_gate`` is not one: its check calls it on its own module.
+#: The battery looks each name up when it evaluates, so a stand-in a test puts
+#: in its place is the gate the battery calls; this tuple only keeps every one
+#: of them imported now that no site calls them by name.
 _BATTERY_GATE_FUNCTIONS = (
     us_adult_care_signal_gate,
     us_alimony_signal_gate,
-    us_block_location_gate,
     us_capital_gain_details_signal_gate,
     us_casualty_loss_signal_gate,
     us_child_support_signal_gate,
@@ -1828,12 +1827,15 @@ def _base_gate_battery(args: argparse.Namespace) -> USGateEnforcement:
     """This build's gate battery: the ``base`` part, deciding."""
 
     target_year = getattr(args, "target_year", PERIOD)
+    gates = us_part_manifest(US_BASE_PART)
     return USGateEnforcement(
-        us_part_manifest(US_BASE_PART),
+        gates,
         part=US_BASE_PART,
         release_id=f"populace-us-{target_year}-puf-support-base",
         report_path=_gate_battery_report_path(args),
-        registry=us_gate_registry(US_BASE_PART, tool=globals()),
+        registry=check_bindings(
+            "us", checks={entry.gate for entry in gates.gates}, tool=globals()
+        ),
         release_candidate=_gate_release_candidate(args),
         conditions=_gate_conditions(args),
         waivers=_gate_waivers(args),
