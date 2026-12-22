@@ -452,12 +452,14 @@ from microcosm.data.contract import (
     US_RELEASE_DATASET_FILES,
     US_SPM_MEASUREMENT_EVIDENCE_KEY,
     US_STORED_INPUTS_EVIDENCE_KEY,
+    ReleaseContractError,
     us_engine_scopes_spm_universe,
 )
 from microcosm.data.us_engine_variables import (
     SOI_FILER_VARIABLE,
     require_soi_filer_inputs,
 )
+from microcosm.diagnostics.check_constants import CHECK_GROUP_MODES, CheckGroupMode
 from microcosm.frame.adapters.engine_release import (
     collect_batch_garbage,
     collect_pass_garbage,
@@ -4114,7 +4116,7 @@ def load_lean_frame(checkpoint_h5: Path):
 #: tool's checks (``microcosm.build.check_run``): each place where the tool has
 #: made what a stage's checks read runs that stage, and the run stops the tool
 #: only when an entry blocks under the run's release-candidate status,
-#: condition and waivers.
+#: condition and ``--checks`` mode.
 US_LOCAL_PART = "local"
 #: The stage of us/checks.json, without entries, where finalize's stages are
 #: decided together, once finalize has written its summary and gate report.
@@ -4171,30 +4173,44 @@ _FINALIZE_GATE_ENTRIES: Mapping[str, str] = MappingProxyType(
         ),
     }
 )
-#: The --allow-* flags that waive one of this part's entries, by argparse
-#: destination: (destination, flag, entry ids), each entry declared
-#: ``waivable`` in us/checks.json. A waived entry's failure that its gate
-#: measured is recorded ``failed``, beside the flag, and does not stop the
-#: stage; a gate that could not measure still stops it. Each stage process
-#: applies the flags it runs with.
-_LOCAL_GATE_WAIVERS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
-    (
-        "allow_esi_premium_gaps",
-        "--allow-esi-premium-gaps",
-        ("us_local_esi_premiums_signal", "us_local_esi_premiums_anchor"),
-    ),
-)
+#: The blocker finalize names in its summary's
+#: ``simulation_readiness_blockers`` when ``--checks skip`` ran none of the
+#: part's checks, so the summary never says the build is ready.
+CHECKS_SKIPPED_BLOCKER = "checks_skipped"
 
 
-def _local_gate_waivers(args) -> dict[str, tuple[str, ...]]:
-    """The run's waivers: each entry its allow flags waive, with the flags."""
+def _local_checks_mode(args) -> CheckGroupMode:
+    """The run's ``--checks`` mode: ``enforce`` when the namespace has none.
 
-    waivers: dict[str, tuple[str, ...]] = {}
-    for destination, flag, entry_ids in _LOCAL_GATE_WAIVERS:
-        if getattr(args, destination, False):
-            for entry_id in entry_ids:
-                waivers[entry_id] = (*waivers.get(entry_id, ()), flag)
-    return waivers
+    Each step process runs its checks in the mode it was given; a stage an
+    earlier step saved under ``report`` blocks in a later step that enforces.
+    """
+
+    return getattr(args, "checks", "enforce")
+
+
+def _recorded_verdict_taken(verdict: object, mode: CheckGroupMode) -> bool:
+    """Whether a step takes the verdict an earlier step recorded for one of
+    the part's checks: a passing one, or, under ``--checks report`` or
+    ``skip`` (``mode``), a failed or skipped one too. A verdict whose
+    ``passed`` is not a boolean is never taken."""
+
+    if not isinstance(verdict, dict):
+        return False
+    if mode == "enforce":
+        return verdict.get("passed") is True
+    return isinstance(verdict.get("passed"), bool)
+
+
+def _blocker_a_relaxed_run_packages(name: object) -> bool:
+    """Whether package takes a finalized summary that names ``name`` among
+    its blockers, under ``--checks report`` or ``skip``: an entry of the
+    part, which the run recorded as failed, or the skip itself. Calibration,
+    consumer readiness and the district ESS check under
+    ``--district-ess-gate-blocking`` are checks this code decides, which stop
+    finalize in every mode."""
+
+    return name in _FINALIZE_GATE_ENTRIES or name == CHECKS_SKIPPED_BLOCKER
 
 
 def _local_gate_conditions(args) -> dict[str, bool]:
@@ -4324,7 +4340,7 @@ def _open_local_check_run(args, step: str) -> CheckRun:
         release_candidate=_local_gate_release_candidate(args, step),
         reduced_build=_local_gate_reduced_build(args, step),
         conditions=_local_gate_conditions(args),
-        waivers=_local_gate_waivers(args),
+        mode=_local_checks_mode(args),
     )
 
 
@@ -4332,7 +4348,8 @@ def _local_gate_stage(step: str):
     """Run the decorated step with its own check run open
     (:func:`_open_local_check_run`), and save the stages it recorded when it
     returns, so a step that stops saves none. Package, the last step, saves
-    none: the part's check results hold them."""
+    none: the part's check results hold them. Under ``--checks report`` a
+    step that returns prints the stages of its own that failed."""
 
     def decorate(function):
         @functools.wraps(function)
@@ -4340,12 +4357,36 @@ def _local_gate_stage(step: str):
             with _open_local_check_run(args, step) as check_run:
                 result = function(args, *positional, **keywords)
                 if step != _LOCAL_GATE_STAGES[-1]:
-                    check_run.save()
+                    saved = check_run.save()
+                    if saved is not None and check_run.mode == "report":
+                        _log_failed_stages(step, saved)
             return result
 
         return run_step
 
     return decorate
+
+
+def _log_failed_stages(step: str, saved: Mapping[str, object]) -> None:
+    """Print each stage a ``--checks report`` step saved as failed, with the
+    failure lines of its outcomes that would block an enforcing run."""
+
+    (part,) = saved["parts"]
+    failed = [stage for stage in part["stages"] if stage["status"] == "failed"]
+    if not failed:
+        return
+    lines = [
+        f"  - [{outcome['entry']}] {line}"
+        for stage in failed
+        for outcome in stage["outcomes"]
+        if outcome["blocking"]
+        for line in (outcome["failures"] or [str(outcome["reason"] or "failed")])
+    ]
+    stages = ", ".join(stage["stage"] for stage in failed)
+    log(
+        f"--checks report: the {step} step's checks failed at stage(s) "
+        f"{stages}; the step goes on:\n" + "\n".join(lines)
+    )
 
 
 def _local_stage(
@@ -4414,17 +4455,34 @@ def _gate_entry_mapping(verdict: GateResult) -> dict[str, object]:
     }
 
 
-def _finish_check_run() -> None:
+def _finish_check_run() -> bool:
     """Decide the part's remaining stages and write its check results.
 
     Package calls it after its last place and before it writes the release,
-    so a release its checks stop leaves no directory behind.
+    so a release its checks stop leaves no directory behind. Under
+    ``--checks report`` no stage stops package: this prints each failed
+    stage of the part.
+
+    Returns:
+        Whether package goes on with checks that failed (``report``) or did
+        not run (``skip``).
     """
 
+    check_run = current_check_run(US_LOCAL_PART)
     try:
-        current_check_run(US_LOCAL_PART).finish()
+        check_run.finish()
     except StageBlockedError as blocked:
         raise SystemExit(str(blocked)) from blocked
+    failed = check_run.report_block()
+    if failed is not None:
+        stages = ", ".join(result.stage for result in failed.results)
+        lines = "\n".join(f"  - {line}" for line in failed.failures)
+        log(
+            f"--checks report: the local part's checks failed at stage(s) "
+            f"{stages}; package goes on and writes the release directory "
+            f"(results: {failed.report_path}):\n{lines}"
+        )
+    return failed is not None or check_run.mode == "skip"
 
 
 # ---------------------------------------------------------------------------
@@ -5837,13 +5895,17 @@ def _write_ssi_medicaid_take_up(frame, path: Path) -> str:
     return _sha256(path)
 
 
-def _recorded_ssi_medicaid_take_up(identity: dict, checkpoint_dir: Path):
+def _recorded_ssi_medicaid_take_up(
+    identity: dict, checkpoint_dir: Path, *, mode: CheckGroupMode = "enforce"
+):
     """The ACS SSI/Medicaid take-up materialize assigned, or refuse.
 
     Returns the run-identity receipt and the recorded assignment file. A
     checkpoint without a passing receipt, or whose file is missing or changed,
     was materialized with every eligible ACS person taking SSI and Medicaid
     up (the engine default), or cannot prove what it calibrated against.
+    Under ``--checks report`` or ``skip`` (``mode``) the receipt's verdict may
+    be failed or skipped (:func:`_recorded_verdict_taken`).
     """
 
     receipt = identity.get("acs_local_ssi_medicaid_take_up")
@@ -5855,8 +5917,7 @@ def _recorded_ssi_medicaid_take_up(identity: dict, checkpoint_dir: Path):
         or receipt.get("method") != ACS_LOCAL_SSI_MEDICAID_TAKE_UP_METHOD
         or type(receipt.get("seed")) is not int
         or not isinstance(receipt.get("assigned_sha256"), str)
-        or not isinstance(gate, dict)
-        or gate.get("passed") is not True
+        or not _recorded_verdict_taken(gate, mode)
         or not isinstance(recorded, dict)
         or recorded.get("name") != ACS_SSI_MEDICAID_TAKE_UP_FILENAME
         or not isinstance(recorded.get("sha256"), str)
@@ -6247,14 +6308,18 @@ def _write_snap_take_up(frame, path: Path) -> str:
     return _sha256(path)
 
 
-def _recorded_snap_take_up(identity: dict, checkpoint_dir: Path):
+def _recorded_snap_take_up(
+    identity: dict, checkpoint_dir: Path, *, mode: CheckGroupMode = "enforce"
+):
     """The ACS SNAP take-up materialize assigned, or refuse.
 
     Returns the run-identity receipt and the recorded assignment file. A
     checkpoint without a passing receipt, or whose file is missing or
     changed, was materialized with the ACS rows' SNAP take-up at the
     engine-free stage's national-rate draw, or cannot prove what it
-    calibrated against.
+    calibrated against. Under ``--checks report`` or ``skip`` (``mode``) the
+    receipt's verdict may be failed or skipped
+    (:func:`_recorded_verdict_taken`).
     """
 
     receipt = identity.get("acs_local_snap_take_up")
@@ -6266,8 +6331,7 @@ def _recorded_snap_take_up(identity: dict, checkpoint_dir: Path):
         or receipt.get("method") != ACS_LOCAL_SNAP_TAKE_UP_METHOD
         or type(receipt.get("seed")) is not int
         or not isinstance(receipt.get("assigned_sha256"), str)
-        or not isinstance(gate, dict)
-        or gate.get("passed") is not True
+        or not _recorded_verdict_taken(gate, mode)
         or not isinstance(recorded, dict)
         or recorded.get("name") != ACS_SNAP_TAKE_UP_FILENAME
         or not isinstance(recorded.get("sha256"), str)
@@ -7764,11 +7828,13 @@ def do_calibrate(args) -> None:
     _require_reviewed_donor_lineage(staging_summary)
     # microcosm#1022: and a checkpoint without the recorded ACS SSI/Medicaid
     # take-up the export must apply.
-    _recorded_ssi_medicaid_take_up(identity, args.checkpoint_dir)
+    _recorded_ssi_medicaid_take_up(
+        identity, args.checkpoint_dir, mode=_local_checks_mode(args)
+    )
     # microcosm#1720: likewise the recorded ACS ACA take-up and plan ratio.
     _recorded_aca_take_up(identity, args.checkpoint_dir)
     # microcosm#1712 part B: and the recorded ACS SNAP take-up.
-    _recorded_snap_take_up(identity, args.checkpoint_dir)
+    _recorded_snap_take_up(identity, args.checkpoint_dir, mode=_local_checks_mode(args))
     _apply_county_solver_profile(args, identity=identity)
     frame, design_weights, registry, roles, matrix = load_checkpoint_surface(
         args.checkpoint_dir, identity
@@ -8803,10 +8869,12 @@ def _write_calibrated_artifact(
     _require_local_spm_units(staging_summary)
     _require_local_pensions(staging_summary)
     ssi_medicaid, ssi_medicaid_path = _recorded_ssi_medicaid_take_up(
-        identity, args.checkpoint_dir
+        identity, args.checkpoint_dir, mode=_local_checks_mode(args)
     )
     aca, aca_path = _recorded_aca_take_up(identity, args.checkpoint_dir)
-    snap, snap_path = _recorded_snap_take_up(identity, args.checkpoint_dir)
+    snap, snap_path = _recorded_snap_take_up(
+        identity, args.checkpoint_dir, mode=_local_checks_mode(args)
+    )
     staging = _open_staging_for_calibrated_write(
         args.staging_h5, expected_sha256=identity["staging_sha256"]
     )
@@ -12362,7 +12430,9 @@ def _checkpoint_fill_manifests(checkpoint_dir: Path) -> dict[str, object]:
     return {name: _load_json(checkpoint_dir / name) for name in REVIEWED_FILL_MANIFESTS}
 
 
-def _recorded_ssi_take_up_handling(identity: dict, checkpoint_dir: Path) -> dict | None:
+def _recorded_ssi_take_up_handling(
+    identity: dict, checkpoint_dir: Path, *, mode: CheckGroupMode = "enforce"
+) -> dict | None:
     """The run's recorded SSI take-up handling for ACS rows, or ``None``.
 
     The ACS SSI/Medicaid take-up stage assigns ``takes_up_ssi_if_eligible`` on
@@ -12371,12 +12441,13 @@ def _recorded_ssi_take_up_handling(identity: dict, checkpoint_dir: Path) -> dict
     is the handling; a run without it has none. A present receipt that is
     not a passing one, or whose file changed, is refused outright. Packaging
     separately requires the ``acs_local_ssi_medicaid_take_up_signal``
-    finalize gate bound to the packaged bytes.
+    finalize gate bound to the packaged bytes. Under ``--checks report`` or
+    ``skip`` (``mode``) the receipt's verdict may be failed or skipped.
     """
 
     if "acs_local_ssi_medicaid_take_up" not in identity:
         return None
-    receipt, _ = _recorded_ssi_medicaid_take_up(identity, checkpoint_dir)
+    receipt, _ = _recorded_ssi_medicaid_take_up(identity, checkpoint_dir, mode=mode)
     return {
         "stage": "acs_local_ssi_medicaid_take_up",
         "issue": receipt["issue"],
@@ -12388,7 +12459,11 @@ def _recorded_ssi_take_up_handling(identity: dict, checkpoint_dir: Path) -> dict
 
 
 def _require_ssi_take_up_handling(
-    staging_summary: dict, identity: dict, checkpoint_dir: Path
+    staging_summary: dict,
+    identity: dict,
+    checkpoint_dir: Path,
+    *,
+    mode: CheckGroupMode = "enforce",
 ) -> dict:
     """Refuse to package SSI criteria that universal SSI take-up would pay.
 
@@ -12423,7 +12498,7 @@ def _require_ssi_take_up_handling(
     }
     if positive == 0:
         return block
-    handling = _recorded_ssi_take_up_handling(identity, checkpoint_dir)
+    handling = _recorded_ssi_take_up_handling(identity, checkpoint_dir, mode=mode)
     if handling is None:
         raise SystemExit(
             f"Refusing to package: {positive:,} ACS person(s) meet "
@@ -12519,44 +12594,18 @@ def _esi_premium_gate_entry(gate, *, artifact_sha256: str, enforced: bool) -> di
     }
 
 
-def _require_esi_premium_gates(gates, *, h5_sha: str, allow_gaps: bool) -> None:
+def _require_esi_premium_gates(gates, *, h5_sha: str, mode: CheckGroupMode) -> None:
     """Refuse to package without the lane's ESI premium verdict on these bytes.
 
-    Without ``--allow-esi-premium-gaps`` both gates must be present, passing
-    and bound to the bytes being packaged, the check every other finalize
-    gate gets (:func:`_require_bound_finalize_gate`). With it, each gate must
-    still carry a boolean verdict bound to these bytes: a report finalized
-    before the gates existed carries neither and is always refused. A red
-    gate then packages only as the waiver finalize recorded (``enforced:
-    false``), so the shipped report says the waiver was taken; a red gate
-    finalize enforced is refused, whatever this stage's flag says.
+    Both results are required as every other finalize result is
+    (:func:`_require_bound_finalize_gate`): present and bound to the bytes
+    being packaged, and passing unless the run's checks are relaxed
+    (``--checks report`` or ``skip``). A report finalized before these
+    results existed carries neither and is always refused.
     """
 
     for name in ESI_PREMIUM_GATE_NAMES:
-        if not allow_gaps:
-            _require_bound_finalize_gate(gates, name, h5_sha)
-            continue
-        gate = gates.get(name) if isinstance(gates, dict) else None
-        if not isinstance(gate, dict) or not isinstance(gate.get("passed"), bool):
-            raise SystemExit(
-                f"The finalize gate report carries no {name} verdict "
-                "(microcosm#454); an old simulation_ready summary is "
-                "insufficient. Re-run --stage finalize."
-            )
-        if gate.get("artifact_sha256") != h5_sha:
-            raise SystemExit(
-                f"The {name} gate is missing its artifact binding or certifies "
-                "different H5 bytes. Re-run --stage finalize against the "
-                "current artifact."
-            )
-        if not gate["passed"] and gate.get("enforced") is not False:
-            raise SystemExit(
-                f"The {name} gate is red and finalize did not record a waiver "
-                "for it (enforced is not false), so the report would ship a "
-                "red verdict marked enforced. --allow-esi-premium-gaps at "
-                "package admits only a waiver finalize recorded: re-run --stage "
-                "finalize with --allow-esi-premium-gaps."
-            )
+        _require_bound_finalize_gate(gates, name, h5_sha, mode=mode)
 
 
 @_local_gate_stage("finalize")
@@ -12567,6 +12616,7 @@ def do_finalize(args) -> None:
     from microcosm.build.us_runtime.puma_ladder import load_us_puma_ladder
     from microcosm.calibrate import TargetRegistry
 
+    checks_mode = _local_checks_mode(args)
     staging_summary = _load_json(_staging_summary_path(args))
     _require_reviewed_donor_lineage(staging_summary)
     diagnostics = _load_json(args.checkpoint_dir / "calibration_summary.json")
@@ -12987,15 +13037,17 @@ def do_finalize(args) -> None:
             ),
             "detail": diagnostics.get("weight_origin"),
         },
+        # ``enforced`` records whether a red verdict stops the build: false
+        # under --checks report or skip.
         "esi_premiums_signal": _esi_premium_gate_entry(
             esi_signal_gate,
             artifact_sha256=hours_artifact_sha,
-            enforced=not args.allow_esi_premium_gaps,
+            enforced=checks_mode == "enforce",
         ),
         "esi_premiums_anchor": _esi_premium_gate_entry(
             esi_anchor_gate,
             artifact_sha256=hours_artifact_sha,
-            enforced=not args.allow_esi_premium_gaps,
+            enforced=checks_mode == "enforce",
         ),
         "input_coverage": {
             # The donor's own coverage is enforced upstream: the staging
@@ -13197,14 +13249,16 @@ def do_finalize(args) -> None:
         hard_failures.append(DISTRICT_ESS_GATE)
     if _FINALIZE_GATE_ENTRIES["us_block_location_gate"] in blocked:
         hard_failures.append("us_block_location_gate")
-    # microcosm#454: --allow-esi-premium-gaps waives a failure either ESI
-    # premium gate measured, so a diagnostic build records the red gate and
-    # goes on; the gate entries keep what was red.
+    # microcosm#454: either ESI premium entry that blocks.
     hard_failures += [
         name
         for name in ESI_PREMIUM_GATE_NAMES
         if _FINALIZE_GATE_ENTRIES[name] in blocked
     ]
+    if checks_mode == "skip":
+        # No entry ran, so none blocks: the summary names the skip instead,
+        # and never says the build is ready.
+        hard_failures.append(CHECKS_SKIPPED_BLOCKER)
     updated_summary = dict(staging_summary)
     updated_summary.update(
         {
@@ -13230,8 +13284,25 @@ def do_finalize(args) -> None:
         f"finalize: hard gate failure(s): {hard_failures} — see {args.gate_report}."
     )
     _decide_finalize_stages(hint=blocked_message)
-    if hard_failures:
+    # Under --checks report or skip, only a blocker this code decides stops
+    # finalize; the entries' failures and the skip are recorded in the
+    # summary, which is not simulation_ready.
+    stopping = (
+        hard_failures
+        if checks_mode == "enforce"
+        else [
+            name for name in hard_failures if not _blocker_a_relaxed_run_packages(name)
+        ]
+    )
+    if stopping:
         raise SystemExit(blocked_message)
+    if hard_failures:
+        log(
+            f"finalize stage complete under --checks {checks_mode}: the summary "
+            f"is not simulation_ready, with blocker(s) {hard_failures} — see "
+            f"{args.gate_report}; {len(limitations)} limitations"
+        )
+        return
     log(f"finalize stage complete: gates green, {len(limitations)} limitations")
 
 
@@ -13378,16 +13449,33 @@ def _require_stored_inputs(calibrated_h5: Path) -> dict[str, object]:
     return {"passed": True, "failures": [], "engine": engine.label, **summary}
 
 
-def _require_bound_finalize_gate(gates: object, name: str, h5_sha: str) -> None:
+def _require_bound_finalize_gate(
+    gates: object, name: str, h5_sha: str, *, mode: CheckGroupMode
+) -> None:
     """Refuse packaging unless the finalize report's ``name`` gate passed on
     exactly the H5 bytes being packaged.
 
     A report finalized before the gate existed, a failed gate, or one bound to
     other bytes (a recalibrate without re-running finalize) cannot vouch for
-    the packaged surface.
+    the packaged surface. Under ``--checks report`` or ``skip`` (``mode``) a
+    failed or skipped verdict packages, but it must still be a verdict bound
+    to the packaged bytes.
     """
 
     gate = gates.get(name) if isinstance(gates, dict) else None
+    if mode != "enforce":
+        if (
+            not isinstance(gate, dict)
+            or not isinstance(gate.get("passed"), bool)
+            or gate.get("artifact_sha256") != h5_sha
+        ):
+            raise SystemExit(
+                f"Packaging requires a present {name} verdict bound to the "
+                f"packaged H5, passed or not under --checks {mode}; an old "
+                "simulation_ready summary is insufficient. Re-run --stage "
+                "finalize against the current artifact."
+            )
+        return
     if (
         not isinstance(gate, dict)
         or gate.get("passed") is not True
@@ -13476,6 +13564,41 @@ def _new_release_dir(args) -> Path:
     return release_dir
 
 
+def _require_simulation_ready(
+    final_summary: Mapping[str, object], mode: CheckGroupMode
+) -> None:
+    """Refuse to package a finalized summary that is not simulation_ready.
+
+    Under ``--checks report`` or ``skip`` (``mode``) a summary whose every
+    blocker is one of the part's entries, or ``checks_skipped``, packages:
+    finalize recorded those checks as failed or skipped, and the release
+    contract refuses the release. A blocker this code decides (calibration,
+    consumer readiness) is refused in every mode, as is a summary that names
+    no blocker.
+    """
+
+    if final_summary.get("simulation_ready"):
+        return
+    blockers = final_summary.get("simulation_readiness_blockers")
+    if (
+        mode != "enforce"
+        and isinstance(blockers, list)
+        and blockers
+        and all(_blocker_a_relaxed_run_packages(name) for name in blockers)
+    ):
+        return
+    if mode == "enforce":
+        raise SystemExit(
+            "Refusing to package: the finalized summary is not simulation_ready."
+        )
+    raise SystemExit(
+        "Refusing to package: the finalized summary is not simulation_ready, "
+        f"and under --checks {mode} package takes only blockers that are "
+        f"checks of us/checks.json or {CHECKS_SKIPPED_BLOCKER!r}; the summary "
+        f"names {blockers!r}."
+    )
+
+
 @_local_gate_stage("package")
 def do_package(
     args, *, resource_plans: Sequence[Mapping[str, object]] | None = None
@@ -13508,10 +13631,8 @@ def do_package(
     identity = _verify_run_identity(args)
     if not gate_report:
         raise SystemExit("No gate report; run --stage finalize first.")
-    if not final_summary.get("simulation_ready"):
-        raise SystemExit(
-            "Refusing to package: the finalized summary is not simulation_ready."
-        )
+    checks_mode = _local_checks_mode(args)
+    _require_simulation_ready(final_summary, checks_mode)
     # Before any release directory exists: a refused smoke leaves nothing.
     staging_orchestration = _require_uncapped_staging(staging_summary)
     soi_mode = _require_recorded_soi_mode(materialize_rss)
@@ -13534,7 +13655,7 @@ def do_package(
     # microcosm#1022 (review of #1058): ACS persons the SSI disability-criteria
     # stage made criteria-positive must not ship at universal SSI take-up.
     ssi_take_up_block = _require_ssi_take_up_handling(
-        staging_summary, identity, args.checkpoint_dir
+        staging_summary, identity, args.checkpoint_dir, mode=checks_mode
     )
     log("hashing calibrated H5 …")
     h5_sha = _sha256(calibrated_h5)
@@ -13586,9 +13707,7 @@ def do_package(
     # in the report and bound to these bytes. A refusal leaves no release
     # directory behind.
     _require_esi_premium_gates(
-        gate_report.get("gates"),
-        h5_sha=h5_sha,
-        allow_gaps=args.allow_esi_premium_gaps,
+        gate_report.get("gates"), h5_sha=h5_sha, mode=checks_mode
     )
 
     code = _repo_code_identity(args.allow_dirty)
@@ -13601,12 +13720,16 @@ def do_package(
 
     gates = gate_report.get("gates")
     hours_gate = gates.get("hours_worked_signal") if isinstance(gates, dict) else None
-    if not isinstance(hours_gate, dict) or hours_gate.get("passed") is not True:
+    if checks_mode != "enforce":
+        _require_bound_finalize_gate(
+            gates, "hours_worked_signal", h5_sha, mode=checks_mode
+        )
+    elif not isinstance(hours_gate, dict) or hours_gate.get("passed") is not True:
         raise SystemExit(
             "Packaging requires a present, passing hours_worked_signal gate; "
             "an old simulation_ready summary is insufficient. Re-run --stage finalize."
         )
-    if hours_gate.get("artifact_sha256") != h5_sha:
+    elif hours_gate.get("artifact_sha256") != h5_sha:
         raise SystemExit(
             "The hours_worked_signal gate is missing its artifact binding or "
             "certifies different H5 bytes. Re-run --stage finalize against the "
@@ -13614,42 +13737,69 @@ def do_package(
         )
     # microcosm#1019: a report finalized before the take-up gate existed (or
     # against other bytes) cannot vouch for the packaged ACS take-up surface.
-    _require_bound_finalize_gate(gates, ACS_LOCAL_TAKE_UP_GATE_NAME, h5_sha)
+    _require_bound_finalize_gate(
+        gates, ACS_LOCAL_TAKE_UP_GATE_NAME, h5_sha, mode=checks_mode
+    )
     # microcosm#1020: nor, before the immigration gate existed, for the
     # packaged immigration labels and years_since_us_entry clock.
-    _require_bound_finalize_gate(gates, ACS_LOCAL_IMMIGRATION_GATE_NAME, h5_sha)
+    _require_bound_finalize_gate(
+        gates, ACS_LOCAL_IMMIGRATION_GATE_NAME, h5_sha, mode=checks_mode
+    )
     # microcosm#1021: nor, before the work/disability gate existed, for the
     # packaged native ACS disability flags.
-    _require_bound_finalize_gate(gates, ACS_LOCAL_WORK_DISABILITY_GATE_NAME, h5_sha)
+    _require_bound_finalize_gate(
+        gates, ACS_LOCAL_WORK_DISABILITY_GATE_NAME, h5_sha, mode=checks_mode
+    )
     # microcosm#1022: nor, before the income-transfer gate existed, for the
     # packaged ACS child support, disability and distribution income.
-    _require_bound_finalize_gate(gates, ACS_LOCAL_INCOME_TRANSFER_GATE_NAME, h5_sha)
+    _require_bound_finalize_gate(
+        gates, ACS_LOCAL_INCOME_TRANSFER_GATE_NAME, h5_sha, mode=checks_mode
+    )
     # microcosm#1022: nor, before the SSI disability gate existed, for the
     # packaged ACS SSI disability criteria.
-    _require_bound_finalize_gate(gates, ACS_LOCAL_SSI_DISABILITY_GATE_NAME, h5_sha)
+    _require_bound_finalize_gate(
+        gates, ACS_LOCAL_SSI_DISABILITY_GATE_NAME, h5_sha, mode=checks_mode
+    )
     # microcosm#1022: nor, before the SSI/Medicaid take-up gate existed, for
     # the packaged ACS SSI and Medicaid take-up.
     _require_bound_finalize_gate(
-        gates, ACS_LOCAL_SSI_MEDICAID_TAKE_UP_GATE_NAME, h5_sha
+        gates, ACS_LOCAL_SSI_MEDICAID_TAKE_UP_GATE_NAME, h5_sha, mode=checks_mode
     )
     # microcosm#1022: nor, before the receipt-anchor gate existed, for the
     # packaged ACS SNAP reporters.
-    _require_bound_finalize_gate(gates, ACS_LOCAL_RECEIPT_ANCHOR_GATE_NAME, h5_sha)
+    _require_bound_finalize_gate(
+        gates, ACS_LOCAL_RECEIPT_ANCHOR_GATE_NAME, h5_sha, mode=checks_mode
+    )
     # microcosm#1022: nor, before the reviewed-fill consumer gate existed, for
     # the notes on the packaged fills.
     _require_bound_finalize_gate(
-        gates, ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME, h5_sha
+        gates, ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME, h5_sha, mode=checks_mode
     )
     # microcosm#1023: nor, before the SPM-unit gate existed, for the packaged
     # ACS SPM units.
-    _require_bound_finalize_gate(gates, ACS_LOCAL_SPM_UNIT_GATE_NAME, h5_sha)
+    _require_bound_finalize_gate(
+        gates, ACS_LOCAL_SPM_UNIT_GATE_NAME, h5_sha, mode=checks_mode
+    )
     # Old summaries can say simulation_ready despite #765. Recheck the
     # actual artifact and the source-null evidence before packaging it, and
     # bind that result to the bytes being packaged: the finalize-time report
     # is copied into the release, so a checkpoint finalized before this gate
     # existed must not ship as if it had passed it.
     finalize_hours = gate_report.get("gates", {}).get("acs_local_hours_signal")
-    if not isinstance(finalize_hours, dict) or finalize_hours.get("passed") is not True:
+    if checks_mode != "enforce":
+        # Under --checks report or skip a failed or skipped verdict packages;
+        # package grades these bytes again below.
+        if not isinstance(finalize_hours, dict) or not isinstance(
+            finalize_hours.get("passed"), bool
+        ):
+            raise SystemExit(
+                "Finalize's gate_summary.json carries no acs_local_hours_signal "
+                "verdict; an old simulation_ready summary is insufficient. "
+                "Re-run --stage finalize."
+            )
+    elif (
+        not isinstance(finalize_hours, dict) or finalize_hours.get("passed") is not True
+    ):
         raise SystemExit(
             "The finalize gate report carries no passing acs_local_hours_signal; "
             "an old simulation_ready summary is insufficient. Re-run --stage "
@@ -13985,7 +14135,7 @@ def do_package(
     # The check run decides its last stages and writes its results, beside
     # the checkpoint, before the release is written: a release it stops
     # leaves no directory behind.
-    _finish_check_run()
+    checks_not_passed = _finish_check_run()
     # Created only after every gate above has passed, so a refused artifact
     # leaves no release directory behind.
     release_dir.mkdir(parents=True, exist_ok=True)
@@ -14120,11 +14270,32 @@ def do_package(
     # checks only. A refusal leaves no package result and no publish commands;
     # the release directory stays, without the record, so upload refuses it
     # too, and it must be removed before the stage runs again into this --out.
-    for contract_warning in build_checks.complete_build_checks(
-        release_dir,
-        command="tools/build_us_acs_local_release.py",
-        artifact_root=artifact_root,
-    ):
+    try:
+        contract_warnings = build_checks.complete_build_checks(
+            release_dir,
+            command="tools/build_us_acs_local_release.py",
+            artifact_root=artifact_root,
+        )
+    except ReleaseContractError as refusal:
+        if not checks_not_passed:
+            raise
+        # --checks report or skip: the contract refuses a build whose checks
+        # failed or did not run. The step has written what it writes and
+        # ends; the record of the checks is not written, so upload refuses
+        # the directory too.
+        log(
+            f"--checks {checks_mode}: the release contract refuses this build, "
+            f"whose checks failed or did not run. {release_dir} stays without "
+            f"the record of its checks, so upload refuses it.\n{refusal}"
+        )
+        return {
+            "release_id": US_LOCAL_RELEASE_ID,
+            "build": build_id,
+            "release_dir": str(release_dir),
+            "artifact_root": str(artifact_root),
+            "release_contract_failures": list(refusal.failures),
+        }
+    for contract_warning in contract_warnings:
         log(f"warning: release contract: {contract_warning}")
 
     result = {
@@ -14428,19 +14599,20 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--allow-dirty", action="store_true")
     parser.add_argument(
-        "--allow-esi-premium-gaps",
-        action="store_true",
+        "--checks",
+        choices=CHECK_GROUP_MODES,
+        default="enforce",
         help=(
-            "Diagnostic escape hatch (microcosm#454): record the ESI premium "
-            "gates on the calibrated artifact -- "
-            "employer_sponsored_insurance_premiums absent, zero-mass, missing "
-            "on the ACS spine, missing its raw ASEC coverage columns, or off "
-            "the stage's national anchor -- without failing finalize or "
-            "package (for example on a staging H5 built from a donor that "
-            "predates the meps_esi_premiums stage). The failures are still "
-            "written to the gate report. Package takes a red gate only as the "
-            "waiver finalize recorded, so finalize needs the flag too. Release "
-            "builds must leave this unset."
+            "How each step runs the local part's checks of us/checks.json. "
+            "'enforce' (the default) stops a step at the first stage whose "
+            "checks block. 'report' runs every check, records each result "
+            "and prints the failed stages: finalize writes a summary that is "
+            "not simulation_ready and names the failed checks, and package "
+            "writes the release directory, which the release contract "
+            "refuses. 'skip' runs no check: finalize names checks_skipped as "
+            "a blocker, and package writes the release directory as under "
+            "'report'. Calibration, consumer readiness and the input "
+            "refusals stop a step in every mode."
         ),
     )
     parser.add_argument(
