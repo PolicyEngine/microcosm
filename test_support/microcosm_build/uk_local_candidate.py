@@ -4,13 +4,17 @@ The candidate preflight's tests and the ``local_release`` part's tests start
 from this ``rowwise_candidate_manifest.json`` and change one field to make one
 check fail. Its geography block is the stand-in spine's, whose supports
 ``uk_full_build_cli.patch_support_register`` registers. The build's four part
-files, which the preflight reads, are written by :func:`write_build_part_files`.
+files, which the preflight reads, are written by :func:`write_build_part_files`;
+:func:`part_file_from_outcomes` writes one part's file from the outcomes a
+build decided it on, as the sign-off draft reads it.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from test_support.microcosm_build.uk_check_parts import every_condition_holds
 from test_support.microcosm_build.uk_full_build_cli import synthetic_geography_binding
 
 
@@ -172,7 +176,112 @@ def part_file_document(
                     "reduced_build": None,
                     "synthetic_smoke": False,
                     "mode": mode,
-                    "conditions": {},
+                    "conditions": every_condition_holds(gates) or {},
+                    "waivers": {},
+                    "policy_sha256": "0" * 64,
+                },
+                "finished": True,
+                "stopped_at": stopped_at,
+                "stages": stages,
+            }
+        ],
+    }
+
+
+def part_file_from_outcomes(
+    part: str,
+    stage_outcomes: Mapping[str, Sequence],
+    *,
+    release_candidate: bool,
+    reduced_build=None,
+) -> dict:
+    """The file a build writes for one UK part it decided, enforcing, on
+    ``stage_outcomes`` (each stage's ``GateOutcome`` objects, by stage name),
+    with every condition the part's entries use true.
+
+    A stage holding a blocking outcome failed and stops the part; the later
+    stages are unreached.
+    """
+
+    from microcosm.build.check_run import checks_file_record
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.gate_battery import (
+        _json_safe,
+        blocking_outcomes,
+        part_manifest,
+        reduced_build_record,
+    )
+
+    gates = part_manifest(load_country_spec("uk").gates, part)
+    stages: list[dict] = []
+    stopped_at = None
+    for stage in gates.phases:
+        if stopped_at is not None:
+            stages.append(
+                {
+                    "stage": stage,
+                    "status": "unreached",
+                    "decided_at": None,
+                    "outcomes": [],
+                }
+            )
+            continue
+        outcomes = tuple(stage_outcomes[stage])
+        blocking = {
+            outcome.entry.id
+            for outcome in blocking_outcomes(
+                outcomes,
+                release_candidate=release_candidate,
+                reduced_build=reduced_build,
+            )
+        }
+        if blocking:
+            stopped_at = stage
+        stages.append(
+            {
+                "stage": stage,
+                "status": "failed" if blocking else "passed",
+                "decided_at": None,
+                "outcomes": [
+                    {
+                        "entry": outcome.entry.id,
+                        "check": outcome.entry.gate,
+                        "criticality": outcome.entry.criticality,
+                        "status": outcome.status.value,
+                        "blocking": outcome.entry.id in blocking,
+                        "waived": False,
+                        "reduced_build_record": reduced_build_record(
+                            outcome, reduced_build=reduced_build
+                        ),
+                        "reason": outcome.reason,
+                        "failures": []
+                        if outcome.result is None
+                        else [str(line) for line in outcome.result.failures],
+                        "details": {}
+                        if outcome.result is None
+                        else _json_safe(dict(outcome.result.details)),
+                        "evidence_sha256": outcome.evidence_sha256,
+                    }
+                    for outcome in outcomes
+                ],
+            }
+        )
+    return {
+        "schema_version": 1,
+        "kind": "microcosm_check_results",
+        "country": "uk",
+        "parts": [
+            {
+                "part": part,
+                "checks_file": checks_file_record("uk"),
+                "run": {
+                    "release_candidate": release_candidate,
+                    "reduced_build": None
+                    if reduced_build is None
+                    else reduced_build.to_payload(),
+                    "synthetic_smoke": False,
+                    "mode": "enforce",
+                    "conditions": every_condition_holds(gates) or {},
                     "waivers": {},
                     "policy_sha256": "0" * 64,
                 },
