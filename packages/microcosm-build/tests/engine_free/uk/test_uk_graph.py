@@ -1389,17 +1389,6 @@ _REFUSAL_ONLY_HELPERS: dict[tuple[str, str], str] = {
         "returns its argument unchanged and refuses anything but person, "
         "benunit or household; the support channel's column names call it"
     ),
-    (
-        "microcosm.build.uk_runtime.graph_national",
-        "require_national_bound_spine",
-    ): (
-        "reads the bound spine's build sidecar, which the bound checkpoint "
-        "authenticated against its frame, for its stage and operation names, "
-        "its geography block's keys and its geographic clone count only, and "
-        "refuses the spine unless it is geography-first at one clone, through "
-        "spine_posture.require_national_spine; the national problem calls it "
-        "before it reads its frame or resolves anything (microcosm#931)"
-    ),
     ("microcosm.build.uk_runtime.full_measure", "_require_engine_clone_count"): (
         "reads only the frame's geographic clone count, through "
         "geographic_clone_count, and refuses the frame unless it holds the K "
@@ -1469,6 +1458,17 @@ _STAGE_UNBOUND_NAMES: dict[tuple[str, str], str] = {
 #: The same for the UK graph kernels: names a kernel reads from a module its
 #: key does not hash, each with why.
 _KERNEL_UNBOUND_NAMES: dict[tuple[str, str], str] = {
+    ("microcosm.build.uk_runtime.frs_spine", "FRS_TABLE_ROLE"): (
+        "names the raw FRS tables' artifact role in the packaged spine "
+        "stages, which the certifier's package check "
+        "(uk_household_base_package, through "
+        "spine_build.uk_spine_package_pin_failures) reads to pick the "
+        "artifacts whose pins it compares with the household base's. That "
+        "check is an entry of stage national_release.final, which only the "
+        "certifier runs, outside any graph: no node's gate scope names it, so "
+        "the national gates, which reach it through the whole registry, "
+        "never evaluate it (2.1 · 1)"
+    ),
     **{
         ("microcosm.build.uk_runtime.geography_sources", name): (
             "the LAD23 names lookup's pinned URL and digest: "

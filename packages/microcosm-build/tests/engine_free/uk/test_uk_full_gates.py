@@ -33,8 +33,14 @@ def _selection(levels=None):
 
 
 def test_default_full_gate_scope_owns_every_country_gate():
+    """Every entry but those of the two stages run outside the build's graph:
+    the household base's checks, which run before it, and the certifier's own
+    (2.1 · 1)."""
+    outside = {"calibration.household_base", "national_release.final"}
     assert {gate.id for gate in runtime.uk_full_gate_manifest().gates} == {
-        gate.id for gate in load_country_spec("uk").gates.gates
+        gate.id
+        for gate in load_country_spec("uk").gates.gates
+        if gate.phase not in outside
     }
     assert runtime.uk_full_gate_scope_receipt()["scope_exclusions"] == {}
 

@@ -59,6 +59,9 @@ from microcosm.build.uk_runtime.graph_terminal import (
 )
 from microcosm.build.uk_runtime.local_doctrine import UK_LOCAL_CLONE_COUNT
 from microcosm.build.uk_runtime.release_identity import UK_DENSE_RELEASE_ID
+from microcosm.build.uk_runtime.spine_posture import (
+    require_national_exclusion_signed as _unpatched_exclusion_check,
+)
 from microcosm.calibrate import (
     Target,
     TargetRegistry,
@@ -298,16 +301,16 @@ def write_national_exclusion_register(
 def use_national_exclusion_register(monkeypatch, path: Path) -> list:
     """Hold the household-base stage's exclusion check to the test register
     at ``path`` in place of the committed one: the real check, on that
-    register (microcosm#931). Returns the review dates it is evaluated on, in
-    order."""
+    register (microcosm#931), in place of any stand-in an earlier call set
+    (``stand_in_signed_national_exclusion``). Returns the review dates it is
+    evaluated on, in order."""
     from microcosm.build.uk_runtime import spine_posture
 
     evaluated: list = []
-    signed = spine_posture.require_national_exclusion_signed
 
     def check(review_date, *, source=None):
         evaluated.append(review_date)
-        signed(review_date, source=path)
+        _unpatched_exclusion_check(review_date, source=path)
 
     monkeypatch.setattr(spine_posture, "require_national_exclusion_signed", check)
     return evaluated

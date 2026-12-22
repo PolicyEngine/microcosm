@@ -82,6 +82,7 @@ from test_support.microcosm_build.uk_full_build_cli import (
     use_national_exclusion_register,
     write_national_exclusion_register,
 )
+from test_support.microcosm_build.uk_household_base import passing_household_base
 
 #: The review date the national graph's targets and gates evaluate the
 #: committed registers on: the latest approval across them, so every entry
@@ -146,6 +147,9 @@ def _bound_spine(tmp_path: Path, frame) -> Path:
         **geography_first_sidecar_fields("frs_spine", "was_wealth"),
         "geographic_clone_count": 1,
     }
+    # The household base's own part file, every entry passed, bound as a
+    # household-base build binds it (2.1 · 1).
+    passing_household_base(tmp_path, sidecar)
     input_h5.with_suffix(".build.json").write_text(
         json.dumps(sidecar, indent=2, sort_keys=True) + "\n"
     )
@@ -467,7 +471,7 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     assert report["posture"] == "calibration_seam"
     assert "scope_exclusions" not in report
     assert set(report["gates"]) == set(uk_part_ids("calibration"))
-    assert report["phases"] == ["calibration.end"]
+    assert report["phases"] == ["calibration.household_base", "calibration.end"]
     assert report["blocked_at_phase"] is None
     assert report["release_candidate"] is False
     assert report["release_evidence"] == {
@@ -1390,11 +1394,12 @@ def test_uk_national_role_refuses_every_build_until_the_exclusion_is_signed(
     monkeypatch, tmp_path
 ):
     """Until the degenerate-surface register's area-basis exclusion is signed
-    for the national line, a national build is refused before it reads its
-    input (microcosm#931): on a test register whose entry lists the local
-    line alone, as the committed entry does, the driver records the failure
-    sidecar with the refusal as its message, the failed row and the failed
-    run, and writes no build record."""
+    for the national line, a national build is stopped by its household-base
+    stage once its input is authenticated (microcosm#931; 2.1 · 1): on a test
+    register whose entry lists the local line alone, as the committed entry
+    does, the driver records the failure sidecar with the stop, the refusal
+    among its failures, as its message, the failed row and the run closed
+    ``blocked`` at that stage, and writes no build record."""
     pytest.importorskip("tables")
     builder = candidate._load_builder_module()
     input_h5, _registry, _artifact, _pin = _national_inputs(monkeypatch, tmp_path)
@@ -1408,11 +1413,18 @@ def test_uk_national_role_refuses_every_build_until_the_exclusion_is_signed(
     assert builder.main(_argv(input_h5, out, "--staging-local-only")) == 1
     assert evaluated == [date.fromisoformat(_REVIEW_DATE)]
     failure = json.loads((out / "build" / "failure.json").read_text())
+    assert failure["message"].startswith(
+        "Checks stopped the build at stage 'calibration.household_base'"
+    )
     assert "does not list the national line" in failure["message"]
     runs = sorted(path.name for path in (out / "build" / "staging" / "runs").iterdir())
     assert len(runs) == 1
     bundle = validate_v2_bundle(out / "build" / "staging", runs[0])
-    assert bundle["progress"]["status"] == "failed"
+    assert bundle["progress"]["status"] == "blocked"
+    assert bundle["progress"]["block"]["phase"] == "calibration.household_base"
+    assert bundle["progress"]["block"]["blocking_gate_ids"] == [
+        "uk_national_area_basis_exclusion_signed"
+    ]
     assert not (out / "build_record.json").exists()
     rows = load_spool_rows(out / "build" / "logbook-spool")
     assert [row.disposition for row in rows] == ["failed"]
@@ -1422,9 +1434,11 @@ def test_uk_national_dry_run_is_refused_until_the_exclusion_is_signed(
     monkeypatch, tmp_path, capsys
 ):
     """A dry run takes its graph inventory from the national preparation, so
-    an exclusion not signed for the national line refuses it there, after the
-    dry run's own reads of the input and the targets, and no plan is printed
-    (microcosm#931)."""
+    an exclusion not signed for the national line stops it at the
+    household-base stage there, after the dry run's own reads of the input
+    and the targets, and no plan is printed (microcosm#931; 2.1 · 1)."""
+    from microcosm.build.check_run import StageBlockedError
+
     pytest.importorskip("tables")
     builder = candidate._load_builder_module()
     input_h5, _registry, _artifact, _pin = _national_inputs(monkeypatch, tmp_path)
@@ -1435,7 +1449,7 @@ def test_uk_national_dry_run_is_refused_until_the_exclusion_is_signed(
         ),
     )
     out = tmp_path / "national"
-    with pytest.raises(ValueError, match="does not list the national line"):
+    with pytest.raises(StageBlockedError, match="does not list the national line"):
         builder.main(_argv(input_h5, out, "--dry-run"))
     assert evaluated == [date.fromisoformat(_REVIEW_DATE)]
     assert capsys.readouterr().out == ""

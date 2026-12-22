@@ -603,7 +603,10 @@ def test_a_release_candidate_on_a_sampled_spine_is_refused(
     its spine's (microcosm#931), so a release candidate on a sampled spine is
     refused at preparation, where the spine's sampling is read (its sidecar's,
     or the request's own --sample-fraction), and a candidate build on it
-    records the spine's rung and seed, its identity digest among them."""
+    records the spine's rung and seed, its identity digest among them. On a
+    household base read from a file the refusal is the household-base
+    stage's check run's, which takes the base's sampling as its reduction
+    and refuses a reduced release candidate when it opens (2.1 · 1)."""
     from microcosm.build.uk_runtime.rowwise_cli import rowwise_parameters
 
     # A seed other than the role's default (578), so a seed the run did not
@@ -619,10 +622,15 @@ def test_a_release_candidate_on_a_sampled_spine_is_refused(
     release = _dense_args(
         route, request, tmp_path, "--release-candidate", *supports, sampling=sampling
     )
-    with pytest.raises(ValueError, match="Sampled builds cannot request release"):
+    refusal = (
+        "a reduced build cannot be a release candidate"
+        if route == "input_h5"
+        else "Sampled builds cannot request release"
+    )
+    with pytest.raises(ValueError, match=refusal):
         cli.prepare_full_build(release)
-    assert (release.sample_fraction, release.n_clones) == (0.1, 1)
     if route == "spine_request":
+        assert (release.sample_fraction, release.n_clones) == (0.1, 1)
         (raw,) = request.getfixturevalue("spine_request").requests
         assert raw.release_candidate is True and raw.sample_fraction == 0.1
     candidate = _dense_args(route, request, tmp_path / "candidate", sampling=sampling)

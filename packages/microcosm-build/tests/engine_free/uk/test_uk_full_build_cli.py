@@ -1080,6 +1080,58 @@ def _without_geography(roster) -> dict:
     return {key: value for key, value in roster.items() if key != "geography"}
 
 
+def _bound_household_base_preparation(
+    tmp_path, monkeypatch, fields, *extra, part_directory=None
+):
+    """``arguments``' local-area preparation on its stand-in household base,
+    set up to reach stage ``calibration.household_base``: the ladder and the
+    household base pinned for real, a frame whose savings columns are the
+    producer's layout, and the authenticated sidecar ``fields`` with a
+    passing household-base part file bound, written in ``part_directory``
+    (``tmp_path`` by default, beside the stand-in's own sidecar).
+
+    Returns the steps ``_record_preparation`` records after the stage (the
+    graph composer, ``bound_spine_graph``, the first) and the preparation to
+    call."""
+    from microcosm.build.uk_runtime import calibration_run
+    from test_support.microcosm_build import uk_calibration_run as seam
+    from test_support.microcosm_build.uk_household_base import (
+        passing_household_base,
+    )
+
+    pin = cli._pin
+    calls = _record_preparation(monkeypatch)
+    monkeypatch.setattr(cli, "_pin", pin)
+    frame = seam._frame()
+    monkeypatch.setattr(cli, "load_uk_national_frame", lambda path: (frame, None))
+    authenticated = passing_household_base(
+        tmp_path if part_directory is None else part_directory,
+        json.loads(json.dumps(fields)),
+    )
+    monkeypatch.setattr(
+        calibration_run,
+        "load_bound_spine_checkpoint",
+        lambda *args, **kwargs: authenticated,
+    )
+    args = arguments(tmp_path, *extra)
+    return calls, lambda: cli.prepare_full_build(args)
+
+
+def _local_household_base_stop(prepare) -> dict[str, tuple[str, ...]]:
+    """Call ``prepare``, which stage ``calibration.household_base`` must
+    stop: each blocking entry's failures."""
+    from microcosm.build.check_run import StageBlockedError
+
+    with pytest.raises(StageBlockedError) as stopped:
+        prepare()
+    assert stopped.value.stopped_at == "calibration.household_base"
+    (result,) = stopped.value.results
+    return {
+        entry_id: tuple(result.verdicts[entry_id].failures)
+        for entry_id in result.blocking
+    }
+
+
 @pytest.mark.parametrize(
     "roster",
     [
@@ -1093,20 +1145,20 @@ def _without_geography(roster) -> dict:
         ),
     ],
 )
-def test_a_bound_spine_that_does_not_assign_areas_is_refused_before_any_input_is_pinned(
+def test_a_bound_spine_that_does_not_assign_areas_stops_at_the_household_base_stage(
     tmp_path, monkeypatch, roster
 ):
-    """``--input-h5``: the sidecar's roster is checked before the ladder or the
-    spine is pinned, the frame read, the checkpoint authenticated or any graph
-    composed (microcosm#931), and the refusal is the posture check's own,
-    naming every missing name and nothing else."""
+    """``--input-h5``: stage ``calibration.household_base`` checks the
+    authenticated sidecar's roster once the ladder and the household base
+    are pinned and the checkpoint authenticated, before any graph is
+    composed (microcosm#931; 2.1 · 1), and its entry's one failure is the
+    posture check's own refusal, naming every missing name and nothing
+    else."""
     fields = roster()
-    _write_sidecar(tmp_path, fields)
-    calls = _record_preparation(monkeypatch)
-    with pytest.raises(ValueError) as refused:
-        cli.prepare_full_build(arguments(tmp_path))
-    message = str(refused.value)
-    assert message == _posture_refusal(fields)
+    calls, prepare = _bound_household_base_preparation(tmp_path, monkeypatch, fields)
+    failures = _local_household_base_stop(prepare)
+    assert failures == {"uk_household_base_roster": (_posture_refusal(fields),)}
+    (message,) = failures["uk_household_base_roster"]
     assert "the bound spine's build sidecar lacks:" in message
     assert message.endswith("geography block.")
     assert calls == []
@@ -1117,29 +1169,37 @@ def test_a_bound_spine_whose_geography_block_lacks_a_key_is_refused(
     tmp_path, monkeypatch, missing
 ):
     """A sidecar that records every geography-first stage and operation but
-    whose block lacks one key is refused through the preparation, naming that
-    key alone, before anything is pinned."""
+    whose block lacks one key stops the preparation at the household-base
+    stage, naming that key alone, before any graph is composed."""
     roster = geography_first_sidecar_fields("frs_spine")
     del roster["geography"][missing]
-    _write_sidecar(tmp_path, roster)
-    calls = _record_preparation(monkeypatch)
-    with pytest.raises(ValueError) as refused:
-        cli.prepare_full_build(arguments(tmp_path))
-    assert str(refused.value) == _posture_refusal(roster)
-    assert str(refused.value).endswith(f"lacks: geography key {missing}.")
+    calls, prepare = _bound_household_base_preparation(tmp_path, monkeypatch, roster)
+    failures = _local_household_base_stop(prepare)
+    assert failures == {"uk_household_base_roster": (_posture_refusal(roster),)}
+    assert failures["uk_household_base_roster"][0].endswith(
+        f"lacks: geography key {missing}."
+    )
     assert calls == []
 
 
-def test_a_bound_spine_whose_sidecar_cannot_be_read_is_refused_before_anything_is_pinned(
+def test_a_bound_spine_whose_sidecar_cannot_be_read_is_refused_before_it_is_checked(
     tmp_path, monkeypatch
 ):
-    """An absent, malformed or non-object sidecar is refused before anything
-    is pinned, word for word as the bound loader refuses it, which it does
-    before it reads the frame."""
+    """An absent, malformed or non-object sidecar is refused by the bound
+    loader once the inputs are pinned, as it refuses it before it reads the
+    frame: the preparation no longer reads the sidecar before it pins them
+    (2.1 · 1), the household-base stage never runs and no graph is
+    composed."""
     from microcosm.build.uk_runtime import calibration_run
 
     load_bound_spine_checkpoint = calibration_run.load_bound_spine_checkpoint
+    pin = cli._pin
     calls = _record_preparation(monkeypatch)
+    monkeypatch.setattr(cli, "_pin", pin)
+    monkeypatch.setattr(cli, "load_uk_national_frame", lambda path: (object(), None))
+    monkeypatch.setattr(
+        calibration_run, "load_bound_spine_checkpoint", load_bound_spine_checkpoint
+    )
     args = arguments(tmp_path)
     sidecar = tmp_path / "spine.build.json"
     for text, needle in (
@@ -1149,79 +1209,71 @@ def test_a_bound_spine_whose_sidecar_cannot_be_read_is_refused_before_anything_i
     ):
         if text is not None:
             sidecar.write_text(text)
-        expected = f"input H5 build sidecar {needle}"
-        with pytest.raises(ValueError, match=expected) as refused:
+        with pytest.raises(ValueError, match=f"input H5 build sidecar {needle}"):
             cli.prepare_full_build(args)
-        with pytest.raises(ValueError) as loaded:
-            load_bound_spine_checkpoint(sidecar, None)
-        assert str(refused.value) == str(loaded.value)
     assert calls == []
+    assert not list(tmp_path.rglob("*.check_results.json"))
 
 
 def test_a_bound_spine_on_the_packaged_roster_goes_on_once_it_records_its_block(
     tmp_path, monkeypatch
 ):
     """The packaged spec's roster is geography-first (microcosm#931): a bound
-    spine whose sidecar records its stages and kinds and a geography block
-    passes the posture check, and the preparation goes on to pin its first
-    input, the ladder."""
+    spine whose authenticated sidecar records its stages and kinds and a
+    geography block passes stage ``calibration.household_base``, and the
+    preparation goes on to compose its graph (2.1 · 1)."""
     roster = {**_packaged_sidecar_roster(), "geography": synthetic_spine_geography()}
-    _write_sidecar(tmp_path, roster)
-    calls = _record_preparation(monkeypatch)
+    calls, prepare = _bound_household_base_preparation(tmp_path, monkeypatch, roster)
     with pytest.raises(_StandInStopError):
-        cli.prepare_full_build(arguments(tmp_path))
-    assert calls == ["_pin"]
+        prepare()
+    assert calls == ["bound_spine_graph"]
 
 
 def test_a_bound_spine_read_through_its_named_sidecar_goes_on_once_geography_first(
     tmp_path, monkeypatch
 ):
-    """A geography-first sidecar passes, read from ``--input-sidecar`` where
-    one is named (no sidecar lies beside the stand-in spine then) and from
-    beside the spine otherwise, and the preparation goes on to pin its first
-    input, the ladder."""
-    calls = _record_preparation(monkeypatch)
-    named = tmp_path / "named.build.json"
-    named.write_text(json.dumps(geography_first_sidecar_fields("frs_spine")))
-    args = arguments(tmp_path, "--input-sidecar", str(named))
+    """A geography-first household base passes the household-base stage,
+    which reads the part file its sidecar binds beside ``--input-sidecar``
+    where one is named (in another folder here) and beside the spine
+    otherwise, and the preparation goes on to compose its graph
+    (2.1 · 1)."""
+    fields = geography_first_sidecar_fields("frs_spine")
+    named = tmp_path / "named" / "named.build.json"
+    named.parent.mkdir()
+    named.write_text(json.dumps(fields))
+    calls, prepare = _bound_household_base_preparation(
+        tmp_path,
+        monkeypatch,
+        fields,
+        "--input-sidecar",
+        str(named),
+        part_directory=named.parent,
+    )
     with pytest.raises(_StandInStopError):
-        cli.prepare_full_build(args)
-    assert calls == ["_pin"]
+        prepare()
+    assert calls == ["bound_spine_graph"]
     # The same roster beside the spine, where no sidecar is named, passes too.
-    calls.clear()
-    _write_sidecar(tmp_path, geography_first_sidecar_fields("frs_spine"))
+    calls, prepare = _bound_household_base_preparation(tmp_path, monkeypatch, fields)
     with pytest.raises(_StandInStopError):
-        cli.prepare_full_build(arguments(tmp_path))
-    assert calls == ["_pin"]
+        prepare()
+    assert calls == ["bound_spine_graph"]
 
 
-def test_a_bound_spine_is_checked_again_on_the_sidecar_it_authenticates(
+def test_a_bound_spine_is_checked_on_the_sidecar_it_authenticates(
     tmp_path, monkeypatch
 ):
-    """The sidecar the bound loader authenticates is the one the build binds,
-    so its roster is checked again: a spine whose sidecar passed the early read
-    but whose authenticated sidecar does not assign areas is refused before
-    its graph is made."""
-    from microcosm.build.uk_runtime import calibration_run
-
-    pin = cli._pin
-    calls = _record_preparation(monkeypatch)
+    """Stage ``calibration.household_base`` reads the sidecar the bound
+    loader authenticates, the one the build binds, and not the file beside
+    the spine: a geography-first file whose authenticated sidecar does not
+    assign areas stops the preparation there, before its graph is made
+    (2.1 · 1)."""
     _write_sidecar(tmp_path, geography_first_sidecar_fields("frs_spine"))
-    # Past the early check the inputs are pinned for real and the frame stands
-    # in; the loader authenticates a sidecar changed since the early read.
-    monkeypatch.setattr(cli, "_pin", pin)
-    monkeypatch.setattr(cli, "load_uk_national_frame", lambda path: (object(), None))
-    monkeypatch.setattr(
-        cli, "require_uk_producer_isa_income_contract", lambda frame, *, label: None
+    calls, prepare = _bound_household_base_preparation(
+        tmp_path, monkeypatch, _PRE_GEOGRAPHY_ROSTER
     )
-    monkeypatch.setattr(
-        calibration_run,
-        "load_bound_spine_checkpoint",
-        lambda *args, **kwargs: json.loads(json.dumps(_PRE_GEOGRAPHY_ROSTER)),
-    )
-    with pytest.raises(ValueError) as refused:
-        cli.prepare_full_build(arguments(tmp_path))
-    assert str(refused.value) == _posture_refusal(_PRE_GEOGRAPHY_ROSTER)
+    assert _local_household_base_stop(prepare) == {
+        "uk_household_base_roster": (_posture_refusal(_PRE_GEOGRAPHY_ROSTER),)
+    }
     assert calls == []
 
 
