@@ -754,8 +754,8 @@ _PUF_TAX_DETAIL_NONNEGATIVE_OUTPUTS = frozenset(
 )
 # Person-grain PE input leaves the processed PUF artifact only observes as
 # tax-unit-grain deduction arrays. The donor carries the tax-unit total under
-# the leaf's name; imputed totals are distributed over the cloned people by
-# the leaf's distribution basis below.
+# the leaf's name; an imputed total is split between the unit's head and spouse
+# by the leaf's distribution basis below.
 _PERSON_OUTPUT_TAX_UNIT_GRAIN_SOURCES: Mapping[str, str] = {
     "self_employed_pension_contributions_desired": (
         "self_employed_pension_contribution_ald"

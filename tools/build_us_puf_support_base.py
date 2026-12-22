@@ -3104,8 +3104,9 @@ def _run_all_steps(
         imputed,
         seed=args.seed,
         time_period=args.target_year,
-        # This is the one ownership boundary where the copied ASEC leaves must
-        # be replaced on the newly created PUF support. Downstream consumers
+        # This is the one ownership boundary where the head's and spouse's
+        # copied ASEC leaves are replaced on the newly created PUF support. A
+        # copied dependent keeps theirs (microcosm#2105). Downstream consumers
         # preserve this completed draw even after selecting a narrower support.
         force_puf_imputation=True,
     )
