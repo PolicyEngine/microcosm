@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import inspect
 import json
-import re
 from types import SimpleNamespace
 
 import numpy as np
@@ -61,6 +60,21 @@ def test_the_report_splits_each_column_by_donor_half_and_holder():
         "negative": -15.0,
         "weighted_count_nonzero": 7.0,
     }
+    # Worked out by hand: weights 2, 3 and 1 on households 1, 2 and 3.
+    assert rent["by_donor_stratum"] == {
+        "us:asec": {
+            "total": 7.0,
+            "positive": 7.0,
+            "negative": 0.0,
+            "weighted_count_nonzero": 1.0,
+        },
+        "us:puf_tax_detail": {
+            "total": 75.0,
+            "positive": 90.0,
+            "negative": -15.0,
+            "weighted_count_nonzero": 6.0,
+        },
+    }
     assert rent["held_by"]["under_18"]["us:puf_tax_detail"]["total"] == 90.0
     assert rent["held_by"]["under_18"]["us:asec"]["total"] == 0.0
     pay = result["columns"]["person.employment_income"]
@@ -68,7 +82,12 @@ def test_the_report_splits_each_column_by_donor_half_and_holder():
     # The 20-year-old student with a parent at home isn't under 18.
     assert pay["held_by"]["likely_dependents"]["us:asec"]["total"] == 10.0
     assert pay["held_by"]["under_18"]["us:asec"]["total"] == 0.0
-    assert result["columns"]["household.rent"]["all"]["total"] == 5000.0
+    paid = result["columns"]["household.rent"]
+    assert paid["all"]["total"] == 5000.0
+    assert {half: row["total"] for half, row in paid["by_donor_stratum"].items()} == {
+        "us:asec": 2000.0,
+        "us:puf_tax_detail": 3000.0,
+    }
     assert "held_by" not in result["columns"]["household.rent"]
 
 
@@ -116,13 +135,12 @@ def stored(tmp_path):
     return tmp_path
 
 
-def _main(root, output, out="run"):
+def _main(root, out="run"):
     return report.main(
         [
             *("--out", str(root / out)),
             *("--source", f"facts={root / 'facts.jsonl'}"),
             *("--source", f"rules={root / 'rules'}"),
-            *("--output", str(root / output)),
         ]
     )
 
@@ -137,68 +155,61 @@ def _files(root):
 @pytest.fixture
 def no_work(monkeypatch):
     def started(*args, **kwargs):
-        pytest.fail("The report started work before it checked its output.")
+        pytest.fail("The report started work before it checked its paths.")
 
     monkeypatch.setattr(compose, "load_transport_spec", started)
     monkeypatch.setattr(cli, "prepare_transport_build", started)
     monkeypatch.setattr(cli, "_run", started)
 
 
-@pytest.mark.parametrize(
-    ("output", "message"),
-    [
-        ("run/graph.json", "already exists"),
-        ("facts.jsonl", "already exists"),
-        ("rules", "already exists"),
-        ("run", "already exists"),
-        ("rules/report.json", "overlaps the input of source 'rules'"),
-        ("rules/new/report.json", "overlaps the input of source 'rules'"),
-        ("facts.jsonl/report.json", "overlaps the input of source 'facts'"),
-        ("run/.graph-store/report.json", "inside a graph store"),
-        ("run/.graph-store/objects/report.json", "inside a graph store"),
-        ("run/.Graph-Store/tmp/report.json", "inside a graph store"),
-        ("other/.graph-store/report.json", "inside a graph store"),
-        ("run/manifest.json", "the name of a build output"),
-        ("run/Manifest.JSON", "the name of a build output"),
-        ("run/checkpoint-geography.json", "the name of a build output"),
-        ("run/be.calibrate.result.json", "the name of a build output"),
-        ("elsewhere/skeleton.h5", "the name of a build output"),
-    ],
-)
-def test_an_unsafe_output_is_refused_before_any_work(stored, no_work, output, message):
+@pytest.mark.parametrize("out", ["rules/run", "rules", "facts.jsonl/run", "."])
+def test_a_run_over_an_input_is_refused_before_any_work(stored, no_work, out):
     before = _files(stored)
-    with pytest.raises(ValueError, match=f"--output .*{message}"):
-        _main(stored, output)
+    with pytest.raises(ValueError, match="--out overlaps the input of source"):
+        _main(stored, out)
     assert _files(stored) == before
 
 
-def test_a_linked_output_is_refused_before_any_work(stored, no_work):
-    links = {
-        "run/to-graph.json": stored / "run/graph.json",
-        "run/to-nothing.json": stored / "missing.json",
-        "to-rules": stored / "rules",
-        "to-store": stored / "run/.graph-store",
-    }
-    for name, target in links.items():
-        (stored / name).symlink_to(target)
-    before = _files(stored)
-    for output, message in (
-        ("run/to-graph.json", "is a link"),
-        ("run/to-nothing.json", "is a link"),
-        ("to-rules/report.json", "overlaps the input of source 'rules'"),
-        ("to-store/report.json", "inside a graph store"),
-    ):
-        with pytest.raises(ValueError, match=f"--output .*{message}"):
-            _main(stored, output)
-    assert _files(stored) == before
-
-
-def test_a_run_directory_is_refused_as_output_or_over_an_input(stored, no_work):
-    before = _files(stored)
-    with pytest.raises(ValueError, match="is a directory of the run"):
-        _main(stored, "new", out="new/run")
+def test_another_spelling_of_an_input_is_refused(stored, no_work):
+    """As on a Mac, where ``RULES`` and ``rules`` are one directory."""
+    if not (stored / "RULES").exists():
+        pytest.skip("This file system tells RULES from rules.")
     with pytest.raises(ValueError, match="--out overlaps the input of source 'rules'"):
-        _main(stored, "elsewhere/report.json", out="rules/run")
+        _main(stored, "RULES/run")
+    assert not (stored / "rules/run").exists()
+
+
+def test_two_names_of_one_directory_overlap(stored, monkeypatch):
+    """The same check where the file system does tell the spellings apart."""
+    rules, other = stored / "rules", stored / "RULES-alias"
+    other.mkdir()
+    same = type(stored).samefile
+    names = {rules: rules, other: rules}
+    monkeypatch.setattr(
+        type(stored),
+        "samefile",
+        lambda self, path: same(names.get(self, self), names.get(path, path)),
+    )
+    for run, source in ((other / "run", rules), (other, rules / "rule.yaml")):
+        with pytest.raises(ValueError, match="--out overlaps the input"):
+            report.check_apart(run, {"rules": source})
+    report.check_apart(stored / "run", {"rules": rules})
+
+
+@pytest.mark.parametrize("kind", ["file", "directory", "link", "dangling link"])
+def test_an_earlier_report_is_refused_before_any_work(stored, no_work, capsys, kind):
+    path = stored / "run" / report.REPORT
+    if kind == "file":
+        path.write_text("an earlier report")
+    elif kind == "directory":
+        path.mkdir()
+    else:
+        path.symlink_to(stored / ("facts.jsonl" if kind == "link" else "missing"))
+    before = _files(stored)
+    with pytest.raises(SystemExit) as error:
+        _main(stored)
+    assert error.value.code == 2
+    assert "already exists. Move it first." in capsys.readouterr().err
     assert _files(stored) == before
 
 
@@ -210,7 +221,6 @@ def test_a_repeated_source_name_is_refused_before_any_work(stored, no_work, caps
                 *("--out", str(stored / "run")),
                 *("--source", f"facts={stored / 'facts.jsonl'}"),
                 *("--source", f"facts={stored / 'rules'}"),
-                *("--output", str(stored / "run/be-money.json")),
             ]
         )
     assert error.value.code == 2
@@ -218,18 +228,11 @@ def test_a_repeated_source_name_is_refused_before_any_work(stored, no_work, caps
     assert _files(stored) == before
 
 
-def test_every_file_a_build_writes_is_a_refused_name(tmp_path):
-    # Read from the shared CLI, so a new build output fails here until it is listed.
-    source = inspect.getsource(cli)
-    calls = re.findall(
-        r'_destination\(\s*(?:out|output),\s*(f?"[^"]+"|[A-Z_]+)', source
-    )
-    assert len(calls) == source.count("_destination(") - 1  # all but its definition
-    names = set(calls) - {"_STORE", "EXPORT_FILENAME"} | {f'"{cli.EXPORT_FILENAME}"'}
-    for call in names:
-        name = call.lstrip("f").strip('"').replace("{node_id}", "be.create")
-        with pytest.raises(ValueError, match="the name of a build output"):
-            report.report_destination(tmp_path / name, tmp_path, {})
+def test_no_build_file_has_the_report_name():
+    # A build writes fixed names, and one be.<node> file for each node artifact.
+    assert f'"{report.REPORT}"' not in inspect.getsource(cli)
+    assert report.REPORT != cli.EXPORT_FILENAME
+    assert not report.REPORT.startswith(("be.", "checkpoint-"))
     nodes = compose.load_transport_spec("be")["resources"]["transport_graph"]["nodes"]
     assert all(row["id"].startswith("be.") for row in nodes)
 
@@ -261,32 +264,43 @@ def fake_run(monkeypatch):
     return during
 
 
-@pytest.mark.parametrize("output", ["run/be-money.json", "elsewhere/new/report.json"])
-def test_a_safe_output_adds_only_the_report(stored, fake_run, output):
+def test_the_report_is_the_only_new_file(stored, fake_run):
     before = _files(stored)
-    assert _main(stored, output) == 0
+    assert _main(stored) == 0
     after = _files(stored)
-    written = json.loads(after.pop(output))
+    written = json.loads(after.pop(f"run/{report.REPORT}"))
     assert written.pop("spec_resource_hashes") == {"money_normalization.json": "toy"}
     assert written == report.money_report(*_tables(), _COLUMNS)
-    after.pop("elsewhere/new", None)
     assert after == before
 
 
 def test_a_file_that_appears_during_the_run_is_kept(stored, fake_run):
-    path = stored / "run/be-money.json"
+    path = stored / "run" / report.REPORT
     fake_run.append(lambda: path.write_text("someone else's"))
-    with pytest.raises(ValueError, match="appeared during the run"):
-        _main(stored, "run/be-money.json")
+    with pytest.raises(FileExistsError):
+        _main(stored)
     assert path.read_text() == "someone else's"
 
 
-def test_a_failed_write_leaves_no_partial_report(stored, fake_run, monkeypatch):
-    def refuse(self, target):
-        raise OSError("toy failure")
+def test_a_link_that_appears_during_the_run_is_not_followed(stored, fake_run):
+    path = stored / "run" / report.REPORT
+    fake_run.append(lambda: path.symlink_to(stored / "missing"))
+    with pytest.raises(FileExistsError):
+        _main(stored)
+    assert not (stored / "missing").exists()
 
-    before = _files(stored)
-    monkeypatch.setattr("pathlib.Path.replace", refuse)
-    with pytest.raises(OSError, match="toy failure"):
-        _main(stored, "run/be-money.json")
-    assert _files(stored) == before
+
+def test_two_writers_keep_the_first_report(tmp_path):
+    """Nothing is checked before the open, so there is no gap to race through."""
+    path = tmp_path / report.REPORT
+    report.write_report({"writer": 1}, path)
+    with pytest.raises(FileExistsError):
+        report.write_report({"writer": 2}, path)
+    assert json.loads(path.read_text()) == {"writer": 1}
+
+
+def test_a_report_that_cannot_be_rendered_leaves_no_file(tmp_path):
+    path = tmp_path / report.REPORT
+    with pytest.raises(TypeError):
+        report.write_report({"amount": object()}, path)
+    assert not path.exists()
