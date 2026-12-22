@@ -302,7 +302,8 @@ in the loader's order:
 | `tax_unit` | one per constructed tax unit | `TAX_ID`, ascending from 1 |
 | `spm_unit` | one per SPM unit, indexed by `SPM_ID` | the SPM columns, from the unit's first person row |
 
-- **Missing values.** Empty fields are 0.
+- **Missing values.** Empty or `NA` fields are 0, in identifier columns too,
+  as in the loader.
 - **Optional columns.** An optional person column the file lacks (a `NOW_*`
   coverage recode or `PTOTVAL`) is added as zeros. Any other missing column
   refuses the build and names the column.
@@ -310,10 +311,19 @@ in the loader's order:
   files that publish it. For income year 2025 it is omitted, not zero-filled.
 - **`TAX_ID`.** `CENSUS_TAX_ID` keeps Census's tax unit, and `TAX_ID` is the
   constructed one.
-- **Dtypes.** Text columns are stored as object columns, as the loader stored
-  them. Every other column and index must have a NumPy dtype: the writer
-  refuses an extension dtype (a nullable Boolean, say) before it writes
-  anything.
+- **Family key.** `family` keeps the loader's key, `FH_SEQ * 10 + FFPOS`
+  matched to `PH_SEQ * 10 + PF_SEQ`, so it selects the loader's rows. The key
+  assumes one-digit family positions: household 47's family 1 and household
+  46's family 11 share key 471. Where both families have persons, the key
+  keeps the same rows as matching (household, family) pairs. Where only one
+  has, the key would keep the other too, a family with no person, so the
+  builder refuses the records. The income-year 2025 file has one shared key,
+  and both of its families have persons.
+- **Dtypes.** Text columns and a text index are stored as `object`, as the
+  loader stored them. Before writing anything, the writer refuses a table
+  the loader could not have written: a non-NumPy dtype (a nullable Boolean,
+  say), a missing value, or an `object` column holding anything but `str`
+  and `int`. So it cannot store a Frame's own column types.
 
 ### Tax units
 
@@ -390,19 +400,6 @@ loader's column types in two places where pandas 3 would differ:
 - **Text columns.** They are stored as `object` columns, and a text index as
   an `object` index. A column in pandas 3's string dtype would be stored as a
   one-dimensional block.
-
-An identifier keeps its CSV text exactly, with one exception the loader
-shared: an empty or `NA` field is read as missing and filled with 0.
-
-The writer takes only tables the loader could have written: NumPy dtypes, no
-missing values, and `object` columns of `str` and `int`. It refuses anything
-else before writing, so it cannot store a Frame's own column types.
-
-The `family` table keeps the loader's key, `FH_SEQ * 10 + FFPOS` matched to
-`PH_SEQ * 10 + PF_SEQ`, so it selects the loader's rows. The key assumes
-one-digit family positions: household 47's family 1 and household 46's
-family 11 would share key 471. The builder refuses records on which two
-different (household, family) pairs share a key.
 
 ### Comparing with a pinned file
 

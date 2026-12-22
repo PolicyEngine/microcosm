@@ -31,8 +31,8 @@ order:
 ``family``
     The Census family rows whose ``FH_SEQ * 10 + FFPOS`` matches some person's
     ``PH_SEQ * 10 + PF_SEQ``. All columns, missing values filled with 0. The
-    key assumes one-digit family positions, so records on which two
-    (household, family) pairs share a key are refused.
+    key assumes one-digit family positions, so records on which it would
+    keep a family with no person are refused.
 ``household``
     The Census household rows whose ``H_SEQ`` matches some person's
     ``PH_SEQ``. All columns, missing values filled with 0.
@@ -943,31 +943,41 @@ class AsecProcessedTables:
             yield key, getattr(self, key)
 
 
-def _refuse_ambiguous_family_keys(person: pd.DataFrame, family: pd.DataFrame) -> None:
-    """Refuse records on which the loader's family key names two families.
+def _refuse_family_key_misselection(person: pd.DataFrame, family: pd.DataFrame) -> None:
+    """Refuse records on which the loader's family key keeps a family with no
+    person.
 
     The loader kept the family rows whose ``FH_SEQ * 10 + FFPOS`` is some
-    person's ``PH_SEQ * 10 + PF_SEQ``, which assumes one-digit family
-    positions: household 47's family 1 and household 46's family 11 share
-    key 471. The builder keeps the key, so it selects the loader's rows, and
-    refuses records on which two different (household, family) pairs share
-    one.
+    person's ``PH_SEQ * 10 + PF_SEQ``. The key assumes one-digit family
+    positions: household 47's family 1 and household 46's family 11 share key
+    471. Where both have persons, the key keeps the same rows as matching the
+    (household, family) pairs, and the builder keeps the loader's rows. Where
+    only one has, the key would also keep the other, a family with no person,
+    so the builder refuses the records instead.
     """
 
-    pairs = pd.concat(
-        [
-            person[["PH_SEQ", "PF_SEQ"]].set_axis(["household", "family"], axis=1),
-            family[["FH_SEQ", "FFPOS"]].set_axis(["household", "family"], axis=1),
-        ],
-        ignore_index=True,
-    ).drop_duplicates()
-    keys = pairs["household"] * 10 + pairs["family"]
-    shared = sorted(set(keys[keys.duplicated(keep=False)].tolist()))
-    if shared:
+    people = pd.MultiIndex.from_frame(
+        person[["PH_SEQ", "PF_SEQ"]].astype(np.int64).drop_duplicates()
+    )
+    pairs = pd.MultiIndex.from_frame(family[["FH_SEQ", "FFPOS"]].astype(np.int64))
+    by_key = (
+        (family["FH_SEQ"] * 10 + family["FFPOS"])
+        .isin(person["PH_SEQ"] * 10 + person["PF_SEQ"])
+        .to_numpy()
+    )
+    without_person = by_key & ~pairs.isin(people)
+    if without_person.any():
+        keys = sorted(
+            {
+                int(household) * 10 + int(position)
+                for household, position in pairs[without_person]
+            }
+        )
         raise ValueError(
-            f"{len(shared)} family key(s) FH_SEQ * 10 + FFPOS name more than one "
-            f"(household, family) pair, so the loader's family selection is "
-            f"ambiguous (first keys {shared[:10]})."
+            f"{int(without_person.sum())} family row(s) share a family key "
+            "FH_SEQ * 10 + FFPOS with another household's family but have no "
+            "person of their own, so the loader's key would keep them "
+            f"(first keys {keys[:10]})."
         )
 
 
@@ -1037,7 +1047,7 @@ def build_asec_processed_tables(
         person["TAX_ID"] = tax_ids
 
         family = _read_census_csv(archive_file, members["family"])
-        _refuse_ambiguous_family_keys(person, family)
+        _refuse_family_key_misselection(person, family)
         person_family_id = person["PH_SEQ"] * 10 + person["PF_SEQ"]
         family = family[
             (family["FH_SEQ"] * 10 + family["FFPOS"]).isin(person_family_id)

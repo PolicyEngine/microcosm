@@ -430,6 +430,23 @@ def test_build_refuses_an_archive_missing_a_member(tmp_path: Path) -> None:
         build_asec_processed_tables(path, 2024, pins=pins)
 
 
+def test_build_refuses_a_family_key_that_would_keep_a_family_with_no_person(
+    tmp_path: Path,
+) -> None:
+    """Household 10's family 11 has no person, but its key 111 is household
+    11's family 1's, so the loader's key would keep it."""
+
+    person = _person_file(_cases(), 2024)
+    family = _family_file(person)
+    family = pd.concat(
+        [family, family.iloc[[-1]].assign(FH_SEQ=10, FFPOS=11)], ignore_index=True
+    )
+    path = tmp_path / "asecpub25csv.zip"
+    pins = _write_archive(path, 2024, person, family=family)
+    with pytest.raises(ValueError, match=r"first keys \[111\]"):
+        build_asec_processed_tables(path, 2024, pins=pins)
+
+
 def test_resolve_uses_the_education_cache(archive_2024, monkeypatch) -> None:
     path, pins, _ = archive_2024
     monkeypatch.setitem(ASEC_EDUCATION_ASSISTANCE_ARCHIVES, 2024, pins)
@@ -1048,15 +1065,19 @@ def test_column_refusals_name_the_columns_not_households() -> None:
     assert "households" not in str(refused.value)
 
 
-def test_an_ambiguous_family_key_is_refused() -> None:
+def test_a_family_key_that_would_keep_a_family_with_no_person_is_refused() -> None:
     """Household 47's family 1 and household 46's family 11 share the
-    loader's key 471."""
+    loader's key 471. Where both have persons the key keeps the right rows,
+    as in the income-year 2025 file; where only one has, it would also keep
+    the other."""
 
-    person = pd.DataFrame({"PH_SEQ": [47, 46], "PF_SEQ": [1, 2]})
     family = pd.DataFrame({"FH_SEQ": [47, 46, 46], "FFPOS": [1, 2, 11]})
-    with pytest.raises(ValueError, match=r"first keys \[471\]"):
-        aps._refuse_ambiguous_family_keys(person, family)
-    aps._refuse_ambiguous_family_keys(person, family.iloc[:2])
+    one = pd.DataFrame({"PH_SEQ": [47, 46], "PF_SEQ": [1, 2]})
+    with pytest.raises(ValueError, match=r"1 family row\(s\).*first keys \[471\]"):
+        aps._refuse_family_key_misselection(one, family)
+    both = pd.DataFrame({"PH_SEQ": [47, 46, 46], "PF_SEQ": [1, 2, 11]})
+    aps._refuse_family_key_misselection(both, family)
+    aps._refuse_family_key_misselection(one, family.iloc[:2])
 
 
 def test_interleaved_households_are_counted_and_keep_their_own_units() -> None:
