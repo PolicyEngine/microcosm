@@ -1676,8 +1676,9 @@ LINEAGE=./modal-runs/$R/compare-lineage.json
     --reference docs/us-modal-stage-route-a-base-local-reference.json \
     --run-context "$CONTEXT" > "$LINEAGE"
   mkdir -p "$RUN/base-out"
-  # -R: the base writes its gate battery report in base-out/gate_battery/,
-  # and the receipt lists it with the rest of base-out.
+  # -R: copy anything under base-out, the base's check results file
+  # (base-out/check_results.json) included, which the receipt lists with the
+  # rest of base-out.
   cp -pR ./modal-runs/$R/state/base-out/* "$RUN/base-out/"
   # The copies, in place, against the receipt (COMPLETED only, nothing extra).
   python3 tools/modal_us_stage_plan.py verify-receipt "$RECEIPT" \

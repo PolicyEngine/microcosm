@@ -78,7 +78,7 @@ from microcosm.build.us_runtime.target_compilation_pool import (
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_acs_local_release_tool import (
-    armed_local_gate_battery,
+    open_local_check_run,
 )
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import load_tool_module
 from test_support.microcosm_build.us_pool_stand_ins import (
@@ -336,9 +336,9 @@ class _TakeUpRuns:
         log_directory = self.tmp_path / f"engine-log-{label}"
         log_directory.mkdir()
         self.monkeypatch.setenv(CALL_LOG, str(log_directory))
-        # Materialize arms the gate battery the step's signal check goes
-        # through (microcosm#1585 item 11); each run here arms its own.
-        with armed_local_gate_battery(self.module, self.tmp_path / f"gates-{label}"):
+        # Materialize opens the check run the step's signal check goes
+        # through (microcosm#2172); each run here opens its own.
+        with open_local_check_run(self.module, self.tmp_path / f"gates-{label}"):
             result, receipt = self.module._with_local_ssi_medicaid_take_up(
                 self.frame(),
                 seed=5,
@@ -1072,11 +1072,9 @@ class _SnapTakeUpRuns:
         log_directory = self.tmp_path / f"snap-engine-log-{label}"
         log_directory.mkdir()
         self.monkeypatch.setenv(CALL_LOG, str(log_directory))
-        # Materialize arms the gate battery the step's signal check goes
-        # through (microcosm#1585 item 11); each run here arms its own.
-        with armed_local_gate_battery(
-            self.module, self.tmp_path / f"snap-gates-{label}"
-        ):
+        # Materialize opens the check run the step's signal check goes
+        # through (microcosm#2172); each run here opens its own.
+        with open_local_check_run(self.module, self.tmp_path / f"snap-gates-{label}"):
             result, receipt = self.module._with_local_snap_take_up(
                 self.frame(),
                 seed=5,
@@ -1374,10 +1372,10 @@ class _AllSteps:
         )
         frame = self.frame()
         receipts = {}
-        # Each step hands its signal check to the build's configured set of
-        # checks, which materialize sets up (microcosm#1585 item 11). A set
-        # evaluates each check once, so each run here gets its own.
-        with armed_local_gate_battery(
+        # Materialize opens the check run each step's signal check goes
+        # through (microcosm#2172). A check run runs each stage once, so
+        # each run here opens its own.
+        with open_local_check_run(
             self.module, self.tmp_path / f"all-steps-gates-{label}"
         ):
             for step, assign, targets in (
@@ -1672,7 +1670,7 @@ def test_an_aca_run_whose_batches_leave_tax_units_without_a_row_is_refused(
     ineligible (review of PR #2236)."""
 
     steps = _AllSteps(monkeypatch, tmp_path)
-    with armed_local_gate_battery(steps.module, tmp_path / "gates"):
+    with open_local_check_run(steps.module, tmp_path / "gates"):
         frame, _ = steps.module._with_local_ssi_medicaid_take_up(
             steps.frame(),
             seed=5,
@@ -1778,7 +1776,7 @@ def test_a_local_aca_run_gives_the_national_aca_source_input_table(
     the SSI and Medicaid step."""
 
     steps = _AllSteps(monkeypatch, tmp_path)
-    with armed_local_gate_battery(steps.module, tmp_path / "gates"):
+    with open_local_check_run(steps.module, tmp_path / "gates"):
         frame, _ = steps.module._with_local_ssi_medicaid_take_up(
             steps.frame(),
             seed=5,

@@ -8,10 +8,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.check_registry import check_bindings
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.gate_battery import EvidenceContext, GateStatus, evaluate_phase
 from microcosm.build.uk_runtime import calibration_run
-from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
 from microcosm.build.uk_runtime.cgt_projection import (
     UK_CGT_EXEMPT_AMOUNT_PARAMETER,
     UK_CGT_GAINS_GROWTH_PARAMETER,
@@ -234,7 +234,7 @@ def _outcome(frame, artifacts):
         load_country_spec("uk").gates,
         "calibration.end",
         EvidenceContext(frame=frame, artifacts=artifacts),
-        registry=UK_GATE_REGISTRY,
+        registry=check_bindings("uk"),
     )
     return battery, next(o for o in battery.outcomes if o.entry.id == GATE_ID)
 
@@ -298,7 +298,7 @@ def test_binding_names_the_year_the_pins_do_not_cover() -> None:
         for year, amount in parameters["expected_exempt_amount_by_year"].items()
         if year != "2030"
     }
-    binding = UK_GATE_REGISTRY["cgt_projection_entrants"]
+    binding = check_bindings("uk")["uk_cgt_projection_entrants"]
     context = EvidenceContext(
         frame=_frame([2_000.0], [1.0]),
         artifacts={UK_CGT_PROJECTION_ARTIFACT_KEY: _pinned_projection()},
@@ -311,7 +311,7 @@ def test_binding_names_the_year_the_pins_do_not_cover() -> None:
 
 def test_manifest_entry_and_bound_are_the_reviewed_ones() -> None:
     entry = manifest_entry()
-    assert entry.gate == "cgt_projection_entrants"
+    assert entry.gate == "uk_cgt_projection_entrants"
     assert entry.phase == "calibration.end"
     assert entry.criticality == "release_blocking"
     assert entry.evidence_absent_blocks is True
@@ -343,7 +343,7 @@ def test_manifest_entry_and_bound_are_the_reviewed_ones() -> None:
         "bound_size_band_lower_bound": 3_000,
     }
     assert GATE_ID in uk_part_ids("calibration")
-    binding = UK_GATE_REGISTRY["cgt_projection_entrants"]
+    binding = check_bindings("uk")["uk_cgt_projection_entrants"]
     assert binding.artifact_keys == frozenset({UK_CGT_PROJECTION_ARTIFACT_KEY})
     assert binding.parameter_keys == frozenset(entry.parameters)
     facts = load_hmrc_cgt_conditioning_facts(HMRC_CGT_CONDITIONING_RESOURCE)

@@ -867,7 +867,7 @@ def test_stage_transform_refuses_sha_mismatched_tab(tmp_path) -> None:
         was_tab_path=tab,
     )
 
-    with pytest.raises(ValueError, match="hashes to"):
+    with pytest.raises(ValueError, match="sha256 differs from the registered pin"):
         transform(_frame())
 
 

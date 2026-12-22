@@ -1,7 +1,7 @@
 [project]
 name = "microcosm-diagnostics"
 version = "0.1.0"
-description = "Typed schemas, validation, and atomic writing for Microcosm calibration diagnostics"
+description = "Typed schemas and validation for Microcosm calibration diagnostics, check results and verification reports, and atomic writing of calibration diagnostics"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

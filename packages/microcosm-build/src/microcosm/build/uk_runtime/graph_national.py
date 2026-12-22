@@ -85,6 +85,7 @@ from microcosm.graph import (
 )
 from microcosm.graph.canonical import canonical_json
 
+from ..check_registry import check_bindings
 from . import (
     calibration_run,
     full_measure,
@@ -96,7 +97,7 @@ from . import (
     national_doctrine,
 )
 from . import support_floor as support_floor_rules
-from .battery_bindings import UK_GATE_REGISTRY, uk_gate_registry_modules
+from .battery_bindings import uk_gate_registry_modules
 from .cgt_projection import UK_CGT_PROJECTION_ARTIFACT_KEY
 from .content_identity import uk_frame_content_identity
 from .diagnostics import uk_target_geography_levels
@@ -760,6 +761,7 @@ class UKNationalProblemKernel(_NationalKernel):
 
     def implementation_hash(self) -> str:
         import microcosm.calibrate.monetary_binding as monetary_binding
+        from microcosm.diagnostics import check_constants
         from microcosm.frame import materialize as frame_materialize
         from microcosm.frame import shared_columns as frame_shared_columns
         from microcosm.frame import table_copies as frame_table_copies
@@ -818,6 +820,7 @@ class UKNationalProblemKernel(_NationalKernel):
                         national_frame,
                         uc_target_measurements,
                         gate_battery,
+                        check_constants,
                         monetary_binding,
                         frame_materialize,
                         frame_shared_columns,
@@ -1176,6 +1179,7 @@ class UKNationalGateKernel(_NationalKernel):
         import microcosm.calibrate.registry as calibrate_registry
         import microcosm.calibrate.solve as calibrate_solve
         import microcosm.calibrate.target as calibrate_target
+        from microcosm.diagnostics import check_constants
         from microcosm.frame import table_copies as frame_table_copies
 
         from .. import declared_registers, gate_battery, gates
@@ -1215,6 +1219,7 @@ class UKNationalGateKernel(_NationalKernel):
                         type(self),
                         sys.modules[__name__],
                         gate_battery,
+                        check_constants,
                         battery_bindings,
                         calibration_run,
                         weighted_integrity,
@@ -1306,7 +1311,7 @@ class UKNationalGateKernel(_NationalKernel):
             gates,
             stage,
             EvidenceContext(frame=frame, artifacts=artifacts),
-            registry=UK_GATE_REGISTRY,
+            registry=check_bindings("uk"),
         )
         blocking = report.blocking_outcomes(release_candidate=False)
         report_payload = gate_phase_report_payload(report, gates=gates)
@@ -1591,7 +1596,7 @@ def replay_uk_national_gate_battery(
         # covers the eight entries and must never make a shippability claim;
         # shippability comes only from the release-cut certification.
         release_candidate=False,
-        registry=UK_GATE_REGISTRY,
+        registry=check_bindings("uk"),
         release_evidence={"calibration_diagnostics_sha256": diagnostics_sha256},
     )
     battery.record_phase(report)
@@ -1684,7 +1689,7 @@ def replay_uk_dense_gate_battery(
         release_id=release_id or UK_DENSE_UNBOUND_RELEASE_ID,
         report_path=report_path,
         release_candidate=release_candidate,
-        registry=UK_GATE_REGISTRY,
+        registry=check_bindings("uk"),
     )
     battery.record_phase(GatePhaseReport(stage, projected))
     battery.enforce(stage, mode=BlockingMode.MARKS_ARTIFACT)

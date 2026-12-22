@@ -29,9 +29,9 @@ from test_support.microcosm_build.us_acs_local_esi_premiums import (
     raw_acs,
 )
 from test_support.microcosm_build.us_acs_local_release_tool import (
-    armed_local_gate_battery,
     load_staging_builder_module,
     load_tool_module,
+    open_local_check_run,
 )
 
 TAKE_UP = "takes_up_aca_if_eligible"
@@ -126,9 +126,9 @@ def test_the_stage_runs_on_the_real_engine_and_meets_the_cms_residuals(
     # unit takes up, which measures each state's donor contribution and ACS
     # capacity with the engine.
     huge = _tables(staged, {CMS: 1e9, UNSUBSIDIZED_TABLE: 1e9})
-    # Materialize arms the gate battery the stage's grade goes through
-    # (microcosm#1585 item 11); each run here arms its own.
-    with armed_local_gate_battery(tool, tmp_path / "saturated"):
+    # Materialize opens the check run the stage's grade goes through
+    # (microcosm#2172); each run here opens its own.
+    with open_local_check_run(tool, tmp_path / "saturated"):
         _saturated, measured = tool._with_local_aca_take_up(
             staged,
             seed=3,
@@ -156,7 +156,7 @@ def test_the_stage_runs_on_the_real_engine_and_meets_the_cms_residuals(
         for name, by_state in rows.items()
     }
     # One batch this time: the donor contributions must not depend on it.
-    with armed_local_gate_battery(tool, tmp_path / "measured"):
+    with open_local_check_run(tool, tmp_path / "measured"):
         result, receipt = tool._with_local_aca_take_up(
             staged,
             seed=3,

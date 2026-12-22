@@ -591,14 +591,16 @@ class TestBelgianPackage:
         assert artifact["kind"] == "public_microdata"
         assert artifact["format"] == "hdf5"
         assert artifact["vintage"] == "2024"
-        assert artifact["locator"] == "populace_us_2024.h5"
-        assert artifact["revision"] == (
-            "populace-us-2024-buildp-sparse-rmloss100-cae8640-20260728T011454Z"
+        assert artifact["locator"] == (
+            "releases/microcosm-us-2024-national/"
+            "populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z/"
+            "microcosm_us_2024.h5"
         )
+        assert artifact["revision"] == "03f441158180d89646a2c0c20df16aa959bd8284"
         assert artifact["sha256"] == (
-            "48b9d479fb4fd1c3537f9383ce4697d130b6f618658409d74f6233c43b994c7e"
+            "e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864"
         )
-        assert artifact["size_bytes"] == 462915783
+        assert artifact["size_bytes"] == 2594251268
         repository = artifact["repository"]
         assert repository["provider"] == "huggingface"
         assert repository["owner"] == "policyengine"
@@ -1993,19 +1995,31 @@ class TestUKGatesManifest:
         ):
             entry = entries[gate_id]
             assert entry.phase == "spine.transferred"
-            assert entry.gate == "enum_domain"
+            assert entry.gate == "uk_enum_domain"
             assert entry.parameters == {"columns": (column,)}
             assert entry.criticality == "release_blocking"
         assert "uk_local_brma_enum_domain" in entries["uk_brma_enum_domain"].notes
         ladder = entries["uk_geography_ladder"]
-        assert (ladder.gate, ladder.phase) == ("spine_agreement", "spine.transferred")
+        assert (ladder.gate, ladder.phase) == (
+            "uk_spine_agreement",
+            "spine.transferred",
+        )
         assert ladder.population_fact_check is True
 
-    def test_gate_names_are_country_neutral(self, manifest) -> None:
+    def test_every_check_name_carries_the_country_prefix(self, manifest) -> None:
+        """Each UK entry names a UK check, ``uk_<name>``, and says which
+        receipt check or coverage mode it runs by that name alone, never by a
+        ``check`` parameter."""
+
         by_id = {gate.id: gate.gate for gate in manifest.gates}
-        # The legacy name the bindings re-mint to the shared vocabulary.
-        assert by_id["uk_release_input_coverage"] == "release_input_coverage"
-        assert not any(name.startswith("uk_") for name in by_id.values())
+        assert all(name.startswith("uk_") for name in by_id.values())
+        assert by_id["uk_release_input_coverage"] == "uk_release_input_coverage"
+        assert (
+            by_id["uk_release_input_coverage_manifest_current"]
+            == "uk_release_input_coverage_manifest_current"
+        )
+        assert by_id["uk_stage_uc_take_up"] == "uk_stage_uc_take_up"
+        assert not any("check" in gate.parameters for gate in manifest.gates)
 
     def test_thresholds_match_the_schema4_manifest(self, manifest) -> None:
         params = {gate.id: gate.parameters for gate in manifest.gates}
@@ -2039,7 +2053,10 @@ class TestUKGatesManifest:
             "nhs_spending_total",
         ]
         energy_rake = params["uk_stage_lcfs_consumption_energy_rake"]
-        assert energy_rake["check"] == "energy_rake"
+        checks = {gate.id: gate.gate for gate in manifest.gates}
+        assert checks["uk_stage_lcfs_consumption_energy_rake"] == (
+            "uk_stage_energy_rake"
+        )
         assert list(energy_rake["margins"]) == [
             "income",
             "tenure",
@@ -2244,13 +2261,6 @@ class TestRefusals:
         files["checks.json"]["country"] = "yy"
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="declares country 'yy'"):
-            load_country_spec(package_dir)
-
-    def test_unknown_gate_function_is_refused(self, tmp_path) -> None:
-        files = _minimal_package()
-        files["checks.json"]["checks"][0]["check"] = "vibes"
-        package_dir = _write_package(tmp_path, files)
-        with pytest.raises(ValueError, match="unknown gate function 'vibes'"):
             load_country_spec(package_dir)
 
     def test_non_bool_evidence_absent_blocks_is_refused(self, tmp_path) -> None:
