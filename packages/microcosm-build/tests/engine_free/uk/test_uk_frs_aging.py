@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -16,6 +18,13 @@ from microcosm.build.uk_runtime.frs_pool import (
 from microcosm.build.uk_runtime.frs_release import load_uk_frs_releases
 from microcosm.build.uk_runtime.frs_spine import REGION_MAP, TENURE_MAP
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
+from test_support.microcosm_build.fragmented_tables import (
+    fragmentation_warning_messages,
+    with_fragmented_table,
+)
+from test_support.microcosm_build.frame_contents import (
+    unchanged_columns_in_other_memory,
+)
 
 _THREE = ("2022_23", "2023_24", "2024_25")
 
@@ -310,6 +319,27 @@ def test_housing_benefit_ages_with_its_households_rent() -> None:
     )
     assert benefit_factor.tolist() == pytest.approx(rent_factor.tolist())
     assert not {"region", "tenure_type"} & set(person.columns)
+
+
+def test_lending_household_keys_shares_the_columns_of_the_table() -> None:
+    frame = with_fragmented_table(_pooled_frame(uk_frs_pool(_THREE)), "person")
+    person = frame.table("person")
+    before = person.copy(deep=True)
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        keyed, _, lent = frs_aging._lend_household_keys(
+            "person",
+            person,
+            frame.table("household"),
+            frs_aging.uk_frs_aging_declaration("person"),
+        )
+
+    assert lent == ("region", "tenure_type")
+    assert set(keyed.columns) == {*person.columns, *lent}
+    assert unchanged_columns_in_other_memory(keyed, person) == []
+    assert fragmentation_warning_messages(recorded) == []
+    pd.testing.assert_frame_equal(person, before, check_exact=True)
 
 
 def test_one_frs_year_is_returned_unchanged() -> None:

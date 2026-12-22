@@ -36,7 +36,11 @@ from microcosm.build.uk_runtime.national_frame import (
     uk_time_period,
     validate_uk_national_frame,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 #: policyengine-uk's Warm Home Discount receipt draw, a stored input: a
 #: uniform on [0, 1) keyed on the household's own id (microcosm#1815).
@@ -61,14 +65,15 @@ class UKFRSHouseholdDrawsStageTransform:
         return FRS_HOUSEHOLD_DRAW_OUTPUT_COLUMNS
 
 
+@fragmentation_warnings_silenced()
 def add_frs_household_draws(frame: Frame) -> Frame:
-    household = frame.table("household").copy()
+    household = copy_for_pandas_writes(frame.table("household"))
     derived = derive_frs_household_draws(household)
     for column in FRS_HOUSEHOLD_DRAW_OUTPUT_COLUMNS:
         household[column] = derived[column].to_numpy()
     result = uk_national_frame(
-        person=frame.table("person").copy(),
-        benunit=frame.table("benunit").copy(),
+        person=frame.table("person"),
+        benunit=frame.table("benunit"),
         household=household,
         time_period=uk_time_period(frame),
         weight_kind=uk_household_weight_kind(frame),
