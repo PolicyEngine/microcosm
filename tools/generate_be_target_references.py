@@ -34,12 +34,22 @@ from microcosm.build.ledger_artifact import (
     validate_chronicle_feed_pin,
 )
 from microcosm.build.ledger_targets import fact_matches_selector
+from microcosm.build.spec_engine import load_yaml12_file
 
 SPEC = (
     Path(__file__).resolve().parents[1]
     / "packages/microcosm-build/src/microcosm/build/be"
 )
-POLICY_YEAR = 2026
+# The bundle holds the one policy year. build_be_transport_graph.policy_year()
+# reads the same field, with the same loader and the same refusal.
+POLICY_YEAR = load_yaml12_file(SPEC / "spec/bundle.yaml")["dataset_run"][
+    "target_period"
+]
+if type(POLICY_YEAR) is not int:
+    raise ValueError(
+        "spec/bundle.yaml dataset_run.target_period must be an integer year, "
+        f"not {POLICY_YEAR!r}."
+    )
 METHOD_CARD_STATUS = "proposed_pending_d1902"
 REGIONS = {
     "BE1": "Brussels-Capital Region",
