@@ -1,6 +1,6 @@
 {
   "country": "be",
-  "fingerprint": "a73e7c67ffb4a62bd2004efde781742bdd91db518524133eea4189414f5daa9a",
+  "fingerprint": "061238802faa8e260598a791d0d223e2e6982f8bc41870e9265c6d8ecdac37ed",
   "gate_ids": [
     "calibration_per_family_fit",
     "national_and_nuts1_admin_aggregates",
@@ -44,7 +44,7 @@
     "chronicle_feed.json": "291d9858510ec80baac4536bf4f821f85966f57f0a72be700889bbfeed0a4f4e",
     "concept_mapping.json": "8263fc2502f810955527c15cbd21d44314ff5cee5ff618a4fb66ed1988767c94",
     "country_package.json": "de75d2f7d07e6cd3f94b230889b7b9fe64ff2c51e3ff0bf7b03acc7347ca8c8c",
-    "diagnostic_references.json": "071d4f26765f4972643fd0c984da29f0bf48cf6d14e9ce779366dc7fc62665cb",
+    "diagnostic_references.json": "03e750febe4eb2317c565c30670b5050937efc06431559dc24a049971faaca9e",
     "donor_profile.json": "d34f99270bb07fb996fb1bf8b8dfe45074941257f52e8a1751cb21d9c6798944",
     "earnings_bands.json": "42b41cb13add936a6f7899e6009ef267ffeb9462865c03b997b3058f0e376a48",
     "geography_assignment.json": "5836c532c550e90d2f21bb4708eddbaf283f0e07c7fc3253d79011b4ba9acb2b",
@@ -58,9 +58,9 @@
     "receipt_contract.json": "32fbd0494d3cc08867ecbe283579972b16457c034a9a247a78815600e2359cc2",
     "reference_aging.json": "fdedaa7e3d826f40e2f373d6859a3b1aaccd7e64fb73cb39d0133818231415a8",
     "reference_intervals.json": "81161ef2b478eed9f754b984ac5d44bf183dbefccb85b474e69f0a0a26035841",
-    "reference_inventory.json": "d7cd1196f3f5900ba551bb9ac0716c9550c1e63bf6816fa05ce371957cc109d2",
+    "reference_inventory.json": "6f3ff8169619d9552277288bbad62ac46a663aa85300a6d259b6551d29ecb00c",
     "reference_profiles.json": "29467fe33e5112eae11c7d97cddaacad62276c2872e778c4de9d3d8fe124e1fa",
-    "reference_selection.json": "2e3483831040c161d871b6e0d69a69b1c5a21e08ab3b697e7e668de652198fdb",
+    "reference_selection.json": "193f5b6948c90706c02367177a4df717308abab18105855deea51a5f4ee917ee",
     "release_contract.json": "ccf3ed4a1e982feef1297a4daa79809e87742052c4b9a253398d7b396a7f18ef",
     "scenarios.json": "084fc6f93df161de06285e58f9c8806db9c32c27da56c90d9ac9a37bdfe47abb",
     "source_stages.json": "7c80c105b9db653feae078faeb15ff10300043db93b791bad35193b604db42b2",
