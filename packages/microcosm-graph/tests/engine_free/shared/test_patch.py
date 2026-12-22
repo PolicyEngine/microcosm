@@ -1,0 +1,678 @@
+"""Storing a step's result shares the population's unchanged columns.
+
+``patch`` turns a kernel's result into the next population version. It builds
+the next frame with ``Frame.replace_tables`` from tables taken with
+``copy_for_pandas_writes``, so every column and table the step leaves alone
+keeps the memory of the incumbent population's, and pandas copies a column
+only when a write reaches it. These tests pin that contract:
+
+- storing one changed column, new weights or a frame mass record allocates at
+  most a fifth of the population's tables, measured with ``tracemalloc``;
+- a table pandas holds in more than 100 NumPy blocks is rebuilt once, which
+  costs one copy of that table and no copy of any other;
+- over 120 steps that each rewrite a different column of one table, the
+  memory the latest population holds stays within 2.2 copies of the table;
+- ``run_graph`` compares the shared columns and weight vectors of every
+  population it keeps once at the end of the run, so a ``ufunc.at`` write
+  into one, which read-only memory does not stop, fails the run, and it
+  compares nothing when the run keeps no population;
+- a stored population's tables refuse item writes, and a pandas write into a
+  later population's table leaves the earlier population's values as they
+  were.
+
+Synthetic frames only: no data file, no country package, no engine.
+"""
+
+from __future__ import annotations
+
+import gc
+import hashlib
+import tracemalloc
+import warnings
+from collections.abc import Callable
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from microcosm.frame import (
+    EntitySchema,
+    Frame,
+    SharedColumnChangedError,
+    WeightKind,
+    Weights,
+)
+from microcosm.graph.decl import (
+    Graph,
+    Node,
+    Owned,
+    Slice,
+    SourceRef,
+    StructuralDelta,
+    WeightUpdate,
+    compile_graph,
+)
+from microcosm.graph.executor import run_graph
+from microcosm.graph.kernel import (
+    Capabilities,
+    Determinism,
+    KernelContext,
+    KernelRegistry,
+    KernelResult,
+)
+from microcosm.graph.population import Population, patch
+from microcosm.graph.store import ContentStore
+from microcosm.graph.weight_update import weight_update_receipt
+
+#: The most a step that stores a changed column, new weights or a frame mass
+#: record may allocate above its input, as a share of the population's tables.
+ONE_STEP_SHARE = 0.2
+#: The most memory the latest population may hold after the column chain, in
+#: copies of the table the chain rewrites.
+CHAIN_HELD_COPIES = 2.2
+#: pandas warns of a fragmented table above this many blocks, and ``patch``
+#: rebuilds a table that holds more NumPy blocks than this.
+MOST_NUMPY_BLOCKS = 100
+
+PEOPLE = 20_000
+NUMBER_COLUMNS = 40
+SCHEMA = EntitySchema(group_entities=("household",))
+
+
+def _number_columns(
+    prefix: str, rows: int, count: int, generator: np.random.Generator
+) -> dict[str, np.ndarray]:
+    return {f"{prefix}{position}": generator.random(rows) for position in range(count)}
+
+
+def _person_table(
+    people: int, columns: int, generator: np.random.Generator
+) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "person_id": np.arange(people, dtype=np.int64),
+            "person_household_id": np.arange(people, dtype=np.int64) // 2,
+            "flag": pd.array(generator.random(people) < 0.5, dtype="boolean"),
+            "count": pd.array(np.arange(people) % 7, dtype="Int64"),
+            **_number_columns("person_value_", people, columns, generator),
+        }
+    )
+
+
+def _household_table(
+    households: int, columns: int, generator: np.random.Generator
+) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "household_id": np.arange(households, dtype=np.int64),
+            **_number_columns("household_value_", households, columns, generator),
+        }
+    )
+
+
+def _wide_population(
+    *, people: int = PEOPLE, person_columns: int = NUMBER_COLUMNS
+) -> Population:
+    """Two people a household, with ``person_columns`` number columns a person.
+
+    The household table has :data:`NUMBER_COLUMNS` number columns.
+    """
+
+    generator = np.random.default_rng(20261222)
+    households = people // 2
+    frame = Frame(
+        {
+            "person": _person_table(people, person_columns, generator),
+            "household": _household_table(households, NUMBER_COLUMNS, generator),
+        },
+        SCHEMA,
+        {"household": Weights(np.ones(households), WeightKind.DESIGN)},
+    )
+    return Population.from_frame(frame, "source")
+
+
+def _fragmented_population() -> Population:
+    """A population whose person table pandas holds in over 100 NumPy blocks.
+
+    A table read back from a checkpoint holds one block per column. Each
+    column inserted below is a block of its own, and ``Frame.adopt`` keeps the
+    table as it is given.
+    """
+
+    generator = np.random.default_rng(20261223)
+    households = PEOPLE // 2
+    person = _person_table(PEOPLE, 0, generator)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", pd.errors.PerformanceWarning)
+        for position in range(MOST_NUMPY_BLOCKS + 20):
+            person[f"person_value_{position}"] = generator.random(PEOPLE)
+    frame = Frame.adopt(
+        {
+            "person": person,
+            "household": _household_table(households, NUMBER_COLUMNS, generator),
+        },
+        SCHEMA,
+        {"household": Weights(np.ones(households), WeightKind.DESIGN)},
+    )
+    assert _numpy_block_count(frame.table("person")) > MOST_NUMPY_BLOCKS
+    return Population.from_frame(frame, "source")
+
+
+def _numpy_block_count(table: pd.DataFrame) -> int:
+    """How many of the blocks pandas holds ``table`` in hold NumPy arrays."""
+
+    return sum(isinstance(block.values, np.ndarray) for block in table._mgr.blocks)
+
+
+def _table_bytes(frame: Frame, entities: tuple[str, ...] | None = None) -> int:
+    return sum(
+        int(frame.table(entity).memory_usage(index=True, deep=True).sum())
+        for entity in (frame.entities if entities is None else entities)
+    )
+
+
+def _traced_peak[Result](run: Callable[[], Result]) -> tuple[int, Result]:
+    """The most memory ``run`` allocated at once above what it started with."""
+
+    gc.collect()
+    tracemalloc.start()
+    try:
+        started, _ = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        outcome = run()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    return peak - started, outcome
+
+
+def _rewrite(column: str) -> Node:
+    """An ordinary member of ``source`` that rewrites one person column."""
+
+    return Node(
+        f"rewrite_{column}",
+        "test@1",
+        inputs=(Slice("person", ("person_id",)),),
+        outputs=(Owned("person", column, "float64"),),
+        population="source",
+    )
+
+
+def _new_values(population: Population, column: str, offset: float) -> KernelResult:
+    person_ids = population.frame.table("person")["person_id"].to_numpy(copy=True)
+    values = np.linspace(offset, offset + 1.0, len(person_ids))
+    return KernelResult(
+        columns={("person", column): pd.Series(values, index=pd.Index(person_ids))}
+    )
+
+
+def _shares_memory(earlier: Frame, later: Frame, entity: str, column: str) -> bool:
+    return np.shares_memory(
+        earlier.table(entity)[column].to_numpy(), later.table(entity)[column].to_numpy()
+    )
+
+
+def _column_digest(frame: Frame, entity: str, column: str) -> str:
+    values = frame.table(entity)[column].to_numpy(copy=True)
+    return hashlib.sha256(values.tobytes()).hexdigest()
+
+
+# ----------------------------------------------------------------------
+# Memory a step needs while its result is stored
+# ----------------------------------------------------------------------
+
+
+def test_storing_one_changed_column_copies_no_table() -> None:
+    population = _wide_population()
+    node = _rewrite("person_value_3")
+    result = _new_values(population, "person_value_3", 7.0)
+    population_bytes = _table_bytes(population.frame)
+
+    peak, updated = _traced_peak(lambda: patch(population, node, result))
+
+    assert peak <= ONE_STEP_SHARE * population_bytes, (
+        f"Storing one column allocated {peak / population_bytes:.2f} times the "
+        "population's tables."
+    )
+    assert np.array_equal(
+        updated.frame.table("person")["person_value_3"].to_numpy(),
+        result.columns[("person", "person_value_3")].to_numpy(),
+    )
+    assert not _shares_memory(
+        population.frame, updated.frame, "person", "person_value_3"
+    )
+    for entity, column in (
+        ("person", "person_value_0"),
+        ("person", "flag"),
+        ("household", "household_value_0"),
+    ):
+        assert _shares_memory(population.frame, updated.frame, entity, column)
+
+
+def test_storing_a_masked_column_shares_the_rows_it_leaves_alone() -> None:
+    population = _wide_population()
+    node = Node(
+        "rewrite_flagged",
+        "test@1",
+        inputs=(Slice("person", ("flag",)),),
+        outputs=(Owned("person", "person_value_5", "float64", rows="flag"),),
+        population="source",
+    )
+    person = population.frame.table("person")
+    flagged = person["flag"].to_numpy(dtype=np.bool_, na_value=False)
+    flagged_ids = person["person_id"].to_numpy(copy=True)[flagged]
+    result = KernelResult(
+        columns={
+            ("person", "person_value_5"): pd.Series(
+                np.full(len(flagged_ids), -1.0), index=pd.Index(flagged_ids)
+            )
+        }
+    )
+    population_bytes = _table_bytes(population.frame)
+
+    peak, updated = _traced_peak(lambda: patch(population, node, result))
+
+    assert peak <= ONE_STEP_SHARE * population_bytes
+    stored = updated.frame.table("person")["person_value_5"].to_numpy()
+    incumbent = person["person_value_5"].to_numpy()
+    assert (stored[flagged] == -1.0).all()
+    assert np.array_equal(stored[~flagged], incumbent[~flagged])
+    assert _shares_memory(population.frame, updated.frame, "person", "person_value_6")
+
+
+def test_storing_a_new_column_appends_it_and_shares_the_others() -> None:
+    population = _wide_population()
+    node = Node(
+        "new_column",
+        "test@1",
+        inputs=(Slice("person", ("person_id",)),),
+        outputs=(Owned("person", "added", "float64"),),
+        population="source",
+    )
+    result = _new_values(population, "added", 3.0)
+    population_bytes = _table_bytes(population.frame)
+
+    peak, updated = _traced_peak(lambda: patch(population, node, result))
+
+    assert peak <= ONE_STEP_SHARE * population_bytes
+    person = updated.frame.table("person")
+    assert list(person.columns) == [
+        *population.frame.table("person").columns,
+        "added",
+    ]
+    assert updated.owners[("person", "added")] == "new_column"
+    assert _shares_memory(population.frame, updated.frame, "person", "person_value_0")
+
+
+def test_storing_new_weights_shares_every_table() -> None:
+    population = _wide_population()
+    node = Node(
+        "normalize",
+        "test@1",
+        structural=StructuralDelta.REWEIGHT,
+        base="source",
+        weights=WeightUpdate("household", "design", "scale every household"),
+        mass="declared",
+    )
+    frame = population.frame
+    before = frame.stratum_mass()
+    household_ids = frame.table("household")["household_id"].tolist()
+    result = KernelResult(
+        weights=Weights(frame.weights_for("household").values * 2.0, WeightKind.DESIGN),
+        receipt={
+            "weight_update": weight_update_receipt(household_ids),
+            "mass": {
+                "policy": "declared",
+                "before": float(before.sum()),
+                "after": float(before.sum()) * 2.0,
+                "stratum_before": {key: float(value) for key, value in before.items()},
+                "stratum_after": {
+                    key: float(value) * 2.0 for key, value in before.items()
+                },
+            },
+        },
+    )
+    population_bytes = _table_bytes(frame)
+
+    peak, updated = _traced_peak(lambda: patch(population, node, result))
+
+    assert peak <= ONE_STEP_SHARE * population_bytes
+    assert np.array_equal(
+        updated.frame.weights_for("household").values,
+        frame.weights_for("household").values * 2.0,
+    )
+    for entity in frame.entities:
+        for column in frame.table(entity).columns:
+            assert _shares_memory(frame, updated.frame, entity, str(column))
+
+
+def test_storing_a_frame_mass_record_shares_every_unchanged_column() -> None:
+    population = _wide_population()
+    node = _rewrite("person_value_8")
+    total = population.frame.weights_for("household").total
+    values = _new_values(population, "person_value_8", 2.0)
+    result = KernelResult(
+        columns=values.columns,
+        receipt={
+            "frame_mass_log_append": [
+                {
+                    "entity": "household",
+                    "old_total": total,
+                    "new_total": total,
+                    "declared_factor": 1.0,
+                    "reason": "conservation check",
+                }
+            ]
+        },
+    )
+    population_bytes = _table_bytes(population.frame)
+
+    peak, updated = _traced_peak(lambda: patch(population, node, result))
+
+    assert peak <= ONE_STEP_SHARE * population_bytes
+    assert len(updated.frame.mass_log) == len(population.frame.mass_log) + 1
+    assert updated.frame.mass_log[-1].reason == "conservation check"
+    assert _shares_memory(population.frame, updated.frame, "person", "person_value_0")
+    assert _shares_memory(
+        population.frame, updated.frame, "household", "household_value_0"
+    )
+
+
+def test_a_step_that_rebuilds_a_fragmented_table_copies_only_that_table() -> None:
+    population = _fragmented_population()
+    node = _rewrite("person_value_3")
+    result = _new_values(population, "person_value_3", 5.0)
+    person_bytes = _table_bytes(population.frame, ("person",))
+    population_bytes = _table_bytes(population.frame)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", pd.errors.PerformanceWarning)
+        peak, updated = _traced_peak(lambda: patch(population, node, result))
+
+    assert peak <= person_bytes + ONE_STEP_SHARE * population_bytes, (
+        f"The rebuild allocated {peak / person_bytes:.2f} times the person table."
+    )
+    stored = updated.frame.table("person")
+    assert _numpy_block_count(stored) <= len(
+        {dtype for dtype in stored.dtypes if isinstance(dtype, np.dtype)}
+    )
+    pd.testing.assert_frame_equal(
+        stored.drop(columns="person_value_3"),
+        population.frame.table("person").drop(columns="person_value_3"),
+    )
+    assert _shares_memory(
+        population.frame, updated.frame, "household", "household_value_0"
+    )
+
+
+def test_memory_held_after_120_column_rewrites_stays_within_two_tables() -> None:
+    steps = 120
+    tracemalloc.start()
+    try:
+        started, _ = tracemalloc.get_traced_memory()
+        population = _wide_population(people=2_000, person_columns=steps + 10)
+        person_bytes = _table_bytes(population.frame, ("person",))
+        largest_block_count = 0
+        for step in range(steps):
+            column = f"person_value_{step}"
+            result = _new_values(population, column, float(step))
+            population = patch(population, _rewrite(column), result)
+            del result
+            largest_block_count = max(
+                largest_block_count,
+                _numpy_block_count(population.frame.table("person")),
+            )
+        gc.collect()
+        held, _ = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert (held - started) <= CHAIN_HELD_COPIES * person_bytes, (
+        f"The latest population holds {(held - started) / person_bytes:.2f} "
+        "copies of the person table."
+    )
+    assert largest_block_count <= MOST_NUMPY_BLOCKS + 1
+    person = population.frame.table("person")
+    for step in range(steps):
+        assert person[f"person_value_{step}"].iloc[0] == float(step)
+
+
+def test_the_column_chain_shares_the_table_it_does_not_write() -> None:
+    population = _wide_population(people=2_000, person_columns=12)
+    first = population
+    for step in range(10):
+        column = f"person_value_{step}"
+        population = patch(
+            population, _rewrite(column), _new_values(population, column, step)
+        )
+    assert _shares_memory(first.frame, population.frame, "household", "household_id")
+    assert _shares_memory(
+        first.frame, population.frame, "household", "household_value_0"
+    )
+    assert _shares_memory(first.frame, population.frame, "person", "person_value_11")
+
+
+# ----------------------------------------------------------------------
+# Writes into a population's columns
+# ----------------------------------------------------------------------
+
+
+def test_a_stored_nullable_column_refuses_writes_through_to_numpy() -> None:
+    population = _wide_population(people=2_000)
+    updated = patch(
+        population,
+        _rewrite("person_value_1"),
+        _new_values(population, "person_value_1", 1.0),
+    )
+    flag = updated.frame.table("person")["flag"]
+    assert not flag.isna().any()
+    values = flag.to_numpy()
+    with pytest.raises(ValueError, match="read-only"):
+        values[0] = not values[0]
+
+
+def test_a_pandas_write_into_a_later_population_leaves_the_earlier_one() -> None:
+    earlier = _wide_population(people=2_000)
+    later = patch(
+        earlier,
+        _rewrite("person_value_1"),
+        _new_values(earlier, "person_value_1", 1.0),
+    )
+    digest = _column_digest(earlier.frame, "person", "person_value_0")
+    assert _shares_memory(earlier.frame, later.frame, "person", "person_value_0")
+
+    # The table object the later frame stores, as code reaching a private
+    # attribute would write to it.
+    stored = later.frame._tables["person"]
+    stored.loc[stored.index[0], "person_value_0"] = -5.0
+
+    assert _column_digest(earlier.frame, "person", "person_value_0") == digest
+    earlier.frame.check_shared_columns()
+
+
+# ----------------------------------------------------------------------
+# run_graph compares the shared columns of the populations it keeps
+# ----------------------------------------------------------------------
+
+
+class _Kernel:
+    def __init__(
+        self,
+        ref: str,
+        capabilities: Capabilities,
+        compute: Callable[[KernelContext], KernelResult],
+    ) -> None:
+        self.ref = ref
+        self.capabilities = capabilities
+        self.compute = compute
+
+    def implementation_hash(self) -> str:
+        return hashlib.sha256(self.ref.encode()).hexdigest()
+
+    def run(self, context: KernelContext) -> KernelResult:
+        return self.compute(context)
+
+
+def _created(context: KernelContext) -> KernelResult:
+    person = pd.DataFrame(
+        {
+            "person_id": np.asarray([1, 2, 3], dtype=np.int64),
+            "person_household_id": np.asarray([10, 10, 20], dtype=np.int64),
+            "age": np.asarray([10.0, 20.0, 30.0], dtype=np.float64),
+        }
+    )
+    household = pd.DataFrame({"household_id": np.asarray([10, 20], dtype=np.int64)})
+    return KernelResult(
+        frame=Frame(
+            {"person": person, "household": household},
+            SCHEMA,
+            {"household": Weights(np.asarray([1.0, 2.0]), WeightKind.DESIGN)},
+        )
+    )
+
+
+def _doubled(context: KernelContext) -> KernelResult:
+    table = context.tables["person"]
+    target = str(context.params["target"])
+    return KernelResult(
+        columns={
+            ("person", target): pd.Series(
+                table["age"].to_numpy(dtype=np.float64) * 2.0,
+                index=pd.Index(table["person_id"], name="person_id"),
+            )
+        }
+    )
+
+
+def _registry() -> KernelRegistry:
+    registry = KernelRegistry()
+    registry.register(
+        _Kernel(
+            "created@1",
+            Capabilities(Determinism.DETERMINISTIC, structural=StructuralDelta.CREATE),
+            _created,
+        )
+    )
+    registry.register(
+        _Kernel("doubled@1", Capabilities(Determinism.DETERMINISTIC), _doubled)
+    )
+    return registry
+
+
+def _graph() -> Graph:
+    """``survey``, then two members that each add one column to its people."""
+
+    members = tuple(
+        Node(
+            target,
+            "doubled@1",
+            inputs=(Slice("person", ("age",)),),
+            outputs=(Owned("person", target, "float64"),),
+            params={"target": target},
+            population="survey",
+        )
+        for target in ("first", "second")
+    )
+    created = Node(
+        "survey",
+        "created@1",
+        sources=("survey",),
+        structural=StructuralDelta.CREATE,
+        outputs=(Owned("person", "age", "float64"),),
+    )
+    return Graph("toy", (SourceRef("survey", "csv-tables"),), (created, *members))
+
+
+def _source(tmp_path: Path) -> Path:
+    root = tmp_path / "survey"
+    root.mkdir()
+    (root / "value.txt").write_text("0", encoding="utf-8")
+    return root
+
+
+def _run_writing_after(
+    tmp_path: Path,
+    node_id: str,
+    write: Callable[[Population], None],
+    *,
+    retain: tuple[str, ...] | None = None,
+) -> None:
+    """Run the graph, calling ``write`` on the live population ``node_id`` made."""
+
+    def observe(observed_id: str, population: Population) -> None:
+        if observed_id == node_id:
+            write(population)
+
+    run_graph(
+        compile_graph(_graph()),
+        sources={"survey": _source(tmp_path)},
+        store=ContentStore(tmp_path / "store"),
+        kernels=_registry(),
+        retain_populations=retain,
+        _population_observer=observe,
+        _population_observer_detach=False,
+    )
+
+
+def _add_at_into_age(population: Population) -> None:
+    np.add.at(population.frame.table("person")["age"].to_numpy(), [0], 1.0)
+
+
+def _add_at_into_weights(population: Population) -> None:
+    np.add.at(population.frame.weights_for("household").values, [0], 1.0)
+
+
+def test_run_graph_refuses_a_ufunc_at_write_into_a_shared_column(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(SharedColumnChangedError) as refusal:
+        _run_writing_after(tmp_path, "first", _add_at_into_age)
+    assert ("person", "age") in refusal.value.changed_columns
+
+
+def test_run_graph_refuses_a_ufunc_at_write_into_a_shared_weight_vector(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(SharedColumnChangedError) as refusal:
+        _run_writing_after(tmp_path, "first", _add_at_into_weights)
+    assert ("weights", "household") in refusal.value.changed_columns
+
+
+def test_run_graph_compares_each_kept_population_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checked: list[Frame] = []
+    original = Frame.check_shared_columns
+
+    def counting(frame: Frame) -> None:
+        checked.append(frame)
+        original(frame)
+
+    monkeypatch.setattr(Frame, "check_shared_columns", counting)
+
+    manifest = run_graph(
+        compile_graph(_graph()),
+        sources={"survey": _source(tmp_path)},
+        store=ContentStore(tmp_path / "store"),
+        kernels=_registry(),
+    )
+
+    assert [id(frame) for frame in checked] == [
+        id(frame) for frame in manifest.populations.values()
+    ]
+
+
+def test_run_graph_compares_nothing_when_it_keeps_no_population(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checked: list[Frame] = []
+
+    def counting(frame: Frame) -> None:
+        checked.append(frame)
+
+    monkeypatch.setattr(Frame, "check_shared_columns", counting)
+
+    _run_writing_after(tmp_path, "first", _add_at_into_age, retain=())
+
+    assert checked == []
