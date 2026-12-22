@@ -4,7 +4,7 @@
   "scope": "us_fiscal_targets",
   "source_repo": "PolicyEngine/chronicle",
   "source_commit": "b3e7b412fafea1b480a7741db7e59079f85ea02f",
-  "build": "tools/build_us_chronicle_feed.py --skip-artifact runs `chronicle build-bundle --year Y --source <package>` once per build year, keeps the (record set, period) pairs in chronicle_feed_scope.json and sorts the rows by aggregate_fact_key. At Chronicle b3e7b412 (microcosm#2147), microcosm#297 adds 51 ACS 2024 S1501 record sets for people aged 25 and over in the 50 states and DC. Their 408 rows include the state totals and seven attainment classes. Removing them reproduces the previous feed byte for byte. Only --cps-educational-attainment binds the detail rows. See docs/us-chronicle-feed-repin.md.",
+  "build": "tools/build_us_chronicle_feed.py --skip-artifact runs `chronicle build-bundle --year Y --source <package>` once per build year, keeps the (record set, period) pairs in chronicle_feed_scope.json and sorts the rows by aggregate_fact_key. The commit is Chronicle main b3e7b412 (the merge of PolicyEngine/chronicle#497, 17 Dec 2026), pinned since microcosm#2147. At that commit, microcosm#297 adds 51 ACS 2024 S1501 record sets for people aged 25 and over in the 50 states and DC. Their 408 rows include the state totals and seven attainment classes. Removing them reproduces the previous feed byte for byte. Only --cps-educational-attainment binds the detail rows. See docs/us-chronicle-feed-repin.md.",
   "artifact_schema_version": null,
   "consumer_fact_schema_versions": [
     "chronicle.consumer_fact.v5"
