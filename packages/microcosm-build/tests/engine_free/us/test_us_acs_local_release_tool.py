@@ -8408,7 +8408,10 @@ def test_recorded_ssi_take_up_handling_lifts_the_block(tmp_path, monkeypatch):
     module = _load_tool_module()
     handling = {"stage": "invented_ssi_take_up"}
     monkeypatch.setattr(
-        module, "_recorded_ssi_take_up_handling", lambda identity, ckpt: handling
+        module,
+        "_recorded_ssi_take_up_handling",
+        # The reader takes the step's --checks mode as a keyword.
+        lambda identity, ckpt, **keywords: handling,
     )
     block = module._require_ssi_take_up_handling(
         {"acs_local_ssi_disability": _staged_ssi_criteria(12)}, {}, tmp_path

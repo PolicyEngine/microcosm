@@ -136,14 +136,19 @@ PART_PINS: dict[str, dict[str, str]] = {
         # fits are entries of their own.
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by the removal of the waiver options (microcosm#2285): seven
+        # entries are no longer waivable, the notes that named a removed option
+        # say what happens now (the QRF tail entry's name the committed list),
+        # and the feed-pin and dollar-target-aging entries are added, each
+        # waivable by its kept setting.
         "gates_manifest_sha256": (
-            "c156f98f21bf94453d06ea8731630ca1d8b26662521810364097aab34ff47e53"
+            "477c972a29f252759b8d9521d98e3845f3fae427780d1ca9b30e9679df19bed4"
         ),
         "policy_sha256": (
-            "e919387ad32cf5e6474f4c002fed09f58e5d12672b4d80857b8d580d4e7dcd56"
+            "2b9225e6ea3ce5fdfcd59aa41a00e9a2499324100192ebe9c40a3e66cbe780f0"
         ),
         "spec_fingerprint": (
-            "b39d5905dc4fcf459bae74d82fa21e1b54984c15f80bd5bd22c376bcd41bf10f"
+            "49e742afa85930595e7fe7799fdbccb2c029137f4de03ee43151bf1744684de5"
         ),
     },
     "local": {
@@ -160,14 +165,17 @@ PART_PINS: dict[str, dict[str, str]] = {
         # share band leaving it (review of #2135).
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by the removal of the waiver options (microcosm#2285): the two
+        # ESI premium entries are no longer waivable, and their notes no longer
+        # name a removed option.
         "gates_manifest_sha256": (
-            "d424e0377e0814eb5d562bfdbfebbc3f8bb1187a183a39f35faf597af9d79ec4"
+            "5273c5b6b3793257a76c26946a25cffa14c2a8e27beb47bbfcdb0dbe9c4c5be9"
         ),
         "policy_sha256": (
-            "2ed117a57155441a992567bc635c9fcdf081518f09804c1d66ed3d087b116d7e"
+            "e94c1a6eca2d1ef2678fc74176c95405a8444dcf4200d2210f3b5a95105d8d9e"
         ),
         "spec_fingerprint": (
-            "3f8ca6a29173d056a358c800f6e1c4e8c1960aaa9941331211f8c94151a0a779"
+            "f2d3392328b1ce9077e607eaf13759a7a8f1e5d584aa9ea78d89c7a37bc5bef1"
         ),
     },
 }
