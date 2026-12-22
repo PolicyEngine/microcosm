@@ -34,7 +34,7 @@ from microcosm.frame import (
 )
 from microcosm.frame import bundle as bundle_module
 from microcosm.frame.bundle import copy_for_pandas_writes
-from microcosm.frame.shared_columns import SharedColumnChangedError
+from microcosm.frame.shared_columns import ReadOnlyMemory, SharedColumnChangedError
 
 pandas_config = importlib.import_module("pandas._config")
 
@@ -914,6 +914,50 @@ def test_a_derived_frame_keeps_the_views_of_unchanged_tables(
     for name in names:
         pd.testing.assert_frame_equal(taken[name], stored[name])
     pd.testing.assert_series_equal(derived.strata, strata)
+
+
+def _read_only_wrappers(array: np.ndarray) -> int:
+    """How many ``ReadOnlyMemory`` objects lie between ``array`` and its memory."""
+
+    wrappers = 0
+    while True:
+        base = array.base
+        if isinstance(base, ReadOnlyMemory):
+            wrappers += 1
+            array = base._owner
+        elif isinstance(base, np.ndarray):
+            array = base
+        else:
+            return wrappers
+
+
+#: The NumPy arrays behind a column of each type ``read_only_array`` views.
+_VIEWED_ARRAYS: dict[str, Callable[[pd.Series], list[np.ndarray]]] = {
+    "float64": lambda column: [column.to_numpy()],
+    "Int64": lambda column: [column.array._data, column.array._mask],
+    "boolean": lambda column: [column.array._data, column.array._mask],
+    "category": lambda column: [column.array.codes],
+}
+
+
+@pytest.mark.parametrize("type_name", sorted(_VIEWED_ARRAYS))
+def test_a_table_taken_and_stored_again_keeps_one_wrapper_over_its_memory(
+    type_name: str,
+) -> None:
+    # pandas' shallow copy views each block again, so a table taken from a
+    # frame and stored in the next one reaches its memory through a new view.
+    # Viewing it read-only once more must not put a further ReadOnlyMemory in
+    # front of the last one, or a chain of steps would grow without end.
+    frame = _frame()
+    for _ in range(20):
+        frame = frame.replace_tables(
+            household=copy_for_pandas_writes(frame.table("household"))
+        )
+
+    column = frame.table("household")[f"household_{type_name}"]
+
+    for array in _VIEWED_ARRAYS[type_name](column):
+        assert _read_only_wrappers(array) == 1
 
 
 def test_a_selection_that_drops_rows_builds_its_own_views() -> None:

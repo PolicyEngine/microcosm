@@ -62,7 +62,7 @@ from microcosm.graph.kernel import (
     KernelRegistry,
     KernelResult,
 )
-from microcosm.graph.population import Population, patch
+from microcosm.graph.population import Population, PopulationError, patch
 from microcosm.graph.store import ContentStore
 from microcosm.graph.weight_update import weight_update_receipt
 
@@ -417,34 +417,80 @@ def test_memory_held_after_120_column_rewrites_stays_within_two_tables() -> None
     tracemalloc.start()
     try:
         started, _ = tracemalloc.get_traced_memory()
-        # Each table taken from a frame and stored again adds a read-only view
-        # of each of its blocks, about 500 bytes a block a step whatever the
-        # number of rows, until the rebuild; 5,000 people keep that small.
         population = _wide_population(people=5_000, person_columns=steps + 10)
         person_bytes = _table_bytes(population.frame, ("person",))
+        most_held = 0
         largest_block_count = 0
         for step in range(steps):
             column = f"person_value_{step}"
             result = _new_values(population, column, float(step))
             population = patch(population, _rewrite(column), result)
             del result
+            gc.collect()
+            held, _ = tracemalloc.get_traced_memory()
+            most_held = max(most_held, held - started)
             largest_block_count = max(
                 largest_block_count,
                 _numpy_block_count(population.frame.table("person")),
             )
-        gc.collect()
-        held, _ = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
 
-    assert (held - started) <= CHAIN_HELD_COPIES * person_bytes, (
-        f"The latest population holds {(held - started) / person_bytes:.2f} "
+    # Read after every step: the rebuild at over 100 NumPy blocks frees the
+    # blocks earlier steps split, so memory read only after it would not show
+    # what the latest population held just before it.
+    assert most_held <= CHAIN_HELD_COPIES * person_bytes, (
+        f"The latest population held up to {most_held / person_bytes:.2f} "
         "copies of the person table."
     )
     assert largest_block_count <= MOST_NUMPY_BLOCKS + 1
     person = population.frame.table("person")
     for step in range(steps):
         assert person[f"person_value_{step}"].iloc[0] == float(step)
+
+
+def test_memory_held_after_100_rewrites_of_one_column_stays_within_two_tables() -> None:
+    """Rewriting one column again and again never rebuilds the table.
+
+    Each rewrite replaces the one block that holds the column, so the table
+    never holds more than 100 NumPy blocks. Its 40 nullable columns are each
+    two arrays, so anything a step adds to every array of the table shows.
+    """
+
+    steps = 100
+    people = 2_000
+    tracemalloc.start()
+    try:
+        started, _ = tracemalloc.get_traced_memory()
+        population = _wide_population(people=people, person_columns=1)
+        person = population.frame.table("person").copy()
+        for position in range(40):
+            person[f"person_count_{position}"] = pd.array(
+                np.arange(people) % (position + 2), dtype="Int64"
+            )
+        population = Population.from_frame(
+            population.frame.replace_tables(person=person), "source"
+        )
+        del person
+        person_bytes = _table_bytes(population.frame, ("person",))
+        most_held = 0
+        for step in range(steps):
+            result = _new_values(population, "person_value_0", float(step))
+            population = patch(population, _rewrite("person_value_0"), result)
+            del result
+            gc.collect()
+            held, _ = tracemalloc.get_traced_memory()
+            most_held = max(most_held, held - started)
+    finally:
+        tracemalloc.stop()
+
+    assert most_held <= CHAIN_HELD_COPIES * person_bytes, (
+        f"The latest population held up to {most_held / person_bytes:.2f} "
+        "copies of the person table."
+    )
+    assert population.frame.table("person")["person_value_0"].iloc[0] == float(
+        steps - 1
+    )
 
 
 def test_the_column_chain_shares_the_table_it_does_not_write() -> None:
@@ -498,6 +544,61 @@ def test_a_pandas_write_into_a_later_population_leaves_the_earlier_one() -> None
 
     assert _column_digest(earlier.frame, "person", "person_value_0") == digest
     earlier.frame.check_shared_columns()
+
+
+# ----------------------------------------------------------------------
+# The ids a step's result names
+# ----------------------------------------------------------------------
+
+
+def _two_people(person_ids: list[int]) -> Population:
+    frame = Frame(
+        {
+            "person": pd.DataFrame(
+                {
+                    "person_id": np.asarray(person_ids, dtype=np.int64),
+                    "person_household_id": np.zeros(2, dtype=np.int64),
+                    "age": np.asarray([1.0, 2.0]),
+                }
+            ),
+            "household": pd.DataFrame({"household_id": np.zeros(1, dtype=np.int64)}),
+        },
+        SCHEMA,
+        {"household": Weights(np.ones(1), WeightKind.DESIGN)},
+    )
+    return Population.from_frame(frame, "source")
+
+
+def _ages(labels: pd.Index) -> KernelResult:
+    return KernelResult(
+        columns={("person", "age"): pd.Series([10.0, 20.0], index=labels)}
+    )
+
+
+def test_storing_refuses_ids_that_equal_the_owned_ids_only_as_floats() -> None:
+    # 2**53 + 1 has no float64 of its own: as a float it is 2**53.
+    population = _two_people([2**53, 2**53 + 1])
+    labels = pd.Index([2.0**53, 2.0**53 + 2.0], dtype="float64")
+
+    with pytest.raises(PopulationError, match="must equal the declared owned ids"):
+        patch(population, _rewrite("age"), _ages(labels))
+
+
+def test_storing_refuses_a_boolean_index_for_integer_ids() -> None:
+    population = _two_people([0, 1])
+    labels = pd.Index([False, True], dtype="bool")
+
+    with pytest.raises(PopulationError, match="must equal the declared owned ids"):
+        patch(population, _rewrite("age"), _ages(labels))
+
+
+def test_storing_accepts_a_float_index_that_names_every_id() -> None:
+    population = _two_people([5, 7])
+    labels = pd.Index([7.0, 5.0], dtype="float64")
+
+    updated = patch(population, _rewrite("age"), _ages(labels))
+
+    assert updated.frame.table("person")["age"].tolist() == [20.0, 10.0]
 
 
 # ----------------------------------------------------------------------
@@ -686,3 +787,38 @@ def test_run_graph_compares_nothing_when_it_keeps_no_population(
     _run_writing_after(tmp_path, "first", _add_at_into_age, retain=())
 
     assert checked == []
+
+
+def test_a_run_refused_for_a_changed_shared_column_leaves_nothing_to_reuse(
+    tmp_path: Path,
+) -> None:
+    source = _source(tmp_path)
+    store = ContentStore(tmp_path / "store")
+
+    def observe(observed_id: str, population: Population) -> None:
+        if observed_id == "first":
+            _add_at_into_age(population)
+
+    with pytest.raises(SharedColumnChangedError) as refusal:
+        run_graph(
+            compile_graph(_graph()),
+            sources={"survey": source},
+            store=store,
+            kernels=_registry(),
+            _population_observer=observe,
+            _population_observer_detach=False,
+        )
+    assert any("evicted" in note for note in refusal.value.__notes__)
+
+    manifest = run_graph(
+        compile_graph(_graph()),
+        sources={"survey": source},
+        store=store,
+        kernels=_registry(),
+    )
+
+    assert not any(receipt.hit for receipt in manifest.nodes.values())
+    person = manifest.populations["survey"].table("person")
+    assert person["age"].tolist() == [10.0, 20.0, 30.0]
+    assert person["first"].tolist() == [20.0, 40.0, 60.0]
+    assert person["second"].tolist() == [20.0, 40.0, 60.0]
