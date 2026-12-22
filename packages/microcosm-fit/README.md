@@ -62,7 +62,13 @@ proportion to the weights, so the gain is in fits on 200,000 rows or fewer:
 a sign classifier given 207,692 rows and 55 columns fits on the 166,154 it
 does not hold out to stop its boosting, and bins them in 0.4 seconds of CPU
 time instead of 40, at the same edges (microcosm#2239). On the QRF test
-fixtures 1.10.0 imputes the same values as 1.9.1. 1.10 also rewrote
+fixtures 1.10.0 imputes the same values as 1.9.1. 1.10 adds up each
+histogram's odd-position rows in a separate histogram, so a large weighted
+fit's probabilities can move in their last bits: fitted on the real UK
+donors, the SPI self-employment income sign classifier's moved by at most
+1.9e-15, which changes a drawn sign only where its uniform falls between
+the two probabilities, while the LCFS TV licence classifier, whose
+probability a build stores, gave identical probabilities. 1.10 also rewrote
 `LogisticRegression`'s objective, so the multinomial logit in
 `microcosm.fit.categorical` gives probabilities that differ in their last
 bits: on the test fixtures the drawn categories are the same, and a few

@@ -17,14 +17,18 @@ dependencies = [
     # 200,000 rows or fewer bin much faster; above that, both versions bin a
     # sample of 200,000 rows drawn in proportion to the weights
     # (microcosm#2239). On the QRF test fixtures 1.10.0 imputes the same
-    # values as 1.9.1. Its rewritten LogisticRegression objective moves
-    # microcosm.fit.categorical's multinomial probabilities in their last
-    # bits: on the test fixtures the drawn categories are the same and a few
-    # receipt values move by less than 1e-14 of their value. 1.10 deprecates
-    # LogisticRegression's C, which microcosm.fit.categorical and the UK
-    # LISA stage pass; 1.14 removes it. 1.9 bins the sign classifier's
-    # inputs at new edges (scikit-learn PR 29641), so 1.8 imputes other
-    # values for the same seed (microcosm#1893).
+    # values as 1.9.1. It adds up histograms in another order, so a large
+    # weighted fit's probabilities can move in their last bits: by at most
+    # 1.9e-15 in one of the real UK sign classifiers compared, and not at all
+    # in the one whose probability a build stores. Its rewritten
+    # LogisticRegression objective moves microcosm.fit.categorical's
+    # multinomial probabilities in their last bits: on the test fixtures the
+    # drawn categories are the same and a few receipt values move by less
+    # than 1e-14 of their value. 1.10 deprecates LogisticRegression's C,
+    # which microcosm.fit.categorical and the UK LISA stage pass; 1.14
+    # removes it. 1.9 bins the sign classifier's inputs at new edges
+    # (scikit-learn PR 29641), so 1.8 imputes other values for the same seed
+    # (microcosm#1893).
     # No upper bound: the lock fixes the version, and a lock change fails the
     # tests that compare recorded versions with uv.lock until their values are
     # recorded again.
