@@ -90,7 +90,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # Caching the sparse constraint transpose in microcosm.calibrate.solve moves it
     # again through its attested bytes; no draw or solve changes.
     assert first.spec_sha256 == (
-        'f4486363ac6abcc6d885bbeb80119f72739e924ebd56d34ce6ed118a3f703bd0'
+        '746dd4c3738ec69d48892ef99843ea4a8c29265ad1f2f4b1d98d36cd0aafbbf5'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
