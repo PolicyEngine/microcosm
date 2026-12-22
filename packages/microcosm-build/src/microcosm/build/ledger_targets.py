@@ -2141,7 +2141,7 @@ def _fact_dimension_values(
     if own and not _row_name_fits_measured_value(
         fact, groupby_id, row_value_id, own[0]
     ):
-        if _row_name_is_only_a_row_id(fact, groupby_id, row_value_id):
+        if _row_name_is_only_a_row_id(fact, groupby_id):
             return values
         resolved_fact_id = (
             fact_id or _fact_key(fact) or _source_record_id(fact) or "<unknown>"
@@ -2208,21 +2208,52 @@ def _row_name_fits_measured_value(
     )
 
 
-def _row_name_is_only_a_row_id(
-    fact: object, dimension_id: str, row_value_id: str
-) -> bool:
+def _row_name_is_only_a_row_id(fact: object, dimension_id: str) -> bool:
     """Whether a fact's group-by value is its source row's id and nothing more.
 
     Chronicle writes a package row's own name ("p58.panel1.row2.category1") to
     ``layout.groupby_value_id``, whatever the row measures ("0,01 - 124,99"),
     and to ``layout.source_row_id`` unless the package gives the row another
-    id. A name that the fact's own ``dimension_value_labels`` list is another
-    value of the dimension instead.
+    id. The two must be the same text, character for character. A name that the
+    fact's own ``dimension_value_labels`` list, with or without the spaces
+    around it, is another value of the dimension instead.
     """
 
-    return row_value_id == _str_at(
-        fact, "layout", "source_row_id"
-    ).strip() and not _lists_dimension_value(fact, dimension_id, row_value_id)
+    row_name = _at(fact, "layout", "groupby_value_id")
+    return (
+        isinstance(row_name, str)
+        and row_name == _at(fact, "layout", "source_row_id")
+        and not _lists_dimension_value(fact, dimension_id, row_name)
+        and not _lists_dimension_value(fact, dimension_id, row_name.strip())
+    )
+
+
+def _groupby_value_metadata(fact: object) -> tuple[str, str]:
+    """The group-by value and label a target's metadata gives its readers.
+
+    These are the layout's own, unless the row's name is only an id
+    (:func:`_row_name_is_only_a_row_id`). Readers take a band or a state from
+    them, so they are then the value the fact measures and its label.
+    ``ledger_source_record_id`` still names the row.
+    """
+
+    row_value_id = _str_at(fact, "layout", "groupby_value_id")
+    row_label = _str_at(fact, "layout", "groupby_value_label")
+    groupby_id = _str_at(fact, "layout", "groupby_dimension").strip()
+    measured = _dimensions(fact).get(groupby_id)
+    if (
+        measured is None
+        or _fact_key(fact).startswith("microcosm.derived_fact.")
+        or not _row_name_is_only_a_row_id(fact, groupby_id)
+    ):
+        return row_value_id, row_label
+    value_id = _dimension_value_id(measured)
+    if value_id == row_value_id.strip() or _row_name_fits_measured_value(
+        fact, groupby_id, row_value_id.strip(), value_id
+    ):
+        return row_value_id, row_label
+    label = _nested_mapping_value(fact, "dimension_value_labels", groupby_id, value_id)
+    return value_id, "" if label is None else str(label)
 
 
 def _lists_dimension_value(fact: object, dimension_id: str, value_id: str) -> bool:
@@ -6932,6 +6963,7 @@ def _source_citation(fact: object) -> str:
 
 
 def _ledger_metadata(fact: object, *, fact_key: str) -> dict[str, str]:
+    groupby_value_id, groupby_value_label = _groupby_value_metadata(fact)
     metadata = {
         "ledger_source": "policyengine-ledger-data",
         "ledger_fact_key": fact_key,
@@ -6980,10 +7012,8 @@ def _ledger_metadata(fact: object, *, fact_key: str) -> dict[str, str]:
             fact, "layout", "record_set_spec_id"
         ),
         "ledger_layout_groupby_dimension": _str_at(fact, "layout", "groupby_dimension"),
-        "ledger_layout_groupby_value_id": _str_at(fact, "layout", "groupby_value_id"),
-        "ledger_layout_groupby_value_label": _str_at(
-            fact, "layout", "groupby_value_label"
-        ),
+        "ledger_layout_groupby_value_id": groupby_value_id,
+        "ledger_layout_groupby_value_label": groupby_value_label,
         "ledger_layout_measure_id": _str_at(fact, "layout", "measure_id"),
         "ledger_aggregation_method": _str_at(fact, "aggregation", "method"),
     }

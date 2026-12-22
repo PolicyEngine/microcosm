@@ -4200,7 +4200,9 @@ def _loan_type_fact(
         key,
         value=10.0,
         dimensions={"loan_type": own, **overrides.pop("dimensions", {})},
-        dimension_labels={"loan_type": "Loan type", "sex": "Sex"},
+        dimension_labels=overrides.pop(
+            "dimension_labels", {"loan_type": "Loan type", "sex": "Sex"}
+        ),
         dimension_value_labels={
             "loan_type": value_labels,
             **overrides.pop("dimension_value_labels", {}),
@@ -4712,6 +4714,10 @@ def test_a_real_fact_whose_row_name_is_only_an_id_takes_its_measured_value(
 
     assert spec.value == fact["value"]
     assert spec.hierarchy is not None
+    # Readers of the metadata get what the fact measures. The row stays on record.
+    assert spec.metadata["ledger_layout_groupby_value_id"] == value_id
+    assert spec.metadata["ledger_layout_groupby_value_label"] == value_id
+    assert f".{row_id}." in spec.metadata["ledger_source_record_id"]
     first, *others = spec.hierarchy.dimensions
     # The row's position says nothing about the value, so it has no rank.
     assert first == HierarchyDimension(
@@ -4723,7 +4729,12 @@ def test_a_real_fact_whose_row_name_is_only_an_id_takes_its_measured_value(
 
 
 def _row_id_fact(
-    key: str, *, own: str, row: str, source_row_id: str | None, **overrides
+    key: str,
+    *,
+    own: str,
+    row: str | int,
+    source_row_id: str | int | None,
+    **overrides,
 ) -> dict:
     fact = _loan_type_fact(
         key,
@@ -4758,6 +4769,24 @@ def _row_id_fact(
             source_row_id="b",
             value_labels={"a": "Type a", "b": None},
         ),
+        _row_id_fact(
+            "listed-with-spaces",
+            own="a",
+            row=" b ",
+            source_row_id=" b ",
+            value_labels={"a": "Type a", " b ": "Type b"},
+        ),
+        _row_id_fact(
+            "listed-without-spaces",
+            own="a",
+            row=" b ",
+            source_row_id=" b ",
+            value_labels={"a": "Type a", "b": "Type b"},
+        ),
+        _row_id_fact("spaced-source-row", own="a", row="b", source_row_id=" b "),
+        _row_id_fact("numeric-row", own="a", row=1, source_row_id="1"),
+        _row_id_fact("numeric-source-row", own="a", row="1", source_row_id=1),
+        _row_id_fact("numeric-ids", own="a", row=1, source_row_id=1),
     ],
     ids=lambda fact: fact["legacy_fact_key"].rsplit(":")[-1],
 )
@@ -4788,6 +4817,7 @@ def test_a_row_name_that_fits_wins_even_when_it_is_the_rows_id(shape: str) -> No
     (spec,) = specs[1]
     assert spec.hierarchy.dimensions[0].value_id == layout["groupby_value_id"]
     assert spec.hierarchy.dimensions[0].value_rank == layout["groupby_ordinal"]
+    assert spec.metadata["ledger_layout_groupby_value_id"] == layout["groupby_value_id"]
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -4821,6 +4851,38 @@ def test_facts_named_by_row_ids_share_only_what_they_measure(
     else:
         assert spec.hierarchy.dimensions == ()
         assert varying == '["loan_type"]'
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    ("second_row", "order"),
+    [("r1", ["loan_type", "area"]), ("r2", ["area", "loan_type"])],
+)
+def test_the_group_by_dimension_comes_first_only_when_the_rows_share_an_id(
+    second_row: str, order: list[str], reverse: bool
+) -> None:
+    facts = [
+        _row_id_fact(
+            key,
+            own="a",
+            row=row,
+            source_row_id=row,
+            dimensions={"area": "north"},
+            dimension_labels={"loan_type": "Loan type", "area": "Area"},
+            dimension_value_labels={"area": {"north": "North"}},
+        )
+        for key, row in (("first", "r1"), ("second", second_row))
+    ]
+
+    spec = target_spec_from_ledger_reference(
+        tuple(facts[::-1] if reverse else facts),
+        _sum_hierarchy_reference(),
+        country="us",
+    )
+
+    assert spec.hierarchy is not None
+    assert [dimension.id for dimension in spec.hierarchy.dimensions] == order
+    assert {dimension.value_rank for dimension in spec.hierarchy.dimensions} == {None}
 
 
 @pytest.mark.parametrize("reverse", [False, True])

@@ -256,6 +256,54 @@ def test_a_regional_open_top_band_sums_every_table_2_5_band_above_it() -> None:
     )
 
 
+def test_a_band_moves_by_what_its_fact_measures_not_by_its_rows_id() -> None:
+    """microcosm#2281: a row's id can spell another band than the fact measures."""
+
+    from microcosm.build.ledger_targets import target_spec_from_ledger_reference
+    from microcosm.build.uk_runtime.hmrc_uprating import align_hmrc_row_by_itl_growth
+
+    index = "hmrc.itl_2026.total_income_growth_by_total_income_band"
+    reference = _reference(index, uprating_from_period="2023", uprating_to_period=2025)
+
+    def moved(row_id: str) -> tuple[str, float]:
+        fact = {
+            "aggregate_fact_key": f"ledger.aggregate_fact.v2:{row_id}",
+            "aggregation": {"method": "sum"},
+            "assertion": "observation",
+            "value": 100.0,
+            "period": {"type": "tax_year", "value": 2023},
+            "geography": {"level": "country", "id": "K02000001"},
+            "entity": {"name": "person"},
+            "source": {"source_name": "hmrc"},
+            "lineage": {"source_record_id": f"hmrc.spi.{row_id}.amount"},
+            "dimensions": {
+                "hmrc.total_income_band": "band_100000_150000",
+                "total_income_lower_bound": 100_000,
+            },
+            "dimension_value_labels": {
+                "hmrc.total_income_band": {"band_100000_150000": "£100,000 to £150,000"}
+            },
+            "layout": {
+                "groupby_dimension": "hmrc.total_income_band",
+                "groupby_value_id": row_id,
+                "groupby_value_label": "A row",
+                "source_row_id": row_id,
+            },
+        }
+        spec = target_spec_from_ledger_reference((fact,), reference, country="uk")
+        (aligned,) = align_hmrc_row_by_itl_growth(
+            reference, TargetRegistry((spec,), country="uk"), index_concept=index
+        ).specs
+        return aligned.metadata["uprating_index_itl_bands"], aligned.value
+
+    # The second row's id spells a wider band, and the third's spells none.
+    named, wider, plain = map(moved, ("band_100000_150000", "band_100000_200000", "r7"))
+    assert named[0] == "100000-150000"
+    assert named[1] == pytest.approx(123.5714, abs=1e-4)
+    assert wider == named
+    assert plain == named
+
+
 def test_state_pension_amount_moves_with_its_count_rows_recipients_and_the_rate() -> (
     None
 ):

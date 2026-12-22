@@ -83,7 +83,10 @@ metadata, not hints for constructing display text.
   transformed, or period-adjusted target uses its explicit Microcosm target
   label because an individual member-fact label does not describe the compiled
   target.
-- `layout.groupby_dimension` is first when it has a value. Its categorical
+- `layout.groupby_dimension` is first when every selected fact gives the same
+  one and the same `layout.groupby_value_id`. When the facts come from rows with
+  different ids, a shared value of that dimension is sorted with the others
+  (below) and has no rank. The categorical
   value label comes from `layout.groupby_value_label`, and its `value_rank`
   from `layout.groupby_ordinal`: the value's position, from 0, among the
   source table's rows, so a reader can list the values in the source's order
@@ -122,8 +125,11 @@ metadata, not hints for constructing display text.
 
   If it shows none of these, but `layout.source_row_id` equals the row's id,
   that id only names the row (`p58.panel1.row2.category1`, for the band
-  `0,01 - 124,99`). Only the `dimensions` value counts then. Any other
-  difference fails compilation. A fact whose own `dimension_value_labels` list
+  `0,01 - 124,99`). Only the `dimensions` value counts then, and the target's
+  `ledger_layout_groupby_value_id` and `ledger_layout_groupby_value_label`
+  metadata carry it too, so a later step can't read a band from the row's id.
+  `ledger_source_record_id` still names the row. The two ids must match exactly,
+  spaces included. Any other difference fails compilation. A fact whose own `dimension_value_labels` list
   the row's id as another value always fails.
 - That comparison covers the facts that supply a target's hierarchy and every
   fact of a target built from more than one. A target with one fact and no
