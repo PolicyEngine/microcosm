@@ -1143,6 +1143,14 @@ def _canonical_late_calibration_owner_receipt(
     *,
     frame: Frame | None = None,
 ) -> dict[str, object]:
+    # The transfer clears these incomes under 15, so their calibration names
+    # the age and counts the rows old enough (microcosm#2105). Every fixture
+    # recipient is an adult.
+    asked_from_15 = (
+        spec.entity == "person"
+        and spec.target in acs_transfer_module.ACS_INCOME_UNIVERSE_INPUTS
+    )
+    constrained = spec.special_constraint != "none" or asked_from_15
     if frame is not None:
         table = frame.table(spec.entity)
         channel = table[support_channel_column(spec.entity)].astype(str)
@@ -1152,7 +1160,6 @@ def _canonical_late_calibration_owner_receipt(
         )
         reference = (channel.eq("asec") & clone_index.eq(0)).to_numpy(dtype=bool)
         recipient = (channel.eq("acs") & clone_index.eq(0)).to_numpy(dtype=bool)
-        constrained = spec.special_constraint != "none"
         application = post_transfer_calibration_runtime.apply_post_transfer_calibration(
             frame,
             entity=spec.entity,
@@ -1194,6 +1201,13 @@ def _canonical_late_calibration_owner_receipt(
             constraint["positive_unemployment_mutable_rows"] = scope[
                 "allowed_carrier_rows"
             ]
+        elif asked_from_15:
+            constraint.update(
+                {
+                    "income_universe_minimum_age": 15,
+                    "income_universe_mutable_rows": scope["allowed_carrier_rows"],
+                }
+            )
         owner: dict[str, object] = {
             "stage": "late_transfer",
             "reference_selection": "asec_origin_clone_0",
@@ -1228,7 +1242,6 @@ def _canonical_late_calibration_owner_receipt(
     weights = np.asarray([2.0, 3.0, 5.0, 5.0, 5.0, 4.0, 4.0, 4.0, 4.0, 4.0])
     reference = np.asarray([True] * 5 + [False] * 5)
     recipient = ~reference
-    constrained = spec.special_constraint != "none"
     calibration_result = (
         post_transfer_calibration_runtime.calibrate_post_transfer_values(
             values,
@@ -1256,6 +1269,13 @@ def _canonical_late_calibration_owner_receipt(
         )
     elif spec.special_constraint == "weeks_requires_positive_unemployment_compensation":
         constraint["positive_unemployment_mutable_rows"] = scope["allowed_carrier_rows"]
+    elif asked_from_15:
+        constraint.update(
+            {
+                "income_universe_minimum_age": 15,
+                "income_universe_mutable_rows": scope["allowed_carrier_rows"],
+            }
+        )
     owner: dict[str, object] = {
         "stage": "late_transfer",
         "reference_selection": "asec_origin_clone_0",
@@ -1387,9 +1407,9 @@ def _with_reconciled_immigration_fixture(
     assert int(acs_rows.sum()) == len(positive_draws)
     # Keep legacy TPS arrivals outside the DACA age-at-entry cohort so each
     # row remains eligible for the single humanitarian draw it represents.
+    # The income calibrations read ``age``, so every frame gets one.
     person["A_AGE"] = np.full(row_count, 60.0)
-    if "age" in person:
-        person["age"] = np.full(row_count, 60.0)
+    person["age"] = np.full(row_count, 60.0)
     if "source_year" in person and not preserve_live_lineage:
         person["source_year"] = np.full(row_count, 2024, dtype=np.int64)
     if "source_household_id" in person and not preserve_live_lineage:
