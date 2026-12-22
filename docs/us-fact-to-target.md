@@ -142,6 +142,43 @@ exclusion register instead.
   wiring is safe and normal (the keogh ALD facts rode the feed unmapped for
   weeks).
 
+### National itemized deductions by income
+
+For 2024, the national targets include AGI bands for medical expenses,
+charity, real estate taxes, limited state and local taxes, and total
+itemized deductions. Each has an amount and a count of returns. The
+materializer applies both the filer and itemizer masks. A filer who
+itemizes can contribute below the state AGI floor.
+
+Each band takes its share of the national amount or count in tax year
+2023 Historic Table 2. The compiler multiplies this share by the national
+target after aging. Table 1.2 supplies total itemized dollars. Table 2.1
+supplies the number of itemizers and the charity, real estate and limited
+state and local tax totals. Historic Table 2 supplies the medical totals.
+
+The bands must cover the full AGI range. Their sum must be within 0.5%
+of the corresponding Historic Table 2 US total. The sum of all bands is
+the denominator so rounding in published counts cancels out. A missing
+control or failed check leaves the measure's bands out. An amount binds
+from 2% of the published national amount up. Its return count can bind
+only in the same bands. The reviewed medical exclusions still apply
+from $500,000 up. Each total shares one loss budget with its bands.
+The national release lists every band and any reason for skipping it in
+`fiscal_target_exclusion_receipt.national_itemized_agi_bands` in
+`us_source_coverage.json`.
+
+### JCT comparisons
+
+The national release measures all eleven tax expenditure reforms.
+Four rows have the `scored_only` role and zero loss weight. JCT includes
+account growth for self-employed pensions and traditional IRAs, employer
+contributions for health savings accounts, and the employer exclusion
+for child care. The IRA reform removes `traditional_ira_deduction` so
+contributions still enter the saver's credit. Each comparison keeps
+the estimate, JCT figure and scope note in the calibration diagnostics.
+The separate `soi_cdcc` check compares the child care credit used against
+tax with Table 3.3. It has no calibration weight.
+
 ### State AGI bands bind as shares of the state total (microcosm#940)
 
 A state's total return count and AGI leave its top tail free, and the top
@@ -177,7 +214,8 @@ which the one call over the SOI levels runs (`_state_agi_band_partitions`;
   artifacts. Release builds always use filers.
   The state floor and the national size-of-AGI floor
   (microcosm#958) stay in place until we measure a build with the filer mask.
-  The HT2 `us` rows never qualify. Table 1.1 supplies the national AGI shape.
+  The HT2 `us` rows stay outside this state rule. Table 1.1 supplies the
+  national AGI shape. The itemized measures above use their own US bands.
 - **The value.** `control x band / partition`. The partition is the sum of
   the state's published bands of the same vintage, measure and record set
   over the whole AGI line, negative AGI under $1 included; HT2 publishes

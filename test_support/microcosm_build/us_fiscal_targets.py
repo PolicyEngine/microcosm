@@ -98,7 +98,7 @@ REFERENCE_JCT_TAX_EXPENDITURE_TARGETS = {
     "self_employed_pension_contribution_ald": (
         "jct.tax_expenditures.fy2024.self_employed_pension_contribution_deduction.revenue_loss"
     ),
-    "traditional_ira_contributions": (
+    "traditional_ira_deduction": (
         "jct.tax_expenditures.fy2024.traditional_ira_deduction.revenue_loss"
     ),
     "cdcc": (

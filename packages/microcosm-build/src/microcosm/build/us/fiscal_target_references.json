@@ -121,7 +121,9 @@
         "matrix_row": "reform_minus_baseline_income_tax",
         "neutralized_variable": "health_savings_account_ald",
         "output_variable": "income_tax",
-        "target_role": "jct_tax_expenditure"
+        "target_role": "jct_tax_expenditure",
+        "role": "scored_only",
+        "concept_note": "JCT includes employer contributions to health savings accounts. The reform removes only the individual deduction."
       },
       "name": "jct.tax_expenditures.fy2024.health_savings_account_deduction.revenue_loss",
       "period": 2024,
@@ -153,10 +155,11 @@
       "metadata": {
         "kind": "neutralize_variable",
         "matrix_row": "reform_minus_baseline_income_tax",
-        "concept_note": "JCT's Keogh line is a NET EXCLUSION (contributions + inside buildup), broader than this ALD alone - broad-fit anchor only (ledger#118).",
+        "concept_note": "JCT includes growth inside self-employed pension plans. The reform removes only the deduction for contributions.",
         "neutralized_variable": "self_employed_pension_contribution_ald",
         "output_variable": "income_tax",
-        "target_role": "jct_tax_expenditure"
+        "target_role": "jct_tax_expenditure",
+        "role": "scored_only"
       },
       "name": "jct.tax_expenditures.fy2024.self_employed_pension_contribution_deduction.revenue_loss",
       "period": 2024,
@@ -171,10 +174,11 @@
       "metadata": {
         "kind": "neutralize_variable",
         "matrix_row": "reform_minus_baseline_income_tax",
-        "concept_note": "JCT's traditional-IRA line is a NET EXCLUSION (contributions + inside buildup), broader than the contribution deduction alone - broad-fit anchor only (ledger#118).",
-        "neutralized_variable": "traditional_ira_contributions",
+        "concept_note": "JCT includes growth inside traditional IRAs. The reform removes only the deduction for contributions.",
+        "neutralized_variable": "traditional_ira_deduction",
         "output_variable": "income_tax",
-        "target_role": "jct_tax_expenditure"
+        "target_role": "jct_tax_expenditure",
+        "role": "scored_only"
       },
       "name": "jct.tax_expenditures.fy2024.traditional_ira_deduction.revenue_loss",
       "period": 2024,
@@ -189,10 +193,11 @@
       "metadata": {
         "kind": "neutralize_variable",
         "matrix_row": "reform_minus_baseline_income_tax",
-        "concept_note": "JCT publishes the CDCC COMBINED with the employer-provided child care exclusion (JCX-48-24 fn 11 incl. DCFSA); neutralizing cdcc alone under-covers the line - broad-fit anchor, not a clean credit-only concept (ledger#118).",
+        "concept_note": "JCT includes the employer child care exclusion. The reform removes only the child and dependent care credit.",
         "neutralized_variable": "cdcc",
         "output_variable": "income_tax",
-        "target_role": "jct_tax_expenditure"
+        "target_role": "jct_tax_expenditure",
+        "role": "scored_only"
       },
       "name": "jct.tax_expenditures.fy2024.cdcc_and_employer_child_care_exclusion.revenue_loss",
       "period": 2024,

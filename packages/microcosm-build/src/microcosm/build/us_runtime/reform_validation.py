@@ -1,20 +1,13 @@
 """Reform validation: score policy reforms on the calibrated dataset and
 compare the budget effect to the authority's (JCT's) official score.
 
-Where ``calibration_diagnostics.json`` reports how well the calibrated weights
-reproduce their *calibration targets*, ``reform_validation.json`` reports a
-downstream property the calibration did not directly optimize: how closely the
-dataset reproduces the *budget effects of scored policy reforms*. Two kinds of
-reform are validated, and each row is labelled so a consumer can tell them
-apart:
+Each row in ``reform_validation.json`` says whether it trained the weights.
 
-* **in-sample** — the JCT tax-expenditure reforms that are themselves
-  calibration targets (``US_JCT_TAX_EXPENDITURE_REFORMS``). The dataset was
-  tuned to hit these, so agreement is expected; the row is published for
-  completeness and provenance, flagged ``in_sample=True``.
-* **out-of-sample** — reforms the calibration never saw (e.g. provisions of
-  the 2025 One Big Beautiful Bill Act), curated in ``obbba_reforms.json`` with
-  their JCT scores. These are the genuine test of dataset fidelity.
+* In-sample reforms are JCT tax expenditure targets used in calibration.
+* Out-of-sample reforms include scored-only JCT comparisons. These use
+  the measured reform effect with zero weight. Their descriptions explain
+  how JCT's figures differ in scope. Other rows cover reforms scored
+  separately, including the provisions in ``obbba_reforms.json``.
 
 The simulation is isolated behind an injected ``simulate`` callable so the
 payload assembly is unit-testable without policyengine-us; the default factory
@@ -91,9 +84,8 @@ def _build_parameter_reform(parameter_changes: dict[str, Any]) -> Any:
 class ReformValidationSpec:
     """One reform to score on the dataset and compare to its JCT figure.
 
-    Exactly one of ``neutralized_variable`` (an in-sample tax-expenditure
-    neutralization) or ``parameter_changes`` (an out-of-sample
-    ``Reform.from_dict`` payload) defines the reform.
+    Exactly one of ``neutralized_variable`` or ``parameter_changes`` defines
+    the reform. The latter supplies a ``Reform.from_dict`` payload.
     """
 
     id: str
@@ -125,6 +117,7 @@ class ReformValidationSpec:
     # provisions are validated by a counterfactual *revert* reform — there the
     # provision's effect is baseline − reform (JCT enactment sign).
     effect_direction: str = "reform_minus_baseline"
+    scored_only: bool = False
 
     def __post_init__(self) -> None:
         if not self.id:
@@ -213,24 +206,32 @@ def in_sample_reform_specs(
     reforms: Iterable[SimpleTaxExpenditureReform] = US_JCT_TAX_EXPENDITURE_REFORMS,
     *,
     period: int,
+    include_scored_only: bool = False,
 ) -> tuple[ReformValidationSpec, ...]:
-    """The JCT tax-expenditure calibration targets as validation specs."""
+    """JCT training rows and, on request, the comparisons measured with them."""
     specs: list[ReformValidationSpec] = []
     for reform in reforms:
+        scored_only = bool(reform.scored_only_reason)
+        if scored_only and not include_scored_only:
+            continue
         specs.append(
             ReformValidationSpec(
                 id=reform.target_name,
                 name=reform.target_name,
                 category="JCT tax expenditure",
-                in_sample=True,
+                in_sample=not scored_only,
+                scored_only=scored_only,
+                description=reform.scored_only_reason,
                 period=int(period),
-                # The JCT figure for an in-sample reform is the calibration
-                # target's own value, supplied at payload time via
-                # in_sample_targets — it lives in the ledger now, not on the
-                # reform object.
+                # The diagnostics supply the published score for both roles.
                 jct_score=None,
                 jct_window="annual",
-                jct_source=reform.source or "JCT tax-expenditure (calibration target)",
+                jct_source=reform.source
+                or (
+                    "JCT tax expenditure (comparison only)"
+                    if scored_only
+                    else "JCT tax-expenditure (calibration target)"
+                ),
                 jct_source_url="",
                 budget_measure=reform.output_variable or DEFAULT_BUDGET_MEASURE,
                 neutralized_variable=reform.neutralized_variable,
@@ -648,7 +649,7 @@ def load_default_reform_specs(
     state-program repeal reforms scored against official state outlays +
     state legislative reforms scored against official state fiscal notes."""
     return (
-        *in_sample_reform_specs(period=period),
+        *in_sample_reform_specs(period=period, include_scored_only=True),
         *out_of_sample_reform_specs(obbba_path, period=period),
         *tax_expenditure_reform_specs(tax_expenditure_path, period=period),
         *state_program_reform_specs(state_program_path, period=period),
@@ -752,16 +753,12 @@ def reform_validation_payload(
 ) -> dict[str, Any]:
     """Score each reform on the dataset and render the JSON-stable payload.
 
-    In-sample reforms are JCT tax-expenditure *calibration targets*: their
-    microcosm budget effect is the calibrated ``final_estimate`` the calibration
-    already produced — passed in via ``in_sample_estimates`` (keyed by spec id),
-    so no extra simulation is run for them. Out-of-sample reforms (OBBBA
-    provisions) are simulated: a baseline is built once and each reform's budget
-    effect is the weighted-sum change of its budget measure (reform − baseline).
+    Training and scored-only JCT rows reuse the calibrated estimate from
+    ``in_sample_estimates`` and the published score from ``in_sample_targets``.
+    Other reforms and missing estimates need a simulation. Without one,
+    the budget effect for those rows is null.
 
-    ``simulate`` is required only if any out-of-sample spec is present (or an
-    in-sample estimate is missing); when absent, those rows publish a null
-    budget effect rather than failing the build. OBBBA rows are special because
+    OBBBA rows are special because
     policyengine-us already carries OBBBA in its baseline, while JCX-35-25
     scores enactment relative to a pre-OBBBA present-law baseline. For those
     rows, each spec's ``parameter_changes`` is the counterfactual repeal patch;
@@ -926,15 +923,16 @@ def reform_validation_payload(
 
     rows: list[dict[str, Any]] = []
     for spec in specs:
-        if spec.in_sample and spec.id in estimates:
+        # The calibration diagnostics also hold the zero-weight reform rows.
+        measured = spec.in_sample or spec.scored_only
+        if measured and spec.id in estimates:
             effect: float | None = float(estimates[spec.id])
             base_total: float | None = None
             reform_total: float | None = None
         else:
             effect, base_total, reform_total = simulated_effect(spec)
-        # In-sample reforms get their JCT figure from the calibration target.
         effective_jct = spec.jct_score
-        if effective_jct is None and spec.in_sample and spec.id in targets:
+        if effective_jct is None and measured and spec.id in targets:
             effective_jct = targets[spec.id]
         rows.append(
             {

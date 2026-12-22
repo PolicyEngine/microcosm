@@ -7,7 +7,8 @@ miss. This module computes those weights. The national fiscal release
 They differ only in the *row mapping*, which tells the formula what each
 target is.
 
-The formula (:data:`US_FISCAL_TARGET_LOSS_WEIGHTING`):
+Scored-only JCT comparisons have zero weight. The formula below applies
+to the training rows (:data:`US_FISCAL_TARGET_LOSS_WEIGHTING`).
 
 1. **Value basis.** Each target is a ``"count"`` (people, households,
    returns, enrollees, recipients) or an ``"amount"`` (dollars).
@@ -17,7 +18,8 @@ The formula (:data:`US_FISCAL_TARGET_LOSS_WEIGHTING`):
    whose weights are rescaled to sum to the largest member's weight, keeping
    their proportions. The aim is that the congressional-district targets of
    one concept in one state form one group, so adding district geography
-   cannot multiply a concept's weight. Every other target is its own group.
+   cannot multiply a concept's weight. National itemized AGI bands share
+   their total's group. Other targets each have their own group.
 4. **Basis budget.** Each basis present is rescaled to carry an equal share
    of the total weight (half each when both are present).
 5. Normalize to mean 1.
@@ -76,6 +78,7 @@ import numpy as np
 
 from microcosm.build.cross_grain import PARENT_KEY, VALUE_BEFORE_KEY
 from microcosm.build.ledger_cells import ALSO_GIVEN_BY_KEY
+from microcosm.build.target_holdouts import ROLE_SCORED_ONLY
 from microcosm.calibrate.target_loss_rules import (
     TargetLossRows,
     TargetWeightRule,
@@ -343,7 +346,7 @@ def _ledger_concept_budget_key(
             spec.entity,
             spec.period,
             spec.family,
-            spec.name,
+            metadata.get("itemized_agi_parent", spec.name),
         )
     semantic_metadata = tuple(
         sorted(
@@ -647,6 +650,12 @@ US_ACS_LOCAL_TARGET_LOSS_ROW_MAPPING = TargetLossRowMapping(
 # ---------------------------------------------------------------------------
 
 
+def is_scored_only_jct(spec) -> bool:
+    """Keep the reform delta in diagnostics even when JCT scores more items."""
+
+    return spec.family == "jct" and spec.metadata.get("role") == ROLE_SCORED_ONLY
+
+
 def target_loss_weights(
     specs: Iterable[Any],
     family_multipliers: Mapping[str, float] | None = None,
@@ -664,12 +673,16 @@ def target_loss_weights(
     :func:`target_row_name`, then multiplies the named rows' weights (step 7).
     """
 
-    specs = tuple(specs)
+    all_specs = tuple(specs)
+    # Exclude comparisons before dividing the amount and count budgets.
+    # Restore their positions for the solver and the diagnostics writer.
+    train = [i for i, spec in enumerate(all_specs) if not is_scored_only_jct(spec)]
+    specs = tuple(all_specs[i] for i in train)
     bases = [row_mapping.value_basis(spec) for spec in specs]
     keys = [row_mapping.concept_budget_key(spec) for spec in specs]
     if row_mapping.validate is not None:
         row_mapping.validate(specs, bases, keys)
-    return target_loss_weights_from_rows(
+    weights = target_loss_weights_from_rows(
         [spec.value for spec in specs],
         bases,
         keys,
@@ -682,6 +695,11 @@ def target_loss_weights(
         ),
         target_multipliers=target_multipliers,
     )
+    if len(train) == len(all_specs):
+        return weights
+    aligned = np.zeros(len(all_specs), dtype=np.float64)
+    aligned[train] = weights
+    return aligned
 
 
 def fiscal_target_loss_weights(
