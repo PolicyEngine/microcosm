@@ -2595,14 +2595,15 @@ def finalize_us_puf_tax_detail_predictions(
     tables = {
         entity: copy_for_pandas_writes(frame.table(entity)) for entity in frame.entities
     }
+    person_weights = frame.resolve_weights("person").values
     _reconcile_puf_social_security_components(
         predictions,
         tables["person"],
         filers=filers,
         tax_unit_ids=tax_unit_ids,
         requested_components=person_outputs,
+        person_weights=person_weights,
     )
-    person_weights = frame.resolve_weights("person").values
     _reconcile_puf_pension_components(
         predictions,
         tables["person"],
@@ -5678,6 +5679,37 @@ def _tax_unit_component_shares(
     return shares, has_basis
 
 
+def _filer_weights(
+    person: pd.DataFrame, filers: np.ndarray, person_weights: np.ndarray | None
+) -> np.ndarray:
+    """Return the filers' weights, clipped at zero, or ones when omitted."""
+
+    if person_weights is None:
+        return np.ones(int(filers.sum()), dtype=np.float64)
+    weights = np.asarray(person_weights, dtype=np.float64)
+    if len(weights) != len(person):
+        raise ValueError(
+            "person_weights length must match person table length "
+            f"({len(weights)} != {len(person)})."
+        )
+    return np.clip(weights[filers], 0.0, None)
+
+
+def _aggregate_component_shares(
+    reported: np.ndarray, weights: np.ndarray
+) -> np.ndarray:
+    """Return the weighted mix of every reported amount, by component.
+
+    The mix is even when nobody with a positive weight reported an amount.
+    """
+
+    basis = (reported * weights[:, np.newaxis]).sum(axis=0)
+    total = float(basis.sum())
+    if total > 0.0:
+        return basis / total
+    return np.full(len(basis), 1.0 / len(basis), dtype=np.float64)
+
+
 def _reconcile_puf_social_security_components(
     predictions: pd.DataFrame,
     person: pd.DataFrame,
@@ -5685,14 +5717,17 @@ def _reconcile_puf_social_security_components(
     filers: np.ndarray,
     tax_unit_ids: np.ndarray,
     requested_components: Sequence[str],
+    person_weights: np.ndarray | None = None,
 ) -> None:
     """Split each drawn Social Security total among the four benefit types.
 
     The PUF reports one benefit total per return (``E02400``). A unit's total
     follows the types its head and spouse reported in the survey; ``filers``
     marks them. A dependent's benefit is on their own return, so it types no
-    part of this one (microcosm#2105). Where no filer reported a type, each
-    type takes a quarter.
+    part of this one (microcosm#2105). A unit whose filers reported no type
+    takes the filers' weighted aggregate mix, or the unweighted one when
+    ``person_weights`` is omitted, or a quarter each when no filer reported
+    any type.
     """
 
     components = tuple(
@@ -5718,7 +5753,9 @@ def _reconcile_puf_social_security_components(
     shares, has_basis = _tax_unit_component_shares(
         reported, person.loc[filers, "person_tax_unit_id"], tax_unit_ids
     )
-    shares[~has_basis] = 1.0 / len(components)
+    shares[~has_basis] = _aggregate_component_shares(
+        reported, _filer_weights(person, filers, person_weights)
+    )
 
     total = (
         predictions.loc[:, list(components)]
@@ -5776,29 +5813,13 @@ def _reconcile_puf_pension_components(
             f"{missing}."
         )
 
-    if person_weights is not None:
-        weights_array = np.asarray(person_weights, dtype=np.float64)
-        if len(weights_array) != len(person):
-            raise ValueError(
-                "person_weights length must match person table length "
-                f"({len(weights_array)} != {len(person)})."
-            )
-        filer_weights = np.clip(weights_array[filers], 0.0, None)
-    else:
-        filer_weights = np.ones(int(filers.sum()), dtype=np.float64)
     reported = _reported_component_amounts(person, filers, components)
     shares, has_basis = _tax_unit_component_shares(
         reported, person.loc[filers, "person_tax_unit_id"], tax_unit_ids
     )
-    aggregate_basis = (reported * filer_weights[:, np.newaxis]).sum(axis=0)
-    aggregate_sum = float(aggregate_basis.sum())
-    if aggregate_sum > 0.0:
-        fallback_shares = aggregate_basis / aggregate_sum
-    else:
-        fallback_shares = np.full(
-            len(components), 1.0 / len(components), dtype=np.float64
-        )
-    shares[~has_basis] = fallback_shares
+    shares[~has_basis] = _aggregate_component_shares(
+        reported, _filer_weights(person, filers, person_weights)
+    )
 
     total = (
         predictions.loc[:, list(components)]
