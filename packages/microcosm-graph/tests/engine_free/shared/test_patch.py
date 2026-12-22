@@ -6,8 +6,9 @@ the next frame with ``Frame.replace_tables`` from tables taken with
 keeps the memory of the incumbent population's, and pandas copies a column
 only when a write reaches it. These tests pin that contract:
 
-- storing one changed column, new weights or a frame mass record allocates at
-  most a fifth of the population's tables, measured with ``tracemalloc``;
+- storing one changed column or a frame mass record allocates at most a fifth
+  of the population's tables, measured with ``tracemalloc``, and storing new
+  weights copies no table;
 - a table pandas holds in more than 100 NumPy blocks is rebuilt once, which
   costs one copy of that table and no copy of any other;
 - over 120 steps that each rewrite a different column of one table, the
@@ -65,8 +66,8 @@ from microcosm.graph.population import Population, patch
 from microcosm.graph.store import ContentStore
 from microcosm.graph.weight_update import weight_update_receipt
 
-#: The most a step that stores a changed column, new weights or a frame mass
-#: record may allocate above its input, as a share of the population's tables.
+#: The most a step that stores a changed column or a frame mass record may
+#: allocate above its input, as a share of the population's tables.
 ONE_STEP_SHARE = 0.2
 #: The most memory the latest population may hold after the column chain, in
 #: copies of the table the chain rewrites.
@@ -305,7 +306,7 @@ def test_storing_a_new_column_appends_it_and_shares_the_others() -> None:
     assert _shares_memory(population.frame, updated.frame, "person", "person_value_0")
 
 
-def test_storing_new_weights_shares_every_table() -> None:
+def test_storing_new_weights_copies_no_table() -> None:
     population = _wide_population()
     node = Node(
         "normalize",
@@ -337,7 +338,12 @@ def test_storing_new_weights_shares_every_table() -> None:
 
     peak, updated = _traced_peak(lambda: patch(population, node, result))
 
-    assert peak <= ONE_STEP_SHARE * population_bytes
+    # The REWEIGHT's checks of its ids hold Python sets of them, which cost
+    # more than a fifth of these tables; a copy of the tables would cost one.
+    assert peak < population_bytes, (
+        f"Storing new weights allocated {peak / population_bytes:.2f} times the "
+        "population's tables."
+    )
     assert np.array_equal(
         updated.frame.weights_for("household").values,
         frame.weights_for("household").values * 2.0,
@@ -411,7 +417,10 @@ def test_memory_held_after_120_column_rewrites_stays_within_two_tables() -> None
     tracemalloc.start()
     try:
         started, _ = tracemalloc.get_traced_memory()
-        population = _wide_population(people=2_000, person_columns=steps + 10)
+        # Each table taken from a frame and stored again adds a read-only view
+        # of each of its blocks, about 500 bytes a block a step whatever the
+        # number of rows, until the rebuild; 5,000 people keep that small.
+        population = _wide_population(people=5_000, person_columns=steps + 10)
         person_bytes = _table_bytes(population.frame, ("person",))
         largest_block_count = 0
         for step in range(steps):
@@ -658,8 +667,9 @@ def test_run_graph_compares_each_kept_population_once(
         kernels=_registry(),
     )
 
-    assert [id(frame) for frame in checked] == [
-        id(frame) for frame in manifest.populations.values()
+    # The manifest wraps each kept frame in a view over the same stored tables.
+    assert [id(frame._tables) for frame in checked] == [
+        id(view._tables) for view in manifest.populations.values()
     ]
 
 

@@ -225,6 +225,17 @@ _REVIEWED_FINDINGS: dict[tuple[str, str, str, str, str], str] = {
         "them. pandas has no public way to list a table's blocks. Review "
         "again if any of the three changes."
     ),
+    (
+        "packages/microcosm-graph/src/microcosm/graph/population.py",
+        "_numpy_block_count",
+        "pandas-private-attribute",
+        "table._mgr",
+        "f1248e42c867",
+    ): (
+        "Writes nothing: it counts the blocks that hold NumPy arrays, so that "
+        "_patch_columns knows when to rebuild a table it writes. pandas has no "
+        "public way to list a table's blocks."
+    ),
 }
 
 #: The functions a reviewed reason rests on, by repository-relative path and

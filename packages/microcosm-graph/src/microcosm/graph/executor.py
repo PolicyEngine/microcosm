@@ -2719,6 +2719,16 @@ def run_graph(
     work. Each node reads the same population with or without the keyword,
     and it enters no key, no receipt and no cache record.
 
+    A step's population shares the memory of every column and weight vector
+    the step leaves alone with the population it was built from. Once every
+    node has run, and before any population leaves the run, each kept
+    population's frame is compared with the digests recorded when frames
+    began sharing that memory (``Frame.check_shared_columns``). A raw write
+    into it, such as ``np.<ufunc>.at``, which a read-only table does not stop,
+    raises :class:`~microcosm.frame.SharedColumnChangedError` and fails the
+    run. The comparison costs about a second per GiB of the kept populations'
+    shared columns; a run that keeps no population compares nothing.
+
     The private population observer exposes a detached snapshot of each node's
     admitted population, design anchors included, to an integrating verifier.
     It runs for cold execution and for restored cache hits alike, before the
@@ -3319,6 +3329,16 @@ def _execute_graph(
                 " the changed source."
             )
         raise NodeRejected(refusal)
+
+    # Populations share the memory of the columns and weight vectors a step
+    # leaves alone. Their tables refuse item writes, but ``np.<ufunc>.at`` and
+    # private attributes still reach that memory, so each kept population is
+    # compared with the digests recorded when frames began sharing it, once,
+    # before any leaves the run. A write into a population the run did not
+    # keep is found too where a kept one shares the memory. With no population
+    # kept, nothing is compared.
+    for population in populations.values():
+        population.frame.check_shared_columns()
 
     return RunManifest(
         country=compiled.graph.country,
