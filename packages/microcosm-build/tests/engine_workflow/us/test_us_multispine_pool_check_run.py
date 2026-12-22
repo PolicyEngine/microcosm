@@ -18,6 +18,7 @@ block-location case in ``test_us_multispine_pool_block_location.py``.
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from types import ModuleType
 
@@ -322,3 +323,52 @@ def test_a_resumed_pool_carries_the_stages_its_checkpoints_saved(
             assert _stage(resumed, name) == _stage(first, name)
         assert _stage(resumed, "pool.end")["status"] == "passed"
         assert _saved_stages(tmp_path) == each_checkpoints_stages
+
+
+def test_a_checkpoint_saved_before_the_pools_check_results_resumes_without_outcomes(
+    pool_tool: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("tables", exc_type=ModuleNotFoundError)
+    _install_stacked_entrypoint_stubs(
+        pool_tool,
+        monkeypatch,
+        tmp_path,
+        terminal="success",
+        real_geography_assignment=True,
+    )
+    assert pool_tool.main(_stacked_main_argv(tmp_path)) == 0
+    first_row = _only_logbook_row(tmp_path)
+    # A checkpoint written before the pool saved its check results has none.
+    (results_directory,) = {
+        path.parent for path in tmp_path.rglob("check_results/*.json")
+    }
+    shutil.rmtree(results_directory)
+
+    assert (
+        pool_tool.main(_stacked_main_argv(tmp_path, predecessor=first_row.row_digest))
+        == 0
+    )
+
+    # The stages before the checkpoint have no outcome, which blocks nothing
+    # on a pool, and each says which step saved no check results and why.
+    resumed = _tool_results(tmp_path)
+    assert resumed["finished"] is True and resumed["stopped_at"] is None
+    advice = (
+        "the assembled step saved no check results: a checkpoint written "
+        "before the pool saved its check results"
+    )
+    for name in ("pool.location", "pool.weights_audit"):
+        stage = _stage(resumed, name)
+        assert stage["status"] == "passed"
+        absent = [
+            outcome
+            for outcome in stage["outcomes"]
+            if outcome["status"] == "evidence_absent"
+        ]
+        assert absent
+        for outcome in absent:
+            assert outcome["blocking"] is False
+            assert advice in outcome["reason"]
+    assert _stage(resumed, "pool.end")["status"] == "passed"
