@@ -960,7 +960,8 @@ def test_neither_income_pass_leaves_a_child_drawn_income(monkeypatch, tmp_path):
     receipts = [records[column]["under_15_income"] for column in income]
     for column, receipt in zip(income, receipts, strict=True):
         assert acs.loc[young, column].eq(0.0).all(), column
-        # The rule touched the children and nobody else.
+        # Every child's cell was cleared. test_us_acs_under_15_income.py checks
+        # that the rule leaves everybody else's amount alone.
         assert receipt["cells_cleared"] == children, column
         assert receipt["net_dollars_cleared"] >= receipt["people_cleared"], column
     # Half of the donor's cells hold an amount, so the children drew some, and
