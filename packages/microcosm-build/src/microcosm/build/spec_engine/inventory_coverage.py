@@ -554,10 +554,16 @@ EXPECTED_HASHES = {
     # microcosm#2239's lock move to scikit-learn 1.10.0 moves both again: each
     # QRF seed site's rng_version names the installed scikit-learn. No seed
     # changes.
+    # Multiplying the sparse constraint matrix by a vector in
+    # microcosm.calibrate.solve moves both again through its attested bytes.
+    # No draw changes. Calibrations on macOS arm64 keep their bytes. On Linux
+    # x86_64, where torch multiplies through MKL, weights move in their last
+    # bits and loss histories by at most 1e-5 of their largest value, which
+    # Anthony accepted on 2026-12-22.
     # microcosm#2285 removes the relaxed SSI fences from ssi_take_up, an attested
     # module, which moves both again. No seed changes.
-    "seed_map": "a5d9a514442008dc025d620e210be476beb78e72fb093593457e82ee13da2016",
-    "seed_protocol": "406ed62c4d3e9986c86f424fc8ba04f85e86babc89f10c4d6d90969182af8dff",
+    "seed_map": "74496c841de9772572db4857dc2819583802891d27037d547856ac4d33245b78",
+    "seed_protocol": "3584196c4aad22365fcd488e4ed37325c6bc10dbf94a11ac0f3cfd48e7888112",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

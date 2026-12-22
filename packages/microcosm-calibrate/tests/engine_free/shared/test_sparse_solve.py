@@ -6,11 +6,16 @@ automatic policy (small/dense problems stay dense; large sparse ones go
 sparse-CSR), (2) numerical equivalence of the two paths on the same problem,
 and (3) the options record builds use for release manifests (including the
 max_weight_ratio bound and the realized matrix format), and (4) the cached
-transpose: built once per solve, with the plain CSR tensor's exact gradients
-and solves.
+transpose: built once per solve, with ``torch.mv``'s exact products and
+gradients, and the plain CSR tensor's exact products, gradients and solves
+where torch has no MKL. Where torch has MKL, the solves' weights must be within
+1e-5 of each of the plain tensor's and their loss histories within 1e-5 of its
+largest value, and the products' and gradients' differences are recorded.
 """
 
 from __future__ import annotations
+
+import contextlib
 
 import numpy as np
 import pytest
@@ -24,6 +29,11 @@ from microcosm.calibrate.solve import (
     _apply_constraint,
     _CachedTransposeCSR,
     _torch_constraint_matrix,
+)
+from test_support.microcosm_calibrate.sparse_products import (
+    SPARSE_PRODUCTS_USE_MKL,
+    assert_matches_the_one_column_product,
+    largest_relative_difference,
 )
 
 
@@ -149,8 +159,46 @@ def _random_csr() -> torch.Tensor:
     return _csr(m.indptr, m.indices, m.data * 1e4 - 3e3, m.shape)
 
 
+def _long_rows_csr() -> torch.Tensor:
+    """About 1,000 nonzeros per row and 120 per column, of mixed sign."""
+
+    scipy_matrix = sparse.random(600, 5_000, density=0.2, format="csr", random_state=4)
+    return _csr(
+        scipy_matrix.indptr,
+        scipy_matrix.indices,
+        scipy_matrix.data * 1e4 - 3e3,
+        scipy_matrix.shape,
+    )
+
+
+def _scipy_transpose(matrix: torch.Tensor) -> torch.Tensor:
+    """``matrix``'s transpose as CSR, built by SciPy rather than torch."""
+
+    scipy_matrix = sparse.csr_matrix(
+        (
+            matrix.values().numpy(),
+            matrix.col_indices().numpy(),
+            matrix.crow_indices().numpy(),
+        ),
+        shape=tuple(matrix.shape),
+    )
+    transpose = scipy_matrix.T.tocsr()
+    return _csr(transpose.indptr, transpose.indices, transpose.data, transpose.shape)
+
+
+@contextlib.contextmanager
+def _torch_thread_count(thread_count: int):
+    previous_thread_count = torch.get_num_threads()
+    torch.set_num_threads(thread_count)
+    try:
+        yield
+    finally:
+        torch.set_num_threads(previous_thread_count)
+
+
 _CSR_CASES = {
     "random": _random_csr,
+    "long_rows": _long_rows_csr,
     # Row 1 and columns 0 and 3 hold nothing.
     "empty_row_and_columns": lambda: _csr(
         [0, 2, 2, 3], [1, 2, 2], [1.5, -2.0, 3.0], (3, 4)
@@ -164,21 +212,56 @@ _CSR_CASES = {
 
 class TestCachedTranspose:
     @pytest.mark.parametrize("case_id", sorted(_CSR_CASES))
-    def test_product_and_gradient_equal_the_plain_tensor_bytes(self, case_id) -> None:
+    def test_product_and_gradient_equal_the_plain_tensor_bytes(
+        self, case_id, record_property
+    ) -> None:
+        """At one thread and at four, as builds solve with several threads.
+
+        The cached operator's product and gradient equal ``torch.mv`` on the
+        plain tensor and on a transpose that SciPy builds, byte for byte. Where
+        torch has no MKL, they also equal the plain tensor's one-column product
+        byte for byte. Where it has MKL (Linux x86_64), whose thread count
+        follows ``torch.set_num_threads`` whatever ``MKL_NUM_THREADS`` says,
+        the one-column product adds a row's terms in another order, and the
+        JUnit report records how far apart they are.
+        """
         plain = _CSR_CASES[case_id]()
         cached = _CachedTransposeCSR(plain)
+        transpose = _scipy_transpose(plain)
         rng = np.random.default_rng(5)
         start = rng.uniform(0.1, 3.0, plain.shape[1])
         pull = torch.tensor(rng.normal(size=plain.shape[0]), dtype=torch.float32)
-        outputs = []
-        for matrix in (plain, cached):
-            log_w = torch.tensor(np.log(start), dtype=torch.float32, requires_grad=True)
-            out = _apply_constraint(matrix, torch.exp(log_w))
-            (out * pull).sum().backward()
-            outputs.append(
-                (out.detach().numpy().tobytes(), log_w.grad.numpy().tobytes())
-            )
-        assert outputs[1] == outputs[0]
+        for thread_count in (1, 4):
+            outputs = {}
+            with _torch_thread_count(thread_count):
+                for name, matrix in (("plain", plain), ("cached", cached)):
+                    log_w = torch.tensor(
+                        np.log(start), dtype=torch.float32, requires_grad=True
+                    )
+                    out = _apply_constraint(matrix, torch.exp(log_w))
+                    (out * pull).sum().backward()
+                    outputs[name] = (out.detach().numpy(), log_w.grad.numpy())
+                weights = torch.exp(torch.tensor(np.log(start), dtype=torch.float32))
+                outputs["vector"] = (
+                    torch.mv(plain, weights).numpy(),
+                    # The gradient through exp() is the weights' gradient
+                    # times the weights.
+                    (torch.mv(transpose, pull) * weights).numpy(),
+                )
+            for position, quantity in enumerate(("product", "gradient")):
+                label = f"{quantity}, {thread_count} threads"
+                cached_value = outputs["cached"][position]
+                plain_value = outputs["plain"][position]
+                assert (
+                    cached_value.tobytes() == outputs["vector"][position].tobytes()
+                ), label
+                if SPARSE_PRODUCTS_USE_MKL:
+                    record_property(
+                        f"{quantity}_{thread_count}_threads_largest_relative_difference",
+                        repr(largest_relative_difference(cached_value, plain_value)),
+                    )
+                else:
+                    assert cached_value.tobytes() == plain_value.tobytes(), label
 
     def test_backward_multiplies_by_the_stored_transpose(self) -> None:
         cached = _CachedTransposeCSR(_CSR_CASES["empty_row_and_columns"]())
@@ -207,10 +290,13 @@ class TestCachedTranspose:
         ids=["projection", "softmax", "prox", "l0_budget_search"],
     )
     def test_solve_builds_one_transpose_and_keeps_the_plain_solve_bytes(
-        self, options, feasible_frame, monkeypatch
+        self, options, feasible_frame, monkeypatch, record_property
     ) -> None:
         """Each solver path, against the plain CSR tensor it used before.
 
+        Same bytes where torch has no MKL. Where it has, weights within 1e-5 of
+        each entry and loss histories within 1e-5 of their largest value, with
+        the measured differences in the JUnit report.
         ``test_l2_basis.py`` holds the default paths to the frozen optimizer.
         """
         frame, truths = feasible_frame(n=120)
@@ -231,8 +317,14 @@ class TestCachedTranspose:
         assert len(built) == 1
         assert cached.options["matrix_format"] == "sparse_csr"
         assert plain.options["matrix_format"] == "sparse_csr"
-        assert cached.weights.tobytes() == plain.weights.tobytes()
-        assert cached.loss_trajectory.tobytes() == plain.loss_trajectory.tobytes()
+        for name in ("weights", "loss_trajectory"):
+            assert_matches_the_one_column_product(
+                getattr(cached, name),
+                getattr(plain, name),
+                name=name,
+                record_property=record_property,
+                against_largest_value=name == "loss_trajectory",
+            )
 
 
 class TestOptionsRecord:

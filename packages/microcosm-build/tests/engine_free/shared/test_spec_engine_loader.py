@@ -92,10 +92,16 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # microcosm#2239's lock move to scikit-learn 1.10.0 moves it again through
     # the seed protocol: each QRF seed site's rng_version names the installed
     # scikit-learn.
+    # Multiplying the sparse constraint matrix by a vector in
+    # microcosm.calibrate.solve moves it again through its attested bytes. No
+    # draw changes. Calibrations on macOS arm64 keep their bytes. On Linux
+    # x86_64, where torch multiplies through MKL, weights move in their last
+    # bits and loss histories by at most 1e-5 of their largest value, which
+    # Anthony accepted on 2026-12-22.
     # microcosm#2285's removal of the relaxed SSI fences from ssi_take_up moves
     # it again through the seed protocol; no draw changes.
     assert first.spec_sha256 == (
-        "a0d4c3796c47040e17508fa3a396d2457ef1761c9f621cfa22ad88f0c93c323d"
+        "f7a37a548036f52145d194dacfff54fa2208dac454421f2a4ed6d92658183dab"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

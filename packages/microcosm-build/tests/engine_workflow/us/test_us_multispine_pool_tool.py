@@ -470,10 +470,17 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#2239's lock move to scikit-learn 1.10.0 moves it again
             # through the seed protocol: each QRF seed site's rng_version names
             # the installed scikit-learn.
+            # Multiplying the sparse constraint matrix by a vector in
+            # microcosm.calibrate.solve moves it again through its attested
+            # bytes. No draw changes. Calibrations on macOS arm64 keep their
+            # bytes. On Linux x86_64, where torch multiplies through MKL,
+            # weights move in their last bits and loss histories by at most
+            # 1e-5 of their largest value, which Anthony accepted on
+            # 2026-12-22.
             # microcosm#2285 moves it again: the package declares
             # us/qrf_tail_reviewed_exclusions.json, and removing the relaxed SSI
             # fences changes ssi_take_up's attested bytes; no draw changes.
-            "spec_sha256": "94cb2978ede7bd56a75c58e7bea2a32fb3fa2848f7e4393bcc2608f3ccf365d8",
+            "spec_sha256": "8cc98812abc08adc7136ea379dad10d5a8bcf9d464d847e154aeff30bd7ea75e",
         },
     }
 
