@@ -17,6 +17,7 @@ import subprocess
 import sys
 import textwrap
 import tracemalloc
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -265,9 +266,9 @@ def _stub_esi_premium_gates(
     )
 
 
-def test_household_chunks_refuse_population_aggregates(monkeypatch, tmp_path) -> None:
-    module = _load_tool_module()
-    import build_us_fiscal_refresh_release as release
+def _batched_materialization_fixtures():
+    """The fixtures of ``test_us_batched_target_materialization.py``: a frame
+    of five households and a stand-in for policyengine-us."""
 
     fixture_spec = importlib.util.spec_from_file_location(
         "batched_materialization_fixtures",
@@ -276,6 +277,24 @@ def test_household_chunks_refuse_population_aggregates(monkeypatch, tmp_path) ->
     fixtures = importlib.util.module_from_spec(fixture_spec)
     assert fixture_spec.loader is not None
     fixture_spec.loader.exec_module(fixtures)
+    return fixtures
+
+
+@pytest.mark.parametrize(
+    ("hh_chunk", "first_batch"),
+    ((2, "1/1"), (5, "1/3")),
+    ids=("several-chunks", "one-chunk-of-several-batches"),
+)
+def test_household_chunks_refuse_population_aggregates(
+    hh_chunk, first_batch, monkeypatch, tmp_path
+) -> None:
+    """A formula that adds up the whole population is refused when the
+    households are divided, into chunks or into one chunk's engine batches."""
+
+    module = _load_tool_module()
+    import build_us_fiscal_refresh_release as release
+
+    fixtures = _batched_materialization_fixtures()
     aggregate = "medicaid_slcsp_state_denominator"
     ledger = fixtures._install_fake_engine(
         release,
@@ -293,7 +312,7 @@ def test_household_chunks_refuse_population_aggregates(monkeypatch, tmp_path) ->
         ),
         pytest.raises(
             ValueError,
-            match=rf"household batch 1/1 computed .*{aggregate}@2024",
+            match=rf"household batch {first_batch} computed .*{aggregate}@2024",
         ),
     ):
         module.materialize_chunked(
@@ -301,13 +320,66 @@ def test_household_chunks_refuse_population_aggregates(monkeypatch, tmp_path) ->
             specs,
             staging=staging,
             staging_h5=staging_h5,
-            hh_chunk=2,
+            hh_chunk=hh_chunk,
             batch=2,
             summary_path=tmp_path / "summary.json",
             batch_parent=tmp_path,
         )
     assert len(ledger.simulations) == 1
     assert ledger.simulations[0].dataset is None
+
+
+def test_a_group_in_two_chunks_is_refused_once_the_fills_are_decided(
+    monkeypatch, tmp_path
+) -> None:
+    """policyengine-us would compute a group that two chunks share twice, each
+    time with some of its members. Writing the chunk files keeps that failure
+    until the reviewed-null fills are decided, so that a refused fill comes
+    first; then it stops the stage before any chunk runs, and the chunk files
+    are removed (tracker task 3.1 · 8)."""
+
+    module = _load_tool_module()
+    import build_us_fiscal_refresh_release as release
+
+    fixtures = _batched_materialization_fixtures()
+    ledger = fixtures._install_fake_engine(release, monkeypatch, reform_specs=())
+    no_formula_outputs_or_reviewed_nulls(module, monkeypatch)
+    persons = list(fixtures._PERSONS)
+    # Person 5, of household 3 (second chunk), joins household 2's marital
+    # unit 20000 (first chunk).
+    persons[4] = (5, 3, 30, 300, 3000, 20000)
+    frame = fixtures._nested_frame(tuple(persons))
+    decide_fills = module.decide_reviewed_fills
+    decisions = []
+
+    def recorded_decision(*arguments, **options):
+        decision = decide_fills(*arguments, **options)
+        decisions.append(decision)
+        return decision
+
+    monkeypatch.setattr(module, "decide_reviewed_fills", recorded_decision)
+    chunk_directory = tmp_path / "chunks"
+    chunk_directory.mkdir()
+
+    with (
+        staging_households_of(module, frame, tmp_path) as (staging, staging_h5),
+        pytest.raises(
+            ValueError, match=r"marital_unit units must be nested .*\[20000\]"
+        ),
+    ):
+        module.materialize_chunked(
+            frame,
+            (fixtures._variable("household_total", base_variable="household_input"),),
+            staging=staging,
+            staging_h5=staging_h5,
+            hh_chunk=2,
+            batch=2,
+            summary_path=tmp_path / "summary.json",
+            batch_parent=chunk_directory,
+        )
+    assert len(decisions) == 1
+    assert ledger.constructions == []
+    assert list(chunk_directory.iterdir()) == []
 
 
 def test_spine_composition_reports_per_spine_weight_and_size() -> None:
@@ -14588,15 +14660,22 @@ def test_sampled_materialize_never_loads_the_whole_staging_frame(
     read of some households' rows of every column
     (``LegacyCalibratedUSH5Households.select``) covers every household: the
     take-up batches, the county AGI pass's chunks and the target matrix's
-    chunks each read some of them.
+    chunks each read some of them. The frame the target matrix's chunks are
+    made from, the last the stage holds of every household, lacks stored
+    person and tax-unit columns, so the column load didn't load them all.
     """
 
     import microcosm.build.us_runtime.h5_io as h5_io
 
     fraction, workers, county, hh_chunk = _WHOLE_LOAD_CONFIGURATIONS[configuration]
     loader = h5_io.load_legacy_calibrated_us_h5
-    stored_households = loader(materialize_staging).n("household")
-    assert hh_chunk < stored_households
+    stored = loader(materialize_staging)
+    assert hh_chunk < stored.n("household")
+    stored_columns = {
+        entity: set(stored.table(entity).columns) for entity in stored.entities
+    }
+    del stored
+    unloaded_columns: dict[str, set[str]] = {}
     whole_loads: list[str] = []
     selections: list[tuple[int, int]] = []
     monkeypatch.setattr(
@@ -14634,6 +14713,14 @@ def test_sampled_materialize_never_loads_the_whole_staging_frame(
             "REQUIRED_COUNTY_COUNT",
             len(stand_ins.COUNTY_POPULATIONS),
         )
+        prepare_chunks = module.prepare_materialize_chunks
+
+        def recorded_prepare(frame, *arguments, **options):
+            for entity, columns in stored_columns.items():
+                unloaded_columns[entity] = columns - set(frame.table(entity).columns)
+            return prepare_chunks(frame, *arguments, **options)
+
+        monkeypatch.setattr(module, "prepare_materialize_chunks", recorded_prepare)
 
     _run_materialize_for_outputs(
         monkeypatch,
@@ -14646,6 +14733,88 @@ def test_sampled_materialize_never_loads_the_whole_staging_frame(
     assert whole_loads == []
     assert selections
     assert all(selected < households for selected, households in selections), selections
+    assert unloaded_columns["person"]
+    assert unloaded_columns["tax_unit"]
+
+
+@requires_pytables
+def test_the_staging_reader_is_dropped_before_the_chunks_pool_is_planned(
+    materialize_staging, monkeypatch, tmp_path
+) -> None:
+    """The chunks' pool is planned from this process's memory footprint, so
+    the open staging H5, which keeps text columns of every household, has to
+    be closed and out of memory by then (tracker task 3.1 · 8)."""
+
+    opened: list[weakref.ref] = []
+    readers_when_planned: list[list[object]] = []
+
+    def prepare(module) -> None:
+        open_staging = module._open_staging_households
+        plan_chunks = module._plan_materialize_chunks
+
+        def recorded_open(*arguments, **options):
+            reader = open_staging(*arguments, **options)
+            opened.append(weakref.ref(reader))
+            return reader
+
+        def recorded_plan(*arguments, **options):
+            readers_when_planned.append(
+                [reader() for reader in opened if reader() is not None]
+            )
+            return plan_chunks(*arguments, **options)
+
+        monkeypatch.setattr(module, "_open_staging_households", recorded_open)
+        monkeypatch.setattr(module, "_plan_materialize_chunks", recorded_plan)
+
+    _run_materialize_for_outputs(
+        monkeypatch,
+        materialize_staging,
+        tmp_path / "checkpoint",
+        "f001",
+        prepare=prepare,
+    )
+    assert opened
+    assert readers_when_planned == [[]]
+
+
+@requires_pytables
+def test_the_columns_materialize_loads_give_the_whole_files_county_measures(
+    tmp_path,
+) -> None:
+    """The county validation counts a person income column the frame lacks as
+    not stored, without an error, so materialize has to load each one the
+    staging H5 stores (tracker task 3.1 · 8)."""
+
+    from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+    module = _load_tool_module()
+    county_surface = module.county_surface
+    frame = stand_ins.staging_frame()
+    person = frame.table("person")
+    # A different whole amount per column, none of them zero, so that leaving
+    # any one out changes a measure.
+    amounts = {
+        column: (person["person_id"].to_numpy() % 5 + 1.0) * 2.0**position
+        for position, column in enumerate(county_surface.VALIDATION_PERSON_COLUMNS)
+    }
+    staging = stand_ins.write_staging(
+        tmp_path / "staging", frame.replace_tables(person=person.assign(**amounts))
+    )
+    loaded = module._load_staging_columns(
+        staging,
+        module._materialize_columns(),
+        column_prefixes=module._MATERIALIZE_COLUMN_PREFIXES,
+        expected_sha256=hashlib.sha256(staging.read_bytes()).hexdigest(),
+    )
+
+    measures, report = county_surface.household_validation_measures(loaded)
+    whole_measures, whole_report = county_surface.household_validation_measures(
+        module._load_staging_frame(staging)
+    )
+    assert report == whole_report
+    assert measures.keys() == whole_measures.keys()
+    for name, values in whole_measures.items():
+        np.testing.assert_array_equal(measures[name], values, err_msg=name)
 
 
 #: A registered person input of integer type that the chunk test adds to the
