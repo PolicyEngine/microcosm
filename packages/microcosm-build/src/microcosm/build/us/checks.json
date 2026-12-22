@@ -127,7 +127,13 @@
       "name": "national.register_consistency"
     },
     {
+      "name": "national.ledger_feed_pin"
+    },
+    {
       "name": "national.esi_anchor_feed"
+    },
+    {
+      "name": "national.dollar_target_aging"
     },
     {
       "name": "national.target_parity"
@@ -1332,13 +1338,31 @@
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the reviewed registers agree with each other. Raises at once today."
     },
     {
+      "id": "us_national_ledger_feed_pin",
+      "check": "us_ledger_feed_pin",
+      "stage": "national.ledger_feed_pin",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "waivable": true,
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the loaded Chronicle feed is the one us/chronicle_feed.json pins: its facts SHA-256, and its manifest SHA-256 when the pin describes an artifact. Stops the build where it runs, before the target compilation, unless --allow-unpinned-feed waives it for a reviewed diagnostic run."
+    },
+    {
       "id": "us_national_esi_anchor_feed",
       "check": "us_esi_anchor_feed",
       "stage": "national.esi_anchor_feed",
       "criticality": "release_blocking",
       "parameters": {},
       "waivable": true,
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the ESI premium anchor equals the Chronicle feed's facts. Exits at once today unless --allow-unpinned-feed or --allow-esi-premium-gaps waives it."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the ESI premium anchor equals the Chronicle feed's facts. Stops the build where it runs unless --allow-unpinned-feed waives it."
+    },
+    {
+      "id": "us_national_dollar_target_aging",
+      "check": "us_dollar_target_aging",
+      "stage": "national.dollar_target_aging",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "waivable": true,
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): no compiled dollar target carries period_contract_waiver metadata, which only --allow-unaged-dollar-targets lets a dollar target from another period compile with. Without the setting the compilation refuses such a target first, so the entry passes; with it the entry fails, naming each such target, and the setting waives it."
     },
     {
       "id": "us_national_target_parity",
@@ -2483,8 +2507,7 @@
           20000.0
         ]
       },
-      "waivable": true,
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums on the base. Raises at once today unless --allow-esi-premium-gaps waives it."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums on the base. Stops the build where it runs."
     },
     {
       "id": "us_national_degenerate_input",
@@ -2504,12 +2527,11 @@
       "stage": "national.ecps_parity",
       "criticality": "release_blocking",
       "parameters": {},
-      "waivable": true,
       "size_dependent": {
         "classification": "size_dependent",
         "reason": "A layer populated on few records (Keogh distributions, for example) can be empty in a sample, and an exempted layer can too, which removes its stale-exemption failure."
       },
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the base populates every layer the incumbent eCPS does, or a reviewed gap names it. Raises unless --allow-ecps-parity-gaps waives it."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the base populates every layer the incumbent eCPS does, or a reviewed gap names it. Stops the build where it runs."
     },
     {
       "id": "us_national_exact_k_puf_capital_gains_tail",
@@ -2622,8 +2644,7 @@
           20000.0
         ]
       },
-      "waivable": true,
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums on the export frame. Joins the terminal batch, which raises before the H5 write. --allow-esi-premium-gaps waives it."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums on the export frame. Joins the terminal batch, which raises before the H5 write."
     },
     {
       "id": "us_national_infant_support",
@@ -2721,12 +2742,11 @@
       "stage": "national.release_input_coverage",
       "criticality": "release_blocking",
       "parameters": {},
-      "waivable": true,
       "size_dependent": {
         "classification": "size_dependent",
         "reason": "A required column with few non-default records can hold only defaults on a sampled export, and an excluded column can too, which removes its stale-exclusion failure."
       },
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the export frame covers the release input-coverage manifest. Joins the terminal batch, which raises before the H5 write. --allow-input-coverage-gaps waives it."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the export frame covers the release input-coverage manifest. Joins the terminal batch, which raises before the H5 write."
     },
     {
       "id": "us_national_esi_premiums_anchor",
@@ -2744,12 +2764,11 @@
           20000.0
         ]
       },
-      "waivable": true,
       "size_dependent": {
         "classification": "unclear",
         "reason": "The base stage scales the column to the BEA total at the full file's weights; on a sample the total is off by the sample's error in it, and calibration moves the column."
       },
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums against the MEPS anchor on the export frame. Joins the terminal batch, which raises before the H5 write. --allow-esi-premium-gaps waives it."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums against the MEPS anchor on the export frame. Joins the terminal batch, which raises before the H5 write."
     },
     {
       "id": "us_national_export_input_mass",
@@ -2795,12 +2814,11 @@
           }
         }
       },
-      "waivable": true,
       "size_dependent": {
         "classification": "size_dependent",
         "reason": "Against a full-size reference a concentrated column's sample total can move beyond 50% or fall to zero; against the sample's own base, L0 selection among fewer carriers can leave a rare column empty."
       },
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the export's input mass against the current build of the US national line, as releases.json named it when route A resolved the run (--export-input-mass-reference-record, tools/resolve_us_reference.py), on the shared rule of microcosm#2088 (the UK design of microcosm#1095, input_mass_policy.py). The spec names the reference kind, not a file; each report records the build it compared with and the record's sha256. Only engine input columns are compared, less the structural columns (codes and years, not mass), on the comparison terms: long-term and short-term gains graded only as their sum, and Schedule E line 32 and the pension splits on the reference's terms. A zeroed or missing column fails at any tolerance (#278); a column fails beyond the symmetric tolerance or below the drop limit. Reviewed exclusions (us/input_mass_reviewed_exclusions.json) are signed for one reference build: stale, expired and premature receipts fail, and receipts off the judged surface are dormant. The details carry the drift table (ratios only). The tolerance is the exact maximum drift between the 27 November 2026 certified build (populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z) and the current build (populace-us-2024-spm-20260915) over the 87 judged columns above the $1B floor, with no headroom (casualty_loss, +5.0439; median 0.077, p90 0.39), signed by María on 2026-12-16 by the UK method of microcosm#1095; measure each newly certified pair with tools/measure_input_mass_drift.py. The tolerance is symmetric, so above one it fails no drop short of zero: maximum_relative_drop bounds the share of its reference total a column may lose, 0.8, the same pair's largest drop with no sign change and no receipt (long_term_capital_gains_on_collectibles, 0.7445) rounded up. Two receipts hold against the current build: miscellaneous_income, a small signed net, and taxable_sep_distributions, an open finding. Joins the terminal batch, which raises before the H5 write. --allow-input-mass-drift waives it. Every value is pinned to us_runtime/input_mass_reference.py."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the export's input mass against the current build of the US national line, as releases.json named it when route A resolved the run (--export-input-mass-reference-record, tools/resolve_us_reference.py), on the shared rule of microcosm#2088 (the UK design of microcosm#1095, input_mass_policy.py). The spec names the reference kind, not a file; each report records the build it compared with and the record's sha256. Only engine input columns are compared, less the structural columns (codes and years, not mass), on the comparison terms: long-term and short-term gains graded only as their sum, and Schedule E line 32 and the pension splits on the reference's terms. A zeroed or missing column fails at any tolerance (#278); a column fails beyond the symmetric tolerance or below the drop limit. Reviewed exclusions (us/input_mass_reviewed_exclusions.json) are signed for one reference build: stale, expired and premature receipts fail, and receipts off the judged surface are dormant. The details carry the drift table (ratios only). The tolerance is the exact maximum drift between the 27 November 2026 certified build (populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z) and the current build (populace-us-2024-spm-20260915) over the 87 judged columns above the $1B floor, with no headroom (casualty_loss, +5.0439; median 0.077, p90 0.39), signed by María on 2026-12-16 by the UK method of microcosm#1095; measure each newly certified pair with tools/measure_input_mass_drift.py. The tolerance is symmetric, so above one it fails no drop short of zero: maximum_relative_drop bounds the share of its reference total a column may lose, 0.8, the same pair's largest drop with no sign change and no receipt (long_term_capital_gains_on_collectibles, 0.7445) rounded up. Two receipts hold against the current build: miscellaneous_income, a small signed net, and taxable_sep_distributions, an open finding. Joins the terminal batch, which raises before the H5 write. Every value is pinned to us_runtime/input_mass_reference.py."
     },
     {
       "id": "us_national_qrf_tail_concentration",
@@ -2813,12 +2831,11 @@
         "us_qrf_tail_concentration_min_nonzero_records": 500,
         "us_qrf_sparse_nonzero_share_max": 0.05
       },
-      "waivable": true,
       "size_dependent": {
         "classification": "size_dependent",
         "reason": "A minimum record count and a top-100 share among records: columns with 500 to 10,000 carriers in the full file fall below 500 and go unchecked, and in columns still checked 100 records are a much larger fraction of the carriers."
       },
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): tail concentration over the sparse QRF-imputed columns at base (pre-calibration) weights, with the run's reviewed exclusions; the calibrated-weight shares are reported, not graded. Joins the terminal batch, which raises before the H5 write. --allow-qrf-tail-concentration waives it."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): tail concentration over the sparse QRF-imputed columns at base (pre-calibration) weights, with the receipts of the committed list us/qrf_tail_reviewed_exclusions.json signed for the build's base dataset (keyed by its SHA-256); expired and premature receipts fail, and a receipt for a column that is not concentrated, or not checked, fails the build as a mismatch of the list. The calibrated-weight shares are reported, not graded. Joins the terminal batch, which raises before the H5 write."
     },
     {
       "id": "us_national_stored_inputs_written",
@@ -3083,8 +3100,7 @@
           2.0
         ]
       },
-      "waivable": true,
-      "notes": "US ACS local release (tools/build_us_acs_local_release.py): ESI employer premiums on the calibrated artifact, graded by row kind (allow_transferred_rows=True): the donor rows get the MEPS-IC checks and the ACS rows are compared with them (microcosm#454). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure. A run the tool's --allow-esi-premium-gaps waives records a failure the gate measured and goes on."
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): ESI employer premiums on the calibrated artifact, graded by row kind (allow_transferred_rows=True): the donor rows get the MEPS-IC checks and the ACS rows are compared with them (microcosm#454). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
     },
     {
       "id": "us_local_esi_premiums_anchor",
@@ -3106,8 +3122,7 @@
           1.25
         ]
       },
-      "waivable": true,
-      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the ESI employer premium's anchor-universe total against its national anchor at the calibrated weights, graded by row kind (allow_transferred_rows=True; microcosm#454). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure. A run the tool's --allow-esi-premium-gaps waives records a failure the gate measured and goes on."
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the ESI employer premium's anchor-universe total against its national anchor at the calibrated weights, graded by row kind (allow_transferred_rows=True; microcosm#454). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
     },
     {
       "id": "us_local_spm_units",

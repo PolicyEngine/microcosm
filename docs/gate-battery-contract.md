@@ -375,8 +375,11 @@ that uses `applies_when`.
 A build may also continue past a named gate on purpose, as with an allow
 flag. The entry is declared `waivable`, and the run names the entries it
 waives with the flags or reasons that waive them:
-`GateBatteryRun(waivers={"xx_input_mass": ["--allow-input-mass-drift"]})`.
-The run refuses an entry that is not declared waivable. A waiver of an
+`GateBatteryRun(waivers={"xx_ledger_feed_pin": ["--allow-unpinned-feed"]})`.
+The run refuses an entry that is not declared waivable. An entry is declared
+`waivable` only where a setting the tool still takes waives it; a diagnostic
+build that should go on past any other failure runs its checks in `report`
+mode instead (`--checks report`, below). A waiver of an
 entry that does not apply on the run, because its condition is false,
 would excuse nothing: the run checks it like any other, then drops it, so
 it neither acts nor appears in the report. The run passes its waivers to
@@ -514,8 +517,16 @@ A check run writes one results file, `check_results.json` (`CheckResultsV1`,
 removes an earlier run's file when it opens. When a stage blocks, the run
 decides every stage before it, records the stages after it that no call made
 as `unreached`, writes the file, and the tool exits with the run's message.
-The part's `run.mode` is `enforce`, or `report` for a run that records every
-stage without stopping, such as a dry run.
+The part's `run.mode` is the run's mode, which each tool takes from its
+`--checks` option (default `enforce`). `enforce` stops the tool where an entry
+blocks. `report` records every stage and stops at none: the tool writes its
+files, and once the run has finished, `report_block()` names the stop an
+enforcing run would have raised, every failed stage's lines with it, so the
+tool can still exit with its failure code. `skip` runs no stage: its results
+file records the part with no stages, and the run saves and carries no step
+file. A dry run records in `report` mode. `--checks` replaced the tools'
+options that skipped or relaxed one check (2.1 · 4): each tool's own
+paragraph below says what its modes write and how it exits.
 A tool whose steps run as separate processes opens one check run per step.
 Each step saves the stages it ran to
 `<checkpoint dir>/check_results/<step>.json` (`finished: false`) before it
@@ -582,11 +593,21 @@ do `national.degenerate_input` and `national.ecps_parity` when an earlier
 failure is on record. With earlier failures on record, a waiting check that
 raised is one more failure line, as before (microcosm#547). The
 frozen-support, exact-k, CPS educational-attainment and SCF education-debt
-entries apply when the run's arguments run their stages, and `_NATIONAL_GATE_WAIVERS` maps each
-`--allow-*` flag to the `waivable` entries it waives. The run measures
-with the thresholds `us/checks.json` declares. A dry run
-(`--dry-run-gates-report`) records every stage without blocking and stops
-where a build would stop. The results are `<out>/check_results.json`, from a
+entries apply when the run's arguments run their stages, and `_NATIONAL_GATE_WAIVERS` maps the
+two settings that waive a check to the `waivable` entries they waive:
+`--allow-unpinned-feed` waives the committed Chronicle feed pin
+(`us_national_ledger_feed_pin`) and the ESI anchor feed
+(`us_national_esi_anchor_feed`), and `--allow-unaged-dollar-targets` waives
+the dollar-target aging check (`us_national_dollar_target_aging`). The run
+measures with the thresholds `us/checks.json` declares. Under
+`--checks report` the build runs every stage and writes every file, a
+failure decided where it runs joins the failures reported at `national.end`,
+and the build exits 3 when any check failed, as one that stops there does,
+0 otherwise. Under `--checks skip` it runs no check, writes every file, exits
+0 and records `settings.checks: skip` in its build record; certification
+refuses such a build. A dry run (`--dry-run-gates-report`) records every
+stage without blocking and stops where a build would stop, and refuses
+`--checks` other than `enforce`. The results are `<out>/check_results.json`, from a
 run opened once the build has refused to reuse a certified build's `--out`,
 or, for a dry run, `<report stem>.check_results.json` beside its report. The
 dry run's checks at base weights, the post-export probe and the US scorers
@@ -594,14 +615,17 @@ evaluate the same gates through the bindings, outside any run
 (`_national_gate_verdict`).
 
 The national release keeps one stop of its own for a gate. The QRF tail
-gate's per-run register (`--qrf-tail-concentration-exclusions`) may name
-only columns the gate finds concentrated: an entry for a column it checked
-and found at or below the threshold, or did not check, joins the build's
-failures even where the gate's own entry passes
-(`us_national_qrf_tail_concentration`) or `--allow-qrf-tail-concentration`
-waives it (`_qrf_tail_gate_lines`), and no evidence-tier certification may
-own it. A sample build, where that entry declares `size_dependent`, lets the
-register's lines through and lists them in its build record's
+check reads the receipts that the committed list
+`us/qrf_tail_reviewed_exclusions.json` holds for the build's base dataset
+(keyed by its SHA-256): an in-force receipt lets its column stay
+concentrated, and an expired or premature one excludes nothing and fails
+beside its column. The receipts may name only columns the check finds
+concentrated: a receipt for a column it checked and found at or below the
+threshold, or did not check, joins the build's failures even where the
+check's own entry passes (`us_national_qrf_tail_concentration`,
+`_qrf_tail_gate_lines`), and no evidence-tier certification may own it. A
+sample build, where that entry declares `size_dependent`, lets the list's
+lines through and lists them in its build record's
 `sample.size_dependent_lines`. The release's other
 refusals stop it as before, such as an input whose digest does not match
 or a stage's own contract, and one of them checks a measured result that
@@ -625,10 +649,17 @@ step of one run states the same reduction. No entry of the `local` part
 declares `size_dependent`, so the reduction changes no outcome. The
 block-location check applies on
 `block_v1` staging (`staging_location_rule_block_v1`, from the location
-rule the staging summary records), and the two ESI premium entries are
-declared `waivable`, which `--allow-esi-premium-gaps` waives. The tool's
-steps materialize, calibrate, finalize and package each open their own check
-run, whether they run as separate processes or in one, and each first
+rule the staging summary records). No entry of the part is `waivable`: a
+diagnostic build that should go on past a failed check runs with
+`--checks report`, which records every failure, stops no step, and leaves
+finalize's `gate_summary.json` saying `simulation_ready: false` and naming
+each failed entry among its blockers; `--checks skip` runs no check, and the
+summary names `checks_skipped` as its blocker. Package then writes the
+release folder, but the release contract refuses a build whose checks
+failed or did not run, so the folder stays without the record of its checks
+and upload refuses it. The tool's steps materialize, calibrate, finalize and
+package each open their own check run, whether they run as separate
+processes or in one, and each first
 removes the stages an earlier run saved for it and every later step, so a
 rerun step that stops leaves none of an earlier run's for a later step to
 take. Package, the last step, saves none. Finalize runs each of its stages
@@ -648,8 +679,8 @@ the release only through its check run, at its place. Its other refusals stop
 it as before, such as a checkpoint or input whose digest does not match, a
 sample build at package, a stage's own contract, or a finalize gate
 summary that does not vouch for the bytes package ships (each verdict
-there, bound to those bytes and passing, or, for an ESI premium check
-under the flag, waived by finalize). Two of them are finalize's own
+there bound to those bytes, and passing unless the run's checks do not
+enforce). Two of them are finalize's own
 checks, recorded in its gate summary, that `us/checks.json` does not
 declare (`do_finalize`). One checks a measured result: `calibration` stops
 finalize unless the solve's final loss is below its target loss cap and

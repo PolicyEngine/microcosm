@@ -62,6 +62,7 @@ from microcosm.data.denied_pools import (
     DENIED_POOL_PUBLICATIONS,
     DeniedPoolPublication,
 )
+from microcosm.diagnostics.check_constants import CHECK_GROUP_MODES, CheckGroupMode
 from microcosm.frame import (
     Frame,
     WeightKind,
@@ -923,9 +924,16 @@ def us_multispine_pool_release_receipt(
     manifest: Mapping[str, object],
     authenticated_pool_h5: AuthenticatedPoolH5,
     *,
-    allow_gate_failed_base_pool: bool,
+    checks_mode: CheckGroupMode,
 ) -> dict[str, object]:
-    """Build self-contained release evidence from an authenticated pool."""
+    """Build self-contained release evidence from an authenticated pool.
+
+    ``checks_mode`` is the mode of the check run that reads the pool (the
+    national build's or the release preflight's ``--checks``). A pool whose
+    own checks failed (``status: gate_failed``) is evidence only for a run
+    that doesn't enforce: ``enforce`` refuses it, ``report`` and ``skip``
+    carry its red verdict in the receipt.
+    """
 
     if authenticated_pool_h5.manifest_payload_sha256 != _canonical_json_sha256(
         manifest
@@ -999,16 +1007,16 @@ def us_multispine_pool_release_receipt(
             "Authenticated US multispine pool has an unsupported release status "
             f"pair: status={status!r}, simulation_ready={simulation_ready!r}."
         )
-    if is_gate_failed and not allow_gate_failed_base_pool:
+    if checks_mode not in CHECK_GROUP_MODES:
         raise ValueError(
-            "Authenticated gate-failed US multispine pool requires the explicit "
-            "--allow-gate-failed-base-pool opt-in."
+            f"checks_mode must be one of {list(CHECK_GROUP_MODES)}, got "
+            f"{checks_mode!r}."
         )
-    if is_ready and allow_gate_failed_base_pool:
+    if is_gate_failed and checks_mode == "enforce":
         raise ValueError(
-            "--allow-gate-failed-base-pool was set, but the authenticated US "
-            "multispine pool is simulation-ready; the override is valid only "
-            "for status=gate_failed and simulation_ready=false."
+            "Authenticated US multispine pool failed its own checks "
+            "(status=gate_failed); only a run that doesn't enforce its checks "
+            "(--checks report or skip) may read it."
         )
 
     agreement_gate = _mapping(
@@ -1091,7 +1099,6 @@ def us_multispine_pool_release_receipt(
         "pool_h5_sha256": authenticated_pool_h5.sha256,
         "pool_h5_size_bytes": authenticated_pool_h5.size_bytes,
         "content_identity_sha256": authenticated_pool_h5.content_identity_sha256,
-        "allow_gate_failed_base_pool": bool(allow_gate_failed_base_pool),
         "agreement_gate_reference": {
             "battery_status": "green" if is_ready else "red",
             "passed": expected_passed,
@@ -1782,7 +1789,7 @@ def _load_authenticated_us_multispine_pool_manifest(
     path: str | Path,
     *,
     expected_manifest_sha256: str | None = None,
-    allow_terminal_gate_failure: bool = False,
+    accept_gate_failed: bool = False,
     scoring_only: bool = False,
     worker_identity_attestation: str | Path | None = None,
 ) -> tuple[dict[str, object], AuthenticatedPoolH5]:
@@ -1839,7 +1846,7 @@ def _load_authenticated_us_multispine_pool_manifest(
         manifest.get("simulation_ready") is False
         and manifest.get("status") == "gate_failed"
     )
-    if not is_ready and not (allow_terminal_gate_failure and is_terminal_gate_failure):
+    if not is_ready and not (accept_gate_failed and is_terminal_gate_failure):
         raise ValueError(
             f"US multispine pool manifest {manifest_path} is not simulation-ready."
         )
@@ -3495,19 +3502,25 @@ def load_authenticated_us_multispine_pool_for_scoring(
 def load_authenticated_us_multispine_pool_for_release(
     path: str | Path,
     *,
-    allow_terminal_gate_failure: bool,
+    checks_mode: CheckGroupMode,
     expected_manifest_sha256: str | None = None,
 ) -> tuple[Frame, dict[str, object], AuthenticatedPoolH5]:
     """Load an authenticated pool for release build or release preflight.
 
-    The default release boundary remains the public simulation-ready loader.
-    An explicit caller opt-in may instead admit the same current stacked
+    ``checks_mode`` is the mode of the check run that reads the pool. Under
+    ``enforce`` this is the public simulation-ready loader. A run that
+    doesn't enforce (``report`` or ``skip``) also admits the current stacked
     ``gate_failed`` status pair accepted for evidence scoring. Both branches
     authenticate the complete manifest/H5/diagnostics publication; neither
     changes the contract of the strict or scoring-only public loaders.
     """
 
-    if not allow_terminal_gate_failure:
+    if checks_mode not in CHECK_GROUP_MODES:
+        raise ValueError(
+            f"checks_mode must be one of {list(CHECK_GROUP_MODES)}, got "
+            f"{checks_mode!r}."
+        )
+    if checks_mode == "enforce":
         return load_simulation_ready_us_multispine_pool(
             path,
             expected_manifest_sha256=expected_manifest_sha256,
@@ -3533,7 +3546,7 @@ def _load_us_multispine_pool(
     manifest, authenticated_pool_h5 = _load_authenticated_us_multispine_pool_manifest(
         manifest_path,
         expected_manifest_sha256=expected_manifest_sha256,
-        allow_terminal_gate_failure=not require_simulation_ready,
+        accept_gate_failed=not require_simulation_ready,
         scoring_only=scoring_only,
         worker_identity_attestation=worker_identity_attestation,
     )

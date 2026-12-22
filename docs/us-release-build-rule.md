@@ -60,17 +60,18 @@ promotion, in the national release, makes a build the certified default.
 
 The SSI take-up delivery gate holds the 18-64 and 65+ recipient bands within
 5% of their targets. The dense arm (`--dense-default-dataset`) fences both bands
-(microcosm#566/#567). The L0+refit arm fences them only with
-`--fence-ssi-adult-bands`, and the `--exact-k` arm never does. A fenced band's
-miss ships in the SSI scorecard and does not fail the build. The L0+refit fence
-was decided on 7 December 2026 for the sparse cut of build 12693b9db
-(microcosm#1928, `tools/route_a/sparse_cut.sh`), for builds without the child
-disability stage (microcosm#453). Such a build cannot deliver most under-18
-recipients, and a solve that hits the 51 state SSI recipient totals, which
-count children, fills that gap with adult recipients. The current default,
-`populace-us-2024-spm-20260915`, carries the same child gap. The stage reached
-main on 18 December 2026 (microcosm#2166); the fence re-adjudicates before a
-build with the stage uses it. `--l0-target-records` sets the L0+refit arm's
+(microcosm#566/#567); the L0+refit and `--exact-k` arms never do. A fenced
+band's miss ships in the SSI scorecard and does not fail the build. The
+L0+refit arm had a fence option, `--fence-ssi-adult-bands`, decided on 7
+December 2026 for the sparse selection from build 12693b9db (microcosm#1928,
+`tools/route_a/sparse_cut.sh`), for builds without the child disability stage
+(microcosm#453): such a build cannot deliver most under-18 recipients, and a
+solve that hits the 51 state SSI recipient totals, which count children, fills
+that gap with adult recipients. The option went in 2.1 · 4. An L0+refit run
+that should go on past those bands runs with `--checks report`, which records
+their failure and leaves the build uncertified. The current default,
+`populace-us-2024-spm-20260915`, carries the same child gap; the child
+disability stage reached main on 18 December 2026 (microcosm#2166). `--l0-target-records` sets the L0+refit arm's
 household count: the L0 penalty is searched, in at most 10 selection solves,
 until the selection keeps that many households within 5%. The release takes
 the count the search ends at; the 5% band is where the search stops early,
@@ -89,6 +90,26 @@ A US national build and its certification are two steps (microcosm#1585 item
   publishable: its own directory, `<out>/build/`, holds the calibration
   diagnostics and the gate evidence, but no manifest, and the H5 and the
   calibration weights are in `<out>/artifacts/`.
+- **Its checks** run in the mode `--checks` names (2.1 · 4).
+  - `enforce`, the default, stops the build at the first check that blocks,
+    or at `national.end` for the checks decided there (exit 1, or 3 with the
+    H5 and record written).
+  - `report` runs every stage and writes every file, records each failed
+    check where an enforcing build would have stopped, and exits 3 when one
+    failed. The certified tier refuses such a build for those failures, as
+    for any recorded failure.
+  - `skip` runs no check, writes every file, exits 0 and records
+    `settings.checks: skip` in the build record. No tier certifies it.
+
+  Two settings waive one check each and keep the build's result:
+  `--allow-unpinned-feed` (the committed Chronicle feed pin and the ESI anchor
+  feed) and `--allow-unaged-dollar-targets` (dollar targets compiled at a
+  build period other than their fact period without aging). Each records its
+  check as failed and waived. The QRF tail
+  check reads the receipts that the committed list
+  `us/qrf_tail_reviewed_exclusions.json` holds for the build's base dataset;
+  there is no per-run list. Every other option that skipped or relaxed one
+  check went in 2.1 · 4, and the build refuses it.
 - **Certification** (`tools/certify_build.py <out>`) runs from the
   record: the reform-coverage smoke, reform validation, demographics and the
   holdouts on the written H5, then source coverage and take-up participation,
@@ -193,7 +214,8 @@ A US national build and its certification are two steps (microcosm#1585 item
     pattern matches anywhere in the line. The digest certification records
     for each owners file is of the bytes it decided ownership from. At
     least one failure
-    must exist, a QRF tail-concentration register mismatch is never owned, and
+    must exist, a mismatch between the QRF tail list's receipts and the
+    concentrated columns is never owned, and
     an `--exact-k` build, a build of the national release, is never evidence.
     The recorded failures are owner-checked before any scoring, so an unowned
     one is refused in seconds.
@@ -293,12 +315,13 @@ A US national build and its certification are two steps (microcosm#1585 item
   dashboard, and a failed certification marks that run failed. The build
   manifest's `staging` block is certification's, with the build's inside it
   under `build`. Certification refuses a build whose own uploads never arrived
-  before it places it, and a build made with `--skip-reform-validation` or
-  `--skip-out-of-sample-reforms` before it scores it, unless
-  `--allow-missing-staging` or `--allow-incomplete-reform-validation` says to
-  go on; the build manifest records each override. The publisher reads both
-  blocks only for a build without the record of its checks, and takes the
-  same flags for it.
+  before it places it, unless `--allow-missing-staging` says to go on; the
+  build manifest records the override. Every build since 2.1 · 4 writes a
+  complete reform validation, since no option skips it; the publisher refuses
+  an older build made with `--skip-reform-validation` or
+  `--skip-out-of-sample-reforms` unless `--allow-incomplete-reform-validation`
+  says to go on. The publisher reads both blocks only for a build without the
+  record of its checks, and takes the same flags for it.
   A build that did not stage is
   certified without staging, and `--no-staging` opts certification out where
   the build staged too, as a build may opt out; the block's reason then says
@@ -931,8 +954,8 @@ stops certification.
     validation's plan, the largest one held before (about 1.4 times). Each of
     its batch engines also computes every stage's keys (97 on the fixture,
     against at most 75 before), so it caches more intermediate values.
-  - The shared pass runs when the first stage starts: the smoke, unless
-    `--skip-reform-coverage-smoke` is set. The build telemetry's time for that
+  - The shared pass runs when the first stage starts: the smoke. The build
+    telemetry's time for that
     stage now includes every stage's baseline work, and the later stages'
     times include none.
   - A shared pass that fails costs the time it ran in addition to every
@@ -1458,7 +1481,7 @@ It differs from a full build in these ways:
   none joins `terminal_gate_failures`. Two messages the tool writes itself
   follow an entry's declaration: the line that leaves Medicaid unevaluated
   after a failed final SSI take-up check (`us_national_ssi_take_up_final`),
-  and the QRF tail register's lines (`us_national_qrf_tail_concentration`).
+  and the QRF tail list's lines (`us_national_qrf_tail_concentration`).
 - Build ID. The default ID is `populace-us-2024-sample-<digest>-<commit>-<time>`,
   and a `--release-id` must contain `-sample-`. No build without the flag may
   use an ID containing `-sample-`. Telemetry run IDs begin
@@ -1477,8 +1500,8 @@ It differs from a full build in these ways:
   `pre_solve_battery_recorded_on_sample`, and the
   export re-grade of the reported-coverage vintage leaves
   `export_signal_regrades` for `export_signal_regrades_recorded_on_sample`.
-  A check the dry run could not evaluate, or a QRF tail register it could
-  not read, still fails it, as either fails the build. The report's
+  A check the dry run could not evaluate, or a committed QRF tail list it
+  could not read, still fails it, as either fails the build. The report's
   `inputs.sample` names the sample. The failures the build let through
   before the dry run stopped are in its check results, in
   `<report stem>.check_results.json`. Like a full build's dry run, it adds
@@ -1498,7 +1521,7 @@ The build record's `sample` section names the receipt (path and SHA-256),
 the sampled and full bases' SHA-256, the fraction and seed, the sampled
 households and source households, the batch size, the state targets it kept
 and dropped (each dropped target with its source-household count), and
-`size_dependent_lines`: the Medicaid and QRF tail register messages the build
+`size_dependent_lines`: the Medicaid and QRF tail list messages the build
 let through, each with the entry it follows and that entry's class and reason.
 The entries' own verdicts are in the check results. A build without the
 flag writes no `sample` key.

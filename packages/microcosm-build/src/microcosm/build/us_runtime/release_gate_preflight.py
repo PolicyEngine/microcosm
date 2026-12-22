@@ -80,6 +80,14 @@ base (the population a no-selection release calibrates) instead of a frozen
 subset. The mode is opt-in and mutually exclusive with a selection-source
 manifest; without it a manifest is required, as before.
 
+**Checks mode** (``run_preflight(checks=...)``, CLI ``--checks``). ``enforce``,
+the default, and ``report`` grade every check. They differ in the base pool
+they read: ``enforce`` refuses a pool whose own checks failed (status
+``gate_failed``), and ``report`` reads it and carries its red verdict in the
+report without changing the exit code. ``skip`` loads nothing and grades
+every check ``SKIPPED`` with reason :data:`CHECKS_SKIPPED_REASON`, so the
+report exits 0.
+
 The pure check functions take frames and already-loaded registry material so they
 unit-test on tiny synthetic fixtures with no policyengine-us and no large H5.
 :func:`run_preflight` is the runbook entry point that loads the real artifacts
@@ -141,6 +149,7 @@ from microcosm.build.us_runtime.warm_start_selection import (
 )
 from microcosm.calibrate.matrix import build_constraint_matrix
 from microcosm.calibrate.registry import TargetRegistry, TargetSpec
+from microcosm.diagnostics.check_constants import CHECK_GROUP_MODES, CheckGroupMode
 from microcosm.frame import Frame
 
 __all__ = [
@@ -184,6 +193,9 @@ _STATUS_RANK = {"PASS": 0, "SKIPPED": 0, "AT_RISK": 1, "FAIL": 2}
 #: The machine-readable reason a new-lineage preflight records on its SKIPPED
 #: ``selection_carryover`` result.
 NEW_LINEAGE_SKIP_REASON = "new_lineage"
+
+#: The machine-readable reason every check of a ``--checks skip`` run records.
+CHECKS_SKIPPED_REASON = "checks_skipped"
 
 #: Why that check is skipped, recorded verbatim beside the reason.
 _NEW_LINEAGE_SKIP_EXPLANATION = (
@@ -245,7 +257,8 @@ class PreflightReport:
                     [
                         "!" * 72,
                         f"BASE POOL BATTERY: RED — {failure_count} FAILURES",
-                        "Authenticated opt-in: --allow-gate-failed-base-pool",
+                        "Read by a run that doesn't enforce its checks "
+                        f"(--checks {self.inputs.get('checks')})",
                         f"Gates JSON SHA-256: {agreement.get('gates_json_sha256')}",
                         "Human publication decision required; this evidence "
                         "does not determine the preflight exit code.",
@@ -984,7 +997,7 @@ def run_preflight(
     probes: Iterable[ReformCoverageProbe] | None = None,
     engine_input_variables: Sequence[str] | None = None,
     export_mass_reviewed_exclusions: Mapping[str, USReviewedExclusion] | None = None,
-    allow_gate_failed_base_pool: bool = False,
+    checks: CheckGroupMode = "enforce",
     max_reported_spm_units: int = _MAX_REPORTED_SPM_UNITS,
 ) -> PreflightReport:
     """Load the real artifacts and run every preflight check (no solve).
@@ -1001,8 +1014,18 @@ def run_preflight(
     :data:`NEW_LINEAGE_SKIP_REASON`), its base-level refusal runs as
     :func:`check_capital_gains_tail_presence`, and checks 2-5 run unchanged on
     the whole base, which is what a no-selection release calibrates.
+
+    ``checks`` is the run's ``--checks`` mode. ``enforce`` and ``report``
+    grade every check; ``enforce`` refuses a base pool whose own checks failed
+    (status ``gate_failed``), and ``report`` reads it and carries its red
+    verdict. ``skip`` loads nothing and grades every check ``SKIPPED``
+    (:func:`_skipped_preflight`), so the report exits 0.
     """
 
+    if checks not in CHECK_GROUP_MODES:
+        raise ValueError(
+            f"checks must be one of {list(CHECK_GROUP_MODES)}, got {checks!r}."
+        )
     if new_lineage and selection_source_manifest is not None:
         raise ValueError(
             "new_lineage and selection_source_manifest are mutually exclusive: a "
@@ -1018,19 +1041,27 @@ def run_preflight(
         )
 
     base_h5 = Path(base_h5)
+    if checks == "skip":
+        return _skipped_preflight(
+            base_h5=base_h5,
+            selection_source_manifest=selection_source_manifest,
+            new_lineage=new_lineage,
+            export_input_mass_reference_record=export_input_mass_reference_record,
+            ledger_facts=ledger_facts,
+            target_period=target_period,
+        )
     base_frame, base_pool, base_pool_manifest = _load_preflight_base(
-        base_h5,
-        allow_gate_failed_base_pool=allow_gate_failed_base_pool,
+        base_h5, checks_mode=checks
     )
 
-    checks: list[CheckResult] = []
+    results: list[CheckResult] = []
 
     if new_lineage:
         # No selection source: the release calibrates the whole base, so the
         # whole base is the "selection" checks 2-5 grade. Check 1 has nothing to
         # map and is recorded as skipped; its base-level refusal still runs.
-        checks.append(new_lineage_selection_carryover_skip())
-        checks.append(check_capital_gains_tail_presence(base_frame))
+        results.append(new_lineage_selection_carryover_skip())
+        results.append(check_capital_gains_tail_presence(base_frame))
         mask: np.ndarray | None = np.ones(base_frame.n("household"), dtype=bool)
         selected = selected_household_ids(base_frame, mask)
         selected_frame: Frame | None = base_frame
@@ -1040,7 +1071,7 @@ def run_preflight(
         )
 
         carryover, mask = check_selection_carryover(base_frame, selection_source)
-        checks.append(carryover)
+        results.append(carryover)
 
         selected = (
             selected_household_ids(base_frame, mask)
@@ -1064,9 +1095,9 @@ def run_preflight(
             ledger_facts_sha256=ledger_facts_sha256,
             congressional_district_vintage_crosswalk=crosswalk_path,
         )
-        checks.append(check_zero_support_preview(selected_frame, target_specs))
+        results.append(check_zero_support_preview(selected_frame, target_specs))
     else:
-        checks.append(
+        results.append(
             CheckResult(
                 name="zero_support_preview",
                 status="SKIPPED",
@@ -1099,11 +1130,11 @@ def run_preflight(
         pool_on_terms, reference_on_terms = us_totals_on_terms(
             base_totals, reference, term_carriers=carriers
         )
-        checks.append(
+        results.append(
             check_export_mass_parity_risk(gate, pool_on_terms, reference_on_terms)
         )
     else:
-        checks.append(
+        results.append(
             CheckResult(
                 name="export_mass_parity_risk",
                 status="SKIPPED",
@@ -1117,9 +1148,9 @@ def run_preflight(
         probe_set = tuple(
             probes if probes is not None else us_release_reform_coverage_probes()
         )
-        checks.append(check_smoke_probe_support(base_frame, selected, probe_set))
+        results.append(check_smoke_probe_support(base_frame, selected, probe_set))
     else:
-        checks.append(
+        results.append(
             CheckResult(
                 name="smoke_probe_support",
                 status="SKIPPED",
@@ -1135,7 +1166,7 @@ def run_preflight(
     # otherwise, which is still the right answer about the pool's own validity.
     # A new lineage has no selection: the base pool is the calibrated population.
     try:
-        checks.append(
+        results.append(
             check_spm_composition(
                 base_frame,
                 None if new_lineage else selected_frame,
@@ -1143,7 +1174,7 @@ def run_preflight(
             )
         )
     except ValueError as exc:
-        checks.append(
+        results.append(
             CheckResult(
                 name="spm_composition",
                 status="SKIPPED",
@@ -1160,7 +1191,7 @@ def run_preflight(
         "base_pool_manifest": (
             str(base_pool_manifest) if base_pool_manifest is not None else None
         ),
-        "allow_gate_failed_base_pool": bool(allow_gate_failed_base_pool),
+        "checks": checks,
         "selection_source_manifest": (
             str(selection_source_manifest)
             if selection_source_manifest is not None
@@ -1200,36 +1231,86 @@ def run_preflight(
         "max_reported_spm_units": int(max_reported_spm_units),
     }
     return PreflightReport(
-        checks=tuple(checks),
+        checks=tuple(results),
         inputs=inputs,
         base_pool=base_pool,
+    )
+
+
+def _skipped_preflight(
+    *,
+    base_h5: Path,
+    selection_source_manifest: str | Path | None,
+    new_lineage: bool,
+    export_input_mass_reference_record: str | Path | None,
+    ledger_facts: str | Path | None,
+    target_period: int | str,
+) -> PreflightReport:
+    """A ``--checks skip`` run's report: every check the run would grade,
+    graded ``SKIPPED``, and nothing loaded."""
+
+    names = (
+        "selection_carryover",
+        *(("capital_gains_tail_presence",) if new_lineage else ()),
+        "zero_support_preview",
+        "export_mass_parity_risk",
+        "smoke_probe_support",
+        "spm_composition",
+    )
+    summary = "the run skips its checks (--checks skip)"
+    return PreflightReport(
+        checks=tuple(
+            CheckResult(
+                name=name,
+                status="SKIPPED",
+                summary=summary,
+                details={"reason": CHECKS_SKIPPED_REASON},
+            )
+            for name in names
+        ),
+        inputs={
+            "base_h5": str(base_h5),
+            "checks": "skip",
+            "selection_source_manifest": (
+                str(selection_source_manifest)
+                if selection_source_manifest is not None
+                else None
+            ),
+            **({"new_lineage": True} if new_lineage else {}),
+            "export_input_mass_reference_record": (
+                str(export_input_mass_reference_record)
+                if export_input_mass_reference_record is not None
+                else None
+            ),
+            "ledger_facts": str(ledger_facts) if ledger_facts is not None else None,
+            "target_period": target_period,
+        },
+        base_pool=None,
     )
 
 
 def _load_preflight_base(
     base_h5: Path,
     *,
-    allow_gate_failed_base_pool: bool,
+    checks_mode: CheckGroupMode,
 ) -> tuple[Frame, dict[str, object] | None, Path | None]:
-    """Load a generic base or authenticate a positively identified pool."""
+    """Load a generic base or authenticate a positively identified pool.
+
+    A pool whose own checks failed (status ``gate_failed``) is read only by a
+    run that doesn't enforce its checks (``checks_mode`` ``report``).
+    """
 
     from microcosm.build.us_runtime.l0_refit_export import load_us_frame
 
     manifest_path = identify_us_multispine_pool_manifest(base_h5)
     if manifest_path is None:
-        if allow_gate_failed_base_pool:
-            raise ValueError(
-                "--allow-gate-failed-base-pool was set, but --base-h5 does not "
-                "identify as a US multispine pool."
-            )
         # A denied pool whose sidecar and metadata row were stripped lands
         # here; load_us_frame refuses its bytes before reading them.
         return load_us_frame(base_h5), None, None
 
     frame, manifest, authenticated_pool_h5 = (
         load_authenticated_us_multispine_pool_for_release(
-            manifest_path,
-            allow_terminal_gate_failure=allow_gate_failed_base_pool,
+            manifest_path, checks_mode=checks_mode
         )
     )
     require_authenticated_us_multispine_pool_h5(
@@ -1238,9 +1319,7 @@ def _load_preflight_base(
         consumer="US release-gate preflight --base-h5",
     )
     receipt = us_multispine_pool_release_receipt(
-        manifest,
-        authenticated_pool_h5,
-        allow_gate_failed_base_pool=allow_gate_failed_base_pool,
+        manifest, authenticated_pool_h5, checks_mode=checks_mode
     )
     return frame, receipt, manifest_path
 
