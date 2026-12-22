@@ -1362,7 +1362,9 @@ def test_restoring_shares_the_source_frames_columns_under_calibrated_weights() -
     frame = _materialization_binding_frame()
     adapter = CalibrationFrameAdapter(frame)
     adapter.set_column("household", "probe/measure", np.array([1.0, 2.0, 3.0]))
-    calibrated = _calibrated(adapter.prepared_frame())
+    calibrated = _calibrated(adapter.prepared_frame()).replace_tables(
+        metadata={**frame.metadata, "calibration": "calibrated"}
+    )
 
     restored = adapter.restore(calibrated)
 
@@ -1376,6 +1378,7 @@ def test_restoring_shares_the_source_frames_columns_under_calibrated_weights() -
     np.testing.assert_array_equal(weights.values, np.full(3, 15.0))
     assert restored.mass_log == calibrated.mass_log
     assert restored.metadata == calibrated.metadata
+    assert restored.metadata != frame.metadata
     assert restored.schema == frame.schema
     pd.testing.assert_series_equal(restored.strata, frame.strata)
 
@@ -1397,6 +1400,38 @@ def test_restoring_refuses_a_raw_write_into_a_column_it_shares() -> None:
 
     with pytest.raises(SharedColumnChangedError, match="sda"):
         adapter.restore(_calibrated(prepared))
+
+
+def test_restoring_refuses_a_raw_write_made_before_the_prepared_frame() -> None:
+    """The adapter records the digests of the columns it shares when it is
+    built, so ``restore`` also refuses a raw write made before
+    ``prepared_frame()``, on a frame whose columns nothing shared before."""
+
+    from microcosm.build.uk_runtime.national_calibration import (
+        CalibrationFrameAdapter,
+    )
+    from microcosm.frame import SharedColumnChangedError
+
+    adapter = CalibrationFrameAdapter(_materialization_binding_frame())
+    np.add.at(adapter.tables["household"]["sda"].to_numpy(), 0, 1.0)
+
+    with pytest.raises(SharedColumnChangedError, match="sda"):
+        adapter.restore(_calibrated(adapter.prepared_frame()))
+
+
+def test_the_target_adapter_records_the_columns_it_shares_when_built() -> None:
+    """A raw write through a working table of the target adapter reaches the
+    frame the adapter was built on, which then refuses it."""
+
+    from microcosm.build.uk_runtime.ledger_targets import UKFrameTargetAdapter
+    from microcosm.frame import SharedColumnChangedError
+
+    frame = _materialization_binding_frame()
+    adapter = UKFrameTargetAdapter(frame)
+    np.add.at(adapter.tables["household"]["sda"].to_numpy(), 0, 1.0)
+
+    with pytest.raises(SharedColumnChangedError, match="sda"):
+        frame.check_shared_columns()
 
 
 def test_the_target_adapters_frame_shares_the_columns_it_did_not_set() -> None:
