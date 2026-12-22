@@ -22259,6 +22259,58 @@ def test_qrf_tail_final_weights_measure_a_column_the_base_could_not(tmp_path) ->
     assert report["above_single_record_share"] == ["taxable_interest_income"]
 
 
+@pytest.mark.parametrize("carriers", [2, 30], ids=["sparse", "dense"])
+def test_qrf_tail_final_weights_do_not_read_text_as_zero(tmp_path, carriers) -> None:
+    """A value that isn't a number leaves its column unmeasured, so the report
+    can't give the readable values a share of a total that omits it."""
+    builder = _load_builder_module()
+    n = 40
+    loss = np.r_[np.ones(carriers), np.zeros(n - carriers)].astype(object)
+    loss[-1] = None
+    readable = {"casualty_loss": loss, "estate_income": np.ones(n)}
+    garbled = {**readable, "casualty_loss": np.r_[["garbled"], loss[1:]]}
+    base = _qrf_person_frame(builder, readable, np.ones(n))
+
+    def report(columns):
+        export = _qrf_person_frame(builder, columns, np.ones(n))
+        payload = _passing_qrf_tail_evidence(builder, tmp_path, base, export)
+        sparse = "casualty_loss" in payload["surface"]["checked_sparse_columns"]
+        assert sparse == (carriers == 2)
+        return payload["final_weight_report"]
+
+    # A missing amount still counts as zero.
+    block = report(readable)["single_record_concentration"]
+    assert block["unmeasured"] == {}
+    assert block["columns"]["casualty_loss"]["carriers"] == carriers
+    final = report(garbled)
+    block = final["single_record_concentration"]
+    assert block["unmeasured"] == {
+        "casualty_loss": "ValueError: 1 value(s) can't be read as numbers."
+    }
+    assert set(block["columns"]) == {"estate_income"}
+    assert "casualty_loss" not in final["above_single_record_share"]
+
+
+@pytest.mark.parametrize("others", [19, 19_000, 190_000])
+@pytest.mark.parametrize(("extra", "flagged"), [(0.0, False), (1e-12, True)])
+def test_a_single_record_flag_ignores_rounding_alone(others, extra, flagged) -> None:
+    """One record holds a twentieth of the column, or a trillionth more."""
+    builder = _load_builder_module()
+    values = np.r_[others / 19 * (1 + extra), np.ones(others)]
+    measured = single_record_concentration(values, np.full(others + 1, 0.7))
+    assert builder._above_single_record_share(measured["top_1_share"]) is flagged
+
+
+def test_qrf_tail_final_weights_leave_a_record_at_the_line_unflagged(tmp_path) -> None:
+    builder = _load_builder_module()
+    frame = _qrf_person_frame(builder, {"casualty_loss": np.ones(20)}, np.full(20, 0.7))
+    payload = _passing_qrf_tail_evidence(builder, tmp_path, frame, frame)
+    report = payload["final_weight_report"]
+    measured = report["single_record_concentration"]["columns"]["casualty_loss"]
+    assert measured["top_1_share"] > 0.05
+    assert report["above_single_record_share"] == []
+
+
 def test_qrf_tail_single_records_keep_dense_arrays_out_of_the_cache() -> None:
     builder = _load_builder_module()
     frame = _qrf_person_frame(

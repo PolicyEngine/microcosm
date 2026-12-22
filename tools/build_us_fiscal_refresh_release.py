@@ -13541,6 +13541,17 @@ def _qrf_numeric_values(series: pd.Series) -> np.ndarray:
     return pd.to_numeric(series, errors="coerce").fillna(0.0).to_numpy(dtype=np.float64)
 
 
+def _require_readable_amounts(series: pd.Series) -> None:
+    """Refuse a column holding a value that is there but isn't a number.
+
+    :func:`_qrf_numeric_values` reads such a value as zero, as it does a
+    missing one, so a share taken from the column would rest on a wrong total.
+    """
+    unread = series.notna() & pd.to_numeric(series, errors="coerce").isna()
+    if unread.any():
+        raise ValueError(f"{int(unread.sum()):,} value(s) can't be read as numbers.")
+
+
 def _qrf_entity_weights(
     frame: Frame, entity: str, cache: dict[str, np.ndarray]
 ) -> np.ndarray:
@@ -13654,6 +13665,7 @@ def _qrf_single_record_measurements(
     sparse_weights: Mapping[str, np.ndarray],
     entity_weights: dict[str, np.ndarray],
     dense_entities: Mapping[str, str] | None = None,
+    require_readable: bool = False,
 ) -> tuple[dict[str, dict[str, float | int | None]], dict[str, str]]:
     """Measure each numeric output, reusing this frame's sparse gate inputs.
 
@@ -13661,11 +13673,17 @@ def _qrf_single_record_measurements(
     export supplies the entity for any column the top-k report did not load,
     even if that report stopped early. Read those columns one at a time so
     dense arrays stay out of the cache and errors affect only one column.
+
+    The base block reads each column as the gate does, a value that isn't a
+    number as zero. ``require_readable`` lists such a column as unmeasured.
     """
     columns: dict[str, dict[str, float | int | None]] = {}
     unmeasured: dict[str, str] = {}
     for column in qrf_outputs:
         try:
+            if require_readable:
+                entity = export_frame.column_entity(column)
+                _require_readable_amounts(export_frame.table(entity)[column])
             if column in sparse_values:
                 column_values = sparse_values[column]
                 column_weights = sparse_weights[column]
@@ -13816,6 +13834,20 @@ US_QRF_TAIL_CONCENTRATION_SCHEMA_VERSION = 3
 US_QRF_SINGLE_RECORD_SHARE_FLAG = 0.05
 
 
+def _above_single_record_share(share: float | None) -> bool:
+    """Whether one record's share passes the flag by more than rounding.
+
+    Twenty equal records of weight 0.7 come out at 0.05000000000000001 each.
+    numpy adds a column up in pairs, so for up to 100 million records the
+    products, the total and the division together move a share by under 32
+    rounding steps (7e-15 of its value).
+    """
+    rounding = 32 * float(np.finfo(np.float64).eps)
+    return share is not None and share > US_QRF_SINGLE_RECORD_SHARE_FLAG * (
+        1 + rounding
+    )
+
+
 def _qrf_tail_final_weight_report(
     export_frame: Frame,
     checked_columns: Sequence[str],
@@ -13832,7 +13864,9 @@ def _qrf_tail_final_weight_report(
     Each calculation turns any ``Exception`` it raises into an ``unmeasured``
     reason, so neither suppresses the other or fails the run. The report's own
     ``unmeasured`` entry covers the top-k shares only; the
-    ``single_record_concentration`` block lists a reason for each column.
+    ``single_record_concentration`` block lists a reason for each column,
+    including one that holds a value it can't read as a number. The top-k
+    shares count such a value as zero, as the gate does.
     """
     report: dict[str, object] = {
         "weight_basis": "calibrated",
@@ -13875,12 +13909,12 @@ def _qrf_tail_final_weight_report(
             sparse_values=values,
             sparse_weights=weights,
             entity_weights=entity_weights,
+            require_readable=True,
         )
         flagged = sorted(
             column
             for column, measurement in columns.items()
-            if (share := measurement["top_1_share"]) is not None
-            and share > US_QRF_SINGLE_RECORD_SHARE_FLAG
+            if _above_single_record_share(measurement["top_1_share"])
         )
     except Exception as error:
         columns = {}
