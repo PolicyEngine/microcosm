@@ -1,6 +1,6 @@
 {
   "country": "be",
-  "fingerprint": "eca6961404a994f63f1fca7b4cc823f1ddc86d5e9a34be02db6e2940bce4da4d",
+  "fingerprint": "d365db21f2394ad138253bc5c3ca84981a0166d49e7039e37b02f973e8939888",
   "gate_ids": [
     "calibration_per_family_fit",
     "national_and_nuts1_admin_aggregates",
@@ -35,7 +35,7 @@
     "staging_repo": "policyengine/populace-be-staging"
   },
   "resource_hashes": {
-    "additional_tax_rates.json": "93adb93e51ef9550cf36d64ecce200874ab1326f9892d083326029466effb0d3",
+    "additional_tax_rates.json": "0c87492e0c0f29f4fc0ce05b66cdc30ce407663705bb7450aeaa2a0d1a4800d1",
     "axiom_input_closure.json": "8dba52ace4579fae28f2df0d43151703318b6c3071d06227e9826e03d58deb78",
     "axiom_rules_bindings.json": "b584b75d91940f6133c81979c504e3503a1f00a14dc11c10d9965cbc843ec889",
     "calibration_bindings.json": "cad9a3f28af3b849606213fb0d7d56d8bdacb2c736326ef7029a113fa6c991e2",

@@ -76,13 +76,15 @@ def test_communal_fractions_require_the_income_year(document):
 
 def test_regional_fractions_are_bounded_by_source_coverage(document):
     expected = {"BE1": "0.32591", "BE2": "0.33257", "BE3": "0.33257"}
+    assert document["regional"] == builder.REGIONAL
     assert [row["region_nuts1"] for row in document["regional"]] == sorted(expected)
     for row in document["regional"]:
         region = row["region_nuts1"]
         assert (row["first_income_year"], row["last_income_year"]) == (2017, 2026)
-        assert row["source"]["url"].startswith("https://")
-        assert row["source"]["article"]
-        assert row["source"]["read_at"] == "2026-12-22"
+        assert row["inferred"]
+        for source in row["sources"]:
+            assert source["article"] and source["read_as"]
+            assert source["read_at"] == "2026-12-22"
         for year in (2017, 2025, 2026):
             assert builder.regional_rate(document, region, year) == Decimal(
                 expected[region]
@@ -119,7 +121,10 @@ def fact():
 
 @pytest.fixture
 def feed(tmp_path, monkeypatch):
-    """Pin each tiny input so a semantic failure cannot pass on a hash mismatch."""
+    """Pin each tiny input so a semantic failure cannot pass on a hash mismatch.
+
+    A fact given as a string is written as is, to control its number spelling.
+    """
     monkeypatch.setattr(builder, "BE", tmp_path)
     support = {"rows": [{"codes": {"commune_nis": "21004"}}]}
     (tmp_path / "transport_atomic_geography_support.json").write_text(
@@ -127,7 +132,8 @@ def feed(tmp_path, monkeypatch):
     )
 
     def write(*facts):
-        data = "".join(json.dumps(row) + "\n" for row in facts).encode()
+        lines = [row if isinstance(row, str) else json.dumps(row) for row in facts]
+        data = "".join(line + "\n" for line in lines).encode()
         path = tmp_path / "facts.jsonl"
         path.write_bytes(data)
         pin = {"facts_sha256": hashlib.sha256(data).hexdigest()}
@@ -162,6 +168,22 @@ def test_refuses_duplicate_missing_and_unexpected_communes(feed, fact):
     other = fact | {"geography": fact["geography"] | {"id": "11001"}}
     with pytest.raises(ValueError, match="unexpected.*11001"):
         builder.generate(feed(other))
+
+
+def test_refuses_shared_fact_key_and_mixed_sources(feed, fact):
+    other = fact | {"geography": fact["geography"] | {"id": "11001"}}
+    with pytest.raises(ValueError, match="Duplicate.*test-key"):
+        builder.generate(feed(fact, other))
+    other["aggregate_fact_key"] = "other"
+    other["source"] = fact["source"] | {"source_sha256": "other"}
+    with pytest.raises(ValueError, match="inconsistent communal rate source"):
+        builder.generate(feed(fact, other))
+
+
+def test_keeps_the_published_decimal_spelling(feed, fact):
+    line = json.dumps(fact).replace('"value": 4.9', '"value": 7.10')
+    (schedule,) = builder.generate(feed(line))["communal"]
+    assert schedule["rows"][0]["rate"] == "7.10"
 
 
 def test_refuses_changed_feed_even_outside_the_record_set(feed, fact):
