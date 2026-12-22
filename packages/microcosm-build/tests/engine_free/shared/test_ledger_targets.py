@@ -4793,9 +4793,12 @@ def test_facts_named_by_row_ids_share_only_what_they_measure(
         _row_id_fact("second", own=second, row=rows[1], source_row_id=rows[1]),
     ]
 
-    (spec,) = compile_ledger_target_references(
-        facts[::-1] if reverse else facts, [_sum_hierarchy_reference()], country="us"
-    ).specs
+    # The resolver sorts the facts it passes on, so compile each order directly.
+    spec = target_spec_from_ledger_reference(
+        tuple(facts[::-1] if reverse else facts),
+        _sum_hierarchy_reference(),
+        country="us",
+    )
 
     assert spec.value == 20.0
     assert spec.hierarchy is not None
@@ -4826,11 +4829,11 @@ def test_a_row_id_fact_and_a_row_named_fact_share_what_both_measure(
         source_row_id="table3.row9",
     )
 
-    (spec,) = compile_ledger_target_references(
-        [by_id, named] if reverse else [named, by_id],
-        [_sum_hierarchy_reference()],
+    spec = target_spec_from_ledger_reference(
+        (by_id, named) if reverse else (named, by_id),
+        _sum_hierarchy_reference(),
         country="us",
-    ).specs
+    )
 
     assert spec.hierarchy is not None
     assert spec.hierarchy.dimensions == (
@@ -4842,6 +4845,23 @@ def test_a_row_id_fact_and_a_row_named_fact_share_what_both_measure(
         ),
     )
     assert "ledger_aggregation_varying_dimensions" not in spec.metadata
+
+
+@pytest.mark.parametrize(("own", "row"), [("aged", "ohio_aged"), ("M", "m")])
+def test_a_misleading_row_name_yields_to_the_measured_value(own: str, row: str) -> None:
+    """The cost of the rule: without ``source_row_id``, both facts are refused."""
+    fact = _row_id_fact("misleading", own=own, row=row, source_row_id=row)
+
+    (spec,) = compile_ledger_target_references(
+        [fact], [_sum_hierarchy_reference()], country="us"
+    ).specs
+
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="loan_type", label="Loan type", value_id=own, value_label=f"Type {own}"
+        ),
+    )
 
 
 def test_a_row_id_fact_must_label_what_it_measures() -> None:
