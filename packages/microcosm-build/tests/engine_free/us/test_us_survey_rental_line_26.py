@@ -368,6 +368,20 @@ def test_a_long_file_does_not_hide_a_share_near_its_start(scale):
 
 
 @pytest.mark.parametrize("scale", [1, 10])
+def test_a_share_just_over_the_rounding_still_counts(scale):
+    # Every weight is exact. The middle slice reaches 1/480000136 into the $100
+    # loss before it and twice that into the $50 gain after it, so it cancels.
+    # The rounding of these weights could move its lower edge by 1.55e-9 only.
+    survey, donor = 2499999.875, 2624999.875
+    mapped = puf._rental_slice_means(
+        np.array([survey, 2.5, 2 * survey]) * scale,
+        np.array([-100.0, -100.0, 50.0, 50.0]),
+        np.array([donor, 0.875, 1.75, 2 * donor]) * scale,
+    )
+    np.testing.assert_allclose(mapped, [-100.0, -100.0, 50.0], rtol=1e-9)
+
+
+@pytest.mark.parametrize("scale", [1, 10])
 def test_a_cancelled_slice_never_takes_the_return_before_it(scale):
     # The middle slice holds -1 and 1. Rounding once put its lower edge in the
     # $100,000 loss before it.

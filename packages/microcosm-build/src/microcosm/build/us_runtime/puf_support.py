@@ -5798,10 +5798,11 @@ def _rental_slice_overlaps(
     """The returns in one survey slice, each with its weight there, in order.
 
     The boundaries are exact sums of the weights as stored, on the donors'
-    scale. Each stored weight is itself rounded. Both scales share their two
-    ends, so that moves a boundary by at most a few units in the last place of
-    its distance to the nearer end. A return that reaches into the slice by
-    less than that isn't in it. A return that lies wholly inside always is.
+    scale. Each stored weight is itself rounded, up to twice. That moves a
+    boundary between two parts of the total by a share of their product over
+    their sum, so least near either end. A return that reaches into the slice
+    by no more than rounding could explain isn't in it. A return that lies
+    wholly inside always is.
     """
 
     survey = [Fraction(float(weight)) for weight in weights]
@@ -5810,8 +5811,9 @@ def _rental_slice_overlaps(
     scale = total / sum(survey)
     start = sum(survey[:place]) * scale
     stop = start + survey[place] * scale
-    # Enough for two roundings in every weight, survey and donor.
-    rounding = 4 * Fraction(float(np.finfo(np.float64).eps))
+    # Two roundings in every weight, survey and donor, at their worst.
+    unit = Fraction(float(np.finfo(np.float64).eps)) / 2
+    rounding = ((1 + unit) / (1 - unit)) ** 4 - 1
     inside = []
     upper = Fraction(0)
     for donor, weight in enumerate(donors):
@@ -5820,7 +5822,7 @@ def _rental_slice_overlaps(
         if held <= 0:
             continue
         edge = start if lower < start else stop
-        if held == weight or held > rounding * min(edge, total - edge):
+        if held == weight or held > rounding * edge * (total - edge) / total:
             inside.append((donor, held))
     return inside
 
