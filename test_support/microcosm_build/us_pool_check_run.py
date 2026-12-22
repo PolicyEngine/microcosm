@@ -85,20 +85,27 @@ def in_pool_check_run[**Parameters, Returned](
     function: Callable[Parameters, Returned],
     *,
     tool: ModuleType | None = None,
+    block_location: bool = False,
     legacy_two_spine: bool = False,
 ) -> Callable[Parameters, Returned]:
     """``function``, called inside a ``pool`` check run of its own when no
     run of the part is open, as a test that calls one of the pool's check
     places directly needs. A call inside an open run uses that run.
-    ``legacy_two_spine`` is the run's condition for the legacy two-spine
-    path, whose end stage runs its spine agreement."""
+    ``block_location`` and ``legacy_two_spine`` are the run's conditions:
+    the ``--location-rule block_v1`` draw, whose location stage runs the
+    block-location check, and the legacy two-spine path, whose end stage
+    runs its spine agreement."""
 
     @functools.wraps(function)
     def called(*args: Parameters.args, **kwargs: Parameters.kwargs) -> Returned:
         try:
             current_check_run(POOL_PART)
         except RuntimeError:
-            with open_pool_check_run(tool=tool, legacy_two_spine=legacy_two_spine):
+            with open_pool_check_run(
+                tool=tool,
+                block_location=block_location,
+                legacy_two_spine=legacy_two_spine,
+            ):
                 return function(*args, **kwargs)
         return function(*args, **kwargs)
 

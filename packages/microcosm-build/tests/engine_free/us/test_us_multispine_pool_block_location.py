@@ -52,6 +52,7 @@ from test_support.microcosm_build.us_multispine_pool_tool import (  # noqa: F401
     pool_tool,
 )
 from test_support.microcosm_build.us_pool_check_run import (
+    in_pool_check_run,
     open_pool_check_run,
     pool_check_results_path,
 )
@@ -190,7 +191,11 @@ def _contract(pool_tool: ModuleType, ladder, *, seed: int = 11) -> dict:
 
 
 def _assign(pool_tool: ModuleType, ladder, *, seed: int = 11, frame=None):
-    return pool_tool._assign_stacked_household_block_location(
+    # The draw runs the pool's location stage, so it runs in a block_v1 pool
+    # check run, as the tool opens one before it.
+    return in_pool_check_run(
+        pool_tool._assign_stacked_household_block_location, block_location=True
+    )(
         _stacked_frame() if frame is None else frame,
         ladder=ladder,
         crosswalk=_crosswalk(ladder),
