@@ -1665,6 +1665,31 @@ def test_a_filtered_build_writes_no_local_gate_report(tmp_path, monkeypatch):
     assert not path.exists()
 
 
+def test_a_filtered_build_lists_no_inapplicable_entry_as_failing(tmp_path, monkeypatch):
+    """A build without local targets records the three local fit entries
+    not_applicable; its candidate manifest neither lists them as failing nor
+    holds them in its local scope, as when the build left them out."""
+    pytest.importorskip("tables")
+    national_only = {
+        **support.SELECTION,
+        "selector": {"geography_levels": ["country"], "explicit": False},
+        "included": [{"name": "count", "period": 2025, "geography_level": "country"}],
+    }
+    monkeypatch.setattr(support, "SELECTION", national_only)
+    args = arguments(tmp_path)
+    assert cli.execute_full_build(prepared(tmp_path), args) == 0
+    manifest = json.loads((args.out / "rowwise_candidate_manifest.json").read_text())
+    local_fit_entries = {
+        "uk_local_area_support",
+        "uk_local_target_fit",
+        "uk_local_per_family_fit",
+    }
+    assert manifest["failing_gate_ids"] == []
+    assert manifest["local_gate_scope"] == sorted(
+        set(uk_part_ids("local")) - local_fit_entries
+    )
+
+
 def test_a_release_candidate_needs_local_targets(tmp_path):
     cli.validate_cli_args(arguments(tmp_path, "--release-candidate"))
     with pytest.raises(ValueError, match="--target-geographies without"):

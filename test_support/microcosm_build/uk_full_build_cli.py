@@ -30,7 +30,10 @@ from microcosm.build.logbook import LOGBOOK_ROW_FIELDS, load_spool_rows
 from microcosm.build.logbook_adoption import local_artifact_reference
 from microcosm.build.uk_runtime import full_build_cli as cli
 from microcosm.build.uk_runtime.dataset_size import uk_size_search_bracket
-from microcosm.build.uk_runtime.full_gates import uk_full_gate_manifest
+from microcosm.build.uk_runtime.full_gates import (
+    uk_full_gate_conditions,
+    uk_full_gate_manifest,
+)
 from microcosm.build.uk_runtime.geography_first_roster import (
     GEOGRAPHY_FIRST_OPERATIONS,
     GEOGRAPHY_FIRST_STAGES,
@@ -534,12 +537,26 @@ def gate_payload(step, failed=None, release_candidate=False):
     )
 
     gates = uk_full_gate_manifest(SELECTION)
+    conditions = uk_full_gate_conditions(SELECTION)
     lines = failure_lines(failed)
+
+    def inapplicable(entry) -> str | None:
+        """The entry's ``otherwise`` when its run condition is false, as the
+        full check node records it."""
+        condition = entry.applies_when
+        if condition is None or conditions[condition.condition]:
+            return None
+        return condition.otherwise
+
     reports = tuple(
         GatePhaseReport(
             stage,
             tuple(
                 GateOutcome(
+                    entry, GateStatus.NOT_APPLICABLE, reason=inapplicable(entry)
+                )
+                if inapplicable(entry) is not None
+                else GateOutcome(
                     entry,
                     GateStatus.FAILED if entry.id in lines else GateStatus.PASSED,
                     GateResult(
