@@ -14,6 +14,9 @@ does an entry whose function no longer copies.
   that removes each copy. A conversion deletes its functions from the list.
 - The UK kept list holds functions whose ``Frame`` call stays, each with the
   reason. One that also copies a table is on the waiting list for that copy.
+
+The UK tools that people run by hand on a built frame
+(``_UK_TOOLS_SHARING_COLUMNS``) copy no whole table and call no ``Frame``.
 """
 
 from __future__ import annotations
@@ -209,29 +212,6 @@ _UK_WAITING: dict[str, frozenset[str]] = {
             "spine_private_rent.localise_uk_spine_private_rents",
         }
     ),
-    "calibration, its reports and the UK tools": frozenset(
-        {
-            "council_tax_collection_check.with_council_tax_after_reduction",
-            "full_build_cli._materialize_size_checkpoint",
-            "full_measure._engine_block_frames",
-            "graph_calibration.restore_uk_graph_result",
-            "graph_national.decode_national_result",
-            "graph_national.national_result_from_manifest",
-            "graph_terminal.UKFullGateKernel.run",
-            "hmrc_calibration._person_with_interest_outside_isas",
-            "hmrc_calibration.materialize_uk_hmrc_calibration_frame",
-            "ledger_targets.UKFrameTargetAdapter.__init__",
-            "ledger_targets.UKFrameTargetAdapter.to_frame",
-            "local_rowwise.finish_uk_full_solve",
-            "measure_simulation._engine_scratch_frame",
-            "national_calibration.CalibrationFrameAdapter.__init__",
-            "national_calibration.CalibrationFrameAdapter.prepared_frame",
-            "national_calibration.CalibrationFrameAdapter.restore",
-            "rowwise_dataset.apply_uk_source_lineage_modulus",
-            "rowwise_dataset.clone_uk_dataset_tables_with_rowwise_geography",
-            "rowwise_dataset.expand_uk_geographic_pool",
-        }
-    ),
 }
 
 #: UK functions whose ``Frame`` call stays, and why.
@@ -297,6 +277,24 @@ def test_each_uk_function_waits_for_one_conversion() -> None:
     entries = [function for functions in _UK_WAITING.values() for function in functions]
 
     assert sorted(entries) == sorted(set(entries))
+
+
+#: The UK tools people run by hand on a built frame, which share its columns
+#: too.
+_UK_TOOLS_SHARING_COLUMNS = (
+    "emit_uk_brma_distribution",
+    "preflight_uk_frame_linkage",
+    "verify_uk_identity_stability",
+)
+
+
+@pytest.mark.parametrize("tool", _UK_TOOLS_SHARING_COLUMNS)
+def test_the_uk_tools_copy_no_whole_table(tool: str) -> None:
+    source = paths_for("microcosm-build").repository / "tools" / f"{tool}.py"
+    found = scan_module(ast.parse(source.read_text(encoding="utf-8")), tool)
+    copying = found.calling_frame | found.copying_a_table
+
+    assert not copying, _difference(copying, set())
 
 
 # ---------------------------------------------------------------------------

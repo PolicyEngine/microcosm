@@ -1253,3 +1253,185 @@ def test_packaged_uc_headline_refuses_incomplete_month_cell_fixture(defect) -> N
 
     with pytest.raises(ValueError, match="monthly window"):
         compile_ledger_target_references(facts, [reference], country="uk")
+
+
+# ---------------------------------------------------------------------------
+# What the calibration adapter holds while it measures the targets.
+
+#: Float columns in each table of the frame the memory tests measure, beside
+#: its identifiers, so that the values, not pandas' objects, hold its bytes.
+_MEASURED_FRAME_COLUMNS = 24
+
+
+def _wide_frame(households: int) -> Frame:
+    """An invented UK-shaped frame: two people and one benefit unit per
+    household, each table with :data:`_MEASURED_FRAME_COLUMNS` float columns."""
+
+    generator = np.random.default_rng(20261222)
+
+    def numbers(entity: str, count: int) -> dict[str, np.ndarray]:
+        return {
+            f"{entity}_amount_{position}": generator.normal(size=count)
+            for position in range(_MEASURED_FRAME_COLUMNS)
+        }
+
+    household_ids = np.arange(households, dtype="int64")
+    person_households = np.repeat(household_ids, 2)
+    return Frame(
+        {
+            "person": pd.DataFrame(
+                {
+                    "person_id": np.arange(2 * households, dtype="int64"),
+                    "person_benunit_id": person_households,
+                    "person_household_id": person_households,
+                    **numbers("person", 2 * households),
+                }
+            ),
+            "benunit": pd.DataFrame(
+                {"benunit_id": household_ids, **numbers("benunit", households)}
+            ),
+            "household": pd.DataFrame(
+                {"household_id": household_ids, **numbers("household", households)}
+            ),
+        },
+        EntitySchema(group_entities=("benunit", "household")),
+        {"household": Weights(np.full(households, 10.0), WeightKind.DESIGN)},
+        metadata={"time_period": "2025"},
+    )
+
+
+def _table_bytes(frame: Frame) -> int:
+    return int(
+        sum(
+            frame.table(entity).memory_usage(index=True, deep=True).sum()
+            for entity in frame.entities
+        )
+    )
+
+
+def _calibrated(prepared: Frame) -> Frame:
+    weights = prepared.weights_for("household")
+    return prepared.with_weights(
+        "household",
+        Weights(np.asarray(weights.values) * 1.5, WeightKind.CALIBRATED),
+        mass=MassChange(factor=1.5, reason="calibrated in a test"),
+    )
+
+
+def test_the_adapter_and_its_prepared_frame_hold_one_copy_of_the_tables() -> None:
+    """The adapter's working tables share the frame's columns, and only the
+    prepared frame copies them, once; restoring copies none. Before, the
+    adapter held its working tables and the originals as two copies, and the
+    prepared frame a third."""
+
+    import gc
+    import tracemalloc
+
+    from microcosm.build.uk_runtime.national_calibration import (
+        CalibrationFrameAdapter,
+    )
+
+    frame = _wide_frame(20_000)
+    table_bytes = _table_bytes(frame)
+    gc.collect()
+    tracemalloc.start()
+    try:
+        before = tracemalloc.get_traced_memory()[0]
+        adapter = CalibrationFrameAdapter(frame)
+        prepared = adapter.prepared_frame()
+        gc.collect()
+        held = tracemalloc.get_traced_memory()[0] - before
+    finally:
+        tracemalloc.stop()
+
+    assert held / table_bytes <= 1.1, held / table_bytes
+    for entity in frame.entities:
+        pd.testing.assert_frame_equal(prepared.table(entity), frame.table(entity))
+    assert adapter.restore(prepared) is not None
+
+
+def test_restoring_shares_the_source_frames_columns_under_calibrated_weights() -> None:
+    from microcosm.build.uk_runtime.national_calibration import (
+        CalibrationFrameAdapter,
+    )
+    from test_support.microcosm_frame.table_layouts import shares_memory
+
+    frame = _materialization_binding_frame()
+    adapter = CalibrationFrameAdapter(frame)
+    adapter.set_column("household", "probe/measure", np.array([1.0, 2.0, 3.0]))
+    calibrated = _calibrated(adapter.prepared_frame())
+
+    restored = adapter.restore(calibrated)
+
+    for entity in frame.entities:
+        source = frame.table(entity)
+        pd.testing.assert_frame_equal(restored.table(entity), source)
+        assert shares_memory(restored.table(entity), source) == list(source.columns)
+    weights = restored.weights_for("household")
+    assert weights.kind is WeightKind.CALIBRATED
+    np.testing.assert_array_equal(weights.values, np.full(3, 15.0))
+    assert restored.mass_log == calibrated.mass_log
+    assert restored.metadata == calibrated.metadata
+    assert restored.schema == frame.schema
+    pd.testing.assert_series_equal(restored.strata, frame.strata)
+
+
+def test_restoring_refuses_a_raw_write_into_a_column_it_shares() -> None:
+    """A raw write into the memory the adapter shares with its frame reaches
+    the frame too, so ``restore`` compares the shared columns first."""
+
+    from microcosm.build.uk_runtime.national_calibration import (
+        CalibrationFrameAdapter,
+    )
+    from microcosm.frame import SharedColumnChangedError
+
+    # replace_tables records the digests of the columns it starts sharing.
+    frame = _materialization_binding_frame().replace_tables()
+    adapter = CalibrationFrameAdapter(frame)
+    prepared = adapter.prepared_frame()
+    np.add.at(adapter.tables["household"]["sda"].to_numpy(), 0, 1.0)
+
+    with pytest.raises(SharedColumnChangedError, match="sda"):
+        adapter.restore(_calibrated(prepared))
+
+
+def test_the_target_adapters_frame_shares_the_columns_it_did_not_set() -> None:
+    from microcosm.build.uk_runtime.ledger_targets import UKFrameTargetAdapter
+    from test_support.microcosm_frame.table_layouts import shares_memory
+
+    frame = _materialization_binding_frame()
+    adapter = UKFrameTargetAdapter(frame)
+    adapter.set_column("household", "probe/measure", np.array([1.0, 2.0, 3.0]))
+
+    rebuilt = adapter.to_frame()
+
+    for entity in frame.entities:
+        source = frame.table(entity)
+        assert shares_memory(rebuilt.table(entity), source) == list(source.columns)
+    np.testing.assert_array_equal(
+        rebuilt.table("household")["probe/measure"], [1.0, 2.0, 3.0]
+    )
+    assert "probe/measure" not in frame.table("household")
+
+
+def test_the_prepared_frame_keeps_the_block_layout_of_a_deep_copy() -> None:
+    """The matrix's sums of products read the measured columns in the layout
+    a deep copy of the adapter's tables gives, as the ``Frame`` constructor's
+    copy gave them, so the calibrated weights keep their last digit."""
+
+    from microcosm.build.uk_runtime.national_calibration import (
+        CalibrationFrameAdapter,
+    )
+    from test_support.microcosm_frame.table_layouts import block_layout
+
+    adapter = CalibrationFrameAdapter(_wide_frame(50))
+    adapter.set_column("household", "probe/measure", np.arange(50, dtype=float))
+    expected = {
+        entity: block_layout(table.copy(deep=True))
+        for entity, table in adapter.tables.items()
+    }
+
+    prepared = adapter.prepared_frame()
+
+    for entity, layout in expected.items():
+        assert block_layout(prepared.table(entity)) == layout
