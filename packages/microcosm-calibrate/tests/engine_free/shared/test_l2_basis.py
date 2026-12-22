@@ -900,12 +900,15 @@ def test_defaults_reproduce_the_pre_change_optimizer_bytes(
         l2_anchor_weights=anchor_weights,
         **options,
     )
-    for spelled in (
-        {},
-        {
-            "l2_basis": L2_BASIS_RECORD,
-            "mass_parametrization": MASS_PARAMETRIZATION_PROJECTION,
-        },
+    for defaults, spelled in (
+        ("implicit_defaults", {}),
+        (
+            "spelled_defaults",
+            {
+                "l2_basis": L2_BASIS_RECORD,
+                "mass_parametrization": MASS_PARAMETRIZATION_PROJECTION,
+            },
+        ),
     ):
         result = calibrate(frame, targets, **common, **spelled)
         assert result.options["matrix_format"] == matrix_format
@@ -924,5 +927,8 @@ def test_defaults_reproduce_the_pre_change_optimizer_bytes(
                 assert actual.tobytes() == expected.tobytes(), name
             else:
                 assert_matches_the_one_column_product(
-                    actual, expected, name=name, record_property=record_property
+                    actual,
+                    expected,
+                    name=f"{defaults}_{name}",
+                    record_property=record_property,
                 )

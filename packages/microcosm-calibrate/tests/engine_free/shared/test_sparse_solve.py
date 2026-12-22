@@ -6,8 +6,10 @@ automatic policy (small/dense problems stay dense; large sparse ones go
 sparse-CSR), (2) numerical equivalence of the two paths on the same problem,
 and (3) the options record builds use for release manifests (including the
 max_weight_ratio bound and the realized matrix format), and (4) the cached
-transpose: built once per solve, with the plain CSR tensor's exact gradients
-and solves where torch has no MKL, and within 1e-5 of them where it has.
+transpose: built once per solve, with ``torch.mv``'s exact products and
+gradients, and the plain CSR tensor's exact products, gradients and solves
+where torch has no MKL. Where torch has MKL, the solves must be close to the
+plain tensor's, and the products' and gradients' differences are recorded.
 """
 
 from __future__ import annotations
