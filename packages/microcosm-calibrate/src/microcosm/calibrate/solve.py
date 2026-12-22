@@ -625,11 +625,11 @@ def _cached_transpose_product():
         @staticmethod
         def forward(ctx, weights, operator):
             ctx.operator = operator
-            return operator.matrix @ weights
+            return torch.mv(operator.matrix, weights.squeeze(1)).unsqueeze(1)
 
         @staticmethod
         def backward(ctx, grad):
-            return ctx.operator.transpose @ grad, None
+            return torch.mv(ctx.operator.transpose, grad.squeeze(1)).unsqueeze(1), None
 
     return CachedTransposeProduct
 
@@ -643,6 +643,12 @@ class _CachedTransposeCSR:
     lifetime, one more copy of ``A``'s nonzeros. ``A`` must not change after
     construction and gets no gradient. It carries the ``shape``, ``layout``
     and ``@`` that :func:`_apply_constraint` and the solve read.
+
+    ``W`` and ``G`` arrive as one-column matrices, the shape
+    :func:`_apply_constraint` gives the plain sparse tensor, whose gradient
+    torch computes. Both multiplies take that column as a vector
+    (``torch.mv``), which is many times faster than torch's sparse
+    matrix-times-matrix product with one column and gives the same bytes.
     """
 
     def __init__(self, matrix: torch.Tensor) -> None:
@@ -662,9 +668,9 @@ def _torch_constraint_matrix(matrix) -> torch.Tensor | _CachedTransposeCSR:
     problems, fatal at national scale (3,704 x 75k is ~1.1 GB; a 3M-record
     pool would need ~44 GB). Above :data:`_SPARSE_MIN_CELLS` cells and below
     :data:`_SPARSE_DENSITY_CUTOFF` density, the scipy CSR converts directly
-    to a torch sparse-CSR tensor and every epoch runs SpMM instead; autograd
-    flows to the dense weight operand through a transpose built once
-    (:class:`_CachedTransposeCSR`).
+    to a torch sparse-CSR tensor and every epoch runs a sparse
+    matrix-times-vector product instead; autograd flows to the dense weight
+    operand through a transpose built once (:class:`_CachedTransposeCSR`).
     """
 
     import torch
