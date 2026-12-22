@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import gzip
+import hashlib
 import json
 
 import numpy as np
@@ -169,6 +170,23 @@ def _map(pay, weights, facts, run="main"):
         )
     )
     return result.columns["person", "employment_income"].to_numpy(), result.receipt
+
+
+def test_the_rsz_fixture_matches_its_provenance_and_the_feed():
+    sidecar = _FIXTURE.with_name(_FIXTURE.name + ".provenance.json")
+    provenance = json.loads(sidecar.read_text())
+    raw = _FIXTURE.read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == provenance["output_sha256"]
+    # Each recorded hash covers the line and its newline.
+    lines = gzip.decompress(raw).splitlines(keepends=True)
+    assert len(lines) == 288
+    assert [hashlib.sha256(line).hexdigest() for line in lines] == [
+        entry["sha256"] for entry in provenance["lines"]
+    ]
+    # A feed repin fails here until the fixture is extracted again.
+    feed = _read("chronicle_feed")
+    for key in ("facts_sha256", "manifest_sha256"):
+        assert provenance["source"][key] == feed[key]
 
 
 def test_the_packaged_switch_is_off():

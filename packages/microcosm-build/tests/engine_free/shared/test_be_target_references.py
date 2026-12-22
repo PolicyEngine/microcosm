@@ -3279,7 +3279,7 @@ def test_a_changed_reviewed_operand_refuses_generation(artifact, table, key, per
 WAGE_WORKERS = [129_423, 1_283_577, 1_164_596, 1_013_336, 335_930]
 PENSION_TOTAL_KEY = "ledger.aggregate_fact.v2:f9dc8ab69a3b6cbcc0db3f68"
 # A test fixture for the open top band, never a Belgian method value: the
-# tail shape is d1902 choice 24 (wages), and no choice yet names the pension tail.
+# wage tail is choice 24 (needs d4552), and no choice yet names the pension tail.
 PARETO_FIXTURE = {"method": "pareto", "alpha": 2.0}
 
 
