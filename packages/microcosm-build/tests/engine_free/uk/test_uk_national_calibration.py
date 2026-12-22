@@ -1354,7 +1354,10 @@ def test_restoring_shares_the_source_frames_columns_under_calibrated_weights() -
     from microcosm.build.uk_runtime.national_calibration import (
         CalibrationFrameAdapter,
     )
-    from test_support.microcosm_frame.table_layouts import shares_memory
+    from test_support.microcosm_build.frame_contents import (
+        numpy_columns,
+        unchanged_columns_in_other_memory,
+    )
 
     frame = _materialization_binding_frame()
     adapter = CalibrationFrameAdapter(frame)
@@ -1366,7 +1369,8 @@ def test_restoring_shares_the_source_frames_columns_under_calibrated_weights() -
     for entity in frame.entities:
         source = frame.table(entity)
         pd.testing.assert_frame_equal(restored.table(entity), source)
-        assert shares_memory(restored.table(entity), source) == list(source.columns)
+        assert numpy_columns(source)
+        assert unchanged_columns_in_other_memory(restored.table(entity), source) == []
     weights = restored.weights_for("household")
     assert weights.kind is WeightKind.CALIBRATED
     np.testing.assert_array_equal(weights.values, np.full(3, 15.0))
@@ -1397,7 +1401,10 @@ def test_restoring_refuses_a_raw_write_into_a_column_it_shares() -> None:
 
 def test_the_target_adapters_frame_shares_the_columns_it_did_not_set() -> None:
     from microcosm.build.uk_runtime.ledger_targets import UKFrameTargetAdapter
-    from test_support.microcosm_frame.table_layouts import shares_memory
+    from test_support.microcosm_build.frame_contents import (
+        numpy_columns,
+        unchanged_columns_in_other_memory,
+    )
 
     frame = _materialization_binding_frame()
     adapter = UKFrameTargetAdapter(frame)
@@ -1407,7 +1414,8 @@ def test_the_target_adapters_frame_shares_the_columns_it_did_not_set() -> None:
 
     for entity in frame.entities:
         source = frame.table(entity)
-        assert shares_memory(rebuilt.table(entity), source) == list(source.columns)
+        assert numpy_columns(source)
+        assert unchanged_columns_in_other_memory(rebuilt.table(entity), source) == []
     np.testing.assert_array_equal(
         rebuilt.table("household")["probe/measure"], [1.0, 2.0, 3.0]
     )
@@ -1417,7 +1425,9 @@ def test_the_target_adapters_frame_shares_the_columns_it_did_not_set() -> None:
 def test_the_prepared_frame_keeps_the_block_layout_of_a_deep_copy() -> None:
     """The matrix's sums of products read the measured columns in the layout
     a deep copy of the adapter's tables gives, as the ``Frame`` constructor's
-    copy gave them, so the calibrated weights keep their last digit."""
+    copy gave them, so the calibrated weights keep their last digit. Only the
+    order of pandas' list of blocks may differ, which nothing reads
+    (``microcosm.frame.table_copies``)."""
 
     from microcosm.build.uk_runtime.national_calibration import (
         CalibrationFrameAdapter,
@@ -1427,11 +1437,11 @@ def test_the_prepared_frame_keeps_the_block_layout_of_a_deep_copy() -> None:
     adapter = CalibrationFrameAdapter(_wide_frame(50))
     adapter.set_column("household", "probe/measure", np.arange(50, dtype=float))
     expected = {
-        entity: block_layout(table.copy(deep=True))
+        entity: sorted(block_layout(table.copy(deep=True)), key=repr)
         for entity, table in adapter.tables.items()
     }
 
     prepared = adapter.prepared_frame()
 
     for entity, layout in expected.items():
-        assert block_layout(prepared.table(entity)) == layout
+        assert sorted(block_layout(prepared.table(entity)), key=repr) == layout
