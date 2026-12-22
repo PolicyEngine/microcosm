@@ -14230,10 +14230,9 @@ def test_take_up_steps_hold_no_full_width_copy_of_the_staging_rows(
     step to the end of the SNAP step. The wide file's traced peak exceeds the
     plain file's by less than a quarter of the bytes the added columns hold:
     a run holds about one batch of every column at a time. Before this task
-    each run held whole-width copies of the rows it ran on (three in the SSI
-    and Medicaid step's runs, two in each other step's), each at least half
-    the added bytes. ``tracemalloc`` counts what Python and NumPy allocate,
-    not the HDF5 library's own buffers.
+    the runs took their batches from a whole-width frame, and the difference
+    was about two thirds of those bytes. ``tracemalloc`` counts what Python
+    and NumPy allocate, not the HDF5 library's own buffers.
     """
 
     from test_support.microcosm_build import us_pool_stand_ins as stand_ins
