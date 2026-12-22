@@ -20,10 +20,15 @@ restores the realistic low liquid-asset mass absent from the SCF-only stage.
 
 The SCF side uses the public summary extract (``rscfp2022.dta``) and the
 regime-gated weighted QRF (``microcosm.fit.QRF``). Its targets follow archived
-commit ``42ed5d45`` (``utils/asset_imputation.py``) with savings bonds added:
+commit ``42ed5d45`` (``utils/asset_imputation.py``) with certificates of deposit
+and savings bonds added.
 
-- ``bank_account_assets`` ← SCF ``liq`` (checking, savings, money-market,
-  call accounts).
+- ``bank_account_assets`` ← SCF ``liq`` (checking, savings, money-market and
+  call accounts) + ``cds`` (certificates of deposit), both in 2022 dollars.
+  SIPP's ``TVAL_BANK`` covers checking, savings and money-market accounts
+  and already includes certificates of deposit. The manifest lists
+  ``scf_certificates_of_deposit`` separately, but no stage builds it. Adding
+  it to the bank draw would count certificates twice.
 - ``stock_assets`` ← SCF ``stocks`` + ``nmmf`` (directly held stock and
   non-money-market mutual funds, including bond funds).
 - ``bond_assets`` ← SCF ``bond`` (directly held tax-exempt, mortgage-backed,
@@ -186,8 +191,9 @@ FINANCIAL_ASSET_BLEND_AUDIT_KEY = "sipp_scf_financial_asset_blend"
 #: households reporting SNAP always take the SIPP draw (#1712), and the record
 #: counts them. That change and version 2's were each first written as version
 #: 2 on separate branches, so a version 2 record can lack either one; it is
-#: redrawn. Version 4 counts SCF savings bonds and carries both draws on
-#: the declared head. Older draws can differ even with identical predictors.
+#: redrawn. Version 4 counts SCF certificates of deposit and savings bonds
+#: and carries both draws on the declared head. Older draws can differ even
+#: with identical predictors.
 #: Net worth reads the same head's predictors, but the audit doesn't cover it:
 #: a frame carrying an older audit keeps its net worth.
 _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION = 4
@@ -249,6 +255,7 @@ SCF_2022_SUMMARY_EXTRACT_2025_DOLLAR_FACTOR = 4789 / 4376
 #: age, sex, race, marital status, children, implicate keys) is not dollars.
 SCF_2022_SUMMARY_EXTRACT_DOLLAR_COLUMNS: tuple[str, ...] = (
     "liq",
+    "cds",
     "stocks",
     "nmmf",
     "bond",
@@ -290,7 +297,7 @@ US_SCF_WEALTH_NONCONSTANT_HOUSEHOLD_COLUMNS: tuple[str, ...] = (
 
 #: Each liquid-asset leaf sums disjoint SCF summary-extract components.
 SCF_FINANCIAL_ASSET_TARGET_COMPONENTS: dict[str, tuple[str, ...]] = {
-    "bank_account_assets": ("liq",),
+    "bank_account_assets": ("liq", "cds"),
     "stock_assets": ("stocks", "nmmf"),
     "bond_assets": ("bond", "savbnd"),
 }
@@ -1943,8 +1950,9 @@ def us_scf_wealth_summary(
 # The gate takes ``bank_nonzero_share_band``, ``stock_nonzero_share_band`` and
 # ``bond_nonzero_share_band`` from its entry in us/checks.json.
 # These bands check weighted person shares. The historical eCPS reference
-# gives unweighted record shares (bank 0.54, stock 0.16, bond 0.03). The
-# SCF draw now includes savings bonds, so the bond share can rise.
+# gives unweighted record shares (bank 0.54, stock 0.16, bond 0.03). SCF
+# certificates of deposit and savings bonds can raise the bank and bond
+# shares respectively.
 #
 # The gate takes ``net_worth_nonzero_share_band``,
 # ``net_worth_positive_share_band`` and ``net_worth_negative_share_band`` from
