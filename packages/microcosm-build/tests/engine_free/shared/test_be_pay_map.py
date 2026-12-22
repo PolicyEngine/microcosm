@@ -198,9 +198,11 @@ def test_the_packaged_switch_is_off():
     assert _read("earnings_bands")["status"] == "pending_d4552"
     with pytest.raises(ValueError, match="don't match the pay switch"):
         builder.check_pay_nodes(graph, True)
-    graph["nodes"].extend(builder.pay_nodes(True))
-    with pytest.raises(ValueError, match="don't match the pay switch"):
-        builder.check_pay_nodes(graph, False)
+    # A listed reader is refused too, even one that writes no pay.
+    for added in (builder.pay_nodes(True), [builder.work_flags_node(2025)]):
+        changed = {**graph, "nodes": [*graph["nodes"], *added]}
+        with pytest.raises(ValueError, match="don't match the pay switch"):
+            builder.check_pay_nodes(changed, False)
 
 
 @pytest.mark.parametrize("count", [1, 2, 3, 4])

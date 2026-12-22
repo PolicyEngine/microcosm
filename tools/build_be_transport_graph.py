@@ -781,7 +781,7 @@ AGING = "reference_aging"
 MONEY_NORMALIZER = "be.money.normalize"
 # The only other nodes that may read money, each with the columns it may read.
 # Every one must run on be.family_benefits, after calibration. The graph holds
-# none of them until pay_step_released says so.
+# none of them until pay_step_released says so, and check_pay_nodes holds it to that.
 PAY = ("person", "employment_income")
 MONEY_READERS = {
     "be.earnings.map": {PAY},
@@ -974,16 +974,17 @@ def pay_nodes(released):
 
 
 def check_pay_nodes(graph, released):
-    """The graph runs the pay step exactly when the rows release it."""
+    """The graph holds every pay reader when the rows release them, else none."""
     found = [
         row["id"]
         for row in graph["nodes"]
-        if row["id"].startswith("be.earnings.")
+        if row["id"] in MONEY_READERS
+        or row["id"].startswith("be.earnings.")
         or any(
             (item["entity"], item["column"]) == PAY for item in row.get("outputs", ())
         )
     ]
-    expected = ["be.earnings.map", "be.earnings.cents"] if released else []
+    expected = list(MONEY_READERS) if released else []
     if found != expected:
         raise ValueError(
             f"Pay nodes {found} don't match the pay switch, which allows {expected}."

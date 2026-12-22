@@ -32,7 +32,7 @@
         "last_day": "2025-12-31",
         "basis": "2025 law. Asked for 2026, the module returns 2025's amounts without an error, so the end date is declared here."
       },
-      "notes": "One worker rate, 13.07%, for everyone. Civil servants pay about 3.55% on this line, so the total is too high. The work bonus assumes a full-time year unless reference pay says otherwise, and no part-time fraction applies."
+      "notes": "One worker rate, 13.07%, for everyone. Civil servants pay about 3.55% on this line, which makes the total too high. Two gaps make it too low: manual workers pay on 108% of their pay, and the special social security contribution is left out. The work bonus assumes a full-time year unless reference pay says otherwise, and no part-time fraction applies."
     },
     {
       "id": "self_employed_contributions",
@@ -53,7 +53,7 @@
         "last_day": "2025-12-31",
         "basis": "2025 law. Asked for 2026, the module returns 2025's amounts without an error, so the end date is declared here."
       },
-      "notes": "One annual rule for 2025. People past pension age without a pension pay the main minimum by default only since October 2025, so their amount is too high for the first nine months."
+      "notes": "One annual rule for 2025. People past pension age without a pension pay the main minimum by default only since October 2025, so their amount is too high for the first nine months. Anyone below pension age with a positive profit and no pay owes at least the main minimum, EUR 3,486.82 in 2025. That includes profit the US donor puts on children (microcosm#2105), so the total is too high there."
     },
     {
       "id": "individual_income_tax",
@@ -142,7 +142,7 @@
       "class": "defaulted",
       "value": 0.0,
       "reason": "No donor column identifies another reduction of personal contributions, such as the one for restructured firms. Contributions are too high for the workers who get one.",
-      "citation": "Law of 29 June 1981, article 38",
+      "citation": "Law of 29 June 1981, article 38; Law of 20 December 1999, article 2; Royal Decree of 17 January 2000, article 1",
       "new_default": true
     },
     {
@@ -152,7 +152,7 @@
       "class": "defaulted",
       "value": 0.0,
       "reason": "Zero makes the module compute the work bonus. A positive value would replace it.",
-      "citation": "Law of 29 June 1981, article 38; work_bonus.yaml",
+      "citation": "Law of 29 June 1981, article 38; Law of 20 December 1999, article 2; Royal Decree of 17 January 2000, article 1; work_bonus.yaml",
       "new_default": true
     },
     {
@@ -243,7 +243,7 @@
       "input": "belgium_self_employed_is_starter_main_activity",
       "class": "defaulted",
       "value": false,
-      "reason": "The donor doesn't say when an activity began. Contributions are too high for starters.",
+      "reason": "The donor doesn't say when an activity began. Contributions are too high for starters whose profit is below the main minimum income, EUR 17,008.88 in 2025.",
       "citation": "Royal Decree No. 38 of 27 July 1967, article 12 section 1bis",
       "new_default": true
     },
@@ -362,7 +362,7 @@
       "input": "belgium_pit_agglomeration_additional_tax_rate",
       "class": "defaulted",
       "value": 0.0,
-      "reason": "Read only by the general article 466 rules, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
+      "reason": "Read only by the general article 466 rules and the worker-only pipeline's local tax, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
       "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 468",
       "new_default": true
     },
@@ -379,7 +379,7 @@
       "input": "belgium_pit_article_134_base_tax_before_tax_free_amount_reduction",
       "class": "defaulted",
       "value": 0.0,
-      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the report says so.",
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
       "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 134",
       "new_default": true
     },
@@ -389,7 +389,7 @@
       "input": "belgium_pit_article_134_child_credit_equivalent_count_with_article_132bis",
       "class": "defaulted",
       "value": 0,
-      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the report says so.",
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
       "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 132bis and 134",
       "new_default": true
     },
@@ -399,7 +399,7 @@
       "input": "belgium_pit_article_134_child_credit_equivalent_count_without_article_132bis",
       "class": "defaulted",
       "value": 0,
-      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the report says so.",
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
       "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 134",
       "new_default": true
     },
@@ -409,7 +409,7 @@
       "input": "belgium_pit_article_134_tax_free_amount",
       "class": "defaulted",
       "value": 0.0,
-      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the report says so.",
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
       "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 134",
       "new_default": true
     },
@@ -426,7 +426,7 @@
       "input": "belgium_pit_article_466_tax_share_on_nonprofessional_movable_income",
       "class": "defaulted",
       "value": 0.0,
-      "reason": "Read only by the general article 466 rules, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
+      "reason": "Read only by the general article 466 rules and the worker-only pipeline's local tax, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
       "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 466",
       "new_default": true
     },
@@ -446,7 +446,7 @@
       "input": "belgium_pit_article_466bis_hypothetical_total_tax_if_treaty_exempt_foreign_professional_income_were_belgian",
       "class": "defaulted",
       "value": 0.0,
-      "reason": "Read only by the general article 466 rules, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
+      "reason": "Read only by the general article 466 rules and the worker-only pipeline's local tax, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
       "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 466bis",
       "new_default": true
     },
@@ -456,7 +456,7 @@
       "input": "belgium_pit_article_466bis_treaty_exempt_foreign_professional_income_base_applies",
       "class": "defaulted",
       "value": false,
-      "reason": "Read only by the general article 466 rules, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
+      "reason": "Read only by the general article 466 rules and the worker-only pipeline's local tax, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
       "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 466bis",
       "new_default": true
     },
@@ -466,7 +466,7 @@
       "input": "belgium_pit_children_under_3_without_childcare_reduction_count",
       "class": "defaulted",
       "value": 0,
-      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the report says so.",
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
       "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 132",
       "new_default": true
     },
@@ -476,7 +476,7 @@
       "input": "belgium_pit_communal_additional_tax_rate",
       "class": "defaulted",
       "value": 0.0,
-      "reason": "Read only by the general article 466 rules, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
+      "reason": "Read only by the general article 466 rules and the worker-only pipeline's local tax, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
       "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 465",
       "new_default": true
     },
@@ -486,7 +486,7 @@
       "input": "belgium_pit_dependent_elderly_count",
       "class": "defaulted",
       "value": 0,
-      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the report says so.",
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
       "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 132",
       "new_default": true
     },
@@ -496,7 +496,7 @@
       "input": "belgium_pit_other_dependent_count",
       "class": "defaulted",
       "value": 0,
-      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the report says so.",
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
       "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 132",
       "new_default": true
     },
@@ -604,7 +604,7 @@
       "input": "belgium_pit_self_employment_supplied_low_activity_income_refundable_credit",
       "class": "defaulted",
       "value": 0.0,
-      "reason": "Nobody has encoded the credit for low self-employment income. Tax is too high for those who get it, and the report says so.",
+      "reason": "Nobody has encoded the credit for low self-employment income. Tax is too high for those who get it.",
       "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter; the module takes it as a supplied, unencoded amount",
       "new_default": true
     },
@@ -696,7 +696,7 @@
       "input": "belgium_self_employed_is_starter_main_activity",
       "class": "defaulted",
       "value": false,
-      "reason": "The donor doesn't say when an activity began. Contributions are too high for starters.",
+      "reason": "The donor doesn't say when an activity began. Contributions are too high for starters whose profit is below the main minimum income, EUR 17,008.88 in 2025.",
       "citation": "Royal Decree No. 38 of 27 July 1967, article 12 section 1bis",
       "new_default": true
     },
