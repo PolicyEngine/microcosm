@@ -405,3 +405,27 @@ def test_a_reduced_release_candidate_is_refused_when_the_stage_opens(tmp_path):
             release_candidate=True,
             reduced_build=ReducedBuild(sample_fraction=0.1),
         )
+
+
+def test_the_household_base_loader_leaves_its_savings_columns_to_the_stage(
+    tmp_path, monkeypatch
+):
+    """Both graphs that read a household-base H5 (``uk-spine-h5-v1``) run
+    after stage ``calibration.household_base``, whose entry
+    ``uk_household_base_isa_income_contract`` checks the savings columns, so
+    the graph's loader reads the frame without checking them again
+    (2.1 · 1)."""
+    from microcosm.build.uk_runtime import graph_build, national_frame
+
+    frame = object()
+    monkeypatch.setattr(
+        national_frame, "load_uk_national_frame", lambda path: (frame, None)
+    )
+
+    def checked_again(*args, **kwargs):
+        raise AssertionError("the loader checked the savings columns again")
+
+    monkeypatch.setattr(
+        national_frame, "require_uk_producer_isa_income_contract", checked_again
+    )
+    assert graph_build._load_spine_h5(tmp_path / "spine.h5") is frame
