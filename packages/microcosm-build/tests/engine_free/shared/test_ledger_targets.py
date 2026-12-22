@@ -4273,7 +4273,7 @@ def test_facts_from_two_rows_share_what_both_measure() -> None:
             value_label="Aged",
         ),
     )
-    assert spec.metadata["ledger_aggregation_varying_dimensions"] == "[]"
+    assert "ledger_aggregation_varying_dimensions" not in spec.metadata
 
     blind = _row_named_fact(
         "ssi_area_and_category",
