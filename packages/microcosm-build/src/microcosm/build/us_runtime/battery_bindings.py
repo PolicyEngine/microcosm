@@ -774,6 +774,12 @@ _SHARED_FRAME_SIGNALS: Mapping[str, tuple[str, str, str, tuple[str, ...]]] = (
                 "support_half_levels",
                 ("columns", "optional_columns", "max_ratio", "min_tax_file_rows"),
             ),
+            "dependent_drawn_income": (
+                "dependent_drawn_income",
+                "us_dependent_drawn_income_gate",
+                "dependent_drawn_income",
+                ("max_ratio", "min_tax_file_rows"),
+            ),
             "education_inputs_signal": (
                 "education_inputs_signal",
                 "us_education_inputs_signal_gate",
@@ -838,6 +844,7 @@ def _us_base_specs() -> tuple[USGateSpec, ...]:
             "retirement_contributions_signal",
             "retirement_distributions_signal",
             "support_half_levels",
+            "dependent_drawn_income",
             "education_inputs_signal",
         ),
         USGateSpec(
@@ -1142,6 +1149,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             "housing_inputs_signal",
             "retirement_distributions_signal",
             "support_half_levels",
+            "dependent_drawn_income",
             "eligibility_inputs_signal",
             "education_inputs_signal",
             "pregnancy_signal",

@@ -10085,6 +10085,15 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     )
     monkeypatch.setattr(
         builder,
+        "us_dependent_drawn_income_gate",
+        lambda frame, **_thresholds: builder.GateResult(
+            name="dependent_drawn_income",
+            passed=True,
+            details={"checked": True},
+        ),
+    )
+    monkeypatch.setattr(
+        builder,
         "us_education_inputs_signal_gate",
         lambda frame: builder.GateResult(
             name="education_inputs_signal",
@@ -15969,7 +15978,8 @@ def test_dense_and_l0_solvers_consume_compiled_registry_target_set() -> None:
         assert ast.unparse(calls[0].args[1]) == "registry.to_target_set()"
 
 
-def test_main_reports_a_support_half_level_failure_as_it_happens() -> None:
+@pytest.mark.parametrize("check", ["support_half_levels", "dependent_drawn_income"])
+def test_main_reports_a_support_failure_as_it_happens(check) -> None:
     """The check's lines join the terminal batch, and live telemetry shows the
     failed stage at once. A telemetry crash adds a line and masks nothing."""
     import ast
@@ -15978,8 +15988,7 @@ def test_main_reports_a_support_half_level_failure_as_it_happens() -> None:
     (block,) = [
         node
         for node in ast.walk(main)
-        if isinstance(node, ast.If)
-        and ast.unparse(node.test) == "support_half_levels.blocks"
+        if isinstance(node, ast.If) and ast.unparse(node.test) == f"{check}.blocks"
     ]
     joined, guard = block.body
     assert ast.unparse(joined).startswith("early_terminal_gate_failures.extend(")
@@ -15991,9 +16000,9 @@ def test_main_reports_a_support_half_level_failure_as_it_happens() -> None:
         if isinstance(node, ast.Call) and ast.unparse(node.func) == "telemetry.stage"
     ]
     keywords = {kw.arg: ast.unparse(kw.value) for kw in report.keywords}
-    assert ast.unparse(report.args[0]) == "'support_half_levels_gate'"
+    assert ast.unparse(report.args[0]) == f"'{check}_gate'"
     assert keywords["status"] == "'failed'"
-    assert keywords["failures"] == "list(support_half_levels.verdict.failures)"
+    assert keywords["failures"] == f"list({check}.verdict.failures)"
     (handler,) = guard.handlers
     assert ast.unparse(handler.body[0]).startswith(
         "early_terminal_gate_failures.append("

@@ -3881,9 +3881,8 @@ def test_main_summary_records_retirement_distribution_gate() -> None:
 
 
 def test_both_build_paths_compare_the_support_halves() -> None:
-    """The single-process build and the staged step each compare the halves
-    right after the retirement gate, on the same frame, and both summaries
-    carry the result."""
+    """Both paths check the same frame after retirement distributions and
+    carry both results in their summaries."""
     builder = _load_support_builder_module()
     source = Path(builder.__file__).read_text(encoding="utf-8")
     functions = {
@@ -3906,15 +3905,17 @@ def test_both_build_paths_compare_the_support_halves() -> None:
         )
         sites = [tuple(ast.unparse(value) for value in call.args) for call in calls]
         retirement = sites.index(("'base.retirement_distributions'", frame))
-        assert sites[retirement + 1] == ("'base.support_half_levels'", frame), name
-        assert sum("base.support_half_levels" in site[0] for site in sites) == 1
+        for offset, check in enumerate(
+            ("support_half_levels", "dependent_drawn_income"), 1
+        ):
+            site = (f"'base.{check}'", frame)
+            assert sites[retirement + offset] == site, name
+            assert sites.count(site) == 1
 
-    assert (
-        '"support_half_levels": _checked_gate_payload(support_half_levels_gate)'
-        in source
-    )
-    assert 'signals["support_half_levels"] = _checked_gate_payload(' in source
-    assert '        "support_half_levels",' in source  # the staged summary requires it
+    for check in ("support_half_levels", "dependent_drawn_income"):
+        assert f'"{check}": _checked_gate_payload({check}_gate)' in source
+        assert f'signals["{check}"] = _checked_gate_payload(' in source
+        assert f'        "{check}",' in source  # the staged summary requires it
 
 
 def test_main_summary_records_esi_premium_gates() -> None:

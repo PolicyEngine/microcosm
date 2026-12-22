@@ -106,6 +106,9 @@
       "name": "base.support_half_levels"
     },
     {
+      "name": "base.dependent_drawn_income"
+    },
+    {
       "name": "base.education_inputs"
     },
     {
@@ -296,6 +299,9 @@
     },
     {
       "name": "national.support_half_levels"
+    },
+    {
+      "name": "national.dependent_drawn_income"
     },
     {
       "name": "national.esi_premiums"
@@ -1195,6 +1201,17 @@
         "min_tax_file_rows": 250
       },
       "notes": "Check survey-trained predictions after support cloning. The prior-year fit drops the formula-owned wage column, and only the national build writes other_health_insurance_premiums. The base carries health_insurance_premiums_without_medicare_part_b from the ASEC; the national build predicts it on the copies. The minimum is 250 rows because chance alone can put a thin column over the limit: keogh_distributions has 16 survey holders in populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z, and its limit on the copies is only about $0.05bn."
+    },
+    {
+      "id": "us_base_dependent_drawn_income",
+      "check": "us_dependent_drawn_income",
+      "stage": "base.dependent_drawn_income",
+      "criticality": "release_blocking",
+      "parameters": {
+        "max_ratio": 2,
+        "min_tax_file_rows": 100
+      },
+      "notes": "Check which dependents and children hold income after the base has drawn tax-return amounts."
     },
     {
       "id": "us_base_education_inputs",
@@ -2575,6 +2592,17 @@
         "min_tax_file_rows": 250
       },
       "notes": "Check survey-trained predictions once the premium inputs are available. The prior-year fit drops the formula-owned wage column. The minimum is 250 rows because chance alone can put a thin column over the limit: keogh_distributions has 16 survey holders in populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z, and its limit on the copies is only about $0.05bn."
+    },
+    {
+      "id": "us_national_dependent_drawn_income",
+      "check": "us_dependent_drawn_income",
+      "stage": "national.dependent_drawn_income",
+      "criticality": "release_blocking",
+      "parameters": {
+        "max_ratio": 2,
+        "min_tax_file_rows": 100
+      },
+      "notes": "Recheck income held by dependents and children on the national frame and report failures at the end of the build."
     },
     {
       "id": "us_national_esi_premiums",

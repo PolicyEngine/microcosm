@@ -390,6 +390,9 @@ from microcosm.build.us_runtime.demographics import (
     population_by_age_from_sim,
     write_demographics,
 )
+from microcosm.build.us_runtime.dependent_drawn_income import (
+    us_dependent_drawn_income_gate,
+)
 from microcosm.build.us_runtime.educational_attainment import (
     US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
     US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY,
@@ -21111,6 +21114,7 @@ _NATIONAL_GATE_BATTERY_CALLS = (
     us_child_support_signal_gate,
     us_childcare_signal_gate,
     us_cps_educational_attainment_signal_gate,
+    us_dependent_drawn_income_gate,
     us_disability_benefits_signal_gate,
     us_domestic_production_ald_signal_gate,
     us_education_inputs_signal_gate,
@@ -23761,6 +23765,29 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             early_terminal_gate_failures.append(
                 "Support half levels gate failure telemetry crashed; "
                 f"recorded instead of masking the failure: {error}"
+            )
+    dependent_drawn_income = _national_waiting_check(
+        "national.dependent_drawn_income",
+        EvidenceContext(frame=base_frame),
+        degraded=bool(early_terminal_gate_failures),
+    )
+    if dependent_drawn_income.blocks:
+        early_terminal_gate_failures.extend(
+            "Dependent drawn income failed: " + failure
+            for failure in dependent_drawn_income.verdict.failures
+        )
+        try:
+            if telemetry is not None:
+                telemetry.stage(
+                    "dependent_drawn_income_gate",
+                    status="failed",
+                    message="Dependent drawn income gate failed.",
+                    failures=list(dependent_drawn_income.verdict.failures),
+                )
+        except Exception as error:
+            early_terminal_gate_failures.append(
+                "Dependent drawn income failure telemetry crashed. "
+                f"The failure was recorded: {error}"
             )
     # microcosm#454: the meps_esi_premiums base stage owns the ESI employer
     # premium input; refuse a base that lacks or flattens it before the solve.
