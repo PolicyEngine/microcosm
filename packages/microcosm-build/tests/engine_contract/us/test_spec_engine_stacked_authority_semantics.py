@@ -85,7 +85,7 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
             "cacc6c11e114dbae3aaa2761cc6b3fcb1191cd9b689b1c2bd096614c51ebff8b"
         ),
         "late_producer_schedule": (
-            "fa7d81be61fc0e5813ab8eca32636d9173f1999e3127c58e7cca9945f93a2381"
+            "9b52ecbbb3dd56e2721c51d93dcaf5a39ea33064cdcd483c449ad47738aac311"
         ),
         "metric_registry": (
             "800abf1d594c623ab8af2ac0f94f426687f1d7fdcbf6b8c0ed1748a219f6597f"

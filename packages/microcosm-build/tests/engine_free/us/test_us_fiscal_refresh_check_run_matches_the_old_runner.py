@@ -67,6 +67,12 @@ _COMPARED = (
     "waived",
 )
 
+#: Checks added after the recording. The old runner never decided them, so
+#: these tests leave them out. Each has its own tests.
+_ADDED_SINCE = frozenset(
+    {"us_national_dependent_drawn_income", "us_national_support_half_levels"}
+)
+
 #: Per case whose build stops on a check: the phase the old report named in
 #: ``blocked_at_phase``, and the stage the run stops at now.
 _STOPPED_AT = {
@@ -300,7 +306,9 @@ def _now_unreached(case: str) -> set[str]:
 
 
 def test_the_recording_covers_every_national_entry_and_names_each_stop() -> None:
-    assert sorted(_RECORDED["passing"]["entries"]) == sorted(us_national_entries())
+    entries = set(us_national_entries())
+    assert _ADDED_SINCE <= entries
+    assert set(_RECORDED["passing"]["entries"]) == entries - _ADDED_SINCE
     for name, case in _CASES.items():
         assert case["blocked_at_phase"] == _STOPPED_AT.get(name, (None, None))[0]
     assert set(_STOPPED_AT) <= set(_CASES)
@@ -344,7 +352,7 @@ def test_each_entry_is_decided_as_the_old_runner_decided_it(
     assert {
         entry_id: row
         for entry_id, row in driven["places"].items()
-        if row != passing[entry_id]
+        if entry_id not in _ADDED_SINCE and row != passing[entry_id]
     } == {
         entry_id: row
         for entry_id, row in recorded["places"].items()
@@ -388,6 +396,7 @@ def test_each_entry_is_decided_as_the_old_runner_decided_it(
         outcome["entry"]: {key: outcome[key] for key in _COMPARED}
         for stage in part["stages"]
         for outcome in stage["outcomes"]
+        if outcome["entry"] not in _ADDED_SINCE
     }
     assert decided == _expected_entries(case)
     if stop is not None and not settings["dry_run"]:
