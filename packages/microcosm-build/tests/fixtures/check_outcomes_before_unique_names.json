@@ -7,7 +7,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.transferred",
+        "phase": "base.adult_care",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -20,7 +20,7 @@
         "failures": [
           "us_alimony_signal_gate: stand-in failure."
         ],
-        "phase": "base.transferred",
+        "phase": "base.alimony",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -31,7 +31,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.end",
+        "phase": "base.location",
         "reason": null,
         "status": "passed",
         "waived": true
@@ -44,7 +44,7 @@
         "failures": [
           "us_capital_gain_details_signal_gate: stand-in failure."
         ],
-        "phase": "base.transferred",
+        "phase": "base.capital_gain_details",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -57,7 +57,7 @@
         "failures": [
           "us_casualty_loss_signal_gate: stand-in failure."
         ],
-        "phase": "base.transferred",
+        "phase": "base.casualty_loss",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -70,7 +70,7 @@
         "failures": [
           "us_child_support_signal_gate: stand-in failure."
         ],
-        "phase": "base.transferred",
+        "phase": "base.child_support",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -81,7 +81,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.transferred",
+        "phase": "base.childcare",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -92,7 +92,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.transferred",
+        "phase": "base.disability_benefits",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -103,7 +103,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.transferred",
+        "phase": "base.domestic_production_ald",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -114,7 +114,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.transferred",
+        "phase": "base.education_inputs",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -127,7 +127,7 @@
         "failures": [
           "us_educator_expense_signal_gate: stand-in failure."
         ],
-        "phase": "base.transferred",
+        "phase": "base.educator_expense",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -140,7 +140,7 @@
         "failures": [
           "us_eligibility_inputs_signal_gate: stand-in failure."
         ],
-        "phase": "base.assembled",
+        "phase": "base.eligibility_inputs",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -153,7 +153,7 @@
         "failures": [
           "us_energy_subsidy_signal_gate: stand-in failure."
         ],
-        "phase": "base.transferred",
+        "phase": "base.energy_subsidy",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -164,7 +164,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.transferred",
+        "phase": "base.esi_premiums_post_clone",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -175,7 +175,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.assembled",
+        "phase": "base.esi_premiums_pre_clone",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -186,7 +186,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.transferred",
+        "phase": "base.farm_business_income",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -199,7 +199,7 @@
         "failures": [
           "us_form_4952_election_signal_gate: stand-in failure."
         ],
-        "phase": "base.transferred",
+        "phase": "base.form_4952_election",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -210,7 +210,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.end",
+        "phase": "base.location",
         "reason": null,
         "status": "passed",
         "waived": true
@@ -223,7 +223,7 @@
         "failures": [
           "us_housing_inputs_signal_gate: stand-in failure."
         ],
-        "phase": "base.transferred",
+        "phase": "base.housing_inputs_post_clone",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -236,7 +236,7 @@
         "failures": [
           "us_housing_inputs_signal_gate: stand-in failure."
         ],
-        "phase": "base.assembled",
+        "phase": "base.housing_inputs_pre_clone",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -249,7 +249,7 @@
         "failures": [
           "us_medicare_take_up_signal_gate: stand-in failure."
         ],
-        "phase": "base.transferred",
+        "phase": "base.medicare_take_up_post_clone",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -262,7 +262,7 @@
         "failures": [
           "us_medicare_take_up_signal_gate: stand-in failure."
         ],
-        "phase": "base.assembled",
+        "phase": "base.medicare_take_up_pre_clone",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -273,7 +273,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.transferred",
+        "phase": "base.misc_itemized",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -286,7 +286,7 @@
         "failures": [
           "us_pregnancy_signal_gate: stand-in failure."
         ],
-        "phase": "base.assembled",
+        "phase": "base.pregnancy",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -297,7 +297,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.transferred",
+        "phase": "base.prior_year_income",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -308,7 +308,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.transferred",
+        "phase": "base.prior_year_income_source_reconciliation",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -319,7 +319,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.transferred",
+        "phase": "base.qbi_inputs",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -330,7 +330,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.assembled",
+        "phase": "base.relationship_inputs",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -341,7 +341,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.transferred",
+        "phase": "base.retirement_contributions",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -352,7 +352,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.transferred",
+        "phase": "base.retirement_distributions",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -363,7 +363,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.transferred",
+        "phase": "base.salt_refund_income",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -376,7 +376,7 @@
         "failures": [
           "us_spm_independence_role_signal_gate: stand-in failure."
         ],
-        "phase": "base.assembled",
+        "phase": "base.spm_independence_role",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -387,7 +387,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.transferred",
+        "phase": "base.weeks_unemployed",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -404,7 +404,7 @@
         },
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.transferred",
+        "phase": "base.weights_audit",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -415,7 +415,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.transferred",
+        "phase": "base.wic_claim_post_clone",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -426,7 +426,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "base.assembled",
+        "phase": "base.wic_claim_pre_clone",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -439,7 +439,7 @@
         "failures": [
           "us_workers_compensation_signal_gate: stand-in failure."
         ],
-        "phase": "base.transferred",
+        "phase": "base.workers_compensation",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -452,7 +452,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "local.assembled",
+        "phase": "local.aca_take_up_materialize",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -463,7 +463,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "local.end",
+        "phase": "local.block_location",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -476,7 +476,7 @@
         },
         "evidence_sha256": null,
         "failures": [],
-        "phase": "local.end",
+        "phase": "local.district_ess_collapse",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -489,7 +489,7 @@
         "failures": [
           "acs_local_esi_premium_anchor_gate: stand-in failure."
         ],
-        "phase": "local.end",
+        "phase": "local.esi_premiums_anchor",
         "reason": null,
         "status": "failed",
         "waived": true
@@ -500,7 +500,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "local.end",
+        "phase": "local.esi_premiums_signal",
         "reason": null,
         "status": "passed",
         "waived": true
@@ -511,7 +511,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "local.assembled",
+        "phase": "local.hours_calibrate",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -522,7 +522,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "local.end",
+        "phase": "local.hours_finalize",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -533,7 +533,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "local.assembled",
+        "phase": "local.hours_materialize",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -544,7 +544,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "local.end",
+        "phase": "local.package_frame",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -557,7 +557,7 @@
         "failures": [
           "us_hours_worked_signal_gate: stand-in failure."
         ],
-        "phase": "local.end",
+        "phase": "local.hours_worked",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -568,7 +568,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "local.end",
+        "phase": "local.immigration",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -581,7 +581,7 @@
         "failures": [
           "acs_local_income_transfer_signal_gate: stand-in failure."
         ],
-        "phase": "local.end",
+        "phase": "local.income_transfer",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -594,7 +594,7 @@
         "failures": [
           "us_puma_ladder_gate: stand-in failure."
         ],
-        "phase": "local.end",
+        "phase": "local.puma_ladder",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -607,7 +607,7 @@
         "failures": [
           "acs_local_receipt_anchor_signal_gate: stand-in failure."
         ],
-        "phase": "local.end",
+        "phase": "local.receipt_anchors",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -618,7 +618,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "local.end",
+        "phase": "local.reviewed_fill_consumers_finalize",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -629,7 +629,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "local.end",
+        "phase": "local.reviewed_fill_consumers_package",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -640,7 +640,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "local.assembled",
+        "phase": "local.self_employment_identity_calibrate",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -651,7 +651,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "local.assembled",
+        "phase": "local.self_employment_identity_materialize",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -662,7 +662,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "local.end",
+        "phase": "local.package_frame",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -675,7 +675,7 @@
         "failures": [
           "acs_local_snap_take_up_signal_gate: stand-in failure."
         ],
-        "phase": "local.assembled",
+        "phase": "local.snap_take_up_materialize",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -688,7 +688,7 @@
         },
         "evidence_sha256": null,
         "failures": [],
-        "phase": "local.end",
+        "phase": "local.spm_measurement",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -701,7 +701,7 @@
         "failures": [
           "acs_local_spm_unit_signal_gate: stand-in failure."
         ],
-        "phase": "local.end",
+        "phase": "local.spm_units",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -714,7 +714,7 @@
         "failures": [
           "acs_local_ssi_disability_signal_gate: stand-in failure."
         ],
-        "phase": "local.end",
+        "phase": "local.ssi_disability",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -725,7 +725,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "local.end",
+        "phase": "local.ssi_medicaid_take_up_finalize",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -736,7 +736,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "local.assembled",
+        "phase": "local.ssi_medicaid_take_up_materialize",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -749,7 +749,7 @@
         "failures": [
           "_require_stored_inputs: stand-in failure."
         ],
-        "phase": "local.end",
+        "phase": "local.stored_inputs",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -762,7 +762,7 @@
         "failures": [
           "acs_local_take_up_signal_gate: stand-in failure."
         ],
-        "phase": "local.end",
+        "phase": "local.take_up",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -775,7 +775,7 @@
         "failures": [
           "acs_local_work_disability_signal_gate: stand-in failure."
         ],
-        "phase": "local.end",
+        "phase": "local.work_disability",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -786,7 +786,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "local.end",
+        "phase": "local.work_experience_inputs",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -801,7 +801,7 @@
         "failures": [
           "us_alimony_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.alimony",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -814,7 +814,7 @@
         "failures": [
           "_base_population_scale_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.base_population_scale",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -827,7 +827,7 @@
         "failures": [
           "us_capital_gain_details_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.capital_gain_details",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -838,7 +838,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.capital_gains_tail_presence",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -849,7 +849,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.capital_gains_tail_retention",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -862,7 +862,7 @@
         "failures": [
           "us_casualty_loss_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.casualty_loss",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -875,7 +875,7 @@
         "failures": [
           "us_child_support_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.child_support",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -886,7 +886,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.childcare",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -897,7 +897,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.cps_educational_attainment",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -910,7 +910,7 @@
         "failures": [
           "_degenerate_input_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.degenerate_input",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -921,7 +921,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.disability_benefits",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -932,7 +932,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.domestic_production_ald",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -943,7 +943,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.ecps_parity",
         "reason": null,
         "status": "passed",
         "waived": true
@@ -954,7 +954,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.education_inputs",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -967,7 +967,7 @@
         "failures": [
           "us_educator_expense_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.educator_expense",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -980,7 +980,7 @@
         "failures": [
           "us_eligibility_inputs_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.eligibility_inputs",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -993,7 +993,7 @@
         "failures": [
           "us_energy_subsidy_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.energy_subsidy",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1006,7 +1006,7 @@
         "failures": [
           "us_esi_premiums_anchor_feed_mismatches: stand-in failure."
         ],
-        "phase": "national.preflight",
+        "phase": "national.esi_anchor_feed",
         "reason": null,
         "status": "failed",
         "waived": true
@@ -1017,7 +1017,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.esi_premiums",
         "reason": null,
         "status": "passed",
         "waived": true
@@ -1028,7 +1028,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.end",
+        "phase": "national.esi_premiums_anchor",
         "reason": null,
         "status": "passed",
         "waived": true
@@ -1039,7 +1039,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.end",
+        "phase": "national.esi_premiums_export",
         "reason": null,
         "status": "passed",
         "waived": true
@@ -1052,7 +1052,7 @@
         "failures": [
           "_exact_k_frozen_register_fit_gate: stand-in failure."
         ],
-        "phase": "national.end",
+        "phase": "national.exact_k_frozen_register_fit",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1063,7 +1063,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.end",
+        "phase": "national.exact_k_puf_capital_gains_tail",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1076,7 +1076,7 @@
         "failures": [
           "_export_input_mass_gate: stand-in failure."
         ],
-        "phase": "national.end",
+        "phase": "national.export_input_mass",
         "reason": null,
         "status": "failed",
         "waived": true
@@ -1087,7 +1087,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.farm_business_income",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1100,7 +1100,7 @@
         "failures": [
           "us_form_4952_election_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.form_4952_election",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1113,7 +1113,7 @@
         "failures": [
           "_health_input_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.health_input",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1126,7 +1126,7 @@
         "failures": [
           "_health_input_signal_gate: stand-in failure."
         ],
-        "phase": "national.end",
+        "phase": "national.health_input_export",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1139,7 +1139,7 @@
         "failures": [
           "us_hours_worked_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.hours_worked",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1152,7 +1152,7 @@
         "failures": [
           "us_housing_inputs_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.housing_inputs",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1165,7 +1165,7 @@
         "failures": [
           "us_immigration_composition_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.immigration_composition",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1178,7 +1178,7 @@
         "failures": [
           "us_immigration_composition_gate: stand-in failure."
         ],
-        "phase": "national.end",
+        "phase": "national.immigration_composition_export",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1191,7 +1191,7 @@
         "failures": [
           "us_infant_support_signal_gate: stand-in failure."
         ],
-        "phase": "national.end",
+        "phase": "national.infant_support",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1204,7 +1204,7 @@
         "failures": [
           "us_medicaid_take_up_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.medicaid_take_up",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1217,7 +1217,7 @@
         "failures": [
           "us_medicare_take_up_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.medicare_take_up",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1228,7 +1228,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.misc_itemized",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1241,7 +1241,7 @@
         "failures": [
           "us_org_wages_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.org_wages",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1254,7 +1254,7 @@
         "failures": [
           "us_other_health_insurance_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.other_health_insurance",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1267,7 +1267,7 @@
         "failures": [
           "us_other_health_insurance_signal_gate: stand-in failure."
         ],
-        "phase": "national.end",
+        "phase": "national.other_health_insurance_export",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1280,7 +1280,7 @@
         "failures": [
           "us_pregnancy_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.pregnancy",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1291,7 +1291,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.prior_year_income",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1302,7 +1302,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.qbi_inputs",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1313,7 +1313,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.end",
+        "phase": "national.qrf_tail_concentration",
         "reason": null,
         "status": "passed",
         "waived": true
@@ -1326,7 +1326,7 @@
         "failures": [
           "us_register_consistency_gate: stand-in failure."
         ],
-        "phase": "national.preflight",
+        "phase": "national.register_consistency",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1337,7 +1337,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.relationship_inputs",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1350,7 +1350,7 @@
         "failures": [
           "_release_critical_target_fit_failures: stand-in failure."
         ],
-        "phase": "national.end",
+        "phase": "national.release_checks",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1361,7 +1361,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.end",
+        "phase": "national.release_checks",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1372,7 +1372,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.end",
+        "phase": "national.release_input_coverage",
         "reason": null,
         "status": "passed",
         "waived": true
@@ -1385,7 +1385,7 @@
         "failures": [
           "_release_soi_table_1_4_national_dollar_fit_failures: stand-in failure."
         ],
-        "phase": "national.end",
+        "phase": "national.release_checks",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1396,7 +1396,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.end",
+        "phase": "national.release_checks",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1409,7 +1409,7 @@
         "failures": [
           "us_reported_coverage_vintage_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.reported_coverage_vintage",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1422,7 +1422,7 @@
         "failures": [
           "us_reported_coverage_vintage_signal_gate: stand-in failure."
         ],
-        "phase": "national.end",
+        "phase": "national.reported_coverage_vintage_export",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1433,7 +1433,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.retirement_contributions",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1444,7 +1444,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.retirement_distributions",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1455,7 +1455,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.salt_refund_income",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1468,7 +1468,7 @@
         "failures": [
           "us_scf_auto_loans_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.scf_auto_loans",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1481,7 +1481,7 @@
         "failures": [
           "us_scf_education_debt_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.scf_education_debt",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1492,7 +1492,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.scf_wealth",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1503,7 +1503,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.sipp_head_start",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1514,7 +1514,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.sipp_tips",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1525,7 +1525,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.sipp_vehicles",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1538,7 +1538,7 @@
         "failures": [
           "us_snap_discretionary_exemption_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.snap_discretionary_exemption",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1551,7 +1551,7 @@
         "failures": [
           "us_snap_state_take_up_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.snap_state_take_up",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1564,7 +1564,7 @@
         "failures": [
           "us_snap_take_up_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.snap_take_up",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1577,7 +1577,7 @@
         },
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.end",
+        "phase": "national.spm_composition",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1590,7 +1590,7 @@
         "failures": [
           "us_spm_independence_role_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.spm_independence_role",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1601,7 +1601,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.ssi_disability_criteria",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1612,7 +1612,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.ssi_take_up",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1623,7 +1623,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.end",
+        "phase": "national.ssi_take_up_delivery",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1634,7 +1634,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.end",
+        "phase": "national.ssi_take_up_final",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1649,7 +1649,7 @@
         "failures": [
           "_stored_input_gate_failures: stand-in failure."
         ],
-        "phase": "national.end",
+        "phase": "national.stored_inputs",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1675,7 +1675,7 @@
         "failures": [
           "us_take_up_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.take_up",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1688,7 +1688,7 @@
         "failures": [
           "us_release_target_parity_gate: stand-in failure."
         ],
-        "phase": "national.preflight",
+        "phase": "national.target_parity",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1701,7 +1701,7 @@
         "failures": [
           "target_profile_coverage_gate: stand-in failure."
         ],
-        "phase": "national.preflight",
+        "phase": "national.target_profile_coverage",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1714,7 +1714,7 @@
         "failures": [
           "us_validation_input_coverage_gate: stand-in failure."
         ],
-        "phase": "national.preflight",
+        "phase": "national.validation_input_coverage",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1725,7 +1725,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.voluntary_filing",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1736,7 +1736,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.weeks_unemployed",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1747,7 +1747,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.weeks_unemployed_post_selection",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1758,7 +1758,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "national.assembled",
+        "phase": "national.wic_claim",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1771,7 +1771,7 @@
         "failures": [
           "us_workers_compensation_signal_gate: stand-in failure."
         ],
-        "phase": "national.assembled",
+        "phase": "national.workers_compensation",
         "reason": null,
         "status": "failed",
         "waived": false

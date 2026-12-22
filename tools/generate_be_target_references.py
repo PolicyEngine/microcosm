@@ -282,8 +282,8 @@ DONOR_MONEY_YEAR = 2024
 # alone or jointly with NZ, fails test_be_money_normalization's donor-period test
 # until the money period and its evidence are re-declared.
 DONOR_MONEY_ARTIFACT = {
-    "sha256": "48b9d479fb4fd1c3537f9383ce4697d130b6f618658409d74f6233c43b994c7e",
-    "size_bytes": 462915783,
+    "sha256": "e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864",
+    "size_bytes": 2594251268,
 }
 # d1902 item 19: Eurostat's 2024 annual average, US dollars per euro. The one
 # non-Belgian fact a Belgian resource reads. Every field of its selector and
@@ -554,7 +554,7 @@ MONEY_PENDING = {
 DONOR_MONEY_EVIDENCE = [
     "tools/build_us_fiscal_refresh_release.py declares the module constant PERIOD = 2024, and its _dataset_from_frame passes PERIOD as time_period to USSingleYearDataset.",
     "microcosm.frame.adapters.policyengine_us.PolicyEngineUSEngine._write_and_verify writes the supplied model period as a one-row integer _time_period table. This is model-period lineage evidence, not authentication of the monetary basis of donor amounts.",
-    "Belgium's source_stages.json pins the populace-us donor artifact with SHA-256 48b9d479fb4fd1c3537f9383ce4697d130b6f618658409d74f6233c43b994c7e and 462,915,783 bytes, the artifact for which New Zealand's money_normalization.json declared the calendar-2024 convention (BE-MC2).",
+    "Belgium's source_stages.json pins the populace-us donor artifact with SHA-256 e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864 and 2,594,251,268 bytes, the artifact for which New Zealand's money_normalization.json declared the calendar-2024 convention (BE-MC2).",
 ]
 MONEY_TEXT = {
     "description": "Proposed normalization of the donor's unmapped money "

@@ -4,13 +4,112 @@
   "policy": "US gates declared as data for the shared battery (microcosm#1585 item 11, microcosm#611), one scope per build tool. Once a tool has switched, the battery decides its scope's gates: each gate site evaluates its entry on the evidence its gate reads, and the run stops where the battery's rule blocks. A tool that has not switched runs its scope in shadow: its own gates still decide the run's exit, and it records where the battery's verdict differs. docs/gate-battery-contract.md names the tools that have switched, and any stop a switched tool keeps in its own code. A threshold the gate takes as a keyword is routed from its entry; one it reads from a module constant is declared at that constant's value and pinned equal to it. An entry with applies_when runs only on a run that states its condition true; otherwise it is not_applicable. A run's waivers come from the tool's own flags, name only entries declared waivable, and never excuse a gate that could not measure. Gate names and phases are the shared vocabulary's, pending Max's Step 0 answer.",
   "stages": [
     {
-      "name": "base.assembled"
+      "name": "base.relationship_inputs"
     },
     {
-      "name": "base.transferred"
+      "name": "base.spm_independence_role"
     },
     {
-      "name": "base.end"
+      "name": "base.medicare_take_up_pre_clone"
+    },
+    {
+      "name": "base.housing_inputs_pre_clone"
+    },
+    {
+      "name": "base.eligibility_inputs"
+    },
+    {
+      "name": "base.pregnancy"
+    },
+    {
+      "name": "base.wic_claim_pre_clone"
+    },
+    {
+      "name": "base.esi_premiums_pre_clone"
+    },
+    {
+      "name": "base.weights_audit"
+    },
+    {
+      "name": "base.wic_claim_post_clone"
+    },
+    {
+      "name": "base.medicare_take_up_post_clone"
+    },
+    {
+      "name": "base.prior_year_income"
+    },
+    {
+      "name": "base.prior_year_income_source_reconciliation"
+    },
+    {
+      "name": "base.housing_inputs_post_clone"
+    },
+    {
+      "name": "base.qbi_inputs"
+    },
+    {
+      "name": "base.farm_business_income"
+    },
+    {
+      "name": "base.domestic_production_ald"
+    },
+    {
+      "name": "base.child_support"
+    },
+    {
+      "name": "base.disability_benefits"
+    },
+    {
+      "name": "base.workers_compensation"
+    },
+    {
+      "name": "base.weeks_unemployed"
+    },
+    {
+      "name": "base.educator_expense"
+    },
+    {
+      "name": "base.form_4952_election"
+    },
+    {
+      "name": "base.salt_refund_income"
+    },
+    {
+      "name": "base.capital_gain_details"
+    },
+    {
+      "name": "base.childcare"
+    },
+    {
+      "name": "base.adult_care"
+    },
+    {
+      "name": "base.energy_subsidy"
+    },
+    {
+      "name": "base.alimony"
+    },
+    {
+      "name": "base.casualty_loss"
+    },
+    {
+      "name": "base.misc_itemized"
+    },
+    {
+      "name": "base.retirement_contributions"
+    },
+    {
+      "name": "base.retirement_distributions"
+    },
+    {
+      "name": "base.education_inputs"
+    },
+    {
+      "name": "base.esi_premiums_post_clone"
+    },
+    {
+      "name": "base.location"
     },
     {
       "name": "pool.assembled"
@@ -22,26 +121,332 @@
       "name": "pool.end"
     },
     {
-      "name": "national.preflight"
+      "name": "national.validation_input_coverage"
     },
     {
-      "name": "national.assembled"
+      "name": "national.register_consistency"
+    },
+    {
+      "name": "national.esi_anchor_feed"
+    },
+    {
+      "name": "national.target_parity"
+    },
+    {
+      "name": "national.target_profile_coverage"
+    },
+    {
+      "name": "national.capital_gains_tail_presence"
+    },
+    {
+      "name": "national.weeks_unemployed"
+    },
+    {
+      "name": "national.capital_gains_tail_retention"
+    },
+    {
+      "name": "national.weeks_unemployed_post_selection"
+    },
+    {
+      "name": "national.base_population_scale"
+    },
+    {
+      "name": "national.qbi_inputs"
+    },
+    {
+      "name": "national.farm_business_income"
+    },
+    {
+      "name": "national.domestic_production_ald"
+    },
+    {
+      "name": "national.child_support"
+    },
+    {
+      "name": "national.disability_benefits"
+    },
+    {
+      "name": "national.workers_compensation"
+    },
+    {
+      "name": "national.educator_expense"
+    },
+    {
+      "name": "national.form_4952_election"
+    },
+    {
+      "name": "national.salt_refund_income"
+    },
+    {
+      "name": "national.capital_gain_details"
+    },
+    {
+      "name": "national.childcare"
+    },
+    {
+      "name": "national.energy_subsidy"
+    },
+    {
+      "name": "national.alimony"
+    },
+    {
+      "name": "national.casualty_loss"
+    },
+    {
+      "name": "national.misc_itemized"
+    },
+    {
+      "name": "national.retirement_contributions"
+    },
+    {
+      "name": "national.immigration_composition"
+    },
+    {
+      "name": "national.take_up"
+    },
+    {
+      "name": "national.hours_worked"
+    },
+    {
+      "name": "national.snap_take_up"
+    },
+    {
+      "name": "national.relationship_inputs"
+    },
+    {
+      "name": "national.spm_independence_role"
+    },
+    {
+      "name": "national.medicare_take_up"
+    },
+    {
+      "name": "national.prior_year_income"
+    },
+    {
+      "name": "national.housing_inputs"
+    },
+    {
+      "name": "national.retirement_distributions"
+    },
+    {
+      "name": "national.eligibility_inputs"
+    },
+    {
+      "name": "national.education_inputs"
+    },
+    {
+      "name": "national.cps_educational_attainment"
+    },
+    {
+      "name": "national.pregnancy"
+    },
+    {
+      "name": "national.reported_coverage_vintage"
+    },
+    {
+      "name": "national.wic_claim"
+    },
+    {
+      "name": "national.snap_discretionary_exemption"
+    },
+    {
+      "name": "national.scf_wealth"
+    },
+    {
+      "name": "national.ssi_disability_criteria"
+    },
+    {
+      "name": "national.sipp_head_start"
+    },
+    {
+      "name": "national.ssi_take_up"
+    },
+    {
+      "name": "national.scf_auto_loans"
+    },
+    {
+      "name": "national.scf_education_debt"
+    },
+    {
+      "name": "national.sipp_vehicles"
+    },
+    {
+      "name": "national.voluntary_filing"
+    },
+    {
+      "name": "national.sipp_tips"
+    },
+    {
+      "name": "national.org_wages"
+    },
+    {
+      "name": "national.health_input"
+    },
+    {
+      "name": "national.medicaid_take_up"
+    },
+    {
+      "name": "national.snap_state_take_up"
+    },
+    {
+      "name": "national.other_health_insurance"
+    },
+    {
+      "name": "national.esi_premiums"
+    },
+    {
+      "name": "national.degenerate_input"
+    },
+    {
+      "name": "national.ecps_parity"
+    },
+    {
+      "name": "national.exact_k_puf_capital_gains_tail"
+    },
+    {
+      "name": "national.ssi_take_up_final"
+    },
+    {
+      "name": "national.ssi_take_up_delivery"
+    },
+    {
+      "name": "national.health_input_export"
+    },
+    {
+      "name": "national.reported_coverage_vintage_export"
+    },
+    {
+      "name": "national.immigration_composition_export"
+    },
+    {
+      "name": "national.other_health_insurance_export"
+    },
+    {
+      "name": "national.esi_premiums_export"
+    },
+    {
+      "name": "national.infant_support"
+    },
+    {
+      "name": "national.exact_k_frozen_register_fit"
+    },
+    {
+      "name": "national.release_checks"
+    },
+    {
+      "name": "national.spm_composition"
+    },
+    {
+      "name": "national.stored_inputs"
+    },
+    {
+      "name": "national.release_input_coverage"
+    },
+    {
+      "name": "national.esi_premiums_anchor"
+    },
+    {
+      "name": "national.export_input_mass"
+    },
+    {
+      "name": "national.qrf_tail_concentration"
     },
     {
       "name": "national.end"
     },
     {
-      "name": "local.assembled"
+      "name": "local.hours_materialize"
     },
     {
-      "name": "local.end"
+      "name": "local.self_employment_identity_materialize"
+    },
+    {
+      "name": "local.ssi_medicaid_take_up_materialize"
+    },
+    {
+      "name": "local.aca_take_up_materialize"
+    },
+    {
+      "name": "local.snap_take_up_materialize"
+    },
+    {
+      "name": "local.hours_calibrate"
+    },
+    {
+      "name": "local.self_employment_identity_calibrate"
+    },
+    {
+      "name": "local.hours_finalize"
+    },
+    {
+      "name": "local.puma_ladder"
+    },
+    {
+      "name": "local.block_location"
+    },
+    {
+      "name": "local.hours_worked"
+    },
+    {
+      "name": "local.take_up"
+    },
+    {
+      "name": "local.immigration"
+    },
+    {
+      "name": "local.work_disability"
+    },
+    {
+      "name": "local.income_transfer"
+    },
+    {
+      "name": "local.ssi_disability"
+    },
+    {
+      "name": "local.ssi_medicaid_take_up_finalize"
+    },
+    {
+      "name": "local.receipt_anchors"
+    },
+    {
+      "name": "local.esi_premiums_signal"
+    },
+    {
+      "name": "local.esi_premiums_anchor"
+    },
+    {
+      "name": "local.spm_units"
+    },
+    {
+      "name": "local.reviewed_fill_consumers_finalize"
+    },
+    {
+      "name": "local.district_ess_collapse"
+    },
+    {
+      "name": "local.finalize"
+    },
+    {
+      "name": "local.stored_inputs"
+    },
+    {
+      "name": "local.work_experience_inputs"
+    },
+    {
+      "name": "local.spm_measurement"
+    },
+    {
+      "name": "local.package_frame"
+    },
+    {
+      "name": "local.reviewed_fill_consumers_package"
     }
   ],
   "checks": [
     {
       "id": "us_base_relationship_inputs",
       "check": "us_relationship_inputs_signal",
-      "stage": "base.assembled",
+      "stage": "base.relationship_inputs",
       "criticality": "release_blocking",
       "parameters": {
         "household_head_share_band": [
@@ -66,7 +471,7 @@
     {
       "id": "us_base_spm_independence_role",
       "check": "us_spm_independence_role_signal",
-      "stage": "base.assembled",
+      "stage": "base.spm_independence_role",
       "criticality": "release_blocking",
       "parameters": {
         "role_share_band": [
@@ -83,7 +488,7 @@
     {
       "id": "us_base_medicare_take_up_pre_clone",
       "check": "us_medicare_take_up_input_signal",
-      "stage": "base.assembled",
+      "stage": "base.medicare_take_up_pre_clone",
       "criticality": "release_blocking",
       "parameters": {
         "weighted_enrolled_share_band": [
@@ -100,7 +505,7 @@
     {
       "id": "us_base_housing_inputs_pre_clone",
       "check": "us_housing_inputs_signal",
-      "stage": "base.assembled",
+      "stage": "base.housing_inputs_pre_clone",
       "criticality": "release_blocking",
       "parameters": {
         "rent_share_band": [
@@ -117,7 +522,7 @@
     {
       "id": "us_base_eligibility_inputs",
       "check": "us_eligibility_inputs_signal",
-      "stage": "base.assembled",
+      "stage": "base.eligibility_inputs",
       "criticality": "release_blocking",
       "parameters": {
         "disabled_share_band": [
@@ -142,7 +547,7 @@
     {
       "id": "us_base_pregnancy",
       "check": "us_pregnancy_signal",
-      "stage": "base.assembled",
+      "stage": "base.pregnancy",
       "criticality": "release_blocking",
       "parameters": {
         "pregnant_share_band": [
@@ -155,7 +560,7 @@
     {
       "id": "us_base_wic_claim_pre_clone",
       "check": "us_wic_claim_input_signal",
-      "stage": "base.assembled",
+      "stage": "base.wic_claim_pre_clone",
       "criticality": "release_blocking",
       "parameters": {
         "weighted_claim_share_band": [
@@ -190,7 +595,7 @@
     {
       "id": "us_base_esi_premiums_pre_clone",
       "check": "us_esi_premiums_signal",
-      "stage": "base.assembled",
+      "stage": "base.esi_premiums_pre_clone",
       "criticality": "release_blocking",
       "parameters": {
         "positive_share_band": [
@@ -207,7 +612,7 @@
     {
       "id": "us_base_weights_audit",
       "check": "us_weights_audit",
-      "stage": "base.transferred",
+      "stage": "base.weights_audit",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "Route A base (tools/build_us_puf_support_base.py): every fit the PUF-support QRF finalization ran resolved a weight. Raises at once today."
@@ -215,7 +620,7 @@
     {
       "id": "us_base_wic_claim_post_clone",
       "check": "us_wic_claim_input_signal",
-      "stage": "base.transferred",
+      "stage": "base.wic_claim_post_clone",
       "criticality": "release_blocking",
       "parameters": {
         "weighted_claim_share_band": [
@@ -250,7 +655,7 @@
     {
       "id": "us_base_medicare_take_up_post_clone",
       "check": "us_medicare_take_up_input_signal",
-      "stage": "base.transferred",
+      "stage": "base.medicare_take_up_post_clone",
       "criticality": "release_blocking",
       "parameters": {
         "weighted_enrolled_share_band": [
@@ -267,7 +672,7 @@
     {
       "id": "us_base_prior_year_income",
       "check": "us_prior_year_income_signal",
-      "stage": "base.transferred",
+      "stage": "base.prior_year_income",
       "criticality": "release_blocking",
       "parameters": {
         "previous_year_available_share_band": [
@@ -284,7 +689,7 @@
     {
       "id": "us_base_prior_year_income_source_reconciliation",
       "check": "us_prior_year_income_source_reconciliation",
-      "stage": "base.transferred",
+      "stage": "base.prior_year_income_source_reconciliation",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "Route A base (tools/build_us_puf_support_base.py): exact recomputation of the ASEC prior-year carry after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
@@ -292,7 +697,7 @@
     {
       "id": "us_base_housing_inputs_post_clone",
       "check": "us_housing_inputs_signal",
-      "stage": "base.transferred",
+      "stage": "base.housing_inputs_post_clone",
       "criticality": "release_blocking",
       "parameters": {
         "rent_share_band": [
@@ -309,7 +714,7 @@
     {
       "id": "us_base_qbi_inputs",
       "check": "us_qbi_inputs_signal",
-      "stage": "base.transferred",
+      "stage": "base.qbi_inputs",
       "criticality": "release_blocking",
       "parameters": {
         "boolean_share_bands": {
@@ -383,7 +788,7 @@
     {
       "id": "us_base_farm_business_income",
       "check": "us_farm_business_income_signal",
-      "stage": "base.transferred",
+      "stage": "base.farm_business_income",
       "criticality": "release_blocking",
       "parameters": {
         "nonzero_share_bands": {
@@ -402,7 +807,7 @@
     {
       "id": "us_base_domestic_production_ald",
       "check": "us_domestic_production_ald_signal",
-      "stage": "base.transferred",
+      "stage": "base.domestic_production_ald",
       "criticality": "release_blocking",
       "parameters": {
         "domestic_production_ald_positive_share_band": [
@@ -415,7 +820,7 @@
     {
       "id": "us_base_child_support",
       "check": "us_child_support_inputs_signal",
-      "stage": "base.transferred",
+      "stage": "base.child_support",
       "criticality": "release_blocking",
       "parameters": {
         "nonzero_share_bands": {
@@ -438,7 +843,7 @@
     {
       "id": "us_base_disability_benefits",
       "check": "us_disability_benefits_signal",
-      "stage": "base.transferred",
+      "stage": "base.disability_benefits",
       "criticality": "release_blocking",
       "parameters": {
         "nonzero_share_band": [
@@ -461,7 +866,7 @@
     {
       "id": "us_base_workers_compensation",
       "check": "us_workers_compensation_signal",
-      "stage": "base.transferred",
+      "stage": "base.workers_compensation",
       "criticality": "release_blocking",
       "parameters": {
         "nonzero_share_band": [
@@ -484,7 +889,7 @@
     {
       "id": "us_base_weeks_unemployed",
       "check": "us_weeks_unemployed_signal",
-      "stage": "base.transferred",
+      "stage": "base.weeks_unemployed",
       "criticality": "release_blocking",
       "parameters": {
         "channel_positive_share_bands": {
@@ -513,7 +918,7 @@
     {
       "id": "us_base_educator_expense",
       "check": "us_educator_expense_signal",
-      "stage": "base.transferred",
+      "stage": "base.educator_expense",
       "criticality": "release_blocking",
       "parameters": {
         "overall_positive_share_band": [
@@ -530,7 +935,7 @@
     {
       "id": "us_base_form_4952_election",
       "check": "us_form_4952_election_signal",
-      "stage": "base.transferred",
+      "stage": "base.form_4952_election",
       "criticality": "release_blocking",
       "parameters": {
         "overall_positive_share_band": [
@@ -547,7 +952,7 @@
     {
       "id": "us_base_salt_refund_income",
       "check": "us_salt_refund_income_signal",
-      "stage": "base.transferred",
+      "stage": "base.salt_refund_income",
       "criticality": "release_blocking",
       "parameters": {
         "overall_positive_share_band": [
@@ -564,7 +969,7 @@
     {
       "id": "us_base_capital_gain_details",
       "check": "us_capital_gain_details_signal",
-      "stage": "base.transferred",
+      "stage": "base.capital_gain_details",
       "criticality": "release_blocking",
       "parameters": {
         "signal_bands": {
@@ -595,7 +1000,7 @@
     {
       "id": "us_base_childcare",
       "check": "us_childcare_inputs_signal",
-      "stage": "base.transferred",
+      "stage": "base.childcare",
       "criticality": "release_blocking",
       "parameters": {
         "nonzero_share_band": [
@@ -608,7 +1013,7 @@
     {
       "id": "us_base_adult_care",
       "check": "us_adult_care_inputs_signal",
-      "stage": "base.transferred",
+      "stage": "base.adult_care",
       "criticality": "release_blocking",
       "parameters": {
         "flag_share_band": [
@@ -622,7 +1027,7 @@
     {
       "id": "us_base_energy_subsidy",
       "check": "us_energy_subsidy_signal",
-      "stage": "base.transferred",
+      "stage": "base.energy_subsidy",
       "criticality": "release_blocking",
       "parameters": {
         "overall_positive_share_band": [
@@ -645,7 +1050,7 @@
     {
       "id": "us_base_alimony",
       "check": "us_alimony_inputs_signal",
-      "stage": "base.transferred",
+      "stage": "base.alimony",
       "criticality": "release_blocking",
       "parameters": {
         "nonzero_share_band": [
@@ -658,7 +1063,7 @@
     {
       "id": "us_base_casualty_loss",
       "check": "us_casualty_loss_signal",
-      "stage": "base.transferred",
+      "stage": "base.casualty_loss",
       "criticality": "release_blocking",
       "parameters": {
         "casualty_loss_nonzero_share_band": [
@@ -671,7 +1076,7 @@
     {
       "id": "us_base_misc_itemized",
       "check": "us_misc_itemized_signal",
-      "stage": "base.transferred",
+      "stage": "base.misc_itemized",
       "criticality": "release_blocking",
       "parameters": {
         "misc_itemized_nonzero_share_band": [
@@ -684,7 +1089,7 @@
     {
       "id": "us_base_retirement_contributions",
       "check": "us_retirement_contributions_signal",
-      "stage": "base.transferred",
+      "stage": "base.retirement_contributions",
       "criticality": "release_blocking",
       "parameters": {
         "nonzero_share_band": [
@@ -697,7 +1102,7 @@
     {
       "id": "us_base_retirement_distributions",
       "check": "us_retirement_distributions_signal",
-      "stage": "base.transferred",
+      "stage": "base.retirement_distributions",
       "criticality": "release_blocking",
       "parameters": {
         "nonzero_share_bands": {
@@ -732,7 +1137,7 @@
     {
       "id": "us_base_education_inputs",
       "check": "us_education_inputs_signal",
-      "stage": "base.transferred",
+      "stage": "base.education_inputs",
       "criticality": "release_blocking",
       "parameters": {
         "tuition_share_band": [
@@ -749,7 +1154,7 @@
     {
       "id": "us_base_esi_premiums_post_clone",
       "check": "us_esi_premiums_signal",
-      "stage": "base.transferred",
+      "stage": "base.esi_premiums_post_clone",
       "criticality": "release_blocking",
       "parameters": {
         "positive_share_band": [
@@ -766,7 +1171,7 @@
     {
       "id": "us_base_geography_ladder",
       "check": "us_geography_ladder",
-      "stage": "base.end",
+      "stage": "base.location",
       "criticality": "release_blocking",
       "parameters": {
         "nyc_share_bounds": [
@@ -797,7 +1202,7 @@
     {
       "id": "us_base_block_location",
       "check": "us_block_location",
-      "stage": "base.end",
+      "stage": "base.location",
       "criticality": "release_blocking",
       "parameters": {},
       "applies_when": {
@@ -913,7 +1318,7 @@
     {
       "id": "us_national_validation_input_coverage",
       "check": "us_validation_input_coverage",
-      "stage": "national.preflight",
+      "stage": "national.validation_input_coverage",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): every validation provision's input leaves are produced by a source stage. Raises at once today, before any stage."
@@ -921,7 +1326,7 @@
     {
       "id": "us_national_register_consistency",
       "check": "us_register_consistency",
-      "stage": "national.preflight",
+      "stage": "national.register_consistency",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the reviewed registers agree with each other. Raises at once today."
@@ -929,7 +1334,7 @@
     {
       "id": "us_national_esi_anchor_feed",
       "check": "us_esi_anchor_feed",
-      "stage": "national.preflight",
+      "stage": "national.esi_anchor_feed",
       "criticality": "release_blocking",
       "parameters": {},
       "waivable": true,
@@ -938,7 +1343,7 @@
     {
       "id": "us_national_target_parity",
       "check": "us_target_parity",
-      "stage": "national.preflight",
+      "stage": "national.target_parity",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the compiled target registry covers the parity manifest. Raises at once today."
@@ -946,7 +1351,7 @@
     {
       "id": "us_national_target_profile_coverage",
       "check": "us_target_profile_coverage",
-      "stage": "national.preflight",
+      "stage": "national.target_profile_coverage",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the target surface meets its coverage requirements, before the --target-surface narrowing. Raises at once today."
@@ -954,7 +1359,7 @@
     {
       "id": "us_national_capital_gains_tail_presence",
       "check": "us_capital_gains_tail_survives_selection",
-      "stage": "national.assembled",
+      "stage": "national.capital_gains_tail_presence",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the PUF capital-gains own-tail is present in the base, before any selection. Its refusal raises at once today."
@@ -962,7 +1367,7 @@
     {
       "id": "us_national_weeks_unemployed",
       "check": "us_weeks_unemployed_signal",
-      "stage": "national.assembled",
+      "stage": "national.weeks_unemployed",
       "criticality": "release_blocking",
       "parameters": {
         "channel_positive_share_bands": {
@@ -991,7 +1396,7 @@
     {
       "id": "us_national_capital_gains_tail_retention",
       "check": "us_capital_gains_tail_survives_selection",
-      "stage": "national.assembled",
+      "stage": "national.capital_gains_tail_retention",
       "criticality": "release_blocking",
       "parameters": {},
       "applies_when": {
@@ -1003,7 +1408,7 @@
     {
       "id": "us_national_weeks_unemployed_post_selection",
       "check": "us_weeks_unemployed_signal",
-      "stage": "national.assembled",
+      "stage": "national.weeks_unemployed_post_selection",
       "criticality": "release_blocking",
       "parameters": {
         "channel_positive_share_bands": {
@@ -1036,7 +1441,7 @@
     {
       "id": "us_national_base_population_scale",
       "check": "us_base_population_scale",
-      "stage": "national.assembled",
+      "stage": "national.base_population_scale",
       "criticality": "release_blocking",
       "parameters": {
         "us_base_person_population_max_abs_relative_error": 0.25
@@ -1046,7 +1451,7 @@
     {
       "id": "us_national_qbi_inputs",
       "check": "us_qbi_inputs_signal",
-      "stage": "national.assembled",
+      "stage": "national.qbi_inputs",
       "criticality": "release_blocking",
       "parameters": {
         "boolean_share_bands": {
@@ -1124,7 +1529,7 @@
     {
       "id": "us_national_farm_business_income",
       "check": "us_farm_business_income_signal",
-      "stage": "national.assembled",
+      "stage": "national.farm_business_income",
       "criticality": "release_blocking",
       "parameters": {
         "nonzero_share_bands": {
@@ -1147,7 +1552,7 @@
     {
       "id": "us_national_domestic_production_ald",
       "check": "us_domestic_production_ald_signal",
-      "stage": "national.assembled",
+      "stage": "national.domestic_production_ald",
       "criticality": "release_blocking",
       "parameters": {
         "domestic_production_ald_positive_share_band": [
@@ -1164,7 +1569,7 @@
     {
       "id": "us_national_child_support",
       "check": "us_child_support_inputs_signal",
-      "stage": "national.assembled",
+      "stage": "national.child_support",
       "criticality": "release_blocking",
       "parameters": {
         "nonzero_share_bands": {
@@ -1191,7 +1596,7 @@
     {
       "id": "us_national_disability_benefits",
       "check": "us_disability_benefits_signal",
-      "stage": "national.assembled",
+      "stage": "national.disability_benefits",
       "criticality": "release_blocking",
       "parameters": {
         "nonzero_share_band": [
@@ -1218,7 +1623,7 @@
     {
       "id": "us_national_workers_compensation",
       "check": "us_workers_compensation_signal",
-      "stage": "national.assembled",
+      "stage": "national.workers_compensation",
       "criticality": "release_blocking",
       "parameters": {
         "nonzero_share_band": [
@@ -1245,7 +1650,7 @@
     {
       "id": "us_national_educator_expense",
       "check": "us_educator_expense_signal",
-      "stage": "national.assembled",
+      "stage": "national.educator_expense",
       "criticality": "release_blocking",
       "parameters": {
         "overall_positive_share_band": [
@@ -1266,7 +1671,7 @@
     {
       "id": "us_national_form_4952_election",
       "check": "us_form_4952_election_signal",
-      "stage": "national.assembled",
+      "stage": "national.form_4952_election",
       "criticality": "release_blocking",
       "parameters": {
         "overall_positive_share_band": [
@@ -1287,7 +1692,7 @@
     {
       "id": "us_national_salt_refund_income",
       "check": "us_salt_refund_income_signal",
-      "stage": "national.assembled",
+      "stage": "national.salt_refund_income",
       "criticality": "release_blocking",
       "parameters": {
         "overall_positive_share_band": [
@@ -1304,7 +1709,7 @@
     {
       "id": "us_national_capital_gain_details",
       "check": "us_capital_gain_details_signal",
-      "stage": "national.assembled",
+      "stage": "national.capital_gain_details",
       "criticality": "release_blocking",
       "parameters": {
         "signal_bands": {
@@ -1339,7 +1744,7 @@
     {
       "id": "us_national_childcare",
       "check": "us_childcare_inputs_signal",
-      "stage": "national.assembled",
+      "stage": "national.childcare",
       "criticality": "release_blocking",
       "parameters": {
         "nonzero_share_band": [
@@ -1352,7 +1757,7 @@
     {
       "id": "us_national_energy_subsidy",
       "check": "us_energy_subsidy_signal",
-      "stage": "national.assembled",
+      "stage": "national.energy_subsidy",
       "criticality": "release_blocking",
       "parameters": {
         "overall_positive_share_band": [
@@ -1379,7 +1784,7 @@
     {
       "id": "us_national_alimony",
       "check": "us_alimony_inputs_signal",
-      "stage": "national.assembled",
+      "stage": "national.alimony",
       "criticality": "release_blocking",
       "parameters": {
         "nonzero_share_band": [
@@ -1392,7 +1797,7 @@
     {
       "id": "us_national_casualty_loss",
       "check": "us_casualty_loss_signal",
-      "stage": "national.assembled",
+      "stage": "national.casualty_loss",
       "criticality": "release_blocking",
       "parameters": {
         "casualty_loss_nonzero_share_band": [
@@ -1409,7 +1814,7 @@
     {
       "id": "us_national_misc_itemized",
       "check": "us_misc_itemized_signal",
-      "stage": "national.assembled",
+      "stage": "national.misc_itemized",
       "criticality": "release_blocking",
       "parameters": {
         "misc_itemized_nonzero_share_band": [
@@ -1426,7 +1831,7 @@
     {
       "id": "us_national_retirement_contributions",
       "check": "us_retirement_contributions_signal",
-      "stage": "national.assembled",
+      "stage": "national.retirement_contributions",
       "criticality": "release_blocking",
       "parameters": {
         "nonzero_share_band": [
@@ -1439,7 +1844,7 @@
     {
       "id": "us_national_immigration_composition",
       "check": "us_immigration_composition",
-      "stage": "national.assembled",
+      "stage": "national.immigration_composition",
       "criticality": "release_blocking",
       "parameters": {
         "non_citizen_share_band": [
@@ -1460,7 +1865,7 @@
     {
       "id": "us_national_take_up",
       "check": "us_take_up_signal",
-      "stage": "national.assembled",
+      "stage": "national.take_up",
       "criticality": "release_blocking",
       "parameters": {
         "us_take_up_share_band": {
@@ -1479,7 +1884,7 @@
     {
       "id": "us_national_hours_worked",
       "check": "us_hours_worked_signal",
-      "stage": "national.assembled",
+      "stage": "national.hours_worked",
       "criticality": "release_blocking",
       "parameters": {
         "worked_share_band": [
@@ -1496,7 +1901,7 @@
     {
       "id": "us_national_snap_take_up",
       "check": "us_snap_take_up_signal",
-      "stage": "national.assembled",
+      "stage": "national.snap_take_up",
       "criticality": "release_blocking",
       "parameters": {
         "take_up_share_band": [
@@ -1509,7 +1914,7 @@
     {
       "id": "us_national_relationship_inputs",
       "check": "us_relationship_inputs_signal",
-      "stage": "national.assembled",
+      "stage": "national.relationship_inputs",
       "criticality": "release_blocking",
       "parameters": {
         "household_head_share_band": [
@@ -1534,7 +1939,7 @@
     {
       "id": "us_national_spm_independence_role",
       "check": "us_spm_independence_role_signal",
-      "stage": "national.assembled",
+      "stage": "national.spm_independence_role",
       "criticality": "release_blocking",
       "parameters": {
         "role_share_band": [
@@ -1555,7 +1960,7 @@
     {
       "id": "us_national_medicare_take_up",
       "check": "us_medicare_take_up_input_signal",
-      "stage": "national.assembled",
+      "stage": "national.medicare_take_up",
       "criticality": "release_blocking",
       "parameters": {
         "weighted_enrolled_share_band": [
@@ -1572,7 +1977,7 @@
     {
       "id": "us_national_prior_year_income",
       "check": "us_prior_year_income_signal",
-      "stage": "national.assembled",
+      "stage": "national.prior_year_income",
       "criticality": "release_blocking",
       "parameters": {
         "previous_year_available_share_band": [
@@ -1593,7 +1998,7 @@
     {
       "id": "us_national_housing_inputs",
       "check": "us_housing_inputs_signal",
-      "stage": "national.assembled",
+      "stage": "national.housing_inputs",
       "criticality": "release_blocking",
       "parameters": {
         "rent_share_band": [
@@ -1610,7 +2015,7 @@
     {
       "id": "us_national_retirement_distributions",
       "check": "us_retirement_distributions_signal",
-      "stage": "national.assembled",
+      "stage": "national.retirement_distributions",
       "criticality": "release_blocking",
       "parameters": {
         "nonzero_share_bands": {
@@ -1649,7 +2054,7 @@
     {
       "id": "us_national_eligibility_inputs",
       "check": "us_eligibility_inputs_signal",
-      "stage": "national.assembled",
+      "stage": "national.eligibility_inputs",
       "criticality": "release_blocking",
       "parameters": {
         "disabled_share_band": [
@@ -1674,7 +2079,7 @@
     {
       "id": "us_national_education_inputs",
       "check": "us_education_inputs_signal",
-      "stage": "national.assembled",
+      "stage": "national.education_inputs",
       "criticality": "release_blocking",
       "parameters": {
         "tuition_share_band": [
@@ -1691,7 +2096,7 @@
     {
       "id": "us_national_cps_educational_attainment",
       "check": "us_cps_educational_attainment_signal",
-      "stage": "national.assembled",
+      "stage": "national.cps_educational_attainment",
       "criticality": "release_blocking",
       "parameters": {
         "less_than_high_school_share_band": [
@@ -1712,7 +2117,7 @@
     {
       "id": "us_national_pregnancy",
       "check": "us_pregnancy_signal",
-      "stage": "national.assembled",
+      "stage": "national.pregnancy",
       "criticality": "release_blocking",
       "parameters": {
         "pregnant_share_band": [
@@ -1725,7 +2130,7 @@
     {
       "id": "us_national_reported_coverage_vintage",
       "check": "us_reported_coverage_vintage_signal",
-      "stage": "national.assembled",
+      "stage": "national.reported_coverage_vintage",
       "criticality": "release_blocking",
       "parameters": {
         "us_reported_coverage_vintage_gate_min_rows": 5000
@@ -1739,7 +2144,7 @@
     {
       "id": "us_national_wic_claim",
       "check": "us_wic_claim_input_signal",
-      "stage": "national.assembled",
+      "stage": "national.wic_claim",
       "criticality": "release_blocking",
       "parameters": {
         "weighted_claim_share_band": [
@@ -1774,7 +2179,7 @@
     {
       "id": "us_national_snap_discretionary_exemption",
       "check": "us_snap_discretionary_exemption_signal",
-      "stage": "national.assembled",
+      "stage": "national.snap_discretionary_exemption",
       "criticality": "release_blocking",
       "parameters": {
         "exempt_share_band": [
@@ -1787,7 +2192,7 @@
     {
       "id": "us_national_scf_wealth",
       "check": "us_scf_wealth_signal",
-      "stage": "national.assembled",
+      "stage": "national.scf_wealth",
       "criticality": "release_blocking",
       "parameters": {
         "bank_nonzero_share_band": [
@@ -1829,7 +2234,7 @@
     {
       "id": "us_national_ssi_disability_criteria",
       "check": "us_ssi_disability_criteria_signal",
-      "stage": "national.assembled",
+      "stage": "national.ssi_disability_criteria",
       "criticality": "release_blocking",
       "parameters": {
         "true_share_band": [
@@ -1842,7 +2247,7 @@
     {
       "id": "us_national_sipp_head_start",
       "check": "us_sipp_head_start_signal",
-      "stage": "national.assembled",
+      "stage": "national.sipp_head_start",
       "criticality": "release_blocking",
       "parameters": {
         "eligible_take_up_share_band": [
@@ -1855,7 +2260,7 @@
     {
       "id": "us_national_ssi_take_up",
       "check": "us_ssi_take_up",
-      "stage": "national.assembled",
+      "stage": "national.ssi_take_up",
       "criticality": "release_blocking",
       "parameters": {
         "prior_epsilon": 1e-09
@@ -1869,7 +2274,7 @@
     {
       "id": "us_national_scf_auto_loans",
       "check": "us_scf_auto_loans_signal",
-      "stage": "national.assembled",
+      "stage": "national.scf_auto_loans",
       "criticality": "release_blocking",
       "parameters": {
         "auto_loan_nonzero_share_band": [
@@ -1882,7 +2287,7 @@
     {
       "id": "us_national_scf_education_debt",
       "check": "us_scf_education_debt_signal",
-      "stage": "national.assembled",
+      "stage": "national.scf_education_debt",
       "criticality": "release_blocking",
       "parameters": {
         "borrower_household_share_band": [
@@ -1899,7 +2304,7 @@
     {
       "id": "us_national_sipp_vehicles",
       "check": "us_sipp_vehicles_signal",
-      "stage": "national.assembled",
+      "stage": "national.sipp_vehicles",
       "criticality": "release_blocking",
       "parameters": {
         "owned_nonzero_share_band": [
@@ -1916,7 +2321,7 @@
     {
       "id": "us_national_voluntary_filing",
       "check": "us_voluntary_filing_signal",
-      "stage": "national.assembled",
+      "stage": "national.voluntary_filing",
       "criticality": "release_blocking",
       "parameters": {
         "true_share_band": [
@@ -1929,7 +2334,7 @@
     {
       "id": "us_national_sipp_tips",
       "check": "us_sipp_tips_signal",
-      "stage": "national.assembled",
+      "stage": "national.sipp_tips",
       "criticality": "release_blocking",
       "parameters": {
         "tipped_occupation_share_band": [
@@ -1946,7 +2351,7 @@
     {
       "id": "us_national_org_wages",
       "check": "us_org_wages_signal",
-      "stage": "national.assembled",
+      "stage": "national.org_wages",
       "criticality": "release_blocking",
       "parameters": {
         "share_bands": {
@@ -2017,7 +2422,7 @@
     {
       "id": "us_national_health_input",
       "check": "us_health_input_signal",
-      "stage": "national.assembled",
+      "stage": "national.health_input",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the health inputs are not constant, on the base. Raises at once today."
@@ -2025,7 +2430,7 @@
     {
       "id": "us_national_medicaid_take_up",
       "check": "us_medicaid_take_up",
-      "stage": "national.assembled",
+      "stage": "national.medicaid_take_up",
       "criticality": "release_blocking",
       "parameters": {
         "tolerance": 0.02
@@ -2039,7 +2444,7 @@
     {
       "id": "us_national_snap_state_take_up",
       "check": "us_snap_state_take_up",
-      "stage": "national.assembled",
+      "stage": "national.snap_state_take_up",
       "criticality": "release_blocking",
       "parameters": {
         "tolerance": 0.02
@@ -2053,7 +2458,7 @@
     {
       "id": "us_national_other_health_insurance",
       "check": "us_other_health_insurance_premiums_signal",
-      "stage": "national.assembled",
+      "stage": "national.other_health_insurance",
       "criticality": "release_blocking",
       "parameters": {
         "positive_share_band": [
@@ -2066,7 +2471,7 @@
     {
       "id": "us_national_esi_premiums",
       "check": "us_esi_premiums_signal",
-      "stage": "national.assembled",
+      "stage": "national.esi_premiums",
       "criticality": "release_blocking",
       "parameters": {
         "positive_share_band": [
@@ -2084,7 +2489,7 @@
     {
       "id": "us_national_degenerate_input",
       "check": "us_degenerate_input_signal",
-      "stage": "national.assembled",
+      "stage": "national.degenerate_input",
       "criticality": "release_blocking",
       "parameters": {},
       "size_dependent": {
@@ -2096,7 +2501,7 @@
     {
       "id": "us_national_ecps_parity",
       "check": "us_ecps_parity",
-      "stage": "national.assembled",
+      "stage": "national.ecps_parity",
       "criticality": "release_blocking",
       "parameters": {},
       "waivable": true,
@@ -2109,7 +2514,7 @@
     {
       "id": "us_national_exact_k_puf_capital_gains_tail",
       "check": "us_exact_k_puf_capital_gains_tail",
-      "stage": "national.end",
+      "stage": "national.exact_k_puf_capital_gains_tail",
       "criticality": "release_blocking",
       "parameters": {},
       "applies_when": {
@@ -2121,7 +2526,7 @@
     {
       "id": "us_national_ssi_take_up_final",
       "check": "us_ssi_take_up",
-      "stage": "national.end",
+      "stage": "national.ssi_take_up_final",
       "criticality": "release_blocking",
       "parameters": {
         "prior_epsilon": 1e-09
@@ -2135,7 +2540,7 @@
     {
       "id": "us_national_ssi_take_up_delivery",
       "check": "us_ssi_take_up_delivery",
-      "stage": "national.end",
+      "stage": "national.ssi_take_up_delivery",
       "criticality": "release_blocking",
       "parameters": {
         "us_ssi_take_up_band_delivery_relative_tolerance": 0.05
@@ -2149,7 +2554,7 @@
     {
       "id": "us_national_health_input_export",
       "check": "us_health_input_signal",
-      "stage": "national.end",
+      "stage": "national.health_input_export",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the health inputs again, on the export frame. Joins the terminal batch, which raises before the H5 write."
@@ -2157,7 +2562,7 @@
     {
       "id": "us_national_reported_coverage_vintage_export",
       "check": "us_reported_coverage_vintage_signal",
-      "stage": "national.end",
+      "stage": "national.reported_coverage_vintage_export",
       "criticality": "release_blocking",
       "parameters": {
         "us_reported_coverage_vintage_gate_min_rows": 5000
@@ -2171,7 +2576,7 @@
     {
       "id": "us_national_immigration_composition_export",
       "check": "us_immigration_composition",
-      "stage": "national.end",
+      "stage": "national.immigration_composition_export",
       "criticality": "release_blocking",
       "parameters": {
         "non_citizen_share_band": [
@@ -2192,7 +2597,7 @@
     {
       "id": "us_national_other_health_insurance_export",
       "check": "us_other_health_insurance_premiums_signal",
-      "stage": "national.end",
+      "stage": "national.other_health_insurance_export",
       "criticality": "release_blocking",
       "parameters": {
         "positive_share_band": [
@@ -2205,7 +2610,7 @@
     {
       "id": "us_national_esi_premiums_export",
       "check": "us_esi_premiums_signal",
-      "stage": "national.end",
+      "stage": "national.esi_premiums_export",
       "criticality": "release_blocking",
       "parameters": {
         "positive_share_band": [
@@ -2223,7 +2628,7 @@
     {
       "id": "us_national_infant_support",
       "check": "us_infant_support_signal",
-      "stage": "national.end",
+      "stage": "national.infant_support",
       "criticality": "release_blocking",
       "parameters": {
         "age_0_target_relative_tolerance": 0.02
@@ -2237,7 +2642,7 @@
     {
       "id": "us_national_exact_k_frozen_register_fit",
       "check": "us_exact_k_frozen_register_fit",
-      "stage": "national.end",
+      "stage": "national.exact_k_frozen_register_fit",
       "criticality": "release_blocking",
       "parameters": {
         "us_fiscal_target_loss_cap": 1.0
@@ -2251,7 +2656,7 @@
     {
       "id": "us_national_release_gates",
       "check": "us_release_gate_failures",
-      "stage": "national.end",
+      "stage": "national.release_checks",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the calibration's own checks (every target materialized and compiled, none skipped, finite and falling loss) with the pre-solve gates they re-read. The three target fits are the entries after this one, and build_manifest gates.calibration records all four. Joins the terminal batch, which raises before the H5 write."
@@ -2259,7 +2664,7 @@
     {
       "id": "us_national_release_zero_support_targets",
       "check": "us_release_zero_support_targets",
-      "stage": "national.end",
+      "stage": "national.release_checks",
       "criticality": "release_blocking",
       "parameters": {},
       "size_dependent": {
@@ -2271,7 +2676,7 @@
     {
       "id": "us_national_release_critical_target_fit",
       "check": "us_release_critical_target_fit",
-      "stage": "national.end",
+      "stage": "national.release_checks",
       "criticality": "release_blocking",
       "parameters": {
         "us_critical_target_improvement_max_abs_relative_error": 0.25
@@ -2285,7 +2690,7 @@
     {
       "id": "us_national_release_soi_table_1_4_national_dollar_fit",
       "check": "us_release_soi_table_1_4_national_dollar_fit",
-      "stage": "national.end",
+      "stage": "national.release_checks",
       "criticality": "release_blocking",
       "parameters": {},
       "size_dependent": {
@@ -2297,7 +2702,7 @@
     {
       "id": "us_national_spm_composition",
       "check": "us_spm_composition",
-      "stage": "national.end",
+      "stage": "national.spm_composition",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): every SPM unit on the export frame classifies. Joins the terminal batch, which raises before the H5 write."
@@ -2305,7 +2710,7 @@
     {
       "id": "us_national_stored_inputs",
       "check": "us_stored_inputs",
-      "stage": "national.end",
+      "stage": "national.stored_inputs",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): every stored column is a model input the recorded engine defines. Joins the terminal batch, which raises before the H5 write."
@@ -2313,7 +2718,7 @@
     {
       "id": "us_national_release_input_coverage",
       "check": "us_release_input_coverage",
-      "stage": "national.end",
+      "stage": "national.release_input_coverage",
       "criticality": "release_blocking",
       "parameters": {},
       "waivable": true,
@@ -2326,7 +2731,7 @@
     {
       "id": "us_national_esi_premiums_anchor",
       "check": "us_esi_premiums_anchor",
-      "stage": "national.end",
+      "stage": "national.esi_premiums_anchor",
       "criticality": "release_blocking",
       "parameters": {
         "anchor_relative_tolerance": 0.05,
@@ -2349,7 +2754,7 @@
     {
       "id": "us_national_export_input_mass",
       "check": "us_export_input_mass_parity",
-      "stage": "national.end",
+      "stage": "national.export_input_mass",
       "criticality": "release_blocking",
       "parameters": {
         "reference": "current_build",
@@ -2400,7 +2805,7 @@
     {
       "id": "us_national_qrf_tail_concentration",
       "check": "us_qrf_tail_concentration",
-      "stage": "national.end",
+      "stage": "national.qrf_tail_concentration",
       "criticality": "release_blocking",
       "parameters": {
         "us_qrf_tail_concentration_top_k": 100,
@@ -2426,7 +2831,7 @@
     {
       "id": "us_local_hours_materialize",
       "check": "us_local_hours_staging",
-      "stage": "local.assembled",
+      "stage": "local.hours_materialize",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): local hours on the staging frame as materialize loads it. Its refusal exits at once."
@@ -2434,7 +2839,7 @@
     {
       "id": "us_local_self_employment_identity_materialize",
       "check": "us_self_employment_identity",
-      "stage": "local.assembled",
+      "stage": "local.self_employment_identity_materialize",
       "criticality": "release_blocking",
       "parameters": {
         "acs_self_employment_identity_tolerance": 1.0
@@ -2444,7 +2849,7 @@
     {
       "id": "us_local_ssi_medicaid_take_up_materialize",
       "check": "us_ssi_medicaid_take_up_signal",
-      "stage": "local.assembled",
+      "stage": "local.ssi_medicaid_take_up_materialize",
       "criticality": "release_blocking",
       "parameters": {
         "residual_relative_tolerance": 1e-09,
@@ -2457,7 +2862,7 @@
     {
       "id": "us_local_aca_take_up_materialize",
       "check": "us_aca_take_up_signal",
-      "stage": "local.assembled",
+      "stage": "local.aca_take_up_materialize",
       "criticality": "diagnostic",
       "parameters": {
         "residual_relative_tolerance": 1e-09,
@@ -2469,7 +2874,7 @@
     {
       "id": "us_local_snap_take_up_materialize",
       "check": "us_local_snap_take_up_signal",
-      "stage": "local.assembled",
+      "stage": "local.snap_take_up_materialize",
       "criticality": "release_blocking",
       "parameters": {
         "residual_relative_tolerance": 1e-09,
@@ -2480,7 +2885,7 @@
     {
       "id": "us_local_hours_calibrate",
       "check": "us_local_hours_staging",
-      "stage": "local.assembled",
+      "stage": "local.hours_calibrate",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): local hours again on a fresh staging frame, when calibrate writes the calibrated artifact. Its refusal exits at once."
@@ -2488,7 +2893,7 @@
     {
       "id": "us_local_self_employment_identity_calibrate",
       "check": "us_self_employment_identity",
-      "stage": "local.assembled",
+      "stage": "local.self_employment_identity_calibrate",
       "criticality": "release_blocking",
       "parameters": {
         "acs_self_employment_identity_tolerance": 1.0
@@ -2498,7 +2903,7 @@
     {
       "id": "us_local_hours_finalize",
       "check": "us_local_hours_signal",
-      "stage": "local.end",
+      "stage": "local.hours_finalize",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): local hours on the calibrated H5. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
@@ -2506,7 +2911,7 @@
     {
       "id": "us_local_puma_ladder",
       "check": "us_puma_ladder",
-      "stage": "local.end",
+      "stage": "local.puma_ladder",
       "criticality": "release_blocking",
       "parameters": {
         "assign_tract": false,
@@ -2524,7 +2929,7 @@
     {
       "id": "us_local_block_location",
       "check": "us_block_location",
-      "stage": "local.end",
+      "stage": "local.block_location",
       "criticality": "release_blocking",
       "parameters": {},
       "applies_when": {
@@ -2536,7 +2941,7 @@
     {
       "id": "us_local_hours_worked",
       "check": "us_local_hours_worked_signal",
-      "stage": "local.end",
+      "stage": "local.hours_worked",
       "criticality": "release_blocking",
       "parameters": {
         "worked_share_band": [
@@ -2553,7 +2958,7 @@
     {
       "id": "us_local_take_up",
       "check": "us_local_take_up_signal",
-      "stage": "local.end",
+      "stage": "local.take_up",
       "criticality": "release_blocking",
       "parameters": {
         "medicare_aged_share_floor": 0.8,
@@ -2581,7 +2986,7 @@
     {
       "id": "us_local_immigration",
       "check": "us_immigration_signal",
-      "stage": "local.end",
+      "stage": "local.immigration",
       "criticality": "release_blocking",
       "parameters": {
         "non_citizen_share_band": [
@@ -2602,7 +3007,7 @@
     {
       "id": "us_local_work_disability",
       "check": "us_work_disability_signal",
-      "stage": "local.end",
+      "stage": "local.work_disability",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): the native ACS disability items, with their staging receipt. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
@@ -2610,7 +3015,7 @@
     {
       "id": "us_local_income_transfer",
       "check": "us_income_transfer_signal",
-      "stage": "local.end",
+      "stage": "local.income_transfer",
       "criticality": "release_blocking",
       "parameters": {
         "acs_local_income_review_band": [
@@ -2623,7 +3028,7 @@
     {
       "id": "us_local_ssi_disability",
       "check": "us_ssi_disability_signal",
-      "stage": "local.end",
+      "stage": "local.ssi_disability",
       "criticality": "release_blocking",
       "parameters": {
         "acs_local_ssi_disability_review_band": [
@@ -2636,7 +3041,7 @@
     {
       "id": "us_local_ssi_medicaid_take_up_finalize",
       "check": "us_ssi_medicaid_take_up_signal",
-      "stage": "local.end",
+      "stage": "local.ssi_medicaid_take_up_finalize",
       "criticality": "release_blocking",
       "parameters": {
         "residual_relative_tolerance": 1e-09,
@@ -2649,7 +3054,7 @@
     {
       "id": "us_local_receipt_anchors",
       "check": "us_receipt_anchor_signal",
-      "stage": "local.end",
+      "stage": "local.receipt_anchors",
       "criticality": "release_blocking",
       "parameters": {
         "acs_snap_household_share_band": [
@@ -2662,7 +3067,7 @@
     {
       "id": "us_local_esi_premiums_signal",
       "check": "us_local_esi_premiums_signal",
-      "stage": "local.end",
+      "stage": "local.esi_premiums_signal",
       "criticality": "release_blocking",
       "parameters": {
         "positive_share_band": [
@@ -2684,7 +3089,7 @@
     {
       "id": "us_local_esi_premiums_anchor",
       "check": "us_local_esi_premiums_anchor",
-      "stage": "local.end",
+      "stage": "local.esi_premiums_anchor",
       "criticality": "release_blocking",
       "parameters": {
         "anchor_relative_tolerance": 0.05,
@@ -2707,7 +3112,7 @@
     {
       "id": "us_local_spm_units",
       "check": "us_spm_unit_signal",
-      "stage": "local.end",
+      "stage": "local.spm_units",
       "criticality": "release_blocking",
       "parameters": {
         "acs_adult_nonrelative_min_age": 15,
@@ -2718,7 +3123,7 @@
     {
       "id": "us_local_reviewed_fill_consumers_finalize",
       "check": "us_reviewed_fill_consumers",
-      "stage": "local.end",
+      "stage": "local.reviewed_fill_consumers_finalize",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): every reviewed default fill both engine passes applied has its register entry and consumer notes. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
@@ -2726,7 +3131,7 @@
     {
       "id": "us_local_district_ess_collapse",
       "check": "us_district_ess_collapse",
-      "stage": "local.end",
+      "stage": "local.district_ess_collapse",
       "criticality": "diagnostic",
       "parameters": {
         "relative_floor": 0.25,
@@ -2737,7 +3142,7 @@
     {
       "id": "us_local_stored_inputs",
       "check": "us_local_stored_inputs",
-      "stage": "local.end",
+      "stage": "local.stored_inputs",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): the artifact stores no model input the installed engine lacks. Package re-grades the bytes it packages and raises at once."
@@ -2745,7 +3150,7 @@
     {
       "id": "us_local_work_experience_inputs",
       "check": "us_work_experience_inputs",
-      "stage": "local.end",
+      "stage": "local.work_experience_inputs",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): the occupation and work-experience inputs are complete. Package re-grades the bytes it packages and raises at once."
@@ -2753,7 +3158,7 @@
     {
       "id": "us_local_spm_measurement",
       "check": "us_spm_measurement",
-      "stage": "local.end",
+      "stage": "local.spm_measurement",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): the engine the release records can measure SPM on the bytes. Package re-grades the bytes it packages and raises at once."
@@ -2761,7 +3166,7 @@
     {
       "id": "us_local_hours_package",
       "check": "us_local_hours_signal",
-      "stage": "local.end",
+      "stage": "local.package_frame",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): local hours on the packaged bytes. Package re-grades the bytes it packages and raises at once."
@@ -2769,7 +3174,7 @@
     {
       "id": "us_local_self_employment_identity_package",
       "check": "us_self_employment_identity",
-      "stage": "local.end",
+      "stage": "local.package_frame",
       "criticality": "release_blocking",
       "parameters": {
         "acs_self_employment_identity_tolerance": 1.0
@@ -2779,7 +3184,7 @@
     {
       "id": "us_local_reviewed_fill_consumers_package",
       "check": "us_reviewed_fill_consumers",
-      "stage": "local.end",
+      "stage": "local.reviewed_fill_consumers_package",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): the reviewed fills against the packaged register. Package re-grades the bytes it packages and raises at once."

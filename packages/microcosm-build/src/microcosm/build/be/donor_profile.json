@@ -2,10 +2,10 @@
   "format": "microcosm.donor-profile/1",
   "profile": "populace-us-cps-asec",
   "version": 2,
-  "donor_sha256": "48b9d479fb4fd1c3537f9383ce4697d130b6f618658409d74f6233c43b994c7e",
+  "donor_sha256": "e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864",
   "choices": {
     "assisted_renter_tenure": "rented_public_authority",
-    "blank_full_time_study": "read_false",
+    "blank_full_time_study": "refuse",
     "housing_cost_contradicting_tenure": "tenure_wins",
     "school_enrollment_college": "tertiary",
     "school_enrollment_high_school": "upper_secondary",

@@ -8,7 +8,9 @@ record made with the registry before the checks took unique names
 (``tests/fixtures/check_outcomes_before_unique_names.json``). Only the check
 name each entry declares is left out of the comparison. An entry added since
 has no record, because no older registry ran it; an entry that is removed or
-deliberately changed takes its record with it.
+deliberately changed takes its record with it. Each US entry's recorded
+``phase`` is the stage ``us/checks.json`` gives it since the US tools run their
+checks one stage at a time (microcosm#2172); every other field is as recorded.
 
 This compares how each entry resolves, fails closed and blocks, not what its
 check computes: the US stand-ins ignore the arguments they receive, and most
@@ -26,7 +28,7 @@ import pytest
 
 from microcosm.build.check_registry import check_bindings
 from microcosm.build.country_spec import load_country_spec
-from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
+from microcosm.build.us_runtime.battery_bindings import us_part_manifest
 from test_support.microcosm_build.check_outcomes import (
     comparison_outcomes,
     install_stand_in_gates,

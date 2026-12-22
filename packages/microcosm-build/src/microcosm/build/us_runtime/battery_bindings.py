@@ -45,17 +45,26 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cache
+from pathlib import Path
 from types import MappingProxyType, ModuleType
 from typing import Any
 
 from microcosm.build.country_spec import GatesManifest, load_gates_manifest
-from microcosm.build.gate_battery import EvidenceContext
+from microcosm.build.gate_battery import (
+    EvidenceContext,
+    GateBatteryRun,
+    GateBinding,
+    part_manifest,
+)
 from microcosm.build.gates import GateResult
 
 __all__ = [
+    "us_part_digests",
+    "us_part_manifest",
     "FRAME",
     "GATE_RETURN_VALUE",
     "GateReturnValue",
@@ -1717,4 +1726,44 @@ def us_declared_thresholds(entry_id: str) -> dict[str, object]:
         key: _routed(entry.parameters[key])
         for key in sorted(spec.parameters)
         if key in entry.parameters
+    }
+
+
+@cache
+def us_part_manifest(part: str) -> GatesManifest:
+    """One part of ``us/checks.json`` (``base``, ``pool``, ``national`` or
+    ``local``): its stages and entries
+    (:func:`~microcosm.build.gate_battery.part_manifest`).
+
+    Raises:
+        ValueError: If the file declares no such part.
+    """
+
+    return part_manifest(load_gates_manifest("us"), part)
+
+
+def us_part_digests(part: str, registry: Mapping[str, GateBinding]) -> dict[str, str]:
+    """The part's three pinned digests, as its run would attest them.
+
+    The digests do not depend on a run's conditions, so the run states each
+    condition the part's entries apply under as true.
+    """
+
+    gates = us_part_manifest(part)
+    run = GateBatteryRun(
+        gates,
+        release_id="us-gate-part-digest-derivation",
+        report_path=Path(os.devnull),
+        release_candidate=False,
+        registry=registry,
+        conditions={
+            entry.applies_when.condition: True
+            for entry in gates.gates
+            if entry.applies_when is not None
+        },
+    )
+    return {
+        "gates_manifest_sha256": run.gates_manifest_sha256,
+        "policy_sha256": run.policy_sha256,
+        "spec_fingerprint": run.spec_fingerprint,
     }
