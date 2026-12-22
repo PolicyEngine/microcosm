@@ -1262,12 +1262,24 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "acs_immigration_status_method",
         "acs_work_disability_inputs",
         "acs_local_ssi_medicaid_take_up",
+        "acs_dependent_income_set_to_answers",
         "acs_spm_unit_adult_nonrelatives",
         "acs_snap_receipt_anchor",
         "acs_household_vehicle_value_default",
     ):
         assert required in by_id, required
         assert by_id[required]["calibration_blocker"] is False
+    dependent = by_id["acs_dependent_income_set_to_answers"]
+    assert dependent["status"] == "reviewed_modeling_decision"
+    assert dependent["affected_spines"] == ["acs_2024_1yr"]
+    expected = list(module.ACS_LOCAL_DEPENDENT_INCOME_COLUMNS)
+    expected.remove("taxable_federal_pension_income")
+    assert dependent["columns"] == expected
+    assert "short_term_capital_gains" in dependent["columns"]
+    assert "employment_income_before_lsr" not in dependent["columns"]
+    assert "dependents' capital gains are zero" in dependent["reason"]
+    assert "every ACS child under 15" in dependent["treatment"]
+    assert "acs_local_dependent_income_signal" in dependent["treatment"]
     # microcosm#1023: adult nonrelatives' own SPM units are a reviewed method.
     spm_units = by_id["acs_spm_unit_adult_nonrelatives"]
     assert spm_units["status"] == "reviewed_modeling_decision"
@@ -3190,6 +3202,55 @@ def test_income_transfer_consumers_refuse_a_staging_run_without_the_pass(summary
     module = _load_tool_module()
     with pytest.raises(SystemExit, match=r"microcosm#1022.*Re-run"):
         module._require_local_income_transfer(summary)
+
+
+def _dependent_income_summary(**overrides) -> dict:
+    return {
+        "acs_local_dependent_income": {"dependents_15_plus": 3},
+        "acs_local_dependent_income_gate": {"passed": True, "failures": []},
+        **overrides,
+    }
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        {},
+        _dependent_income_summary(acs_local_dependent_income=None),
+        _dependent_income_summary(acs_local_dependent_income={}),
+        _dependent_income_summary(acs_local_dependent_income_gate=None),
+        _dependent_income_summary(
+            acs_local_dependent_income_gate={"passed": False, "failures": ["x"]}
+        ),
+        _dependent_income_summary(acs_local_dependent_income_gate={"passed": "true"}),
+    ],
+    ids=[
+        "staging-before-the-step",
+        "no-receipt",
+        "empty-receipt",
+        "no-gate",
+        "failed-gate",
+        "truthy-gate",
+    ],
+)
+def test_consumers_refuse_a_staging_run_without_dependents_answers(summary) -> None:
+    module = _load_tool_module()
+    with pytest.raises(SystemExit, match="dependent income step.*Re-run"):
+        module._require_local_dependent_income(summary)
+
+
+def test_every_consumer_of_staging_checks_dependents_answers() -> None:
+    module = _load_tool_module()
+    summary = _dependent_income_summary()
+    receipt = summary["acs_local_dependent_income"]
+    assert module._require_local_dependent_income(summary) == receipt
+    source = Path(module.__file__).read_text(encoding="utf-8")
+    pair = (
+        "    _require_local_income_transfer(staging_summary)\n"
+        "    _require_local_dependent_income(staging_summary)\n"
+    )
+    assert source.count(pair) == 3
+    assert source.count("_require_local_income_transfer(staging_summary)\n") == 3
 
 
 def test_income_transfer_consumers_accept_a_current_staging_run() -> None:
@@ -10870,6 +10931,7 @@ def _write_calibrated(
         "_require_local_immigration",
         "_require_local_work_disability",
         "_require_local_income_transfer",
+        "_require_local_dependent_income",
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",

@@ -12,6 +12,9 @@ import pandas as pd
 import pytest
 
 from microcosm.build import FitWeightRecord, GateResult
+from microcosm.build.us_runtime.acs_local_dependent_income import (
+    with_acs_local_dependent_income,
+)
 from microcosm.build.us_runtime.acs_sources import (
     AcsSourceArtifact,
     AcsSourceManifest,
@@ -323,6 +326,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     # What build_optional_acs_multispine records for the asset call that reads
     # household SNAP receipt (microcosm#1712).
     snap_asset_receipt = {"issue": "microcosm#1712", "fits": 1}
+    dependent_receipt = {"dependents_15_plus": 0}
     # What build_optional_acs_multispine records for the native FS receipt
     # anchor (microcosm#1022).
     anchor_receipt = {"issue": "microcosm#1022", "snap": {"units_anchored": 1}}
@@ -475,6 +479,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
                 "acs_local_spm_units": spm_receipt,
                 "acs_local_tax_scale_predictors": tax_scale_receipt,
                 "acs_local_snap_asset_predictors": snap_asset_receipt,
+                "acs_local_dependent_income": dependent_receipt,
                 "acs_local_receipt_anchors": anchor_receipt,
                 "acs_local_status_inputs": status_receipt,
                 "acs_local_se_health_premiums": se_health_receipt,
@@ -549,6 +554,17 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
             passed=True,
             failures=(),
             details={"threshold": 3000.0},
+        )
+
+    def fake_dependent_gate(frame, *, acs_rows, receipt):
+        assert frame is ssi_filled
+        assert receipt is dependent_receipt
+        assert acs_rows.tolist() == [False, True]
+        order.append("dependent_gate")
+        return GateResult(
+            name="acs_local_dependent_income_signal",
+            passed=True,
+            details={"dependents_15_plus": 0},
         )
 
     def fake_sipp_load(path, *, time_period):
@@ -738,6 +754,9 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     monkeypatch.setattr(builder, "require_acs_snap_asset_donor", fake_snap_asset_donor)
     monkeypatch.setattr(
         builder, "acs_local_snap_asset_predictor_signal_gate", fake_snap_asset_gate
+    )
+    monkeypatch.setattr(
+        builder, "acs_local_dependent_income_signal_gate", fake_dependent_gate
     )
     monkeypatch.setattr(
         builder,
@@ -953,6 +972,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "semp_covers_partnership_income": True,
         "tax_scale_predictors": True,
         "snap_asset_predictors": True,
+        "dependent_income": True,
         "donor_channel": builder.ACS_DONOR_CHANNEL_AUTO,
         "seed": 11,
         "n_estimators": 32,
@@ -991,6 +1011,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "ssi_disability",
         "ssi_disability_gate",
         "voluntary_filing",
+        "dependent_gate",
         "null_audit",
         "esi_premium_gates",
         "write",
@@ -1067,6 +1088,13 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "passed": True,
         "failures": [],
         "details": {"threshold": 3000.0},
+    }
+    assert summary["acs_local_dependent_income"] == dependent_receipt
+    assert summary["acs_local_dependent_income_gate"] == {
+        "name": "acs_local_dependent_income_signal",
+        "passed": True,
+        "failures": [],
+        "details": dependent_receipt,
     }
     assert captured["ssi_donor_base"] is base
     assert captured["sipp_load"] == (sipp_path, 2024)
@@ -1479,6 +1507,31 @@ def test_work_disability_gate_failures_abort_staging(monkeypatch) -> None:
     entries = builder._require_local_work_disability(result)
     assert entries["acs_local_work_disability"] is receipt
     assert entries["acs_local_work_disability_gate"]["passed"] is True
+
+
+def test_dependent_income_mismatch_aborts_staging() -> None:
+    builder = _load_builder_module()
+    acs = _frame(spines=("acs_2024_1yr", "acs_2024_1yr")).with_columns(
+        "person",
+        tax_unit_role_input=["HEAD", "DEPENDENT"],
+        acs_interest_dividend_rental_income=[0.0, 300.0],
+        acs_retirement_income=[0.0, 0.0],
+        OIP=[0.0, 0.0],
+        ADJINC=[1e6, 1e6],
+        taxable_interest_income=[1.0, 100.0],
+        taxable_private_pension_income=[2.0, 0.0],
+        miscellaneous_income=[3.0, 0.0],
+    )
+    frame, receipt = with_acs_local_dependent_income(acs)
+    result = SimpleNamespace(frame=frame, provenance={})
+    with pytest.raises(SystemExit, match="no dependent income receipt"):
+        builder._require_local_dependent_income(result)
+    result.provenance["acs_local_dependent_income"] = receipt
+    entries = builder._require_local_dependent_income(result)
+    assert entries["acs_local_dependent_income_gate"]["passed"]
+    result.frame = frame.with_columns("person", taxable_interest_income=[1.0, 299.99])
+    with pytest.raises(SystemExit, match="dependent income gate failed.*investment"):
+        builder._require_local_dependent_income(result)
 
 
 def test_tax_scale_predictor_gate_failures_abort_staging(monkeypatch) -> None:

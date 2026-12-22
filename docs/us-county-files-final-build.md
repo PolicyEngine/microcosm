@@ -223,6 +223,21 @@ sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sy
   and the ACS `FS` answer (microcosm#1712). It checks the donor's
   `receives_snap` in its first minutes, and the summary carries the call's
   receipt (`acs_local_snap_asset_predictors`). This needs no flag either.
+- After the tax and asset draws, R1 sets ACS dependents' investment and
+  retirement totals from age 15 to their own answers. It caps alimony and
+  miscellaneous income at adjusted other income, removes business income
+  already counted in self-employment and sets capital gains and other
+  unasked tax items to zero. For every ACS child under 15, R1 clears drawn
+  income and keeps blank survey answers blank. The step uses no random
+  numbers. Later steps that read these amounts can also change, including
+  weeks unemployed, the car-loan draw and the SSI disability flag in R1,
+  then SSI, Medicaid, marketplace and SNAP take-up in R2.
+  Check `acs_local_dependent_income` and `acs_local_dependent_income_gate`
+  in the summary. In the full county build, the number of people in
+  `under_15_cleared` should be well above zero. Zero means the step
+  didn't work. A failed gate stops staging before
+  export. A small sample can fail it because no filer in it holds one of the
+  three kinds of income. R2 refuses a staging run made without this step.
 
 ### Step 2: the two checks
 

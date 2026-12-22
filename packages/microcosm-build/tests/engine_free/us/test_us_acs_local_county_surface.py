@@ -1037,6 +1037,7 @@ def _materialize_county_fixture(
     monkeypatch.setattr(module, "_require_local_immigration", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_work_disability", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_income_transfer", lambda *_a: None)
+    monkeypatch.setattr(module, "_require_local_dependent_income", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_spm_units", lambda *_a: None)

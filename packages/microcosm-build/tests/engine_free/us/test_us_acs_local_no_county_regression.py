@@ -363,6 +363,7 @@ def test_no_county_materialization_matches_pre_county_surface(
     monkeypatch.setattr(module, "_require_local_immigration", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_work_disability", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_income_transfer", lambda *_: None)
+    monkeypatch.setattr(module, "_require_local_dependent_income", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_spm_units", lambda *_: None)

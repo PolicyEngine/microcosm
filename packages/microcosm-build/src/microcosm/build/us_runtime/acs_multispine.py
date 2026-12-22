@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field, is_dataclass
+from dataclasses import asdict, dataclass, field, is_dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -38,6 +38,10 @@ from microcosm.build.us_runtime.acs_local_cps_predictors import (
     AcsLocalDonor,
     acs_cps_race_predictors,
     require_acs_local_obbba_input_universes,
+)
+from microcosm.build.us_runtime.acs_local_dependent_income import (
+    ACS_LOCAL_DEPENDENT_INCOME_KEY,
+    with_acs_local_dependent_income,
 )
 from microcosm.build.us_runtime.acs_local_esi_premiums import (
     acs_local_esi_premium_transfer_target_families,
@@ -188,6 +192,7 @@ def build_optional_acs_multispine(
     semp_covers_partnership_income: bool = False,
     tax_scale_predictors: bool = False,
     snap_asset_predictors: bool = False,
+    dependent_income: bool = False,
     tips_donor: AcsLocalDonor | None = None,
     overtime_donor: AcsLocalDonor | None = None,
     auto_loans_donor: AcsLocalDonor | None = None,
@@ -309,6 +314,9 @@ def build_optional_acs_multispine(
     the ACS spine is loaded). The weeks pass after it reads no asset. Its
     receipt is ``provenance["acs_local_snap_asset_predictors"]`` and its
     resolved channel ``fit_configuration["snap_asset_donor_channel"]``.
+    ``dependent_income`` sets ACS dependents' income to their own answers
+    after all tax items have been drawn, before pooling. Its receipt is
+    ``provenance["acs_local_dependent_income"]``.
     ``tips_donor``, ``overtime_donor`` and ``auto_loans_donor`` (the ACS
     local lane, microcosm#1720) run the donor release's own SIPP tip, CPS ORG
     wage and FLSA premium, and SCF car-loan functions on the ACS rows, in
@@ -708,6 +716,14 @@ def build_optional_acs_multispine(
         transferred = snap_assets.transfer
         snap_asset_receipt = snap_assets.receipt
         del snap_assets
+    dependent_income_receipt = None
+    if dependent_income:
+        # Both passes' pension parts are now present on the ACS-only frame.
+        adjusted, dependent_income_receipt = with_acs_local_dependent_income(
+            transferred.frame
+        )
+        transferred = replace(transferred, frame=adjusted)
+        del adjusted
     adult_care_gate = _require_recipient_adult_care_structure(transferred.frame)
     weeks_deferrals_frame = None
     weeks_deferrals_fit_records = ()
@@ -916,6 +932,7 @@ def build_optional_acs_multispine(
     if wic_take_up_receipt is not None:
         provenance["wic_take_up"] = _json_ready(wic_take_up_receipt)
     for key, receipt in (
+        (ACS_LOCAL_DEPENDENT_INCOME_KEY, dependent_income_receipt),
         ("acs_local_tips", tips_receipt),
         ("acs_local_overtime", overtime_receipt),
         ("acs_local_auto_loans", auto_loans_receipt),

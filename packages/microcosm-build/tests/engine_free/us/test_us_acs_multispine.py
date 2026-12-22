@@ -19,6 +19,9 @@ from microcosm.build.us_runtime.acs_local_cps_predictors import (
     ACS_WEEKS_WORKED,
     AcsLocalDonor,
 )
+from microcosm.build.us_runtime.acs_local_dependent_income import (
+    acs_local_dependent_income_signal_gate,
+)
 from microcosm.build.us_runtime.acs_local_esi_premiums import (
     acs_local_esi_premium_transfer_target_families,
 )
@@ -55,6 +58,12 @@ from microcosm.build.us_runtime.puma_ladder import UsPumaLadder
 from microcosm.build.us_runtime.relationship_inputs import US_UNMARRIED_PARTNER_FLAG
 from microcosm.build.us_runtime.spm_composition import check_spm_composition
 from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
+from microcosm.build.us_runtime.support_provenance import (
+    BASE_ASEC_SUPPORT_CHANNEL,
+    support_channel_column,
+    support_clone_index_column,
+    support_source_id_column,
+)
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
 
@@ -728,6 +737,226 @@ def test__given_tiny_frames__then_mapping_transfer_and_pool_interoperate(
         "qualified_dividend_income"
     }
     assert result.fit_records[0].weight_kind == "design"
+
+
+def test_dependent_income_changes_only_acs_dependents_after_the_draw(
+    monkeypatch, tmp_path
+) -> None:
+    raw = _raw_acs_frame().with_columns(
+        "person",
+        tax_unit_role_input=["HEAD", "DEPENDENT"],
+        INTP=[100.0, 300.0],
+        OIP=[0.0, 0.0],
+        taxable_interest_income=[20.0, 10.0],
+        taxable_private_pension_income=[40.0, 80.0],
+        alimony_income=[60.0, 50.0],
+    )
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda source, *, chunksize: (raw, {}),
+    )
+
+    def build(**options):
+        return acs_multispine.build_optional_acs_multispine(
+            _base_donor_frame(),
+            AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+            target_families={"person": {"tax_detail": ("qualified_dividend_income",)}},
+            seed=4,
+            n_estimators=2,
+            **options,
+        )
+
+    default = build()
+    off = build(dependent_income=False)
+    on = build(dependent_income=True)
+    key = "acs_local_dependent_income"
+    assert key not in default.provenance
+    assert off.provenance == default.provenance
+    for entity in default.frame.entities:
+        pd.testing.assert_frame_equal(
+            off.frame.table(entity), default.frame.table(entity)
+        )
+    assert {k: v for k, v in on.provenance.items() if k != key} == off.provenance
+    assert on.provenance[key]["dependents_15_plus"] == 1
+    assert on.provenance[key]["under_15_cleared"]["people"] == 0
+    json.dumps(on.provenance, allow_nan=False)
+    before, after = off.frame.person, on.frame.person
+    dep = before[spine_column("person")].eq("acs_2024_1yr") & before["age"].eq(15)
+    pd.testing.assert_frame_equal(after.loc[~dep], before.loc[~dep])
+    assert before.loc[dep, "taxable_private_pension_income"].item() == 80
+    assert after.loc[dep, "taxable_private_pension_income"].item() == 0
+    assert after.loc[dep, "alimony_income"].item() == 0
+    investment = ["taxable_interest_income", "qualified_dividend_income"]
+    assert after.loc[dep, investment].sum(axis=1).item() == pytest.approx(330)
+
+
+def test_dependent_income_runs_between_the_asset_and_weeks_draws(
+    monkeypatch, tmp_path
+) -> None:
+    """The step reads the asset draw's frame and hands its own to the weeks
+    pass, which groups its fits by the predictors that are filled in: a child's
+    native blanks reach it as blanks."""
+    small = _raw_acs_frame()
+    child = small.person.iloc[[1]].assign(
+        person_id=12, AGEP=10, WAGP=np.nan, SEMP=np.nan
+    )
+    tables = {entity: small.table(entity) for entity in small.entities}
+    tables["person"] = pd.concat([small.person, child], ignore_index=True)
+    raw = Frame(
+        tables,
+        US_SCHEMA,
+        {"household": Weights(np.asarray([50.0]), WeightKind.DESIGN)},
+        pd.Series("acs_2024_1yr", index=range(3), dtype=object),
+    ).with_columns(
+        "person",
+        tax_unit_role_input=["HEAD", "DEPENDENT", "DEPENDENT"],
+        INTP=[100.0, 300.0, 0.0],
+        OIP=[0.0, 0.0, 0.0],
+        taxable_interest_income=[20.0, 10.0, 0.0],
+        taxable_private_pension_income=[40.0, 80.0, 0.0],
+        alimony_income=[60.0, 50.0, 0.0],
+    )
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda source, *, chunksize: (raw, {}),
+    )
+    calls: list[tuple[str, pd.DataFrame]] = []
+
+    receipt = {"resolved_donor_channel": "asec"}
+
+    def assets(transferred, base, **_kwargs):
+        calls.append(("assets", transferred.frame.person.copy()))
+        return SimpleNamespace(transfer=transferred, receipt=receipt)
+
+    def weeks(frame, base, **_kwargs):
+        calls.append(("weeks", frame.person.copy()))
+        return SimpleNamespace(
+            frame=frame,
+            fit_records=(),
+            imputed_inputs=(),
+            receipt=receipt,
+        )
+
+    def car_loans(frame, **_kwargs):
+        calls.append(("car loans", frame.person.copy()))
+        return frame, {}
+
+    for name, stand_in in {
+        "require_acs_snap_asset_donor": lambda base: None,
+        "require_acs_receipt_anchor_sources": lambda raw: None,
+        "acs_cps_race_predictors": lambda person: None,
+        "require_acs_local_obbba_input_universes": lambda frame, **_kwargs: None,
+        "with_acs_local_snap_receipt_anchor": lambda frame: (frame, {}),
+        "transfer_acs_snap_asset_draws": assets,
+        "with_acs_local_weeks_deferrals": weeks,
+        "with_acs_local_auto_loans": car_loans,
+    }.items():
+        monkeypatch.setattr(acs_multispine, name, stand_in)
+
+    def build(*, dependent_income: bool):
+        calls.clear()
+        result = acs_multispine.build_optional_acs_multispine(
+            _base_donor_frame(),
+            AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+            target_families={"person": {"tax_detail": ("qualified_dividend_income",)}},
+            seed=4,
+            n_estimators=2,
+            native_receipt_anchors=True,
+            snap_asset_predictors=True,
+            weeks_deferrals=True,
+            auto_loans_donor=SimpleNamespace(table=None, identity={}),
+            dependent_income=dependent_income,
+        )
+        assert [name for name, _ in calls] == ["assets", "weeks", "car loans"]
+        return result, dict(calls)
+
+    _, off = build(dependent_income=False)
+    result, on = build(dependent_income=True)
+    pd.testing.assert_frame_equal(on["assets"], off["assets"])
+    pension = "taxable_private_pension_income"
+    assert off["weeks"][pension].tolist() == [40, 80, 0]
+    for name in ("weeks", "car loans"):
+        assert on[name][pension].tolist() == [40, 0, 0], name
+        expected = off[name].iloc[[0, 2]].copy()
+        expected.loc[2, "qualified_dividend_income"] = 0.0
+        pd.testing.assert_frame_equal(on[name].iloc[[0, 2]], expected)
+    native = ["employment_income_before_lsr", "self_employment_income_before_lsr"]
+    assert on["weeks"].loc[2, native].isna().all()
+
+    frame = result.frame
+    gate = acs_local_dependent_income_signal_gate(
+        frame,
+        acs_rows=frame.person[spine_column("person")].eq("acs_2024_1yr").to_numpy(),
+        receipt=result.provenance["acs_local_dependent_income"],
+    )
+    assert gate.passed, gate.failures
+
+
+def test_dependent_income_clears_a_childs_draws_before_the_weeks_fit(
+    monkeypatch, tmp_path
+) -> None:
+    raw = _raw_acs_frame().with_columns(
+        "person",
+        AGEP=[40, 10],
+        tax_unit_role_input=["HEAD", "DEPENDENT"],
+        WAGP=[50_000.0, np.nan],
+        SEMP=[0.0, np.nan],
+        INTP=[100.0, np.nan],
+        RETP=[0.0, np.nan],
+        OIP=[0.0, np.nan],
+        taxable_interest_income=[20.0, 0.0],
+        taxable_private_pension_income=[40.0, 0.0],
+        alimony_income=[60.0, 0.0],
+    )
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda source, *, chunksize: (raw, {}),
+    )
+    donor = _base_donor_frame().with_columns(
+        "person",
+        short_term_capital_gains=[100.0, 200.0, 300.0, 400.0],
+        unemployment_compensation=[500.0, 600.0, 700.0, 800.0],
+        weeks_unemployed=[5.0, 6.0, 7.0, 8.0],
+        traditional_401k_contributions_desired=[10.0, 20.0, 30.0, 40.0],
+        roth_401k_contributions_desired=[20.0, 30.0, 40.0, 50.0],
+        roth_ira_contributions_desired=[30.0, 40.0, 50.0, 60.0],
+    )
+    for entity in donor.entities:
+        ids = donor.table(entity)[US_SCHEMA.entity_id_column(entity)]
+        donor = donor.with_columns(
+            entity,
+            **{
+                support_source_id_column(entity): ids,
+                support_channel_column(entity): BASE_ASEC_SUPPORT_CHANNEL,
+                support_clone_index_column(entity): 0,
+            },
+        )
+    draws = ("short_term_capital_gains", "unemployment_compensation")
+    result = acs_multispine.build_optional_acs_multispine(
+        donor,
+        AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+        target_families={"person": {"tax_detail": draws}},
+        donor_channel=BASE_ASEC_SUPPORT_CHANNEL,
+        weeks_deferrals=True,
+        dependent_income=True,
+        seed=4,
+        n_estimators=2,
+    )
+    person = result.frame.person
+    acs = person[spine_column("person")].eq("acs_2024_1yr")
+    child = person.loc[acs & person["age"].eq(10)]
+    receipt = result.provenance["acs_local_dependent_income"]
+    assert receipt["under_15_cleared"]["people"] == 1
+    before = receipt["under_15_before_clearing"]
+    for column in draws:
+        assert before[column]["positive"]["people"] == 1
+        assert child[column].item() == 0
+    assert child["weeks_unemployed"].item() == 0
+    assert pd.isna(child["employment_income_before_lsr"].item())
+    assert pd.isna(child["self_employment_income_before_lsr"].item())
 
 
 def test__given_a_role_bearing_base__then_the_acs_spine_derives_the_role(
