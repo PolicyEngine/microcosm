@@ -167,7 +167,7 @@ keep their pin.
   `chronicle build-bundle --slim`. The row selection and sort are
   `tools/build_us_chronicle_feed.py`'s own.
 - **Default build.** [The registry comparison](../experiments/us-feed-s1501-297/registry_comparison.md)
-  found the same S1501_DEFAULT_COUNT targets and values on both feeds.
+  found the same 34,738 targets and values on both feeds.
   `us/target_parity_feed_families.json` now counts 16,140 facts in
   `census_acs.acs1_2024`. The parity manifest keeps the family
   `off_by_default`.
@@ -178,7 +178,7 @@ keep their pin.
   compared each state and class with the feed and the `target` in
   `experiments/receipts/297-cps-educational-attainment-s1501.json`.
   [The results](../experiments/us-feed-s1501-297/attainment_comparison.json)
-  show S1501_MATCH_COUNT exact matches.
+  show 357 exact matches.
 
 ## The 2026-12-17 re-pin: Chronicle b3e7b412 (microcosm#2147)
 
