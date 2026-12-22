@@ -241,6 +241,8 @@ _SPINE_BLIND_OPERATOR_MODULES = (
 _GATE_SOURCE_CHANNEL_ACCESSOR = "support_gate_source_channel_series"
 _GATE_SOURCE_CHANNEL_CALLERS = {
     "alimony.py": frozenset({"us_alimony_signal_gate"}),
+    # The contributions step skips ACS records, so their copies hold zero.
+    "dependent_drawn_income.py": frozenset({"us_dependent_drawn_income_summary"}),
     "medicare_take_up.py": frozenset({"_asec_source_mask"}),
     "relationship_inputs.py": frozenset({"_verified_acs_group_quarters_households"}),
     "retirement_contributions.py": frozenset({"_asec_source_mask"}),

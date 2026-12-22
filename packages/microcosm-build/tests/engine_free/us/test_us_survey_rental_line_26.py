@@ -279,17 +279,90 @@ def test_a_large_earlier_slice_does_not_hide_a_cancellation():
 @given(
     st.integers(1, 60),
     st.lists(st.integers(1, 9), min_size=1, max_size=6),
+    st.integers(0, 60),
     st.sampled_from([0.1, 0.3, 1.87, 1000.0]),
 )
-def test_a_cancelled_slice_is_found_after_any_earlier_slice(size, gains, scale):
+def test_a_cancelled_slice_is_found_after_any_earlier_slice(size, gains, later, scale):
     # One loss offsets all the gains in the second slice, so its mean is zero
-    # whatever the first slice holds, and the last slice keeps the top gain.
+    # whatever the first slice holds. It takes that loss, or the top gain when
+    # no slice follows.
     gains = sorted(gains)
-    values = np.array([-(10.0**6), -float(sum(gains)), *gains])
-    donor_weights = np.r_[size * scale, np.full(len(gains) + 1, scale / 7)]
-    weights = np.array([donor_weights[0], donor_weights[1:].sum()])
-    mapped = puf._rental_slice_means(weights, values, donor_weights)
-    np.testing.assert_allclose(mapped, [-(10.0**6), gains[-1]], rtol=1e-12)
+    loss, top = -float(sum(gains)), 10.0**6
+    values = np.array([-(10.0**6), loss, *gains, top])
+    donor_weights = np.r_[
+        size * scale, np.full(len(gains) + 1, scale / 7), later * scale
+    ]
+    weights = np.array([donor_weights[0], donor_weights[1:-1].sum(), later * scale])
+    kept = slice(None) if later else slice(-1)
+    mapped = puf._rental_slice_means(weights[kept], values[kept], donor_weights[kept])
+    expected = [-(10.0**6), loss, top] if later else [-(10.0**6), gains[-1]]
+    np.testing.assert_allclose(mapped, expected, rtol=1e-12)
+
+
+def _count_slices(weights, values, donor_weights):
+    """The same map by counting equal cells. Whole weights put every boundary
+    between two cells, so nothing here is rounded."""
+
+    cells = np.repeat(values, donor_weights * weights.sum())
+    ends = np.cumsum(weights * donor_weights.sum())
+    parts = np.split(cells, ends[:-1])
+    means = [
+        part.sum() / len(part)
+        or part[-1 if len(parts) > 1 and place == len(parts) - 1 else 0]
+        for place, part in enumerate(parts)
+    ]
+    return np.array(means)
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    st.lists(st.integers(1, 9), max_size=5),
+    st.lists(
+        st.tuples(st.sampled_from([-9, -3, -2, -1, 1, 2, 3, 9]), st.integers(1, 9)),
+        min_size=1,
+        max_size=6,
+    ),
+    st.integers(1, 200),
+    st.integers(1, 200),
+    st.sampled_from([0.05, 0.1, 0.3, 1.0, 1.87, 1000.0]),
+    st.sampled_from([0.05, 0.1, 0.3, 1.0, 1.87, 1000.0]),
+)
+def test_slices_match_a_count_of_equal_cells(
+    weights, donors, size, donor_size, scale, donor_scale
+):
+    # A large loss leads, so roundoff in the running totals is large beside the
+    # small slices after it.
+    weights = np.array([size, *weights])
+    values, donor_weights = np.array([(-(10**5), donor_size), *sorted(donors)]).T
+    np.testing.assert_allclose(
+        puf._rental_slice_means(weights * scale, values, donor_weights * donor_scale),
+        _count_slices(weights, values, donor_weights),
+        rtol=1e-6,
+        atol=1e-6,
+    )
+
+
+@pytest.mark.parametrize("scale", [1, 10])
+def test_a_small_share_of_a_large_return_still_counts(scale):
+    # The first slice ends 1e-7 into the $100,000 return, enough for a gain.
+    mapped = puf._rental_slice_means(
+        np.array([500.01, 500.02]) * scale,
+        np.array([-100, 100, 100_000]),
+        np.array([250, 250, 500.01]) * scale,
+    )
+    np.testing.assert_allclose(mapped, [1.99994e-5, 100_000], rtol=1e-4)
+
+
+@pytest.mark.parametrize("scale", [1, 10])
+def test_a_cancelled_slice_never_takes_the_return_before_it(scale):
+    # The middle slice holds -1 and 1. Rounding once put its lower edge in the
+    # $100,000 loss before it.
+    mapped = puf._rental_slice_means(
+        np.array([1000, 0.1, 1]) * scale,
+        np.array([-100_000, -1, 1, 1000]),
+        np.array([1000, 0.05, 0.05, 1]) * scale,
+    )
+    np.testing.assert_allclose(mapped, [-100_000, -1, 1000], rtol=1e-9)
 
 
 @settings(max_examples=100, deadline=None)

@@ -3315,6 +3315,105 @@ def test_the_last_stages_refuse_staging_without_dependents_answers(
         run(args)
 
 
+def _no_dependents_step(summary: dict) -> str:
+    del summary["acs_local_dependent_income"]
+    return "no passing ACS dependent income step"
+
+
+@pytest.mark.parametrize("stage", ["calibrate", "export"])
+@pytest.mark.parametrize(
+    "spoil", [_no_dependents_step, _older_dependents_step, _another_staging_file]
+)
+def test_calibrate_and_the_export_refuse_the_same_staging_before_reading_it(
+    tmp_path, monkeypatch, stage, spoil
+) -> None:
+    """Each stage judges the summary it loaded, so one written after the run
+    began can't stand in for the staging file's own."""
+
+    module = _load_tool_module()
+    args = module._parse_args(_calibrate_argv(tmp_path))
+    identity = {"staging_sha256": "a" * 64, "acs_local_take_up": _TAKE_UP_RECEIPT}
+    summary = _staging_spm_unit_summary(output={"sha256": "a" * 64})
+    reason = spoil(summary)
+    module._staging_summary_path(args).write_text(json.dumps(summary))
+    monkeypatch.setattr(module, "_verify_run_identity", lambda a: identity)
+    for name in ("load_lean_frame", "_open_staging_for_calibrated_write"):
+        monkeypatch.setattr(
+            module, name, lambda *a, **k: pytest.fail("the stage read its frame")
+        )
+    with pytest.raises(SystemExit, match=reason):
+        if stage == "calibrate":
+            module.do_calibrate(args)
+        else:
+            module._write_calibrated_artifact(
+                args, np.ones(1), identity, {}, code=_STARTED_CODE
+            )
+
+
+@pytest.mark.parametrize("spoil", [_no_dependents_step, _older_dependents_step])
+def test_materialize_refuses_staging_without_dependents_answers_before_hashing_it(
+    tmp_path, monkeypatch, spoil
+) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(_materialize_argv(tmp_path))
+    (tmp_path / "staging.h5").write_bytes(b"staging")
+    summary = _staging_spm_unit_summary(
+        reviewed_engine_input_nulls=[{"entity": "person"}]
+    )
+    reason = spoil(summary)
+    (tmp_path / "staging.summary.json").write_text(json.dumps(summary))
+    monkeypatch.setattr(
+        module,
+        "state_admin_surface",
+        lambda *a, **k: module.AdminSurface([], [], {}),
+    )
+    for name in ("population_ladder_input", "require_one_label_per_geography"):
+        monkeypatch.setattr(module, name, lambda *a, **k: None)
+    for name in ("_sha256", "_load_staging_frame"):
+        monkeypatch.setattr(
+            module, name, lambda *a, **k: pytest.fail("materialize read the staging H5")
+        )
+    with pytest.raises(SystemExit, match=reason):
+        module.do_materialize(args)
+    assert not (args.checkpoint_dir / "run_identity.json").exists()
+
+
+@pytest.mark.parametrize("stage", ["finalize", "package"])
+def test_the_last_stages_judge_the_summary_they_loaded(
+    tmp_path, monkeypatch, stage
+) -> None:
+    """The summary changes between a stage's read and its identity check. The
+    stage goes on to use the one it read, so that is the one refused."""
+
+    module = _load_tool_module()
+    if stage == "finalize":
+        args = _finalize_args(module, tmp_path)
+        (args.checkpoint_dir / "run_identity.json").write_text(
+            json.dumps({"staging_sha256": module._sha256(args.staging_h5)})
+        )
+        monkeypatch.setattr(module, "_require_reviewed_donor_lineage", lambda s: None)
+        run = module.do_finalize
+    else:
+        args = _package_evidence_args(
+            module, tmp_path, monkeypatch, hours_report={"passed": True}
+        )
+        run = module.do_package
+    path = module._staging_summary_path(args)
+    right = path.read_text()
+    summary = json.loads(right)
+    reason = _another_staging_file(summary)
+    path.write_text(json.dumps(summary))
+    verify = module._verify_run_identity
+
+    def replaced_then_verified(a):
+        path.write_text(right)
+        return verify(a)
+
+    monkeypatch.setattr(module, "_verify_run_identity", replaced_then_verified)
+    with pytest.raises(SystemExit, match=reason):
+        run(args)
+
+
 def test_materialize_refuses_a_summary_of_another_staging_file(
     tmp_path, monkeypatch
 ) -> None:
@@ -4012,7 +4111,7 @@ def test_calibrated_writer_refuses_public_only_staging(tmp_path, monkeypatch) ->
     module = _load_tool_module()
     args = module._parse_args(_calibrate_argv(tmp_path))
     module._staging_summary_path(args).write_text(
-        json.dumps(_staging_spm_unit_summary())
+        json.dumps(_staging_spm_unit_summary(output={"sha256": "s"}))
     )
     for name in (
         "_recorded_ssi_medicaid_take_up",
@@ -4026,7 +4125,7 @@ def test_calibrated_writer_refuses_public_only_staging(tmp_path, monkeypatch) ->
     monkeypatch.setattr(
         module, "_open_staging_for_calibrated_write", lambda *a, **k: staging
     )
-    identity = {"acs_local_take_up": _TAKE_UP_RECEIPT, "staging_sha256": "synthetic"}
+    identity = {"acs_local_take_up": _TAKE_UP_RECEIPT, "staging_sha256": "s"}
     with pytest.raises(SystemExit, match="taxable_federal_pension_income.*Rebuild"):
         module._write_calibrated_artifact(
             args, np.ones(1), identity, {}, code=_STARTED_CODE
@@ -5758,12 +5857,12 @@ def test_calibrate_refuses_a_checkpoint_without_the_ssi_medicaid_assignment(
     module = _load_tool_module()
     args = module._parse_args(_calibrate_argv(tmp_path))
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps(_staging_spm_unit_summary())
+        json.dumps(_staging_spm_unit_summary(output={"sha256": "s"}))
     )
     monkeypatch.setattr(
         module,
         "_verify_run_identity",
-        lambda a: {"acs_local_take_up": _TAKE_UP_RECEIPT},
+        lambda a: {"staging_sha256": "s", "acs_local_take_up": _TAKE_UP_RECEIPT},
     )
     monkeypatch.setattr(
         module,
@@ -5783,12 +5882,13 @@ def test_calibrate_refuses_a_checkpoint_without_the_aca_assignment(
     module = _load_tool_module()
     args = module._parse_args(_calibrate_argv(tmp_path))
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps(_staging_spm_unit_summary())
+        json.dumps(_staging_spm_unit_summary(output={"sha256": "s"}))
     )
     monkeypatch.setattr(
         module,
         "_verify_run_identity",
         lambda a: {
+            "staging_sha256": "s",
             "acs_local_take_up": _TAKE_UP_RECEIPT,
             "acs_local_ssi_medicaid_take_up": _ssi_medicaid_receipt(
                 module, args.checkpoint_dir
@@ -5815,12 +5915,13 @@ def test_calibrate_refuses_a_checkpoint_without_the_snap_assignment(
     module = _load_tool_module()
     args = module._parse_args(_calibrate_argv(tmp_path))
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps(_staging_spm_unit_summary())
+        json.dumps(_staging_spm_unit_summary(output={"sha256": "s"}))
     )
     monkeypatch.setattr(
         module,
         "_verify_run_identity",
         lambda a: {
+            "staging_sha256": "s",
             "acs_local_take_up": _TAKE_UP_RECEIPT,
             "acs_local_ssi_medicaid_take_up": _ssi_medicaid_receipt(
                 module, args.checkpoint_dir
@@ -5844,7 +5945,7 @@ def test_consumer_export_refuses_a_checkpoint_without_the_ssi_medicaid_assignmen
     module = _load_tool_module()
     args = module._parse_args(_calibrate_argv(tmp_path))
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps(_staging_spm_unit_summary())
+        json.dumps(_staging_spm_unit_summary(output={"sha256": "s"}))
     )
     monkeypatch.setattr(
         module,
@@ -5855,7 +5956,7 @@ def test_consumer_export_refuses_a_checkpoint_without_the_ssi_medicaid_assignmen
         module._write_calibrated_artifact(
             args,
             np.ones(1),
-            {"acs_local_take_up": _TAKE_UP_RECEIPT},
+            {"staging_sha256": "s", "acs_local_take_up": _TAKE_UP_RECEIPT},
             {},
             code=_STARTED_CODE,
         )
@@ -7861,7 +7962,10 @@ def _patch_finalize_collaborators(
         monkeypatch.setattr(
             module,
             "_verify_run_identity",
-            lambda a: {"ladder_sha256": module._sha256(a.ladder)},
+            lambda a: {
+                "ladder_sha256": module._sha256(a.ladder),
+                "staging_sha256": module._sha256(a.staging_h5),
+            },
         )
 
 
@@ -8292,6 +8396,7 @@ def test_do_finalize_hard_fails_on_a_failed_ssi_medicaid_take_up_gate(
         "_verify_run_identity",
         lambda a: {
             "ladder_sha256": module._sha256(a.ladder),
+            "staging_sha256": module._sha256(a.staging_h5),
             "acs_local_ssi_medicaid_take_up": recorded,
         },
     )
@@ -10925,7 +11030,7 @@ def test_do_calibrate_stamps_and_records_the_penalty_settings(
     )
     args.checkpoint_dir.mkdir()
     module._staging_summary_path(args).write_text(
-        json.dumps(_staging_spm_unit_summary())
+        json.dumps(_staging_spm_unit_summary(output={"sha256": "s"}))
     )
     identity["acs_local_ssi_medicaid_take_up"] = _ssi_medicaid_receipt(
         module, args.checkpoint_dir
@@ -11133,7 +11238,7 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
     )
     args.checkpoint_dir.mkdir()
     module._staging_summary_path(args).write_text(
-        json.dumps(_staging_spm_unit_summary())
+        json.dumps(_staging_spm_unit_summary(output={"sha256": "s"}))
     )
     identity["acs_local_ssi_medicaid_take_up"] = _ssi_medicaid_receipt(
         module, args.checkpoint_dir
@@ -11968,6 +12073,12 @@ def _write_calibrated(
         code = module._repo_code_identity(allow_dirty=True)
     # The run identity materialize records for this staging H5.
     identity = {"staging_sha256": module._sha256(args.staging_h5)}
+    path = module._staging_summary_path(args)
+    summary = {
+        **json.loads(path.read_text()),
+        "output": {"sha256": identity["staging_sha256"]},
+    }
+    path.write_text(json.dumps(summary))
     with open_local_check_run(module, tmp_path):
         module._write_calibrated_artifact(
             args, frame.weights_for("household").values.copy(), identity, {}, code=code

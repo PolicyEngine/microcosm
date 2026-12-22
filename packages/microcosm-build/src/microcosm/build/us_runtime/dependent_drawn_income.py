@@ -5,10 +5,17 @@ physical source identifies ACS children on either half (microcosm#2105).
 
 Two later steps write columns this check reads, and neither is a fault. The
 retirement contributions step predicts its columns again for everyone on the
-copies, from survey records, so a dependent's amount there is compared with the
-survey instead of having to be zero. The QBI reconciliation gives everyone on
-the survey half the engine's qualification flags, children included, so an ACS
-child's flags are read on the copies only. A flag alone carries no income.
+copies of CPS records, so a dependent's amount there is reported beside the
+survey's and doesn't fail: few dependents contribute, and the step learns from a
+sample. It skips ACS records, whose copied dependents must still hold zero. The
+QBI reconciliation gives everyone on the survey half the engine's qualification
+flags, children included, so an ACS child's flags are read on the copies only. A
+flag alone carries no income.
+
+A copied dependent keeps their own answer in every compared column, so the ratio
+is near 1 in a sound file. It starts a little higher for taxable interest,
+because the base thins that column on the survey half only. A column with too few
+copied holders to judge is listed when its ratio is over the limit.
 """
 
 from __future__ import annotations
@@ -26,6 +33,7 @@ from microcosm.build.us_runtime.retirement_contributions import (
 from microcosm.build.us_runtime.support_provenance import (
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     has_support_role_metadata,
+    support_gate_source_channel_series,
     support_role_series,
 )
 from microcosm.build.us_runtime.unit_placement import (
@@ -89,7 +97,7 @@ def _dependent_levels(
 def us_dependent_drawn_income_summary(
     frame: Frame, *, min_tax_file_rows: int
 ) -> dict[str, Any]:
-    """Measure the three rules and report copied child-headed survey units."""
+    """Measure the three rules and report what they leave open."""
 
     person = frame.table("person")
     if not has_support_role_metadata(person, entity="person"):
@@ -107,6 +115,12 @@ def us_dependent_drawn_income_summary(
     dependent = ranks == TAX_UNIT_ROLES.index("DEPENDENT")
     survey = dependent & ~tax_file
     copies = dependent & tax_file
+    acs = (
+        support_gate_source_channel_series(person, entity="person")
+        .astype(str)
+        .eq(acs_income_universe._ACS_SUPPORT_CHANNEL)
+        .to_numpy(dtype=bool)
+    )
     age = pd.to_numeric(person["age"], errors="coerce").to_numpy(
         dtype=np.float64, na_value=np.nan
     )
@@ -132,22 +146,24 @@ def us_dependent_drawn_income_summary(
     has_income = np.zeros(len(members), dtype=bool)
     unit_income = {}
 
-    predicted_again = puf_support._PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS & set(
-        US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS
-    )
-    filer_only = puf_support._PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS - predicted_again
-    survey_income = puf_support.PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
-    survey_held = survey_income | predicted_again
+    filer_only = puf_support._PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS
+    predicted_again = filer_only & set(US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS)
+    survey_held = puf_support.PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
     census = set(acs_income_universe.ACS_INCOME_UNIVERSE_INPUTS)
     flags = set(acs_income_universe.ACS_INCOME_UNIVERSE_FLAG_INPUTS)
-    amounts_to_report = survey_income.union(
+    amounts_to_report = survey_held.union(
         acs_income_universe.ACS_INCOME_UNIVERSE_AMOUNT_INPUTS
     )
+    # The base writes some ACS income columns after this check. Without an ACS
+    # child there is nobody to judge in them.
+    required = filer_only | survey_held | (census if children.any() else set())
     filer_totals, levels, child_totals = {}, {}, {}
+    contributions, survey_filer_only = {}, {}
     errors = []
     for column in sorted(filer_only | survey_held | census):
         if column not in person:
-            errors.append(f"{column} is missing from the person table")
+            if column in required:
+                errors.append(f"{column} is missing from the person table")
             continue
         raw = person[column]
         amounts = pd.to_numeric(raw, errors="coerce").to_numpy(
@@ -163,7 +179,15 @@ def us_dependent_drawn_income_summary(
         amounts = np.where(blanks, 0.0, amounts)
         flag = column in flags
         if column in filer_only:
-            filer_totals[column] = _totals(amounts, weights, copies, flag=flag)
+            rows = copies & acs if column in predicted_again else copies
+            filer_totals[column] = _totals(amounts, weights, rows, flag=flag)
+            own = _totals(amounts, weights, survey, flag=flag)
+            if own["records"] and column not in predicted_again:
+                survey_filer_only[column] = own
+        if column in predicted_again:
+            contributions[column] = _dependent_levels(
+                amounts, weights, survey & ~acs, copies & ~acs, min_tax_file_rows
+            )
         if column in survey_held:
             levels[column] = _dependent_levels(
                 amounts, weights, survey, copies, min_tax_file_rows
@@ -191,6 +215,8 @@ def us_dependent_drawn_income_summary(
         "survey_held": levels,
         "acs_under_age": child_totals,
         "minimum_age": minimum_age,
+        "predicted_contributions": contributions,
+        "filer_only_on_survey_dependents": survey_filer_only,
         # Some amounts are components of others. Report dollars by column.
         "copied_child_headed_units": {
             "units": int(units.iloc[members[has_income]].nunique()),
@@ -235,9 +261,13 @@ def us_dependent_drawn_income_gate(
         for column, detail in summary.get(group, {}).items():
             if detail["records"]:
                 failures.append(_failure(column, detail, reason))
+    too_few_to_judge = []
     for column, detail in summary.get("survey_held", {}).items():
         ratio = detail["ratio"]
-        if detail["judged"] and (ratio is None or ratio > max_ratio):
+        over = ratio is None or ratio > max_ratio
+        if over and not detail["judged"] and detail["tax_file"]["records"]:
+            too_few_to_judge.append(column)
+        if detail["judged"] and over:
             comparison = "zero survey level" if ratio is None else f"ratio {ratio:.8g}"
             failures.append(
                 _failure(
@@ -255,6 +285,7 @@ def us_dependent_drawn_income_gate(
         failures=tuple(failures),
         details={
             **summary,
+            "over_limit_with_too_few_holders": too_few_to_judge,
             "max_ratio": max_ratio,
             "min_tax_file_rows": min_tax_file_rows,
         },

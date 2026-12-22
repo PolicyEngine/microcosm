@@ -1211,7 +1211,7 @@
         "max_ratio": 2,
         "min_tax_file_rows": 100
       },
-      "notes": "Check which dependents and children hold income after the base has drawn tax-return amounts."
+      "notes": "Check which dependents hold income after the base has drawn tax-return amounts."
     },
     {
       "id": "us_base_education_inputs",
@@ -2602,7 +2602,7 @@
         "max_ratio": 2,
         "min_tax_file_rows": 100
       },
-      "notes": "Recheck income held by dependents and children on the national frame and report failures at the end of the build."
+      "notes": "Recheck income held by dependents, and by Census children under 15, on the national frame and report failures at the end of the build."
     },
     {
       "id": "us_national_esi_premiums",

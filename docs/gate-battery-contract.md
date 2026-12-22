@@ -578,8 +578,9 @@ H5 runs `national.end`, which decides them all and writes the results, so a
 build that stops there keeps its H5 and record and exits 3 with the run's
 message, or 1 where the written file failed its own check.
 `national.retirement_distributions`, `national.support_half_levels` and
-`national.dependent_drawn_income`, before the solve, wait as well, and so do `national.degenerate_input` and
-`national.ecps_parity` when an earlier failure is on record. With earlier failures on record, a waiting check that
+`national.dependent_drawn_income`, before the solve, wait as well, and so do
+`national.degenerate_input` and `national.ecps_parity` when an earlier
+failure is on record. With earlier failures on record, a waiting check that
 raised is one more failure line, as before (microcosm#547). The
 frozen-support, exact-k, CPS educational-attainment and SCF education-debt
 entries apply when the run's arguments run their stages, and `_NATIONAL_GATE_WAIVERS` maps each

@@ -2143,10 +2143,11 @@ def _default_reviewed_null_system():
 
 
 def _reviewed_null_context(
-    summary_path: Path, *, engine=None, system=None
+    summary_path: Path, *, engine=None, system=None, summary: dict | None = None
 ) -> _ReviewedNullContext:
     """Read the staging register and the engine's inputs, or refuse.
 
+    ``summary`` is the staging summary, if the caller has already read it.
     Raises ``ValueError`` for a summary without a register and
     :class:`DeclaredSourceInputNullError` for a register naming a declared
     dataset source input.
@@ -2156,7 +2157,8 @@ def _reviewed_null_context(
         us_declared_dataset_source_inputs,
     )
 
-    summary = json.loads(Path(summary_path).read_text())
+    if summary is None:
+        summary = json.loads(Path(summary_path).read_text())
     register = {
         (entry["entity"], entry["column"]): entry
         for entry in summary.get("reviewed_engine_input_nulls", [])
@@ -2197,12 +2199,14 @@ class ReviewedNullRules(NamedTuple):
 
 
 def read_reviewed_null_rules(
-    summary_path: Path, *, engine=None, system=None
+    summary_path: Path, *, engine=None, system=None, summary: dict | None = None
 ) -> ReviewedNullRules:
     """Read the register and the engine's inputs, and refuse nothing yet."""
 
     try:
-        context = _reviewed_null_context(summary_path, engine=engine, system=system)
+        context = _reviewed_null_context(
+            summary_path, engine=engine, system=system, summary=summary
+        )
     except Exception as refusal:
         return ReviewedNullRules(context=None, refusal=refusal)
     return ReviewedNullRules(context=context, refusal=None)
@@ -6943,7 +6947,6 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
             f"{identity.get('staging_sha256')}. Re-run --stage materialize "
             "against this staging file."
         )
-    _require_summary_of_staging(_load_json(_staging_summary_path(args)), staging_sha)
     return identity
 
 
@@ -7767,6 +7770,7 @@ def do_calibrate(args) -> None:
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
     _require_local_pensions(staging_summary)
+    _require_summary_of_staging(staging_summary, identity["staging_sha256"])
     # microcosm#1661: and a donor of another lineage whose inherited
     # limitations nobody reviewed. Calibrate fixes the commit package accepts,
     # so the entry must be in the checkout before the solve starts.
@@ -8562,6 +8566,7 @@ def _streamed_calibrated_tables(
     staging: _StagingRead,
     frame,
     *,
+    staging_summary: dict,
     loaded_columns: dict[str, list[str]],
     loaded_person_ids: np.ndarray,
     weights: np.ndarray,
@@ -8640,7 +8645,9 @@ def _streamed_calibrated_tables(
     # fill_reviewed_nulls on the whole tables, over the rows the H5 keeps. A
     # copied column is filled as it is written, so counting, which also tries
     # its fill, reads it in the parts it is copied in.
-    rules = read_reviewed_null_rules(_staging_summary_path(args))
+    rules = read_reviewed_null_rules(
+        _staging_summary_path(args), summary=staging_summary
+    )
     counts = []
     for entity, plan in plans.items():
         table = projected.table(entity)
@@ -8812,6 +8819,7 @@ def _write_calibrated_artifact(
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
     _require_local_pensions(staging_summary)
+    _require_summary_of_staging(staging_summary, identity["staging_sha256"])
     ssi_medicaid, ssi_medicaid_path = _recorded_ssi_medicaid_take_up(
         identity, args.checkpoint_dir
     )
@@ -8888,6 +8896,7 @@ def _write_calibrated_artifact(
                 args,
                 staging,
                 frame,
+                staging_summary=staging_summary,
                 loaded_columns=loaded_columns,
                 loaded_person_ids=loaded_person_ids,
                 weights=weights,
@@ -8897,7 +8906,7 @@ def _write_calibrated_artifact(
         gc.collect()
         live.check_shared_columns()
         location_attributes = calibrated_location_root_attributes(
-            _load_json(_staging_summary_path(args)),
+            staging_summary,
             targets_ladder_sha256=identity.get("ladder_sha256"),
         )
         tables = {
@@ -10341,10 +10350,14 @@ def finalize_reviewed_limitations(
                 "distorted (microcosm#393, open at build time; roughly 4.6x "
                 "SOI's loss-return prevalence measured in the Build J dense "
                 "remedy experiments). The QRF transfer replicates the donor "
-                "distribution onto the ACS spine, except on dependents aged 15 "
-                "and over (acs_dependent_income_set_to_answers)."
+                "distribution onto the ACS spine."
             ),
-            "treatment": "Tracked via microcosm#393; propagates on re-transfer.",
+            "treatment": (
+                "Tracked via microcosm#393; propagates on re-transfer. ACS "
+                "dependents aged 15 and over don't carry it: their amount is "
+                "capped at their own other-income answer "
+                "(acs_dependent_income_set_to_answers)."
+            ),
             "calibration_blocker": False,
         },
         {
@@ -10636,8 +10649,9 @@ def finalize_reviewed_limitations(
                 "already transfers "
                 + ", ".join(ACS_LOCAL_INCOME_SHARED_RETIREMENT_COMPONENTS)
                 + ", so this pass transfers only the other account types and "
-                "refuses any overlap with the shared plan. Dependents aged 15 "
-                "and over keep their own answers' totals instead "
+                "refuses any overlap with the shared plan. For retirement and "
+                "disability amounts, dependents aged 15 and over keep their "
+                "own answers' totals instead "
                 "(acs_dependent_income_set_to_answers)."
             ),
             "treatment": (
@@ -12195,7 +12209,8 @@ def _require_summary_of_staging(staging_summary: dict, staging_sha256: str) -> N
     """Refuse a staging summary written with another staging H5.
 
     Every staging check here reads the summary, so its evidence has to be about
-    the file in use. The staging builder records that file's digest in it.
+    the file in use. The staging builder records that file's digest in it. Pass
+    the summary the stage goes on to use: a second read could find another one.
     """
 
     output = staging_summary.get("output")
@@ -12655,6 +12670,7 @@ def do_finalize(args) -> None:
             "--stage calibrate first."
         )
     identity = _verify_run_identity(args)
+    _require_summary_of_staging(staging_summary, identity["staging_sha256"])
     _require_local_dependent_income(staging_summary)
     _require_current_calibration(identity, diagnostics, stage="finalize")
     if "target_roles_sha256" in identity:
@@ -13586,6 +13602,7 @@ def do_package(
     spine_qa = _load_json(args.checkpoint_dir / "spine_qa.json")
     consumer_export = _load_json(args.checkpoint_dir / "consumer_export.json")
     identity = _verify_run_identity(args)
+    _require_summary_of_staging(staging_summary, identity["staging_sha256"])
     if not gate_report:
         raise SystemExit("No gate report; run --stage finalize first.")
     if not final_summary.get("simulation_ready"):

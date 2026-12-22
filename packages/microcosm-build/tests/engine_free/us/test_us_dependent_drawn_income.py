@@ -190,17 +190,77 @@ def test_ratio_limit(entry, amount, passed):
 
 
 @pytest.mark.parametrize("column", sorted(PREDICTED_AGAIN))
-@pytest.mark.parametrize("amount, passed", [(75, True), (201, False)])
-def test_contributions_a_later_step_predicts_are_compared(column, amount, passed):
+@pytest.mark.parametrize("amount", [75, 1000])
+def test_contributions_a_later_step_predicts_are_reported(column, amount):
     """The contributions step runs after placement and predicts these columns
-    on the copies from survey records, so a dependent may hold them."""
+    on the copies of CPS records, so a dependent there may hold them."""
 
     assert column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS
     amounts = [0, 0, 100] + [0, 0, amount] * 100
     result = _gate(_frame(copies=100, **{column: amounts}))
-    assert result.passed is passed
-    assert column not in result.details["filer_only"]
-    assert result.details["survey_held"][column]["ratio"] == amount / 100
+    assert result.passed
+    assert result.details["filer_only"][column]["records"] == 0
+    assert column not in result.details["survey_held"]
+    assert column not in result.details["filer_only_on_survey_dependents"]
+    levels = result.details["predicted_contributions"][column]
+    assert levels["ratio"] == amount / 100
+    assert levels["tax_file"]["records"] == 100
+
+
+@pytest.mark.parametrize("column", sorted(PREDICTED_AGAIN))
+@pytest.mark.parametrize("holder", [5, 8], ids=["copy", "tail"])
+def test_contribution_on_a_copied_acs_dependent_fails(column, holder):
+    """The contributions step skips ACS records, so nothing writes one there."""
+
+    result = _gate(_frame(1, 2, acs=True, **{column: 500 * (np.arange(9) == holder)}))
+    assert not result.passed
+    (message,) = result.failures
+    assert column in message and "1 record," in message
+
+
+@pytest.mark.parametrize("column", sorted(PREDICTED_AGAIN))
+def test_acs_records_stay_out_of_the_contributions_ratio(column):
+    # Households: CPS survey, ACS survey, CPS copy, ACS copy. Together the
+    # copies' dependents hold 1.25 times the survey's.
+    person_columns = {
+        support_channel_column("person"): np.repeat(["asec", "acs"] * 2, 3),
+        spine_source_id_column("person"): np.tile([10, 11, 12, 20, 21, 22], 2),
+        support_source_id_column("person"): np.tile([1, 2, 3, 4, 5, 6], 2),
+    }
+    frame = _frame(
+        2, 2, acs=True, **{column: [0, 0, 100, 0, 0, 100, 0, 0, 250, 0, 0, 0]}
+    )
+    frame = frame.with_columns("person", **person_columns)
+    result = _gate(frame)
+    assert result.passed
+    levels = result.details["predicted_contributions"][column]
+    assert levels["ratio"] == 2.5
+    assert levels["survey"]["dependents"] == levels["tax_file"]["dependents"] == 1
+
+
+def test_filer_only_amounts_on_survey_dependents_are_reported():
+    result = _gate(_frame(weights=[3, 1], **{TAX: [0, 0, 20, 0, 0, 0]}))
+    assert result.passed
+    assert result.details["filer_only_on_survey_dependents"] == {
+        TAX: {
+            "records": 1,
+            "weighted_holders": 3,
+            "weighted_dollars": 60,
+            "weighted_absolute_dollars": 60,
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "survey, copied, listed", [(20, 20_000, True), (0, 5, True), (20, 40, False)]
+)
+def test_a_thin_column_over_the_limit_is_listed(survey, copied, listed):
+    alimony = [0, 0, survey] + [0, 0, copied] * 30
+    result = _gate(_frame(copies=30, alimony_income=alimony))
+    assert result.passed
+    assert result.details["over_limit_with_too_few_holders"] == (
+        ["alimony_income"] if listed else []
+    )
 
 
 @pytest.mark.parametrize("holders", [99, 100])
@@ -305,12 +365,13 @@ def test_acs_head_and_copied_child_flag_are_checked_even_when_part_one_fails():
     )
     assert (
         set(result.details["filer_only"])
-        == puf_support._PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS - PREDICTED_AGAIN
+        == puf_support._PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS
     )
     assert (
         set(result.details["survey_held"])
-        == puf_support.PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS | PREDICTED_AGAIN
+        == puf_support.PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
     )
+    assert set(result.details["predicted_contributions"]) == PREDICTED_AGAIN
 
 
 def test_copied_survey_child_headed_units_are_reported_once():
@@ -331,12 +392,31 @@ def test_copied_survey_child_headed_units_are_reported_once():
 
 
 @pytest.mark.parametrize(
-    "column", [TAX_UNIT_ROLE_COLUMN, "age", TAX, WAGES, "strike_benefits"]
+    "column",
+    [TAX_UNIT_ROLE_COLUMN, "age", TAX, WAGES, *sorted(PREDICTED_AGAIN)],
 )
 def test_missing_column_fails_by_name(column):
     result = _gate(_frame(missing=[column]))
     assert not result.passed
     assert column in result.failures[0]
+
+
+@pytest.mark.parametrize("age, passed", [(14, False), (15, True)])
+def test_acs_income_columns_are_needed_only_for_an_acs_child(age, passed):
+    frame = _frame(acs=True, age=[40, 41, age] * 2, missing=["strike_benefits"])
+    result = _gate(frame)
+    assert result.passed is passed
+    if not passed:
+        assert "strike_benefits" in result.failures[0]
+
+
+def test_a_base_passes_before_its_education_step():
+    """Both base paths check holders, then write educational assistance."""
+
+    frame = _frame(age=[40, 41, 12] * 2, missing=["educational_assistance"])
+    result = _gate(frame)
+    assert result.passed and result.details["judged"]
+    assert "educational_assistance" not in result.details["acs_under_age"]
 
 
 @pytest.mark.parametrize("role", ["GUEST", None])

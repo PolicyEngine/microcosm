@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -5777,21 +5777,48 @@ def _rental_slice_means(
     # slice and there are already losses).
     means = np.clip(means, low, high)
     for crossing in np.flatnonzero((low < 0) & (high > 0) & (width > 0)):
-        # Add up this slice's own returns. The cumulative sums carry the
-        # roundoff of every slice before it, which can hide the cancellation.
-        inside = np.minimum(donor_edges[1:], edges[crossing + 1]) - np.maximum(
-            donor_edges[:-1], edges[crossing]
-        )
-        # A sliver this small is roundoff in an edge, not a share of a return.
-        sliver = 1e-9 * np.minimum(donor_weights, width[crossing])
-        amounts = np.where(inside > sliver, values * inside, 0.0)
-        slice_net = math.fsum(amounts)
-        cancels = abs(slice_net) <= 1e-9 * math.fsum(np.abs(amounts))
-        means[crossing] = 0.0 if cancels else slice_net / width[crossing]
+        inside = _rental_slice_overlaps(weights, donor_weights, int(crossing))
+        if not inside:
+            continue
+        amounts = [Fraction(float(values[donor])) * held for donor, held in inside]
+        net = sum(amounts)
+        cancels = abs(net) <= Fraction(1, 10**9) * sum(map(abs, amounts))
+        share = sum(held for _, held in inside)
+        means[crossing] = 0.0 if cancels else float(net / share)
+        low[crossing], high[crossing] = values[inside[0][0]], values[inside[-1][0]]
     weighted = np.flatnonzero(width > 0)
     if means[weighted[-1]] == 0 and len(weighted) > 1:
         means[weighted[-1]] = high[weighted[-1]]
     return np.where(means == 0, low, means)
+
+
+def _rental_slice_overlaps(
+    weights: np.ndarray, donor_weights: np.ndarray, place: int
+) -> list[tuple[int, Fraction]]:
+    """The returns in one survey slice, each with its weight there, in order.
+
+    The boundaries are exact sums of the weights as stored, on the donors'
+    scale. Each stored weight is itself rounded, so a boundary is known only to
+    a few units in the last place of the total. A return that reaches into the
+    slice by less than that isn't in it. A return that lies wholly inside
+    always is.
+    """
+
+    survey = [Fraction(float(weight)) for weight in weights]
+    donors = [Fraction(float(weight)) for weight in donor_weights]
+    total = sum(donors)
+    scale = total / sum(survey)
+    start = sum(survey[:place]) * scale
+    stop = start + survey[place] * scale
+    rounding = 32 * Fraction(float(np.finfo(np.float64).eps)) * total
+    inside = []
+    upper = Fraction(0)
+    for donor, weight in enumerate(donors):
+        lower, upper = upper, upper + weight
+        held = min(upper, stop) - max(lower, start)
+        if held > 0 and (held > rounding or held == weight):
+            inside.append((donor, held))
+    return inside
 
 
 def with_us_survey_rental_on_line_26(
