@@ -2,6 +2,13 @@
 
 The support role identifies copies, including the capital-gains tail. The
 physical source identifies ACS children on either half (microcosm#2105).
+
+Two later steps write columns this check reads, and neither is a fault. The
+retirement contributions step predicts its columns again for everyone on the
+copies, from survey records, so a dependent's amount there is compared with the
+survey instead of having to be zero. The QBI reconciliation gives everyone on
+the survey half the engine's qualification flags, children included, so an ACS
+child's flags are read on the copies only. A flag alone carries no income.
 """
 
 from __future__ import annotations
@@ -13,6 +20,9 @@ import pandas as pd
 
 from microcosm.build.gates import GateResult
 from microcosm.build.us_runtime import acs_income_universe, puf_support
+from microcosm.build.us_runtime.retirement_contributions import (
+    US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS,
+)
 from microcosm.build.us_runtime.support_provenance import (
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     has_support_role_metadata,
@@ -122,11 +132,15 @@ def us_dependent_drawn_income_summary(
     has_income = np.zeros(len(members), dtype=bool)
     unit_income = {}
 
-    filer_only = puf_support._PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS
-    survey_held = puf_support._PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
+    predicted_again = puf_support._PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS & set(
+        US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS
+    )
+    filer_only = puf_support._PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS - predicted_again
+    survey_income = puf_support.PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
+    survey_held = survey_income | predicted_again
     census = set(acs_income_universe.ACS_INCOME_UNIVERSE_INPUTS)
     flags = set(acs_income_universe.ACS_INCOME_UNIVERSE_FLAG_INPUTS)
-    amounts_to_report = survey_held.union(
+    amounts_to_report = survey_income.union(
         acs_income_universe.ACS_INCOME_UNIVERSE_AMOUNT_INPUTS
     )
     filer_totals, levels, child_totals = {}, {}, {}
@@ -155,9 +169,10 @@ def us_dependent_drawn_income_summary(
                 amounts, weights, survey, copies, min_tax_file_rows
             )
         if column in census:
+            rows = children & tax_file if flag else children
             child_totals[column] = {
-                **_totals(amounts, weights, children, flag=flag),
-                "blanks": int(blanks[children].sum()),
+                **_totals(amounts, weights, rows, flag=flag),
+                "blanks": int(blanks[rows].sum()),
             }
         if column in amounts_to_report and members.size:
             held = amounts[members] != 0

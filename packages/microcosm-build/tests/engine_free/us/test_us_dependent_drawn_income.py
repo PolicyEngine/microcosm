@@ -12,6 +12,9 @@ from microcosm.build.us_runtime.battery_bindings import us_declared_thresholds
 from microcosm.build.us_runtime.dependent_drawn_income import (
     us_dependent_drawn_income_gate,
 )
+from microcosm.build.us_runtime.retirement_contributions import (
+    US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS,
+)
 from microcosm.build.us_runtime.support_provenance import (
     BASE_ASEC_SUPPORT_CHANNEL,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
@@ -34,6 +37,10 @@ RENT = "rental_income"
 TAX = "real_estate_taxes"
 FLAG = "business_is_sstb"
 TUITION = "qualified_tuition_expenses"
+PREDICTED_AGAIN = {
+    "traditional_ira_contributions_desired",
+    "self_employed_pension_contributions_desired",
+}
 
 
 def _frame(
@@ -48,7 +55,7 @@ def _frame(
     }
     columns = (
         puf_support._PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS
-        | puf_support._PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
+        | puf_support.PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
         | puf_support._PUF_TAX_DETAIL_ALL_MEMBER_PERSON_OUTPUTS
         | set(acs_income_universe.ACS_INCOME_UNIVERSE_INPUTS)
     )
@@ -182,6 +189,20 @@ def test_ratio_limit(entry, amount, passed):
         assert "200100 weighted dollars" in message and "ratio 2.001" in message
 
 
+@pytest.mark.parametrize("column", sorted(PREDICTED_AGAIN))
+@pytest.mark.parametrize("amount, passed", [(75, True), (201, False)])
+def test_contributions_a_later_step_predicts_are_compared(column, amount, passed):
+    """The contributions step runs after placement and predicts these columns
+    on the copies from survey records, so a dependent may hold them."""
+
+    assert column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS
+    amounts = [0, 0, 100] + [0, 0, amount] * 100
+    result = _gate(_frame(copies=100, **{column: amounts}))
+    assert result.passed is passed
+    assert column not in result.details["filer_only"]
+    assert result.details["survey_held"][column]["ratio"] == amount / 100
+
+
 @pytest.mark.parametrize("holders", [99, 100])
 @pytest.mark.parametrize("baseline", [0, 1])
 def test_minimum_counts_only_nonzero_tax_file_dependents(holders, baseline):
@@ -245,7 +266,7 @@ def test_acs_loss_at_age_boundary(holder, age):
 
 def test_blank_acs_wages_and_flags_are_counted():
     wages = pd.array([1, 0, pd.NA, 2, 0, pd.NA], dtype="Float64")
-    flags = pd.array([False, False, pd.NA, False, False, False], dtype="boolean")
+    flags = pd.array([False, False, pd.NA, False, False, pd.NA], dtype="boolean")
     frame = _frame(acs=True, age=[40, 41, 14] * 2, **{WAGES: wages, FLAG: flags})
     result = _gate(frame)
     assert result.passed
@@ -254,13 +275,24 @@ def test_blank_acs_wages_and_flags_are_counted():
     assert pd.isna(frame.table("person")[WAGES].iloc[2])
 
 
-def test_acs_head_and_survey_child_flag_are_checked_even_when_part_one_fails():
+@pytest.mark.parametrize("holder, passed", [(2, True), (5, False)])
+def test_acs_childs_flag_is_read_on_the_copies_only(holder, passed):
+    """The QBI step gives the survey half the engine's default flags."""
+
+    flags = np.arange(6) == holder
+    result = _gate(
+        _frame(acs=True, age=[40, 41, 14] * 2, rental_income_would_be_qualified=flags)
+    )
+    assert result.passed is passed
+
+
+def test_acs_head_and_copied_child_flag_are_checked_even_when_part_one_fails():
     result = _gate(
         _frame(
             acs=True,
             age=[40, 41, 12, 14, 41, 17],
             **{
-                FLAG: [False, False, True, False, False, False],
+                FLAG: [False, False, False, True, False, False],
                 WAGES: [0, 0, 0, 7, 0, 0],
                 TAX: [0] * 5 + [1],
             },
@@ -273,11 +305,11 @@ def test_acs_head_and_survey_child_flag_are_checked_even_when_part_one_fails():
     )
     assert (
         set(result.details["filer_only"])
-        == puf_support._PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS
+        == puf_support._PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS - PREDICTED_AGAIN
     )
     assert (
         set(result.details["survey_held"])
-        == puf_support._PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
+        == puf_support.PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS | PREDICTED_AGAIN
     )
 
 
