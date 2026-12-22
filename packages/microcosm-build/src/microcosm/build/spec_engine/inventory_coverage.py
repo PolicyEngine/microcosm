@@ -556,11 +556,12 @@ EXPECTED_HASHES = {
     # changes.
     # Multiplying the sparse constraint matrix by a vector in
     # microcosm.calibrate.solve moves both again through its attested bytes.
-    # No draw changes. Calibrations on macOS arm64 keep their bytes; on Linux
-    # x86_64, where torch multiplies through MKL, they move in their last bits,
-    # which Anthony accepted on 2026-12-22.
-    "seed_map": "b8e14e94d41d9b85c78fd962945a5c20669f1da47a36640a682156d35d37abb9",
-    "seed_protocol": "c6e09a75b8c52d6021b663afcb7eabc809e16285f717d73e649c2996aa8004cb",
+    # No draw changes. Calibrations on macOS arm64 keep their bytes. On Linux
+    # x86_64, where torch multiplies through MKL, weights move in their last
+    # bits and loss histories by at most 1e-5 of their largest value, which
+    # Anthony accepted on 2026-12-22.
+    "seed_map": "7cb9c906671949e70f90529e0469bbe53f0b7b459b3b83c5e9fa735118c3bf65",
+    "seed_protocol": "c78116144a07553b02ca13f437d395ea76c3b4694e4276f7fc610a0dbabadd81",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

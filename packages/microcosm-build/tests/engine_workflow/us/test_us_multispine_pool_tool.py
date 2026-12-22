@@ -473,9 +473,11 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Multiplying the sparse constraint matrix by a vector in
             # microcosm.calibrate.solve moves it again through its attested
             # bytes. No draw changes. Calibrations on macOS arm64 keep their
-            # bytes; on Linux x86_64, where torch multiplies through MKL, they
-            # move in their last bits, which Anthony accepted on 2026-12-22.
-            "spec_sha256": "f50b9d89f9f6066406d4d8f2ded3f45c117ed9161714abe32004464190be0f69",
+            # bytes. On Linux x86_64, where torch multiplies through MKL,
+            # weights move in their last bits and loss histories by at most
+            # 1e-5 of their largest value, which Anthony accepted on
+            # 2026-12-22.
+            "spec_sha256": "884dda73bf63f0c4ea8b9d011e8c0711461522a339a7f6b55530ce2304e1574a",
         },
     }
 

@@ -8,8 +8,9 @@ and (3) the options record builds use for release manifests (including the
 max_weight_ratio bound and the realized matrix format), and (4) the cached
 transpose: built once per solve, with ``torch.mv``'s exact products and
 gradients, and the plain CSR tensor's exact products, gradients and solves
-where torch has no MKL. Where torch has MKL, the solves must be close to the
-plain tensor's, and the products' and gradients' differences are recorded.
+where torch has no MKL. Where torch has MKL, the solves' weights must be within
+1e-5 of each of the plain tensor's and their loss histories within 1e-5 of its
+largest value, and the products' and gradients' differences are recorded.
 """
 
 from __future__ import annotations
@@ -293,8 +294,9 @@ class TestCachedTranspose:
     ) -> None:
         """Each solver path, against the plain CSR tensor it used before.
 
-        Same bytes where torch has no MKL; within 1e-5 where it has, with the
-        largest relative differences in the JUnit report.
+        Same bytes where torch has no MKL. Where it has, weights within 1e-5 of
+        each entry and loss histories within 1e-5 of their largest value, with
+        the measured differences in the JUnit report.
         ``test_l2_basis.py`` holds the default paths to the frozen optimizer.
         """
         frame, truths = feasible_frame(n=120)
@@ -321,6 +323,7 @@ class TestCachedTranspose:
                 getattr(plain, name),
                 name=name,
                 record_property=record_property,
+                against_largest_value=name == "loss_trajectory",
             )
 
 

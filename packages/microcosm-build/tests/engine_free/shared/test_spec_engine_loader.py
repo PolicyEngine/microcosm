@@ -94,11 +94,12 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # scikit-learn.
     # Multiplying the sparse constraint matrix by a vector in
     # microcosm.calibrate.solve moves it again through its attested bytes. No
-    # draw changes. Calibrations on macOS arm64 keep their bytes; on Linux
-    # x86_64, where torch multiplies through MKL, they move in their last bits,
-    # which Anthony accepted on 2026-12-22.
+    # draw changes. Calibrations on macOS arm64 keep their bytes. On Linux
+    # x86_64, where torch multiplies through MKL, weights move in their last
+    # bits and loss histories by at most 1e-5 of their largest value, which
+    # Anthony accepted on 2026-12-22.
     assert first.spec_sha256 == (
-        "f7218c7096330a9c5e2d2b81d40f9f4f9cd6ade01a7710587eadf13830e32bbb"
+        "b6753a1283dfaa9421996d69c5023c694be8a132174cff5d71fc0f15e7f6c441"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

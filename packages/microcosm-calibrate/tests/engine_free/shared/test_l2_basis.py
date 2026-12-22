@@ -846,8 +846,9 @@ def test_defaults_reproduce_the_pre_change_optimizer_bytes(
     for byte, with the defaults implicit and with them spelled out. The one
     exception is the sparse cases where torch multiplies through MKL (Linux
     x86_64): the solver's cached operator multiplies by a vector where the
-    oracle's plain CSR tensor multiplies by a one-column matrix, so there the
-    arrays must be within 1e-5 of the oracle's (#2264).
+    oracle's plain CSR tensor multiplies by a one-column matrix, so there
+    weights and gate probabilities must be within 1e-5 of each of the oracle's
+    entries, and the loss history within 1e-5 of its largest value (#2264).
     """
     oracle = _pre_l2_basis_oracle()
     options = dict(_DEFAULT_CASES[case_id])
@@ -931,4 +932,5 @@ def test_defaults_reproduce_the_pre_change_optimizer_bytes(
                     expected,
                     name=f"{defaults}_{name}",
                     record_property=record_property,
+                    against_largest_value=name == "loss_trajectory",
                 )

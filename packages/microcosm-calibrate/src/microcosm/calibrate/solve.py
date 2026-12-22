@@ -655,9 +655,11 @@ class _CachedTransposeCSR:
     product's bytes, except that a row whose nonzero sum underflows to a
     negative zero comes out as a positive zero. Where torch multiplies through
     Intel's MKL library, as on Linux x86_64, the two products call different
-    MKL routines, which add a row's terms in different orders, so calibrated
-    weights and loss histories move in their last bits. Anthony accepted that
-    on 2026-12-22 (#2264).
+    MKL routines, which add a row's terms in different orders. Calibrated
+    weights then move in their last bits, and in the repository's tests loss
+    histories move by at most 1e-5 of their largest value: late entries, near
+    the optimum, move in about their fourth significant digit (about 1e-7).
+    Anthony accepted that on 2026-12-22 (#2264).
     """
 
     def __init__(self, matrix: torch.Tensor) -> None:
