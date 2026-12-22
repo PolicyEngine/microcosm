@@ -127,7 +127,10 @@ def _open(
     save_path=None,
     carry_from=(),
     missing_file_advice: str | None = None,
+    discard=(),
+    mode: str | None = None,
 ):
+    mode_setting = {"enforcing": enforcing} if mode is None else {"mode": mode}
     return open_check_run(
         _manifest(report_criticality=report_criticality),
         "base",
@@ -137,11 +140,12 @@ def _open(
         save_path=save_path,
         carry_from=carry_from,
         missing_file_advice=missing_file_advice,
+        discard=discard,
         release_candidate=release_candidate,
         reduced_build=reduced_build,
         conditions={"ladder": ladder},
         waivers=waivers,
-        enforcing=enforcing,
+        **mode_setting,
     )
 
 
@@ -937,6 +941,137 @@ def test_opening_a_step_removes_its_own_and_the_later_steps_saved_files(
         conditions={"ladder": True},
     )
     assert sorted(path.name for path in directory.iterdir()) == ["first.json"]
+
+
+# ---------------------------------------------------------------------------
+# The run's mode: enforce, report or skip (2.1 · 4)
+# ---------------------------------------------------------------------------
+
+_SKIPPED_LINE = "skipped: the run's build checks are skipped (--checks skip)"
+
+
+def test_a_skipped_run_finishes_with_no_stages(tmp_path) -> None:
+    """A skipped run evaluates nothing and records nothing, still refuses a
+    stage its part doesn't declare, and finishes a release candidate's part
+    with no stages even though no stage ran."""
+
+    with _open(tmp_path, mode="skip") as run:
+        assert run.mode == "skip"
+        result = run_stage("base.alpha", {"a_first": "crash"})
+        waiting = run_stage("base.beta", {"b_only": False}, decide_at="base.finalize")
+        with pytest.raises(ValueError, match="not declared"):
+            run_stage("base.omega", {})
+        with pytest.raises(ValueError, match="decide_at"):
+            run_stage("base.gamma", {}, decide_at="base.alpha")
+        assert run.absent_evidence_lines("base.finalize") == []
+        assert run.outcome("a_first") is None
+        document = run.finish()
+    assert (result.stage, result.decided, result.blocking) == ("base.alpha", True, ())
+    assert (dict(result.outcomes), dict(result.errors)) == ({}, {})
+    assert list(result.verdicts) == ["a_first", "a_second"]
+    for verdict in result.verdicts.values():
+        assert verdict.name == "exported_nonzero"
+        assert verdict.passed is False
+        assert verdict.failures == (_SKIPPED_LINE,)
+        assert verdict.details == {"gate_battery_status": "skipped"}
+    assert (waiting.decided, waiting.blocking, list(waiting.verdicts)) == (
+        True,
+        (),
+        ["b_only"],
+    )
+    part = _part(tmp_path / "check_results.json")
+    assert document == _read(tmp_path / "check_results.json")
+    assert (part["finished"], part["stopped_at"], part["stages"]) == (True, None, [])
+    assert part["run"]["mode"] == "skip"
+    assert part["run"]["release_candidate"] is True
+
+
+def test_a_skipped_run_saves_and_carries_nothing(tmp_path) -> None:
+    """A skipped step reads no earlier step's file and saves none of its own,
+    so the next step notes it as a step that saved nothing; it still removes
+    its own and the later steps' files from an earlier run."""
+
+    _first_step(tmp_path)
+    first = tmp_path / "check_results" / "first.json"
+    second = tmp_path / "check_results" / "second.json"
+    third = tmp_path / "check_results" / "third.json"
+    second.write_text("{}")
+    third.write_text("{}")
+    with _open(
+        tmp_path,
+        name="second_results.json",
+        mode="skip",
+        save_path=second,
+        carry_from=[("first", first)],
+        discard=[third],
+    ) as run:
+        assert run.missing == ()
+        assert run.outcome("a_first") is None
+        run_stage("base.gamma", {"g_ladder": False})
+        assert run.save() is None
+    assert first.is_file()
+    assert not second.exists()
+    assert not third.exists()
+    with _open(
+        tmp_path, carry_from=[("first", first), ("second", second)]
+    ) as run:
+        assert run.missing == ("the second step saved no check results",)
+
+
+def test_a_report_step_read_into_an_enforcing_run_blocks_at_finish(tmp_path) -> None:
+    """A step saved by a run that records without stopping is read into a
+    later run that stops: its failed stage blocks when that run finishes. The
+    two runs' modes are not compared, so the UK graph nodes' saved stages
+    (2.1 · 1, 2.1 · 2) still reach the run that finishes the part."""
+
+    first = tmp_path / "check_results" / "first.json"
+    with _open(tmp_path, name="first.json", save_path=first, mode="report") as run:
+        run_stage("base.alpha", {"a_first": False})
+        run_stage("base.beta", {})
+        run.save()
+    assert _part(first)["run"]["mode"] == "report"
+    with _open(tmp_path, carry_from=[("first", first)], mode="enforce") as run:
+        assert run.missing == ()
+        for stage in _STAGES[2:]:
+            run_stage(stage, {})
+        with pytest.raises(StageBlockedError) as blocked:
+            run.finish()
+    assert blocked.value.stopped_at == "base.alpha"
+    part = _part(tmp_path / "check_results.json")
+    assert (part["run"]["mode"], part["stopped_at"]) == ("enforce", "base.alpha")
+    assert _outcomes(part)["a_first"]["blocking"] is True
+
+
+def test_a_report_run_names_the_block_it_did_not_raise(tmp_path) -> None:
+    """A finished run that records without stopping gives the stop an
+    enforcing run would have raised, naming its first failed stage in file
+    order and every failed stage's lines, and writes nothing more."""
+
+    with _open(tmp_path, mode="report") as run:
+        _run_all(b_only=False, d_report=False, s_sized=False)
+        with pytest.raises(RuntimeError, match="not closed"):
+            run.report_block()
+        run.finish()
+        written = (tmp_path / "check_results.json").read_bytes()
+        block = run.report_block()
+    assert (tmp_path / "check_results.json").read_bytes() == written
+    assert isinstance(block, StageBlockedError)
+    assert block.stopped_at == "base.beta"
+    assert block.blocking_gate_ids == ("b_only", "s_sized")
+    assert block.failures == ("[b_only] b_only failed", "[s_sized] s_sized failed")
+    assert block.report_path == tmp_path / "check_results.json"
+    assert [result.stage for result in block.results] == ["base.beta", "base.sized"]
+    part = _part(tmp_path / "check_results.json")
+    assert (part["run"]["mode"], part["stopped_at"]) == ("report", None)
+    with _open(tmp_path, name="passing.json", mode="report") as run:
+        _run_all(d_report=False)
+        run.finish()
+        assert run.report_block() is None
+
+
+def test_a_run_refuses_an_unknown_mode(tmp_path) -> None:
+    with pytest.raises(ValueError, match="mode"):
+        _open(tmp_path, mode="lenient")
 
 
 # ---------------------------------------------------------------------------
