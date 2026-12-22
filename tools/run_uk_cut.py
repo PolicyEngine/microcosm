@@ -852,6 +852,20 @@ class CutPaths:
         return self.build_files / f"{CANDIDATE_NAME}.release_cut_gates.json"
 
     @property
+    def national_check_results(self) -> Path:
+        """Certification's ``national`` part of the check results, in
+        ``build/``."""
+        return self.build_files / f"{CANDIDATE_NAME}.national.check_results.json"
+
+    @property
+    def national_release_check_results(self) -> Path:
+        """Certification's own checks, the ``national_release`` part of the
+        check results, in ``build/``."""
+        return (
+            self.build_files / f"{CANDIDATE_NAME}.national_release.check_results.json"
+        )
+
+    @property
     def certification(self) -> Path:
         """Certification's record, in ``build/``, where the build record's
         ``certification.expected_artifact`` names it."""
@@ -2116,7 +2130,14 @@ def run_certify(runner: Runner) -> dict[str, Any]:
     # Certification chains its Logbook row on the build's own row; refused
     # here before the step starts.
     national_logbook_row(paths)
-    _set_aside(runner, "certify", paths.release_cut_gates, paths.certification)
+    _set_aside(
+        runner,
+        "certify",
+        paths.release_cut_gates,
+        paths.national_release_check_results,
+        paths.national_check_results,
+        paths.certification,
+    )
     runner.run("certify", certify_argv(paths, python=runner.python))
     # tools/certify_build.py prints the assembly's summary last.
     summary = _last_json_object((paths.logs / "certify.log").read_text())

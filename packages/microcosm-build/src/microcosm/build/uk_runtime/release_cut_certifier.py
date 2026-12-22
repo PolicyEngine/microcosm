@@ -76,6 +76,9 @@ from microcosm.build.uk_runtime.chronicle_feed import (
 from microcosm.build.uk_runtime.derived_facts import uk_derived_fact_rows
 from microcosm.build.uk_runtime.frs_release import load_uk_frs_release
 from microcosm.build.uk_runtime.hmrc_uprating import assert_installed_engine_is_pinned
+from microcosm.build.uk_runtime.household_base_checks import (
+    national_release_evidence,
+)
 from microcosm.build.uk_runtime.ledger_targets import (
     compile_uk_local_target_registry,
     compile_uk_target_registry,
@@ -91,17 +94,14 @@ from microcosm.build.uk_runtime.national_build_folder import (
     UK_RELEASE_CUT_CERTIFICATION_PIPELINE,
 )
 from microcosm.build.uk_runtime.national_frame import (
-    UK_NATIONAL_EXPORT_DROPPED_COLUMNS,
     load_uk_national_frame,
 )
 from microcosm.build.uk_runtime.reference_surface import load_uk_reference_surface
 from microcosm.build.uk_runtime.release_certification import (
-    UKReleaseCertificationError,
-    _verify_spine_geography,
     compose_uk_release_certification,
     rehydrate_uk_fit_weight_records,
-    run_uk_release_cut_battery,
-    uk_reform_validation_record,
+    run_uk_national_part,
+    run_uk_national_release_part,
     uk_release_parity_evidence,
 )
 from microcosm.build.uk_runtime.release_identity import UK_NATIONAL_RELEASE_ID
@@ -157,7 +157,9 @@ class UKReleaseCutCertificationInputs:
     commit certifies the build. ``overrides`` are the overrides of the build
     checks the certification was given, which its record lists.
     ``reform_validation`` is the candidate's reform validation, which
-    ``tools/validate_uk_reforms.py`` writes.
+    ``tools/validate_uk_reforms.py`` writes. ``national_check_results`` and
+    ``national_release_check_results`` are where the certifier writes the
+    ``national`` and ``national_release`` parts of the check results.
     """
 
     candidate_h5: Path
@@ -179,6 +181,8 @@ class UKReleaseCutCertificationInputs:
     release_id: str
     release_cut_gate_json: Path
     certification_json: Path
+    national_check_results: Path
+    national_release_check_results: Path
     spine_supports: Mapping[str, Path]
     logbook_prev_row_digest: str | None = None
     repository: Path = REPOSITORY
@@ -320,6 +324,8 @@ def _refuse_malformed_inputs(inputs: UKReleaseCutCertificationInputs) -> None:
             "seam_gate_report",
             "release_cut_gate_json",
             "certification_json",
+            "national_check_results",
+            "national_release_check_results",
             "score_receipt",
             "reform_validation",
             "reference_record",
@@ -438,104 +444,6 @@ def _nested(payload: object, *keys: str) -> object:
     return current
 
 
-def _verify_spine_package(
-    sidecar: dict, inputs: UKReleaseCutCertificationInputs
-) -> None:
-    """Refuse a spine built from another package than the certifier's.
-
-    The spine may have been built at another commit than the one certifying
-    it (microcosm#931), so the sidecar the calibration recorded is held to
-    this checkout's package: its ``resource_pins`` and ``stage_artifact_pins``
-    must be the package's for the stages it ran
-    (``spine_build.uk_spine_package_pin_failures``), and its geography
-    block's ``definition_sha256`` must name the definition the three
-    conditioned supports compose
-    (``country_adapter.uk_spine_definition_failures``). The supports are
-    the spine's ``--spine-support-ew``, ``--spine-support-scotland`` and
-    ``--spine-support-ni`` (``spine_build.SPINE_SUPPORT_FLAGS``), each held to
-    sources.yaml's conditioned register first. The refusal names flags,
-    fields, stages, resources and artifacts, never a digest or a path.
-    """
-
-    from microcosm.build.uk_runtime.country_adapter import (
-        uk_spine_definition_failures,
-    )
-    from microcosm.build.uk_runtime.local_doctrine import UK_NATIONAL_FRS_YEARS
-    from microcosm.build.uk_runtime.spine_build import (
-        SPINE_SUPPORT_FLAGS,
-        registered_atomic_support_payloads,
-        uk_spine_package_pin_failures,
-    )
-
-    paths = {
-        system: inputs.spine_supports.get(system) for system in SPINE_SUPPORT_FLAGS
-    }
-    missing = [
-        flag for system, flag in SPINE_SUPPORT_FLAGS.items() if paths[system] is None
-    ]
-    if missing:
-        raise SystemExit(
-            f"error: the certifier requires {', '.join(missing)}: the conditioned "
-            "atomic-area supports the spine's areas were drawn on, from which it "
-            "recomputes the spine's area definition (microcosm#931)."
-        )
-    try:
-        supports = registered_atomic_support_payloads(paths, flags=SPINE_SUPPORT_FLAGS)
-    except ValueError as refused:
-        raise SystemExit(f"error: {refused}") from refused
-    failures = [
-        *(
-            f"its geography binding's {failure}"
-            for failure in uk_spine_definition_failures(
-                sidecar.get("geography"), supports
-            )
-        ),
-        *(f"its {failure}" for failure in uk_spine_package_pin_failures(sidecar)),
-        # The national line reads its recipe's FRS years; a sidecar that
-        # records none read the anchor alone (microcosm#1765).
-        *(
-            [
-                f"its FRS years {sidecar['frs_vintages']!r} are not the national "
-                f"recipe's {list(UK_NATIONAL_FRS_YEARS)}"
-            ]
-            if sidecar.get("frs_vintages") is not None
-            and sidecar.get("frs_vintages") != list(UK_NATIONAL_FRS_YEARS)
-            else []
-        ),
-    ]
-    if failures:
-        raise SystemExit(
-            "error: a release certifies only a spine built from the package it is "
-            "certified with (microcosm#931); the spine sidecar fails it: "
-            + "; ".join(failures)
-            + "."
-        )
-
-
-def _refuse_clone_indexed_candidate(frame) -> None:
-    """Refuse a national candidate that carries a geographic clone index.
-
-    The national line's release boundary drops each entity's clone index,
-    constant on the one-clone spine the line builds on (microcosm#931), and
-    the release cut's degenerate-surface gate, which skips what the national
-    line drops at export, would let a kept one through. So the certifier
-    refuses such a candidate itself; the refusal names the columns, never a
-    value.
-    """
-
-    carried = [
-        column
-        for entity, columns in UK_NATIONAL_EXPORT_DROPPED_COLUMNS.items()
-        for column in columns
-        if column in frame.table(entity).columns
-    ]
-    if carried:
-        raise SystemExit(
-            "error: a national release carries no geographic clone index "
-            f"(microcosm#931); the candidate carries {', '.join(carried)}."
-        )
-
-
 def _run(
     inputs: UKReleaseCutCertificationInputs,
     state: AttemptState,
@@ -616,28 +524,28 @@ def _run(
             "its stage names, fit-weight records and geography binding must be "
             "the ones this candidate was calibrated on."
         )
-    # The geography binding, before any gate runs: the composer holds the
-    # sidecar to it again, but a spine it refuses should not cost the
-    # release-cut battery and its report first (microcosm#931).
-    try:
-        _verify_spine_geography(sidecar)
-    except UKReleaseCertificationError as refused:
-        raise SystemExit(f"error: {refused}") from refused
-    # And to the package this certifier runs from, also before any gate: the
-    # spine's recorded resource and stage artifact pins, and its area
-    # definition, recomputed from the conditioned supports (microcosm#931).
-    _verify_spine_package(sidecar, inputs)
-    # The reform validation, also before the release checks run: the
-    # composer checks it again and records it, but a candidate whose reforms
-    # were not all scored on it must not cost those checks first.
-    try:
-        uk_reform_validation_record(
-            inputs.reform_validation,
+    # The certifier's own checks (the national_release part), before the
+    # commits are checked and before any release check of the national part:
+    # the household base's geography binding and package, the reform
+    # validation, the candidate's clone index and the score receipt
+    # (microcosm#931). A candidate they refuse costs none of the rest.
+    evaluated_on = exclusion_evaluation_date(None)
+    frame, _provenance = load_uk_national_frame(inputs.candidate_h5)
+    run_uk_national_release_part(
+        national_release_evidence(
+            frame,
+            sidecar=sidecar,
+            spine_supports=inputs.spine_supports,
+            reform_validation=inputs.reform_validation,
             candidate_sha256=inputs.candidate_sha256,
             release_id=inputs.release_id,
-        )
-    except UKReleaseCertificationError as refused:
-        raise SystemExit(f"error: {refused}") from refused
+            score_receipt=json.loads(inputs.score_receipt.read_bytes()),
+            reference_record=json.loads(inputs.reference_record.read_text()),
+            evaluated_on=evaluated_on,
+        ),
+        results_path=inputs.national_release_check_results,
+        release_id=inputs.release_id,
+    )
     # The commits the record names, and a clean checkout, before any gate.
     build_commit = _nested(diagnostics, "build", "code_pin")
     code, changed_since_build = _certifying_code(
@@ -698,7 +606,6 @@ def _run(
     reference_compiled, _line_receipt = uk_registry_on_calibration_line(
         reference_compiled, line="national"
     )
-    evaluated_on = exclusion_evaluation_date(None)
     exclusions = load_uk_calibration_measure_exclusions()
     reference_registry, _receipt = apply_uk_calibration_measure_exclusions(
         reference_compiled, exclusions, now=evaluated_on
@@ -716,8 +623,6 @@ def _run(
     )
     append_phase(state, "registries_compiled")
 
-    frame, _provenance = load_uk_national_frame(inputs.candidate_h5)
-    _refuse_clone_indexed_candidate(frame)
     # A release carries its weights at the dataset's year (microcosm#796 A19).
     # The gates stand on the solved weights, which policyengine-uk's own
     # projection to the calibration year gives back.
@@ -732,9 +637,10 @@ def _run(
         diagnostics_targets=diagnostics["targets"],
         reference_registry=reference_registry,
     )
-    report = run_uk_release_cut_battery(
+    report = run_uk_national_part(
         frame,
         report_path=inputs.release_cut_gate_json,
+        results_path=inputs.national_check_results,
         release_id=inputs.release_id,
         diagnostics_sha256=diagnostics_sha,
         coverage_engine=engine,

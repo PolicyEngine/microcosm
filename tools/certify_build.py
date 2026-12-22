@@ -320,6 +320,8 @@ def uk_certification_inputs(paths, *, overrides: Sequence[str] = ()):
         release_id=cut.RELEASE_ID,
         release_cut_gate_json=paths.release_cut_gates,
         certification_json=paths.certification,
+        national_check_results=paths.national_check_results,
+        national_release_check_results=paths.national_release_check_results,
         # The conditioned supports the spine read, from which certification
         # recomputes the spine's area definition (microcosm#931).
         spine_supports={
