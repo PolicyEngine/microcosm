@@ -58,6 +58,7 @@ from microcosm.build.us_runtime.acs_local_weeks_deferrals import (
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import (
     ACS_INCOME_UNIVERSE_MIN_AGE,
+    ACS_TRANSFER_SURVEY_COMPONENT_INPUTS,
     acs_transfer_execution_contract_identity,
 )
 from microcosm.build.us_runtime.base_pool import spine_column
@@ -516,10 +517,24 @@ def _survey_answers_block(person: pd.DataFrame, layout: _Layout) -> dict[str, An
     def answer(column: str) -> np.ndarray:
         return np.where(acs_rows, _amounts(person, column), np.nan)
 
+    def drawn(leaf: str) -> str:
+        return ACS_TRANSFER_SURVEY_COMPONENT_INPUTS.get(leaf, leaf)
+
+    def leaf_amounts(leaf: str) -> np.ndarray:
+        if drawn(leaf) == leaf:
+            return _amounts(person, leaf)
+        # ACS rows hold the drawn input, not the raw survey column. A side
+        # without its column adds nothing, like any absent leaf.
+        acs_side, donor_side = (
+            _amounts(person, column) if column in person else 0.0
+            for column in (drawn(leaf), leaf)
+        )
+        return np.where(acs_rows, acs_side, donor_side)
+
     def component_sum(leaves: Sequence[str]) -> np.ndarray:
-        total = np.array(_amounts(person, leaves[0]), dtype=np.float64, copy=True)
+        total = np.array(leaf_amounts(leaves[0]), dtype=np.float64, copy=True)
         for leaf in leaves[1:]:
-            np.add(total, _amounts(person, leaf), out=total)
+            np.add(total, leaf_amounts(leaf), out=total)
         return total
 
     answers = _summaries(
@@ -536,7 +551,7 @@ def _survey_answers_block(person: pd.DataFrame, layout: _Layout) -> dict[str, An
     )
     contract = _survey_answer_components()
     observed = {
-        column: [leaf for leaf in leaves if leaf in person]
+        column: [leaf for leaf in leaves if leaf in person or drawn(leaf) in person]
         for column, leaves in contract.items()
     }
     return {
@@ -553,11 +568,18 @@ def _survey_answers_block(person: pd.DataFrame, layout: _Layout) -> dict[str, An
         "donor_component_sums": {
             "definition": (
                 "per row, the sum of the donor leaves the shared transfer "
-                "pairs with each answer (on ACS rows, the transferred leaves)"
+                "pairs with each answer (on ACS rows, the transferred leaves, "
+                "with acs_row_inputs in place of the raw survey columns)"
             ),
             "components": {column: list(leaves) for column, leaves in contract.items()},
+            "acs_row_inputs": dict(ACS_TRANSFER_SURVEY_COMPONENT_INPUTS),
             "absent_components": {
-                column: [leaf for leaf in leaves if leaf not in person]
+                column: [
+                    name
+                    for leaf in leaves
+                    for name in dict.fromkeys((leaf, drawn(leaf)))
+                    if name not in person
+                ]
                 for column, leaves in contract.items()
             },
             **_summaries(

@@ -154,7 +154,9 @@ def _population(
             for component in feature:
                 person[component] = 0.0
         person["taxable_interest_income"] = np.where(invest > 0, invest, 0.0)
-        person["rental_income"] = np.where(invest < 0, invest, 0.0)
+        # The donor's investment predictor reads the survey report.
+        person["RNT_VAL"] = np.where(invest < 0, invest, 0.0)
+        person["rental_income"] = person["RNT_VAL"]
         person["taxable_private_pension_income"] = pension
     tables = {"person": person, "household": household}
     for entity in _GROUP_ENTITIES:

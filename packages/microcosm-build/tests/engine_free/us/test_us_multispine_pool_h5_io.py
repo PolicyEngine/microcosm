@@ -55,7 +55,10 @@ from microcosm.build.us_runtime.h5_io import (
 from microcosm.build.us_runtime.immigration import (
     US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
 )
-from microcosm.build.us_runtime.late_producer_dag import ProducerContract
+from microcosm.build.us_runtime.late_producer_dag import (
+    ProducerContract,
+    ProducerInput,
+)
 from microcosm.build.us_runtime.support_provenance import (
     BASE_ASEC_SUPPORT_CHANNEL,
     spine_assembly_manifest,
@@ -1231,6 +1234,59 @@ def _canonical_pregnancy_structural_receipt() -> dict[str, object]:
     }
 
 
+def _fixture_declared_input(
+    requirement: ProducerInput, available: Mapping[str, object]
+) -> dict[str, object]:
+    """Evidence that one declared input is filled, with synthetic content."""
+
+    alternatives = []
+    for alternative in requirement.alternatives:
+        physical_evidence = []
+        for column in alternative:
+            is_virtual = (
+                column.column.startswith("@")
+                and column.column != "@resolved_weight"
+                and column.entity != "frame"
+            )
+            key = f"{column.entity}.{column.column}"
+            resource_receipt = available.get(key) if is_virtual else None
+            present = not is_virtual or resource_receipt is not None
+            physical_evidence.append(
+                {
+                    "entity": column.entity,
+                    "column": column.column,
+                    "value_kind": column.value_kind,
+                    "required_scope": requirement.required_scope,
+                    "scope_rows": 1,
+                    "missing_rows": 0 if present else 1,
+                    "invalid_rows": 0,
+                    "status": "present" if present else "absent",
+                    "content_sha256": (
+                        stacked_spine_module._canonical_sha256(resource_receipt)
+                        if resource_receipt is not None
+                        else "2" * 64
+                    ),
+                    **(
+                        {"weight_kind": "household_weight"}
+                        if column.column == "@resolved_weight"
+                        else {}
+                    ),
+                }
+            )
+        alternatives.append(physical_evidence)
+    evidence = {"alternatives": alternatives}
+    evidence["sha256"] = stacked_spine_module._canonical_sha256(evidence)
+    return {
+        "entity": requirement.entity,
+        "column": requirement.column,
+        "required_scope": requirement.required_scope,
+        "producing_stage": requirement.producing_stage,
+        "unfilled_rows": 0,
+        "invalid_rows": 0,
+        "evidence": evidence,
+    }
+
+
 def _canonical_stacked_late_dag_receipt(
     frame: Frame,
     *,
@@ -1489,56 +1545,10 @@ def _canonical_stacked_late_dag_receipt(
             )
         else:
             available = {}
-        declared_inputs = []
-        for requirement in contract.inputs:
-            alternatives = []
-            for alternative in requirement.alternatives:
-                physical_evidence = []
-                for column in alternative:
-                    is_virtual = (
-                        column.column.startswith("@")
-                        and column.column != "@resolved_weight"
-                        and column.entity != "frame"
-                    )
-                    key = f"{column.entity}.{column.column}"
-                    resource_receipt = available.get(key) if is_virtual else None
-                    present = not is_virtual or resource_receipt is not None
-                    physical_evidence.append(
-                        {
-                            "entity": column.entity,
-                            "column": column.column,
-                            "value_kind": column.value_kind,
-                            "required_scope": requirement.required_scope,
-                            "scope_rows": 1,
-                            "missing_rows": 0 if present else 1,
-                            "invalid_rows": 0,
-                            "status": "present" if present else "absent",
-                            "content_sha256": (
-                                stacked_spine_module._canonical_sha256(resource_receipt)
-                                if resource_receipt is not None
-                                else "2" * 64
-                            ),
-                            **(
-                                {"weight_kind": "household_weight"}
-                                if column.column == "@resolved_weight"
-                                else {}
-                            ),
-                        }
-                    )
-                alternatives.append(physical_evidence)
-            evidence = {"alternatives": alternatives}
-            evidence["sha256"] = stacked_spine_module._canonical_sha256(evidence)
-            declared_inputs.append(
-                {
-                    "entity": requirement.entity,
-                    "column": requirement.column,
-                    "required_scope": requirement.required_scope,
-                    "producing_stage": requirement.producing_stage,
-                    "unfilled_rows": 0,
-                    "invalid_rows": 0,
-                    "evidence": evidence,
-                }
-            )
+        declared_inputs = [
+            _fixture_declared_input(requirement, available)
+            for requirement in contract.inputs
+        ]
         output_surface = [
             {
                 "entity": output.entity,
@@ -1877,13 +1887,16 @@ def _late_row(manifest_path: Path, producer: str) -> dict[str, object]:
     return next(row for row in dag["execution"] if row["producer"] == producer)
 
 
-def _declared_input_columns(row: Mapping[str, object]) -> set[str]:
+def _evidence_columns(declared_input: Mapping[str, object]) -> set[str]:
     return {
         column["column"]
-        for declared in row["declared_inputs"]
-        for alternative in declared["evidence"]["alternatives"]
+        for alternative in declared_input["evidence"]["alternatives"]
         for column in alternative
     }
+
+
+def _declared_input_columns(row: Mapping[str, object]) -> set[str]:
+    return set().union(*map(_evidence_columns, row["declared_inputs"]))
 
 
 def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
@@ -1905,6 +1918,10 @@ def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
         ("person", "tax_exempt_public_pension_income"),
         ("person", clock),
     }
+    # Schema 9/16 read the model input rental_income, itself a primary-PUF
+    # output, where today's donor predictor reads the survey's RNT_VAL.
+    survey_columns = set(acs_transfer_runtime.ACS_TRANSFER_SURVEY_COMPONENT_INPUTS)
+    legacy = late_producer_registry_module.legacy_us_late_producer_contracts()
     transfer_model_config_col = stacked_spine_module.US_LATE_TRANSFER_MODEL_CONFIG_INPUT
     rewritten_transfer_rows = 0
     for row in dag["execution"]:
@@ -1946,6 +1963,7 @@ def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
             for declared_input in row["declared_inputs"]
             if (declared_input["entity"], declared_input["column"])
             not in legacy_excluded_transfer_cols
+            and not survey_columns & _evidence_columns(declared_input)
         ]
         for declared_input in row["declared_inputs"]:
             evidence = declared_input["evidence"]
@@ -1967,6 +1985,29 @@ def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
             if changed:
                 evidence["alternatives"] = new_alternatives
                 evidence["sha256"] = _json_sha256({"alternatives": new_alternatives})
+        carried = {
+            tuple(
+                declared_input[key]
+                for key in ("entity", "column", "required_scope", "producing_stage")
+            ): declared_input
+            for declared_input in row["declared_inputs"]
+        }
+        row["declared_inputs"] = []
+        for item in legacy.registry[row["producer"]].inputs:
+            declared_input = carried.pop(
+                (item.entity, item.column, item.required_scope, item.producing_stage),
+                None,
+            )
+            if declared_input is None:
+                assert item.column in {
+                    "rental_income",
+                    "@effective:optional_investment_income",
+                }
+                declared_input = _fixture_declared_input(
+                    item, row["available_input_receipts"]
+                )
+            row["declared_inputs"].append(declared_input)
+        assert not carried
         rewritten_transfer_rows += 1
     assert rewritten_transfer_rows > 0
 
@@ -3220,10 +3261,13 @@ def test_scoring_loader_accepts_legacy_worker_alias_relocation_only(
     )
     assert len(live[_IMMIGRATION_SOURCE_PRODUCER].inputs) == 56
     # Seven immigration requirements, the entry clock and the primary
-    # public pension dependency augment the historical transfer contract.
-    assert len(live[_IMMIGRATION_TRANSFER_PRODUCER].inputs) == 93 + 7 + 1 + 1
+    # public pension dependency augment the historical transfer contract. It
+    # drops the primary rental_income: the transfer now reads RNT_VAL.
+    assert len(live[_IMMIGRATION_TRANSFER_PRODUCER].inputs) == 93 + 7 + 1 + 1 - 1
     assert {"WSAL_VAL", "SEMP_VAL"} <= _declared_input_columns(source_row)
     assert "A_LFSR" not in _declared_input_columns(source_row)
+    assert "rental_income" in _declared_input_columns(transfer_row)
+    assert "RNT_VAL" not in _declared_input_columns(transfer_row)
     for row, resource in (
         (source_row, stacked_spine_module.US_LATE_SOURCE_EXECUTION_CONFIG_INPUT),
         (transfer_row, stacked_spine_module.US_LATE_TRANSFER_MODEL_CONFIG_INPUT),

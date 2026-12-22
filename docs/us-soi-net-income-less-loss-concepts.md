@@ -116,6 +116,8 @@ lineage:
   dollars per carrier separately for gains and losses. Dependents keep
   their own survey reports on both halves. The raw `RNT_VAL` stays on the
   frame for uses such as matching reported investment income to the ACS.
+  A tax-file copy's line 26 amount isn't drawn from its `RNT_VAL`, so on that
+  half the match pairs one household's report with another return's amount.
   SNAP, SSI and TANF still read the shared `rental_income` input and so
   see the taxable amounts for filers on both halves.
 

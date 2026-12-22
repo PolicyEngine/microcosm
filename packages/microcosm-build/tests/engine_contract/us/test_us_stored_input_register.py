@@ -40,8 +40,10 @@ def test_the_inputs_the_acs_native_reasons_name_are_engine_inputs():
 
     from policyengine_us.system import system
 
+    # The donor sums a raw survey column where the ACS row gets the model input.
+    inputs = acs_transfer.ACS_TRANSFER_SURVEY_COMPONENT_INPUTS
     named_inputs = {
-        component
+        inputs.get(component, component)
         for feature in acs_transfer._RECIPIENT_COMBINED_SOURCES
         for component in acs_transfer._DONOR_COMBINED_COMPONENTS[feature]
     } | {"pre_subsidy_rent", "real_estate_taxes", "puma"}

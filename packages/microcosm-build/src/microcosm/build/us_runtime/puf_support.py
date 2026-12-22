@@ -5728,23 +5728,29 @@ def _rental_slice_means(
     # that belongs to the slice.
     edges = np.r_[0.0, np.cumsum(weights)]
     donor_edges = np.r_[0.0, np.cumsum(donor_weights)]
-    edges = edges * donor_edges[-1] / edges[-1]
-    edges[-1] = donor_edges[-1]
-    mass = np.r_[0.0, np.cumsum(values * donor_weights)]
-    cumulative = np.interp(edges, donor_edges, mass)
-    means = np.diff(cumulative) / np.diff(edges)
+    edges = edges / edges[-1] * donor_edges[-1]
+
+    def between(amounts: np.ndarray) -> np.ndarray:
+        mass = np.r_[0.0, np.cumsum(amounts * donor_weights)]
+        return np.diff(np.interp(edges, donor_edges, mass))
+
+    first = np.searchsorted(donor_edges[1:], edges[:-1], side="right")
+    low = values[np.minimum(first, len(values) - 1)]
+    high = values[np.searchsorted(donor_edges[1:], edges[1:], side="left")]
+    # A survey unit with no weight has no width. It takes the return at its
+    # place in the order.
+    net, width = between(values), np.diff(edges)
+    means = np.divide(net, width, out=low.astype(float), where=width > 0)
     # Restore exact bounds in single-value slices despite roundoff in the
     # cumulative sums. Only one slice can straddle zero. If its two signs
-    # cancel exactly, keep a carrier at the adjacent loss (gain if this is
-    # the last slice and there are already losses).
-    low = values[np.searchsorted(donor_edges[1:], edges[:-1], side="right")]
-    high = values[np.searchsorted(donor_edges[1:], edges[1:], side="left")]
+    # cancel, keep a carrier at the adjacent loss (gain if this is the last
+    # slice and there are already losses).
     means = np.clip(means, low, high)
     crossing = (low < 0) & (high > 0)
-    cancelled = np.isclose(cumulative[:-1], cumulative[1:], rtol=1e-14, atol=0)
-    means[crossing & cancelled] = 0.0
-    if means[-1] == 0 and len(means) > 1:
-        means[-1] = high[-1]
+    means[crossing & (np.abs(net) <= 1e-9 * between(np.abs(values)))] = 0.0
+    weighted = np.flatnonzero(width > 0)
+    if means[weighted[-1]] == 0 and len(weighted) > 1:
+        means[weighted[-1]] = high[weighted[-1]]
     return np.where(means == 0, low, means)
 
 
@@ -5790,11 +5796,11 @@ def with_us_survey_rental_on_line_26(
     wx = weights[survey]
     wy = np.zeros(len(survey))
     wy[pair] = weights[copies]
+    # A return with no weight stands for nobody, so it supplies no amount.
+    y[wy <= 0] = 0.0
     for column, amounts, weight in (("RNT_VAL", x, wx), ("rental_income", y, wy)):
-        if not np.any(amounts != 0):
+        if not np.any((amounts != 0) & (weight > 0)):
             raise ValueError(f"No head or spouse carriers of {column}.")
-        if np.any(weight[amounts != 0] <= 0):
-            raise ValueError(f"Carriers of {column} need positive household weights.")
 
     income = sum(
         _person_tax_unit_sum(frame, column, people=survey_filers)[survey]
@@ -5811,7 +5817,7 @@ def with_us_survey_rental_on_line_26(
 
     mapped = np.zeros(len(survey))
     groups = []
-    for group in _rental_groups(cells, x, y):
+    for group in _rental_groups(cells, np.where(wx > 0, x, 0.0), y):
         inside = (cells >= group.start) & (cells < group.stop)
         recipients = ordered(x, inside)
         donors = ordered(y, inside)

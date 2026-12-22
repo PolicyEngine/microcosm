@@ -1,6 +1,7 @@
 """National rental assignment on invented survey and tax returns."""
 
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -10,6 +11,7 @@ from hypothesis import strategies as st
 
 from microcosm.build.spec_engine.seeds import LEGACY_V1_1_PROTOCOL
 from microcosm.build.stochastic_assignment import keyed_tie_uniforms
+from microcosm.build.us_runtime import puf_qrf_chain
 from microcosm.build.us_runtime import puf_support as puf
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
@@ -229,17 +231,95 @@ def test_opposite_reports_split_by_size_and_exact_cancellation_clears_both():
     )
 
 
-def test_slice_interpolates_fractional_returns_and_keeps_a_zero_mean_carrier():
-    # The survey slices expand from 1, 2, 1 to 2, 4, 2 donor units.
+def test_slice_takes_the_weighted_mean_of_fractional_returns():
+    # The survey slices expand from 1, 2, 1 to 2, 4, 2 donor units. The middle
+    # one holds one unit at -4, two at 2 and one at 10.
     np.testing.assert_allclose(
         puf._rental_slice_means(
-            np.array([1, 2, 1]), np.array([-4, 2, 8]), np.array([3, 2, 3])
+            np.array([1, 2, 1]), np.array([-4, 2, 10]), np.array([3, 2, 3])
         ),
-        [-4, 2, 8],
+        [-4, 2.5, 10],
     )
-    mapped = puf._rental_slice_means(np.ones(3), np.array([-2, 2]), np.ones(2))
+
+
+@pytest.mark.parametrize(
+    "slices,values,donor_weights,expected",
+    [
+        (3, [-2, 2], [1, 1], [-2, -2, 2]),
+        # The last slice follows a loss, so it takes the gain.
+        (2, [-5, -2, 2], [2, 1, 1], [-5, 2]),
+        # In floating point, -0.3 + 0.1 + 0.2 isn't exactly zero.
+        (1, [-0.3, 0.1, 0.2], [1, 1, 1], [-0.3]),
+    ],
+)
+def test_cancelled_slice_takes_the_documented_edge(
+    slices, values, donor_weights, expected
+):
+    np.testing.assert_array_equal(
+        puf._rental_slice_means(
+            np.ones(slices), np.array(values), np.array(donor_weights)
+        ),
+        expected,
+    )
+
+
+@settings(max_examples=100, deadline=None)
+@given(_records, st.lists(st.integers(0, 3), min_size=1, max_size=15).filter(any))
+def test_zero_weight_slices_move_nobody(records, weights):
+    _, _, amounts, donor_weights = np.array([*records, (0, 0, -6, 1), (0, 0, 5, 1)]).T
+    donors = np.argsort(amounts)
+    donors = donors[amounts[donors] != 0]
+    weights = np.array(weights)
+    donor = amounts[donors], donor_weights[donors]
+    mapped = puf._rental_slice_means(weights, *donor)
+    np.testing.assert_array_equal(
+        mapped[weights > 0], puf._rental_slice_means(weights[weights > 0], *donor)
+    )
     assert np.all(mapped != 0)
-    assert np.all(np.diff(mapped) >= 0)
+    assert np.all(np.diff(mapped) >= -1e-10)
+
+
+def test_zero_weight_carriers_stand_for_nobody():
+    head, taxable = np.array([1, 2, 3, 4]), np.array([-4, 900, 6, 8])
+    weights = np.array([1, 0, 2, 1])
+    rows = weights > 0
+    survey, copies = _people(_map(_frame(head, taxable, weights=weights)))
+    alone = _people(_map(_frame(head[rows], taxable[rows], weights=weights[rows])))
+    np.testing.assert_allclose(survey[rows, :2], alone[0, :, :2])
+    assert np.isfinite(survey).all() and survey[1, 0] != 0
+    np.testing.assert_array_equal(copies[:, 0], taxable)
+    with pytest.raises(ValueError, match="RNT_VAL"):
+        _map(_frame([1, 0], [1, 1], weights=[0, 1]))
+
+
+def test_groups_need_fifty_carriers_on_each_half():
+    cells = np.repeat(np.arange(10), 25)
+    every = np.ones(250)
+    sparse = np.tile([1, 0, 1, 0, 0], 50)
+    assert puf._rental_groups(cells, every, every) == [
+        range(start, start + 2) for start in range(0, 10, 2)
+    ]
+    halves = [range(0, 5), range(5, 10)]
+    assert puf._rental_groups(cells, every, sparse) == halves
+    assert puf._rental_groups(cells, sparse, every) == halves
+
+
+def test_deciles_are_weighted():
+    # The top 100 units hold four fifths of the weight, so eight deciles.
+    frame = _frame(
+        np.ones(200),
+        np.ones(200),
+        income=-np.arange(200),
+        weights=np.repeat([4, 1], 100),
+    )
+    record = {}
+    puf.with_us_survey_rental_on_line_26(frame, diagnostics=record)
+    assert [group["cells"] for group in record["groups"]] == [
+        [0, 1, 2, 3],
+        [4, 5, 6, 7],
+        [8],
+        [9],
+    ]
 
 
 def test_deciles_use_survey_filers_and_merge_the_remainder():
@@ -300,6 +380,27 @@ def test_both_parts_keep_dependents_and_pin_after_thinning(seed):
     assert json.loads(json.dumps(record)) == record
 
 
+def test_the_pin_follows_the_thinning():
+    # Mixed sizes, so a pin before the thinning would leave the wrong levels.
+    frame = _frame(np.ones(60), np.ones(60))
+    pinned = _finalize(frame, [2, -3, 6, -9] * 15, [9, -7, 0, 0] * 15, {})
+    copies = _people(pinned)[1, :, :2].sum(axis=1)
+    assert ((copies > 0).sum(), (copies < 0).sum()) == (15, 15)
+    assert copies[copies > 0].mean() == pytest.approx(9)
+    assert copies[copies < 0].mean() == pytest.approx(-7)
+
+
+def test_thinning_keeps_the_lowest_declared_draws():
+    ids = np.arange(1, 13)
+    removed = puf._thin_puf_rental_carriers(
+        np.ones(12), np.ones(12), ids, np.array([1.0, 0.0]), np.ones(2), diagnostics={}
+    )
+    draws = keyed_tie_uniforms(ids, seed=26, salt="puf_rental_carriers")
+    np.testing.assert_array_equal(
+        np.sort(ids[~removed]), np.sort(ids[np.argsort(draws)[:6]])
+    )
+
+
 def test_thinning_samples_small_and_large_amounts_in_proportion():
     values = np.tile([1, -1, 1000, -1000], 1000)
     frame = _frame(np.ones(len(values)), np.ones(len(values)))
@@ -326,9 +427,49 @@ def test_no_filer_carriers_names_the_column(x, y, column):
         _map(_frame([x], [y]))
 
 
-def test_builder_paths_map_rent_before_the_tail(monkeypatch, tmp_path):
-    from types import SimpleNamespace
+def test_both_fits_hand_the_record_to_the_thinning(monkeypatch, tmp_path):
+    from tools import build_us_puf_support_base as builder
 
+    frame = _frame(np.ones(20), np.ones(20))
+    donor = pd.DataFrame(
+        {
+            "filing_status_code": np.tile([1.0, 2.0], 20),
+            "tax_unit_person_count": np.tile([1.0, 2.0, 3.0, 4.0], 10),
+            "rental_income": np.tile([5.0, -5.0, 0.0, 0.0], 10),
+            "weight": 1.0,
+        }
+    )
+    options = {
+        "predictors": (
+            "puf_predictor_filing_status_code",
+            "puf_predictor_tax_unit_person_count",
+        ),
+        "person_outputs": ("rental_income",),
+        "tax_unit_outputs": (),
+        "n_estimators": 2,
+        "seed": 0,
+    }
+    monkeypatch.setattr(
+        builder,
+        "_battery_gate",
+        lambda *args, **kwargs: SimpleNamespace(passed=True, details={}, failures=[]),
+    )
+    whole, staged = {}, {}
+    builder.impute_and_audit_us_puf_support(
+        frame, donor, tail_bound_diagnostics=[], survey_rental_map=whole, **options
+    )
+    puf_qrf_chain.initialize_primary_puf_qrf_chain(
+        frame, donor, tmp_path / "chain", **options
+    )
+    puf_qrf_chain.run_primary_puf_qrf_target(tmp_path / "chain", 0)
+    puf_qrf_chain.finalize_primary_puf_qrf_chain(
+        frame, tmp_path / "chain", tail_bound_diagnostics=[], survey_rental_map=staged
+    )
+    for record in (whole, staged):
+        assert record["donor_rates"] == {"positive": 0.25, "negative": 0.25}
+
+
+def test_builder_paths_map_rent_before_the_tail(monkeypatch, tmp_path):
     from tools import build_us_puf_support_base as builder
 
     frame = _frame([1, 2, 3], [1, 2, 3])
@@ -356,8 +497,8 @@ def test_builder_paths_map_rent_before_the_tail(monkeypatch, tmp_path):
         1 / 3
     )
 
-    # Stop the one-process build at the actual observer boundary. Supply
-    # the same invented returns in place of model fitting and source reads.
+    # Stop the one-process build where the tail starts. Supply the same
+    # invented returns in place of model fitting and source reads.
     monkeypatch.setattr(builder, "_load_base_frame_from_args", lambda args: (frame, {}))
     monkeypatch.setattr(builder, "impute_and_audit_us_puf_support", finalize)
     monkeypatch.setattr(builder, "_battery_frame_gate", pass_gate)
@@ -399,13 +540,12 @@ def test_builder_paths_map_rent_before_the_tail(monkeypatch, tmp_path):
     class ObservedError(Exception):
         pass
 
-    def observe(stage, actual):
-        if stage == "qrf_finalization":
-            np.testing.assert_allclose(_people(actual), _people(staged))
-            np.testing.assert_allclose(_people(actual)[0, :, 0], [-4, 6, 8])
-            raise ObservedError
+    def tail(args, actual, *, donor=None):
+        np.testing.assert_allclose(_people(actual), _people(staged))
+        np.testing.assert_allclose(_people(actual)[0, :, 0], [-4, 6, 8])
+        raise ObservedError
 
-    with pytest.raises(ObservedError):
-        builder._run_all_steps(
-            args, boundary_observer=SimpleNamespace(observe_frame=observe)
-        )
+    monkeypatch.setattr(builder, "_capital_gains_tail_transfer_stage", tail)
+    for observer in (None, SimpleNamespace(observe_frame=lambda *args: None)):
+        with pytest.raises(ObservedError):
+            builder._run_all_steps(args, boundary_observer=observer)

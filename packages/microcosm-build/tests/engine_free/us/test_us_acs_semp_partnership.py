@@ -1324,15 +1324,16 @@ def test_the_contract_is_unchanged_off_the_lane(targets) -> None:
 #: immigration_clock_age_bound entry and the declared plan's discrete
 #: numeric targets gain years_since_us_entry. microcosm#2105 moves all three
 #: again: every contract's post_transfer_structure gains under_15_income.
+#: The donor's investment predictor reading RNT_VAL moves all three too.
 _DECLARED_PLAN_CONTRACT_SHA256 = (
-    "e9d12f8348d54d239be9f4e31924104ce32f11900319a4f7bda2779682b936c9"
+    "5283024bbcda66e5b46b0528e41d5c959963776feebea0039060985e3ebd6616"
 )
 _PASS_THROUGH_CONTRACT_SHA256 = (
-    "01fe246a63875134a1206c85ee469217fd7a06c7ca2c2c62d41b0004320288ff"
+    "6e5b83a709e9b8f2a419908719a8240d34b8e4767cfe79346ec7f39f2fa967a7"
 )
 #: On the lane, the declared plan. Moving this is a contract change.
 _DECLARED_PLAN_LANE_CONTRACT_SHA256 = (
-    "cd32cf86e04781687e3095906b60ae79854ba1f477473ca9724d168b6c2eb035"
+    "1f17c9cb24450ef9c21c9977c245d8c664674b3c02f923e6aa90f98e357631ef"
 )
 
 

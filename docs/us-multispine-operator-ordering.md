@@ -832,7 +832,7 @@ T(E) = F(p.age) + F(p.is_female) + p.@weight + E.@weight
         | F(p.acs_retirement_income)] ?R
      + [(F(p.taxable_interest_income) + F(p.tax_exempt_interest_income)
          + F(p.qualified_dividend_income)
-         + F(p.non_qualified_dividend_income) + F(p.rental_income)
+         + F(p.non_qualified_dividend_income) + F(p.RNT_VAL)
          + F(p.estate_income))
         | F(p.acs_interest_dividend_rental_income)] ?R
      + (F(p.is_household_head) | F(p.A_EXPRRP) | F(p.A_LINENO)) ?R

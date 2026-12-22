@@ -44,6 +44,28 @@ def test_the_schema_9_contract_carries_only_the_policies_schema_9_sealed(
     )
 
 
+def test_the_schema_9_contract_sums_the_columns_schema_9_sealed() -> None:
+    """Today's donor reads the survey's ``RNT_VAL``. Schema 9 read the model
+    input, so the rebuilt contract names it, in the order it was sealed."""
+
+    targets = ("is_pregnant",)
+    legacy = stacked_spine._legacy_late_transfer_execution_contract_identity(
+        targets=targets
+    )
+    current = acs_transfer.acs_transfer_execution_contract_identity(targets=targets)
+    feature = acs_transfer._INVESTMENT_FEATURE
+
+    assert list(legacy["donor_combined_components"][feature]) == [
+        "taxable_interest_income",
+        "tax_exempt_interest_income",
+        "qualified_dividend_income",
+        "non_qualified_dividend_income",
+        "rental_income",
+        "estate_income",
+    ]
+    assert "RNT_VAL" in current["donor_combined_components"][feature]
+
+
 def test_rebuilding_the_schema_9_contract_leaves_the_current_one_alone() -> None:
     targets = ("is_pregnant", "taxable_public_pension_income")
     before = acs_transfer.acs_transfer_execution_contract_identity(
