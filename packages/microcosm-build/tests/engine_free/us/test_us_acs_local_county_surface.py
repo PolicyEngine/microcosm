@@ -932,7 +932,9 @@ def _materialize_county_fixture(
     )
     for path in (staging, feed, ladder, county_facts_file):
         path.write_bytes(b"fixture")
-    staging.with_suffix(".summary.json").write_text("{}")
+    staging.with_suffix(".summary.json").write_text(
+        json.dumps({"output": {"sha256": hashlib.sha256(b"fixture").hexdigest()}})
+    )
     county_pin = load_us_chronicle_county_facts_pin()
     args = module._parse_args(
         [
@@ -1950,7 +1952,12 @@ def test_a_run_identity_that_records_the_dropped_soi_rows_flag_is_refused(
         "geographies": "state,county",
         "county_targets_dropped": [],
     }
-    args = SimpleNamespace(checkpoint_dir=tmp_path, staging_h5=staging)
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps({"output": {"sha256": identity["staging_sha256"]}})
+    )
+    args = SimpleNamespace(
+        checkpoint_dir=tmp_path, staging_h5=staging, staging_summary=None
+    )
     row = {
         "target": "county_01003__soi_agi",
         "county_fips": "01003",

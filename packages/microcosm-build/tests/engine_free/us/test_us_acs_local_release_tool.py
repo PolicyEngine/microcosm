@@ -25,6 +25,9 @@ from hypothesis import strategies as st
 
 from microcosm.build.gates import GateResult
 from microcosm.build.us_runtime import spm_measurement_gate
+from microcosm.build.us_runtime.acs_local_dependent_income import (
+    ACS_LOCAL_DEPENDENT_INCOME_METHOD,
+)
 from microcosm.build.us_runtime.acs_local_reviewed_fill_consumers import (
     load_reviewed_fill_consumer_register,
     reviewed_fill_register_failures,
@@ -3206,10 +3209,25 @@ def test_income_transfer_consumers_refuse_a_staging_run_without_the_pass(summary
 
 def _dependent_income_summary(**overrides) -> dict:
     return {
-        "acs_local_dependent_income": {"dependents_15_plus": 3},
-        "acs_local_dependent_income_gate": {"passed": True, "failures": []},
+        "acs_local_dependent_income": {
+            "method": ACS_LOCAL_DEPENDENT_INCOME_METHOD,
+            "dependents_15_plus": 3,
+            "untouched_before_sha256": "a" * 64,
+            "untouched_after_sha256": "a" * 64,
+        },
+        "acs_local_dependent_income_gate": {
+            "name": "acs_local_dependent_income_signal",
+            "passed": True,
+            "failures": [],
+        },
         **overrides,
     }
+
+
+def _staging_dependent_income_summary(**overrides) -> dict:
+    """A current staging run through the ACS dependents' own answers."""
+
+    return {**_staging_income_summary(), **_dependent_income_summary(), **overrides}
 
 
 @pytest.mark.parametrize(
@@ -3239,18 +3257,84 @@ def test_consumers_refuse_a_staging_run_without_dependents_answers(summary) -> N
         module._require_local_dependent_income(summary)
 
 
-def test_every_consumer_of_staging_checks_dependents_answers() -> None:
+@pytest.mark.parametrize("output", [None, {}, {"sha256": "b" * 64}])
+def test_a_summary_covers_only_the_staging_file_it_records(output) -> None:
     module = _load_tool_module()
-    summary = _dependent_income_summary()
-    receipt = summary["acs_local_dependent_income"]
-    assert module._require_local_dependent_income(summary) == receipt
-    source = Path(module.__file__).read_text(encoding="utf-8")
-    pair = (
-        "    _require_local_income_transfer(staging_summary)\n"
-        "    _require_local_dependent_income(staging_summary)\n"
+    module._require_summary_of_staging({"output": {"sha256": "a" * 64}}, "a" * 64)
+    with pytest.raises(SystemExit, match="describes another file"):
+        module._require_summary_of_staging({"output": output}, "a" * 64)
+
+
+def _older_dependents_step(summary: dict) -> str:
+    summary["acs_local_dependent_income"]["method"] = "own_answers_v1"
+    return "no passing ACS dependent income step"
+
+
+def _another_staging_file(summary: dict) -> str:
+    summary["output"]["sha256"] = "b" * 64
+    return "describes another file"
+
+
+@pytest.mark.parametrize("stage", ["finalize", "package"])
+@pytest.mark.parametrize("spoil", [_older_dependents_step, _another_staging_file])
+def test_the_last_stages_refuse_staging_without_dependents_answers(
+    tmp_path, monkeypatch, stage, spoil
+) -> None:
+    """Both stages state that dependents hold their own answers, so a resumed
+    run can't reach them on staging that doesn't show it."""
+
+    module = _load_tool_module()
+    if stage == "finalize":
+        args = _finalize_args(module, tmp_path)
+        (args.checkpoint_dir / "run_identity.json").write_text(
+            json.dumps({"staging_sha256": module._sha256(args.staging_h5)})
+        )
+        monkeypatch.setattr(module, "_require_reviewed_donor_lineage", lambda s: None)
+        run = module.do_finalize
+    else:
+        args = _package_evidence_args(
+            module, tmp_path, monkeypatch, hours_report={"passed": True}
+        )
+        run = module.do_package
+    path = module._staging_summary_path(args)
+    summary = json.loads(path.read_text())
+    reason = spoil(summary)
+    path.write_text(json.dumps(summary))
+    with pytest.raises(SystemExit, match=reason):
+        run(args)
+
+
+def test_materialize_refuses_a_summary_of_another_staging_file(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(_materialize_argv(tmp_path))
+    (tmp_path / "staging.h5").write_bytes(b"older staging")
+    summary = _staging_spm_unit_summary(
+        reviewed_engine_input_nulls=[{"entity": "person"}],
+        engine_versions={"policyengine_us": module._installed_engine_version()},
+        output={"sha256": "a" * 64},
     )
-    assert source.count(pair) == 3
-    assert source.count("_require_local_income_transfer(staging_summary)\n") == 3
+    (tmp_path / "staging.summary.json").write_text(json.dumps(summary))
+    monkeypatch.setattr(
+        module,
+        "state_admin_surface",
+        lambda *a, **k: module.AdminSurface([], [], {}),
+    )
+    for name in (
+        "population_ladder_input",
+        "require_one_label_per_geography",
+        "acs_local_ssi_medicaid_take_up_targets",
+        "acs_local_aca_take_up_targets",
+        "acs_local_snap_take_up_targets",
+    ):
+        monkeypatch.setattr(module, name, lambda *a, **k: None)
+    monkeypatch.setattr(
+        module, "_staging_rung", lambda *a, **k: pytest.fail("the frame was loaded")
+    )
+    with pytest.raises(SystemExit, match="describes another file"):
+        module.do_materialize(args)
+    assert not (args.checkpoint_dir / "run_identity.json").exists()
 
 
 def test_income_transfer_consumers_accept_a_current_staging_run() -> None:
@@ -3295,7 +3379,7 @@ def _staged_ssi_criteria(acs_true_rows: int = 0) -> dict:
 def _staging_ssi_disability_summary(**overrides) -> dict:
     """A current staging run through the SSI disability criteria (microcosm#1022)."""
 
-    summary = _staging_income_summary(
+    summary = _staging_dependent_income_summary(
         acs_local_ssi_disability=_ssi_disability_receipt(),
         acs_local_ssi_disability_gate={
             "name": "acs_local_ssi_disability_signal",
@@ -3394,7 +3478,7 @@ def test_materialize_refuses_a_pre_ssi_disability_staging_before_hashing_it(
         json.dumps(
             {
                 "reviewed_engine_input_nulls": [{"entity": "person"}],
-                **_staging_income_summary(),
+                **_staging_dependent_income_summary(),
             }
         )
     )
@@ -3437,7 +3521,7 @@ def test_calibrate_refuses_a_pre_ssi_disability_staging_before_solving(
     module = _load_tool_module()
     args = module._parse_args(_calibrate_argv(tmp_path))
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps(_staging_income_summary())
+        json.dumps(_staging_dependent_income_summary())
     )
     monkeypatch.setattr(
         module,
@@ -3459,7 +3543,7 @@ def test_consumer_export_refuses_a_pre_ssi_disability_staging_before_loading_it(
     module = _load_tool_module()
     args = module._parse_args(_calibrate_argv(tmp_path))
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps(_staging_income_summary())
+        json.dumps(_staging_dependent_income_summary())
     )
     monkeypatch.setattr(
         module,
@@ -5309,7 +5393,11 @@ def _record_current_materialization(module, args, identity: dict) -> dict:
     identity["acs_local_take_up"] = dict(_TAKE_UP_RECEIPT)
     summary = module._staging_summary_path(args)
     summary.parent.mkdir(parents=True, exist_ok=True)
-    summary.write_text(json.dumps(_staging_spm_unit_summary()))
+    summary.write_text(
+        json.dumps(
+            _staging_spm_unit_summary(output={"sha256": identity.get("staging_sha256")})
+        )
+    )
     identity["acs_local_ssi_medicaid_take_up"] = _ssi_medicaid_receipt(
         module, args.checkpoint_dir
     )
@@ -5343,6 +5431,8 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
                 # No criteria-positive ACS person: the SSI take-up release
                 # block lets the run through.
                 "acs_local_ssi_disability": _staged_ssi_criteria(),
+                **_dependent_income_summary(),
+                "output": {"sha256": module._sha256(staging)},
             }
         )
     )
@@ -5982,7 +6072,11 @@ def _package_args_before_evidence(
         (ckpt / "materialize_rss.json").write_text(json.dumps({"soi_mode": soi_mode}))
     staging = tmp_path / "staging.h5"
     staging.write_bytes(b"staging")
-    summary: dict = {"acs_local_ssi_disability": _staged_ssi_criteria()}
+    summary: dict = {
+        "acs_local_ssi_disability": _staged_ssi_criteria(),
+        **_dependent_income_summary(),
+        "output": {"sha256": module._sha256(staging)},
+    }
     if max_households is not _UNSET:
         summary["orchestration"] = {
             "max_households": max_households,
@@ -6081,6 +6175,8 @@ def test_do_package_requires_qa_and_consumer_evidence(tmp_path: Path) -> None:
             {
                 "orchestration": {"max_households": None},
                 "acs_local_ssi_disability": _staged_ssi_criteria(),
+                **_dependent_income_summary(),
+                "output": {"sha256": module._sha256(staging)},
             }
         )
     )
@@ -6593,6 +6689,8 @@ def _finalize_args(module, tmp_path: Path):
                 # No criteria-positive ACS person, so the package stage's SSI
                 # take-up release block lets these runs through.
                 "acs_local_ssi_disability": _staged_ssi_criteria(),
+                **_dependent_income_summary(),
+                "output": {"sha256": module._sha256(staging)},
             }
         )
     )
@@ -8498,6 +8596,10 @@ def test_package_refuses_historical_staging_with_incomplete_work_experience(
     identity = json.loads(identity_path.read_text())
     identity["staging_sha256"] = module._sha256(args.staging_h5)
     identity_path.write_text(json.dumps(identity))
+    summary_path = module._staging_summary_path(args)
+    summary = json.loads(summary_path.read_text())
+    summary["output"] = {"sha256": identity["staging_sha256"]}
+    summary_path.write_text(json.dumps(summary))
     _refresh_package_evidence_bindings(module, args)
 
     with pytest.raises(SystemExit, match="Refusing to package:.*work-experience"):

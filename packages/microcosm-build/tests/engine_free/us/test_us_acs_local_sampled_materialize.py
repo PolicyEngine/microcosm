@@ -295,7 +295,12 @@ def _write_staging(directory: Path, frame: Frame) -> Path:
         frame, path, period=2024, artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND
     )
     path.with_suffix(".summary.json").write_text(
-        json.dumps({"reviewed_engine_input_nulls": []})
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [],
+                "output": {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()},
+            }
+        )
     )
     for name in ("facts.jsonl", "ladder.npz"):
         (directory / name).write_bytes(f"invented {name}".encode())

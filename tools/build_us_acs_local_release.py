@@ -222,6 +222,7 @@ from microcosm.build.us_runtime.acs_local_coverage_anchors import (
 from microcosm.build.us_runtime.acs_local_dependent_income import (
     ACS_LOCAL_DEPENDENT_INCOME_COLUMNS,
     ACS_LOCAL_DEPENDENT_INCOME_KEY,
+    acs_local_dependent_income_record_failures,
 )
 from microcosm.build.us_runtime.acs_local_esi_premiums import (
     ACS_LOCAL_ESI_PREMIUM_GATE_HOUSEHOLD_COLUMNS,
@@ -5751,6 +5752,7 @@ def do_materialize(args) -> None:
     materialize_workers = _local_materialize_workers(args)
     log("hashing staging inputs for the run identity …")
     staging_sha = _sha256(args.staging_h5)
+    _require_summary_of_staging(staging_summary, staging_sha)
     ladder_sha = _sha256(args.ladder)
     frame, take_up, sampling = _staging_rung(
         args, staging_summary, staging_sha256=staging_sha
@@ -6055,6 +6057,7 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
             f"{identity.get('staging_sha256')}. Re-run --stage materialize "
             "against this staging file."
         )
+    _require_summary_of_staging(_load_json(_staging_summary_path(args)), staging_sha)
     return identity
 
 
@@ -9913,9 +9916,11 @@ def finalize_reviewed_limitations(
                 "items stand in for the ASEC PEDIS* items, and a blank below "
                 "an item's minimum question age reads as no difficulty; age, "
                 "sex, wages and marriage are native; interest, dividend and "
-                "rental income, liquid assets and Social Security disability "
-                "come from the shared transfer, and disability benefits from "
-                "the local income pass, except on dependents aged 15 and over "
+                "rental income and Social Security disability come from the "
+                "shared transfer, liquid assets from the redraw that reads SNAP "
+                "receipt, and disability benefits from the local income pass. "
+                "Dependents aged 15 and over keep their own answers' totals for "
+                "interest, dividends, rent and disability benefits "
                 "(acs_dependent_income_set_to_answers). ACS persons under 65 "
                 "who report SSI "
                 "(SSIP) are anchored, and the draws are keyed on "
@@ -11440,31 +11445,43 @@ def _require_local_income_transfer(staging_summary: dict) -> dict:
     return receipt
 
 
+def _require_summary_of_staging(staging_summary: dict, staging_sha256: str) -> None:
+    """Refuse a staging summary written with another staging H5.
+
+    Every staging check here reads the summary, so its evidence has to be about
+    the file in use. The staging builder records that file's digest in it.
+    """
+
+    output = staging_summary.get("output")
+    recorded = output.get("sha256") if isinstance(output, dict) else None
+    if recorded != staging_sha256:
+        raise SystemExit(
+            "The staging summary describes another file: it records a staging H5 "
+            f"with sha256 {recorded}, and the one in use has {staging_sha256}. "
+            "Use the summary the staging builder wrote with this file, or re-run "
+            "staging (tools/build_us_acs_multispine_base.py)."
+        )
+
+
 def _require_local_dependent_income(staging_summary: dict) -> dict:
     """The staging dependent income receipt, or refuse the staging run.
 
     Staging sets the drawn income of ACS dependents aged 15 and over to their
     own answers and gates the result before writing the H5. A summary without
-    the receipt and a passing gate comes from a run before that step, whose
-    dependents still hold their draws, while this release's limitations say
-    they don't.
+    the current rule's receipt and a passing gate comes from an earlier run,
+    whose dependents still hold their draws, while this release's limitations
+    say they don't.
     """
 
-    receipt = staging_summary.get(ACS_LOCAL_DEPENDENT_INCOME_KEY)
-    gate = staging_summary.get(f"{ACS_LOCAL_DEPENDENT_INCOME_KEY}_gate")
-    if (
-        not isinstance(receipt, dict)
-        or type(receipt.get("dependents_15_plus")) is not int
-        or not isinstance(gate, dict)
-        or gate.get("passed") is not True
-    ):
+    failures = acs_local_dependent_income_record_failures(staging_summary)
+    if failures:
         raise SystemExit(
             "The staging summary records no passing ACS dependent income step: "
             "dependents aged 15 and over would keep income drawn from the donor "
-            "in place of their own answers. Re-run staging "
+            f"in place of their own answers. {' '.join(failures)} Re-run staging "
             "(tools/build_us_acs_multispine_base.py) with the current builder."
         )
-    return receipt
+    return staging_summary[ACS_LOCAL_DEPENDENT_INCOME_KEY]
 
 
 def _require_local_ssi_disability(staging_summary: dict) -> dict:
@@ -11859,6 +11876,7 @@ def do_finalize(args) -> None:
             "--stage calibrate first."
         )
     identity = _verify_run_identity(args)
+    _require_local_dependent_income(staging_summary)
     _require_current_calibration(identity, diagnostics, stage="finalize")
     if "target_roles_sha256" in identity:
         _verify_checkpoint_digests(args.checkpoint_dir, identity)
@@ -12801,6 +12819,7 @@ def do_package(
         )
     # Before any release directory exists: a refused smoke leaves nothing.
     staging_orchestration = _require_uncapped_staging(staging_summary)
+    _require_local_dependent_income(staging_summary)
     soi_mode = _require_recorded_soi_mode(materialize_rss)
     _require_full_rung(identity)
     _require_current_calibration(identity, diagnostics, stage="package")

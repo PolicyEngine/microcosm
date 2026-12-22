@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 
 import numpy as np
@@ -221,6 +222,70 @@ def test_refusals_count_people(column, bad, reason) -> None:
     broken = _person(15) | {column: bad}
     with pytest.raises(ValueError, match=f"^2 ACS .*{reason}"):
         income.with_acs_local_dependent_income(_frame(_person(), broken, broken))
+
+
+@pytest.mark.parametrize("age", [10, 20, 40])
+def test_an_amount_that_is_not_a_number_is_refused_and_not_read_as_blank(age) -> None:
+    """A child's blank answer passes, so text can't be read as one."""
+    role = "HEAD" if age == 40 else "DEPENDENT"
+    filer = _person(
+        40,
+        role="HEAD",
+        taxable_interest_income=20.0,
+        taxable_private_pension_income=40.0,
+        alimony_income=60.0,
+    )
+    people = [_person(age, role=role, taxable_interest_income=0.0), filer]
+    done, receipt = income.with_acs_local_dependent_income(_frame(*people))
+    problem = "1 ACS taxable_interest_income value(s) aren't numbers."
+
+    people[0]["taxable_interest_income"] = "1,000"
+    with pytest.raises(ValueError, match=re.escape(problem)):
+        income.with_acs_local_dependent_income(_frame(*people))
+
+    person = done.person.astype({"taxable_interest_income": object})
+    person.loc[0, "taxable_interest_income"] = "1,000"
+    gate = income.acs_local_dependent_income_signal_gate(
+        done.replace_tables(person=person),
+        acs_rows=np.ones(2, dtype=bool),
+        receipt=receipt,
+    )
+    assert problem in gate.failures
+
+
+def _summary(receipt, **gate) -> dict:
+    key = income.ACS_LOCAL_DEPENDENT_INCOME_KEY
+    passing = {"name": f"{key}_signal", "passed": True, "failures": []}
+    return {key: receipt, f"{key}_gate": passing | gate}
+
+
+def test_only_a_current_receipt_and_passing_gate_show_that_the_step_ran() -> None:
+    failures = income.acs_local_dependent_income_record_failures
+    _, receipt = income.with_acs_local_dependent_income(
+        _frame(_person(40, role="HEAD"))
+    )
+    # A file with no dependents is a valid one.
+    assert receipt["dependents_15_plus"] == 0
+    assert failures(json.loads(json.dumps(_summary(receipt)))) == []
+    key = income.ACS_LOCAL_DEPENDENT_INCOME_KEY
+    broken = [
+        {},
+        _summary(None),
+        _summary({}),
+        _summary({k: v for k, v in receipt.items() if k != "method"}),
+        _summary(receipt | {"method": "own_answers_v1"}),
+        _summary(receipt | {"dependents_15_plus": -1}),
+        _summary(receipt | {"dependents_15_plus": True}),
+        _summary(receipt | {"untouched_after_sha256": "f" * 64}),
+        _summary(receipt | {"untouched_before_sha256": None}),
+        {key: receipt},
+        _summary(receipt, passed=False),
+        _summary(receipt, passed="true"),
+        _summary(receipt, failures=["1 ACS dependents violate the other answer."]),
+        _summary(receipt, name="acs_local_income_transfer_signal"),
+    ]
+    for summary in broken:
+        assert failures(summary), summary
 
 
 def test_every_universe_input_is_classified_once() -> None:
@@ -450,6 +515,7 @@ def test_gate_rechecks_staging_and_ignores_non_acs_rows(row, column, bad) -> Non
 
     assert gate(pooled, receipt).passed
     assert not gate(pooled, None).passed
+    assert not gate(pooled, receipt | {"method": "own_answers_v1"}).passed
     assert not gate(pooled, receipt | {"untouched_after_sha256": "f" * 64}).passed
     pooled.loc[row, column] = bad
     assert not gate(pooled, receipt).passed
