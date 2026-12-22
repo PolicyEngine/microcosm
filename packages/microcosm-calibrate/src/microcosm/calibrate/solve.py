@@ -647,12 +647,17 @@ class _CachedTransposeCSR:
     ``@`` takes only the ``(records, 1)`` column that :func:`_apply_constraint`
     passes to every sparse operator, plain or cached, and returns a
     ``(targets, 1)`` column, which must not be changed in place. Both
-    multiplies take the column as a vector (``torch.mv``). On macOS arm64
-    that is over ten times faster than torch's sparse product with a
-    one-column matrix, with the same bytes, except that a row whose nonzero
-    sum underflows to a negative zero comes out as a positive zero. The
-    byte-for-byte tests also run on Linux x86_64, where torch sends both
-    products to MKL.
+    multiplies take the column as a vector (``torch.mv``), which on macOS
+    arm64 is over ten times faster than torch's sparse product with a
+    one-column matrix.
+
+    Where torch has no MKL, as on macOS arm64, the results have the one-column
+    product's bytes, except that a row whose nonzero sum underflows to a
+    negative zero comes out as a positive zero. Where torch multiplies through
+    Intel's MKL library, as on Linux x86_64, the two products call different
+    MKL routines, which add a row's terms in different orders, so calibrated
+    weights and loss histories move in their last bits. Anthony accepted that
+    on 2026-12-22 (#2264).
     """
 
     def __init__(self, matrix: torch.Tensor) -> None:

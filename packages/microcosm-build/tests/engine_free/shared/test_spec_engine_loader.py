@@ -93,10 +93,12 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # the seed protocol: each QRF seed site's rng_version names the installed
     # scikit-learn.
     # Multiplying the sparse constraint matrix by a vector in
-    # microcosm.calibrate.solve moves it again through its attested bytes; no
-    # draw or solve changes.
+    # microcosm.calibrate.solve moves it again through its attested bytes. No
+    # draw changes. Calibrations on macOS arm64 keep their bytes; on Linux
+    # x86_64, where torch multiplies through MKL, they move in their last bits,
+    # which Anthony accepted on 2026-12-22.
     assert first.spec_sha256 == (
-        "a0438f806ed13ff706783a655a373f422bb8fff9735c74eb6dfc976ad1c4406e"
+        "f7218c7096330a9c5e2d2b81d40f9f4f9cd6ade01a7710587eadf13830e32bbb"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

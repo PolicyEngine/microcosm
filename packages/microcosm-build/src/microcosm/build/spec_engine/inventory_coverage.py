@@ -555,10 +555,12 @@ EXPECTED_HASHES = {
     # QRF seed site's rng_version names the installed scikit-learn. No seed
     # changes.
     # Multiplying the sparse constraint matrix by a vector in
-    # microcosm.calibrate.solve moves both again through its attested bytes;
-    # no draw or solve changes.
-    "seed_map": "8df4a370d7c7473548fda2d07a701e16a5866db181482e58364e219bd204f138",
-    "seed_protocol": "67c11654304534a8319657c2c2685a9f08b4f65900f10567fdf0f30af60df50b",
+    # microcosm.calibrate.solve moves both again through its attested bytes.
+    # No draw changes. Calibrations on macOS arm64 keep their bytes; on Linux
+    # x86_64, where torch multiplies through MKL, they move in their last bits,
+    # which Anthony accepted on 2026-12-22.
+    "seed_map": "b8e14e94d41d9b85c78fd962945a5c20669f1da47a36640a682156d35d37abb9",
+    "seed_protocol": "c6e09a75b8c52d6021b663afcb7eabc809e16285f717d73e649c2996aa8004cb",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

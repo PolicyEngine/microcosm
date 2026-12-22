@@ -472,8 +472,10 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # the installed scikit-learn.
             # Multiplying the sparse constraint matrix by a vector in
             # microcosm.calibrate.solve moves it again through its attested
-            # bytes; no draw or solve changes.
-            "spec_sha256": "b660e12f432f29e09e39d6b10fa5f0d6fd88ee011c3685a6903d0c4b85d114ec",
+            # bytes. No draw changes. Calibrations on macOS arm64 keep their
+            # bytes; on Linux x86_64, where torch multiplies through MKL, they
+            # move in their last bits, which Anthony accepted on 2026-12-22.
+            "spec_sha256": "f50b9d89f9f6066406d4d8f2ded3f45c117ed9161714abe32004464190be0f69",
         },
     }
 
