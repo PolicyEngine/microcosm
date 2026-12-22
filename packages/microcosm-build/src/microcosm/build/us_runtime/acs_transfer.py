@@ -364,7 +364,9 @@ _DONOR_COMBINED_COMPONENTS: Mapping[str, tuple[str, ...]] = {
         "tax_exempt_interest_income",
         "qualified_dividend_income",
         "non_qualified_dividend_income",
-        "rental_income",
+        # ACS reports investment income. Match the survey report here,
+        # before the national base maps rent to Schedule E line 26.
+        "RNT_VAL",
         "estate_income",
     ),
 }
