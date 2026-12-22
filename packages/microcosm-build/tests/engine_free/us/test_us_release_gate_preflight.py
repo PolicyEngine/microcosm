@@ -72,7 +72,14 @@ def _load_preflight_cli():
 
 def _write_gate_failed_release_manifest(
     path: Path,
+    *,
+    recorded_opt_in: bool = False,
 ) -> tuple[list[dict[str, str]], str]:
+    """A release manifest whose base-pool receipt carries a red pool verdict.
+
+    ``recorded_opt_in`` writes the receipt as a release made before 2.1 · 4
+    did, with the build's ``allow_gate_failed_base_pool: true``.
+    """
     failure_messages = [
         "asec incidence differs",
         "puf_tax_detail incidence differs",
@@ -105,7 +112,11 @@ def _write_gate_failed_release_manifest(
                         "publication_run_id": "fixture-publication",
                         "pool_h5_sha256": "1" * 64,
                         "pool_h5_size_bytes": 123,
-                        "allow_gate_failed_base_pool": True,
+                        **(
+                            {"allow_gate_failed_base_pool": True}
+                            if recorded_opt_in
+                            else {}
+                        ),
                         "agreement_gate_reference": {
                             "passed": False,
                             "battery_status": "red",
@@ -812,22 +823,23 @@ def test__report__carried_red_pool_is_prominent_but_non_blocking(tmp_path) -> No
 
 @pytest.mark.parametrize(
     (
-        "allow_gate_failed",
+        "checks_mode",
         "status",
         "simulation_ready",
         "passed",
         "rejected",
     ),
     (
-        (False, "simulation_ready", True, True, False),
-        (True, "gate_failed", False, False, False),
-        (True, "simulation_ready", True, True, True),
+        ("enforce", "simulation_ready", True, True, False),
+        ("report", "simulation_ready", True, True, False),
+        ("report", "gate_failed", False, False, False),
+        ("enforce", "gate_failed", False, False, True),
     ),
 )
-def test__preflight_base__passes_explicit_terminal_gate_policy_to_release_loader(
+def test__preflight_base__passes_the_checks_mode_to_the_release_loader(
     monkeypatch,
     tmp_path,
-    allow_gate_failed,
+    checks_mode,
     status,
     simulation_ready,
     passed,
@@ -868,10 +880,12 @@ def test__preflight_base__passes_explicit_terminal_gate_policy_to_release_loader
         lambda path: manifest_path,
     )
 
-    def selected(path, *, allow_terminal_gate_failure):
+    def selected(path, *, checks_mode):
         assert path == manifest_path
-        assert allow_terminal_gate_failure is allow_gate_failed
+        assert checks_mode == expected_mode
         return frame, manifest, identity
+
+    expected_mode = checks_mode
 
     monkeypatch.setattr(
         preflight_module,
@@ -880,16 +894,13 @@ def test__preflight_base__passes_explicit_terminal_gate_policy_to_release_loader
     )
 
     if rejected:
-        with pytest.raises(ValueError, match="override is valid only"):
-            preflight_module._load_preflight_base(
-                base_h5,
-                allow_gate_failed_base_pool=allow_gate_failed,
-            )
+        # The loader stand-in hands over the red pool; the receipt refuses it.
+        with pytest.raises(ValueError, match="doesn't enforce its checks"):
+            preflight_module._load_preflight_base(base_h5, checks_mode=checks_mode)
         return
 
     loaded, receipt, loaded_manifest_path = preflight_module._load_preflight_base(
-        base_h5,
-        allow_gate_failed_base_pool=allow_gate_failed,
+        base_h5, checks_mode=checks_mode
     )
 
     assert loaded is frame
@@ -898,7 +909,7 @@ def test__preflight_base__passes_explicit_terminal_gate_policy_to_release_loader
     assert receipt["agreement_gate_reference"]["failure_count"] == len(failures)
 
 
-def test__preflight_base__refuses_actual_red_sidecar_without_opt_in(
+def test__preflight_base__refuses_actual_red_sidecar_under_checks_enforce(
     monkeypatch, tmp_path
 ) -> None:
     import microcosm.build.us_runtime.l0_refit_export as l0_refit_export
@@ -924,11 +935,11 @@ def test__preflight_base__refuses_actual_red_sidecar_without_opt_in(
     with pytest.raises(ValueError, match="not simulation-ready"):
         preflight_module._load_preflight_base(
             base_h5,
-            allow_gate_failed_base_pool=False,
+            checks_mode="enforce",
         )
 
 
-def test__cli__denied_pool_refuses_gate_failed_opt_in(
+def test__cli__denied_pool_is_refused_under_checks_report(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -973,7 +984,8 @@ def test__cli__denied_pool_refuses_gate_failed_opt_in(
                 str(base_h5),
                 "--selection-source-manifest",
                 str(tmp_path / "unused-selection.json"),
-                "--allow-gate-failed-base-pool",
+                "--checks",
+                "report",
             ]
         )
 
@@ -1011,9 +1023,7 @@ def test__preflight_base__refuses_denied_pool_bytes_on_generic_path(
         raising=False,
     )
     with pytest.raises(ValueError) as error:
-        release_gate_preflight._load_preflight_base(
-            base_h5, allow_gate_failed_base_pool=False
-        )
+        release_gate_preflight._load_preflight_base(base_h5, checks_mode="enforce")
     message = str(error.value)
     assert "generic base-H5 path" in message
     assert "stripped-denied-publication" in message
@@ -1052,7 +1062,7 @@ def test__preflight_base__refuses_bare_stamped_pool_before_generic_load(
     with pytest.raises(ValueError, match="pool.manifest.json is not readable"):
         preflight_module._load_preflight_base(
             base_h5,
-            allow_gate_failed_base_pool=False,
+            checks_mode="enforce",
         )
 
 
@@ -1153,7 +1163,8 @@ def test__cli__carried_red_battery_does_not_change_existing_preflight_exit(
             str(tmp_path / "base.h5"),
             "--selection-source-manifest",
             str(tmp_path / "selection.json"),
-            "--allow-gate-failed-base-pool",
+            "--checks",
+            "report",
             "--release-manifest",
             str(release_manifest),
             "--json-out",
@@ -1166,7 +1177,7 @@ def test__cli__carried_red_battery_does_not_change_existing_preflight_exit(
     assert exit_code == report.exit_code == expected_exit
     assert output.startswith("=" * 72)
     assert "CARRIED BASE-POOL AGREEMENT BATTERY: RED — 2 FAILURES" in output
-    assert "Build opt-in used: --allow-gate-failed-base-pool" in output
+    assert "opt-in" not in output
     assert f"Pool gates JSON SHA-256: {gates_sha256}" in output
     assert "Publication decision: HUMAN REVIEW REQUIRED" in output
     assert "does not alter the preflight exit code" in output
@@ -1187,7 +1198,10 @@ def test__cli__carried_red_battery_does_not_change_existing_preflight_exit(
         ]["passed"]
         is False
     )
-    assert captured["allow_gate_failed_base_pool"] is True
+    carried = payload["carried_base_pool_agreement_battery"]
+    assert "allow_gate_failed_base_pool" not in carried
+    assert "flag" not in carried
+    assert captured["checks"] == "report"
 
 
 @pytest.mark.parametrize(
@@ -1235,10 +1249,127 @@ def test__cli__release_manifest_must_match_authenticated_base_pool(
                 str(tmp_path / "base.h5"),
                 "--selection-source-manifest",
                 str(tmp_path / "selection.json"),
-                "--allow-gate-failed-base-pool",
+                "--checks",
+                "report",
                 "--release-manifest",
                 str(release_manifest),
             ]
+        )
+
+
+def test__cli__refuses_the_removed_gate_failed_pool_option(tmp_path, capsys) -> None:
+    """--allow-gate-failed-base-pool went in 2.1 · 4: --checks report reads
+    a pool whose own checks failed instead."""
+    cli = _load_preflight_cli()
+
+    with pytest.raises(SystemExit) as refused:
+        cli.main(
+            [
+                "--base-h5",
+                str(tmp_path / "base.h5"),
+                "--selection-source-manifest",
+                str(tmp_path / "selection.json"),
+                "--allow-gate-failed-base-pool",
+            ]
+        )
+
+    assert refused.value.code == 2
+    error = capsys.readouterr().err
+    assert "unrecognized arguments: --allow-gate-failed-base-pool" in error
+
+
+def test__cli__a_release_manifest_made_before_the_option_went_still_matches(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    """A release built before 2.1 · 4 records the build's opt-in in its pool
+    receipt. This preflight's receipt no longer has that key, and the two
+    still match, and the red verdict is still carried."""
+    cli = _load_preflight_cli()
+    release_manifest = tmp_path / "release_manifest.json"
+    failures, _ = _write_gate_failed_release_manifest(
+        release_manifest, recorded_opt_in=True
+    )
+    recorded = json.loads(release_manifest.read_text())["build"]["base_pool"]
+    authenticated = {
+        key: value
+        for key, value in recorded.items()
+        if key != "allow_gate_failed_base_pool"
+    }
+    report = PreflightReport(checks=(), base_pool=authenticated)
+    monkeypatch.setattr(cli, "run_preflight", lambda **kwargs: report)
+
+    exit_code = cli.main(
+        [
+            "--base-h5",
+            str(tmp_path / "base.h5"),
+            "--selection-source-manifest",
+            str(tmp_path / "selection.json"),
+            "--checks",
+            "report",
+            "--release-manifest",
+            str(release_manifest),
+        ]
+    )
+
+    assert exit_code == 0
+    output = capsys.readouterr().out
+    assert "CARRIED BASE-POOL AGREEMENT BATTERY: RED — 2 FAILURES" in output
+    assert all(failure["message"] in output for failure in failures)
+
+    # The key is left out of the comparison only; any other difference
+    # still refuses.
+    authenticated["publication_run_id"] = "another-publication"
+    with pytest.raises(ValueError, match="does not exactly match"):
+        cli.main(
+            [
+                "--base-h5",
+                str(tmp_path / "base.h5"),
+                "--selection-source-manifest",
+                str(tmp_path / "selection.json"),
+                "--checks",
+                "report",
+                "--release-manifest",
+                str(release_manifest),
+            ]
+        )
+
+
+@pytest.mark.parametrize("new_lineage", (False, True))
+def test__run_preflight__checks_skip_grades_every_check_skipped_and_loads_nothing(
+    monkeypatch, tmp_path, new_lineage
+) -> None:
+    def refuse_to_load(*args, **kwargs):
+        raise AssertionError("a run that skips its checks loaded its base")
+
+    monkeypatch.setattr(preflight_module, "_load_preflight_base", refuse_to_load)
+
+    report = preflight_module.run_preflight(
+        base_h5=tmp_path / "base.h5",
+        new_lineage=new_lineage,
+        selection_source_manifest=(
+            None if new_lineage else tmp_path / "selection.json"
+        ),
+        checks="skip",
+    )
+
+    assert report.exit_code == 0
+    assert report.base_pool is None
+    assert [check.name for check in report.checks] == [
+        "selection_carryover",
+        *(("capital_gains_tail_presence",) if new_lineage else ()),
+        "zero_support_preview",
+        "export_mass_parity_risk",
+        "smoke_probe_support",
+        "spm_composition",
+    ]
+    assert {check.status for check in report.checks} == {"SKIPPED"}
+    assert {check.details["reason"] for check in report.checks} == {
+        preflight_module.CHECKS_SKIPPED_REASON
+    }
+    assert report.to_dict()["inputs"]["checks"] == "skip"
+    with pytest.raises(ValueError, match="checks must be one of"):
+        preflight_module.run_preflight(
+            base_h5=tmp_path / "base.h5", new_lineage=True, checks="waive"
         )
 
 
@@ -1328,7 +1459,7 @@ def test__run_preflight__compiles_through_the_release_tools_default_crosswalk(
     monkeypatch.setattr(
         preflight_module,
         "_load_preflight_base",
-        lambda path, *, allow_gate_failed_base_pool: (
+        lambda path, *, checks_mode: (
             _new_lineage_frame(),
             None,
             None,
@@ -1367,7 +1498,7 @@ def test__run_preflight__an_explicit_crosswalk_replaces_the_default(
     monkeypatch.setattr(
         preflight_module,
         "_load_preflight_base",
-        lambda path, *, allow_gate_failed_base_pool: (
+        lambda path, *, checks_mode: (
             _new_lineage_frame(),
             None,
             None,
@@ -1394,7 +1525,7 @@ def test__run_preflight__records_no_crosswalk_without_a_feed(
     monkeypatch.setattr(
         preflight_module,
         "_load_preflight_base",
-        lambda path, *, allow_gate_failed_base_pool: (
+        lambda path, *, checks_mode: (
             _new_lineage_frame(),
             None,
             None,
@@ -2059,7 +2190,7 @@ def _run_synthetic_preflight(
     monkeypatch.setattr(
         preflight_module,
         "_load_preflight_base",
-        lambda path, *, allow_gate_failed_base_pool: (frame, None, None),
+        lambda path, *, checks_mode: (frame, None, None),
     )
     spec = TargetSpec(
         name="state_returns_total",

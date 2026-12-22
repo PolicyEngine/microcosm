@@ -202,7 +202,7 @@ def test_the_tool_keeps_every_gate_its_bindings_call(release) -> None:
 
 
 def test_every_stage_has_one_entry_but_the_release_checks() -> None:
-    assert len(_STAGES) == 78
+    assert len(_STAGES) == 80
     assert stage_entries(NATIONAL_RELEASE_CHECKS_STAGE) == _RELEASE_CHECKS
     for stage in _STAGES:
         if stage != NATIONAL_RELEASE_CHECKS_STAGE:
@@ -620,24 +620,29 @@ def test_only_a_full_build_cannot_go_on_without_an_entrys_outcome(
     assert part["stopped_at"] == (None if sample else _PREGNANCY_STAGE)
 
 
-def test_a_tail_register_that_never_loads_leaves_its_entry_without_an_outcome(
+def test_a_tail_list_that_does_not_load_is_a_crash_of_its_check(
     tmp_path, monkeypatch, release
 ) -> None:
-    # Review of #1635: under earlier failures a register that does not load
-    # ahead of the gate's place is one more line, under the standing prefix
-    # the owner register reads, and the build goes on; the entry has no
-    # outcome, which a full build reports as absent evidence before it writes.
+    # Review of #1635, since 2.1 · 4: the check reads the committed list
+    # itself, so a list that does not load is its check crashing. Under
+    # earlier failures that is one more line, under the standing prefix the
+    # owner register reads, and the build goes on; the entry is recorded
+    # failed with the error.
+    measured = release._qrf_tail_concentration_check
     stand_in_gates(monkeypatch, NATIONAL_PART, release)
+    monkeypatch.setitem(vars(release), "_qrf_tail_concentration_check", measured)
+
+    def unloadable(base_dataset_sha256, *, now):
+        raise ValueError("the committed list does not parse")
+
+    monkeypatch.setitem(vars(release), "us_qrf_tail_reviewed_exclusions", unloadable)
     check_run = _open(release, _args(tmp_path))
-    register = tmp_path / "qrf_tail_exclusions.json"
-    register.write_text("[]")
     failures = ["an earlier gate failed"]
     assert (
         release._record_qrf_tail_concentration_gate(
             object(),
             base_frame=object(),
-            exclusions_path=register,
-            allow_concentration=False,
+            base_dataset_sha256="0" * 64,
             terminal_gate_failures=failures,
             release_dir=tmp_path,
             telemetry=None,
@@ -645,15 +650,12 @@ def test_a_tail_register_that_never_loads_leaves_its_entry_without_an_outcome(
         )
         == []
     )
-    assert failures[-1].startswith(
+    assert failures[-1] == (
         "QRF tail concentration failed: evaluation error under earlier gate "
-        "failures: ValueError"
+        "failures: ValueError: the committed list does not parse"
     )
-    tail = "us_national_qrf_tail_concentration"
-    assert check_run.outcome(tail) is None
-    assert f"[{tail}] no outcome" in " ".join(
-        check_run.absent_evidence_lines(NATIONAL_END_STAGE)
-    )
+    outcome = check_run.outcome("us_national_qrf_tail_concentration")
+    assert outcome is not None and outcome.status is GateStatus.FAILED
 
 
 # ---------------------------------------------------------------------------
@@ -862,61 +864,76 @@ def test_the_attainment_stage_gates_through_its_entry(
     assert outcome is not None and outcome.status is expected
 
 
-def test_every_waiver_flag_waives_only_entries_declared_waivable(
-    tmp_path, release
-) -> None:
-    every_flag = _args(
-        tmp_path,
-        allow_input_mass_drift=True,
-        allow_ecps_parity_gaps=True,
-        allow_input_coverage_gaps=True,
-        allow_esi_premium_gaps=True,
-        allow_unpinned_feed=True,
-        allow_qrf_tail_concentration=True,
-    )
-    waivers = release._national_gate_waivers(every_flag)
-    assert set(waivers) == {
-        entry_id for entry_id, entry in _ENTRIES.items() if entry.waivable
-    }
-    assert waivers["us_national_esi_anchor_feed"] == [
-        "--allow-esi-premium-gaps",
+#: The run's two reviewed diagnostic settings (2.1 · 4), and the entries
+#: each waives.
+_KEPT_SETTINGS = {
+    "allow_unpinned_feed": (
         "--allow-unpinned-feed",
-    ]
+        {"us_national_ledger_feed_pin", "us_national_esi_anchor_feed"},
+    ),
+    "allow_unaged_dollar_targets": (
+        "--allow-unaged-dollar-targets",
+        {"us_national_dollar_target_aging"},
+    ),
+}
+
+
+def test_every_waivable_entry_has_a_setting_that_waives_it(tmp_path, release) -> None:
+    waivable = {entry_id for entry_id, entry in _ENTRIES.items() if entry.waivable}
+    every_setting = release._national_gate_waivers(
+        _args(tmp_path, **dict.fromkeys(_KEPT_SETTINGS, True))
+    )
+    assert set(every_setting) == waivable
+    for destination, (option, entry_ids) in _KEPT_SETTINGS.items():
+        waivers = release._national_gate_waivers(_args(tmp_path, **{destination: True}))
+        assert waivers == {entry_id: [option] for entry_id in entry_ids}
+    # The table holds those two settings and no other.
+    assert {
+        destination: (option, set(entry_ids))
+        for destination, option, entry_ids in release._NATIONAL_GATE_WAIVERS
+    } == _KEPT_SETTINGS
     assert release._national_gate_waivers(_args(tmp_path)) == {}
     # A sample build waives nothing: what it lets through, its entries declare.
     assert release._national_gate_waivers(_args(tmp_path, **_sample(tmp_path))) == {}
 
 
-_PARITY = "us_national_ecps_parity"
-_PARITY_STAGE = "national.ecps_parity"
+_ANCHOR_FEED = "us_national_esi_anchor_feed"
+_ANCHOR_FEED_STAGE = "national.esi_anchor_feed"
 
 
 @pytest.mark.parametrize("allowed", [False, True])
 def test_an_allow_flag_waives_a_failure_its_gate_measured(
     tmp_path, monkeypatch, release, allowed
 ) -> None:
-    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_ecps_parity"})
-    args = _args(tmp_path, allow_ecps_parity_gaps=allowed)
+    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_esi_anchor_feed"})
+    args = _args(tmp_path, allow_unpinned_feed=allowed)
     _open(release, args)
-    reached = pass_national_stages_before(release, _PARITY_STAGE, args)
+    reached = pass_national_stages_before(release, _ANCHOR_FEED_STAGE, args)
     if not allowed:
-        with pytest.raises(StageBlockedError, match=re.escape(f"[{_PARITY}]")):
-            release._national_check(_PARITY_STAGE, object())
+        with pytest.raises(StageBlockedError, match=re.escape(f"[{_ANCHOR_FEED}]")):
+            release._national_check(
+                _ANCHOR_FEED_STAGE, stage_evidence(_ANCHOR_FEED_STAGE)
+            )
         return
-    verdict = release._national_check(_PARITY_STAGE, object())
+    verdict = release._national_check(
+        _ANCHOR_FEED_STAGE, stage_evidence(_ANCHOR_FEED_STAGE)
+    )
     # The gate's own verdict, as the build records it.
     assert verdict == GateResult(
-        name=_SPECS["us_ecps_parity"].legacy_name,
+        name=_SPECS["us_esi_anchor_feed"].legacy_name,
         passed=False,
-        failures=("us_ecps_parity: stand-in.",),
+        failures=("us_esi_anchor_feed: stand-in.",),
     )
     pass_national_stages_before(
-        release, NATIONAL_END_STAGE, args, skip=(*reached, _PARITY_STAGE)
+        release, NATIONAL_END_STAGE, args, skip=(*reached, _ANCHOR_FEED_STAGE)
     )
     assert _end(release) is None
     part = _results(release, args)
-    assert part["run"]["waivers"] == {_PARITY: ["--allow-ecps-parity-gaps"]}
-    row = _outcomes(part)[_PARITY]
+    assert part["run"]["waivers"] == {
+        "us_national_ledger_feed_pin": ["--allow-unpinned-feed"],
+        _ANCHOR_FEED: ["--allow-unpinned-feed"],
+    }
+    row = _outcomes(part)[_ANCHOR_FEED]
     assert (row["status"], row["blocking"], row["waived"]) == ("failed", False, True)
     assert part["stopped_at"] is None
 
@@ -924,11 +941,11 @@ def test_an_allow_flag_waives_a_failure_its_gate_measured(
 def test_a_waived_failure_at_a_waiting_place_joins_no_release_line(
     tmp_path, monkeypatch, release
 ) -> None:
-    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_ecps_parity"})
+    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_esi_anchor_feed"})
     for allowed in (False, True):
-        _open(release, _args(tmp_path, allow_ecps_parity_gaps=allowed))
+        _open(release, _args(tmp_path, allow_unpinned_feed=allowed))
         checked = release._national_waiting_check(
-            _PARITY_STAGE, object(), degraded=True
+            _ANCHOR_FEED_STAGE, stage_evidence(_ANCHOR_FEED_STAGE), degraded=True
         )
         assert checked.verdict.passed is False
         assert checked.blocks is not allowed
@@ -940,17 +957,19 @@ def test_an_allow_flag_does_not_excuse_a_gate_that_could_not_measure(
 ) -> None:
     stand_in_gates(monkeypatch, NATIONAL_PART, release)
 
-    def crashes(frame):
-        raise KeyError("incumbent reference")
+    def crashes(facts):
+        raise KeyError("feed facts")
 
-    args = _args(tmp_path, allow_ecps_parity_gaps=True)
+    args = _args(tmp_path, allow_unpinned_feed=True)
     _open(release, args)
-    pass_national_stages_before(release, _PARITY_STAGE, args)
-    monkeypatch.setitem(vars(release), "_ecps_parity_gate", crashes)
+    pass_national_stages_before(release, _ANCHOR_FEED_STAGE, args)
+    monkeypatch.setitem(
+        vars(release), "us_esi_premiums_anchor_feed_mismatches", crashes
+    )
     with pytest.raises(StageBlockedError) as stopped:
-        release._national_check(_PARITY_STAGE, object())
-    assert stopped.value.blocking_gate_ids == (_PARITY,)
-    row = _outcomes(_results(release, args))[_PARITY]
+        release._national_check(_ANCHOR_FEED_STAGE, stage_evidence(_ANCHOR_FEED_STAGE))
+    assert stopped.value.blocking_gate_ids == (_ANCHOR_FEED,)
+    row = _outcomes(_results(release, args))[_ANCHOR_FEED]
     assert "evaluation_error" in row["details"]
     assert row["waived"] is False
 

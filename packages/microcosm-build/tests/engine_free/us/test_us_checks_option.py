@@ -149,6 +149,148 @@ def test_each_mode_on_each_tool(tool, mode, tmp_path, monkeypatch) -> None:
 # national: tools/build_us_fiscal_refresh_release.py
 # ---------------------------------------------------------------------------
 
+#: The national entry the case fails: one decided where it runs, before the
+#: solve, so an enforcing build stops there without writing its H5.
+_NATIONAL_FAILING_CHECK = "us_pregnancy_signal"
+_NATIONAL_FAILING_ENTRY = "us_national_pregnancy"
+_NATIONAL_FAILING_STAGE = "national.pregnancy"
+
+
+def _national_build_exit(release: ModuleType, refusal: BaseException | None) -> int:
+    """The exit code the tool, run as a script, gives a build that ends with
+    ``refusal``: its ``_run_as_script`` around a ``main`` that raises it."""
+
+    def main() -> None:
+        if refusal is not None:
+            raise refusal
+
+    original = release.main
+    release.main = main
+    try:
+        release._run_as_script()
+    except SystemExit as exited:
+        return int(exited.code)
+    except BaseException:
+        # Any other exception ends Python with exit status 1.
+        return 1
+    finally:
+        release.main = original
+    return 0
+
+
+@_mode_case("national")
+def _national_mode_case(mode, tmp_path, monkeypatch) -> None:
+    from microcosm.build.check_run import SKIPPED_CHECK_LINE, StageBlockedError
+    from test_support.microcosm_build.us_gate_shadow import (
+        load_us_gate_tool,
+        stand_in_gates,
+    )
+    from test_support.microcosm_build.us_national_gate_battery import (
+        NATIONAL_END_STAGE,
+        NATIONAL_PART,
+        NATIONAL_TEST_RELEASE_ID,
+        national_run_arguments,
+        pass_national_stages_before,
+        stage_evidence,
+    )
+
+    release = load_us_gate_tool(NATIONAL_PART)
+    for handle in ("_ACTIVE_EMITTER", "_ACTIVE_PROGRESS", "_ACTIVE_DRY_RUN"):
+        monkeypatch.setattr(release, handle, None, raising=False)
+    stand_in_gates(
+        monkeypatch, NATIONAL_PART, release, failing={_NATIONAL_FAILING_CHECK}
+    )
+    arguments = national_run_arguments(tmp_path / "out", checks=mode)
+    release._close_national_check_run()
+    check_run = release._open_national_check_run(
+        arguments, release_id=NATIONAL_TEST_RELEASE_ID
+    )
+    try:
+        assert check_run.mode == mode
+        reached = pass_national_stages_before(
+            release, _NATIONAL_FAILING_STAGE, arguments
+        )
+        if mode == "enforce":
+            # The build stops where the entry runs: no H5, exit 1.
+            with pytest.raises(StageBlockedError) as stopped:
+                release._national_check(
+                    _NATIONAL_FAILING_STAGE, stage_evidence(_NATIONAL_FAILING_STAGE)
+                )
+            assert stopped.value.blocking_gate_ids == (_NATIONAL_FAILING_ENTRY,)
+            assert _national_build_exit(release, stopped.value) == 1
+            part = _national_part(release, arguments)
+            assert part["run"]["mode"] == "enforce"
+            assert part["stopped_at"] == _NATIONAL_FAILING_STAGE
+            return
+        verdict = release._national_check(
+            _NATIONAL_FAILING_STAGE, stage_evidence(_NATIONAL_FAILING_STAGE)
+        )
+        with pytest.MonkeyPatch.context() as stages_after:
+            stand_in_gates(stages_after, NATIONAL_PART, release)
+            pass_national_stages_before(
+                release,
+                NATIONAL_END_STAGE,
+                arguments,
+                skip={*reached, _NATIONAL_FAILING_STAGE},
+            )
+            failures = [
+                *check_run.absent_evidence_lines(NATIONAL_END_STAGE),
+                *release._reported_national_failures(),
+            ]
+            written_lines, blocked = release._decide_national_checks(
+                stage_evidence(NATIONAL_END_STAGE)
+            )
+        assert written_lines == []
+        part = _national_part(release, arguments)
+        assert part["run"]["mode"] == mode
+        assert part["finished"] is True
+        assert part["stopped_at"] is None
+        if mode == "report":
+            # Every stage runs, so the build writes every file; its failure
+            # joins the build's failures and the run names its block: exit 3.
+            assert not verdict.passed
+            assert failures == [
+                f"[{_NATIONAL_FAILING_ENTRY}] {_NATIONAL_FAILING_CHECK}: stand-in."
+            ]
+            assert blocked is not None
+            assert blocked.blocking_gate_ids == (_NATIONAL_FAILING_ENTRY,)
+            refusal = release._BuildFailedReleaseGatesError(failures, blocked=blocked)
+            assert _national_build_exit(release, refusal) == 3
+            statuses = {stage["stage"]: stage["status"] for stage in part["stages"]}
+            assert statuses[_NATIONAL_FAILING_STAGE] == "failed"
+            assert {
+                status
+                for stage, status in statuses.items()
+                if stage != _NATIONAL_FAILING_STAGE
+            } == {"passed"}
+        else:
+            # No entry runs, so nothing fails and nothing blocks: exit 0, and
+            # the build records that it skipped its checks.
+            assert verdict.failures == (SKIPPED_CHECK_LINE,)
+            assert failures == []
+            assert blocked is None
+            assert _national_build_exit(release, None) == 0
+            assert part["stages"] == []
+            # The record's settings are the build's arguments of these names.
+            assert "checks" in release.US_BUILD_RECORD_SETTINGS
+            assert arguments.checks == "skip"
+    finally:
+        release._close_national_check_run()
+
+
+def _national_part(release: ModuleType, arguments: argparse.Namespace) -> dict:
+    """The national part's record in the results file the run wrote,
+    validated against the results schema."""
+
+    import json
+
+    from microcosm.diagnostics.check_results import CheckResultsV1
+
+    document = json.loads(release._national_check_results_path(arguments).read_text())
+    CheckResultsV1.model_validate(document)
+    (part,) = document["parts"]
+    return part
+
 
 # ---------------------------------------------------------------------------
 # local-area: tools/build_us_acs_local_release.py
@@ -158,3 +300,84 @@ def test_each_mode_on_each_tool(tool, mode, tmp_path, monkeypatch) -> None:
 # ---------------------------------------------------------------------------
 # preflight: tools/preflight_us_release_gates.py
 # ---------------------------------------------------------------------------
+
+#: The preflight check the case fails. The preflight opens no check run of
+#: its own until 2.1 · 3; its case drives the tool's ``main`` with this check
+#: standing in as failed and the others as passed.
+_PREFLIGHT_FAILING_CHECK = "capital_gains_tail_presence"
+
+
+@_mode_case("preflight")
+def _preflight_mode_case(mode, tmp_path, monkeypatch) -> None:
+    import json
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from microcosm.build.us_runtime import release_gate_preflight
+    from microcosm.build.us_runtime.spm_composition import CheckResult
+
+    tool = _load_tool("preflight_us_release_gates")
+    loaded: list[str] = []
+
+    def load_base(path, *, checks_mode):
+        loaded.append(checks_mode)
+        return SimpleNamespace(n=lambda entity: 1), None, None
+
+    def stand_in(name: str, status: str) -> Callable[..., CheckResult]:
+        return lambda *args, **kwargs: CheckResult(
+            name=name,
+            status=status,
+            summary="stand-in",
+            failures=("stand-in failure",) if status == "FAIL" else (),
+        )
+
+    monkeypatch.setattr(release_gate_preflight, "_load_preflight_base", load_base)
+    monkeypatch.setattr(
+        release_gate_preflight,
+        "check_capital_gains_tail_presence",
+        stand_in(_PREFLIGHT_FAILING_CHECK, "FAIL"),
+    )
+    monkeypatch.setattr(
+        release_gate_preflight,
+        "check_smoke_probe_support",
+        stand_in("smoke_probe_support", "PASS"),
+    )
+    monkeypatch.setattr(
+        release_gate_preflight,
+        "check_spm_composition",
+        stand_in("spm_composition", "PASS"),
+    )
+    monkeypatch.setattr(
+        release_gate_preflight,
+        "selected_household_ids",
+        lambda frame, mask: np.array([1]),
+    )
+    report_path = tmp_path / "preflight.json"
+
+    exit_code = tool.main(
+        [
+            "--base-h5",
+            str(tmp_path / "base.h5"),
+            "--new-lineage",
+            "--checks",
+            mode,
+            "--json-out",
+            str(report_path),
+        ]
+    )
+
+    payload = json.loads(report_path.read_text())
+    statuses = {check["name"]: check["status"] for check in payload["checks"]}
+    assert payload["inputs"]["checks"] == mode
+    if mode == "skip":
+        # Nothing is loaded or graded, and the run exits 0.
+        assert loaded == []
+        assert exit_code == 0
+        assert set(statuses.values()) == {"SKIPPED"}
+        return
+    # Both grade every check and exit 1 on the failure; they differ only in
+    # the pool they read (test_us_release_gate_preflight.py).
+    assert loaded == [mode]
+    assert exit_code == 1
+    assert statuses[_PREFLIGHT_FAILING_CHECK] == "FAIL"
