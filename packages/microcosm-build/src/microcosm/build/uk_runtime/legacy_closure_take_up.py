@@ -76,7 +76,7 @@ from microcosm.build.uk_runtime.uc_capital_coherence import (
     _benunit_households,
     _household_to_benunit_weights,
 )
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 
 __all__ = [
     "LEGACY_BENEFITS",
@@ -311,7 +311,7 @@ def assign_uc_claim_at_legacy_closure(
             f"{LEGACY_CLOSURE_BUILD_PERIOD}, but the frame's period is {period!r}."
         )
     person = frame.table("person")
-    benunit = frame.table("benunit").copy()
+    benunit = copy_for_pandas_writes(frame.table("benunit"))
     household = frame.table("household")
     if LEGACY_CLOSURE_OUTPUT in benunit.columns:
         raise ValueError(
@@ -359,9 +359,9 @@ def assign_uc_claim_at_legacy_closure(
     flag = ~drawn | claims_anyway | (uniforms < probability)
     benunit[LEGACY_CLOSURE_OUTPUT] = flag
     result = uk_national_frame(
-        person=person.copy(),
+        person=person,
         benunit=benunit,
-        household=household.copy(),
+        household=household,
         time_period=uk_time_period(frame),
         weight_kind=uk_household_weight_kind(frame),
         household_weights=household_weights.values,

@@ -1,16 +1,19 @@
-"""The SSI and Medicaid take-up step's engine runs with policyengine-us, in
-this process and in the shared worker pool (tracker task 2.5 · 2).
+"""The take-up steps' engine runs with policyengine-us, in this process and
+in the shared worker pool (tracker tasks 2.5 · 2 and 3.1 · 5).
 
 Before materialize's chunks, ``_with_local_ssi_medicaid_take_up``
 (``tools/build_us_acs_local_release.py``) runs policyengine-us four times:
 December ``uncapped_ssi`` and ``is_medicaid_eligible`` over the donor
 households, then over the ACS households, the second with the SSI take-up the
-step has just assigned. With materialize's request to plan each run's pool
-when it starts, each run's household batches run in spawned pool workers of
-the national release tool's pooled runner (tracker task 3.1 · 4a), each
-loading policyengine-us and the national release tool itself. Two workers
-must give the serial step's engine values,
-assignment file, assignment digest and take-up columns, byte for byte.
+step has just assigned. ``_with_local_aca_take_up`` then runs the national
+release tool's ACA source-input run twice, over the donor households and
+then the ACS households, in the same context (``_TakeUpEngineRuns``). With
+materialize's request to plan each run's pool when it starts, each run's
+household batches run in spawned pool workers of the national release tool's
+pooled runner (tracker tasks 3.1 · 4a and 3.1 · 5), each loading
+policyengine-us and the national release tool itself. Two workers must give
+the serial steps' engine values and tables, assignment files, assignment
+digests and take-up columns, byte for byte.
 ``engine_free/us/test_us_acs_local_take_up_pool.py`` checks the same over
 more batches and worker counts with a stand-in engine.
 
@@ -28,6 +31,10 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 
+from microcosm.build.us_runtime.acs_local_aca_take_up import (
+    ACS_LOCAL_ACA_PRICE_RESPONSE_COLUMNS,
+    ACS_LOCAL_ACA_TAKE_UP_COLUMNS,
+)
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
@@ -43,6 +50,16 @@ from test_support.microcosm_build.worker_pool_identity import (
 
 SSI = "takes_up_ssi_if_eligible"
 MEDICAID = "takes_up_medicaid_if_eligible"
+ACA_TAKE_UP = "takes_up_aca_if_eligible"
+ACA_UNSUBSIDIZED = "takes_up_unsubsidized_aca_marketplace"
+ACA_RATIO = "selected_marketplace_plan_benchmark_ratio"
+CMS = "cms_aca_aptc_recipients_by_state"
+UNSUBSIDIZED_TABLE = "cms_aca_unsubsidized_consumers_by_state"
+#: The engine's defaults of the ACA price-response inputs, which the donor
+#: rows store, as a national release does.
+_PRICE_RESPONSE_DEFAULTS = dict(
+    zip(ACS_LOCAL_ACA_PRICE_RESPONSE_COLUMNS, (-1.0, 1.0, 0.0, 0.0), strict=True)
+)
 
 #: (household_id, state_fips, ACS household): three donor households of one
 #: person, then four ACS households of two.
@@ -57,10 +74,12 @@ _HOUSEHOLDS = (
 )
 #: (household_id, age, employment income, HINS4, donor SSI and Medicaid
 #: take-up): people with no earnings and people with some, children,
-#: working-age adults and people over 65.
+#: working-age adults and people over 65. Donor household 2's earner and ACS
+#: household 6's are eligible for a premium tax credit, so the ACA runs give
+#: each group a benchmark premium.
 _PERSONS = (
     (1, 71, 0.0, None, True, True),
-    (2, 34, 18_000.0, None, False, True),
+    (2, 34, 40_000.0, None, False, True),
     (3, 9, 0.0, None, False, True),
     (4, 72, 0.0, 1.0, None, None),
     (4, 68, 9_000.0, 2.0, None, None),
@@ -100,12 +119,40 @@ def _frame() -> Frame:
             ),
             SSI: pd.Series([row[4] for row in _PERSONS], dtype=object),
             MEDICAID: pd.Series([row[5] for row in _PERSONS], dtype=object),
+            # No one reports Marketplace coverage or employer coverage, so
+            # the ACA step's eligible pool rests on the engine alone.
+            "has_marketplace_health_coverage_at_interview": False,
+            "has_esi": False,
         }
     )
     tables = {"person": person}
     for entity in ("tax_unit", "spm_unit", "family", "marital_unit"):
         ids = np.unique(person[f"person_{entity}_id"].to_numpy())
         tables[entity] = pd.DataFrame({f"{entity}_id": ids})
+    # One tax unit per household: the donor units store the ACA inputs, the
+    # ACS units hold them missing, for the ACA step to assign.
+    tax_unit = tables["tax_unit"]
+    acs_unit = np.asarray(
+        [acs_household[unit // 10] for unit in tax_unit["tax_unit_id"]]
+    )
+    tax_unit[spine_column("tax_unit")] = np.where(
+        acs_unit, ACS_2024_1YR_SPINE, ASEC_PUF_DONOR_SPINE
+    )
+    donor_values = {
+        ACA_TAKE_UP: [True, False, True],
+        ACA_UNSUBSIDIZED: [False, True, False],
+        ACA_RATIO: [1.0, 0.8, 1.0],
+        **{
+            column: [default] * 3
+            for column, default in _PRICE_RESPONSE_DEFAULTS.items()
+        },
+    }
+    for column in ACS_LOCAL_ACA_TAKE_UP_COLUMNS:
+        stored = iter(donor_values[column])
+        tax_unit[column] = pd.Series(
+            [np.nan if acs else next(stored) for acs in acs_unit],
+            dtype=object if column in (ACA_TAKE_UP, ACA_UNSUBSIDIZED) else float,
+        )
     households = np.asarray([row[0] for row in _HOUSEHOLDS], dtype=np.int64)
     acs_households = np.asarray([row[2] for row in _HOUSEHOLDS])
     tables["household"] = pd.DataFrame(
@@ -141,8 +188,23 @@ def _targets() -> dict:
     }
 
 
+def _aca_targets() -> dict:
+    """State counts of ACA takers for the ACA step: one taker per state for
+    the premium tax credit and none unsubsidized."""
+
+    return {
+        "target_tables": {
+            name: pd.DataFrame(
+                {"state_fips": ["06", "36", "48"], "target": [value] * 3}
+            )
+            for name, value in ((CMS, 1.0), (UNSUBSIDIZED_TABLE, 0.0))
+        }
+    }
+
+
 class _Step:
-    """The tool's take-up step, recording each engine run's values."""
+    """The tool's take-up steps in one context, recording each engine run's
+    values and tables."""
 
     def __init__(self, monkeypatch, tmp_path) -> None:
         self.module = load_tool_module()
@@ -162,6 +224,7 @@ class _Step:
             ),
         )
         self.values: list[np.ndarray] = []
+        self.aca_tables: list[pd.DataFrame] = []
         self.frame = _frame()
         own = self.module.with_acs_local_ssi_medicaid_take_up
 
@@ -173,6 +236,13 @@ class _Step:
         monkeypatch.setattr(
             self.module, "with_acs_local_ssi_medicaid_take_up", recording
         )
+        own_aca = self.module.with_acs_local_aca_take_up
+
+        def recording_aca(frame, **options):
+            options["aca_tax_units"] = self._recorded_tables(options["aca_tax_units"])
+            return own_aca(frame, **options)
+
+        monkeypatch.setattr(self.module, "with_acs_local_aca_take_up", recording_aca)
 
     def _recorded(self, function):
         """``function``, recording the values it returns in the step's
@@ -187,37 +257,62 @@ class _Step:
 
         return call
 
-    def run(self, *, label: str, workers=None) -> tuple[dict, dict]:
+    def _recorded_tables(self, function):
+        """``function``, recording the ACA tax-unit table it returns."""
+
+        def call(mask, columns, tables):
+            table = function(mask, columns, tables)
+            self.aca_tables.append(table.copy())
+            return table
+
+        return call
+
+    def run(self, *, label: str, workers=None) -> tuple[dict, dict, dict]:
         self.values = []
+        self.aca_tables = []
         self.frame = _frame()
         batch_parent = self.tmp_path / f"batches-{label}"
-        result, receipt = self.module._with_local_ssi_medicaid_take_up(
-            self.frame,
-            seed=5,
-            targets=_targets(),
+        engine = self.module._TakeUpEngineRuns(
             summary_path=self.summary,
             hh_chunk=_HH_CHUNK,
             workers=workers,
             batch_parent=batch_parent,
         )
+        result, receipt = self.module._with_local_ssi_medicaid_take_up(
+            self.frame, seed=5, targets=_targets(), engine=engine
+        )
+        result, aca_receipt = self.module._with_local_aca_take_up(
+            result, seed=5, targets=_aca_targets(), engine=engine
+        )
         assert not batch_parent.exists(), label
         path = self.tmp_path / f"assignment-{label}.npz"
         self.module._write_ssi_medicaid_take_up(result, path)
+        aca_path = self.tmp_path / f"aca-assignment-{label}.npz"
+        self.module._write_aca_take_up(result, aca_path)
         person = result.table("person")
         outputs = {
             "engine_values": list(self.values),
             "assignment_file": path.read_bytes(),
             "assigned_sha256": receipt["assigned_sha256"],
             "take_up": person[["person_id", SSI, MEDICAID]],
+            "aca_engine_tables": list(self.aca_tables),
+            "aca_assignment_file": aca_path.read_bytes(),
+            "aca_assigned_sha256": aca_receipt["assigned_sha256"],
+            "aca_take_up": result.table("tax_unit")[
+                ["tax_unit_id", *ACS_LOCAL_ACA_TAKE_UP_COLUMNS]
+            ],
         }
-        return outputs, receipt
+        return outputs, receipt, aca_receipt
 
 
 def test_pooled_take_up_runs_give_the_serial_values_and_assignment_with_the_real_engine(
     monkeypatch, tmp_path
 ) -> None:
+    """Both steps in one context: two pool workers give the serial steps'
+    engine values, ACA tables, assignments and digests, byte for byte, and
+    every run, the ACA step's two included, runs in the pool."""
     step = _Step(monkeypatch, tmp_path)
-    serial, _receipt = step.run(label="serial")
+    serial, _receipt, _aca_receipt = step.run(label="serial")
     uncapped_donor, eligible_donor, uncapped_acs, eligible_acs = serial["engine_values"]
     # The engine found SSI candidates and Medicaid-eligible persons in both
     # views, so the comparison is not of zeros.
@@ -225,6 +320,12 @@ def test_pooled_take_up_runs_give_the_serial_values_and_assignment_with_the_real
     assert uncapped_acs.dtype == np.float64 and (uncapped_acs > 0).any()
     assert eligible_donor.dtype == np.bool_ and eligible_donor.any()
     assert eligible_acs.dtype == np.bool_ and eligible_acs.any()
+    # The engine's ACA tables over the donor tax units, then the ACS ones,
+    # with each unit's benchmark premium.
+    donor_table, acs_table = serial["aca_engine_tables"]
+    assert sorted(donor_table["tax_unit_id"]) == [10, 20, 30]
+    assert sorted(acs_table["tax_unit_id"]) == [40, 50, 60, 70]
+    assert (donor_table["slcsp"] > 0).any() and (acs_table["slcsp"] > 0).any()
 
     # The materialize stage's request to plan each run's pool when it starts
     # (tracker task 3.1 · 2).
@@ -233,12 +334,17 @@ def test_pooled_take_up_runs_give_the_serial_values_and_assignment_with_the_real
         total_memory_bytes=64 * 2**30,
         usable_cores=8,
     )
-    pooled, receipt = step.run(label="pooled", workers=planning)
+    pooled, receipt, aca_receipt = step.run(label="pooled", workers=planning)
     engine_runs = receipt["engine_prepass"].get("engine_runs")
     assert engine_runs is not None
     assert [entry["plan"]["mode"] for entry in engine_runs] == ["pooled"] * 4
     assert [entry["batches"] for entry in engine_runs] == [2, 2, 2, 2]
-    for entry in engine_runs:
+    aca_runs = aca_receipt["engine_prepass"].get("engine_runs")
+    assert aca_runs is not None
+    assert [entry["run"] for entry in aca_runs] == ["aca_source_inputs"] * 2
+    assert [entry["plan"]["mode"] for entry in aca_runs] == ["pooled"] * 2
+    assert [entry["batches"] for entry in aca_runs] == [2, 2]
+    for entry in [*engine_runs, *aca_runs]:
         assert entry["pool"]["units_completed"] == 2
         assert entry["pool"]["worker_starts"] >= 1
     assert canonical_result_bytes(pooled) == canonical_result_bytes(serial)
@@ -336,10 +442,13 @@ class _SnapStep:
 
         def recording(frame, **options):
             share = options["benefit_month_share"]
+            unit_ids = frame.table("spm_unit")["spm_unit_id"]
 
-            def call(view):
-                values = share(view)
-                self.values.append(np.array(values, copy=True))
+            def call(mask, columns):
+                # The values by SPM-unit ID, recorded in the frame's order.
+                values = share(mask, columns)
+                units = unit_ids[unit_ids.isin(values.index)]
+                self.values.append(values.reindex(units).to_numpy(copy=True))
                 return values
 
             options["benefit_month_share"] = call
@@ -354,10 +463,12 @@ class _SnapStep:
             _snap_frame(),
             seed=5,
             targets=_snap_targets(),
-            summary_path=self.summary,
-            hh_chunk=_HH_CHUNK,
-            workers=workers,
-            batch_parent=batch_parent,
+            engine=self.module._TakeUpEngineRuns(
+                summary_path=self.summary,
+                hh_chunk=_HH_CHUNK,
+                workers=workers,
+                batch_parent=batch_parent,
+            ),
         )
         assert not batch_parent.exists(), label
         path = self.tmp_path / f"snap-assignment-{label}.npz"
@@ -403,6 +514,7 @@ def test_pooled_snap_runs_give_the_serial_month_shares_and_assignment_with_the_r
     pooled, receipt = step.run(label="pooled", workers=planning)
     engine_runs = receipt["engine_prepass"].get("engine_runs")
     assert engine_runs is not None
+    assert [entry["run"] for entry in engine_runs] == ["snap_eligibility"] * 2
     assert [entry["plan"]["mode"] for entry in engine_runs] == ["pooled"] * 2
     assert [entry["batches"] for entry in engine_runs] == [2, 2]
     assert [entry["spm_units"] for entry in engine_runs] == [3, 5]

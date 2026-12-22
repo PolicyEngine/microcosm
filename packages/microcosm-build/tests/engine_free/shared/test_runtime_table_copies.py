@@ -140,41 +140,6 @@ _UK_TABLE_NAMES = {
 
 #: UK functions that still copy, under the conversion that removes the copies.
 _UK_WAITING: dict[str, frozenset[str]] = {
-    "survey and take-up steps": frozenset(
-        {
-            "carers_allowance_take_up.redraw_carers_allowance_take_up",
-            "child_benefit_take_up.redraw_child_benefit_take_up",
-            "childcare_copy_take_up.redraw_childcare_copy_take_up",
-            "frs_aging._lend_household_keys",
-            "frs_annual_income.add_frs_annual_income_spells",
-            "frs_council_tax.UKScottishCouncilTaxLevelStageTransform.__call__",
-            "frs_council_tax.add_frs_council_tax",
-            "frs_disability.add_frs_disability",
-            "frs_education.add_frs_education",
-            "frs_education_grants.add_frs_education_grant_split",
-            "frs_employment.add_frs_employment",
-            "frs_household_draws.add_frs_household_draws",
-            "frs_legacy_proxies.add_frs_legacy_proxies",
-            "frs_person_draws.add_frs_person_draws_with_receipt",
-            "frs_relationships.add_frs_relationships",
-            "frs_take_up.add_frs_take_up",
-            "legacy_closure_take_up.assign_uc_claim_at_legacy_closure",
-            "pension_credit_take_up.redraw_pension_credit_take_up",
-            "pip_points.store_pip_points",
-            "private_school_attendance.store_private_school_attendance",
-            "student_loans.assign_student_loan_plans",
-            "trading_allowance_receipts.store_trading_allowance_claim_status",
-            "tv_licence_holding.assign_tv_licence_holding",
-            "uc_capital_coherence.cohere_uc_capital",
-            "uc_deduction_attributes.assign_uc_deduction_attributes",
-            "uc_housing_costs_claim.assign_uc_housing_costs_claim",
-            "uc_limited_capability.assign_uc_limited_capability",
-            "uc_new_claimant_draw.assign_uc_new_claimant_draw",
-            "uc_reporter_redraw._materialize_screen_inputs",
-            "uc_reporter_redraw.redraw_spi_reported_uc",
-            "uc_take_up.redraw_uc_take_up",
-        }
-    ),
     "imputation steps": frozenset(
         {
             "aps_occupation.UKAPSOccupationStageTransform.__call__",

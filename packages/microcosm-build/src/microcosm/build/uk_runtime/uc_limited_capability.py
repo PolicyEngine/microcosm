@@ -98,7 +98,12 @@ from microcosm.build.uk_runtime.receipt_counts import (
     support_band,
 )
 from microcosm.build.uk_runtime.uc_take_up import UC_TAKE_UP_YOUNG_AGES
-from microcosm.frame import Frame, MassChangeRecord
+from microcosm.frame import (
+    Frame,
+    MassChangeRecord,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 __all__ = [
     "UC_LIMITED_CAPABILITY_OUTPUTS",
@@ -294,6 +299,7 @@ def _bool(values: object, name: str, count: int) -> np.ndarray:
     return array.astype(bool)
 
 
+@fragmentation_warnings_silenced()
 def assign_uc_limited_capability(
     frame: Frame, *, engine_answers: Mapping[str, object]
 ) -> UKUCLimitedCapabilityResult:
@@ -304,8 +310,8 @@ def assign_uc_limited_capability(
     """
 
     validate_uk_national_frame(frame)
-    person = frame.table("person").copy()
-    household = frame.table("household").copy()
+    person = copy_for_pandas_writes(frame.table("person"))
+    household = frame.table("household")
     for output in UC_LIMITED_CAPABILITY_OUTPUTS:
         if output in person.columns:
             raise ValueError(
@@ -780,7 +786,7 @@ def assign_uc_limited_capability(
     )
     result = uk_national_frame(
         person=person,
-        benunit=frame.table("benunit").copy(),
+        benunit=frame.table("benunit"),
         household=household,
         time_period=uk_time_period(frame),
         weight_kind=uk_household_weight_kind(frame),
