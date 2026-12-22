@@ -13,6 +13,7 @@
         "target_role": "calibration",
         "entity": "person",
         "measure": "people",
+        "family": "demography",
         "period_match_policy": "exact",
         "assertion_policy": "observed_only",
         "fit_tolerance": "0.02"
@@ -23,7 +24,7 @@
         "decided_on": "2026-12-07",
         "words": "Adopt as written",
         "scope": "BE-MC6",
-        "note": "BE-MC6 sets the method and the 2% tolerance, for ages at 1 January 2026. Under d4540 (2026-12-22) Max typed 'model year: your call', and the Belgium session chose 2025. These rows still target 2026. The change that moves them to 2025 replaces this group."
+        "note": "BE-MC6 sets the gates and the 2% demography tolerance. The 2026 year comes from BE-MC0 (d1902). Under d4540 (2026-12-22) Max typed 'model year: your call', and the Belgium session chose 2025, which replaces that year. These rows still target 2026. The change that moves them to 2025 replaces this group."
       },
       "review": null,
       "rows": [
@@ -130,6 +131,7 @@
         "target_role": "pre_calibration",
         "entity": "person",
         "measure": "people",
+        "family": "geography_support",
         "assertion_policy": "observed_only",
         "precal_use": "atomic_geography_support"
       },
@@ -2416,6 +2418,7 @@
         "target_role": "pre_calibration",
         "entity": "person",
         "measure": "people",
+        "family": "demography",
         "period_match_policy": "exact",
         "assertion_policy": "observed_only",
         "fact_aggregation": "time_mean"

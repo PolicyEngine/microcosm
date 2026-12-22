@@ -9,12 +9,15 @@ approve anything.
 Invariants:
 
 - Every active or unexempted reference row of the package is on the list, and
-  every listed row is active, unexempted and unchanged. This holds for each
-  file as committed and for every profile view a run can select.
+  every listed row is active, unexempted and equal to its entry in the fields
+  compared here. This holds for each file as committed and for every profile
+  view a run can select.
 - No profile, selected or not, sets a field that says who decided a row.
 - An unrelated activation gap doesn't silence the guard.
 - Each group's record names the decision its status cites, and its decider.
-- A new permission needs two edits: the list, and the counts pinned here.
+- Permission under another resource, card row, status or target needs two edits:
+  the list, and the groups and counts pinned here. Swapping a listed row for
+  another with the same purpose needs only the first.
 
 The guard can't show that a decision was made. CI sees neither the decision
 queue nor the review files. It shows that each row matches a record that a
@@ -55,7 +58,8 @@ MESSAGE = (
 DECISION_FIELDS = ("method_card_row", "method_card_status", "policy_year_decision")
 # Every top-level field of a row is part of its purpose except these. The first
 # six are compared separately, metadata only where a check names the field. The
-# last five are labels, which this guard doesn't compare.
+# last four are labels, which this guard doesn't compare. ``family`` isn't one:
+# the 2% demography gate in ``checks.json`` picks its rows by family.
 _OUTSIDE_PURPOSE = frozenset(
     {
         "name",
@@ -64,7 +68,6 @@ _OUTSIDE_PURPOSE = frozenset(
         "value_operands",
         "period",
         "filter",
-        "family",
         "category_id",
         "hierarchy",
         "notes",
@@ -78,6 +81,12 @@ _PURPOSE_METADATA = (
     "precal_use",
     "fact_aggregation",
     "fit_tolerance",
+    # The compiler reads these to give a count to another place. No listed row
+    # has one.
+    "geography_level",
+    "geography_id",
+    "geography_id_aliases",
+    "composed_from_level",
 )
 
 POPULATION = "statbel_population_by_region_sex_age__be1__male__a0_17"
@@ -432,26 +441,78 @@ def test_packaged_rows_are_the_decided_rows(spec, decided):
     assert len(active) == 584, MESSAGE
 
 
+def _permissions(decided):
+    # A list, so that a second group can't hide behind another with its key.
+    return [
+        (
+            group["resource"],
+            group["status"],
+            group["card_row"],
+            group["purpose"]["contract_target_id"],
+            len(group["rows"]),
+        )
+        for group in decided["decisions"]
+    ]
+
+
+_PERMITTED = [
+    (
+        "target_references",
+        "adopted_d3517",
+        "BE-MC6",
+        "statbel_population_by_region_sex_age",
+        18,
+    ),
+    (
+        "precal_references",
+        "adopted_d1902",
+        "BE-MC12",
+        "statbel_population_by_commune",
+        565,
+    ),
+    ("mass_references", "adopted_d1902", "BE-MC11", "national_population", 1),
+]
+
+
 def test_permissions_are_pinned_here_too(decided):
-    permitted = collections.Counter()
-    for group in decided["decisions"]:
-        permitted[group["resource"], group["status"]] += len(group["rows"])
-    assert permitted == {
-        ("target_references", "adopted_d3517"): 18,
-        ("precal_references", "adopted_d1902"): 565,
-        ("mass_references", "adopted_d1902"): 1,
-    }, MESSAGE
+    assert _permissions(decided) == _PERMITTED, MESSAGE
+
+
+def test_swapped_permission_moves_the_pins(spec, decided):
+    # The list alone can trade a commune row for a pension row and keep every
+    # count per resource and status.
+    _switch_on(spec, "precal_references", PENSION, "adopted_d1902")
+    pension = _row(spec, "precal_references", PENSION)
+    pension["metadata"]["method_card_row"] = "BE-MC12"
+    _exempt(spec, "precal_references", COMMUNE, "parked_for_test")
+    communes = _group(decided, "precal_references")
+    communes["rows"] = [row for row in communes["rows"] if row["name"] != COMMUNE]
+    entry = {
+        "name": PENSION,
+        "selector_sha256": generator.selector_digest(pension),
+        "filter": pension.get("filter"),
+    }
+    decided["decisions"].append(
+        {
+            **communes,
+            "period": pension["period"],
+            "purpose": _purpose(pension),
+            "rows": [entry],
+        }
+    )
+    assert undecided(spec, decided) == []
+    assert _permissions(decided) != _PERMITTED
 
 
 def test_packaged_records_hold_up(decided):
-    assert {
-        (group["resource"], group["decision"]["scope"]): record_problems(group)
+    assert [
+        (group["resource"], group["decision"]["scope"], record_problems(group))
         for group in decided["decisions"]
-    } == {
-        ("target_references", "BE-MC6"): [],
-        ("precal_references", "BE-MC12"): [],
-        ("mass_references", "BE-MC11"): [],
-    }
+    ] == [
+        ("target_references", "BE-MC6", []),
+        ("precal_references", "BE-MC12", []),
+        ("mass_references", "BE-MC11", []),
+    ]
     for group in decided["decisions"]:
         assert group["decision"]["scope"] == group["card_row"]
 
@@ -598,16 +659,18 @@ def test_swapped_names_are_refused(spec, decided):
 
 
 @pytest.mark.parametrize(
-    ("selector_too", "kinds"),
+    ("on_row", "on_selector", "kinds"),
     [
-        pytest.param(False, ["period"], id="row"),
-        pytest.param(True, ["facts", "period"], id="row_and_selector"),
+        pytest.param(True, False, ["period"], id="row"),
+        pytest.param(False, True, ["facts", "period"], id="selector"),
+        pytest.param(True, True, ["facts", "period"], id="row_and_selector"),
     ],
 )
-def test_stale_period_is_refused(spec, decided, selector_too, kinds):
+def test_stale_period_is_refused(spec, decided, on_row, on_selector, kinds):
     row = _row(spec, "target_references", POPULATION)
-    row["period"] = 2024
-    if selector_too:
+    if on_row:
+        row["period"] = 2024
+    if on_selector:
         row["ledger_selector"]["period_value"] = 2024
     assert undecided(spec, decided) == [
         (kind, f"target_references.{POPULATION}") for kind in kinds
@@ -636,6 +699,9 @@ def test_other_fact_is_refused(spec, decided):
             "target_references", POPULATION, {"filter": "other"}, {}, id="filter"
         ),
         pytest.param(
+            "target_references", POPULATION, {"family": "caseloads"}, {}, id="family"
+        ),
+        pytest.param(
             "target_references",
             POPULATION,
             {},
@@ -656,6 +722,15 @@ def test_other_fact_is_refused(spec, decided):
             {"observation_period": 2024},
             {},
             id="new_field",
+        ),
+        *(
+            pytest.param("precal_references", COMMUNE, {}, {field: value}, id=field)
+            for field, value in (
+                ("geography_level", "commune"),
+                ("geography_id", "11002"),
+                ("geography_id_aliases", "11001"),
+                ("composed_from_level", "commune"),
+            )
         ),
     ],
 )
