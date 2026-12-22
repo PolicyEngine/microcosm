@@ -5091,8 +5091,8 @@ class _TakeUpFrameRuns:
     in a tax-unit table that the national tool's helpers set up and give
     their state take-up rates (``_new_aca_source_tax_unit_table``,
     ``_aca_source_batch_placer``, ``_with_state_take_up_rates``). An ID that
-    is not in the view is refused, as is a person or SPM unit that no batch
-    gave a value.
+    is not in the view is refused, as is a person, SPM unit or tax unit that
+    no batch gave a value or row (:meth:`_new_aca_table`).
     ``records`` holds, as run metadata, each run's name, households,
     persons, plan and wall time, for a run whose results are not by person
     also their table (``entity``) and its row count, and for a pooled run its
@@ -5215,12 +5215,10 @@ class _TakeUpFrameRuns:
             record["entity"] = entity
             record[f"{entity}s"] = int(view.n(entity))
         arguments = dict(take_up_run.arguments)
-        filled = None
         if target_tables is None:
             result, filled, place = self._new_values(run, view)
         else:
-            result = release_tool._new_aca_source_tax_unit_table(view)
-            place = release_tool._aca_source_batch_placer(result)
+            result, filled, place = self._new_aca_table(view)
             arguments["target_tables"] = target_tables
         if plan is None or plan.serial:
             run_input_batches_here(
@@ -5241,14 +5239,14 @@ class _TakeUpFrameRuns:
                 arguments=arguments,
                 record=record,
             )
-        if target_tables is not None:
-            result = release_tool._with_state_take_up_rates(result, target_tables)
-        elif not filled.all():
+        if not filled.all():
             raise RuntimeError(
                 f"The {INPUT_RUN_LABELS[run]} take-up batches returned no value "
                 f"for {int((~filled).sum()):,} of the view's {len(filled):,} "
                 f"{entity} rows."
             )
+        if target_tables is not None:
+            result = release_tool._with_state_take_up_rates(result, target_tables)
         record["wall_s"] = round(time.time() - started, 1)
         self.records.append(record)
         log(
@@ -5295,6 +5293,45 @@ class _TakeUpFrameRuns:
                 )
 
         return values, filled, place
+
+    @staticmethod
+    def _new_aca_table(
+        view,
+    ) -> tuple[pd.DataFrame, np.ndarray, Callable[[pd.DataFrame], None]]:
+        """The ACA run's tax-unit table over ``view`` before its batches run
+        (the national release tool's ``_new_aca_source_tax_unit_table``), a
+        flag per tax unit saying whether a batch gave its row, and the
+        function that writes one batch's columns into the table by tax-unit
+        ID (``_aca_source_batch_placer``, which refuses an unknown ID) and
+        sets the flags. A tax unit no batch gives a row would otherwise keep
+        the values the table starts with, as ineligible (review of PR
+        #2236)."""
+
+        import build_us_fiscal_refresh_release as release_tool
+
+        table = release_tool._new_aca_source_tax_unit_table(view)
+        place_columns = release_tool._aca_source_batch_placer(table)
+        filled = np.zeros(len(table), dtype=bool)
+        row_positions = pd.Series(
+            np.arange(len(table), dtype=np.int64),
+            index=table["tax_unit_id"].to_numpy(),
+        )
+
+        def place(batch_tax_unit: pd.DataFrame) -> None:
+            place_columns(batch_tax_unit)
+            release_tool._place_batch_values_by_id(
+                filled,
+                row_positions,
+                batch_tax_unit["tax_unit_id"].to_numpy(),
+                True,
+                unknown_ids_message=(
+                    f"A {INPUT_RUN_LABELS[ACA_SOURCE_INPUT_RUN]} take-up batch "
+                    "returned tax_unit_id values not present in its view's "
+                    "tax_unit table."
+                ),
+            )
+
+        return table, filled, place
 
     def _write_files(self, view, batches, *, run: str, handed) -> None:
         """Write each batch of ``view`` to its own file, in a new directory;
