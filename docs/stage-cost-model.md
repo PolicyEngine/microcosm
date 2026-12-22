@@ -217,13 +217,13 @@ so a pool with many failed attempts listed may give none either.
 
 ### The local-area release build's pools
 
-The local-area release build (`us_acs_local_release` / `build`) runs two
-steps of its `materialize` stage in worker pools (tracker tasks 2.5 · 1 and
-2.5 · 2), and the SNAP take-up step (microcosm#1712 part B) runs its engine
-passes in the same way. From tracker task 3.1 · 2 on, the pooled-stage
-planner plans each of its pools when the pool starts, from the planner's
-local-area stages (`LOCAL_AREA_STAGES` in `microcosm.build.pool_planner`),
-and each reports as the release build's pools report:
+The local-area release build (`us_acs_local_release` / `build`) runs its
+`materialize` stage's household chunks and its take-up steps' engine runs in
+worker pools (tracker tasks 2.5 · 1, 2.5 · 2 and 3.1 · 5, and microcosm#1712
+part B). From tracker task 3.1 · 2 on, the pooled-stage planner plans each of
+its pools when the pool starts, from the planner's local-area stages
+(`LOCAL_AREA_STAGES` in `microcosm.build.pool_planner`), and each reports as
+the release build's pools report:
 
 - `materialize_chunks`: the engine pass over the matrix's household chunks,
   one unit per chunk, whose largest engine batch is `--batch` households (or
@@ -236,6 +236,10 @@ and each reports as the release build's pools report:
   names the release build gives the run of the same pass. Until a build
   measures them, one worker is planned at 6 GiB for batches of up to 2,000
   households and 16 GiB above.
+- `aca_source_inputs`: the ACA take-up step's engine runs (tracker task
+  3.1 · 5), the release build's ACA source-input run over the donor
+  households and then the ACS households, in batches as the SSI and Medicaid
+  runs are, with the same interim figures until a build measures them.
 - `snap_eligibility`: the SNAP take-up step's engine runs, each SPM unit's
   share of the year's months with a positive `snap_if_takes_up`, over the
   donor households and then the ACS households, in batches as above, under

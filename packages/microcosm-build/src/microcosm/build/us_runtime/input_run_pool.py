@@ -42,7 +42,8 @@ stage (named after the run) when the run starts, from the machine, the build
 process's memory footprint then, the cost model and the operator's
 ``MICROCOSM_BUILD_ENGINE_WORKERS``, which target compilation shares. The
 local-area release tool plans its pools with it too, from the planner's
-local-area stages (``stages=LOCAL_AREA_STAGES``, tracker task 3.1 · 2).
+local-area stages (``stages=LOCAL_AREA_STAGES``, tracker tasks 3.1 · 2 and
+3.1 · 5).
 """
 
 from __future__ import annotations
@@ -120,9 +121,11 @@ class InputRunUnit:
             plan says.
         columns: Cells the worker sets on the batch before the run, by table
             and column, in the batch's row order; ``None`` for none. The
-            national runs carry none; the local-area release's Medicaid runs
-            carry the SSI take-up its step assigned to each batch's persons,
-            on batch files its SSI runs wrote (tracker task 3.1 · 4a).
+            national runs carry none; a local-area take-up run that reads the
+            batch files an earlier run of its step wrote carries the columns
+            the step handed it: the ACS Medicaid run the SSI and Medicaid
+            take-up of each batch's persons (tracker tasks 3.1 · 4a and
+            3.1 · 5).
     """
 
     run: str

@@ -485,9 +485,9 @@ def test_gate_passes_on_the_acs_snap_stage_output() -> None:
         frame,
         seed=3,
         state_targets=targets,
-        benefit_month_share=lambda view: share.reindex(
-            view.table("spm_unit")["spm_unit_id"]
-        ).to_numpy(),
+        benefit_month_share=lambda mask, _columns: share.reindex(
+            tables["person"].loc[mask, "person_spm_unit_id"].unique()
+        ),
         fill_propensity=SnapFillAssetOnlyPropensity(
             factors=tuple(float(value) for value in np.linspace(1.6, 0.4, bands)),
             donor_households=(100,) * bands,
