@@ -412,7 +412,8 @@ def packaged_documents():
 @pytest.fixture
 def toy_documents(packaged_documents):
     graph, bindings, closure, receipts = deepcopy(packaged_documents)
-    path = "be/regulations/social_security/workers/employee_contributions.yaml"
+    # Invented, so it can't collide with a module the package binds.
+    path = "be/toy/worker_contributions.yaml"
     inputs = ["toy_pay", "toy_reference_pay"]
     bindings["periods"]["2025"] = {
         "kind": "calendar_year",
@@ -524,8 +525,9 @@ def test_other_binding_refuses_duplicate_suppliers(toy_documents):
     assert "be.encode.duplicate" in str(error.value)
 
 
-def test_other_binding_accepts_direct_input_supplier(toy_documents):
-    graph, _, _, _ = toy_documents
+def _supply_reference_pay_directly(documents, **entry):
+    """Move toy_reference_pay from the encoder to be.toy.group."""
+    graph, _, closure, _ = documents
     reference_pay = _node(graph, _TOY_ENCODER)["outputs"].pop()
     graph["nodes"].append(
         builder.node(
@@ -535,7 +537,43 @@ def test_other_binding_accepts_direct_input_supplier(toy_documents):
             outputs=[reference_pay],
         )
     )
+    _toy_entry(closure, "toy_reference_pay").update(entry)
+
+
+def _toy_entry(closure, name):
+    (row,) = (row for row in closure["entries"] if row["input"] == name)
+    return row
+
+
+_BY_NODE = {"class": "encoded", "encoded_by": "graph_node"}
+
+
+def test_other_binding_accepts_direct_input_supplier(toy_documents):
+    _supply_reference_pay_directly(toy_documents, **_BY_NODE, node="be.toy.group")
     _validate_bindings(*toy_documents)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {},
+        {**_BY_NODE, "node": "be.toy.other"},
+        {"class": "encoded", "encoded_by": "concept_binding"},
+    ],
+    ids=["default", "another-node", "concept"],
+)
+def test_direct_supplier_needs_a_closure_entry_that_names_it(toy_documents, entry):
+    graph, bindings, closure, _ = toy_documents
+    _supply_reference_pay_directly(toy_documents, **entry)
+    with pytest.raises(ValueError, match="toy_reference_pay comes from be.toy.group"):
+        builder.validate_other_bindings(graph, bindings, closure)
+
+
+def test_encoder_cannot_supply_an_input_a_node_should(toy_documents):
+    graph, bindings, closure, _ = toy_documents
+    _toy_entry(closure, "toy_pay").update(**_BY_NODE, node="be.toy.group")
+    with pytest.raises(ValueError, match=f"toy_pay comes from {_TOY_ENCODER}"):
+        builder.validate_other_bindings(graph, bindings, closure)
 
 
 @pytest.mark.parametrize("duplicate", [False, True], ids=["missing", "duplicate"])
@@ -1303,6 +1341,31 @@ def test_calendar_period_reads_months_and_years():
         "start": "2025-01-01",
         "end": "2025-12-31",
     }
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "2025-Q1",
+        "2025-13",
+        "2025-00",
+        "2025-1",
+        "2025-",
+        "25",
+        "0000",
+        "abc",
+        "",
+        2025,
+        None,
+    ],
+)
+def test_other_binding_refuses_a_label_that_is_no_month_or_year(toy_documents, label):
+    graph, bindings, closure, _ = toy_documents
+    assert builder.calendar_period(label) is None
+    bindings["bindings"][-1]["period"] = label
+    bindings["periods"][label] = {"kind": "calendar_quarter"}
+    with pytest.raises(ValueError, match=rf"{_TOY}.*match its label"):
+        builder.validate_other_bindings(graph, bindings, closure)
 
 
 def test_other_binding_refuses_doubled_output(toy_documents):

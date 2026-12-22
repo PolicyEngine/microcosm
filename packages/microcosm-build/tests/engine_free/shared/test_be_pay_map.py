@@ -242,9 +242,11 @@ def test_the_packaged_switch_is_off():
     assert _read("earnings_bands")["status"] == "pending_d4552"
     with pytest.raises(ValueError, match="don't match the pay switch"):
         builder.check_pay_nodes(graph, True)
-    graph["nodes"].extend(builder.pay_nodes(True))
-    with pytest.raises(ValueError, match="don't match the pay switch"):
-        builder.check_pay_nodes(graph, False)
+    # A listed reader is refused too, even one that writes no pay.
+    for added in (builder.pay_nodes(True), [builder.work_flags_node(2025)]):
+        changed = {**graph, "nodes": [*graph["nodes"], *added]}
+        with pytest.raises(ValueError, match="don't match the pay switch"):
+            builder.check_pay_nodes(changed, False)
 
 
 @pytest.mark.parametrize("count", [1, 2, 3, 4])
@@ -276,7 +278,7 @@ def test_an_active_row_that_is_exempt_never_releases_the_step():
         builder.pay_step_released(*_switch(exempt=True))
 
 
-def test_the_switch_adds_exactly_two_nodes(monkeypatch):
+def test_the_switch_adds_only_the_pay_and_income_nodes(monkeypatch):
     references, selection = _switch()
     changed = {"precal_references": references, "reference_selection": selection}
     read = builder.read
@@ -287,11 +289,42 @@ def test_the_switch_adds_exactly_two_nodes(monkeypatch):
     )
     graph = json.loads(json.dumps(builder.documents()["transport_graph.json"]))
     packaged = _read("transport_graph")
-    added = ["be.earnings.map", "be.earnings.cents"]
-    assert [row["id"] for row in graph["nodes"] if row not in packaged["nodes"]] == (
-        added
+    kept = {row["id"]: row for row in packaged["nodes"]}
+    assert [row["id"] for row in graph["nodes"] if row["id"] not in kept] == [
+        "be.earnings.map",
+        "be.earnings.cents",
+        "be.work.flags",
+        "be.work.rate_bands",
+        "be.work.rates",
+        "be.encode.work",
+        "be.rules.worker_contributions",
+        "be.rules.self_employed_contributions",
+        "be.rules.individual_income_tax",
+    ]
+    graph["nodes"] = [row for row in graph["nodes"] if row["id"] in kept]
+    # The closure evidence changes, since it reads the income inputs too.
+    (evidence,) = (
+        row for row in graph["nodes"] if row["id"] == "be.evidence.input_closure"
     )
-    graph["nodes"] = [row for row in graph["nodes"] if row["id"] not in added]
+    before = kept[evidence["id"]]["inputs"]
+    (person,) = before
+    added = {"Person": set(), "Household": set()}
+    for entry in json.loads(builder.WORK_INCOME.read_text())["entries"]:
+        added[entry["entity"]].add(entry["input"])
+    assert evidence["inputs"] == [
+        {
+            "entity": "person",
+            "columns": sorted(added["Person"].union(person["columns"])),
+        },
+        {"entity": "household", "columns": sorted(added["Household"])},
+    ]
+    evidence["inputs"] = before
+    # So does the line that said pay waits for d4552.
+    pending = zip(graph["pending_outputs"], packaged["pending_outputs"], strict=True)
+    ((made, waits),) = (pair for pair in pending if pair[0] != pair[1])
+    assert "Pay is mapped to RSZ's 2025 pay classes" in made
+    assert waits.startswith("Pay waits for Max's answer to d4552.")
+    graph["pending_outputs"] = packaged["pending_outputs"]
     assert graph == packaged
 
 
