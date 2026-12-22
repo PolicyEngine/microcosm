@@ -1695,12 +1695,14 @@ def test_passive_draw_is_zero_wherever_the_unit_drew_no_line_32(
     )
     before = predictions["passive_partnership_s_corp_income"].copy()
 
-    _zero_passive_partnership_s_corp_without_line_32(predictions)
+    zeroed = _zero_passive_partnership_s_corp_without_line_32(predictions)
 
     total = predictions["partnership_income"] + predictions["s_corp_income"]
     after = predictions["passive_partnership_s_corp_income"]
     assert (after[total == 0.0] == 0.0).all()
     pd.testing.assert_series_equal(after[total != 0.0], before[total != 0.0])
+    # What it zeroed is what it returns, so nothing leaves without a record.
+    np.testing.assert_array_equal(after + zeroed, before)
 
 
 @pytest.mark.parametrize(

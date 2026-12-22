@@ -39,12 +39,14 @@ from microcosm.build.us_runtime.puf_support import (
     support_source_id_column,
 )
 from microcosm.build.us_runtime.support_provenance import (
+    puf_tax_detail_clone_mask,
     spine_assembly_manifest,
     spine_source_id_column,
+    support_copy_rank_series,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
-_SURVEY_HELD = puf_support._PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
+_SURVEY_HELD = puf_support.PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
 _FILER_ONLY = puf_support._PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS
 _ALL_MEMBER = puf_support._PUF_TAX_DETAIL_ALL_MEMBER_PERSON_OUTPUTS
 _FLAGS = puf_support._PUF_TAX_DETAIL_BOOLEAN_PERSON_OUTPUTS
@@ -168,7 +170,7 @@ def _place(
     outputs = [*person_outputs, *tax_unit_outputs]
     assert len(outputs) == len(drawn)
     tax_unit = frame.table("tax_unit")
-    copied = tax_unit[support_clone_index_column("tax_unit")].eq(1)
+    copied = puf_tax_detail_clone_mask(tax_unit, entity="tax_unit")
     predictions = pd.DataFrame(
         {name: np.asarray(drawn[name], dtype=np.float64) for name in outputs},
         index=tax_unit.index[copied],
@@ -205,7 +207,7 @@ def _half(frame: Frame, clone_index: int) -> pd.DataFrame:
     """One half's people, in the order the units listed them."""
 
     person = frame.table("person")
-    half = person[person[support_clone_index_column("person")].eq(clone_index)]
+    half = person[support_copy_rank_series(person, entity="person").eq(clone_index)]
     return half.sort_values(support_source_id_column("person")).reset_index(drop=True)
 
 
@@ -825,14 +827,65 @@ def test_a_dependents_federal_pension_sets_no_filers_share(absent_cells: str) ->
 def test_a_mortgage_needs_a_filer_in_the_unit(
     absent_cells: str, person_outputs: dict[str, list[float]]
 ) -> None:
-    # Both units live in mortgaged homes. The second has no head or spouse.
-    units = [[_person(_HEAD), _person(_DEPENDENT)], [_person(_DEPENDENT, 17)]]
+    # All the units live in mortgaged homes. Only the first has a head or spouse.
+    units = [[_person(_HEAD), _person(_DEPENDENT)], *[[_person(_DEPENDENT, 17)]] * 12]
     frame = _cloned_frame(units, absent_cells=absent_cells)
-    drawn = {**person_outputs, _MORTGAGE: [90_000.0, 80_000.0]}
-    finalized, _ = _place(frame, drawn, absent_cells=absent_cells)
+    drawn = {
+        **{name: values[:1] * 13 for name, values in person_outputs.items()},
+        _MORTGAGE: [90_000.0, *[80_000.0] * 12],
+        "first_home_mortgage_origination_year": [2015.0] * 13,
+    }
+    finalized, unplaced = _place(frame, drawn, absent_cells=absent_cells)
     tax_unit = finalized.table("tax_unit")
     copied = tax_unit[tax_unit[support_clone_index_column("tax_unit")].eq(1)]
-    assert copied.sort_values("tax_unit_id")[_MORTGAGE].tolist() == [90_000.0, 0.0]
+    copied = copied.sort_values("tax_unit_id")
+    assert copied[_MORTGAGE].tolist() == [90_000.0, *[0.0] * 12]
+    years = copied["first_home_mortgage_origination_year"]
+    assert years.tolist() == [2015.0, *[0.0] * 12]
+    # The dropped balances are recorded. A year is no amount, so it isn't.
+    weighted = 12 * 80_000.0 * _HOUSEHOLD_WEIGHT / 2
+    assert [record for record in unplaced if record["output"] != _WAGES] == [
+        {
+            "output": _MORTGAGE,
+            "rule": PUF_TAX_DETAIL_UNPLACED_TOTALS_RULE,
+            "measure": "dollars",
+            "tax_unit_count": 12,
+            "weighted_total": weighted,
+            "weighted_absolute_total": weighted,
+            "withheld": False,
+        }
+    ]
+
+
+@_BOTH_PATHS
+def test_passive_income_without_business_income_is_dropped_and_recorded(
+    absent_cells: str,
+) -> None:
+    # Twelve units drew a passive gain and one a passive loss, all without any
+    # partnership or S-corporation income for it to be a part of.
+    passive = [60.0] * 12 + [-100.0]
+    placed, unplaced = _placed(
+        [[_person(_HEAD)]] * 13,
+        {
+            _PARTNERSHIP: [0.0] * 13,
+            "s_corp_income": [0.0] * 13,
+            "passive_partnership_s_corp_income": passive,
+        },
+        absent_cells=absent_cells,
+    )
+    assert placed["passive_partnership_s_corp_income"].eq(0.0).all()
+    weight = _HOUSEHOLD_WEIGHT / 2
+    assert unplaced == [
+        {
+            "output": "passive_partnership_s_corp_income",
+            "rule": PUF_TAX_DETAIL_UNPLACED_TOTALS_RULE,
+            "measure": "dollars",
+            "tax_unit_count": 13,
+            "weighted_total": 620.0 * weight,
+            "weighted_absolute_total": 820.0 * weight,
+            "withheld": False,
+        }
+    ]
 
 
 @_BOTH_PATHS
@@ -879,6 +932,60 @@ def test_the_pin_measures_and_moves_the_filers_only(absent_cells: str) -> None:
     )
     placed = _half(finalized, 1)
     assert placed[_GAINS].tolist() == [500.0, 7_000.0, -600.0, 1_500.0]
+
+
+@_BOTH_PATHS
+@pytest.mark.parametrize(
+    "entities", [("person",), ("tax_unit",), ("person", "tax_unit")]
+)
+def test_a_clone_index_stored_as_text_changes_nothing(
+    absent_cells: str, entities: tuple[str, ...]
+) -> None:
+    # Interest is pruned on people, the production deduction on tax units, and
+    # the pin moves all three outputs. The dependents' own amounts stay.
+    units = [
+        [_person(_HEAD), _person(_DEPENDENT, **{_INTEREST: 9_000.0, _GAINS: 7_000.0})],
+        [_person(_HEAD)],
+        [_person(_DEPENDENT, **{_GAINS: -600.0}), _person(_HEAD)],
+        [_person(_HEAD), _person(_SPOUSE)],
+    ]
+    production = "domestic_production_ald"
+    drawn = {
+        _INTEREST: [100.0, 200.0, 300.0, 400.0],
+        _GAINS: [100.0, 300.0, -50.0, 0.0],
+        production: [40.0, 30.0, 20.0, 10.0],
+    }
+    donor = pd.DataFrame(
+        {
+            _INTEREST: [100.0, 200.0, 300.0, 400.0, 0.0, 0.0, 0.0, 0.0],
+            _GAINS: [1_000.0, 500.0, -80.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            production: [10.0, 20.0, 30.0, 40.0, 0.0, 0.0, 0.0, 0.0],
+            "weight": 1.0,
+        }
+    )
+    frame = _cloned_frame(units, absent_cells=absent_cells)
+    as_text = frame
+    for entity in entities:
+        column = support_clone_index_column(entity)
+        text = frame.table(entity)[column].astype(str)
+        as_text = as_text.with_columns(entity, **{column: text})
+    options = {"absent_cells": absent_cells, "donor": donor, "pinned": None}
+    expected, _ = _place(frame, drawn, **options)
+    finalized, _ = _place(as_text, drawn, **options)
+
+    interest = _half(expected, 1)[_INTEREST]
+    assert interest.tolist()[1] == 9_000.0
+    assert int(interest.gt(0.0).sum()) == 3
+    for clone_index in (0, 1):
+        for column in (_INTEREST, _GAINS):
+            pd.testing.assert_series_equal(
+                _half(finalized, clone_index)[column],
+                _half(expected, clone_index)[column],
+            )
+    pd.testing.assert_series_equal(
+        finalized.table("tax_unit")[production], expected.table("tax_unit")[production]
+    )
+    assert expected.table("tax_unit")[production].gt(0.0).sum() == 2
 
 
 @_BOTH_PATHS

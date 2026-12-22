@@ -66,6 +66,7 @@ from microcosm.build.us_runtime.support_provenance import (
     spine_source_id_column,
     support_channel_column,
     support_clone_index_column,
+    support_copy_rank_series,
     support_role_series,
     support_source_id_column,
     validate_assembly_provenance,
@@ -114,6 +115,7 @@ __all__ = [
     "PUF_TAX_DETAIL_PERSON_LEAVES",
     "PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE",
     "PUF_TAX_DETAIL_RECIPIENT_SHARE_BOUND_RULE",
+    "PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS",
     "PUF_TAX_DETAIL_UNPLACED_TOTALS_RULE",
     "PufTaxDetailChainInputs",
     "PUF_ABSENT_CELLS_LEGACY_ZERO_FILL",
@@ -403,7 +405,7 @@ PUF_TAX_DETAIL_PERSON_LEAVES = (
 # The survey asks each person about these amounts. A dependent keeps the amount
 # copied from their own survey record, a missing one read as zero. Their
 # federal pension follows their own public pension.
-_PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS = frozenset(
+PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS = frozenset(
     {
         "employment_income_before_lsr",
         "self_employment_income_before_lsr",
@@ -472,6 +474,9 @@ _PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS = frozenset(
 )
 # Tuition is paid for a student, who is often a dependent, and
 # policyengine-us reads it for each student. Everybody in the unit may hold it.
+# Where the survey shows no student in the unit, the head does: the enrollment
+# flag marks full-time college students only, so a unit without one can still
+# have paid tuition.
 _PUF_TAX_DETAIL_ALL_MEMBER_PERSON_OUTPUTS = frozenset({"qualified_tuition_expenses"})
 
 #: Rule name of the diagnostics record for drawn totals nobody could hold.
@@ -2094,14 +2099,17 @@ def impute_us_puf_tax_detail_support(
 ) -> Frame:
     """Impute PUF-observed inputs onto the PUF support channel.
 
-    Baseline ASEC support rows are left untouched. PUF support rows receive
-    tax-unit predictions from the PUF donor. A predicted total of a person
-    output is the return's, so it is split between the unit's head and spouse
-    by their copied ASEC amounts, else by a declared basis, else it goes to the
-    head, or to the spouse where the head may not hold it. A dependent keeps
-    the copied amounts of the outputs the survey asks each person about and
-    holds nothing else; tuition alone also goes to dependents, by who is a
-    student (microcosm#2105). Boolean QBI targets are modeled as tax-unit
+    No drawn amount goes on a baseline ASEC support row. The legacy zero-fill
+    policy still changes those rows: a missing cell of an output becomes zero,
+    and an output pruned to the donor's rate is pruned on them too, except
+    alimony income. PUF support rows receive tax-unit predictions from the PUF
+    donor. A predicted total of a person output is the return's, so it is split
+    between the unit's head and spouse by their copied ASEC amounts, else by a
+    declared basis, else it goes to the head, or to the spouse where the head
+    may not hold it. A dependent keeps the copied amounts of the outputs the
+    survey asks each person about and holds nothing else; tuition alone also
+    goes to dependents, by who is a student, and to the head where nobody is
+    recorded as one (microcosm#2105). Boolean QBI targets are modeled as tax-unit
     person counts, snapped to observed integer counts, and placed on the
     source-aligned filers instead of collapsing every positive count onto one
     person.
@@ -2366,12 +2374,14 @@ def finalize_us_puf_tax_detail_predictions(
     A drawn total of a person output is the return's, so its holders are the
     unit's head and spouse, among the people the output's age or tenure rule
     allows (microcosm#2105). A dependent keeps the copied survey amount in
-    ``_PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS`` and holds zero elsewhere.
+    ``PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS`` and holds zero elsewhere.
     ``_PUF_TAX_DETAIL_ALL_MEMBER_PERSON_OUTPUTS`` may sit on anybody. The ACS
     asks nobody under 15 about income, so on a copied ACS record a person under
     15 holds zero in every ``ACS_INCOME_UNIVERSE_INPUTS`` output, the unit's
-    head included. A total nobody may hold is written nowhere. Where an output
-    had any, one diagnostics record under
+    head included. A total nobody may hold is written nowhere. That includes a
+    mortgage balance drawn for a unit with no filer in a mortgaged home, and a
+    passive amount drawn for a unit with no partnership or S-corporation total.
+    Where an output had any, one diagnostics record under
     :data:`PUF_TAX_DETAIL_UNPLACED_TOTALS_RULE` gives the units and the weighted
     total; an output without a record dropped nothing. Every copied person needs
     a tax-unit role, and a missing or unknown one raises.
@@ -2633,7 +2643,14 @@ def finalize_us_puf_tax_detail_predictions(
                 donor[column],
             )
 
-    _zero_passive_partnership_s_corp_without_line_32(predictions)
+    unit_weights = pd.Series(recipient_weights, index=tax_unit_ids)
+    passive_without_line_32 = dropped_unit_totals(
+        pd.Series(
+            _zero_passive_partnership_s_corp_without_line_32(predictions),
+            index=tax_unit_ids,
+        ),
+        unit_weights=unit_weights,
+    )
     tables = {
         entity: copy_for_pandas_writes(frame.table(entity)) for entity in frame.entities
     }
@@ -2702,6 +2719,17 @@ def finalize_us_puf_tax_detail_predictions(
             and mortgaged_tax_unit_mask is not None
         ):
             eligible_in_puf = mortgaged_tax_unit_mask.loc[puf_mask].to_numpy(dtype=bool)
+            unplaced = dropped_unit_totals(
+                pd.Series(np.where(eligible_in_puf, 0.0, values), index=tax_unit_ids),
+                unit_weights=unit_weights,
+            )
+            # An origination year is no amount, so it has no total to record.
+            if (
+                unplaced.units
+                and tail_bound_diagnostics is not None
+                and column not in _PUF_TAX_DETAIL_DISCRETE_TAX_UNIT_OUTPUTS
+            ):
+                tail_bound_diagnostics.append(_unplaced_totals_record(column, unplaced))
             values = np.where(eligible_in_puf, values, 0.0)
         tables["tax_unit"].loc[puf_mask, column] = values
     for column in tax_unit_outputs:
@@ -2733,7 +2761,6 @@ def finalize_us_puf_tax_detail_predictions(
             person_scope=person_puf_mask,
             boundary="PUF person-output placement",
         )
-    unit_weights = pd.Series(recipient_weights, index=tax_unit_ids)
     # Who a drawn total can sit on: the filers, or everybody for tuition. The
     # sparsification and the pin compare these people's amounts with a return.
     copied_people = np.asarray(person_puf_mask, dtype=bool)
@@ -2780,7 +2807,7 @@ def finalize_us_puf_tax_detail_predictions(
         holders = allocation_mask & return_holders[column]
         keeps_survey_amount = (
             allocation_mask & ~filers
-            if column in _PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
+            if column in PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
             else np.zeros(len(filers), dtype=bool)
         )
         # Everybody else on the copied half holds an explicit zero: a dependent
@@ -2822,6 +2849,8 @@ def finalize_us_puf_tax_detail_predictions(
                     column in _PERSON_OUTPUT_SIGNED_SUBSET_DISTRIBUTION_OUTPUTS
                 ),
             )
+        if column == "passive_partnership_s_corp_income":
+            unplaced += passive_without_line_32
         if unplaced.units and tail_bound_diagnostics is not None:
             tail_bound_diagnostics.append(_unplaced_totals_record(column, unplaced))
     for column in person_outputs:
@@ -2846,8 +2875,6 @@ def finalize_us_puf_tax_detail_predictions(
             units=pin_units,
             household_weights=frame.weights_for("household").values,
             return_holders=return_holders,
-            person_clone_index=person_clone_index,
-            tax_unit_clone_index=tax_unit_clone_index,
             diagnostics=tail_bound_diagnostics,
             survey_rental_map=survey_rental_map,
         )
@@ -2900,7 +2927,7 @@ def _require_declared_person_output_holders(person_outputs: Sequence[str]) -> No
     """Refuse a person output nobody has said a dependent holds or doesn't."""
 
     declared = (
-        _PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
+        PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
         | _PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS
         | _PUF_TAX_DETAIL_ALL_MEMBER_PERSON_OUTPUTS
     )
@@ -2972,7 +2999,7 @@ def _require_signed_subset_outputs_after_their_basis(
 
 def _zero_passive_partnership_s_corp_without_line_32(
     predictions: pd.DataFrame,
-) -> None:
+) -> np.ndarray:
     """Zero a drawn passive subset whose unit drew no line-32 total.
 
     The passive amount is a subset of Schedule E line 32, so a unit with no
@@ -2985,11 +3012,13 @@ def _zero_passive_partnership_s_corp_without_line_32(
     (microcosm#1239). Units with a nonzero total keep their draw in full,
     because a passive amount larger than, or of the other sign from, the total
     is legitimate when nonpassive losses offset it.
+
+    Returns each unit's zeroed amount, and zero where the draw stands.
     """
 
     passive = "passive_partnership_s_corp_income"
     if passive not in predictions:
-        return
+        return np.zeros(len(predictions), dtype=np.float64)
     totals = ["partnership_income", "s_corp_income"]
     missing = [column for column in totals if column not in predictions]
     if missing:
@@ -2998,8 +3027,10 @@ def _zero_passive_partnership_s_corp_without_line_32(
             "(partnership_income and s_corp_income) in the same chain; "
             f"missing {missing!r}."
         )
-    line_32 = predictions[totals].sum(axis=1)
-    predictions.loc[line_32 == 0.0, passive] = 0.0
+    without_line_32 = predictions[totals].sum(axis=1).to_numpy() == 0.0
+    drawn = predictions[passive].to_numpy(dtype=np.float64, copy=True)
+    predictions.loc[without_line_32, passive] = 0.0
+    return np.where(without_line_32, drawn, 0.0)
 
 
 def _clone_entity_table(
@@ -5116,6 +5147,21 @@ def _weighted_positive_rate(values: pd.Series, weights: pd.Series) -> float:
     return float((numeric_weights * (numeric_values > 0.0)).sum() / total_weight)
 
 
+def _support_role_values(
+    table: pd.DataFrame, *, entity: str, channel: str | None
+) -> pd.Series:
+    """Return each row's support role: its ``channel``, or else its clone index.
+
+    A clone index can be stored as text, so it is read as the integer that
+    :func:`puf_tax_detail_clone_mask` reads. Comparing the stored values with an
+    integer would match no copied row, and the step would skip the copied half.
+    """
+
+    if channel is not None:
+        return table[channel]
+    return support_copy_rank_series(table, entity=entity)
+
+
 def _sparsify_tax_unit_output_to_donor_positive_rate(
     tables: Mapping[str, pd.DataFrame],
     *,
@@ -5135,10 +5181,6 @@ def _sparsify_tax_unit_output_to_donor_positive_rate(
 
     if (tax_unit_clone_index is None) == (tax_unit_channel is None):
         raise ValueError("Provide exactly one tax-unit support role column.")
-    tax_unit_role_column = (
-        tax_unit_clone_index if tax_unit_clone_index is not None else tax_unit_channel
-    )
-    assert tax_unit_role_column is not None
     puf_role: int | str = (
         PUF_TAX_DETAIL_CLONE_INDEX
         if tax_unit_clone_index is not None
@@ -5164,13 +5206,16 @@ def _sparsify_tax_unit_output_to_donor_positive_rate(
     )
     tax_unit_weight = tax_unit_household_id.map(household_weight).fillna(0.0)
 
-    role_values = tax_unit[tax_unit_role_column].dropna().unique()
+    tax_unit_role = _support_role_values(
+        tax_unit, entity="tax_unit", channel=tax_unit_channel
+    )
+    role_values = tax_unit_role.dropna().unique()
     if puf_role_only:
         role_values = np.asarray(
             [role_value for role_value in role_values if role_value == puf_role]
         )
     for clone_index in role_values:
-        clone_mask = tax_unit[tax_unit_role_column] == clone_index
+        clone_mask = tax_unit_role == clone_index
         channel_rows = tax_unit.loc[clone_mask]
         amounts = pd.Series(
             pd.to_numeric(channel_rows[column], errors="coerce")
@@ -5231,14 +5276,6 @@ def _sparsify_tax_unit_person_output_to_donor_positive_rate(
         (tax_unit_clone_index is None) == (tax_unit_channel is None)
     ):
         raise ValueError("Provide exactly one person and tax-unit support role column.")
-    person_role_column = (
-        person_clone_index if person_clone_index is not None else person_channel
-    )
-    tax_unit_role_column = (
-        tax_unit_clone_index if tax_unit_clone_index is not None else tax_unit_channel
-    )
-    assert person_role_column is not None
-    assert tax_unit_role_column is not None
     puf_role: int | str = (
         PUF_TAX_DETAIL_CLONE_INDEX
         if tax_unit_clone_index is not None
@@ -5265,13 +5302,17 @@ def _sparsify_tax_unit_person_output_to_donor_positive_rate(
     tax_unit_weight = tax_unit_household_id.map(household_weight).fillna(0.0)
     person_amount = pd.to_numeric(person[column], errors="coerce").fillna(0.0)
 
-    clone_indices = tax_unit[tax_unit_role_column].dropna().unique()
+    person_role = _support_role_values(person, entity="person", channel=person_channel)
+    tax_unit_role = _support_role_values(
+        tax_unit, entity="tax_unit", channel=tax_unit_channel
+    )
+    clone_indices = tax_unit_role.dropna().unique()
     if puf_role_only or column in _PUF_TAX_DETAIL_PRESERVE_BASE_ASEC_OUTPUTS:
         clone_indices = np.asarray(
             [clone_index for clone_index in clone_indices if clone_index == puf_role]
         )
     for clone_index in clone_indices:
-        counted = (person[person_role_column] == clone_index).to_numpy(dtype=bool)
+        counted = (person_role == clone_index).to_numpy(dtype=bool)
         if clone_index == puf_role:
             counted = counted & return_holders
         tax_unit_amount = (
@@ -5279,10 +5320,7 @@ def _sparsify_tax_unit_person_output_to_donor_positive_rate(
             .groupby(person.loc[counted, "person_tax_unit_id"], sort=False)
             .sum()
         )
-        channel_tax_unit_ids = tax_unit.loc[
-            tax_unit[tax_unit_role_column] == clone_index,
-            "tax_unit_id",
-        ]
+        channel_tax_unit_ids = tax_unit.loc[tax_unit_role == clone_index, "tax_unit_id"]
         amounts = tax_unit_amount.reindex(channel_tax_unit_ids).fillna(0.0)
         weights = tax_unit_weight.reindex(channel_tax_unit_ids).fillna(0.0)
         positive = amounts > 0.0
@@ -5557,8 +5595,6 @@ def _pin_puf_arm_levels_to_donor(
     units: Sequence[tuple[str, str, tuple[str, ...]]],
     household_weights: np.ndarray,
     return_holders: Mapping[str, np.ndarray],
-    person_clone_index: str,
-    tax_unit_clone_index: str,
     diagnostics: list[dict[str, object]] | None,
     survey_rental_map: dict[str, object] | None = None,
 ) -> None:
@@ -5590,13 +5626,9 @@ def _pin_puf_arm_levels_to_donor(
             "household_weights must align with household rows, got "
             f"{len(household_weights)} weights for {len(household)} households."
         )
-    arm_tax_unit = (
-        tax_unit[tax_unit_clone_index] == PUF_TAX_DETAIL_CLONE_INDEX
-    ).to_numpy(dtype=bool)
+    arm_tax_unit = puf_tax_detail_clone_mask(tax_unit, entity="tax_unit")
     arm_tax_unit_ids = pd.Index(tax_unit.loc[arm_tax_unit, "tax_unit_id"].to_numpy())
-    arm_person = (person[person_clone_index] == PUF_TAX_DETAIL_CLONE_INDEX).to_numpy(
-        dtype=bool
-    )
+    arm_person = puf_tax_detail_clone_mask(person, entity="person")
     person_position = arm_tax_unit_ids.get_indexer(
         person.loc[arm_person, "person_tax_unit_id"].to_numpy()
     )
@@ -5770,7 +5802,7 @@ def with_us_survey_rental_on_line_26(
             raise ValueError(f"Survey rental mapping requires person.{column}.")
     units = frame.table("tax_unit")
     source = support_source_id_column("tax_unit")
-    clone = units[support_clone_index_column("tax_unit")].to_numpy()
+    clone = support_copy_rank_series(units, entity="tax_unit").to_numpy()
     survey = np.flatnonzero(clone == 0)
     copies = np.flatnonzero(clone == PUF_TAX_DETAIL_CLONE_INDEX)
     ids = units[source].to_numpy()

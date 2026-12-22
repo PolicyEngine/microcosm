@@ -54,6 +54,17 @@ class DroppedUnitTotals:
     weighted_total: float
     weighted_absolute_total: float
 
+    def __add__(self, other: DroppedUnitTotals) -> DroppedUnitTotals:
+        """Join the records of two separate sets of units."""
+
+        return DroppedUnitTotals(
+            units=self.units + other.units,
+            weighted_total=self.weighted_total + other.weighted_total,
+            weighted_absolute_total=(
+                self.weighted_absolute_total + other.weighted_absolute_total
+            ),
+        )
+
 
 @dataclass(frozen=True)
 class UnitTotalSplit:

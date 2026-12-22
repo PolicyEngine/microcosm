@@ -7762,6 +7762,11 @@ def test_run_stacked_puf_pass_applies_clone_two_capital_gains_tail() -> None:
     )
     for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
         person[column] = 0.0
+    # A dependent's own gains stay theirs on every copy (microcosm#2105).
+    person.loc[
+        person["tax_unit_role_input"].eq("DEPENDENT"),
+        "long_term_capital_gains_before_response",
+    ] = 700.0
     tables["person"] = person
     tax_unit = tables["tax_unit"].copy()
     tax_unit["filing_status_input"] = "SINGLE"
@@ -7932,6 +7937,9 @@ def test_run_stacked_puf_pass_applies_clone_two_capital_gains_tail() -> None:
         int(multi_person_record["tail_tax_unit_id"])
     ) & ~person["person_id"].eq(int(multi_person_record["tail_person_id"]))
     assert person.loc[noncarrier, "tax_unit_role_input"].eq("DEPENDENT").all()
+    assert (
+        person.loc[noncarrier, "long_term_capital_gains_before_response"].eq(700.0)
+    ).all()
     person.loc[noncarrier, "short_term_capital_gains"] = 123_456_789.0
     noncarrier_tampered = Frame(
         {

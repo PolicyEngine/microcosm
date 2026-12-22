@@ -148,6 +148,7 @@ from microcosm.build.us_runtime.puf_aggregate_records import (
 )
 from microcosm.build.us_runtime.puf_capital_gains_tail import (
     PUF_CAPITAL_GAINS_TAIL_APPLIED_COLUMN,
+    PUF_CAPITAL_GAINS_TAIL_DEPENDENT_HELD_COLUMNS,
     PUF_CAPITAL_GAINS_TAIL_DONOR_AGI_BAND_COLUMN,
     PUF_CAPITAL_GAINS_TAIL_DONOR_FILING_STATUS_COLUMN,
     PUF_CAPITAL_GAINS_TAIL_DONOR_SOURCE_ID_COLUMN,
@@ -203,6 +204,10 @@ from microcosm.build.us_runtime.support_provenance import (
     support_clone_index_column,
     support_source_id_column,
     validate_assembly_provenance,
+)
+from microcosm.build.us_runtime.unit_placement import (
+    TAX_UNIT_ROLE_COLUMN,
+    tax_unit_filer_mask,
 )
 from microcosm.build.us_runtime.us_late_overlap_ownership import (
     us_late_overlap_ownership_receipt,
@@ -13075,6 +13080,11 @@ def assert_stacked_tail_cells_preserved(
         index=tax_unit["tax_unit_id"].to_numpy(dtype=np.int64),
     )
 
+    # Clone parentage is the assembly-unique pre-clone support ID, as in the
+    # recipient-owned comparison below.
+    person_source_column = support_source_id_column("person")
+    primary_people = person.loc[person_clone.eq(1)].set_index(person_source_column)
+
     observed_state: list[dict[str, object]] = []
     tail_owned_cell_count = 0
 
@@ -13292,7 +13302,8 @@ def assert_stacked_tail_cells_preserved(
             raise ValueError(
                 f"Stacked tail carrier person_id={tail_person_id} is not unique."
             )
-        for _, row in tail_people.iterrows():
+        filers = tax_unit_filer_mask(tail_people[TAX_UNIT_ROLE_COLUMN])
+        for (_, row), filer in zip(tail_people.iterrows(), filers, strict=True):
             person_id = int(row["person_id"])
             carrier = person_id == tail_person_id
             for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
@@ -13300,9 +13311,25 @@ def assert_stacked_tail_cells_preserved(
                     raise ValueError(
                         f"Stacked tail-owned column person.{column} is absent."
                     )
+                if carrier:
+                    expected_cell = joint_vector[column]
+                elif not filer and (
+                    column in PUF_CAPITAL_GAINS_TAIL_DEPENDENT_HELD_COLUMNS
+                ):
+                    # A dependent keeps their own survey amount, which their
+                    # clone-1 parent holds too (microcosm#2105).
+                    source = row[person_source_column]
+                    if source not in primary_people.index:
+                        raise ValueError(
+                            f"Stacked tail person_id={person_id} has no clone-1 parent."
+                        )
+                    parent_value = primary_people.at[source, column]
+                    expected_cell = 0.0 if pd.isna(parent_value) else parent_value
+                else:
+                    expected_cell = 0.0
                 actual = assert_float_exact(
                     row[column],
-                    joint_vector[column] if carrier else 0.0,
+                    expected_cell,
                     label=f"cell person.{column} for person_id={person_id}",
                 )
                 observed_state.append(

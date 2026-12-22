@@ -41,6 +41,7 @@ from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     clone_us_frame_for_puf_support,
     finalize_us_puf_tax_detail_predictions,
+    impute_us_puf_tax_detail_support,
     prepare_us_puf_tax_detail_chain_inputs,
 )
 from microcosm.fit import QRF
@@ -641,6 +642,58 @@ def test_resumed_earnings_chain_keeps_children_out_of_allocation(
         .sum()
     )
     assert all_child_totals.loc[100020].eq(0.0).all()
+
+
+def test_resumed_chain_leaves_a_working_dependent_their_own_wages(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The dependent is old enough to hold earnings and is the only person in the
+    # unit who reports any. The drawn total is still the head's (microcosm#2105).
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "1")
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "1")
+    wages = "employment_income_before_lsr"
+    outputs = (wages, "self_employment_income_before_lsr")
+    frame = _expanded_frame()
+    person = frame.table("person")
+    source = person["person_source_id"]
+    person["age"] = source.map({1: 45.0, 2: 16.0, 3: 40.0})
+    person["tax_unit_role_input"] = source.map({1: "HEAD", 2: "DEPENDENT", 3: "HEAD"})
+    person[wages] = source.map({1: 0.0, 2: 3_000.0, 3: 20_000.0})
+    person[outputs[1]] = 0.0
+    frame = frame.replace_tables(person=person)
+    donor = _donor()
+    donor[wages] = np.linspace(1_000.0, 40_000.0, len(donor))
+    donor[outputs[1]] = np.linspace(100.0, 4_000.0, len(donor))
+    options = {
+        "predictors": _PREDICTORS,
+        "person_outputs": outputs,
+        "tax_unit_outputs": (),
+        "n_estimators": 2,
+        "seed": 19,
+        "require_complete_recipient_predictors": True,
+        "absent_cells": PUF_ABSENT_CELLS_PRESERVE_NULLS,
+    }
+    checkpoint_dir = tmp_path / "resumed"
+    initialize_primary_puf_qrf_chain(frame, donor, checkpoint_dir, **options)
+    run_primary_puf_qrf_target(checkpoint_dir, 0)
+    run_primary_puf_qrf_chain(checkpoint_dir)
+    resumed, _ = finalize_primary_puf_qrf_chain(
+        frame, checkpoint_dir, tail_bound_diagnostics=[]
+    )
+    one_pass = impute_us_puf_tax_detail_support(
+        frame, donor, tail_bound_diagnostics=[], **options
+    )
+
+    columns = ["person_id", *outputs]
+    pd.testing.assert_frame_equal(
+        resumed.table("person")[columns], one_pass.table("person")[columns]
+    )
+    after = resumed.table("person")
+    copied = after.loc[after["person_support_channel"].eq("puf_tax_detail")]
+    copied = copied.set_index("person_source_id")
+    assert copied.loc[2, list(outputs)].tolist() == [3_000.0, 0.0]
+    assert copied.loc[[1, 3], list(outputs)].gt(0.0).all().all()
 
 
 def test_primary_qrf_chain_manifest_binds_stacked_doctrines(

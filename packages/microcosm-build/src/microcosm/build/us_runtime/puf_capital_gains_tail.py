@@ -28,6 +28,7 @@ from microcosm.build.us_runtime.puf_interest_components import (
 from microcosm.build.us_runtime.puf_support import (
     PUF_DONOR_SOURCE_ADJUSTED_GROSS_INCOME_COLUMN,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS,
     US_PERSON_REFERENCE_ID_COLUMNS,
 )
 from microcosm.build.us_runtime.support_provenance import (
@@ -51,6 +52,7 @@ from microcosm.frame import (
 
 __all__ = [
     "PUF_CAPITAL_GAINS_TAIL_APPLIED_COLUMN",
+    "PUF_CAPITAL_GAINS_TAIL_DEPENDENT_HELD_COLUMNS",
     "PUF_CAPITAL_GAINS_TAIL_DONOR_AGI_BAND_COLUMN",
     "PUF_CAPITAL_GAINS_TAIL_DONOR_FILING_STATUS_COLUMN",
     "PUF_CAPITAL_GAINS_TAIL_DONOR_SOURCE_ID_COLUMN",
@@ -108,6 +110,13 @@ PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS = (
     "long_term_capital_gains_before_response",
     "long_term_capital_gains_on_collectibles",
     "non_sch_d_capital_gains",
+)
+#: The person columns above in which a dependent keeps what the survey recorded
+#: for them. In the others a dependent holds zero (microcosm#2105).
+PUF_CAPITAL_GAINS_TAIL_DEPENDENT_HELD_COLUMNS = tuple(
+    column
+    for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS
+    if column in PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
 )
 PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS = ("unrecaptured_section_1250_gain",)
 _JOINT_VECTOR_COLUMNS = (
@@ -1751,20 +1760,33 @@ def _clone_and_transfer(
         tables["person"][support_clone_index_column("person")].to_numpy(dtype=np.int64)
         == 2
     )
-    for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
-        tables["person"].loc[tail_person_mask, column] = 0.0
-    tail_tax_unit_mask = np.arange(len(tax_unit)) >= original_tax_unit_rows
-    for column in PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS:
-        tax_unit.loc[tail_tax_unit_mask, column] = 0.0
-
-    if "tax_unit_role_input" not in tables["person"]:
+    if TAX_UNIT_ROLE_COLUMN not in tables["person"]:
         raise ValueError(
             "PUF tail transfer requires person.tax_unit_role_input (#2100)."
         )
     tail_people = tables["person"].loc[
-        tail_person_mask, ["person_tax_unit_id", "tax_unit_role_input"]
+        tail_person_mask, ["person_tax_unit_id", TAX_UNIT_ROLE_COLUMN]
     ]
-    heads = tail_people.loc[tail_people["tax_unit_role_input"].isin(["HEAD", b"HEAD"])]
+    # The donor's gains replace the head's and spouse's. A dependent's own gains
+    # are no part of the donor's return, so their copy keeps what the survey
+    # recorded for them, a missing amount as zero (microcosm#2105).
+    tail_roles = tail_people[TAX_UNIT_ROLE_COLUMN]
+    tail_is_filer = tax_unit_filer_mask(tail_roles)
+    for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
+        if column in PUF_CAPITAL_GAINS_TAIL_DEPENDENT_HELD_COLUMNS:
+            kept = tail_people.index[~tail_is_filer]
+            tables["person"].loc[kept, column] = (
+                tables["person"].loc[kept, column].fillna(0.0)
+            )
+            cleared = tail_people.index[tail_is_filer]
+        else:
+            cleared = tail_people.index
+        tables["person"].loc[cleared, column] = 0.0
+    tail_tax_unit_mask = np.arange(len(tax_unit)) >= original_tax_unit_rows
+    for column in PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS:
+        tax_unit.loc[tail_tax_unit_mask, column] = 0.0
+
+    heads = tail_people.loc[tax_unit_role_rank(tail_roles) == 0]
     head_positions_by_tax_unit = heads.groupby("person_tax_unit_id", sort=False).groups
     tax_unit_position_by_id = pd.Series(
         np.arange(len(tax_unit), dtype=np.int64),
@@ -2028,6 +2050,13 @@ def _frame_capital_gains_concentration_gate(frame: Frame) -> GateResult:
 def _frame_capital_gains_vectors(
     frame: Frame,
 ) -> tuple[dict[str, np.ndarray], np.ndarray]:
+    """Return every tax unit's gains and weight, adding up all its people.
+
+    This describes the frame, so a dependent's own gains count.
+    :func:`_observed_tail_transfer` compares a tail unit with its donor's return
+    and reads the head and spouse only.
+    """
+
     person = frame.table("person")
     missing_person = sorted(
         {"person_tax_unit_id", *PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS}
@@ -2125,7 +2154,11 @@ def _observed_tail_transfer(frame: Frame) -> pd.DataFrame:
 
     person = frame.table("person")
     missing_person = sorted(
-        {"person_tax_unit_id", *PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS}
+        {
+            "person_tax_unit_id",
+            TAX_UNIT_ROLE_COLUMN,
+            *PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS,
+        }
         - set(person.columns)
     )
     if missing_person:
@@ -2133,13 +2166,19 @@ def _observed_tail_transfer(frame: Frame) -> pd.DataFrame:
             "Materialized PUF capital-gains tail person columns missing: "
             f"{missing_person}."
         )
-    person_vectors = person.groupby("person_tax_unit_id", sort=False)[
+    # The donor's return is the head's and spouse's, so it is compared with
+    # theirs. A dependent's own gains are no part of it (microcosm#2105).
+    tail_tax_unit_ids = observed["tail_tax_unit_id"].to_numpy(dtype=np.int64)
+    members = person.loc[person["person_tax_unit_id"].isin(tail_tax_unit_ids)]
+    filers = members.loc[tax_unit_filer_mask(members[TAX_UNIT_ROLE_COLUMN])]
+    person_vectors = filers.groupby("person_tax_unit_id", sort=False)[
         list(PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS)
     ].sum()
-    tail_tax_unit_ids = observed["tail_tax_unit_id"].to_numpy(dtype=np.int64)
     person_vectors = person_vectors.reindex(tail_tax_unit_ids)
     if person_vectors.isna().any().any():
-        raise ValueError("A materialized PUF capital-gains tail tax unit is empty.")
+        raise ValueError(
+            "A materialized PUF capital-gains tail tax unit has no head or spouse."
+        )
     for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
         observed[column] = person_vectors[column].to_numpy(dtype=np.float64)
     observed.sort_values("donor_source_id", kind="mergesort", inplace=True)

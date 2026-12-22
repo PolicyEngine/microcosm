@@ -51,6 +51,7 @@ from microcosm.build.us_runtime.support_provenance import (
     spine_assembly_manifest,
     spine_source_id_column,
 )
+from microcosm.build.us_runtime.unit_placement import tax_unit_role_rank
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.fragmented_tables import (
     fragmentation_warning_messages,
@@ -326,8 +327,19 @@ def _load_support_builder_module():
     return module
 
 
-@pytest.mark.parametrize("roles", [("DEPENDENT", "HEAD"), ("HEAD", "DEPENDENT")])
-def test_tail_recipient_head_gets_person_amounts(roles: tuple[str, str]) -> None:
+@pytest.mark.parametrize(
+    "roles",
+    [
+        ("DEPENDENT", "HEAD"),
+        ("HEAD", "DEPENDENT"),
+        ("DEPENDENT", "SPOUSE", "HEAD"),
+        ("dependent", "head"),
+        (b"HEAD", b"DEPENDENT"),
+    ],
+)
+def test_tail_recipient_head_gets_person_amounts(
+    roles: tuple[str | bytes, ...],
+) -> None:
     donor = _donor()
     transferred, manifest = transfer_puf_capital_gains_tail(
         _expanded_recipient_frame(roles), donor, seed=567
@@ -335,17 +347,51 @@ def test_tail_recipient_head_gets_person_amounts(roles: tuple[str, str]) -> None
     person = transferred.table("person")
     donors = donor.set_index("tax_unit_id")
     assert manifest["record_count"] == 2
+    head, spouse, dependent = 0, 1, 2
     for record in manifest["records"]:
         members = person.loc[
             person["person_tax_unit_id"].eq(record["tail_tax_unit_id"])
         ]
+        originals = person.loc[
+            person["person_tax_unit_id"].eq(record["recipient_tax_unit_id"])
+        ].set_index("person_source_id")
         assert members["tax_unit_role_input"].tolist() == list(roles)
-        head = members.loc[members["tax_unit_role_input"].eq("HEAD")].iloc[0]
-        dependent = members.loc[members["tax_unit_role_input"].eq("DEPENDENT")].iloc[0]
-        for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
-            assert head[column] == donors.at[record["donor_source_id"], column]
-            assert dependent[column] == 0.0
-        assert record["tail_person_id"] == head["person_id"]
+        ranks = tax_unit_role_rank(members["tax_unit_role_input"])
+        assert members.loc[ranks == head, "person_id"].tolist() == [
+            record["tail_person_id"]
+        ]
+        for rank, (_, member) in zip(ranks, members.iterrows(), strict=True):
+            for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
+                if rank == head:
+                    expected = donors.at[record["donor_source_id"], column]
+                elif rank == dependent and column in {
+                    "short_term_capital_gains",
+                    "long_term_capital_gains_before_response",
+                }:
+                    # The survey recorded these for the dependent, who keeps them.
+                    expected = originals.at[member["person_source_id"], column]
+                    assert expected != 0.0
+                else:
+                    assert rank in {spouse, dependent}
+                    expected = 0.0
+                assert member[column] == expected
+
+
+def test_a_missing_gain_of_a_tail_dependent_reads_as_zero() -> None:
+    frame = _expanded_recipient_frame(("HEAD", "DEPENDENT"))
+    person = frame.table("person").copy()
+    dependents = person["tax_unit_role_input"].eq("DEPENDENT")
+    person.loc[dependents, "short_term_capital_gains"] = np.nan
+    transferred, manifest = transfer_puf_capital_gains_tail(
+        frame.replace_tables(person=person), _donor(), seed=567
+    )
+    tail_units = [record["tail_tax_unit_id"] for record in manifest["records"]]
+    after = transferred.table("person")
+    tail_dependents = after.loc[
+        after["person_tax_unit_id"].isin(tail_units)
+        & after["tax_unit_role_input"].eq("DEPENDENT")
+    ]
+    assert tail_dependents["short_term_capital_gains"].tolist() == [0.0, 0.0]
 
 
 def _candidate_proxies(frame: Frame) -> pd.Series:
