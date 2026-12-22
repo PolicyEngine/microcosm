@@ -549,8 +549,10 @@ EXPECTED_HASHES = {
     # moves both seed digests again: its attested bytes change; no draw does.
     # One check file per country (microcosm#2174) moves both again: attested
     # modules name us/checks.json.
-    "seed_map": 'd8475ce739b8bd3f5f947fcc44665224cffd7a7cac9fefc3cc1eee590b4938f9',
-    "seed_protocol": 'feefa743d80b9b411eee48e81bd036bcfb896f44ce49e36f1c75734f82ea0da9',
+    # Caching the sparse constraint transpose in microcosm.calibrate.solve moves both
+    # again through its attested bytes; no draw or solve changes.
+    "seed_map": 'e7b7eb7507e09f88396d83cc2151ca45c3f2d452594604df7e5350990014320c',
+    "seed_protocol": '577a528a9ed1809580a57928866a56f6bbfac6a585edf026201339d1508b8071',
     "source_manifest": 'cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e',
     "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

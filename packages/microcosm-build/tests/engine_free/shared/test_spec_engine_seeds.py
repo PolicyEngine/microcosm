@@ -630,9 +630,11 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # moves it again: its bytes change, and no draw does.
     # One check file per country (microcosm#2174) moves it again: attested
     # modules name us/checks.json.
+    # Caching the sparse constraint transpose in microcosm.calibrate.solve moves it
+    # again through its attested bytes; no draw or solve changes.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '976e919af0247c72b8f59b3f5306ee997407cd1a2519008f4b884424e08c4070'
+        == '78c394174b2acc1d8e2fcec99c27e558cb575e4aebe833d0da272dfb9e921a40'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

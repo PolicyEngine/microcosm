@@ -465,7 +465,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # them moves it again through the seed protocol; no draw changes.
             # One check file per country (microcosm#2174) moves it again: the
             # package declares us/checks.json, and attested modules name it.
-            "spec_sha256": '0438891cf60393f9e420aac1ecd277f864e78fee54ca3832653dbc207e3afc4f',
+            # Caching the sparse constraint transpose in microcosm.calibrate.solve moves
+            # it again through its attested bytes; no draw or solve changes.
+            "spec_sha256": 'ddbfdc29da8c002f938e4ad282c9cbe6b8e6f958dfd35e1a4d7008fe52534d2c',
         },
     }
 
