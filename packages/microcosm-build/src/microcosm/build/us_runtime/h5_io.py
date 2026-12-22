@@ -271,9 +271,10 @@ _LEGACY_POOL_CHECKPOINT_SCHEMA_VERSION = 1
 # 7: A tax unit's drawn PUF totals go to its head and spouse, and a dependent
 # keeps the survey's amounts (microcosm#2105). No ACS person under 15 has drawn
 # income either, after the ACS transfer or on a copied record. The housing stage
-# draws property tax for CPS owner households (microcosm#2242). Earlier
-# checkpoints must rebuild on resume, because no other field of this identity
-# changes with these rules.
+# draws property tax for CPS owner households (microcosm#2242).
+# Copies keep the tax record's IRA and self-employed pension deductions
+# split by earnings. Earlier checkpoints must rebuild on resume, because
+# no other field of this identity changes with these rules.
 US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION = 7
 # Finished schema-4 publications retain the same reading contract. Keep this
 # allowlist independent of the current resume version so future producer bumps

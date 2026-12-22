@@ -21,9 +21,9 @@ shared declared transfer plan, which the pool lane shares.
   ``weeks_unemployed`` is ASEC ``LKWEEKS``
   (:mod:`~microcosm.build.us_runtime.weeks_unemployed`), and the deferrals
   are the measured ``RETCB_VAL`` split by the archived shares
-  (:mod:`~microcosm.build.us_runtime.retirement_contributions`). The PUF
-  clone role carries QRF predictions of both, so fitting on it would transfer
-  a model of a model.
+  (:mod:`~microcosm.build.us_runtime.retirement_contributions`). Tax-file
+  copies keep the traditional IRA and self-employed pension deductions.
+  Their weeks, workplace plans and Roth IRA amounts come from predictions.
 - **Place.** It runs after the shared transfer, on the ACS-only frame: the
   weeks family reads the transferred ``unemployment_compensation`` as a
   predictor, which the ACS rows carry only from then on. Every earlier fit
@@ -40,7 +40,9 @@ shared declared transfer plan, which the pool lane shares.
   (:func:`~microcosm.build.us_runtime.weeks_unemployed.postprocess_us_weeks_unemployed_predictions`).
   Deferrals are clipped at 0 and the 401(k) deferrals set to 0 without wages
   (:func:`~microcosm.build.us_runtime.retirement_contributions.postprocess_us_retirement_contribution_predictions`).
-  Both are the rules the donor applies to its own PUF clone half.
+  The local pass stops there. It does not clear workplace or Roth IRA
+  draws when the shared transfer supplies a traditional IRA deduction.
+  The pool applies those rules to the cells it fills on original ACS rows.
 - **No double counting.** The shared plan transfers
   ``traditional_ira_contributions_desired`` and
   ``self_employed_pension_contributions_desired`` (from the PUF role's

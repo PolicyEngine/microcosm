@@ -194,6 +194,10 @@ from microcosm.build.us_runtime.puf_support import (
     puf_tax_detail_tail_bound_quantiles_identity,
     validate_puf_clone_attachment,
 )
+from microcosm.build.us_runtime.retirement_contributions import (
+    US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS,
+    clear_retirement_draws_for_ira,
+)
 from microcosm.build.us_runtime.spine_assembly import assemble_spines
 from microcosm.build.us_runtime.support_provenance import (
     BASE_ASEC_SUPPORT_CHANNEL,
@@ -270,6 +274,7 @@ __all__ = [
     "assemble_stacked_spine",
     "assert_stacked_tail_cells_preserved",
     "by_origin_battery",
+    "finalize_pool_retirement_transfers",
     "gap_fill_stacked_spine",
     "run_stacked_puf_pass",
     "run_stacked_late_producer_dag",
@@ -11143,6 +11148,32 @@ def _transfer_stacked_post_puf_inputs_with_test_authority(
     )
 
 
+def finalize_pool_retirement_transfers(
+    before: Frame, after: Frame
+) -> tuple[Frame, dict[str, int | float]]:
+    """Protect IRA deductions after all retirement transfer groups have run."""
+
+    person = after.table("person")
+    columns = list(US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS)
+    if not set(columns).issubset(person):
+        return after, {}
+    native = person[support_channel_column("person")].eq(ACS_STACKED_SUPPORT_CHANNEL)
+    native &= pd.to_numeric(person[support_clone_index_column("person")]).eq(0)
+    # The source callback only writes ASEC rows. A missing column before
+    # that callback also counts as missing on each original ACS record.
+    original = before.table("person")
+    if not original["person_id"].equals(person["person_id"]):
+        raise ValueError("Retirement transfer changed person order or identity.")
+    filled = original.reindex(columns=columns).isna() & person[columns].notna()
+    receipt = clear_retirement_draws_for_ira(
+        person,
+        rows=native.to_numpy(dtype=bool),
+        weights=after.resolve_weights("person").values,
+        filled=filled,
+    )
+    return after.replace_tables(person=person), receipt
+
+
 def _transfer_stacked_post_puf_inputs_evaluate(
     frame: Frame,
     *,
@@ -11259,6 +11290,12 @@ def _transfer_stacked_post_puf_inputs_evaluate(
             stage="late_transfer",
         )
         transfer = replace(transfer, frame=calibrated)
+    # A bounded group may carry just the IRA or just the three draws.
+    # The grouped path reconciles them in its aggregate receipt below.
+    removals = {}
+    if target_families is None:
+        finalized, removals = finalize_pool_retirement_transfers(frame, transfer.frame)
+        transfer = replace(transfer, frame=finalized)
     target_receipts = _verify_post_puf_transfer_outcome(
         transfer.frame,
         target_families=surface,
@@ -11287,6 +11324,7 @@ def _transfer_stacked_post_puf_inputs_evaluate(
                 "target_specific_complement_of_declared_producer_rows"
             ),
             "resolved_donor_channel": transfer.resolved_donor_channel,
+            **({"acs_retirement_removals": removals} if removals else {}),
             "targets": target_receipts,
             "post_transfer_calibration": {
                 "policy_sha256": authority.post_transfer_calibration["sha256"],
@@ -11930,6 +11968,7 @@ def _materialize_stacked_acs_earnings_universe(
 def _aggregate_late_transfer_result(
     frame: Frame,
     *,
+    before_transfer: Frame,
     group_results: Mapping[
         str,
         tuple[
@@ -12017,6 +12056,7 @@ def _aggregate_late_transfer_result(
             "US late-transfer groups disagree on resolved donor channel: "
             f"{sorted(map(str, resolved_channels))}."
         )
+    frame, removals = finalize_pool_retirement_transfers(before_transfer, frame)
     aggregate = AcsTransferResult(
         frame=frame,
         imputed_inputs=tuple(imputed_inputs),
@@ -12033,6 +12073,7 @@ def _aggregate_late_transfer_result(
         "donor_clone_index": PUF_TAX_DETAIL_CLONE_INDEX,
         "recipient_selection": ("target_specific_complement_of_declared_producer_rows"),
         "resolved_donor_channel": aggregate.resolved_donor_channel,
+        "acs_retirement_removals": removals,
         "groups": group_receipts,
         "targets": aggregate_targets,
         "fit_records": [
@@ -12411,6 +12452,7 @@ def run_stacked_late_producer_dag(
         raise AssertionError("US late-producer DAG did not execute primary PUF.")
     aggregate = _aggregate_late_transfer_result(
         current,
+        before_transfer=primary_puf_result.frame,
         group_results=group_results,
         execution_order=execution_order,
     )

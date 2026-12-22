@@ -65,8 +65,8 @@ combines some of their Table 1.4 cells to prevent disclosure, so Chronicle
 does not read them (PolicyEngine/chronicle#497).
 
 Two retirement deductions each have their own AGI per return group. The
-pinned IRS file gives the 2023 self-employed pension total without a count
-of returns. It has no IRA deduction line for 2023. Neither amount has an
+pinned 2023 IRS SOI Table 1.4 gives the self-employed pension total without
+a count of returns. It has no IRA deduction line. Neither amount has an
 anchor per claimant. The source checks use `E03300` for the pension and
 `E03150` for the traditional IRA. Tax-file copies keep both aged draws.
 The survey split still supplies all five accounts on the original records.
@@ -194,7 +194,9 @@ Choose one:
    amount and returns, or an index leg with the level the donor's file
    carries and a gate check against the TY2015 source.
 3. Add a follow rule that names its base.
-4. Declare it unaged, with its kind (`structural` or `replaced`) and a reason.
+4. Declare it unaged and give a reason. Use `structural` for flags and years.
+   Use `replaced` only if a later stage overwrites the column. Name that
+   stage in `stage`.
 
 Then run `tests/engine_free/us/test_us_puf_donor_aging.py` and
 `tests/engine_free/shared/test_donor_aging.py`. The build refuses an anchor

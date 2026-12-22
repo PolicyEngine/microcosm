@@ -65,6 +65,7 @@ __all__ = [
     "US_RETIREMENT_CONTRIBUTION_REQUIRED_SOURCE_COLUMNS",
     "US_RETIREMENT_CONTRIBUTION_STAGE_NAME",
     "US_RETIREMENT_WORKPLACE_REMOVALS_ATTR",
+    "clear_retirement_draws_for_ira",
     "derive_us_retirement_contributions_from_manifest",
     "impute_us_retirement_contributions_to_puf_support_from_manifest",
     "postprocess_us_retirement_contribution_predictions",
@@ -313,7 +314,8 @@ def impute_us_retirement_contributions_to_puf_support_from_manifest(
 
     Before cloning there is nothing to impute. Afterwards both deductions
     must carry valid tax amounts. A unit with an IRA deduction cannot lose
-    it to a workplace plan drawn here for either filer.
+    it to a workplace plan drawn for either filer or a Roth IRA drawn for
+    the person with the deduction.
     """
 
     if operation.kind != "impute_retirement_contributions_to_puf_support":
@@ -467,22 +469,13 @@ def impute_us_retirement_contributions_to_puf_support_from_manifest(
     )
 
     result = copy_for_pandas_writes(frame)
-    result.attrs[US_RETIREMENT_WORKPLACE_REMOVALS_ATTR] = (
-        _clear_workplace_plans_for_ira_units(
-            predictions,
-            frame.loc[
-                puf_mask,
-                [
-                    "person_tax_unit_id",
-                    TAX_UNIT_ROLE_COLUMN,
-                    _PERSON_WEIGHT_COLUMN,
-                    "traditional_ira_contributions_desired",
-                ],
-            ],
-        )
-    )
     for column in _PUF_PREDICTED_COLUMNS:
         result.loc[puf_mask, column] = predictions[column].to_numpy(dtype=np.float64)
+    result.attrs[US_RETIREMENT_WORKPLACE_REMOVALS_ATTR] = clear_retirement_draws_for_ira(
+        result,
+        rows=puf_mask.to_numpy(),
+        weights=frame[_PERSON_WEIGHT_COLUMN].to_numpy(dtype=np.float64),
+    )
     return result
 
 
@@ -497,23 +490,46 @@ _SELF_EMPLOYMENT_GATED_CONTRIBUTIONS: tuple[str, ...] = (
 )
 
 
-def _clear_workplace_plans_for_ira_units(
-    predictions: pd.DataFrame, copies: pd.DataFrame
+def clear_retirement_draws_for_ira(
+    person: pd.DataFrame,
+    *,
+    rows: np.ndarray,
+    weights: np.ndarray,
+    filled: pd.DataFrame | None = None,
 ) -> dict[str, int | float]:
-    """Clear both filers' workplace draws and count each affected person once."""
+    """Clear competing draws in place. On ACS rows only transferred cells qualify.
 
-    units = copies["person_tax_unit_id"]
-    has_ira = copies["traditional_ira_contributions_desired"].gt(0)
-    clear = units.isin(units[has_ira]).to_numpy() & tax_unit_filer_mask(
-        copies[TAX_UNIT_ROLE_COLUMN]
+    Either filer's workplace coverage can reduce the deduction. Only the
+    holder's own Roth IRA shares the traditional IRA contribution limit.
+    """
+
+    def eligible(column: str) -> np.ndarray:
+        return rows if filled is None else rows & filled[column].to_numpy()
+
+    ira = "traditional_ira_contributions_desired"
+    roth = "roth_ira_contributions_desired"
+    units = person["person_tax_unit_id"]
+    holders = eligible(ira) & person[ira].gt(0).to_numpy(dtype=bool, na_value=False)
+    affected = rows & units.isin(units[holders]).to_numpy()
+    filers = np.zeros(len(person), dtype=bool)
+    filers[affected] = tax_unit_filer_mask(person.loc[affected, TAX_UNIT_ROLE_COLUMN])
+    removed = np.zeros(len(person), dtype=np.float64)
+    for column in _WAGE_GATED_CONTRIBUTIONS:
+        clear = filers & eligible(column)
+        removed[clear] += person.loc[clear, column].to_numpy(dtype=np.float64)
+        person.loc[clear, column] = 0.0
+    clear_roth = holders & eligible(roth)
+    roth_removed = person.loc[clear_roth, roth]
+    roth_returns = units.loc[clear_roth].loc[roth_removed.gt(0)].nunique()
+    roth_dollars = np.sum(
+        roth_removed.to_numpy(dtype=np.float64) * weights[clear_roth]
     )
-    plans = list(_WAGE_GATED_CONTRIBUTIONS)
-    removed = predictions.loc[clear, plans].to_numpy(dtype=np.float64).sum(axis=1)
-    weights = copies.loc[clear, _PERSON_WEIGHT_COLUMN].to_numpy(dtype=np.float64)
-    predictions.loc[clear, plans] = 0.0
+    person.loc[clear_roth, roth] = 0.0
     return {
         "people": int(np.count_nonzero(removed > 0)),
         "weighted_dollars": float(np.sum(removed * weights)),
+        "roth_ira_returns": int(roth_returns),
+        "roth_ira_weighted_dollars": float(roth_dollars),
     }
 
 
@@ -527,8 +543,8 @@ def postprocess_us_retirement_contribution_predictions(
 
     A predicted self-employed pension requires self-employment income.
     The national copies and ACS local lane pass only the two workplace
-    plans and Roth IRA. Partners and farmers can deduct a pension without
-    Schedule C income, so the engine caps the kept amount at net earnings.
+    plans and Roth IRA. The engine caps a kept pension using the person's
+    own Schedule C income.
 
     Raises:
         ValueError: If the self-employed pension is predicted without
@@ -679,12 +695,23 @@ def with_us_retirement_contribution_inputs(
 
     stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
-    if (
-        has_support_roles
-        and support_role_series(person, entity="person")
-        .eq(PUF_TAX_DETAIL_SUPPORT_CHANNEL)
-        .any()
-    ):
+    copies = np.zeros(len(person), dtype=bool)
+    if has_support_roles:
+        roles = support_role_series(person, entity="person")
+        copies = roles.eq(PUF_TAX_DETAIL_SUPPORT_CHANNEL).to_numpy()
+    if copies.any():
+        dependents = np.zeros(len(person), dtype=bool)
+        dependents[copies] = ~tax_unit_filer_mask(
+            person.loc[copies, TAX_UNIT_ROLE_COLUMN]
+        )
+        for column in US_LATE_RETIREMENT_PUF_TARGETS:
+            if column not in person:
+                raise SourceRuntimeError(f"Missing PUF retirement deduction {column!r}.")
+            if person.loc[dependents, column].ne(0).any():
+                raise SourceRuntimeError(
+                    f"A copied dependent holds {column!r}. The base was built "
+                    "before the filer-only rule and must be rebuilt."
+                )
         predictors = _person_retirement_predictors(frame)
         for column in _PUF_PREDICTORS:
             stage_person[_PUF_PREDICTOR_PREFIX + column] = predictors[column].to_numpy()
@@ -702,6 +729,16 @@ def with_us_retirement_contribution_inputs(
         config=SourceRuntimeConfig(seed=int(seed), target_year=int(time_period)),
     )
     aligned = output.set_index("person_id").reindex(person["person_id"])
+    if copies.any():
+        for column in US_LATE_RETIREMENT_PUF_TARGETS:
+            before = person.loc[copies, column]
+            after = aligned.loc[copies, column]
+            if before.dtype != after.dtype or (
+                before.to_numpy().tobytes() != after.to_numpy().tobytes()
+            ):
+                raise SourceRuntimeError(
+                    f"PUF retirement deduction {column!r} changed on copies."
+                )
     for column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS:
         if aligned[column].isna().any():
             raise ValueError(
@@ -717,7 +754,7 @@ def with_us_retirement_contribution_inputs(
 
 
 def us_retirement_contributions_summary(frame: Frame) -> dict[str, object]:
-    """Report contribution levels, survey allocation and removed workplace draws.
+    """Report contribution levels, survey allocation and removed retirement draws.
 
     The imputation receipt uses the weights at the time of the draw.
     It is unavailable before cloning or after a reload without table attributes.

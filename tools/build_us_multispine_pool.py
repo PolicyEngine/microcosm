@@ -252,6 +252,7 @@ from microcosm.build.us_runtime.stacked_spine import (
     assemble_stacked_spine,
     assert_stacked_tail_cells_preserved,
     by_origin_battery,
+    finalize_pool_retirement_transfers,
     gap_fill_stacked_spine,
     prepare_stacked_tail_derivation,
     run_stacked_late_producer_dag,
@@ -4499,6 +4500,9 @@ def _impute_pool(
         target_bank=target_bank,
     )
 
+    finalized, removals = finalize_pool_retirement_transfers(
+        source_completion.frame, transferred.frame
+    )
     fit_records = (
         FitWeightRecord(US_PUF_SUPPORT_FIT_NAME, primary_weight_kind),
         *transferred.fit_records,
@@ -4519,7 +4523,7 @@ def _impute_pool(
         )
     target_bank_receipt["identity_routing"] = acs_transfer_identity_routing
     return PoolStageOutput(
-        transferred.frame,
+        finalized,
         {
             "source_operator_chain": {
                 "post_primary_completion": dict(source_completion.receipt),
@@ -4536,6 +4540,7 @@ def _impute_pool(
             },
             "puf_capital_gains_tail_transfer": tail_receipt,
             "acs_qrf_transfer": {
+                "acs_retirement_removals": removals,
                 "target_families": transfer_families,
                 "n_estimators": _ACS_TRANSFER_N_ESTIMATORS,
                 "max_targets_per_fit": DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT,
