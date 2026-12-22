@@ -471,10 +471,12 @@ def impute_us_retirement_contributions_to_puf_support_from_manifest(
     result = copy_for_pandas_writes(frame)
     for column in _PUF_PREDICTED_COLUMNS:
         result.loc[puf_mask, column] = predictions[column].to_numpy(dtype=np.float64)
-    result.attrs[US_RETIREMENT_WORKPLACE_REMOVALS_ATTR] = clear_retirement_draws_for_ira(
-        result,
-        rows=puf_mask.to_numpy(),
-        weights=frame[_PERSON_WEIGHT_COLUMN].to_numpy(dtype=np.float64),
+    result.attrs[US_RETIREMENT_WORKPLACE_REMOVALS_ATTR] = (
+        clear_retirement_draws_for_ira(
+            result,
+            rows=puf_mask.to_numpy(),
+            weights=frame[_PERSON_WEIGHT_COLUMN].to_numpy(dtype=np.float64),
+        )
     )
     return result
 
@@ -521,9 +523,7 @@ def clear_retirement_draws_for_ira(
     clear_roth = holders & eligible(roth)
     roth_removed = person.loc[clear_roth, roth]
     roth_returns = units.loc[clear_roth].loc[roth_removed.gt(0)].nunique()
-    roth_dollars = np.sum(
-        roth_removed.to_numpy(dtype=np.float64) * weights[clear_roth]
-    )
+    roth_dollars = np.sum(roth_removed.to_numpy(dtype=np.float64) * weights[clear_roth])
     person.loc[clear_roth, roth] = 0.0
     return {
         "people": int(np.count_nonzero(removed > 0)),
@@ -706,7 +706,9 @@ def with_us_retirement_contribution_inputs(
         )
         for column in US_LATE_RETIREMENT_PUF_TARGETS:
             if column not in person:
-                raise SourceRuntimeError(f"Missing PUF retirement deduction {column!r}.")
+                raise SourceRuntimeError(
+                    f"Missing PUF retirement deduction {column!r}."
+                )
             if person.loc[dependents, column].ne(0).any():
                 raise SourceRuntimeError(
                     f"A copied dependent holds {column!r}. The base was built "
