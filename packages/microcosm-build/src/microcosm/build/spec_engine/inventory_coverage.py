@@ -554,8 +554,10 @@ EXPECTED_HASHES = {
     # microcosm#2239's lock move to scikit-learn 1.10.0 moves both again: each
     # QRF seed site's rng_version names the installed scikit-learn. No seed
     # changes.
-    "seed_map": "86b8f58c5102388d9c0d1a00d0d0d6f769d4b22365e89853b842ff9ee784e392",
-    "seed_protocol": "64956ce42edb6556bd8fa7857d95488f2f8190c2eed12f13896f60852974c772",
+    # microcosm#2285 removes the relaxed SSI fences from ssi_take_up, an attested
+    # module, which moves both again. No seed changes.
+    "seed_map": "a5d9a514442008dc025d620e210be476beb78e72fb093593457e82ee13da2016",
+    "seed_protocol": "406ed62c4d3e9986c86f424fc8ba04f85e86babc89f10c4d6d90969182af8dff",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
