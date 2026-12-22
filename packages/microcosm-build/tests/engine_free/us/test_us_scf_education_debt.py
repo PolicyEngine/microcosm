@@ -8,6 +8,7 @@ stage writes four person inputs that policyengine-us#9721 and #9724 add.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import io
 import json
 import zipfile
@@ -55,6 +56,7 @@ from microcosm.build.us_runtime.scf_education_debt import (
 from microcosm.build.us_runtime.scf_wealth import SCF_WEALTH_PREDICTORS
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
+from test_support.paths import paths_for
 
 # The battery calls these at the thresholds us/checks.json declares.
 us_scf_education_debt_signal_gate = at_declared_thresholds(
@@ -1428,6 +1430,45 @@ def test_the_declared_head_is_the_reference_person_beside_a_roommate() -> None:
     assert features["employment_income"] == 40_000.0
 
 
+def test_the_receipt_script_picks_the_same_recipients_as_the_build(tmp_path) -> None:
+    """A file read by the #1073 receipt's loader gives the build's recipients."""
+
+    script = (
+        paths_for("microcosm-build").repository
+        / "experiments"
+        / "build_1073_scf_education_debt_receipt.py"
+    )
+    spec = importlib.util.spec_from_file_location("receipt_1073", script)
+    receipt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(receipt)
+
+    frame = _us_frame(
+        pd.DataFrame.from_records(
+            [
+                *_roommate_household(1),
+                *_household(
+                    [{"PECOHAB": 2, "is_household_head": True},
+                     {"PECOHAB": 1, "age": 45.0, "is_household_head": False}],
+                    household_id=2,
+                ),
+            ]
+        )
+    )  # fmt: skip
+    path = tmp_path / "host.h5"
+    with pd.HDFStore(path, mode="w") as store:
+        for entity in frame.entities:
+            table = frame.table(entity)
+            if entity == "household":
+                table = table.assign(household_weight=1_000.0)
+            store.put(entity, table, format="table", data_columns=True)
+
+    expected = education_debt._recipients(frame)
+    read = education_debt._recipients(receipt.load_host_frame(path))
+    assert read.head_position.tolist() == expected.head_position.tolist() == [1, 4]
+    assert read.spouse_position.tolist() == expected.spouse_position.tolist()
+    pd.testing.assert_frame_equal(read.features, expected.features)
+
+
 def _all_borrowing_donor() -> pd.DataFrame:
     """A donor whose every family owes something, so every household draws debt."""
 
@@ -1495,6 +1536,25 @@ def test_a_couples_reference_person_is_the_same_whichever_partner_is_head(
 
     assert recipients.head_position.tolist() == [reference_line - 1]
     assert recipients.spouse_position.tolist() == [2 - reference_line]
+
+
+@pytest.mark.parametrize("head_line", [1, 2])
+def test_an_unlinked_unmarried_couple_follows_the_declared_head(head_line) -> None:
+    # ACS rows and income-year 2022 and 2023 ASEC rows carry no PECOHAB, so
+    # nothing in the record names the partner.
+    person = pd.DataFrame.from_records(
+        _household(
+            [
+                {"age": 30.0, "PECOHAB": np.nan},
+                {"age": 33.0, "is_female": True, "PECOHAB": np.nan},
+            ]
+        )
+    )
+    person["is_household_head"] = person["A_LINENO"] == head_line
+    recipients = education_debt._recipients(_us_frame(person))
+
+    assert recipients.head_position.tolist() == [head_line - 1]
+    assert recipients.spouse_position.tolist() == [-1]
 
 
 def test_a_married_couples_debt_is_the_same_whichever_partner_is_head() -> None:

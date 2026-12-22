@@ -214,6 +214,7 @@ _HOST_PERSON_COLUMNS = (
     "person_marital_unit_id",
     "age",
     "is_female",
+    "is_household_head",
     "PRDTRACE",
     "PRDTHSP",
     "A_MARITL",
