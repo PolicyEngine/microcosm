@@ -728,8 +728,53 @@ def test_the_spi_take_up_residual_counts_within_each_geographic_clone(
 # --- the stage shares the columns it leaves unchanged ------------------------
 
 
+#: Reports each SPI copy holds before the stage, which the stage replaces:
+#: income-related JSA and ESA it zeroes, a war widow's pension and a widowed
+#: parent's allowance its twin does not report, and contributory ESA its twin
+#: has no award of. Keyed by person id.
+_SPI_REPORTS_BEFORE_THE_STAGE = {
+    105: {"jsa_income_reported": 350.0, "esa_income_reported": 420.0},
+    106: {"war_widows_pension_reported": 600.0, "esa_contrib_reported": 900.0},
+    107: {"widowed_parents_allowance_reported": 700.0},
+}
+_ENHANCED_DISABILITY_FLAG = "is_enhanced_disabled_for_benefits"
+
+
 def _coherence_frame():
-    return with_receipts(with_platform_independent_floats(_frame()))
+    """The fixture's tables, each SPI copy holding values the stage replaces.
+
+    In ``_frame`` the SPI copies already hold, in some columns the stage
+    writes, the values it writes there. Here they hold the reports in
+    :data:`_SPI_REPORTS_BEFORE_THE_STAGE`, and the enhanced disability flag
+    opposite to the one the stage derives from their disability benefits, so
+    the stage changes every column it writes, and the columns it leaves
+    unchanged are those it does not write.
+    """
+
+    frame = _frame()
+    person = frame.table("person").copy()
+    for person_id, reports in _SPI_REPORTS_BEFORE_THE_STAGE.items():
+        for column, value in reports.items():
+            person.loc[person["person_id"] == person_id, column] = value
+    spi = person[support_channel_column("person")].eq("spi").to_numpy()
+    derived = frs_disability.derive_frs_disability(
+        person.loc[spi], category_rates=CATEGORY_RATES, flag_rates=FLAG_RATES
+    )
+    person.loc[spi, _ENHANCED_DISABILITY_FLAG] = ~derived[
+        _ENHANCED_DISABILITY_FLAG
+    ].to_numpy(dtype=bool)
+    return with_receipts(
+        with_platform_independent_floats(
+            uk_national_frame(
+                person=person,
+                benunit=frame.table("benunit"),
+                household=frame.table("household"),
+                household_weights=frame.weights_for("household").values,
+                weight_kind=WeightKind.IMPORTANCE,
+                time_period="2024",
+            )
+        )
+    )
 
 
 def _apply_stage(frame):

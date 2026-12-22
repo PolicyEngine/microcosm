@@ -1666,16 +1666,31 @@ def _stack_support_channel(frame):
     )(frame)
 
 
-def _income_spine_source():
-    """The support channel's frame of ``_base_frame``, both households copied,
-    with the copy of person 1001 flagged as a reserved carrier of the lowest
-    income band, in the columns ``spi_income_band_donors`` writes."""
+#: The age given to person 2001 in the income stage's input: over the State
+#: Pension age of 66 the support channel is built with.
+_PENSIONER_AGE = 70
 
+
+def _income_spine_source_with_pensioner():
+    """The support channel's frame of ``_base_frame`` with person 2001 aged
+    70, both households copied, with the copy of person 1001 flagged as a
+    reserved carrier of the lowest income band, in the columns
+    ``spi_income_band_donors`` writes.
+
+    Person 2001's SPI copy is over State Pension age, so the income stage
+    keeps the pension-age reports stage 2 imputes for it, and each column
+    the stage writes holds values other than its input's."""
+
+    base = _base_frame(time_period=HMRC_SPI_BUILD_PERIOD)
+    base_person = base.table("person")
+    pensioner_ages = np.where(
+        base_person["person_id"].eq(2001), _PENSIONER_AGE, base_person["age"]
+    )
     support = UKSPISupportChannelStageTransform(
         stage=_committed_stage("spi_support_channel"),
         sample_fraction=0.0002,
         state_pension_age=66,
-    )(_base_frame(time_period=HMRC_SPI_BUILD_PERIOD))
+    )(base.replace_tables(person=base_person.assign(age=pensioner_ages)))
     person = support.table("person")
     household = support.table("household")
     carrier = person[support_channel_column("person")].eq(
@@ -1820,9 +1835,9 @@ _SHARING_STEPS = {
     ),
     "spi_spine.UKSPIIncomeSpineStageTransform.__call__": SharingStep(
         run=_impute_spine_incomes,
-        source=_income_spine_source,
+        source=_income_spine_source_with_pensioner,
         digest=on_this_machine(
-            "44f5e5ee8a16d009603d98551d84e75dee3cb47bdd0066542db220cc9277c3aa"
+            "7c62df1860ca98c73124bcd51571fedcd4245a029723637667618849192c5509"
         ),
     ),
 }
