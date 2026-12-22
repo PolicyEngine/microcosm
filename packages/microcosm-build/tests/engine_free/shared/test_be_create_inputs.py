@@ -461,6 +461,7 @@ _POPULATION_AGED = {
 @pytest.mark.parametrize(
     ("name", "aged"),
     [
+        ("diagnostic_references.json", set()),
         ("holdout_references.json", set()),
         ("precal_references.json", set()),
         ("target_references.json", _POPULATION_AGED),

@@ -19,18 +19,16 @@
     "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3"
   },
   "policy_year": 2025,
-  "method_card_status": "The policy year is 2025, decided by the Belgium session on Max's delegation (d4540); it replaces the 2026 of BE-MC0. BE-MC0's roll-forward method and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517); its four parked administrative rows stay pending because their selection, ageing and measures are the Belgium session's to settle. BE-MC3 to BE-MC5 are proposed and still pending: pay is open with Max in d4552 and legal pensions in d4553, and the rest is the Belgium session's to settle.",
+  "method_card_status": "The policy year is 2025, decided by the Belgium session on Max's delegation (d4540); it replaces the 2026 of BE-MC0. BE-MC0's roll-forward method and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517). No decision on its parked rows or on those of BE-MC3 to BE-MC5 is recorded here yet, and each row's method_card_status says who decides it: pending_d4552 (pay) and pending_d4553 (legal pensions and GRAPA) are open with Max, and pending_session_decision is the Belgium session's.",
   "reference_counts": {
     "target_references.json": {
-      "total": 60,
+      "total": 58,
       "by_family": {
         "demography": 18,
         "fiscal_income": 18,
         "income_tax": 19,
-        "social_security": 1,
         "caseloads": 1,
-        "benefit_expenditure": 2,
-        "self_employment": 1
+        "benefit_expenditure": 2
       },
       "by_contract": {
         "statbel_population_by_region_sex_age": 18,
@@ -38,22 +36,18 @@
         "statbel_a1_standin_taxable_income_by_band": 8,
         "statbel_b4_declarations_by_type": 2,
         "statbel_b1_enrolled_tax_by_rank_group": 19,
-        "onss_worker_personal_contributions": 1,
         "onem_complete_unemployment_recipients": 1,
         "fpb_unemployment_benefit_expenditure": 1,
-        "fpb_grapa_expenditure": 1,
-        "fpb_net_mixed_income": 1
+        "fpb_grapa_expenditure": 1
       },
       "by_activation_status": {
         "active": 18,
         "requires_prerequisites": 16,
         "requires_declared_tax_units": 2,
         "inactive_pending_b1_checks": 19,
-        "requires_rules_binding": 1,
         "requires_ageing_ruling_and_receipt_binding": 1,
         "requires_receipt_contract_and_rules_binding": 1,
-        "requires_pension_route_d1902": 1,
-        "requires_money_node_and_mixed_income_factor": 1
+        "requires_pension_route_d1902": 1
       }
     },
     "precal_references.json": {
@@ -75,23 +69,40 @@
       }
     },
     "holdout_references.json": {
-      "total": 7,
+      "total": 8,
       "by_family": {
         "income_tax": 1,
+        "social_security": 1,
+        "self_employment": 1,
         "national_accounts": 1,
-        "household_accounts": 5
+        "household_accounts": 4
       },
       "by_contract": {
         "eurostat_d51a_c1_individual_income_tax": 1,
+        "onss_worker_personal_contributions": 1,
+        "fpb_net_mixed_income": 1,
         "nbb_household_gross_disposable_income": 1,
         "eurostat_household_gross_disposable_income": 1,
         "eurostat_household_social_benefits_received": 1,
         "eurostat_household_social_contributions_paid": 1,
-        "eurostat_household_current_taxes_paid": 1,
+        "eurostat_household_current_taxes_paid": 1
+      },
+      "by_activation_status": {
+        "requires_holdout_measure": 6,
+        "requires_rules_binding": 1,
+        "requires_money_node_and_mixed_income_factor": 1
+      }
+    },
+    "diagnostic_references.json": {
+      "total": 1,
+      "by_family": {
+        "household_accounts": 1
+      },
+      "by_contract": {
         "fpb_gross_wages_and_salaries": 1
       },
       "by_activation_status": {
-        "requires_holdout_measure": 7
+        "requires_holdout_measure": 1
       }
     }
   },
@@ -411,7 +422,7 @@
     "zero_income_declarations_outside_a1": 523770.0,
     "zero_handling": "The proxy's zeros (no professional income, or losses floored to zero) are not Statbel's zero-income declarations; the nil band is not fitted.",
     "stress_test": "Declared, not executable in B3: rerun with unemployment and sickness benefits left out of the measure (d1952); a measurement variant owed by B4/W3.",
-    "pension_gap": "Legal pensions are part of net professional income but are not modelled until d1902 settles BE-MC3's pension route, so the proxy cannot yet represent pensioner declarations."
+    "pension_gap": "Legal pensions are part of net professional income but are not modelled while BE-MC3's pension route is open (d4553), so the proxy cannot yet represent pensioner declarations."
   },
   "ageing_pairs": [
     {
@@ -522,7 +533,7 @@
     },
     {
       "id": "fpb_t11_actual_social_contributions",
-      "use": "calibration",
+      "use": "holdout",
       "fpb_row": "household_account.actual_social_contributions",
       "record_set_spec_id": "fpb.economic_outlook_2026_2031.household_account.actual_social_contributions.country.v1",
       "source_row_id": "actual_social_contributions",
@@ -562,7 +573,7 @@
       "target_period": 2025,
       "numerator_assertion": "observation",
       "denominator_assertion": "observation",
-      "reason": "Employee personal contributions follow FPB's actual social contributions; gross wages stay free for the wage-headline holdout.",
+      "reason": "Employee personal contributions follow FPB's actual social contributions. The row is compared, never fitted.",
       "status": "method adopted (BE-MC0, d1902); this pair's series choice is a B3 proposal, proposed_pending_d1902",
       "used_by": [
         "onss_worker_personal_contributions"
@@ -826,7 +837,7 @@
       "missing": [
         "rulespec-be's candidate output belgium_pit_federal_and_local_tax_before_withholding (final_tax.yaml at 530849e) adds article 134 federal tax and the articles 465-466 local additions but not regional_surcharge.yaml's regional additional tax. No document in the suite says whether Statbel's total taxes include the regional additional tax.",
         "B.1 counts declarations (joint = one); every rulespec-be PIT output is per Person, and the couple pipeline needs relation bindings (S2-d) that are not built.",
-        "That output is also the D51A_C1 holdout's measure: a B.1 producer must be a separately bound declaration-level measure, because S5 refuses a pre-calibration stage whose module produces a holdout measure."
+        "The D51A_C1 holdout measures another output, belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding, which includes the regional tax. S5 refuses a pre-calibration stage whose module produces a holdout measure, so a B.1 producer must be a declaration-level measure bound apart from that module."
       ],
       "result": "fail"
     },
@@ -843,7 +854,7 @@
         "Chronicle's B.1 facts state that B.1 excludes zero-income declarations, as A.1 does; B.1's and A.1's taxable-income totals agree to EUR 0.02, and the published bounds increase."
       ],
       "missing": [
-        "The stand-in ranks declarations by net professional income only; 42,007 declarations with taxable but no professional income, and every pensioner while pensions are unmodelled (d1902), would rank differently from Statbel's total net taxable income.",
+        "The stand-in ranks declarations by net professional income only; 42,007 declarations with taxable but no professional income, and every pensioner while pensions are unmodelled (d4553), would rank differently from Statbel's total net taxable income.",
         "B.1 publishes no declaration counts by decile; classifying model declarations needs either model-side ranking or the published bounds, and the bounds are income-year-2023 euros that need the same unavailable cut ageing as A.1."
       ],
       "result": "fail"
@@ -909,12 +920,13 @@
     }
   ],
   "holdout_information_overlaps": [
-    "The tests check separation at the fact and measure level; holdouts still share information with calibration through economics, not facts:",
-    "FPB gross wages (wage-headline holdout): ONSS's calibrated worker contributions scale with wages.",
-    "Eurostat D62 social benefits received contain the calibrated unemployment and GRAPA aggregates.",
-    "Eurostat D61 social contributions paid contain the calibrated ONSS worker contributions.",
+    "The tests check that no holdout shares a fact or a measure with an input: a target, a pre-calibration row or a factor. A test lets one pair of holdouts share facts, the two disposable-income rows, and holds them to the same two facts. These rows still share information:",
+    "nbb_household_gross_disposable_income and eurostat_household_gross_disposable_income have the same measure, and the same FPB ratio (net national disposable income, 2025 over 2024) rolls both to 2025. They share both of its facts, so the two are not independent comparisons.",
+    "Eurostat D62 social benefits received contain the unemployment and GRAPA aggregates that calibration would fit once active.",
+    "Eurostat D61 social contributions paid contain the ONSS worker contributions, another holdout: the two are not independent comparisons.",
+    "FPB gross wages is a diagnostic, not a holdout. ONSS worker contributions scale with wages.",
     "Eurostat D51A_C1 and D5 measure the same personal income tax that B.1 would calibrate once active.",
-    "The A.1 stand-in is 98% net professional income, and its amount pair, FPB T11 total resources, contains gross wages, the wage holdout's own series.",
+    "The A.1 stand-in is 98% net professional income, and its amount pair, FPB T11 total resources, contains gross wages, the wage diagnostic's own series, and net mixed income, a holdout's own series.",
     "RSZ T7's daily-wage cells at 2025-Q1 sum to the same class counts as the T17 wage surface, under different facts and semantic keys: a holdout on T7 would share the surface's information."
   ],
   "grammar_gaps": [
@@ -924,7 +936,7 @@
     "G8-r2's resolver needs dated period_coverage on every operand; Chronicle's Statbel NUTS1, NBB, ONSS, ONEM and most Eurostat facts carry none (FPB's outlook facts and Eurostat's euro exchange rates have it since Chronicle #402).",
     "rolled_forward_by_ratio refuses a negative base, so signed targets (B.1 low deciles) cannot be aged by it.",
     "The typed vintage alias set admits only a layer's full id, its country-shortened id and its authority value, so Chronicle's NUTS_2024 label cannot be an alias of vintage:be_nuts1_2025; geography_vintage_bindings carries the mapping instead.",
-    "The schema-1 target_profile drops B1's required_families, basis_periods, tolerance tiers and subnational vintage rule. Package tests restore required families, the vintage rule and each row's periods. Caseload tolerance moves from B1's 15% to BE-MC6's 5%, and the ONSS contribution row moves from B1's standard_admin_release 10% to 5%.",
+    "The schema-1 target_profile drops B1's required_families, basis_periods, tolerance tiers and subnational vintage rule. Package tests restore required families, the vintage rule and each row's periods; social security is required among the holdouts, the other four among the targets. Caseload tolerance moves from B1's 15% to BE-MC6's 5%. The ONSS contribution row had B1's standard_admin_release 10%; it is held out now, so it has no tolerance.",
     "A selector cannot pair a record set with a dimension value, and T17 holds each daily-wage class in one record set per sex. Each wage row lists both record sets beside an age and a sex roster, so the package tests' cell check expands their product: 24 cells that exist and 24 that cannot. A list of the members' aggregate keys would bind each member without the artifact, but the package scan admits fact keys only as single strings, so the rosters stay key-free and the feed audit proves their members.",
     "No shared code reads a rank-only input. Transport drops the donor's public_pension_income (TransportRule.DROP), and transport.quantile_map@1 ranks one column and overwrites that same column with the mapped amounts. The SFPD surface rows are kept non-executable by activation_status and must stay outside executable selections.",
     "Uniform interpolation refuses an open top band, and both surfaces' top bands are open; Pareto interpolation needs a declared alpha, and no shared mode scales the donor's own tail.",
@@ -1236,7 +1248,7 @@
     },
     {
       "id": "legal_pensions",
-      "reason": "FPB pension amounts and SFPD's other beneficiary tables: legal pensions are not modelled until d1902 settles BE-MC3's pension route. SFPD group 1's 26 amount bands are B4a's parked legal-pension surface rows in precal; its Totaal row and expenditure measure are not bands. Groups 2 to 164 split group 1's population, and the FPD-beneficiary and IGO groups count other beneficiary populations, so none is stacked on group 1."
+      "reason": "FPB pension amounts and SFPD's other beneficiary tables: legal pensions are not modelled while BE-MC3's pension route is open (d4553). SFPD group 1's 26 amount bands are B4a's parked legal-pension surface rows in precal; its Totaal row and expenditure measure are not bands. Groups 2 to 164 split group 1's population, and the FPD-beneficiary and IGO groups count other beneficiary populations, so none is stacked on group 1."
     },
     {
       "id": "family_allowances",
@@ -1300,7 +1312,7 @@
     },
     {
       "id": "eurostat_b3g_mixed_income",
-      "reason": "Mixed income is a calibration aggregate (FPB net mixed income), so it cannot also be held out."
+      "reason": "FPB net mixed income is already the held-out comparison for self-employment income, so no second mixed-income series is held out."
     },
     {
       "id": "eurostat_survey_and_social_protection",
@@ -3760,35 +3772,6 @@
       }
     },
     {
-      "name": "onss_worker_personal_contributions",
-      "reference_set": "calibration",
-      "selector_sha256": "77c706283da5fd82180422fa7c0c4ff5ad3026d696928e91a57603dd0dfe91de",
-      "base_facts": [
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:b6355af1bd917ae71a7df3ae"
-        }
-      ],
-      "operand_facts": [
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:0a8d84668181959ac088e716"
-        },
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:55855ff088c3dcb64883a27c"
-        }
-      ],
-      "semantic_facts": [
-        {
-          "semantic_fact_key": "ledger.semantic_fact.v2:1908b3b6e1ec66db5e0c0d0a"
-        },
-        {
-          "semantic_fact_key": "ledger.semantic_fact.v2:2ed8b7eebe206fed5c4b124a"
-        },
-        {
-          "semantic_fact_key": "ledger.semantic_fact.v2:ed3a3dfb35252f0bb52a0a04"
-        }
-      ]
-    },
-    {
       "name": "onem_complete_unemployment_recipients",
       "reference_set": "calibration",
       "selector_sha256": "f80225725da5d8eabf86449cb3dda25df448948f9b523ee40617141d6daf7ccf",
@@ -3833,22 +3816,6 @@
       "semantic_facts": [
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:1d1feeabde4c29a1e7fe8b2c"
-        }
-      ]
-    },
-    {
-      "name": "fpb_net_mixed_income",
-      "reference_set": "calibration",
-      "selector_sha256": "ad187c4a9826df50a4e17efbf7d85a8da225f6dc7f97d3d4dd1ec2744c667d6d",
-      "base_facts": [
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:337dc00027bc26bf8ec897ce"
-        }
-      ],
-      "operand_facts": [],
-      "semantic_facts": [
-        {
-          "semantic_fact_key": "ledger.semantic_fact.v2:aa9d0691e462a66d0427277b"
         }
       ]
     },
@@ -14173,6 +14140,51 @@
       ]
     },
     {
+      "name": "onss_worker_personal_contributions",
+      "reference_set": "holdout",
+      "selector_sha256": "77c706283da5fd82180422fa7c0c4ff5ad3026d696928e91a57603dd0dfe91de",
+      "base_facts": [
+        {
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b6355af1bd917ae71a7df3ae"
+        }
+      ],
+      "operand_facts": [
+        {
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0a8d84668181959ac088e716"
+        },
+        {
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:55855ff088c3dcb64883a27c"
+        }
+      ],
+      "semantic_facts": [
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:1908b3b6e1ec66db5e0c0d0a"
+        },
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:2ed8b7eebe206fed5c4b124a"
+        },
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:ed3a3dfb35252f0bb52a0a04"
+        }
+      ]
+    },
+    {
+      "name": "fpb_net_mixed_income",
+      "reference_set": "holdout",
+      "selector_sha256": "ad187c4a9826df50a4e17efbf7d85a8da225f6dc7f97d3d4dd1ec2744c667d6d",
+      "base_facts": [
+        {
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:337dc00027bc26bf8ec897ce"
+        }
+      ],
+      "operand_facts": [],
+      "semantic_facts": [
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:aa9d0691e462a66d0427277b"
+        }
+      ]
+    },
+    {
       "name": "nbb_household_gross_disposable_income",
       "reference_set": "holdout",
       "selector_sha256": "29ddcd2733155147eb6dab5fedf9fa9948c83400e879e866aa3a52c23c37f2cb",
@@ -14319,7 +14331,7 @@
     },
     {
       "name": "fpb_gross_wages_and_salaries",
-      "reference_set": "holdout",
+      "reference_set": "diagnostic",
       "selector_sha256": "7601aace136b8c2313ab36d90e2adbdd3b5801247f5cd624542f10c1a353cda3",
       "base_facts": [
         {
