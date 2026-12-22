@@ -15,13 +15,15 @@
       "mode": "enforce",
       "verdict": "passed",
       "entries": 13,
-      "blocking": []
+      "blocking": [],
+      "waived": []
     },
     "promotion": {
       "mode": "enforce",
       "verdict": "passed",
       "entries": 0,
-      "blocking": []
+      "blocking": [],
+      "waived": []
     }
   },
   "check_results": {

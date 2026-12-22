@@ -17,13 +17,15 @@
       "entries": 5,
       "blocking": [
         "uk_local_weight_ess"
-      ]
+      ],
+      "waived": []
     },
     "promotion": {
       "mode": "enforce",
       "verdict": "passed",
       "entries": 0,
-      "blocking": []
+      "blocking": [],
+      "waived": []
     }
   },
   "check_results": {
