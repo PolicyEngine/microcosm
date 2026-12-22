@@ -96,7 +96,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # microcosm.calibrate.solve moves it again through its attested bytes; no
     # draw or solve changes.
     assert first.spec_sha256 == (
-        "390a2be4d6237f16d070a39ec7bdc90d43c3e3943e42ab57ac3027a0400baeca"
+        "a0438f806ed13ff706783a655a373f422bb8fff9735c74eb6dfc976ad1c4406e"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

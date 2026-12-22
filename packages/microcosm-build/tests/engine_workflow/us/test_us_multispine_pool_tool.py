@@ -473,7 +473,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Multiplying the sparse constraint matrix by a vector in
             # microcosm.calibrate.solve moves it again through its attested
             # bytes; no draw or solve changes.
-            "spec_sha256": "de6275ed6241f6211b23416adda1acba2c76a7f73710bae1efe29326f331c67d",
+            "spec_sha256": "b660e12f432f29e09e39d6b10fa5f0d6fd88ee011c3685a6903d0c4b85d114ec",
         },
     }
 

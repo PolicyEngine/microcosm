@@ -557,8 +557,8 @@ EXPECTED_HASHES = {
     # Multiplying the sparse constraint matrix by a vector in
     # microcosm.calibrate.solve moves both again through its attested bytes;
     # no draw or solve changes.
-    "seed_map": "5ca8cf9d60394ea3da09ac3d3455573523b2bbc4ef4b846edbe9d9f369270d31",
-    "seed_protocol": "69fa1c8156a6af2a48a5a86b4ce5fd54a8d9bf8f9144528f5668272af1d4b4dc",
+    "seed_map": "8df4a370d7c7473548fda2d07a701e16a5866db181482e58364e219bd204f138",
+    "seed_protocol": "67c11654304534a8319657c2c2685a9f08b4f65900f10567fdf0f30af60df50b",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

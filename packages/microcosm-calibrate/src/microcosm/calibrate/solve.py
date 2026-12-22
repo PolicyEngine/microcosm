@@ -644,11 +644,15 @@ class _CachedTransposeCSR:
     construction and gets no gradient. It carries the ``shape``, ``layout``
     and ``@`` that :func:`_apply_constraint` and the solve read.
 
-    ``W`` and ``G`` arrive as one-column matrices, the shape
-    :func:`_apply_constraint` gives the plain sparse tensor, whose gradient
-    torch computes. Both multiplies take that column as a vector
-    (``torch.mv``), which is many times faster than torch's sparse
-    matrix-times-matrix product with one column and gives the same bytes.
+    ``@`` takes only the ``(records, 1)`` column that :func:`_apply_constraint`
+    passes to every sparse operator, plain or cached, and returns a
+    ``(targets, 1)`` column, which must not be changed in place. Both
+    multiplies take the column as a vector (``torch.mv``). On macOS arm64
+    that is over ten times faster than torch's sparse product with a
+    one-column matrix, with the same bytes, except that a row whose nonzero
+    sum underflows to a negative zero comes out as a positive zero. The
+    byte-for-byte tests also run on Linux x86_64, where torch sends both
+    products to MKL.
     """
 
     def __init__(self, matrix: torch.Tensor) -> None:
