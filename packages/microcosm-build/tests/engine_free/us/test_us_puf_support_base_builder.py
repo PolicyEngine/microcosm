@@ -978,10 +978,11 @@ def test_direct_immigration_path_uses_labor_force_status_ephemerally(
 # fixtures below hold once read back (`_decoded_checkpoint_sha256`), recorded
 # with the steps as they were on main before they stopped copying every table:
 # the raw ASEC step at 794611a (merge of #1929), with the pension join,
-# extended with measured A_LFSR for #767, and the base H5 loader at 5842909 (merge of #1887). Both H5 formats give the
-# loader the same data.
+# extended with measured A_LFSR for #767 and with the fixture's TRDINT_VAL for
+# #2094, and the base H5 loader at 5842909 (merge of #1887). Both H5 formats
+# give the loader the same data.
 _RAW_STAGE_CHECKPOINT_SHA256 = (
-    "6708a2e52671f9e28ec13a6e33b6956fb93a5441f2e9ac7da4c1ce275e942f4e"
+    "346db761e6596c20bb1725346b457b5c1dbb048024cc78a658da14dd288b2356"
 )
 _LOADED_BASE_CHECKPOINT_SHA256 = (
     "49fccc0927e192335ae49774af361723702353ac68f4adad11d948fa4197bf8d"

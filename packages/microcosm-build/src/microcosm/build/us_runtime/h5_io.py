@@ -264,12 +264,15 @@ _LEGACY_POOL_CHECKPOINT_SCHEMA_VERSION = 1
 # 6: The immigration stage draws the humanitarian statuses under pooled
 # control scaling and reconciles them (microcosm#767). Earlier checkpoints
 # must rebuild on resume, so none carries the earlier statuses forward.
-US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION = 6
+# 7: Survey rows take taxable interest from TRDINT_VAL (microcosm#2094) and keep
+# small amounts (microcosm#1274). Earlier checkpoints must rebuild on resume,
+# because no other field of this identity changes with either rule.
+US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION = 7
 # Finished schema-4 publications retain the same reading contract. Keep this
 # allowlist independent of the current resume version so future producer bumps
-# require an explicit publication-compatibility review. Version 6 (#767)
-# changes stage values, not the publication's reading contract.
-_LEGACY_READABLE_CHECKPOINT_MATERIALIZER_VERSIONS = frozenset({3, 4, 5, 6})
+# require an explicit publication-compatibility review. Versions 6 (#767) and 7
+# (#1274, #2094) change stage values, not the publication's reading contract.
+_LEGACY_READABLE_CHECKPOINT_MATERIALIZER_VERSIONS = frozenset({3, 4, 5, 6, 7})
 _LEGACY_REQUIRED_STAGE_RECEIPTS = frozenset({"impute", "derive", "seed", "simulate"})
 _STACKED_ONLY_MANIFEST_FIELDS = frozenset(
     {
