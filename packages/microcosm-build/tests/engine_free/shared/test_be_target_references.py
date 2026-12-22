@@ -1,4 +1,4 @@
-"""Belgian reference documents: separation, ageing, bands, surfaces and a feed audit.
+"""Belgian reference documents: roles, separation, ageing, bands, surfaces, feed audit.
 
 The static tests read the committed documents. The feed audit needs the
 Chronicle ``be`` consumer artifact, which CI does not hold: set
@@ -7,6 +7,7 @@ Chronicle ``be`` consumer artifact, which CI does not hold: set
 
 from __future__ import annotations
 
+import collections
 import copy
 import functools
 import itertools
@@ -77,7 +78,26 @@ SETS = {
     "calibration": "target_references.json",
     "precal": "precal_references.json",
     "holdout": "holdout_references.json",
+    "diagnostic": "diagnostic_references.json",
 }
+# The role each file's rows carry. Rows in COMPARED are never fitted.
+ROLES = {
+    "calibration": "calibration",
+    "precal": "pre_calibration",
+    "holdout": "validation",
+    "diagnostic": "diagnostic",
+}
+COMPARED = ("holdout", "diagnostic")
+# Held out with no planned measure. They stay among the holdouts because shared
+# code protects only that file.
+PARKED_ACCOUNTS = (
+    "nbb_household_gross_disposable_income",
+    "eurostat_household_gross_disposable_income",
+    "eurostat_household_social_benefits_received",
+    "eurostat_household_social_contributions_paid",
+    "eurostat_household_current_taxes_paid",
+)
+WAGE_DIAGNOSTIC = "fpb_gross_wages_and_salaries"
 _DEMOGRAPHY_NAMES = tuple(
     f"statbel_population_by_region_sex_age__{region}__{sex}__{age}"
     for region, sex, age in itertools.product(
@@ -165,7 +185,7 @@ def _rows(reference_set="calibration"):
 
 
 def _rolled_holdout(documents):
-    """The first holdout row that reads operands; two of the seven read none."""
+    """The first holdout row that reads operands; two of the eight read none."""
 
     return next(
         row
@@ -461,6 +481,99 @@ def _read_violations(documents, factors, reads):
     return violations
 
 
+def _role_violations(documents, graph_resources):
+    """Rows whose role doesn't fit their file, and graph reads of a compared file."""
+
+    violations = []
+    for reference_set, document in documents.items():
+        compared = reference_set in COMPARED
+        for row in document["target_references"]:
+            metadata = row["metadata"]
+            if metadata["target_role"] != ROLES[reference_set]:
+                violations.append(("role", row["name"]))
+            if (metadata["criticality"] == "diagnostic") != compared:
+                violations.append(("criticality", row["name"]))
+            if compared and "fit_tolerance" in metadata:
+                violations.append(("tolerance", row["name"]))
+    for reference_set in COMPARED:
+        resource = SETS[reference_set].removesuffix(".json")
+        if resource in graph_resources:
+            violations.append(("graph_read", resource))
+    return violations
+
+
+def _reuse_violations(documents, reads):
+    """Diagnostics whose reuses_inputs differs from what their reads share.
+
+    An input is any target, pre-calibration row or factor that ``reads`` lists. A
+    diagnostic reuses it when the two share a fact or a semantic key, a band
+    set's partition total included. Holdouts aren't inputs: _read_violations
+    refuses any fact a diagnostic shares with one.
+    """
+
+    def keys(entry):
+        total = entry.get("partition_total")
+        return set(
+            _keys(
+                [
+                    *entry["base_facts"],
+                    *entry["operand_facts"],
+                    *entry["semantic_facts"],
+                    *([total] if total else []),
+                ]
+            )
+        )
+
+    listed = {entry["name"]: entry for entry in reads}
+    inputs = {
+        name: keys(entry)
+        for name, entry in listed.items()
+        if entry["reference_set"] not in COMPARED
+    }
+    violations = []
+    for row in documents["diagnostic"]["target_references"]:
+        own = keys(listed[row["name"]])
+        shared = {name for name, read in inputs.items() if own & read}
+        declared = row["metadata"]["reuses_inputs"]
+        if len(set(declared)) != len(declared):
+            violations.append(("repeated_reuse", row["name"]))
+        if shared - set(declared):
+            violations.append(("hidden_reuse", row["name"]))
+        if set(declared) - shared:
+            violations.append(("false_reuse", row["name"]))
+    return violations
+
+
+def _fitted_diagnostic_columns(documents):
+    """Active targets and pre-calibration rows that measure a diagnostic's column.
+
+    Shared code refuses this for a holdout's column only, so gross wages lost
+    that protection when the row left the holdouts.
+    """
+
+    columns = {row["measure"] for row in documents["diagnostic"]["target_references"]}
+    return [
+        row["name"]
+        for reference_set, document in documents.items()
+        if reference_set not in COMPARED
+        for row in document["target_references"]
+        if (row["metadata"].get("activation_status") or "active") == "active"
+        and row["measure"] in columns
+    ]
+
+
+def _undecided_label(name):
+    """Who decides a reference row that no recorded decision covers yet."""
+
+    if name.startswith(f"{generator.WAGE_CONTRACT}__"):
+        return "pending_d4552"
+    if name.startswith(f"{generator.PENSION_CONTRACT}__"):
+        return "pending_d4553"
+    if name == "fpb_grapa_expenditure":
+        return "pending_d4553"
+    return "pending_session_decision"
+
+
 def _vintage_violations(rows, layers):
     """Each subnational row must map its vintage to its layer's typed authority."""
 
@@ -639,16 +752,44 @@ def test_documents_are_value_free_uniquely_named_and_registered():
                 elif row["metadata"]["method_card_row"] == "BE-MC12":
                     expected = "adopted_d1902"
                 else:
-                    expected = "proposed_pending_d1902"
+                    expected = _undecided_label(row["name"])
                 assert row["metadata"]["method_card_status"] == expected, row["name"]
+
+
+def test_undecided_rows_say_who_decides_them():
+    # Pay (d4552) and legal pensions with GRAPA (d4553) are open with Max. The
+    # rest is the Belgium session's to settle.
+    labels = collections.Counter(
+        row["metadata"]["method_card_status"]
+        for reference_set in SETS
+        for row in _rows(reference_set)
+        if row["metadata"]["activation_status"] != "active"
+    )
+    assert labels == {
+        "pending_d4552": 5,
+        "pending_d4553": 26 + 1,
+        "pending_session_decision": 48,
+    }
+
+
+def test_row_names_are_unique_across_every_reference_document():
+    documents = [
+        _document(path.name) for path in sorted(_SPEC.glob("*_references.json"))
+    ]
+    assert {document["reference_set"] for document in documents} == {*SETS, "mass"}
+    names = collections.Counter(
+        row["name"] for document in documents for row in document["target_references"]
+    )
+    assert [name for name, count in names.items() if count > 1] == []
 
 
 def test_counts_by_family_and_reference_set():
     inventory = _document("reference_inventory.json")["reference_counts"]
     assert {name: counts["total"] for name, counts in inventory.items()} == {
-        "target_references.json": 60,
+        "target_references.json": 58,
         "precal_references.json": 565 + 5 + 26,
-        "holdout_references.json": 7,
+        "holdout_references.json": 8,
+        "diagnostic_references.json": 1,
     }
     assert inventory["precal_references.json"]["by_family"] == {
         "geography_support": 565,
@@ -659,10 +800,18 @@ def test_counts_by_family_and_reference_set():
         "demography": 18,
         "fiscal_income": 18,
         "income_tax": 19,
-        "social_security": 1,
         "caseloads": 1,
         "benefit_expenditure": 2,
+    }
+    assert inventory["holdout_references.json"]["by_family"] == {
+        "income_tax": 1,
+        "social_security": 1,
         "self_employment": 1,
+        "national_accounts": 1,
+        "household_accounts": 4,
+    }
+    assert inventory["diagnostic_references.json"]["by_family"] == {
+        "household_accounts": 1
     }
     for reference_set, name in SETS.items():
         rows = _rows(reference_set)
@@ -674,7 +823,7 @@ def test_counts_by_family_and_reference_set():
         )
         for reference_set in SETS
     }
-    assert active == {"calibration": 18, "precal": 565, "holdout": 0}
+    assert active == {"calibration": 18, "precal": 565, "holdout": 0, "diagnostic": 0}
 
 
 def test_commune_support_rows_cite_adopted_card_row():
@@ -749,18 +898,161 @@ def test_reference_sets_are_separated():
     reference_documents = (
         *references.values(),
         spec["resources"]["holdout_references"],
+        spec["resources"]["diagnostic_references"],
     )
     documents = {
         document["reference_set"]: document for document in reference_documents
     }
     assert len(documents) == len(reference_documents)
-    assert documents.keys() == {"mass", "precal", "calibration", "holdout"}
+    assert documents.keys() == {"mass", *SETS}
     assert _separation_violations(documents) == []
-    holdout = _rows("holdout")
-    assert {row["metadata"]["target_role"] for row in holdout} == {"validation"}
-    assert {row["metadata"]["target_role"] for row in _rows("precal")} == {
-        "pre_calibration"
+    assert _role_violations(_documents(), references) == []
+
+
+def test_compared_rows_name_their_measures():
+    measures = {
+        row["name"]: (row["measure"], row["metadata"]["measure_kind"])
+        for row in _rows("holdout")
+        if row["name"] not in PARKED_ACCOUNTS
     }
+    assert measures == {
+        "eurostat_d51a_c1_individual_income_tax": (
+            "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding",
+            "rules_output",
+        ),
+        "onss_worker_personal_contributions": (
+            "belgium_employee_social_security_article_38_contribution_before_reductions",
+            "rules_output",
+        ),
+        # A rules input: the donor's non-farm plus farm profit.
+        "fpb_net_mixed_income": (
+            "belgium_self_employed_gross_professional_income",
+            "prepared_column",
+        ),
+    }
+    assert {row["metadata"]["holdout_use"] for row in _rows("holdout")} == {
+        "validation_comparator"
+    }
+    assert {
+        row["name"] for row in _rows("holdout") if row["name"] in PARKED_ACCOUNTS
+    } == set(PARKED_ACCOUNTS)
+    assert [(row["name"], row["measure"]) for row in _rows("diagnostic")] == [
+        (WAGE_DIAGNOSTIC, "employment_income")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("mutant", "kind"),
+    [
+        ("target_with_a_diagnostic_role", "role"),
+        ("holdout_with_a_calibration_role", "role"),
+        ("diagnostic_that_blocks_a_release", "criticality"),
+        ("holdout_with_a_tolerance", "tolerance"),
+        ("graph_reads_the_diagnostics", "graph_read"),
+        ("graph_reads_the_holdouts", "graph_read"),
+    ],
+)
+def test_role_mutants_are_caught(mutant, kind):
+    documents = copy.deepcopy(_documents())
+    spec = copy.deepcopy(load_transport_spec(_SPEC))
+    first = {
+        reference_set: document["target_references"][0]["metadata"]
+        for reference_set, document in documents.items()
+    }
+    if mutant == "target_with_a_diagnostic_role":
+        first["calibration"]["target_role"] = "diagnostic"
+    elif mutant == "holdout_with_a_calibration_role":
+        first["holdout"]["target_role"] = "calibration"
+    elif mutant == "diagnostic_that_blocks_a_release":
+        first["diagnostic"]["criticality"] = "release_blocking"
+    elif mutant == "holdout_with_a_tolerance":
+        first["holdout"]["fit_tolerance"] = "0.05"
+    else:
+        reference_set = "diagnostic" if "diagnostics" in mutant else "holdout"
+        node = next(
+            node
+            for node in spec["resources"]["transport_graph"]["nodes"]
+            if "params" in node
+        )
+        node["params"]["probe"] = {"resource": SETS[reference_set]}
+    violations = _role_violations(documents, _graph_reference_resources(spec))
+    assert [violation[0] for violation in violations] == [kind]
+
+
+@pytest.mark.parametrize("name", PARKED_ACCOUNTS)
+def test_a_target_cannot_read_or_measure_a_parked_account(name):
+    documents = copy.deepcopy(_documents())
+    holdout = _named(documents, name)
+    target = _named(documents, "fpb_unemployment_benefit_expenditure")
+    target["ledger_selector"] = copy.deepcopy(holdout["ledger_selector"])
+    kinds = {violation[0] for violation in _separation_violations(documents)}
+    assert kinds == {"base", "holdout_read"}
+
+    documents = copy.deepcopy(_documents())
+    target = _named(documents, "fpb_unemployment_benefit_expenditure")
+    target["measure"] = holdout["measure"]
+    assert _separation_violations(documents) == [
+        ("holdout_measure", holdout["measure"])
+    ]
+
+
+def test_diagnostics_declare_the_inputs_they_reuse():
+    assert _reuse_violations(_documents(), _reads()) == []
+
+
+@pytest.mark.parametrize(
+    ("mutant", "kind"),
+    [
+        ("declares_a_reuse_it_lacks", "false_reuse"),
+        ("hides_a_factor_on_its_fact", "hidden_reuse"),
+        ("hides_a_target_on_its_semantic_key", "hidden_reuse"),
+        ("declares_one_reuse_twice", "repeated_reuse"),
+    ],
+)
+def test_reuse_mutants_are_caught(mutant, kind):
+    documents, reads = copy.deepcopy(_documents()), copy.deepcopy(_reads())
+    declared = _named(documents, WAGE_DIAGNOSTIC)["metadata"]["reuses_inputs"]
+    own = _entry(reads, WAGE_DIAGNOSTIC)
+    factor = next(
+        entry for entry in reads if entry["reference_set"] == "factor_context"
+    )
+    if mutant == "declares_a_reuse_it_lacks":
+        declared.append("statbel_b4_declarations__joint")
+    elif mutant == "hides_a_target_on_its_semantic_key":
+        target = _entry(reads, "fpb_unemployment_benefit_expenditure")
+        target["semantic_facts"].append(own["semantic_facts"][0])
+    else:
+        factor["operand_facts"].append(own["base_facts"][0])
+        if mutant == "declares_one_reuse_twice":
+            declared += [factor["name"]] * 2
+    assert _reuse_violations(documents, reads) == [(kind, WAGE_DIAGNOSTIC)]
+
+
+def test_a_declared_reuse_is_accepted():
+    """A diagnostic may share a fact with an input, once it names that input."""
+
+    documents, reads = copy.deepcopy(_documents()), copy.deepcopy(_reads())
+    factor = next(
+        entry for entry in reads if entry["reference_set"] == "factor_context"
+    )
+    own = _entry(reads, WAGE_DIAGNOSTIC)
+    factor["operand_facts"].append(own["base_facts"][0])
+    row = _named(documents, WAGE_DIAGNOSTIC)
+    row["metadata"]["reuses_inputs"].append(factor["name"])
+    assert _reuse_violations(documents, reads) == []
+
+
+def test_no_active_row_fits_a_diagnostic_column():
+    documents = copy.deepcopy(_documents())
+    assert _fitted_diagnostic_columns(documents) == []
+    for reference_set in ("calibration", "precal"):
+        rows = documents[reference_set]["target_references"]
+        row = next(
+            row for row in rows if row["metadata"]["activation_status"] == "active"
+        )
+        kept, row["measure"] = row["measure"], "employment_income"
+        assert _fitted_diagnostic_columns(documents) == [row["name"]]
+        row["measure"] = kept
 
 
 @pytest.mark.parametrize(
@@ -817,7 +1109,7 @@ def test_separation_mutants_are_caught(mutant, kind):
         donor = next(
             row
             for row in calibration
-            if row["name"] == "onss_worker_personal_contributions"
+            if row["name"] == "fpb_unemployment_benefit_expenditure"
         )
         holdout[0]["ledger_selector"] = copy.deepcopy(donor["ledger_selector"])
     assert kind in {violation[0] for violation in _separation_violations(documents)}
@@ -1260,12 +1552,13 @@ def _surface_violations(documents, surfaces):
             violations.append(("pension_band", row["name"]))
         if row["metadata"]["activation_status"] != generator.PENSION_STATUS:
             violations.append(("pension_active", row["name"]))
-    for surface, pin in (
-        ("wages", generator.WAGE_CLASS),
-        ("legal_pensions", generator.PENSION_BAND),
+    for surface, pin, decision in (
+        ("wages", generator.WAGE_CLASS, "pending_d4552"),
+        ("legal_pensions", generator.PENSION_BAND, "pending_d4553"),
     ):
         entry = surfaces[surface]
-        if entry.get("status") != generator.METHOD_CARD_STATUS:
+        labels = {row["metadata"]["method_card_status"] for row in rows[surface]}
+        if entry.get("status") != decision or labels != {decision}:
             violations.append(("status", surface))
         problems = _band_violations(entry["band_document"], precal)
         violations += [(f"band_{problem}", surface) for problem in problems]
@@ -1378,6 +1671,8 @@ def test_quantile_surfaces_read_their_declared_rows():
         ("bands_out_of_row_order", "band_rows"),
         ("provenance_label_swapped", "provenance"),
         ("surface_status_dropped", "status"),
+        ("surface_takes_the_other_decision", "status"),
+        ("wage_row_keeps_the_old_label", "status"),
     ],
 )
 def test_surface_mutants_are_caught(mutant, kind):
@@ -1438,6 +1733,10 @@ def test_surface_mutants_are_caught(mutant, kind):
         )
     elif mutant == "provenance_label_swapped":
         surfaces["wages"]["band_provenance"][0]["printed_label"] = "100 - 149"
+    elif mutant == "surface_takes_the_other_decision":
+        surfaces["wages"]["status"] = surfaces["legal_pensions"]["status"]
+    elif mutant == "wage_row_keeps_the_old_label":
+        rows["wages"][0]["metadata"]["method_card_status"] = "proposed_pending_d1902"
     else:
         surfaces["legal_pensions"]["status"] = "active"
     assert kind in {
@@ -1791,8 +2090,13 @@ def test_an_unreviewed_vintage_label_refuses_generation():
         generator._vintage_authority(fact)
 
 
-def test_calibration_keeps_every_family_b1_required():
-    assert REQUIRED_FAMILIES <= {row["family"] for row in _rows()}
+def test_every_family_b1_required_is_a_target_or_held_out():
+    # ONSS contributions are the only social_security row, and they are held out.
+    # checks.json still requires the family among the targets, so its
+    # target_profile_coverage gate can't pass until a target returns.
+    targets = {row["family"] for row in _rows()}
+    assert REQUIRED_FAMILIES - targets == {"social_security"}
+    assert "social_security" in {row["family"] for row in _rows("holdout")}
 
 
 def test_belgian_selectors_never_name_german_or_french_rows():
@@ -1820,7 +2124,7 @@ def test_every_rolled_row_uses_one_declared_fpb_row_at_its_periods():
         for row in _rows(reference_set)
         if row.get("value_operation") == "rolled_forward_by_ratio"
     ]
-    assert len(rolled) == 19 + 5
+    assert len(rolled) == 18 + 6
     for row in rolled:
         assert _pair_violations(row) == [], row["name"]
         assert row["period"] == 2025
@@ -1845,7 +2149,7 @@ def test_no_operand_reads_a_projection():
     ]
     # A base operand names no fact: the row's own selector does.
     pinned = [operand for operand in operands if operand["role"] != "base"]
-    assert len(pinned) == 2 * (19 + 5)
+    assert len(pinned) == 2 * (18 + 6)
     assert {operand["assertion"] for operand in pinned} == {"observation"}
     assert not [
         operand
@@ -2318,6 +2622,7 @@ def test_only_demography_and_commune_support_are_active():
         "calibration": {"statbel_population_by_region_sex_age"},
         "precal": {"statbel_population_by_commune"},
         "holdout": set(),
+        "diagnostic": set(),
     }
     assert {
         row["name"]: (
@@ -2352,9 +2657,10 @@ def test_belgium_has_no_shared_activation_gaps_with_receipts():
 def test_reference_selection_exempts_all_parked_rows():
     selection = selection_resources(_document("reference_selection.json"))
     assert {name: len(resource["exempt"]) for name, resource in selection.items()} == {
-        "target_references": 42,
+        "target_references": 40,
         "precal_references": 31,
-        "holdout_references": 7,
+        "holdout_references": 8,
+        "diagnostic_references": 1,
     }
     for filename in SETS.values():
         exempt = {

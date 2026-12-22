@@ -568,17 +568,19 @@ def test_invented_status_is_refused(spec, decided, status):
 
 
 @pytest.mark.parametrize(
-    "name",
+    ("resource", "name"),
     [
-        "onss_worker_personal_contributions",
-        "onem_complete_unemployment_recipients",
-        "fpb_unemployment_benefit_expenditure",
-        "fpb_grapa_expenditure",
+        ("target_references", "onem_complete_unemployment_recipients"),
+        ("target_references", "fpb_unemployment_benefit_expenditure"),
+        ("target_references", "fpb_grapa_expenditure"),
+        ("holdout_references", "onss_worker_personal_contributions"),
+        ("holdout_references", "nbb_household_gross_disposable_income"),
+        ("diagnostic_references", "fpb_gross_wages_and_salaries"),
     ],
 )
-def test_undecided_target_switched_on_is_refused(spec, decided, name):
-    _switch_on(spec, "target_references", name)
-    assert undecided(spec, decided) == [("unlisted", f"target_references.{name}")]
+def test_undecided_row_switched_on_is_refused(spec, decided, resource, name):
+    _switch_on(spec, resource, name)
+    assert undecided(spec, decided) == [("unlisted", f"{resource}.{name}")]
 
 
 @pytest.mark.parametrize("status", [None, ""], ids=["missing", "empty"])

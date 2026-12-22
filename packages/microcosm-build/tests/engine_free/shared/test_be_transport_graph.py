@@ -983,7 +983,7 @@ def test_policy_year_check_skips_parked_rows():
     documents = {name: _read(name) for name in _YEAR_FILES}
     rows = documents["target_references"]["target_references"]
     parked = [row for row in rows if row["metadata"]["activation_status"] != "active"]
-    assert len(parked) == 42
+    assert len(parked) == 40
     for row in parked:
         row["period"] = 2023
     _check_year(2025, documents)

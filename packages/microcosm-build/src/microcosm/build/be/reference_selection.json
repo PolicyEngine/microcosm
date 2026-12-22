@@ -189,11 +189,6 @@
           "reason": "BE-MC5 activates B.1 only after its tax definition, income ranking and policy year are checked. All three checks fail or cannot be completed from the documents (reference_inventory.json b1_checks), so B.1 stays inactive and unaged at its source period."
         },
         {
-          "name": "onss_worker_personal_contributions",
-          "activation_status": "requires_rules_binding",
-          "reason": "W3: needs a pinned rulespec-be binding for be/statutes/social_security/workers/contribution_rates.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and B4's euro donor inputs it reads: the columns money_normalization.json converts once at the donor-year rate, and wages, which an RSZ/ONSS quantile map writes from raw donor values (d1902 items 18 and 19, proposed pending d1902)."
-        },
-        {
           "name": "onem_complete_unemployment_recipients",
           "activation_status": "requires_ageing_ruling_and_receipt_binding",
           "reason": "No declared ageing pair: FPB publishes jobseeker levels, not benefit recipients. Chronicle holds no 2025 ONEM/RVA count, so this 2024 count is never fitted. Kept unaged at its 2024 source period. Also needs W3's receipt contract for unemployment."
@@ -207,11 +202,6 @@
           "name": "fpb_grapa_expenditure",
           "activation_status": "requires_pension_route_d1902",
           "reason": "GRAPA is means-tested on pension income, and legal pensions are not modelled until d1902 settles BE-MC3's pension route. W3: needs a pinned rulespec-be binding for be/statutes/income_guarantee_for_elderly/payable_amount.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and B4's euro donor inputs it reads: the columns money_normalization.json converts once at the donor-year rate, and wages, which an RSZ/ONSS quantile map writes from raw donor values (d1902 items 18 and 19, proposed pending d1902)."
-        },
-        {
-          "name": "fpb_net_mixed_income",
-          "activation_status": "requires_money_node_and_mixed_income_factor",
-          "reason": "B4: BE-MC3 gives self-employment income FX and uprating only, then calibrates its aggregate. money_normalization.json converts the euro column once at the donor-year rate and holds it at 2024 levels under an interim identity (proposed pending d1902). The row waits for a Belgian transport graph that runs that normalization, the column's producer, and for d1902 item 20's net mixed income factor, without which held 2024 amounts would be compared with a 2025 total. FPB's net mixed income also covers farm income, which the donor carries separately."
         }
       ]
     },
@@ -379,7 +369,17 @@
         {
           "name": "eurostat_d51a_c1_individual_income_tax",
           "activation_status": "requires_holdout_measure",
-          "reason": "Held out of calibration; compared, never fitted. Accrual national-accounts revenue held out against assessed tax (BE-MC5). W3: needs a pinned rulespec-be binding for be/statutes/income_tax/individual/final_tax.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and B4's euro donor inputs it reads: the columns money_normalization.json converts once at the donor-year rate, and wages, which an RSZ/ONSS quantile map writes from raw donor values (d1902 items 18 and 19, proposed pending d1902)."
+          "reason": "Held out of calibration; compared, never fitted. Accrual national-accounts revenue held out against assessed tax (BE-MC5). W3: needs a pinned rulespec-be binding for be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and B4's euro donor inputs it reads: the columns money_normalization.json converts once at the donor-year rate, and wages, which an RSZ/ONSS quantile map writes from raw donor values (d1902 items 18 and 19, proposed pending d1902)."
+        },
+        {
+          "name": "onss_worker_personal_contributions",
+          "activation_status": "requires_rules_binding",
+          "reason": "Held out of calibration; compared, never fitted. The measure is the article 38 contribution before any reduction. W3: needs a pinned rulespec-be binding for be/regulations/social_security/workers/employee_contributions.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and B4's euro donor inputs it reads: the columns money_normalization.json converts once at the donor-year rate, and wages, which an RSZ/ONSS quantile map writes from raw donor values (d1902 items 18 and 19, proposed pending d1902)."
+        },
+        {
+          "name": "fpb_net_mixed_income",
+          "activation_status": "requires_money_node_and_mixed_income_factor",
+          "reason": "Held out of calibration; compared, never fitted. FPB's net mixed income also covers farm income, so the measure is the donor's non-farm plus farm profit, both signed. No node adds the two columns yet. BE-MC3 gives self-employment income FX and uprating only: money_normalization.json converts both columns once at the donor-year rate and holds them at 2024 levels under an interim identity (proposed pending d1902). The row waits for a Belgian transport graph that runs that normalization and adds the columns, and for d1902 item 20's net mixed income factor, without which held 2024 amounts would be compared with a 2025 total."
         },
         {
           "name": "nbb_household_gross_disposable_income",
@@ -405,11 +405,15 @@
           "name": "eurostat_household_current_taxes_paid",
           "activation_status": "requires_holdout_measure",
           "reason": "Held out of calibration; compared, never fitted. No producer: needs the PIT binding (W3) aggregated to households."
-        },
+        }
+      ]
+    },
+    "diagnostic_references": {
+      "exempt": [
         {
           "name": "fpb_gross_wages_and_salaries",
           "activation_status": "requires_holdout_measure",
-          "reason": "Held out of calibration; compared, never fitted. The card's wage-headline comparator (BE-MC5): gross wages, not compensation including employer contributions. The euro wage column has no producer until a transport quantile map writes it from RSZ/ONSS's daily-wage classes; d1902 item 18 proposes mapping wages from raw donor values, never converted at the rate."
+          "reason": "Diagnostic: compared, never fitted. It isn't a holdout, because the index planned for donor money is this same FPB series. reuses_inputs lists what the row shares with the build's inputs today. The card's wage-headline comparator (BE-MC5): gross wages, not compensation including employer contributions. The euro wage column has no producer until a transport quantile map writes it from RSZ/ONSS's daily-wage classes; d1902 item 18 proposes mapping wages from raw donor values, never converted at the rate."
         }
       ]
     }

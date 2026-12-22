@@ -161,7 +161,6 @@ def test_demographics_leaves_a_cell_the_build_did_not_calibrate_unmeasured(
 
 
 def test_source_coverage_lists_the_spec_families_by_role(be_spec: dict) -> None:
-    resources = be_spec["resources"]
     payload = _source_coverage(be_spec, calibration_diagnostics("be"))
 
     assert SOURCE_COVERAGE_FIELDS <= set(payload)
@@ -179,13 +178,21 @@ def test_source_coverage_lists_the_spec_families_by_role(be_spec: dict) -> None:
     # references are all parked are source gaps; held-out families are
     # validation-only.
     assert set(payload["hard_target_families"]) == {"statbel.demography"}
-    target_categories = set(resources["target_references"]["hierarchy"]["categories"])
-    assert set(payload["source_gap_families"]) == target_categories - {
-        "statbel.demography"
+    assert set(payload["source_gap_families"]) == {
+        "fpb.benefit_expenditure",
+        "onem.caseloads",
+        "statbel.fiscal_income",
+        "statbel.income_tax",
     }
-    assert set(payload["validation_only_families"]) == set(
-        resources["holdout_references"]["hierarchy"]["categories"]
-    )
+    # The check reads the holdout file alone, so it lists no family for the
+    # gross-wage diagnostic (fpb.household_account).
+    assert set(payload["validation_only_families"]) == {
+        "eurostat.household_accounts",
+        "eurostat.income_tax",
+        "fpb.self_employment",
+        "nbb.national_accounts",
+        "onss.social_security",
+    }
     demography = payload["hard_target_families"]["statbel.demography"]
     assert set(demography["package_aliases"]) == {
         reference["name"] for reference in demography_references("be")
@@ -204,10 +211,24 @@ def test_source_coverage_fails_when_the_build_left_out_an_active_reference(
     assert payload["missing_hard_targets"] == [omitted]
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "eurostat_d51a_c1_individual_income_tax",
+        "onss_worker_personal_contributions",
+        "fpb_net_mixed_income",
+        "nbb_household_gross_disposable_income",
+        "eurostat_household_social_benefits_received",
+    ],
+)
 def test_source_coverage_fails_when_the_build_calibrated_a_held_out_reference(
-    be_spec: dict,
+    be_spec: dict, name: str
 ) -> None:
-    holdout = be_spec["resources"]["holdout_references"]["target_references"][0]
+    (holdout,) = (
+        row
+        for row in be_spec["resources"]["holdout_references"]["target_references"]
+        if row["name"] == name
+    )
     diagnostics = calibration_diagnostics("be")
     row = dict(diagnostics["targets"][0])
     row["name"], row["target_name"] = f"{holdout['name']}@2026", holdout["name"]
