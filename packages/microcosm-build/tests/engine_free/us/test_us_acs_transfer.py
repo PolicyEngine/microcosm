@@ -3622,7 +3622,8 @@ def test_adult_care_qualifying_rows_fails_closed_on_missing_structure(
 #: The schema-3 contract binds humanitarian reconciliation and the discrete
 #: numeric targets, which gain years_since_us_entry, and the
 #: post_transfer_structure entry immigration_clock_age_bound (enabled
-#: only when the clock is a target).
+#: only when the clock is a target). Since microcosm#2105 it also names the
+#: under_15_income rule, which is always enabled, so all three moved.
 _DEFAULT_CONTRACT_SHA256 = (
     "9efdcfed4f5a1d0c2caa47100208aa75794a210b58d4f7749e708c17870e166d"
 )

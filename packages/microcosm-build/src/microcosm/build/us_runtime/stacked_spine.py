@@ -3639,9 +3639,11 @@ def _legacy_late_transfer_execution_contract_identity(
     del contract["post_transfer_structure"]["humanitarian_immigration"]
     contract["discrete_numeric_targets"].remove(US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN)
     del contract["post_transfer_structure"]["immigration_clock_age_bound"]
-    # It also predates the federal pension share policy (microcosm#2173),
-    # which every current contract carries, enabled or not.
+    # It also predates the federal pension share policy (microcosm#2173) and
+    # the under-15 income rule (microcosm#2105), which every current contract
+    # carries.
     del contract["structural_target_policies"]["taxable_federal_pension_income"]
+    del contract["post_transfer_structure"]["under_15_income"]
     contract["sha256"] = _canonical_sha256(contract)
     return contract
 
@@ -4246,6 +4248,21 @@ def _validate_post_transfer_live_output_context(
             raise ValueError(
                 f"{boundary}: live positive weeks-unemployed carriers lack "
                 "positive unemployment compensation."
+            )
+    constraint = owner_receipt.get("constraint")
+    if (
+        isinstance(constraint, Mapping)
+        and "income_universe_minimum_age" in constraint
+        and _calibrates_income_asked_from_15(spec)
+    ):
+        positive_income = recipient_rows & pd.to_numeric(
+            table[target],
+            errors="raise",
+        ).gt(0.0).to_numpy(dtype=bool)
+        if (positive_income & ~_income_universe_rows(table).to_numpy(bool)).any():
+            raise ValueError(
+                f"{boundary}: live {target} holders include people too young "
+                "for the income questions."
             )
 
 
@@ -5238,7 +5255,9 @@ def validate_stacked_gap_fill_receipt(
                     f"{boundary}: gap-fill calibration row counts are misbound "
                     f"for {key!r}."
                 )
-            if owner_receipt.get("constraint") != {"constraint": "none"}:
+            if owner_receipt.get("constraint") != _expected_unconstrained_receipt(
+                spec, scope
+            ):
                 raise ValueError(
                     f"{boundary}: gap-fill calibration constraint is misbound "
                     f"for {key!r}."
@@ -5545,6 +5564,16 @@ def validate_stacked_post_puf_transfer_receipt(
                 raise ValueError(
                     f"{boundary}: post-transfer calibration constraint is "
                     f"misbound for {target_key!r}."
+                )
+            if (
+                spec.special_constraint == "none"
+                and legacy_worker_authentication is None
+                and dict(constraint)
+                != _expected_unconstrained_receipt(spec, calibration_scope)
+            ):
+                raise ValueError(
+                    f"{boundary}: post-transfer calibration age evidence is "
+                    f"invalid for {target_key!r}."
                 )
             if spec.special_constraint == ("adult_care_qualifying_one_per_tax_unit"):
                 if (
@@ -9918,6 +9947,56 @@ def _stacked_post_transfer_calibration_specs(
     )
 
 
+def _calibrates_income_asked_from_15(spec: PostTransferCalibrationSpec) -> bool:
+    """Whether a calibrated column is one the transfer clears under 15."""
+
+    return (
+        spec.entity == "person"
+        and spec.target in acs_transfer_runtime.ACS_INCOME_UNIVERSE_INPUTS
+    )
+
+
+def _income_universe_rows(person: pd.DataFrame) -> pd.Series:
+    """Return the people old enough to be asked about income."""
+
+    if "age" not in person:
+        raise ValueError(
+            "An income calibration needs person 'age' to leave out the people "
+            "too young for the income questions."
+        )
+    age = pd.to_numeric(person["age"], errors="raise")
+    return age.ge(acs_transfer_runtime.ACS_INCOME_UNIVERSE_MIN_AGE).fillna(False)
+
+
+def _income_universe_constraint(*, rows: object) -> dict[str, object]:
+    """Return the evidence that a calibration left the under-15s at zero."""
+
+    return {
+        "income_universe_minimum_age": (
+            acs_transfer_runtime.ACS_INCOME_UNIVERSE_MIN_AGE
+        ),
+        "income_universe_mutable_rows": rows,
+    }
+
+
+def _expected_unconstrained_receipt(
+    spec: PostTransferCalibrationSpec,
+    scope: Mapping[str, object],
+) -> dict[str, object]:
+    """Return the constraint receipt of a calibration with no special one.
+
+    A column the transfer clears under 15 also names the age and counts the
+    rows old enough, which are the only rows its calibration may use.
+    """
+
+    expected: dict[str, object] = {"constraint": "none"}
+    if _calibrates_income_asked_from_15(spec):
+        expected.update(
+            _income_universe_constraint(rows=scope.get("allowed_carrier_rows"))
+        )
+    return expected
+
+
 def _apply_stacked_post_transfer_calibrations(
     before: Frame,
     after: Frame,
@@ -9988,6 +10067,14 @@ def _apply_stacked_post_transfer_calibrations(
             addition_rows = allowed_rows.copy()
             constraint_receipt["positive_unemployment_mutable_rows"] = int(
                 allowed_rows.sum()
+            )
+        elif _calibrates_income_asked_from_15(spec):
+            # The transfer cleared these rows, and matching the reference's
+            # share of holders can add holders again.
+            allowed_rows = mutable_rows & _income_universe_rows(table)
+            addition_rows = allowed_rows.copy()
+            constraint_receipt.update(
+                _income_universe_constraint(rows=int(allowed_rows.sum()))
             )
 
         reference_mask = reference_rows.to_numpy(dtype=bool)
@@ -10855,6 +10942,8 @@ def _verify_gap_fill_outcome(
                     target_receipt["qrf_pattern_evidence"] = (
                         _acs_imputed_pattern_evidence(record)
                     )
+                if record is not None and record.under_15_income is not None:
+                    target_receipt["under_15_income"] = dict(record.under_15_income)
                 rule = absence_rules.get((entity, target))
                 if rule is not None:
                     expected_absence, absence_receipt = _gap_fill_absence_rule_mask(
@@ -11494,6 +11583,8 @@ def _verify_post_puf_transfer_outcome(
                     target_receipt["structural_policy"] = dict(
                         record.structural_receipt
                     )
+                if record is not None and record.under_15_income is not None:
+                    target_receipt["under_15_income"] = dict(record.under_15_income)
                 target_receipts[target_receipt_key] = target_receipt
     if set(immigration_reconciliations) not in (
         set(),

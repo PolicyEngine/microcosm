@@ -568,6 +568,18 @@ def acs_transfer_execution_contract_identity(
             ),
         },
         "post_transfer_structure": {
+            "under_15_income": {
+                "enabled": True,
+                "age": _INCOME_UNIVERSE_AGE,
+                "minimum_age": ACS_INCOME_UNIVERSE_MIN_AGE,
+                "amounts": list(ACS_INCOME_UNIVERSE_AMOUNT_INPUTS),
+                "flags": list(ACS_INCOME_UNIVERSE_FLAG_INPUTS),
+                "operation": "set_amounts_to_zero_and_flags_to_false",
+                "order": "before_every_other_post_transfer_step",
+                "mutable_rows": "newly_imputed_cells_below_the_minimum_age",
+                "refuse": ["age_not_finite_on_a_newly_imputed_cell"],
+                "receipt": "cleared_draws_net_and_absolute",
+            },
             "schedule_d_capital_gain_distributions": {
                 "enabled": schedule_d_enabled,
                 "source": _SCHEDULE_D_CGD_SOURCE,
@@ -809,6 +821,10 @@ class AcsImputedInput:
     #: Hard-domain and source-person fanout proof for structurally constrained
     #: transfer targets. This is receipt-only and never enters the frame.
     structural_receipt: Mapping[str, object] | None = None
+    #: What the under-15 rule took out of this column
+    #: (:func:`clear_under_15_income`); ``None`` for a column it does not
+    #: cover. Apart from ``reconciliation``, which a later step may write.
+    under_15_income: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -1064,9 +1080,105 @@ def _require_semp_covered_columns(columns: Sequence[str]) -> None:
         )
 
 
-#: ACS asks the income questions of people aged 15 and over; SEMP is blank
-#: below that age (2024 ACS PUMS data dictionary).
+#: ACS asks the income questions of people aged 15 and over (2024 ACS Subject
+#: Definitions, p. 93); SEMP is blank below that age (2024 ACS PUMS data
+#: dictionary).
 ACS_INCOME_UNIVERSE_MIN_AGE = 15
+_INCOME_UNIVERSE_AGE = "age"
+
+#: Person columns a transfer never leaves a drawn value in below
+#: ``ACS_INCOME_UNIVERSE_MIN_AGE`` (microcosm#2105). The ACS asks nobody under
+#: 15 about income, and neither does the CPS ASEC (2025 ASEC documentation,
+#: data dictionary pp. 6C-21 to 6C-31, where the universe is "All Persons aged
+#: 15+"). A draw there comes from other people's records and measures nothing.
+#:
+#: The columns are every income amount a declared plan draws for a person, in
+#: the order of the eight ACS income types (Subject Definitions pp. 94-96),
+#: then the income only a tax return counts, then the business columns that
+#: describe that income. The two native earnings leaves and the Schedule D memo
+#: are named for a plan that draws them; no declared plan does. The federal
+#: pension, passive and collectibles columns are parts of other columns here.
+#:
+#: Left out: the four Social Security columns and ``ssi``, because children do
+#: receive them, and everything that is not income (deductions, contributions,
+#: expenses, assets, hours and weeks, health coverage, take-up, schooling and
+#: immigration). Tax-unit and SPM-unit columns belong to the unit, not to a
+#: child in it.
+ACS_INCOME_UNIVERSE_AMOUNT_INPUTS: tuple[str, ...] = (
+    # Wages and self-employment, the owner's business and farm included.
+    "employment_income_before_lsr",
+    "self_employment_income_before_lsr",
+    "self_employment_income_last_year",
+    "sstb_self_employment_income_before_lsr",
+    "farm_income",
+    "farm_operations_income",
+    "partnership_income",
+    "partnership_self_employment_net_earnings",
+    # Interest, dividends, net rent, royalties, estates and trusts.
+    "taxable_interest_income",
+    "tax_exempt_interest_income",
+    "qualified_dividend_income",
+    "non_qualified_dividend_income",
+    "rental_income",
+    "farm_rent_income",
+    "estate_income",
+    # Retirement, survivor and disability pensions, account withdrawals too.
+    "taxable_private_pension_income",
+    "tax_exempt_private_pension_income",
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
+    "taxable_federal_pension_income",
+    "taxable_ira_distributions",
+    "tax_exempt_ira_distributions",
+    "taxable_401k_distributions",
+    "taxable_403b_distributions",
+    "taxable_sep_distributions",
+    "keogh_distributions",
+    "disability_benefits",
+    # All other income. Educational assistance is a CPS income item (ED_VAL).
+    "unemployment_compensation",
+    "workers_compensation",
+    "strike_benefits",
+    "veterans_benefits",
+    "alimony_income",
+    "child_support_received",
+    "educational_assistance",
+    "miscellaneous_income",
+    # Income a tax return counts and the ACS leaves out.
+    "short_term_capital_gains",
+    "long_term_capital_gains_before_response",
+    "long_term_capital_gains_on_collectibles",
+    "non_sch_d_capital_gains",
+    "schedule_d_capital_gain_distributions",
+    "investment_income_elected_form_4952",
+    "salt_refund_income",
+    "s_corp_income",
+    "passive_partnership_s_corp_income",
+    "qualified_bdc_income",
+    "qualified_reit_and_ptp_income",
+    # A business's wages and property, which cap the deduction on its income.
+    "w2_wages_from_qualified_business",
+    "sstb_w2_wages_from_qualified_business",
+    "unadjusted_basis_qualified_property",
+    "sstb_unadjusted_basis_qualified_property",
+)
+#: Flags that describe business income. Without the income there is nothing for
+#: them to describe, so they are False below the age, as they are on a copied
+#: record's dependent.
+ACS_INCOME_UNIVERSE_FLAG_INPUTS: tuple[str, ...] = (
+    "estate_income_would_be_qualified",
+    "farm_operations_income_would_be_qualified",
+    "farm_rent_income_would_be_qualified",
+    "partnership_s_corp_income_would_be_qualified",
+    "rental_income_would_be_qualified",
+    "self_employment_income_would_be_qualified",
+    "sstb_self_employment_income_would_be_qualified",
+    "business_is_sstb",
+)
+ACS_INCOME_UNIVERSE_INPUTS: tuple[str, ...] = (
+    *ACS_INCOME_UNIVERSE_AMOUNT_INPUTS,
+    *ACS_INCOME_UNIVERSE_FLAG_INPUTS,
+)
 
 
 def acs_semp_values(semp: pd.Series) -> tuple[np.ndarray, np.ndarray]:
@@ -1166,10 +1278,10 @@ def _check_semp_covered_inputs(
 def _acs_person_design_weights(recipient: Frame) -> np.ndarray | None:
     """Return each person's household design weight, or None without one.
 
-    PolicyEngine weights a person by their household, so the SEMP-covered
-    partnership receipt sums discarded draws with these weights. A frame
-    without household weights, ids or a unique weight per household gives
-    None, and the receipt then carries unweighted sums only.
+    PolicyEngine weights a person by their household, so the under-15 and
+    SEMP-covered partnership receipts sum the draws they remove with these
+    weights. A frame without household weights, ids or a unique weight per
+    household gives None, and a receipt then carries unweighted sums only.
     """
 
     if "household" not in recipient.weighted_entities:
@@ -2385,11 +2497,7 @@ def transfer_acs_inputs(
         resolved_channel=resolved_channel,
         execution_contract=resolved_execution_contract,
         seed=seed,
-        person_weights=(
-            _acs_person_design_weights(recipient)
-            if semp_covers_partnership_income
-            else None
-        ),
+        person_weights=_acs_person_design_weights(recipient),
     )
 
     if _FEDERAL_PENSION in all_targets:
@@ -2430,6 +2538,11 @@ def _apply_post_transfer_structure(
     Every step keys off cells THIS transfer filled, so custom test plans that
     never touch these families are unaffected:
 
+    - Nobody under 15 keeps a drawn income amount or business flag (see
+      :func:`clear_under_15_income`, microcosm#2105). This runs first. The
+      steps below that touch a covered column either derive it from others the
+      rule has cleared or set more cells to zero, so none can give a child
+      income again.
     - The Schedule D CGD memo leg is derived from the two transferred
       capital-gain parents at the packaged share with route exclusivity.
     - The adult-care expense surface is reconciled to the statute structure
@@ -2455,6 +2568,20 @@ def _apply_post_transfer_structure(
 
     post_transfer_contract = execution_contract["post_transfer_structure"]
     assert isinstance(post_transfer_contract, Mapping)
+
+    under_15_contract = post_transfer_contract["under_15_income"]
+    assert isinstance(under_15_contract, Mapping)
+    if under_15_contract["enabled"] is True:
+        under_15_counts = clear_under_15_income(
+            person,
+            imputed_masks=imputed_masks,
+            person_weights=person_weights,
+        )
+        for index, item in enumerate(provenance):
+            counts = under_15_counts.get(item.column)
+            if counts is not None and item.entity == "person":
+                provenance[index] = replace(item, under_15_income=counts)
+
     immigration_contract = post_transfer_contract["humanitarian_immigration"]
     assert isinstance(immigration_contract, Mapping)
     immigration_masks = [
@@ -2668,6 +2795,116 @@ def _apply_post_transfer_structure(
                 provenance[index] = replace(item, reconciliation=counts)
 
 
+def clear_under_15_income(
+    person: pd.DataFrame,
+    *,
+    imputed_masks: Mapping[tuple[str, str], np.ndarray],
+    person_weights: np.ndarray | None = None,
+) -> dict[str, dict[str, int]]:
+    """Clear the income a transfer drew for people under 15.
+
+    Neither the ACS nor the CPS ASEC asks anyone under
+    ``ACS_INCOME_UNIVERSE_MIN_AGE`` about income. Every cell this transfer
+    filled in an ``ACS_INCOME_UNIVERSE_INPUTS`` column is therefore set to zero
+    below that age, a loss as well as a gain, and a flag to False. A cell the
+    transfer did not fill keeps its value, and so does every other column,
+    Social Security and SSI among them. The fits are done by then, so nobody
+    else's draw changes. ``person`` is updated in place. A filled cell on a row
+    without a finite age is refused.
+
+    Returns a receipt for each covered column the transfer filled:
+
+    - ``cells_cleared``: the filled cells below the age;
+    - ``people_cleared``: those that held a nonzero amount or a True flag.
+
+    An amount's receipt also has, in whole dollars, ``positive_``,
+    ``negative_``, ``net_`` and ``absolute_dollars_cleared``: a loss makes the
+    net smaller and the absolute sum larger. ``transfer_people_cleared`` is the
+    people who held an amount in any covered column, each counted once, so
+    every amount of a transfer repeats it. Don't add dollars across columns:
+    some columns are parts of others.
+
+    With ``person_weights`` the people and the dollars are also summed with
+    those weights, under ``household_weighted_`` names, and
+    ``household_weights_applied`` is 1. The cleared draws never reach the
+    output, so the receipt is the only record of them.
+    """
+
+    filled: dict[str, np.ndarray] = {}
+    for column in ACS_INCOME_UNIVERSE_INPUTS:
+        mask = imputed_masks.get(("person", column))
+        if mask is None or column not in person.columns:
+            continue
+        mask = _aligned_bool_mask(mask, person, "imputed masks")
+        if mask.any():
+            filled[column] = mask
+    if not filled:
+        return {}
+    if person_weights is not None:
+        person_weights = np.asarray(person_weights, dtype=np.float64)
+        if person_weights.shape != (len(person),):
+            raise ValueError("person_weights must be aligned to person.")
+    _require_columns(
+        person, (_INCOME_UNIVERSE_AGE,), context="The under-15 income rule"
+    )
+    age = pd.to_numeric(person[_INCOME_UNIVERSE_AGE], errors="coerce").to_numpy(
+        dtype=np.float64, na_value=np.nan
+    )
+    unknown = np.logical_or.reduce(list(filled.values())) & ~np.isfinite(age)
+    if unknown.any():
+        raise ValueError(
+            f"The under-15 income rule found {int(unknown.sum())} person row(s) "
+            "with drawn income and no finite age; refusing to guess whether "
+            "they are under 15."
+        )
+    under_15 = age < ACS_INCOME_UNIVERSE_MIN_AGE
+
+    def add(name: str, values: np.ndarray, into: dict[str, int]) -> None:
+        into[name] = int(np.round(values.sum()))
+        if person_weights is not None:
+            into[f"household_weighted_{name}"] = int(
+                np.round((values * person_weights).sum())
+            )
+
+    receipts: dict[str, dict[str, int]] = {}
+    holders = np.zeros(len(person), dtype=bool)
+    for column, mask in filled.items():
+        cleared = mask & under_15
+        values = pd.to_numeric(person[column], errors="coerce").to_numpy(
+            dtype=np.float64, na_value=np.nan
+        )
+        held = cleared & np.isfinite(values) & (values != 0.0)
+        counts = {"cells_cleared": int(cleared.sum())}
+        add("people_cleared", held.astype(np.float64), counts)
+        if column not in ACS_INCOME_UNIVERSE_FLAG_INPUTS:
+            holders |= held
+            amounts = np.where(held, values, 0.0)
+            add("positive_dollars_cleared", np.maximum(amounts, 0.0), counts)
+            add("negative_dollars_cleared", np.minimum(amounts, 0.0), counts)
+            for prefix in ("", "household_weighted_"):
+                positive = counts.get(f"{prefix}positive_dollars_cleared")
+                negative = counts.get(f"{prefix}negative_dollars_cleared")
+                if positive is None or negative is None:
+                    continue
+                # From the rounded parts, so the four sums always agree.
+                counts[f"{prefix}net_dollars_cleared"] = positive + negative
+                counts[f"{prefix}absolute_dollars_cleared"] = positive - negative
+        receipts[column] = counts
+        if cleared.any():
+            # A flag a donor holds as numbers stays one: 0 is its False.
+            dtype = person[column].dtype
+            is_flag = column in ACS_INCOME_UNIVERSE_FLAG_INPUTS and (
+                pd.api.types.is_bool_dtype(dtype)
+                or not pd.api.types.is_numeric_dtype(dtype)
+            )
+            person.loc[cleared, column] = False if is_flag else 0.0
+    for column, counts in receipts.items():
+        if column not in ACS_INCOME_UNIVERSE_FLAG_INPUTS:
+            add("transfer_people_cleared", holders.astype(np.float64), counts)
+        counts["household_weights_applied"] = int(person_weights is not None)
+    return receipts
+
+
 def _passive_kept_on_discarded_rows(
     person: pd.DataFrame,
     discarded: np.ndarray,
@@ -2753,7 +2990,9 @@ def semp_covered_partnership_cells(person: pd.DataFrame) -> dict[str, np.ndarray
       respondents to report jointly received income wholly under one person
       (questionnaire item 43), so a spouse's zero there is not a measurement.
     - ``blank_semp``: ``SEMP`` is blank, which places the row outside the ACS
-      income universe (under 15).
+      income universe (under 15). In a transfer :func:`clear_under_15_income`
+      has already cleared a draw under 15, ``s_corp_income`` as well, so the
+      cells this set zeroes there are zero already.
 
     The masks are disjoint. A missing ``SEMP``, ``person_tax_unit_id`` or
     ``tax_unit_role_input`` column raises ``ValueError``: none is read as zero.
@@ -2807,9 +3046,11 @@ def keep_semp_covered_partnership_income(
     rows of :func:`semp_covered_partnership_cells`, unless the same transfer
     also drew the row's ``self_employment_income_before_lsr`` (then the row's
     self-employment is a draw, not its own SEMP; the declared plan never
-    draws it, because it is ACS-native). Every other cell and column,
-    ``s_corp_income`` included, keeps its value. ``person`` is updated in
-    place.
+    draws it, because it is ACS-native). This rule leaves every other cell and
+    column alone, ``s_corp_income`` included: SEMP says nothing about a
+    corporation's profit. What a person under 15 may hold is
+    :func:`clear_under_15_income`'s to say, and a transfer runs it first.
+    ``person`` is updated in place.
 
     Returns the receipt, or ``None`` when the transfer drew no
     ``partnership_income`` cell. Per row set it counts the cells kept at zero
@@ -2817,8 +3058,9 @@ def keep_semp_covered_partnership_income(
     and negative parts in whole dollars, unweighted and, when
     ``person_weights`` is given, weighted by them. The discarded draws never
     reach the output, so these sums are the only measure of what the rule
-    removed. Each sum is rounded on its own, so the per-set sums can differ
-    from the total by up to a dollar per set.
+    removed. A draw the under-15 rule cleared first is in that rule's receipt
+    and not in this one. Each sum is rounded on its own, so the per-set sums
+    can differ from the total by up to a dollar per set.
     ``household_design_weights_applied`` is 1 when the weighted sums are
     present: they use the ACS household design
     weights before pooling, not the staging or calibrated weights. With an

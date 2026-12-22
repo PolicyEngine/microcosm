@@ -3,20 +3,24 @@
 The transfer fits one target at a time: each later target in a family is drawn
 on the recipients' raw float64 draws of the earlier ones
 (``RegimeGatedQRF.fit_draw_next``). Some exported values differ from those raw
-draws, and none may reach a later target. The fixture reaches two of them:
+draws, and none may reach a later target. The fixture reaches three of them:
 
 - ``first_home_mortgage_origination_year`` is ``discrete_numeric``: the
   transfer snaps its draws to the donor support when it decodes them, which
   happens inside the outer family loop, after the year's own family is fitted;
 - the self-employment components are set to zero after the transfer where
-  the recipient's own total is kept (``keep_measured_self_employment_totals``).
+  the recipient's own total is kept (``keep_measured_self_employment_totals``);
+- a person under 15 keeps no drawn income, so after the transfer their farm
+  rent is set to zero and their estate flag to False
+  (``clear_under_15_income``).
 
 The whole production batches these tests run reach two more, on
 supplemental donor columns: the passive partnership/S-corp subset, set to zero
 where the row's line 32 is zero or its tax unit's line 32 is zero
 (``reconcile_acs_passive_partnership_s_corp``), and, on the ACS local lane,
 ``partnership_income``, kept at zero where the row's ACS ``SEMP`` already
-counts it (``semp_covers_partnership_income``).
+counts it (``semp_covers_partnership_income``). In those batches the under-15
+rule clears every income column.
 They reach one more on the recipient side: where a row already observes an
 earlier target, the export keeps the observed value (the transfer fills only
 null cells), while the later targets are drawn on the row's raw draw. ASEC
@@ -113,6 +117,8 @@ the digests were recorded again. quantile-forest 1.5.0 then moved 22 of the
 1,200 farm rents, 23 of the 600 mortgage balances and 4 of the 600 HSA
 deductions by floating-point rounding alone (at most 4.4e-16 of the value,
 none between zero and non-zero), so they were recorded once more.
+microcosm#2105 then cleared the farm rents and the estate flags of the
+fixture's people under 15 on export, which moves the person digest and no draw.
 QRF draws are bitwise reproducible only
 within one platform (see ``docs/graph-qrf-cross-platform.md``), so the
 digests are kept per operating system and machine. The two
@@ -436,6 +442,16 @@ def test_transfer_snaps_the_year_and_zeroes_the_components_on_export(
         assert (person[component].to_numpy() == 0.0).all()
         assert reconciliation[component]["cells_kept_at_zero"] == len(person)
         assert reconciliation[component]["nonzero_draws_discarded"] > 0
+    under_15 = {
+        record.column: record.under_15_income
+        for record in production.imputed_inputs
+        if record.entity == "person" and record.under_15_income is not None
+    }
+    children = person["age"].to_numpy() < 15
+    for column in (FARM_RENT, ESTATE_FLAG):
+        assert not person.loc[children, column].any()
+        assert person.loc[~children, column].any()
+        assert under_15[column]["people_cleared"] > 0
     assert all(len(record.patterns) > 1 for record in production.imputed_inputs)
 
     # The decoder sends a draw halfway between two support points to the
@@ -1613,18 +1629,24 @@ def test_acs_local_lane_draws_later_targets_on_raw_partnership_draws(
         )
         # The export zeroed some nonzero partnership draws and changed no
         # other, while the chain fed the later targets the raw draws there.
+        # The under-15 rule took its share before this one.
         exported = result.frame.table(entity)[_SEMP_PARTNERSHIP]
         raw = _raw_draws(patterns, _SEMP_PARTNERSHIP, exported.index)
         changed = exported.to_numpy() != raw.to_numpy()
-        (receipt,) = [
-            record.reconciliation
+        (record,) = [
+            record
             for record in result.imputed_inputs
             if record.column == _SEMP_PARTNERSHIP
         ]
+        receipt = record.reconciliation
+        under_15 = record.under_15_income["people_cleared"]
         assert (exported.to_numpy()[changed] == 0.0).all(), run
-        assert changed.sum() == receipt["nonzero_draws_discarded"] > 0, (
+        assert receipt["nonzero_draws_discarded"] > 0, run
+        assert under_15 > 0, run
+        assert changed.sum() == receipt["nonzero_draws_discarded"] + under_15, (
             f"{run}the export zeroed {int(changed.sum())} partnership draws; "
-            f"the receipt counts {receipt['nonzero_draws_discarded']}"
+            f"the receipts count {receipt['nonzero_draws_discarded']} on SEMP "
+            f"and {under_15} under 15"
         )
         # Each of the rule's three disjoint row sets discarded some draws:
         # the row's own SEMP, a head or spouse whose tax unit's other head or

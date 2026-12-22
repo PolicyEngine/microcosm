@@ -267,6 +267,7 @@ _LEGACY_POOL_CHECKPOINT_SCHEMA_VERSION = 1
 # 7: A tax unit's drawn PUF totals go to its head and spouse, and a dependent
 # keeps the survey's amounts (microcosm#2105). Earlier checkpoints must rebuild
 # on resume, because no other field of this identity changes with that rule.
+# Its ACS rows hold no drawn income under age 15 either (microcosm#2105).
 US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION = 7
 # Finished schema-4 publications retain the same reading contract. Keep this
 # allowlist independent of the current resume version so future producer bumps

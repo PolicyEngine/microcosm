@@ -2093,6 +2093,49 @@ def test_gap_fill_validator_rejects_stripped_calibration_evidence(
         )
 
 
+@pytest.mark.parametrize(
+    "mutation",
+    (
+        "missing_age",
+        "missing_rows",
+        "wrong_age",
+        "wrong_rows",
+    ),
+)
+def test_gap_fill_validator_requires_the_age_evidence_of_an_income(
+    mutation: str,
+) -> None:
+    """An income calibration names the age it stopped at (microcosm#2105)."""
+
+    receipt = _canonical_gap_fill_calibration_receipt()
+    owner = next(
+        target["post_transfer_calibration"]
+        for direction in receipt["directions"].values()
+        for key, target in direction["targets"].items()
+        if key.endswith("/unemployment_compensation")
+    )
+    constraint = owner["constraint"]
+    assert constraint == {
+        "constraint": "none",
+        "income_universe_minimum_age": 15,
+        "income_universe_mutable_rows": owner["mutable_rows"],
+    }
+    if mutation == "missing_age":
+        constraint.pop("income_universe_minimum_age")
+    elif mutation == "missing_rows":
+        constraint.pop("income_universe_mutable_rows")
+    elif mutation == "wrong_age":
+        constraint["income_universe_minimum_age"] = 0
+    else:
+        constraint["income_universe_mutable_rows"] += 1
+
+    with pytest.raises(ValueError, match="gap-fill calibration constraint is misbound"):
+        stacked_spine_module.validate_stacked_gap_fill_receipt(
+            receipt,
+            boundary=f"{mutation} income calibration regression",
+        )
+
+
 def test_every_declared_direction_producer_precedes_its_activation_check() -> None:
     receipt = stacked_gap_fill_producer_schedule_receipt()
     assert receipt["status"] == "all_producers_precede_activation"
@@ -6840,6 +6883,145 @@ def test_late_calibration_owner_mutates_only_acs_clone_zero_transfer_cells() -> 
     assert receipt["recipient_rows"] == int(recipient_rows.sum())
     assert receipt["mutable_rows"] == int(recipient_rows.sum())
     assert receipt["calibration"]["invariants"]["immutable_bytes_preserved"]
+
+
+def _income_calibration_with_children(
+    target: str,
+    *,
+    child_amount: float,
+) -> tuple[Frame, dict[str, object], pd.Series, pd.Series]:
+    """Calibrate an income where all but two ACS recipients are nine years old.
+
+    Returns the calibrated frame, the target's receipt, and the masks of the
+    children and of the adults among the recipients. The two adults weigh less
+    than the reference's share of holders, so matching that share without
+    looking at age has to pick children. Every reference holder has the same
+    amount, so two adults are enough to match the reference's quantiles.
+    """
+
+    frame = _post_puf_transfer_fixture()
+    person = frame.table("person").copy(deep=True)
+    clone_index = pd.to_numeric(
+        person[support_clone_index_column("person")], errors="raise"
+    )
+    channel = person[support_channel_column("person")].astype(str)
+    reference = channel.eq("asec") & clone_index.eq(0)
+    recipient = channel.eq("acs") & clone_index.eq(0)
+    adults = recipient & recipient.cumsum().le(2)
+    children = recipient & ~adults
+    person.loc[children, "age"] = 9.0
+    person[target] = 0.0
+    person.loc[reference, target] = np.resize(
+        np.asarray([0.0, 100.0, 100.0]), int(reference.sum())
+    )
+    person.loc[adults, target] = 10.0
+    person.loc[children, target] = child_amount
+    weights = frame.resolve_weights("person").values
+    holders = reference & person[target].gt(0.0)
+    share = weights[holders.to_numpy()].sum() / weights[reference.to_numpy()].sum()
+    assert (
+        weights[adults.to_numpy()].sum() < share * weights[recipient.to_numpy()].sum()
+    )
+    before = person.copy(deep=True)
+    before.loc[recipient, target] = np.nan
+    family = next(
+        spec.family
+        for spec in (
+            post_transfer_calibration_runtime.POST_TRANSFER_CALIBRATION_SPECS.values()
+        )
+        if spec.entity == "person" and spec.target == target
+    )
+
+    calibrated, receipts = (
+        stacked_spine_module._apply_stacked_post_transfer_calibrations(
+            _with_person(frame, before),
+            _with_person(frame, person),
+            target_families={"person": {family: (target,)}},
+            stage="late_transfer",
+        )
+    )
+    return calibrated, receipts[f"person/{family}/{target}"], children, adults
+
+
+@pytest.mark.parametrize("target", ("child_support_received", "workers_compensation"))
+def test_late_income_calibration_adds_no_holder_under_15(target: str) -> None:
+    """The transfer cleared the child's cell; matching holders must not refill it."""
+
+    calibrated, receipt, children, adults = _income_calibration_with_children(
+        target, child_amount=0.0
+    )
+
+    person = calibrated.table("person")
+    assert person.loc[children, target].eq(0.0).all()
+    assert person.loc[adults, target].eq(100.0).all()
+    assert receipt["mutable_rows"] == int((children | adults).sum())
+    assert receipt["constraint"] == {
+        "constraint": "none",
+        "income_universe_minimum_age": 15,
+        "income_universe_mutable_rows": 2,
+    }
+    scope = receipt["calibration"]["scope"]
+    assert scope["allowed_carrier_rows"] == 2
+
+
+def test_live_income_calibration_check_refuses_a_holder_under_15() -> None:
+    """A calibration that keeps its recipients does not hide a child's income."""
+
+    target = "disability_benefits"
+    spec = next(
+        spec
+        for spec in (
+            post_transfer_calibration_runtime.POST_TRANSFER_CALIBRATION_SPECS.values()
+        )
+        if spec.entity == "person" and spec.target == target
+    )
+    clean, clean_receipt, _children, _adults = _income_calibration_with_children(
+        target, child_amount=0.0
+    )
+    stacked_spine_module._validate_post_transfer_live_output_context(
+        clean,
+        owner_receipt=clean_receipt,
+        spec=spec,
+        boundary="cleared children",
+    )
+    held, held_receipt, children, _adults = _income_calibration_with_children(
+        target, child_amount=100.0
+    )
+    assert held.table("person").loc[children, target].eq(100.0).all()
+
+    with pytest.raises(ValueError, match="too young for the income questions"):
+        stacked_spine_module._validate_post_transfer_live_output_context(
+            held,
+            owner_receipt=held_receipt,
+            spec=spec,
+            boundary="children left with income",
+        )
+
+
+@pytest.mark.parametrize(
+    "key", ("income_universe_minimum_age", "income_universe_mutable_rows")
+)
+def test_late_transfer_validator_requires_the_age_evidence_of_an_income(
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+) -> None:
+    result, _events, _finalizer_calls = _run_real_late_executor_fixture(monkeypatch)
+    transfer = deepcopy(dict(result.receipt["post_puf_transfer"]))
+    surfaces = [group["targets"] for group in transfer["groups"].values()]
+    stripped = 0
+    for targets in (*surfaces, transfer["targets"]):
+        for target_key, target_receipt in targets.items():
+            if target_key.endswith("/child_support_received"):
+                target_receipt["post_transfer_calibration"]["constraint"].pop(key)
+                stripped += 1
+    assert stripped == 2
+
+    with pytest.raises(ValueError, match="calibration age evidence is invalid"):
+        stacked_spine_module.validate_stacked_post_puf_transfer_receipt(
+            transfer,
+            boundary=f"income calibration without {key}",
+            frame=result.frame,
+        )
 
 
 @pytest.mark.parametrize(

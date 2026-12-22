@@ -565,7 +565,8 @@ def test_component_only_transfer_without_a_total_keeps_its_draws(
     """A recipient with no self-employment total has none to protect.
 
     Its component draws are the only self-employment it gets, so the step
-    leaves them as drawn and records nothing.
+    leaves them as drawn and records nothing. The nine-year-old's draw is
+    cleared all the same, by the under-15 rule (microcosm#2105).
     """
 
     recipient, donor = _transfer_case()
@@ -590,7 +591,7 @@ def test_component_only_transfer_without_a_total_keeps_its_draws(
     person = result.frame.table("person")
 
     assert _TOTAL not in person.columns
-    assert np.allclose(person["farm_operations_income"], -500.0)
+    assert person["farm_operations_income"].tolist() == [-500.0, -500.0, 0.0, -500.0]
     record = next(
         item
         for item in result.imputed_inputs
@@ -612,8 +613,11 @@ def test_transfer_output_passes_the_gate_only_with_the_step(monkeypatch) -> None
         record = next(item for item in result.imputed_inputs if item.column == column)
         assert record.reconciliation == {
             "cells_kept_at_zero": 4,
-            "nonzero_draws_discarded": 4,
+            # The under-15 rule cleared the nine-year-old's draw first.
+            "nonzero_draws_discarded": 3,
         }
+        assert record.under_15_income is not None
+        assert record.under_15_income["people_cleared"] == 1
     pd.testing.assert_series_equal(person[_TOTAL], recipient.table("person")[_TOTAL])
 
     monkeypatch.setattr(
@@ -626,4 +630,5 @@ def test_transfer_output_passes_the_gate_only_with_the_step(monkeypatch) -> None
 
     assert not refused.passed
     assert refused.details["mismatched_rows"] == 3
-    assert refused.details["blank_semp_nonzero_rows"] == 1
+    # SEMP is blank only for the nine-year-old, who has no draw left.
+    assert refused.details["blank_semp_nonzero_rows"] == 0
