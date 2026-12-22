@@ -226,11 +226,13 @@ def _green_uk_registry(gates: GatesManifest) -> dict[str, _GreenBinding]:
 
 
 def _uk_run(tmp_path, **overrides) -> GateBatteryRun:
+    # A run states every condition the check file's entries apply under.
     arguments = {
         "release_id": "populace-uk-2023-frs-k535080",
         "report_path": tmp_path / "terminal_gates.json",
         "release_candidate": False,
         "registry": UK_BINDINGS,
+        "conditions": {"uk_local_targets_selected": True},
         **overrides,
     }
     return GateBatteryRun(load_country_spec("uk").gates, **arguments)

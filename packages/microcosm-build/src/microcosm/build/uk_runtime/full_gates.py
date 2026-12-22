@@ -72,19 +72,50 @@ def _scope(selection_receipt: Mapping[str, Any] | None) -> tuple[bool, dict[str,
     return has_local, excluded
 
 
+#: The parts of ``uk/checks.json`` the build does not run: the candidate
+#: preflight decides ``local_release`` on the finished build.
+_PARTS_OUTSIDE_THE_BUILD = frozenset({"local_release"})
+#: The run condition the three local fit entries apply under
+#: (``uk/checks.json``): whether the build's target selection includes local
+#: targets.
+UK_LOCAL_TARGETS_SELECTED = "uk_local_targets_selected"
+
+
 def uk_full_gate_manifest(
     selection_receipt: Mapping[str, Any] | None = None,
     *,
     source: GatesManifest | None = None,
 ) -> GatesManifest:
-    """Return every declared UK gate, except explicitly inapplicable fit checks."""
+    """Return every UK gate the build evaluates, the same manifest for every
+    build: each declared entry except those of the parts a later tool runs
+    (:data:`_PARTS_OUTSIDE_THE_BUILD`).
+
+    A build whose selection has no local targets runs the three local fit
+    entries under :func:`uk_full_gate_conditions`, where they record
+    ``not_applicable``; the selection is still checked here.
+    """
     source = load_country_spec("uk").gates if source is None else source
-    _, exclusions = _scope(selection_receipt)
+    _scope(selection_receipt)
+    phases = tuple(
+        stage
+        for stage in source.phases
+        if stage.split(".", 1)[0] not in _PARTS_OUTSIDE_THE_BUILD
+    )
     return replace(
         source,
         policy=f"{source.policy}; full_build_scope",
-        gates=tuple(entry for entry in source.gates if entry.id not in exclusions),
+        phases=phases,
+        gates=tuple(entry for entry in source.gates if entry.phase in phases),
     )
+
+
+def uk_full_gate_conditions(
+    selection_receipt: Mapping[str, Any] | None = None,
+) -> dict[str, bool]:
+    """The run conditions of a full build's checks: the local fit entries
+    apply only when the selection includes local targets."""
+    has_local, _ = _scope(selection_receipt)
+    return {UK_LOCAL_TARGETS_SELECTED: has_local}
 
 
 def uk_full_gate_scope_receipt(

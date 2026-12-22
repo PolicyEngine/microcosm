@@ -1654,7 +1654,7 @@ def replay_uk_dense_gate_battery(
         GatePhaseReport,
     )
 
-    from .full_gates import uk_full_gate_scope_receipt
+    from .full_gates import UK_LOCAL_TARGETS_SELECTED, uk_full_gate_scope_receipt
     from .graph_terminal import decode_full_gate_report
 
     stage_reports, _ = decode_full_gate_report(gate_document)
@@ -1684,12 +1684,15 @@ def replay_uk_dense_gate_battery(
         raise ValueError(
             "The graph evaluated a local gate under a different declaration."
         )
+    # The replay runs only when the selection claims local fit, so the local
+    # fit entries apply (full_gates.uk_full_gate_conditions).
     battery = GateBatteryRun(
         gates,
         release_id=release_id or UK_DENSE_UNBOUND_RELEASE_ID,
         report_path=report_path,
         release_candidate=release_candidate,
         registry=check_bindings("uk"),
+        conditions={UK_LOCAL_TARGETS_SELECTED: True},
     )
     battery.record_phase(GatePhaseReport(stage, projected))
     battery.enforce(stage, mode=BlockingMode.MARKS_ARTIFACT)

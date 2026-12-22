@@ -1175,12 +1175,21 @@ def _full_manifest_digests() -> dict[str, str]:
 
 
 def _manifest_digests(manifest: GatesManifest) -> dict[str, str]:
+    # A run states every condition its entries apply under; the digests
+    # carry the conditions each entry declares, never the run's values, so
+    # any value gives them.
     run = GateBatteryRun(
         manifest,
         release_id="uk-certification-digest-derivation",
         report_path=Path(os.devnull),
         release_candidate=False,
         registry=check_bindings("uk"),
+        conditions={
+            entry.applies_when.condition: False
+            for entry in manifest.gates
+            if entry.applies_when is not None
+        }
+        or None,
     )
     return {
         "gates_manifest_sha256": run.gates_manifest_sha256,

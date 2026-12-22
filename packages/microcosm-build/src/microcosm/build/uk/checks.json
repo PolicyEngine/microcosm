@@ -1899,6 +1899,10 @@
         "minimum_distinct_sources": 50,
         "exclusions_resource": "local_area_support_exclusions.json"
       },
+      "applies_when": {
+        "condition": "uk_local_targets_selected",
+        "otherwise": "No local targets were selected; local fit and per-area fit-support claims are inapplicable."
+      },
       "notes": "Both local grains are blocking from birth. Each declared area needs at least 50 positive-weight rows, Kish ESS 50, and 50 distinct positive-weight source households. A reviewed exclusion, keyed local_authority/<code> or constituency/<code>, excuses its area's floor miss and is gate-only (microcosm#1301): it defers none of the area's cells, so signing an area leaves the solve unchanged; the Isles of Scilly and City of London cell deferrals are the local reference generator's own constants, lockstep-tested against this register. An exclusion records the floors its area misses, never the area's figures; a stale, expired or not-yet-in-force exclusion fails and must be retired or renewed, and one scoped to another release line stands aside. The constituency K=4 receipt measured minima of 101 rows, ESS 86.4, and 97 sources; a local-authority miss reopens K or requires a separately reviewed exclusion."
     },
     {
@@ -1910,6 +1914,10 @@
         "surface": "local_candidate",
         "max_abs_relative_error": 0.25,
         "reviewed_exclusions_resource": "local_target_fit_reviewed_exclusions.json"
+      },
+      "applies_when": {
+        "condition": "uk_local_targets_selected",
+        "otherwise": "No local targets were selected; local fit and per-area fit-support claims are inapplicable."
       },
       "notes": "Every bound target must be within 25% absolute relative error. Release-blocking following PR #870 review; the numeric threshold is unchanged. A breaching cell may stand on a reviewed exclusion in local_target_fit_reviewed_exclusions.json, keyed by the gate's family/area_code/metric cell name (microcosm#1301): the exclusion lifts this fence only, the cell stays bound in the solve, and a stale, expired or not-yet-in-force entry fails on the build's review date."
     },
@@ -1923,6 +1931,10 @@
         "min_family_share": 0.5,
         "hard_within": 0.25,
         "min_hard_family_share": 0.5
+      },
+      "applies_when": {
+        "condition": "uk_local_targets_selected",
+        "otherwise": "No local targets were selected; local fit and per-area fit-support claims are inapplicable."
       },
       "notes": "Each bound family of at least five rows needs at least half within 25%; the within-10% share remains diagnostic. Release-blocking following PR #870 review; existing evaluator thresholds and family-size policy are unchanged."
     },

@@ -18,8 +18,20 @@ def uk_part_ids(part: str) -> tuple[str, ...]:
     )
 
 
+def every_condition_holds(gates) -> dict[str, bool] | None:
+    """The run conditions of ``gates`` with each condition true, as a build
+    whose entries all apply states them, or None when no entry uses one."""
+
+    return {
+        entry.applies_when.condition: True
+        for entry in gates.gates
+        if entry.applies_when is not None
+    } or None
+
+
 def evaluate_uk_end_stages(gates, context, *, registry):
-    """Evaluate every ``.end`` stage of a UK manifest with one context.
+    """Evaluate every ``.end`` stage of a UK manifest with one context, with
+    every condition true.
 
     Returns one report holding their outcomes in declared order: the
     entries of ``calibration.end``, ``national.end``, ``local.end`` and
@@ -28,11 +40,14 @@ def evaluate_uk_end_stages(gates, context, *, registry):
     """
     from microcosm.build.gate_battery import GatePhaseReport, evaluate_phase
 
+    conditions = every_condition_holds(gates)
     outcomes = []
     for stage in gates.phases:
         if stage.endswith(".end"):
             outcomes.extend(
-                evaluate_phase(gates, stage, context, registry=registry).outcomes
+                evaluate_phase(
+                    gates, stage, context, registry=registry, conditions=conditions
+                ).outcomes
             )
     return GatePhaseReport("end", tuple(outcomes))
 

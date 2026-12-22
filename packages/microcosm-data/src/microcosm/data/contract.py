@@ -728,13 +728,13 @@ _UK_GATE_BATTERY_RUN_POLICY_FIELDS = frozenset({"conditions", "waivers"})
 # fingerprint derives from the manifest digest. Editing the spec moves all
 # three here in the same reviewed change.
 _UK_GATE_BATTERY_POLICY_SHA256 = (
-    "f059685419e34b9212a98009330857dfdf88959c1804fe789cfd44e751068b2c"
+    "67adfba43fe1fd8a1f66aa27228d2dda5f034716998c7e48c175bd6e8caad154"
 )
 _UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "ebfdaed12750cebde3d114a02c46fdb19b9c139b624d347a1e8803b91884e16e"
+    "74d6a54dd43c86c304774e50d43116cf0c792ec05f259e1c2d495a37be257054"
 )
 _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "c21955cc235d8f83664c7a4d5817584b17c8d7630f526dfc2b85352321806ac4"
+    "2c9a021d9c9df696d066694af233f85d9f95aadff31a8e506c266eac4dbd7bcf"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -1213,9 +1213,9 @@ _UK_DENSE_GATE_ENTRY_IDS = frozenset(
 _UK_DENSE_RELEASE_BLOCKING_IDS = _UK_DENSE_GATE_ENTRY_IDS
 _UK_DENSE_GATE_PHASES = ("local.end",)
 _UK_DENSE_GATE_DIGESTS = {
-    "gates_manifest_sha256": "f92883c384888ac954157a1de1f6fa9776a53014700e0089db400ac36ed28bde",
-    "policy_sha256": "3a75b557a7be0bb8d02251776ef1edcd318231144ab0fd969b9350234c6a4998",
-    "spec_fingerprint": "6399eefddc7de341657cb4b5c4822e16a985dd68ae51ffe78f48305829acfa89",
+    "gates_manifest_sha256": "5b0241cec247a8924a6e379c6d864605858c1a928b16900a2eee902042471b3a",
+    "policy_sha256": "207209d5b3c7caae2a7cdc618272568773d209c846725e7e866435e3d1c9357c",
+    "spec_fingerprint": "ce54815c18e9c9d2f26e42ce5371bc2d6821ddb0900ff12d9853de67bef7a3eb",
 }
 _UK_DENSE_SOURCE_COVERAGE_KEYS = (
     "spine",

@@ -1008,6 +1008,7 @@ class UKFullGateKernel(KernelBase):
         from .battery_bindings import uk_area_support_below_floor
         from .full_gates import (
             build_full_gate_context,
+            uk_full_gate_conditions,
             uk_full_gate_manifest,
             uk_full_gate_scope_receipt,
         )
@@ -1227,8 +1228,15 @@ class UKFullGateKernel(KernelBase):
         # Every stage of the node's step, in declared order, without stopping
         # between them: the build decides on all of them together.
         registry = check_bindings("uk")
+        conditions = uk_full_gate_conditions(selection)
         stage_reports = tuple(
-            evaluate_phase(gates, phase=stage, context=evidence, registry=registry)
+            evaluate_phase(
+                gates,
+                phase=stage,
+                context=evidence,
+                registry=registry,
+                conditions=conditions,
+            )
             for stage in full_gate_step_stages(gates, phase)
         )
         payload = {
