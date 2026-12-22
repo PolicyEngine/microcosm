@@ -13489,6 +13489,21 @@ def _qrf_imputed_source_outputs() -> frozenset[str]:
     )
 
 
+def _qrf_numeric_values(series: pd.Series) -> np.ndarray:
+    return pd.to_numeric(series, errors="coerce").fillna(0.0).to_numpy(dtype=np.float64)
+
+
+def _qrf_entity_weights(
+    frame: Frame, entity: str, cache: dict[str, np.ndarray]
+) -> np.ndarray:
+    """Resolve weights once per entity on this frame."""
+    if entity not in cache:
+        cache[entity] = np.asarray(
+            frame.resolve_weights(entity).values, dtype=np.float64
+        )
+    return cache[entity]
+
+
 def _qrf_tail_concentration_gate(
     export_frame: Frame,
     *,
@@ -13541,8 +13556,7 @@ def _qrf_tail_concentration_gate(
         if pd.api.types.is_bool_dtype(series):
             non_numeric.append(column)
             continue
-        column_values = pd.to_numeric(series, errors="coerce").fillna(0.0)
-        array = column_values.to_numpy(dtype=np.float64)
+        array = _qrf_numeric_values(series)
         nonzero_share = float((array != 0.0).mean()) if array.size else 0.0
         nonzero_shares[column] = nonzero_share
         nonzero_records[column] = int((np.isfinite(array) & (array != 0.0)).sum())
@@ -13550,12 +13564,8 @@ def _qrf_tail_concentration_gate(
             dense.append(column)
             dense_entities[column] = entity
             continue
-        if entity not in entity_weights:
-            entity_weights[entity] = np.asarray(
-                export_frame.resolve_weights(entity).values, dtype=np.float64
-            )
         values[column] = array
-        weights[column] = entity_weights[entity]
+        weights[column] = _qrf_entity_weights(export_frame, entity, entity_weights)
     gate = tail_concentration_gate(
         values,
         weights,
@@ -13566,7 +13576,7 @@ def _qrf_tail_concentration_gate(
     )
     single_record, unmeasured = _qrf_single_record_measurements(
         export_frame,
-        qrf_outputs,
+        nonzero_shares.keys(),
         sparse_values=values,
         sparse_weights=weights,
         dense_entities=dense_entities,
@@ -13581,59 +13591,46 @@ def _qrf_tail_concentration_gate(
         "sparse_nonzero_share_max": US_QRF_SPARSE_NONZERO_SHARE_MAX,
         "nonzero_shares": nonzero_shares,
         "nonzero_records": nonzero_records,
-        "single_record_concentration": {
-            "top_k": US_QRF_TAIL_CONCENTRATION_TOP_K,
-            "columns": single_record,
-            "unmeasured": unmeasured,
-        },
+        "single_record_concentration": _qrf_single_record_block(
+            single_record, unmeasured
+        ),
     }
     return gate, surface
 
 
 def _qrf_single_record_measurements(
     export_frame: Frame,
-    qrf_outputs: Sequence[str],
+    qrf_outputs: Iterable[str],
     *,
     sparse_values: Mapping[str, np.ndarray],
     sparse_weights: Mapping[str, np.ndarray],
-    dense_entities: Mapping[str, str],
-    entity_weights: Mapping[str, np.ndarray],
+    entity_weights: dict[str, np.ndarray],
+    dense_entities: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, dict[str, float | int | None]], dict[str, str]]:
-    """Each numeric QRF output's single-record measurements, after the gate.
+    """Measure each numeric output, reusing this frame's sparse gate inputs.
 
-    A sparse output reuses the values and weights the gate checked. For a
-    dense output the gate loop stored only the entity, so this reads the
-    column from the frame again, with the loop's two conversion statements.
-    A dense column's converted values stay in local names: this stores them
-    in no mapping and returns none of them. A dense output resolves its
-    entity's weights here, since the gate never weighs one, and reuses
-    weights that a sparse output of the same entity already resolved. Any
-    ``Exception``, from reading a dense column, from resolving weights or
-    from measuring, lists the output under ``unmeasured`` with the reason
-    :func:`_unmeasured_reason` builds, so no ``Exception`` from an output
-    fails the run. Both mappings keep the order of ``qrf_outputs``.
+    The base gate remembers dense outputs' entities. At final weights the
+    export supplies the entity for any column the top-k report did not load,
+    even if that report stopped early. Read those columns one at a time so
+    dense arrays stay out of the cache and errors affect only one column.
     """
-    resolved = dict(entity_weights)
     columns: dict[str, dict[str, float | int | None]] = {}
     unmeasured: dict[str, str] = {}
     for column in qrf_outputs:
-        if column not in sparse_values and column not in dense_entities:
-            continue
         try:
             if column in sparse_values:
                 column_values = sparse_values[column]
                 column_weights = sparse_weights[column]
             else:
-                entity = dense_entities[column]
-                series = export_frame.table(entity)[column]
-                numeric = pd.to_numeric(series, errors="coerce").fillna(0.0)
-                column_values = numeric.to_numpy(dtype=np.float64)
-                if entity not in resolved:
-                    resolved[entity] = np.asarray(
-                        export_frame.resolve_weights(entity).values,
-                        dtype=np.float64,
-                    )
-                column_weights = resolved[entity]
+                entity = (
+                    dense_entities[column]
+                    if dense_entities is not None
+                    else export_frame.column_entity(column)
+                )
+                column_values = _qrf_numeric_values(export_frame.table(entity)[column])
+                column_weights = _qrf_entity_weights(
+                    export_frame, entity, entity_weights
+                )
             columns[column] = single_record_concentration(
                 column_values,
                 column_weights,
@@ -13642,6 +13639,16 @@ def _qrf_single_record_measurements(
         except Exception as error:
             unmeasured[column] = _unmeasured_reason(error)
     return columns, unmeasured
+
+
+def _qrf_single_record_block(
+    columns: dict[str, dict[str, float | int | None]], unmeasured: dict[str, str]
+) -> dict[str, object]:
+    return {
+        "top_k": US_QRF_TAIL_CONCENTRATION_TOP_K,
+        "columns": columns,
+        "unmeasured": unmeasured,
+    }
 
 
 def _unmeasured_reason(error: Exception) -> str:
@@ -13754,38 +13761,40 @@ def _qrf_tail_gate_lines(
 
 #: Schema of ``qrf_tail_concentration.json``. Version 2 (17 Nov 2026) decides
 #: at base weights and adds ``weight_basis`` and ``final_weight_report``.
-US_QRF_TAIL_CONCENTRATION_SCHEMA_VERSION = 2
+#: Version 3 adds single-record measurements and flags at final weights.
+US_QRF_TAIL_CONCENTRATION_SCHEMA_VERSION = 3
+US_QRF_SINGLE_RECORD_SHARE_FLAG = 0.05
 
 
 def _qrf_tail_final_weight_report(
-    export_frame: Frame, checked_columns: Sequence[str]
+    export_frame: Frame,
+    checked_columns: Sequence[str],
+    single_record_columns: Sequence[str],
 ) -> dict[str, object]:
-    """The checked columns' tail shares at the export's weights, reported only.
+    """Report top-k and single-record shares at the export's final weights.
 
     Calibration moves weight onto few carriers by design, so the share at
-    final weights is a diagnostic: it decides no verdict and joins no register
-    (ruled 17 Nov 2026; root fix #481). It measures the columns the base-weight
-    gate checked, with the gate's own parameters. Any ``Exception`` becomes an
-    ``unmeasured`` entry, so the report can never fail a run.
+    final weights decides no verdict and joins no register (ruled 17 Nov
+    2026, root fix #481). The top-k report covers the gate's sparse columns.
+    The single-record report covers every column measured at base weights.
+    Its 0.05 threshold flags columns for inspection and has no effect on the
+    verdict. Each calculation records its own errors under ``unmeasured`` so
+    neither can suppress the other or fail the run.
     """
-
+    report: dict[str, object] = {
+        "weight_basis": "calibrated",
+        "decides_verdict": False,
+        "single_record_share_flag": US_QRF_SINGLE_RECORD_SHARE_FLAG,
+    }
+    values: dict[str, np.ndarray] = {}
+    weights: dict[str, np.ndarray] = {}
+    entity_weights: dict[str, np.ndarray] = {}
     try:
-        values: dict[str, np.ndarray] = {}
-        weights: dict[str, np.ndarray] = {}
-        entity_weights: dict[str, np.ndarray] = {}
         for column in checked_columns:
             entity = export_frame.column_entity(column)
-            series = export_frame.table(entity)[column]
-            values[column] = (
-                pd.to_numeric(series, errors="coerce")
-                .fillna(0.0)
-                .to_numpy(dtype=np.float64)
-            )
-            if entity not in entity_weights:
-                entity_weights[entity] = np.asarray(
-                    export_frame.resolve_weights(entity).values, dtype=np.float64
-                )
-            weights[column] = entity_weights[entity]
+            array = _qrf_numeric_values(export_frame.table(entity)[column])
+            weights[column] = _qrf_entity_weights(export_frame, entity, entity_weights)
+            values[column] = array
         gate = tail_concentration_gate(
             values,
             weights,
@@ -13793,20 +13802,42 @@ def _qrf_tail_final_weight_report(
             max_top_share=US_QRF_TAIL_CONCENTRATION_MAX_TOP_SHARE,
             min_nonzero_records=US_QRF_TAIL_CONCENTRATION_MIN_NONZERO_RECORDS,
         )
+        top_share = dict(gate.details.get("top_share", {}))
+        threshold = US_QRF_TAIL_CONCENTRATION_MAX_TOP_SHARE
+        report.update(
+            max_top_share=threshold,
+            top_share=top_share,
+            carrier_counts=dict(gate.details.get("carrier_counts", {})),
+            above_threshold=sorted(
+                column for column, share in top_share.items() if share > threshold
+            ),
+        )
     except Exception as error:
-        return {"weight_basis": "calibrated", "unmeasured": _unmeasured_reason(error)}
-    top_share = dict(gate.details.get("top_share", {}))
-    threshold = US_QRF_TAIL_CONCENTRATION_MAX_TOP_SHARE
-    return {
-        "weight_basis": "calibrated",
-        "decides_verdict": False,
-        "max_top_share": threshold,
-        "top_share": top_share,
-        "carrier_counts": dict(gate.details.get("carrier_counts", {})),
-        "above_threshold": sorted(
-            column for column, share in top_share.items() if share > threshold
-        ),
-    }
+        report["unmeasured"] = _unmeasured_reason(error)
+
+    try:
+        columns, unmeasured = _qrf_single_record_measurements(
+            export_frame,
+            single_record_columns,
+            sparse_values=values,
+            sparse_weights=weights,
+            entity_weights=entity_weights,
+        )
+        flagged = sorted(
+            column
+            for column, measurement in columns.items()
+            if (share := measurement["top_1_share"]) is not None
+            and share > US_QRF_SINGLE_RECORD_SHARE_FLAG
+        )
+    except Exception as error:
+        columns = {}
+        unmeasured = dict.fromkeys(single_record_columns, _unmeasured_reason(error))
+        flagged = []
+    report["single_record_concentration"] = _qrf_single_record_block(
+        columns, unmeasured
+    )
+    report["above_single_record_share"] = flagged
+    return report
 
 
 def _record_qrf_tail_concentration_gate(
@@ -13907,6 +13938,12 @@ def _record_qrf_tail_concentration_gate(
     )
     terminal_gate_failures.extend(gate_failures)
     terminal_gate_failures.extend(register_failures)
+    base_block = surface.get("single_record_concentration", {})
+    final_weight_report = _qrf_tail_final_weight_report(
+        export_frame,
+        checked_columns=surface.get("checked_sparse_columns", ()),
+        single_record_columns=tuple(base_block.get("columns", ())),
+    )
     qrf_tail_path = release_dir / "qrf_tail_concentration.json"
     qrf_tail_path.write_text(
         json.dumps(
@@ -13915,9 +13952,7 @@ def _record_qrf_tail_concentration_gate(
                 "enforced": not allow_concentration
                 and not _national_lets_through("us_national_qrf_tail_concentration"),
                 "weight_basis": "base",
-                "final_weight_report": _qrf_tail_final_weight_report(
-                    export_frame, surface.get("checked_sparse_columns", ())
-                ),
+                "final_weight_report": final_weight_report,
                 "surface": surface,
                 "tail_concentration": {
                     "passed": gate.passed,

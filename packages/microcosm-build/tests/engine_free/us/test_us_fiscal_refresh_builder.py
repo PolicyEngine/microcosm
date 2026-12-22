@@ -21936,6 +21936,7 @@ def _record_qrf_tail(
     register,
     allow,
     failures,
+    base_frame=None,
     sample=None,
     size_dependent_lines=None,
 ):
@@ -21949,7 +21950,7 @@ def _record_qrf_tail(
     ):
         register_failures = builder._record_qrf_tail_concentration_gate(
             frame,
-            base_frame=frame,
+            base_frame=frame if base_frame is None else base_frame,
             exclusions_path=register,
             allow_concentration=allow,
             terminal_gate_failures=failures,
@@ -21960,6 +21961,21 @@ def _record_qrf_tail(
             ),
         )
     return register_failures, recorder
+
+
+def _passing_qrf_tail_evidence(builder, tmp_path, base, export) -> dict:
+    failures: list[str] = []
+    register_failures, _ = _record_qrf_tail(
+        builder,
+        tmp_path,
+        export,
+        base_frame=base,
+        register=None,
+        allow=False,
+        failures=failures,
+    )
+    assert failures == register_failures == []
+    return json.loads((tmp_path / "qrf_tail_concentration.json").read_text())
 
 
 def test_qrf_tail_gate_decides_at_base_weights_and_reports_final_weights(
@@ -21980,25 +21996,9 @@ def test_qrf_tail_gate_decides_at_base_weights_and_reports_final_weights(
             reason="test calibration",
         ),
     )
-    failures: list[str] = []
-    recorder = _RecordingTelemetry()
 
-    with armed_national_gate_battery(builder, tmp_path / "out"):
-        register_failures = builder._record_qrf_tail_concentration_gate(
-            export,
-            base_frame=base,
-            exclusions_path=None,
-            allow_concentration=False,
-            terminal_gate_failures=failures,
-            release_dir=tmp_path,
-            telemetry=builder._TerminalBatchProgress(recorder, failures),
-            size_dependent_lines=[],
-        )
-
-    assert register_failures == []
-    assert failures == []
-    payload = json.loads((tmp_path / "qrf_tail_concentration.json").read_text())
-    assert payload["schema_version"] == 2
+    payload = _passing_qrf_tail_evidence(builder, tmp_path, base, export)
+    assert payload["schema_version"] == 3
     assert payload["weight_basis"] == "base"
     assert payload["tail_concentration"]["passed"] is True
     assert payload["tail_concentration"]["details"]["top_share"][
@@ -22011,13 +22011,156 @@ def test_qrf_tail_gate_decides_at_base_weights_and_reports_final_weights(
     assert report["top_share"]["non_sch_d_capital_gains"] > 0.99
 
 
+def test_qrf_tail_final_weights_measure_dense_and_thin_columns_by_entity(
+    tmp_path,
+) -> None:
+    builder = _load_builder_module()
+    n = 400
+    # The first household's member is the last person. Calibration raises
+    # that record's share of interest from 1/200 to 20/(199 + 20).
+    base = _qrf_person_frame(
+        builder,
+        {
+            "person_household_id": np.arange(n, 0, -1),
+            "taxable_interest_income": np.r_[np.zeros(200), np.ones(200)],
+            "casualty_loss": np.r_[np.ones(20), np.zeros(n - 20)],
+            "estate_income": np.zeros(n),
+            "business_is_sstb": np.zeros(n, dtype=bool),
+        },
+        np.ones(n),
+        household_columns={"auto_loan_balance": np.r_[3, 4, np.zeros(n - 2)]},
+    )
+    weights = np.ones(n)
+    weights[0] = 20
+    export = base.with_weights(
+        "household",
+        Weights(weights, WeightKind.CALIBRATED),
+        mass=builder.MassChange(factor=weights.sum() / n, reason="test calibration"),
+    )
+
+    payload = _passing_qrf_tail_evidence(builder, tmp_path, base, export)
+    assert payload["tail_concentration"]["passed"] is True
+    assert payload["surface"]["dense_columns"] == ["taxable_interest_income"]
+    thin = payload["tail_concentration"]["details"]["thin_columns"]
+    assert thin["auto_loan_balance"] == 2
+    initial = payload["surface"]["single_record_concentration"]["columns"]
+    assert initial["taxable_interest_income"]["top_1_share"] == pytest.approx(1 / 200)
+    report = payload["final_weight_report"]
+    assert report["decides_verdict"] is False
+    assert report["top_share"] == {}
+    block = report["single_record_concentration"]
+    assert set(block) == {"top_k", "columns", "unmeasured"}
+    assert block["top_k"] == 100
+    assert block["unmeasured"] == {}
+    columns = block["columns"]
+    assert columns.keys() == initial.keys()
+    assert columns["taxable_interest_income"] == {
+        "carriers": 200,
+        "top_1_share": pytest.approx(20 / 219),
+        "top_1_weight": 20,
+        "top_k_share": pytest.approx(119 / 219),
+    }
+    assert columns["auto_loan_balance"] == {
+        "carriers": 2,
+        "top_1_share": pytest.approx(60 / 64),
+        "top_1_weight": 20,
+        "top_k_share": 1,
+    }
+    assert columns["casualty_loss"]["top_1_share"] == 1 / 20
+    assert columns["estate_income"]["top_1_share"] is None
+    assert report["single_record_share_flag"] == 0.05
+    assert report["above_single_record_share"] == [
+        "auto_loan_balance",
+        "taxable_interest_income",
+    ]
+
+
+def test_qrf_tail_final_weights_isolate_an_unreadable_column(tmp_path) -> None:
+    builder = _load_builder_module()
+    base = _qrf_person_frame(
+        builder,
+        {
+            "casualty_loss": np.ones(3),
+            "estate_income": np.ones(3),
+            "taxable_interest_income": np.ones(3),
+        },
+        np.ones(3),
+    )
+    export = _qrf_person_frame(
+        builder,
+        {"casualty_loss": np.array([-5, 1, 1]), "taxable_interest_income": np.ones(3)},
+        np.array([1, 2, 1]),
+    )
+
+    payload = _passing_qrf_tail_evidence(builder, tmp_path, base, export)
+    report = payload["final_weight_report"]
+    block = report["single_record_concentration"]
+    assert set(block["unmeasured"]) == {"estate_income"}
+    assert block["unmeasured"]["estate_income"].startswith(
+        "ValueError: Column 'estate_income'"
+    )
+    assert block["columns"]["casualty_loss"]["top_1_share"] == pytest.approx(5 / 8)
+    assert block["columns"]["taxable_interest_income"]["top_1_share"] == 2 / 4
+    assert report["above_single_record_share"] == [
+        "casualty_loss",
+        "taxable_interest_income",
+    ]
+
+
+@pytest.mark.parametrize(
+    "broken", ["tail_concentration_gate", "_qrf_single_record_measurements"]
+)
+def test_qrf_tail_final_weights_keep_the_other_measurement(
+    tmp_path, monkeypatch, broken
+) -> None:
+    builder = _load_builder_module()
+    frame = _qrf_export_frame(builder, _qrf_dispersed_values())
+    # Freeze the successful base evaluation so only the final report fails.
+    evaluated = builder._qrf_tail_concentration_gate(frame)
+    monkeypatch.setattr(
+        builder, "_qrf_tail_concentration_gate", lambda *args, **kwargs: evaluated
+    )
+
+    def offline(*args, **kwargs):
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(builder, broken, offline)
+
+    payload = _passing_qrf_tail_evidence(builder, tmp_path, frame, frame)
+    report = payload["final_weight_report"]
+    assert report["decides_verdict"] is False
+    block = report["single_record_concentration"]
+    if broken == "tail_concentration_gate":
+        assert report["unmeasured"] == "RuntimeError: offline"
+        assert block["unmeasured"] == {}
+        measured = block["columns"]["non_sch_d_capital_gains"]
+        assert measured["top_1_share"] == pytest.approx(1 / 500)
+        assert measured["top_k_share"] == pytest.approx(100 / 500)
+    else:
+        assert report["top_share"] == {
+            "non_sch_d_capital_gains": pytest.approx(100 / 500)
+        }
+        assert block["columns"] == {}
+        assert block["unmeasured"] == {
+            "non_sch_d_capital_gains": "RuntimeError: offline",
+            "taxable_interest_income": "RuntimeError: offline",
+        }
+        assert report["above_single_record_share"] == []
+
+
 def test_qrf_tail_final_weight_report_never_fails_the_run() -> None:
     builder = _load_builder_module()
 
-    report = builder._qrf_tail_final_weight_report(object(), ["estate_income"])
+    report = builder._qrf_tail_final_weight_report(
+        object(), ["estate_income"], ["estate_income"]
+    )
 
     assert report["weight_basis"] == "calibrated"
     assert report["unmeasured"].startswith("AttributeError")
+    assert report["decides_verdict"] is False
+    assert report["single_record_concentration"]["unmeasured"] == {
+        "estate_income": report["unmeasured"]
+    }
 
 
 def test_qrf_tail_register_mismatch_splits_stale_and_unused_entries() -> None:
