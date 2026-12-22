@@ -15,6 +15,8 @@ import zipfile
 import numpy as np
 import pandas as pd
 import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
 import microcosm.build.us_runtime.scf_education_debt as education_debt
 from microcosm.build.us_runtime.scf_education_debt import (
@@ -685,6 +687,15 @@ def test_stage_declares_the_person_outputs_and_pinned_2025_files() -> None:
     )
     # Parent PLUS is drawn first, for itself, not left as a residual.
     assert SCF_EDUCATION_DEBT_COMPOSITION_TARGETS[0] == "parent_plus_share"
+    # The allocation starts from the declared household head.
+    (allocation,) = (
+        operation.parameters
+        for operation in spec.operations
+        if str(operation.parameters.get("method", "")).startswith(
+            "allocate_household_education_debt"
+        )
+    )
+    assert "is_household_head" in allocation["inputs"]
 
 
 def test_production_predictors_drop_only_the_reviewed_exclusions() -> None:
@@ -1385,6 +1396,231 @@ def test_default_definition_follows_the_scf_definitions() -> None:
         SCF_EDUCATION_DEBT_ADULT_CHILDREN_PREDICTOR,
     ]
     assert features[SCF_EDUCATION_DEBT_ADULT_CHILDREN_PREDICTOR].tolist() == [0.0, 0.0]
+
+
+def _roommate_household(household_id: int = 1) -> list[dict]:
+    """The declared head and their child on lines 2 and 3, a roommate on line 1."""
+
+    return _household(
+        [
+            {"age": 52.0, "is_female": True, "PRDTRACE": 2, "is_household_head": False,
+             "employment_income_before_lsr": 90_000.0},
+            {"age": 29.0, "is_household_head": True,
+             "employment_income_before_lsr": 40_000.0},
+            {"age": 5.0, "PEPAR1": 2, "is_household_head": False},
+        ],
+        household_id=household_id,
+    )  # fmt: skip
+
+
+def test_the_declared_head_is_the_reference_person_beside_a_roommate() -> None:
+    frame = _us_frame(pd.DataFrame.from_records(_roommate_household()))
+    recipients = education_debt._recipients(frame)
+
+    assert recipients.head_position.tolist() == [1]
+    assert recipients.spouse_position.tolist() == [-1]
+    features = recipients.features.iloc[0]
+    assert features["age"] == 29.0
+    assert features["is_female"] == 0.0
+    assert features["cps_race"] == 1.0
+    assert features["own_children_in_household"] == 1.0
+    # The roommate's wages are outside the head's economic unit.
+    assert features["employment_income"] == 40_000.0
+
+
+def _all_borrowing_donor() -> pd.DataFrame:
+    """A donor whose every family owes something, so every household draws debt."""
+
+    donor = _ready_donor()
+    donor[SCF_EDUCATION_DEBT_TOTAL_TARGET] = np.maximum(
+        donor[SCF_EDUCATION_DEBT_TOTAL_TARGET], 1_000.0
+    )
+    return donor
+
+
+def test_the_declared_head_holds_the_debt_beside_a_roommate() -> None:
+    rows = [row for number in range(1, 9) for row in _roommate_household(number)]
+    frame = _us_frame(pd.DataFrame.from_records(rows))
+    imputed = impute_us_scf_education_debt(
+        frame, _all_borrowing_donor(), seed=6, n_estimators=10
+    )
+
+    # With no partner and no adult child, the head holds the whole draw.
+    debt = (
+        imputed["federal_student_loan_balance"]
+        + imputed["federal_parent_plus_loan_balance"]
+    )
+    head = frame.table("person")["is_household_head"].to_numpy()
+    assert (debt[head] > 0).all()
+    assert (debt[~head] == 0).all()
+
+
+@pytest.mark.parametrize("head_line", [None, 1, 2])
+@pytest.mark.parametrize(
+    ("couple", "reference_line"),
+    [
+        pytest.param(
+            [
+                {"age": 47.0, "is_female": True, "A_SPOUSE": 2, "A_MARITL": 1},
+                {"age": 41.0, "A_SPOUSE": 1, "A_MARITL": 1},
+            ],
+            2,
+            id="married-the-man",
+        ),
+        pytest.param(
+            [
+                {"age": 35.0, "A_SPOUSE": 2, "A_MARITL": 1},
+                {"age": 45.0, "A_SPOUSE": 1, "A_MARITL": 1},
+            ],
+            2,
+            id="married-same-sex-the-older",
+        ),
+        pytest.param(
+            [
+                {"age": 30.0, "PECOHAB": 2},
+                {"age": 33.0, "is_female": True, "PECOHAB": 1},
+            ],
+            1,
+            id="cohabiting-the-man",
+        ),
+    ],
+)
+def test_a_couples_reference_person_is_the_same_whichever_partner_is_head(
+    couple, reference_line, head_line
+) -> None:
+    person = pd.DataFrame.from_records(_household([*couple, {"age": 60.0}]))
+    if head_line is not None:
+        person["is_household_head"] = person["A_LINENO"] == head_line
+    recipients = education_debt._recipients(_us_frame(person))
+
+    assert recipients.head_position.tolist() == [reference_line - 1]
+    assert recipients.spouse_position.tolist() == [2 - reference_line]
+
+
+def test_a_married_couples_debt_is_the_same_whichever_partner_is_head() -> None:
+    person = _person_rows(30)
+    couple = person["person_household_id"] % 3 != 0
+    donor = _all_borrowing_donor()
+    without_flag, first_partner, second_partner = (
+        impute_us_scf_education_debt(_us_frame(rows), donor, seed=5, n_estimators=10)
+        for rows in (
+            person,
+            person.assign(is_household_head=person["A_LINENO"] == 1),
+            person.assign(
+                is_household_head=person["A_LINENO"] == np.where(couple, 2, 1)
+            ),
+        )
+    )
+    assert (without_flag["federal_student_loan_balance"] > 0).any()
+    pd.testing.assert_frame_equal(first_partner, without_flag)
+    pd.testing.assert_frame_equal(second_partner, without_flag)
+
+
+@pytest.mark.parametrize("head_line", [1, 2])
+def test_a_same_sex_couple_of_equal_age_follows_the_declared_head(head_line) -> None:
+    person = pd.DataFrame.from_records(
+        _household(
+            [
+                {"A_SPOUSE": 2, "A_MARITL": 1, "is_household_head": head_line == 1},
+                {"A_SPOUSE": 1, "A_MARITL": 1, "is_household_head": head_line == 2},
+            ]
+        )
+    )
+    recipients = education_debt._recipients(_us_frame(person))
+    assert recipients.head_position.tolist() == [head_line - 1]
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        None,
+        [False, False, False],
+        [True, False, True],
+        pd.array([pd.NA, pd.NA, False], dtype="boolean"),
+    ],
+    ids=["no-flag-column", "nobody-flagged", "two-flagged", "missing-flags"],
+)
+def test_the_lowest_line_leads_without_one_declared_head(flags) -> None:
+    person = pd.DataFrame.from_records(
+        _household(
+            [
+                {"A_LINENO": 3, "age": 60.0},
+                {"A_LINENO": 1, "age": 25.0},
+                {"A_LINENO": 2, "age": 45.0},
+            ]
+        )
+    )
+    if flags is not None:
+        person["is_household_head"] = flags
+    recipients = education_debt._recipients(_us_frame(person))
+    assert recipients.head_position.tolist() == [1]
+
+
+def test_a_person_without_a_household_id_leads_no_other_household() -> None:
+    person = pd.DataFrame.from_records(
+        [*_household([{}, {}]), *_household([{}], household_id=2)]
+    )
+    # A frame refuses a missing id. The row stands alone here, so its flag
+    # does not count towards household 1.
+    person["person_household_id"] = [1.0, np.nan, 2.0]
+    person["is_household_head"] = [False, True, True]
+
+    positions = education_debt._householder_couple_positions(
+        person, np.array([1.0, 2.0])
+    )
+    assert positions.tolist() == [0, 2]
+    with pytest.raises(ValueError, match=r"no householder for household id\(s\) \[3"):
+        education_debt._householder_couple_positions(person, np.array([1.0, 3.0]))
+
+
+_ADULT = st.tuples(st.integers(18, 80), st.booleans())
+
+
+@settings(max_examples=150, deadline=None)
+@given(
+    households=st.lists(
+        st.tuples(
+            st.lists(_ADULT, min_size=1, max_size=5), st.integers(0, 4), st.booleans()
+        ),
+        min_size=1,
+        max_size=4,
+    ),
+    shuffler=st.randoms(use_true_random=False),
+)
+@example(households=[([(52, True), (29, False)], 1, False)], shuffler=None)
+def test_the_reference_person_is_the_head_or_the_partner_the_scf_lists_first(
+    households, shuffler
+) -> None:
+    """For any household, any declared head and any order of the person rows.
+
+    Each household is its adults' (age, is_female), the head's index, and
+    whether its first two adults are married to each other.
+    """
+
+    rows, expected = [], []
+    for household_id, (adults, pick, married) in enumerate(households, start=1):
+        head = pick % len(adults)
+        members = [
+            {"age": float(age), "is_female": female, "is_household_head": index == head}
+            for index, (age, female) in enumerate(adults)
+        ]
+        reference = head
+        if married and len(adults) > 1:
+            members[0]["A_SPOUSE"], members[1]["A_SPOUSE"] = 2, 1
+            if head < 2:
+                (head_age, head_female), (age, female) = adults[head], adults[1 - head]
+                partner_first = head_female if head_female != female else age > head_age
+                reference = 1 - head if partner_first else head
+        household = _household(members, household_id=household_id)
+        rows.extend(household)
+        expected.append(household[reference]["person_id"])
+    if shuffler is not None:
+        shuffler.shuffle(rows)
+    person = pd.DataFrame.from_records(rows)
+    positions = education_debt._householder_couple_positions(
+        person, np.arange(1, len(households) + 1)
+    )
+    assert person["person_id"].to_numpy()[positions].tolist() == expected
 
 
 def test_first_receipt_definition_reproduces_the_oldest_adult_rule() -> None:

@@ -582,10 +582,13 @@ def _recipient_is_married(person: pd.DataFrame) -> np.ndarray:
 
 
 def household_head_carrier_mask(person: pd.DataFrame) -> np.ndarray:
-    """Select one carrier per frame household for both financial-asset draws.
+    """Select one head per frame household, as a mask over ``person``'s rows.
 
-    Use the stage's declared ``is_household_head`` when exactly one member
-    is flagged. Otherwise keep the lowest A_LINENO, breaking ties by row
+    Both financial-asset draws land on this person. The student debt and
+    vehicle stages start from the same person.
+
+    Use the declared ``is_household_head`` when exactly one member is
+    flagged. Otherwise keep the lowest A_LINENO, breaking ties by row
     order. Row order alone suffices when line numbers are absent.
     """
 

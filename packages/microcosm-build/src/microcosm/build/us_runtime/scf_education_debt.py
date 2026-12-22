@@ -168,7 +168,9 @@ income gradient.
 builds each predictor the way the SCF defines it. The reference person is the
 CPS householder or, when a spouse or cohabiting partner is present, the man of
 a mixed-sex couple or else the older partner: the SCF's ordering of its
-economically dominant couple. ``is_married`` counts a cohabiting partner, as
+economically dominant couple. The householder is the person flagged
+``is_household_head``, or the lowest line number when a household does not have
+exactly one flagged head. ``is_married`` counts a cohabiting partner, as
 SCF ``MARRIED`` does, and children count those of the reference person or
 partner, as SCF ``KIDS`` does; adult children are the ones aged 18 or over,
 as listing code 4 aged 18 or over counts them. Listing code 4 also holds
@@ -227,6 +229,9 @@ from microcosm.build.us_runtime.scf_wealth import (
     _replace_sentinels,
     _scf_summary_predictor_table,
     _sum_present,
+)
+from microcosm.build.us_runtime.sipp_financial_assets import (
+    household_head_carrier_mask,
 )
 from microcosm.frame import Frame
 from microcosm.frame.units import US_SCHEMA
@@ -1297,11 +1302,12 @@ class RecipientDefinition:
     Each field names the CPS construction of one SCF concept:
 
     - ``reference_person``: ``householder_couple`` takes the CPS householder
-      (lowest line number) and, when a spouse or cohabiting partner is present,
-      the man of a mixed-sex couple or else the older partner, which is how
-      the SCF orders its economically dominant couple. ``oldest_adult`` is the
-      auto-loan rule (the only adult, the man of a two-adult married couple,
-      else the oldest adult).
+      (the person flagged ``is_household_head``, or the lowest line number when
+      a household does not have exactly one flagged head) and, when a spouse or
+      cohabiting partner is present, the man of a mixed-sex couple or else the
+      older partner, which is how the SCF orders its economically dominant
+      couple. ``oldest_adult`` is the auto-loan rule (the only adult, the man
+      of a two-adult married couple, else the oldest adult).
     - ``partnered``: ``spouse_or_partner`` is SCF ``married`` (married or living
       with a partner, X8023 in 1-2): a spouse (``A_SPOUSE``) or cohabiting
       partner (``PECOHAB``) is present. ``married_spouse`` is ``A_MARITL`` 1-2.
@@ -1395,15 +1401,16 @@ def _resolve_partner_positions(
 def _householder_couple_positions(
     person: pd.DataFrame, order: np.ndarray
 ) -> np.ndarray:
-    """The SCF-ordered reference person of each household, aligned to ``order``."""
+    """The SCF-ordered reference person of each household, aligned to ``order``.
+
+    The householder is the wealth stage's carrier: the person flagged
+    ``is_household_head``, or the lowest line number when a household does not
+    have exactly one flagged head. A spouse or partner takes the place when
+    the SCF would list that person first.
+    """
 
     household = person[_HOUSEHOLD_ID_COLUMN].to_numpy()
-    line = pd.to_numeric(person["A_LINENO"], errors="coerce").fillna(9_999).to_numpy()
-    position = np.arange(len(person))
-    ranked = np.lexsort((position, line, household))
-    first = np.ones(len(person), dtype=bool)
-    first[1:] = household[ranked][1:] != household[ranked][:-1]
-    householders = ranked[first]
+    householders = np.flatnonzero(household_head_carrier_mask(person))
     by_household = pd.Series(householders, index=household[householders]).reindex(order)
     if by_household.isna().any():
         missing_ids = order[by_household.isna().to_numpy()][:5].tolist()
