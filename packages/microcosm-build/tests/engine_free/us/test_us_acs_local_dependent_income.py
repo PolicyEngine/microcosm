@@ -298,6 +298,33 @@ def test_integer_draws_can_split_to_fractional_dollars() -> None:
     assert receipt["untouched_before_sha256"] == receipt["untouched_after_sha256"]
 
 
+def test_a_childs_native_blanks_stay_blank_and_pass_the_gate() -> None:
+    blanks = {
+        "employment_income_before_lsr": np.nan,
+        "self_employment_income_before_lsr": np.nan,
+    }
+    frame = _frame(
+        _person(10, **blanks, taxable_interest_income=70.0),
+        _person(11, **blanks),
+        _person(20, investment=300, taxable_interest_income=10.0),
+        _person(
+            40,
+            role="HEAD",
+            taxable_interest_income=20.0,
+            taxable_private_pension_income=40.0,
+            alimony_income=60.0,
+        ),
+    )
+    done, receipt = income.with_acs_local_dependent_income(frame)
+    assert done.person.loc[:1, list(blanks)].isna().all(axis=None)
+    assert done.person.loc[0, "taxable_interest_income"] == 0
+    assert receipt["under_15_cleared"] == {"people": 1, "weighted_people": 10.0}
+    gate = income.acs_local_dependent_income_signal_gate(
+        done, acs_rows=np.ones(4, dtype=bool), receipt=receipt
+    )
+    assert gate.passed, gate.failures
+
+
 def test_receipt_keeps_signs_age_bands_and_design_weights() -> None:
     frame = _frame(
         _person(

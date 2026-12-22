@@ -338,8 +338,9 @@ def with_acs_local_dependent_income(frame: Frame) -> tuple[Frame, dict[str, Any]
     weights = np.asarray(frame.resolve_weights("person").values, dtype=np.float64)
     before_hash = _digest(source, filers)
     person = copy_for_pandas_writes(source)
-    # A native blank below the income age becomes an explicit zero, but
-    # counts as no income cleared. Count each person with a draw just once.
+    # Clear only cells that hold an amount. A native blank below the income age
+    # stays blank: the weeks pass groups its fits by which predictors are
+    # filled in. Count each person with a draw just once.
     cleared = np.zeros(len(young), dtype=bool)
     under_age = {}
     for column in ACS_INCOME_UNIVERSE_INPUTS:
@@ -354,8 +355,7 @@ def with_acs_local_dependent_income(frame: Frame) -> tuple[Frame, dict[str, Any]
                 weights[young],
                 column in ACS_INCOME_UNIVERSE_FLAG_INPUTS,
             )
-        if (values != 0).any():
-            _write(person, column, young, 0.0)
+            _write(person, column, young[held], 0.0)
 
     by_column = {}
     by_group = {}
@@ -430,7 +430,12 @@ def with_acs_local_dependent_income(frame: Frame) -> tuple[Frame, dict[str, Any]
 def acs_local_dependent_income_signal_gate(
     frame: Frame, *, acs_rows: np.ndarray, receipt: Mapping[str, Any] | None
 ) -> GateResult:
-    """Check the finished staging's ACS rows independently of receipt totals."""
+    """Check the finished staging's ACS rows independently of receipt totals.
+
+    The answers and zeros are read from ``frame``. For everyone else it can only
+    compare the two SHA-256s the step recorded, so it doesn't see a change a
+    later step makes to a filer's income.
+    """
     person = frame.table("person")
     selected = np.asarray(acs_rows, dtype=bool)
     if selected.shape != (len(person),):
@@ -513,7 +518,7 @@ def acs_local_dependent_income_signal_gate(
         if column not in person:
             failures.append(f"Missing ACS income column {column}.")
             continue
-        if (_numbers(person, column, young) != 0).any():
+        if (np.nan_to_num(_numbers(person, column, young)) != 0).any():
             failures.append(f"ACS under-15 {column} is not zero.")
     for name in _ZERO_GROUPS:
         for column in groups[name]:

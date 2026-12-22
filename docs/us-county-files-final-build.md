@@ -230,11 +230,14 @@ sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sy
   retirement totals from age 15 to their own answers. It caps alimony and
   miscellaneous income at adjusted other income, removes business income
   already counted in self-employment and sets capital gains and other
-  unasked tax items to zero. The step uses no random numbers. Household
-  totals can still change later car-loan and SNAP take-up results. Check
-  `acs_local_dependent_income` and `acs_local_dependent_income_gate` in the
-  summary. Expect zero people in `under_15_cleared` because the transfers
-  already clear those draws. A failed gate stops staging before export.
+  unasked tax items to zero. The step uses no random numbers. Later steps
+  that read these amounts can also change: the car-loan draw and the SSI
+  disability flag in R1, then SSI, Medicaid, marketplace and SNAP take-up in
+  R2. Check `acs_local_dependent_income` and `acs_local_dependent_income_gate`
+  in the summary. Expect zero people in `under_15_cleared` because the
+  transfers already clear those draws. A failed gate stops staging before
+  export. A small sample can fail it because no filer in it holds one of the
+  three kinds of income. R2 refuses a staging run made without this step.
 
 ### Step 2: the two checks
 

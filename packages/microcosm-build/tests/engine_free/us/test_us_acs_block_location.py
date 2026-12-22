@@ -894,6 +894,7 @@ def _run_block_v1_main(
     )
     monkeypatch.setattr(builder, "_require_local_work_disability", lambda result: {})
     monkeypatch.setattr(builder, "_require_local_income_transfer", lambda result: {})
+    monkeypatch.setattr(builder, "_require_local_dependent_income", lambda result: {})
     monkeypatch.setattr(
         builder, "_require_local_tax_scale_predictors", lambda result, **k: {}
     )

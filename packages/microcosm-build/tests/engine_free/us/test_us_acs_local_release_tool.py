@@ -3215,6 +3215,55 @@ def test_income_transfer_consumers_refuse_a_staging_run_without_the_pass(summary
         module._require_local_income_transfer(summary)
 
 
+def _dependent_income_summary(**overrides) -> dict:
+    return {
+        "acs_local_dependent_income": {"dependents_15_plus": 3},
+        "acs_local_dependent_income_gate": {"passed": True, "failures": []},
+        **overrides,
+    }
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        {},
+        _dependent_income_summary(acs_local_dependent_income=None),
+        _dependent_income_summary(acs_local_dependent_income={}),
+        _dependent_income_summary(acs_local_dependent_income_gate=None),
+        _dependent_income_summary(
+            acs_local_dependent_income_gate={"passed": False, "failures": ["x"]}
+        ),
+        _dependent_income_summary(acs_local_dependent_income_gate={"passed": "true"}),
+    ],
+    ids=[
+        "staging-before-the-step",
+        "no-receipt",
+        "empty-receipt",
+        "no-gate",
+        "failed-gate",
+        "truthy-gate",
+    ],
+)
+def test_consumers_refuse_a_staging_run_without_dependents_answers(summary) -> None:
+    module = _load_tool_module()
+    with pytest.raises(SystemExit, match="dependent income step.*Re-run"):
+        module._require_local_dependent_income(summary)
+
+
+def test_every_consumer_of_staging_checks_dependents_answers() -> None:
+    module = _load_tool_module()
+    summary = _dependent_income_summary()
+    receipt = summary["acs_local_dependent_income"]
+    assert module._require_local_dependent_income(summary) == receipt
+    source = Path(module.__file__).read_text(encoding="utf-8")
+    pair = (
+        "    _require_local_income_transfer(staging_summary)\n"
+        "    _require_local_dependent_income(staging_summary)\n"
+    )
+    assert source.count(pair) == 3
+    assert source.count("_require_local_income_transfer(staging_summary)\n") == 3
+
+
 def test_income_transfer_consumers_accept_a_current_staging_run() -> None:
     module = _load_tool_module()
     summary = _staging_income_summary()
@@ -11764,6 +11813,7 @@ def _write_calibrated(
         "_require_local_immigration",
         "_require_local_work_disability",
         "_require_local_income_transfer",
+        "_require_local_dependent_income",
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
@@ -13622,6 +13672,7 @@ def _run_materialize_for_outputs(
         "_require_local_immigration",
         "_require_local_work_disability",
         "_require_local_income_transfer",
+        "_require_local_dependent_income",
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",

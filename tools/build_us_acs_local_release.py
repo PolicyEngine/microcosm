@@ -245,6 +245,7 @@ from microcosm.build.us_runtime.acs_local_coverage_anchors import (
 )
 from microcosm.build.us_runtime.acs_local_dependent_income import (
     ACS_LOCAL_DEPENDENT_INCOME_COLUMNS,
+    ACS_LOCAL_DEPENDENT_INCOME_KEY,
 )
 from microcosm.build.us_runtime.acs_local_esi_premiums import (
     ACS_LOCAL_ESI_PREMIUM_GATE_HOUSEHOLD_COLUMNS,
@@ -6592,6 +6593,7 @@ def do_materialize(
     _require_local_immigration(staging_summary)
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
+    _require_local_dependent_income(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
@@ -7757,6 +7759,7 @@ def do_calibrate(args) -> None:
     _require_local_immigration(staging_summary)
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
+    _require_local_dependent_income(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
@@ -8801,6 +8804,7 @@ def _write_calibrated_artifact(
     _require_local_immigration(staging_summary)
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
+    _require_local_dependent_income(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
@@ -10334,7 +10338,8 @@ def finalize_reviewed_limitations(
                 "distorted (microcosm#393, open at build time; roughly 4.6x "
                 "SOI's loss-return prevalence measured in the Build J dense "
                 "remedy experiments). The QRF transfer replicates the donor "
-                "distribution onto the ACS spine."
+                "distribution onto the ACS spine, except on dependents aged 15 "
+                "and over (acs_dependent_income_set_to_answers)."
             ),
             "treatment": "Tracked via microcosm#393; propagates on re-transfer.",
             "calibration_blocker": False,
@@ -10628,7 +10633,9 @@ def finalize_reviewed_limitations(
                 "already transfers "
                 + ", ".join(ACS_LOCAL_INCOME_SHARED_RETIREMENT_COMPONENTS)
                 + ", so this pass transfers only the other account types and "
-                "refuses any overlap with the shared plan."
+                "refuses any overlap with the shared plan. Dependents aged 15 "
+                "and over keep their own answers' totals instead "
+                "(acs_dependent_income_set_to_answers)."
             ),
             "treatment": (
                 "Gated by acs_local_income_transfer_signal at staging and "
@@ -10658,7 +10665,9 @@ def finalize_reviewed_limitations(
                 "sex, wages and marriage are native; interest, dividend and "
                 "rental income, liquid assets and Social Security disability "
                 "come from the shared transfer, and disability benefits from "
-                "the local income pass. ACS persons under 65 who report SSI "
+                "the local income pass, except on dependents aged 15 and over "
+                "(acs_dependent_income_set_to_answers). ACS persons under 65 "
+                "who report SSI "
                 "(SSIP) are anchored, and the draws are keyed on "
                 "acs_2024_1yr:SERIALNO:SPORDER and the build seed. SSI take-up "
                 "on ACS rows is then assigned against these criteria "
@@ -12173,6 +12182,33 @@ def _require_local_income_transfer(staging_summary: dict) -> dict:
             "Keogh/Roth-IRA distributions would be the engine default 0. Re-run "
             "staging (tools/build_us_acs_multispine_base.py) with the current "
             "builder."
+        )
+    return receipt
+
+
+def _require_local_dependent_income(staging_summary: dict) -> dict:
+    """The staging dependent income receipt, or refuse the staging run.
+
+    Staging sets the drawn income of ACS dependents aged 15 and over to their
+    own answers and gates the result before writing the H5. A summary without
+    the receipt and a passing gate comes from a run before that step, whose
+    dependents still hold their draws, while this release's limitations say
+    they don't.
+    """
+
+    receipt = staging_summary.get(ACS_LOCAL_DEPENDENT_INCOME_KEY)
+    gate = staging_summary.get(f"{ACS_LOCAL_DEPENDENT_INCOME_KEY}_gate")
+    if (
+        not isinstance(receipt, dict)
+        or type(receipt.get("dependents_15_plus")) is not int
+        or not isinstance(gate, dict)
+        or gate.get("passed") is not True
+    ):
+        raise SystemExit(
+            "The staging summary records no passing ACS dependent income step: "
+            "dependents aged 15 and over would keep income drawn from the donor "
+            "in place of their own answers. Re-run staging "
+            "(tools/build_us_acs_multispine_base.py) with the current builder."
         )
     return receipt
 
