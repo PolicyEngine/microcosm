@@ -938,15 +938,24 @@ def _substituted_medicaid_enrollment_spec(
         f"{substitution.substitute_source_record_id}.medicaid_enrollment_substitution"
     )
     metadata = dict(template.metadata)
-    # Per-fact content-hash keys describe the template state's row; drop them
-    # rather than stamp a neighbouring state's identity onto this one.
+    # Per-fact content-hash keys and the fact's own label describe the template
+    # state's row; drop them rather than stamp a neighbouring state's identity
+    # onto this one.
     for per_fact_key in (
         "ledger_fact_key",
         "ledger_aggregate_fact_key",
         "ledger_semantic_fact_key",
         "ledger_legacy_fact_key",
+        "ledger_fact_label",
+        "diagnostic_target_label",
     ):
         metadata.pop(per_fact_key, None)
+    # Where the feed names the template's state, name this one instead, from the
+    # reviewed register entry. An entry with no name leaves the field out.
+    state_name = substitution.state_name.strip()
+    for name_key in ("ledger_geography_name", "ledger_layout_groupby_value_label"):
+        if metadata.pop(name_key, None) is not None and state_name:
+            metadata[name_key] = state_name
     metadata.update(
         {
             "state_fips": state_fips,
