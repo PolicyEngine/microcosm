@@ -4467,6 +4467,50 @@ def _gate_entry_mapping(verdict: GateResult) -> dict[str, object]:
     }
 
 
+def _with_every_failed_check(
+    gate_report: Mapping[str, object],
+) -> dict[str, object]:
+    """``gate_report`` with a failed result, under the entry's id, for each
+    check before package's stages that the part's finished run recorded as
+    blocking and the report shows no failed result for.
+
+    A ``--checks report`` run goes on past them: a check an earlier step
+    recorded as failed, or one whose step's saved results never reached the
+    later steps, which has no evidence (``evidence_absent``). Package records
+    its own stages' verdicts itself. The release contract refuses a release
+    whose ``gate_summary.json`` holds a result that did not pass.
+    """
+
+    block = current_check_run(US_LOCAL_PART).report_block()
+    if block is None:
+        return dict(gate_report)
+    gates = dict(gate_report.get("gates", {}))
+    order = us_part_manifest(US_LOCAL_PART).phases
+    names_of: dict[str, list[str]] = {}
+    for name, entry_id in _FINALIZE_GATE_ENTRIES.items():
+        names_of.setdefault(entry_id, []).append(name)
+    for outcome in block.blocking:
+        entry = outcome.entry
+        if order.index(entry.phase) > order.index(_FINALIZE_STAGE):
+            continue
+        if any(
+            isinstance(gates.get(name), Mapping) and gates[name].get("passed") is False
+            for name in (entry.id, *names_of.get(entry.id, ()))
+        ):
+            continue
+        failures = (
+            list(outcome.result.failures)
+            if outcome.result is not None and outcome.result.failures
+            else [str(outcome.reason or outcome.status.value)]
+        )
+        gates[entry.id] = {
+            "passed": False,
+            "failures": failures,
+            "status": outcome.status.value,
+        }
+    return {**gate_report, "gates": gates}
+
+
 def _finish_check_run() -> bool:
     """Decide the part's remaining stages and write its check results.
 
@@ -13272,12 +13316,14 @@ def do_finalize(args) -> None:
     # in the gate report, which the release contract refuses. An enforcing
     # finalize stops on it.
     own_stages = {result.stage for result in stage_results}
+    earlier_step_blockers: list[str] = []
     for result in current_check_run(US_LOCAL_PART).blocking_results():
         if result.stage in own_stages:
             continue
         for entry_id in result.blocking:
             gates[entry_id] = _gate_entry_mapping(result.verdicts[entry_id])
-            hard_failures.append(entry_id)
+            earlier_step_blockers.append(entry_id)
+    hard_failures += earlier_step_blockers
     if checks_mode == "skip":
         # No entry ran, so none blocks: the summary names the skip instead,
         # and never says the build is ready.
@@ -13318,6 +13364,13 @@ def do_finalize(args) -> None:
         ]
     )
     if stopping:
+        if checks_mode == "enforce" and earlier_step_blockers:
+            # The check run stops on the earlier step's failure, as package's
+            # would, and writes the part's results first.
+            try:
+                current_check_run(US_LOCAL_PART).finish()
+            except StageBlockedError as blocked:
+                raise SystemExit(f"{blocked}\n{blocked_message}") from blocked
         raise SystemExit(blocked_message)
     if hard_failures:
         log(
@@ -14159,6 +14212,10 @@ def do_package(
     # the checkpoint, before the release is written: a release it stops
     # leaves no directory behind.
     checks_not_passed = _finish_check_run()
+    if checks_not_passed:
+        contract_files["gate_summary.json"] = _with_every_failed_check(
+            contract_files["gate_summary.json"]
+        )
     # Created only after every gate above has passed, so a refused artifact
     # leaves no release directory behind.
     release_dir.mkdir(parents=True, exist_ok=True)

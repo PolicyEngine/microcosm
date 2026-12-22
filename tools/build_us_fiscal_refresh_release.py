@@ -21345,7 +21345,17 @@ def _national_stage(
             [result.outcomes[entry_id] for entry_id in result.blocking]
         )
         _NATIONAL_REPORTED_FAILURES.extend(lines)
-        notes = failed_place_notes()
+        try:
+            notes = failed_place_notes()
+        except Exception as error:
+            # A record of a failure the build goes on past: an error writing
+            # it must not end the build.
+            print(
+                f"warning: stage {stage!r} failed, and writing what its place "
+                f"writes on a failure raised {type(error).__name__}: {error}",
+                file=sys.stderr,
+            )
+            notes = []
         print(
             f"--checks report: stage {stage!r} failed; the build goes on:\n"
             + "\n".join([*(f"  - {line}" for line in lines), *notes]),

@@ -694,7 +694,7 @@ class CheckRun:
         or carried in from earlier steps, whose outcomes block, in file order.
 
         A ``report`` step goes on past them, so a later step finds the
-        failures of the steps before it here. None on a skipped run, which
+        failures of the steps before it here. Empty on a skipped run, which
         records nothing.
         """
 

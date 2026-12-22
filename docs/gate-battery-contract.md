@@ -658,7 +658,9 @@ diagnostic build that should go on past a failed check runs with
 `--checks report`, which records every failure, stops no step, and leaves
 finalize's summary saying `simulation_ready: false` and naming each failed
 entry among its blockers, an earlier step's included, each a failed result
-in `gate_summary.json`; `--checks skip` runs no check, and the
+in `gate_summary.json`. Package adds a failed result there for each entry
+before its own stages that blocks without one, such as an entry of a step
+whose saved results never reached the later steps; `--checks skip` runs no check, and the
 summary names `checks_skipped` as its blocker. Package then writes the
 release folder, but the release contract refuses a build whose checks
 failed or did not run, so the folder stays without the record of its checks
