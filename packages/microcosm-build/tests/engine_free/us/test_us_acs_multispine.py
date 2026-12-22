@@ -752,6 +752,58 @@ def test__given_tiny_frames__then_mapping_transfer_and_pool_interoperate(
     assert result.fit_records[0].weight_kind == "design"
 
 
+def test_dependent_income_changes_only_acs_dependents_after_the_draw(
+    monkeypatch, tmp_path
+) -> None:
+    raw = _raw_acs_frame().with_columns(
+        "person",
+        tax_unit_role_input=["HEAD", "DEPENDENT"],
+        INTP=[100.0, 300.0],
+        OIP=[0.0, 0.0],
+        taxable_interest_income=[20.0, 10.0],
+        taxable_private_pension_income=[40.0, 80.0],
+        alimony_income=[60.0, 50.0],
+    )
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda source, *, chunksize: (raw, {}),
+    )
+
+    def build(**options):
+        return acs_multispine.build_optional_acs_multispine(
+            _base_donor_frame(),
+            AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+            target_families={"person": {"tax_detail": ("qualified_dividend_income",)}},
+            seed=4,
+            n_estimators=2,
+            **options,
+        )
+
+    default = build()
+    off = build(dependent_income=False)
+    on = build(dependent_income=True)
+    key = "acs_local_dependent_income"
+    assert key not in default.provenance
+    assert off.provenance == default.provenance
+    for entity in default.frame.entities:
+        pd.testing.assert_frame_equal(
+            off.frame.table(entity), default.frame.table(entity)
+        )
+    assert {k: v for k, v in on.provenance.items() if k != key} == off.provenance
+    assert on.provenance[key]["dependents_15_plus"] == 1
+    assert on.provenance[key]["under_15_cleared"]["people"] == 0
+    json.dumps(on.provenance, allow_nan=False)
+    before, after = off.frame.person, on.frame.person
+    dep = before[spine_column("person")].eq("acs_2024_1yr") & before["age"].eq(15)
+    pd.testing.assert_frame_equal(after.loc[~dep], before.loc[~dep])
+    assert before.loc[dep, "taxable_private_pension_income"].item() == 80
+    assert after.loc[dep, "taxable_private_pension_income"].item() == 0
+    assert after.loc[dep, "alimony_income"].item() == 0
+    investment = ["taxable_interest_income", "qualified_dividend_income"]
+    assert after.loc[dep, investment].sum(axis=1).item() == pytest.approx(330)
+
+
 def test_code_free_base_has_zero_federal_pensions_on_both_spines(
     monkeypatch, tmp_path
 ) -> None:

@@ -337,6 +337,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # the donor's attribution on the ACS-only frame after the shared
         # transfer and before pooling; tag-free. Outside the registry.
         "acs_local_se_health_premiums.py",
+        # The local dependent rule runs before pooling. Its gate takes a
+        # caller-supplied mask and reads no source tags.
+        "acs_local_dependent_income.py",
         # Local-lane weeks unemployed and retirement deferrals of ACS rows
         # (#1720): a one-pass transfer plan on the donor's ASEC role after the
         # shared transfer, on the ACS-only frame before pooling; tag-free (it
