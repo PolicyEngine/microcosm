@@ -325,7 +325,7 @@ def test_the_us_release_checks_are_four_entries_evaluated_in_turn() -> None:
         ),
     ]
     assert {(entry.phase, entry.criticality) for entry in group} == {
-        ("national.end", "release_blocking")
+        ("national.release_checks", "release_blocking")
     }
     assert [entry.size_dependent is not None for entry in group] == [
         False,
