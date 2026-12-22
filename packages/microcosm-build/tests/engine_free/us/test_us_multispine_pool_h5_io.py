@@ -3085,7 +3085,7 @@ def test_scoring_pool_loader_authenticates_failed_stacked_terminal_receipt(
     assert receipt["simulation_ready"] is False
     # The receipt no longer records an opt-in (2.1 · 4): the build's own
     # record names the run's --checks mode.
-    assert "allow_gate_failed_base_pool" not in receipt
+    assert not any(key.startswith("allow_") for key in receipt)
     assert (
         receipt["worker_execution_authentication"]
         == loaded_manifest["worker_execution_authentication"]

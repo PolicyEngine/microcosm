@@ -3131,7 +3131,9 @@ def test_builder_base_h5_pool_loader_reads_a_gate_failed_pool_only_off_enforce(
     assert loaded_frame is frame
     assert loaded_identity is authenticated
     assert receipt["status"] == status
-    assert "allow_gate_failed_base_pool" not in receipt
+    # The receipt records no opt-in (2.1 · 4): the run's --checks mode is the
+    # build record's.
+    assert not any(key.startswith("allow_") for key in receipt)
     assert receipt["agreement_gate_reference"]["failure_count"] == len(gate_failures)
 
 

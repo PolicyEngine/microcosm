@@ -73,12 +73,12 @@ def _load_preflight_cli():
 def _write_gate_failed_release_manifest(
     path: Path,
     *,
-    recorded_opt_in: bool = False,
+    older_receipt_keys: dict[str, object] | None = None,
 ) -> tuple[list[dict[str, str]], str]:
     """A release manifest whose base-pool receipt carries a red pool verdict.
 
-    ``recorded_opt_in`` writes the receipt as a release made before 2.1 · 4
-    did, with the build's ``allow_gate_failed_base_pool: true``.
+    ``older_receipt_keys`` adds keys to the receipt, as a release made before
+    2.1 · 4 recorded the build's opt-in.
     """
     failure_messages = [
         "asec incidence differs",
@@ -112,11 +112,7 @@ def _write_gate_failed_release_manifest(
                         "publication_run_id": "fixture-publication",
                         "pool_h5_sha256": "1" * 64,
                         "pool_h5_size_bytes": 123,
-                        **(
-                            {"allow_gate_failed_base_pool": True}
-                            if recorded_opt_in
-                            else {}
-                        ),
+                        **(older_receipt_keys or {}),
                         "agreement_gate_reference": {
                             "passed": False,
                             "battery_status": "red",
@@ -1199,7 +1195,7 @@ def test__cli__carried_red_battery_does_not_change_existing_preflight_exit(
         is False
     )
     carried = payload["carried_base_pool_agreement_battery"]
-    assert "allow_gate_failed_base_pool" not in carried
+    assert not any(key.startswith("allow_") for key in carried)
     assert "flag" not in carried
     assert captured["checks"] == "report"
 
@@ -1287,7 +1283,8 @@ def test__cli__a_release_manifest_made_before_the_option_went_still_matches(
     cli = _load_preflight_cli()
     release_manifest = tmp_path / "release_manifest.json"
     failures, _ = _write_gate_failed_release_manifest(
-        release_manifest, recorded_opt_in=True
+        release_manifest,
+        older_receipt_keys={"allow_gate_failed_base_pool": True},
     )
     recorded = json.loads(release_manifest.read_text())["build"]["base_pool"]
     authenticated = {

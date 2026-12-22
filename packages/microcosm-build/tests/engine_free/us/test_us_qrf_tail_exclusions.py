@@ -4,7 +4,7 @@ The national tool's QRF tail-concentration check lets a sparse QRF-imputed
 column stay concentrated only with a receipt in
 ``microcosm/build/us/qrf_tail_reviewed_exclusions.json``, keyed by the
 SHA-256 of the base dataset the receipt was measured on. The list replaces
-the per-run file that ``--qrf-tail-concentration-exclusions`` passed.
+the per-run file the national tool took before 2.1 · 4.
 """
 
 from __future__ import annotations
@@ -182,9 +182,9 @@ def test_an_expired_receipt_fails_the_check(tmp_path, monkeypatch) -> None:
 
     assert not gate.passed
     assert expired_line in gate.failures
-    assert any(
-        _COLUMN in line and line != expired_line for line in gate.failures
-    ), "the column the receipt no longer covers fails too"
+    assert any(_COLUMN in line and line != expired_line for line in gate.failures), (
+        "the column the receipt no longer covers fails too"
+    )
     assert surface["reviewed_exclusion_list"]["expired"] == [_COLUMN]
 
 

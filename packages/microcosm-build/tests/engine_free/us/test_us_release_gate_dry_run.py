@@ -1933,7 +1933,7 @@ def test_wrapper_reads_a_supervisor_config(wrapper) -> None:
             "tools/build_us_fiscal_refresh_release.py",
             "--base-h5",
             "old.h5",
-            "--qrf-tail-concentration-exclusions=old.json",
+            "--ledger-facts=old.jsonl",
             "--dense-default-dataset",
         ],
         "cwd": "/somewhere",
@@ -1942,7 +1942,7 @@ def test_wrapper_reads_a_supervisor_config(wrapper) -> None:
     assert release_argv == [
         "--base-h5",
         "old.h5",
-        "--qrf-tail-concentration-exclusions=old.json",
+        "--ledger-facts=old.jsonl",
         "--dense-default-dataset",
     ]
     argv = wrapper.build_release_argv(
@@ -1951,11 +1951,9 @@ def test_wrapper_reads_a_supervisor_config(wrapper) -> None:
         overrides={"--base-h5": "new.h5"},
         margins={"--dry-run-tail-share-rise-margin": "0.3"},
     )
-    # The wrapper copies the rest of the config as it is: a config saved
-    # before 2.1 · 4 keeps the per-run list option, which the release tool
-    # then refuses.
+    # The wrapper copies the rest of the config as it is.
     assert argv == [
-        "--qrf-tail-concentration-exclusions=old.json",
+        "--ledger-facts=old.jsonl",
         "--dense-default-dataset",
         "--base-h5",
         "new.h5",

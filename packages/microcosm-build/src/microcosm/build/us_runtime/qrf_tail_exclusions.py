@@ -8,8 +8,8 @@ dataset the receipt was measured on: the build's ``base_dataset_sha256``. A
 receipt of another base is never read, so a build on a new base needs its
 columns measured and signed again.
 
-The list replaced the per-run file ``--qrf-tail-concentration-exclusions``
-passed. It uses the schema-3 register of :mod:`microcosm.build.reviewed_exclusions`
+The list replaced the per-run file the national tool took before 2.1 · 4.
+It uses the schema-3 register of :mod:`microcosm.build.reviewed_exclusions`
 and the US receipt (:class:`~microcosm.build.us_runtime.input_mass_reference.USReviewedExclusion`).
 """
 
@@ -187,9 +187,7 @@ def us_qrf_tail_reviewed_exclusions(
         for column, receipt in register.get(base_dataset_sha256, {}).items()
         if receipt.applies_on(US_QRF_TAIL_RELEASE_LINE)
     }
-    reasons, expired, premature = in_force_exclusion_reasons(
-        receipts, now=evaluated_on
-    )
+    reasons, expired, premature = in_force_exclusion_reasons(receipts, now=evaluated_on)
     return USQRFTailReviewedExclusions(
         base_dataset_sha256=base_dataset_sha256,
         receipts=MappingProxyType(dict(sorted(receipts.items()))),
