@@ -4976,6 +4976,13 @@ def _soi_reference_from_fact(
         variable, is_count = override
     if variable is None:
         return None
+    if variable == "limited_capital_loss" and (
+        geography_level != "country"
+        or _soi_record_set_family_token(_str_at(fact, "layout", "record_set_id"))
+        != "table_1_4"
+    ):
+        # Only the national table identifies the deductible loss separately.
+        return None
     if variable in SOI_NET_INCOME_LESS_LOSS_VARIABLES:
         _require_soi_net_income_less_loss_family(fact, measure_id=measure_id)
     # A running count through one week of a filing season is a part of a

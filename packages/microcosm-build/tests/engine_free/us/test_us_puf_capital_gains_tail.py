@@ -1347,3 +1347,42 @@ def test_tail_clone_shifts_person_references_on_the_cloned_people(monkeypatch) -
 
     assert len(calls) == 1
     assert calls[0][0] > 0 and calls[0][1] > 0
+
+
+def test_tail_keeps_donors_and_signed_mass_on_loss_hosts() -> None:
+    frame = _expanded_recipient_frame()
+    short, long = PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS[:2]
+    donor = _donor()
+    # Keep the donor's net gain while moving the loss to the long-term leg.
+    donor.loc[1, [short, long]] = [100_000_000.0, -10_000_000.0]
+    _, original = transfer_puf_capital_gains_tail(frame, donor, seed=7)
+    people = frame.person.copy()
+    detail = people[support_clone_index_column("person")].eq(1)
+    people.loc[detail, long] = -100_000.0
+    hosts = frame.replace_tables(person=people)
+    assert (_candidate_proxies(hosts)["recipient_agi_proxy"] < 0).all()
+    result, receipt = transfer_puf_capital_gains_tail(hosts, donor, seed=7)
+    assert (
+        {row["donor_source_id"] for row in receipt["records"]}
+        == {row["donor_source_id"] for row in original["records"]}
+        == {20, 1_000_001}
+    )
+    frame.weights_for("household").assert_mass_conserved(
+        result.weights_for("household")
+    )
+    clone = result.person[support_clone_index_column("person")]
+    assert result.person.loc[clone.eq(1), long].eq(-100_000).all()
+    tail = clone.eq(2)
+    for column, expected in ((short, 305_000_000), (long, 45_000_000)):
+        observed = np.dot(
+            result.person.loc[tail, column],
+            result.resolve_weights("person").values[tail],
+        )
+        assert observed == pytest.approx(expected)
+        assert receipt["signed_leg_reconciliation"][column]["difference"] == 0
+    loss = result.person.loc[tail & result.person[long].lt(0)]
+    assert loss["long_term_capital_gains_on_collectibles"].tolist() == [2_000_000]
+    assert loss["non_sch_d_capital_gains"].tolist() == [3_000_000]
+    assert result.table("tax_unit").set_index("tax_unit_id").loc[
+        loss["person_tax_unit_id"], "unrecaptured_section_1250_gain"
+    ].tolist() == [4_000_000]

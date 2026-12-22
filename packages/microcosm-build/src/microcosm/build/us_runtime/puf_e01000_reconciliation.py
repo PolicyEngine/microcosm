@@ -24,6 +24,7 @@ __all__ = [
     "PUF_E01000_RECONCILIATION_SCHEMA_VERSION",
     "build_puf_e01000_reconciliation_basis",
     "finalize_puf_e01000_reconciliation",
+    "puf_capital_gains_by_sign",
     "puf_capital_gains_joint_metrics",
     "puf_processed_capital_gains_stage",
     "puf_raw_e01000_stage",
@@ -50,6 +51,35 @@ _METRIC_KEYS = (
     "weighted_signed_mass",
     "weighted_positive_mass",
 )
+
+
+def puf_capital_gains_by_sign(
+    returns: pd.DataFrame, weights: np.ndarray
+) -> dict[str, dict[str, dict[str, float]]]:
+    """Count copied tax units by sign and retain the sign of their dollars."""
+
+    short, long = (
+        returns[column].to_numpy(dtype=np.float64)
+        for column in PUF_SCHEDULE_D_JOINT_COLUMNS
+    )
+    result = {}
+    for name, values in (
+        ("short_term", short),
+        ("long_term", long),
+        ("net", short + long),
+    ):
+        result[name] = {
+            sign: {
+                "weighted_returns": float(weights[mask].sum()),
+                "weighted_dollars": float(np.dot(weights[mask], values[mask])),
+            }
+            for sign, mask in (
+                ("negative", values < 0),
+                ("zero", values == 0),
+                ("positive", values > 0),
+            )
+        }
+    return result
 
 
 def puf_capital_gains_joint_metrics(

@@ -3012,8 +3012,8 @@ def test_schedule_d_derivation_follows_each_persons_own_gain() -> None:
     ]
     unit_ids = np.arange(1, len(units) + 2, dtype=np.int64)
     person_units = np.repeat(unit_ids, 2)
-    # The last unit already has one person's memo, which stays.
-    gains = np.asarray([*(unit[0] for unit in units), [9_000.0, 9_000.0]]).ravel()
+    # The last unit keeps an observed memo even alongside a long-term loss.
+    gains = np.asarray([*(unit[0] for unit in units), [1_000.0, -9_000.0]]).ravel()
     person = pd.DataFrame(
         {
             "person_id": np.arange(1, len(gains) + 1, dtype=np.int64),
@@ -3049,8 +3049,8 @@ def test_schedule_d_derivation_follows_each_persons_own_gain() -> None:
     np.testing.assert_allclose(
         memo, [*(share * np.asarray([unit[3] for unit in units]).ravel()), 0.0, 7.0]
     )
-    # The memo is part of its holder's own gain.
-    assert (memo <= np.clip(gains, 0.0, None)).all()
+    # Only the estimated memos are bounded by positive gains.
+    assert (memo.iloc[:-2] <= np.clip(gains[:-2], 0.0, None)).all()
     assert result.receipt["derived_tax_units"] == len(units)
     assert result.receipt["partially_observed_tax_units_filled_with_zero"] == 1
 

@@ -37,6 +37,7 @@ from microcosm.build.us_runtime.eligibility_inputs import (
 from microcosm.build.us_runtime.pension_source import validate_federal_pension
 from microcosm.build.us_runtime.puf_e01000_reconciliation import (
     PUF_SCHEDULE_D_JOINT_COLUMNS,
+    puf_capital_gains_by_sign,
     puf_capital_gains_joint_metrics,
     puf_processed_capital_gains_stage,
 )
@@ -743,6 +744,8 @@ PUF_TAX_DETAIL_FORMULA_OWNED_OUTPUTS = frozenset(
     }
 )
 
+# Both Schedule D terms are signed. A long-term loss offsets short-term
+# gains before the engine limits the net loss deduction.
 _PUF_TAX_DETAIL_NONNEGATIVE_OUTPUTS = frozenset(
     {
         "employment_income",
@@ -752,7 +755,6 @@ _PUF_TAX_DETAIL_NONNEGATIVE_OUTPUTS = frozenset(
         "qualified_dividend_income",
         "non_qualified_dividend_income",
         "tax_exempt_interest_income",
-        "long_term_capital_gains_before_response",
         "long_term_capital_gains_on_collectibles",
         "taxable_pension_income",
         "taxable_private_pension_income",
@@ -2535,6 +2537,11 @@ def finalize_us_puf_tax_detail_predictions(
         )
     tax_unit_ids = frame.table("tax_unit").loc[puf_mask, "tax_unit_id"].to_numpy()
     recipient_weights = _tax_unit_household_weights(frame, tax_unit_ids)
+    gains_before = None
+    if tail_bound_diagnostics is not None and set(
+        PUF_SCHEDULE_D_JOINT_COLUMNS
+    ).issubset(person_outputs):
+        gains_before = puf_capital_gains_by_sign(predictions, recipient_weights)
     # A copied record's drawn totals go to its head and spouse.
     filers = (
         _recipient_filer_rows(frame, puf_mask)
@@ -2906,6 +2913,23 @@ def finalize_us_puf_tax_detail_predictions(
         source_person=frame.table("person"),
         requested_components=person_outputs,
     )
+    if gains_before is not None and tail_bound_diagnostics is not None:
+        # Count each copy once. Dependents keep their own survey amounts.
+        gains_after = (
+            tables["person"]
+            .loc[filers, ["person_tax_unit_id", *PUF_SCHEDULE_D_JOINT_COLUMNS]]
+            .groupby("person_tax_unit_id", sort=False)
+            .sum()
+            .reindex(tax_unit_ids, fill_value=0.0)
+        )
+        tail_bound_diagnostics.append(
+            {
+                "rule": "capital_gains_by_sign",
+                "output": "net_capital_gain",
+                "before": gains_before,
+                "after": puf_capital_gains_by_sign(gains_after, recipient_weights),
+            }
+        )
     return frame.replace_tables(**tables)
 
 
@@ -5376,8 +5400,7 @@ def _donor_level_pin_legs(
     weighted amount per weighted carrier. A leg on both sides takes the donor's
     level over the arm's. A leg the donor lacks takes 0, so the arm keeps the
     donor's sign. Scaling cannot make a leg the arm lacks, so that leg keeps
-    factor 1 and its receipt says so (for example a leg the nonnegative clip
-    removed, microcosm#1248 ruling R14).
+    factor 1 and its receipt says so.
 
     The receipt gives a leg's factor, its level ratio before the pin and the
     arm's carrier rate only when the donor and the arm each have at least the

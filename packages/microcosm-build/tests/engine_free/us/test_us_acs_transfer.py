@@ -3183,22 +3183,17 @@ def test_all_missing_donor_target_is_refused_without_zero_fill() -> None:
         )
 
 
+@pytest.mark.parametrize("sign", [1, -1])
 def test_schedule_d_post_transfer_fills_only_newly_imputed_rows(
     monkeypatch: pytest.MonkeyPatch,
+    sign: int,
 ) -> None:
     donor = _with_columns(
         _donor_frame(),
         "person",
         {
             "long_term_capital_gains_before_response": [
-                100.0,
-                200.0,
-                300.0,
-                400.0,
-                500.0,
-                600.0,
-                700.0,
-                800.0,
+                sign * 100.0 * i for i in range(1, 9)
             ],
             "non_sch_d_capital_gains": [0.0] * 8,
         },
@@ -3254,7 +3249,14 @@ def test_schedule_d_post_transfer_fills_only_newly_imputed_rows(
     cgd = result.frame.person["schedule_d_capital_gain_distributions"]
     measured = cgd_before.notna()
     pd.testing.assert_series_equal(cgd.loc[measured], cgd_before.loc[measured])
-    assert cgd.iloc[[1, 5]].gt(0.0).all()
+    # A negative draw survives. The observed memo on row 3 stays, while
+    # a loss gives no positive base for either missing memo.
+    drawn = result.frame.person["long_term_capital_gains_before_response"]
+    assert (sign * drawn.iloc[[1, 3, 5]] > 0).all()
+    if sign > 0:
+        assert cgd.iloc[[1, 5]].gt(0.0).all()
+    else:
+        assert cgd.iloc[[1, 5]].eq(0.0).all()
     derived = next(
         item
         for item in result.imputed_inputs

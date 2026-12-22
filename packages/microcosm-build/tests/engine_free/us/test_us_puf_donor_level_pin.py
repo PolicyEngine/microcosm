@@ -493,3 +493,128 @@ def test_the_pin_runs_without_a_diagnostics_sink() -> None:
         pd.testing.assert_frame_equal(
             without_sink.table(entity), with_sink.table(entity)
         )
+
+
+def test_stage_allows_losses_on_both_capital_terms() -> None:
+    from microcosm.build.us_runtime import US_SOURCE_MANIFEST
+
+    stage = US_SOURCE_MANIFEST.stage_map()["puf_tax_detail"]
+    for term in puf_support_module.PUF_SCHEDULE_D_JOINT_COLUMNS:
+        assert term in stage.outputs
+        assert term not in stage.nonnegative_outputs
+    assert {
+        "long_term_capital_gains_on_collectibles",
+        "unrecaptured_section_1250_gain",
+    } <= set(stage.nonnegative_outputs)
+
+
+def test_offsetting_terms_count_as_one_zero_net_return() -> None:
+    short, long = puf_support_module.PUF_SCHEDULE_D_JOINT_COLUMNS
+    receipt = puf_support_module.puf_capital_gains_by_sign(
+        pd.DataFrame({short: [50, 0], long: [-50, -10]}), np.array([2.5, 3.0])
+    )
+    assert receipt["net"]["zero"] == {"weighted_returns": 2.5, "weighted_dollars": 0}
+    assert receipt["short_term"]["zero"]["weighted_returns"] == 3
+    assert receipt["long_term"]["negative"]["weighted_dollars"] == -155
+
+
+def test_signed_capital_gains_survive_bounds_placement_and_pin() -> None:
+    short, long = puf_support_module.PUF_SCHEDULE_D_JOINT_COLUMNS
+    collectibles = "long_term_capital_gains_on_collectibles"
+    direct = "non_sch_d_capital_gains"
+    section_1250 = "unrecaptured_section_1250_gain"
+    frame = _two_person_frame()
+    # Both spouses report positive amounts in a three to one ratio.
+    frame = frame.with_columns("person", **{long: frame.person[_SIGNED].to_numpy()})
+    index = _predictions(frame).index
+    loss = np.arange(len(index)) % 2 == 0
+    draws = pd.DataFrame(
+        {
+            short: np.where(loss, 1_000.0, -500.0),
+            long: np.where(loss, -4_000.0, 2_000.0),
+            collectibles: 30.0,
+            direct: 40.0,
+            "qualified_dividend_income": -20.0,
+            "non_qualified_dividend_income": -10.0,
+            section_1250: 50.0,
+        },
+        index=index,
+    )
+    # The pin sets losses to 8,000 per carrier and triples the gains.
+    # One extreme loss hits the recipient floor before the pin.
+    donor = draws.copy()
+    donor[long] = np.where(loss, -8_000.0, 6_000.0)
+    donor["weight"] = 1.0
+    donor[["qualified_dividend_income", "non_qualified_dividend_income"]] = 0.0
+    draws.loc[index[0], long] = -12_000.0
+    diagnostics = []
+    output = finalize_us_puf_tax_detail_predictions(
+        frame,
+        donor,
+        draws,
+        person_outputs=tuple(draws.columns[:-1]),
+        tax_unit_outputs=(section_1250,),
+        tail_bound_diagnostics=diagnostics,
+        # Leave the dividend clip observable even if the donor has no losses.
+        donor_level_pin_outputs=(short, long),
+    )
+    people = output.person
+    copies = people[support_channel_column("person")] == PUF_TAX_DETAIL_SUPPORT_CHANNEL
+    pd.testing.assert_series_equal(
+        people.loc[~copies, long], frame.person.loc[~copies, long]
+    )
+    placed = people.loc[copies]
+    weights = frame.resolve_weights("tax_unit").values[-len(index) :]
+    loss_weight = weights[loss].sum()
+    gain_weight = weights[~loss].sum()
+    raw_loss = -4_000 * loss_weight - 8_000 * weights[0]
+    bounded_loss = -4_000 * loss_weight - 4_000 * weights[0]
+    factor = -8_000 * loss_weight / bounded_loss
+    totals = np.where(loss, -4_000.0 * factor, 6_000.0)
+    totals[0] *= 2
+    np.testing.assert_allclose(
+        placed[long].to_numpy().reshape(-1, 2), totals[:, None] * [0.75, 0.25]
+    )
+    units = placed.groupby("person_tax_unit_id", sort=False).sum(numeric_only=True)
+    np.testing.assert_allclose(units[long], totals)
+    np.testing.assert_allclose(units[short], np.where(loss, 1_000, -500))
+    assert placed["qualified_dividend_income"].eq(0).all()
+    assert placed["non_qualified_dividend_income"].eq(0).all()
+    # Gross components can coexist with a net loss.
+    assert units.loc[loss, collectibles].eq(30).all()
+    assert units.loc[loss, direct].eq(40).all()
+    assert output.table("tax_unit").loc[index[loss], section_1250].eq(50).all()
+
+    receipt = next(d for d in diagnostics if d["rule"] == "capital_gains_by_sign")
+    for stage, losses, gains in (
+        ("before", raw_loss, 2_000 * gain_weight),
+        ("after", -8_000 * loss_weight, 6_000 * gain_weight),
+    ):
+        for term, negative, positive, negatives, positives in (
+            ("long_term", losses, gains, loss_weight, gain_weight),
+            (
+                "short_term",
+                -500 * gain_weight,
+                1_000 * loss_weight,
+                gain_weight,
+                loss_weight,
+            ),
+            (
+                "net",
+                losses + 1_000 * loss_weight,
+                gains - 500 * gain_weight,
+                loss_weight,
+                gain_weight,
+            ),
+        ):
+            assert receipt[stage][term] == {
+                "negative": {
+                    "weighted_returns": pytest.approx(negatives),
+                    "weighted_dollars": pytest.approx(negative),
+                },
+                "positive": {
+                    "weighted_returns": pytest.approx(positives),
+                    "weighted_dollars": pytest.approx(positive),
+                },
+                "zero": {"weighted_returns": 0, "weighted_dollars": 0},
+            }

@@ -555,7 +555,7 @@ def _not_ageable_reason(spec: TargetSpec) -> str | None:
     """
 
     metadata = spec.metadata
-    if metadata.get("measure_mode") != "sum":
+    if metadata.get("measure_mode") not in {"sum", "positive_tax_unit_sum"}:
         return "not_dollar_amount"
     alignment = metadata.get("period_alignment", "")
     if alignment in DECLARED_UNAGED_PERIOD_ALIGNMENTS:

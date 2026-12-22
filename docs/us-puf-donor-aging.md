@@ -64,6 +64,14 @@ expense and health savings account deductions have no feed line: the IRS
 combines some of their Table 1.4 cells to prevent disclosure, so Chronicle
 does not read them (PolicyEngine/chronicle#497).
 
+For capital gains the sum of short-term and long-term amounts selects
+one factor for both terms, even when their signs differ. A net gain takes
+the Table 1.4 gain per return with a gain. A net loss follows the AGI
+per return index from its carried level. The donor holds full losses.
+Table 1.4 limits deductible losses, so its loss amount cannot anchor the
+donor. Collectibles and unrecaptured section 1250 gains follow the same
+factor as long-term gains. Direct distributions have their own rule.
+
 A signed leg ages a record's profit and its loss by one factor. Schedule C and
 rent and royalty take it from Historic Table 2's net of income less loss.
 Where that net is small next to the gross amounts, a small difference in the
@@ -119,9 +127,9 @@ columns), taxable pensions (two) and self-employment income with its SSTB
 share are joint units. The pin runs before the CPS Social Security restore
 (#1178). A leg that the donor lacks goes to zero on the arm.
 A leg that the arm lacks stays as it is, and the receipt records it. The
-primary PUF execution config (schema 8) binds the pin's identity, so a pool
-built without the pin, or with the pin that read everybody (schema 7), does not
-pass the late-resource check.
+primary PUF execution config (schema 9) requires signed long-term gains.
+Older pools fail the late-resource check. Unlike aging, the pin treats
+each capital term separately and matches its positive and negative levels.
 
 ### Rent and royalties in the national base
 
@@ -167,8 +175,13 @@ weighted carriers by sign, donor rates and pin receipts without dollar levels.
   pin and the arm's carrier rate. It gives no donor level or donor carrier
   rate, so the `donor_aging` entry is the one place that gives the donor's
   levels, under the rule below.
+- The same sink records `capital_gains_by_sign` for the copies before
+  and after finalization. It reports weighted tax units and signed dollars
+  for negative, zero and positive short-term, long-term and net amounts.
+  The final sums cover the head and spouse only.
 
-Both are aggregates. Record counts below 10 are banded (`<3`, `3-9`). A leg
+These are aggregates. For donor aging and pin receipts, record counts
+below 10 are banded (`<3`, `3-9`). A leg
 with fewer than 10 records has its levels withheld, and so has its factor
 unless the factor is an index, which does not depend on the donor. Where one
 sign of a signed leg has fewer than 10 records, the receipt withholds both

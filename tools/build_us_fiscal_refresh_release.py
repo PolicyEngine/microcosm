@@ -1045,7 +1045,9 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # immigration labels and native ASEC/ACS origin/arrival evidence
 # (microcosm#767); earlier checkpoints cannot attest those per-draw
 # calibration columns or mask semantics.
-TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 16
+# 17: CBO gains take the positive part after netting each tax unit's gains.
+# Table 1.4 loss rows use the engine's limited capital loss deduction.
+TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 17
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
 DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
 # The most selection solves an --l0-target-records search may spend: the
@@ -10661,11 +10663,22 @@ def _combined_household_values(
     variables: tuple[str, ...],
     tax_unit_positions: np.ndarray,
     positive_indicator: bool = False,
+    positive_tax_unit_sum: bool = False,
     map_to: str | None = None,
     filter_variable: str | None = None,
     less_than: float | None = None,
     period: int | str = PERIOD,
 ) -> np.ndarray:
+    if positive_tax_unit_sum:
+        # Net spouses first. Losses on a different return in the same
+        # household do not offset that return's gain.
+        (variable,) = variables
+        values = _soi_tax_unit_values(
+            frame=frame, simulation=simulation, system=system, variable=variable
+        )
+        return _collapse_tax_unit(
+            np.maximum(values, 0.0), tax_unit_positions, frame.n("household")
+        )
     if len(variables) == 1:
         return _household_values(
             frame=frame,
@@ -11333,6 +11346,7 @@ def _base_simulation_household_columns(
                         variables=base_variables,
                         tax_unit_positions=tax_unit_positions,
                         positive_indicator=mode == "indicator_sum",
+                        positive_tax_unit_sum=mode == "positive_tax_unit_sum",
                         map_to=map_to,
                         filter_variable=filter_variable,
                         less_than=less_than,
@@ -11396,6 +11410,14 @@ def _base_simulation_household_columns(
 
     variable_cache: dict[str, np.ndarray] = {}
     for source_name, pe_name in SOI_VARIABLE_MAP.items():
+        # The loss rows can arrive independently of engine updates. Keep
+        # this deduction out of the simulation until a row requests it.
+        if source_name == "limited_capital_loss" and not any(
+            spec.metadata.get("source_variable", spec.metadata["variable"])
+            == source_name
+            for spec in soi_specs
+        ):
+            continue
         if source_name == "ctc":
             if pe_name not in system.variables:
                 continue

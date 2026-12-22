@@ -125,6 +125,7 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
             "itemized_taxable_income_deductions": (
                 "Itemized taxable income deductions"
             ),
+            "limited_capital_loss": "Deductible net capital loss",
             "medical_expense_deduction": "Medical expense deduction",
             "miscellaneous_income": "Miscellaneous income",
             "miscellaneous_losses": "Miscellaneous losses",

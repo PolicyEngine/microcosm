@@ -695,3 +695,45 @@ def test_real_donor_carries_its_declared_levels(pinned_feed_facts) -> None:  # n
     # microcosm#2118: the partnership loss leg at TY2015 levels, now on net
     # business income (step 0 measured x1.991 on the AGI series).
     assert factors[("partnership", "neg")] == pytest.approx(2.062, abs=1e-3)
+
+
+def test_mixed_capital_terms_age_by_the_sign_of_the_net() -> None:
+    declaration = _declaration()
+    rng = np.random.default_rng(1248)
+    source = _synthetic_source(declaration, rng)
+    source[["P22250", "P23250"]] = [2_000.0, -10_000.0]
+    source.loc[0, ["P22250", "P23250"]] = [-2_000.0, 6_000.0]
+    arrays = _synthetic_arrays(source, rng)
+    table = _synthetic_table(declaration, source, arrays, rng)
+    short, long = "short_term_capital_gains", "long_term_capital_gains_before_response"
+    # Give every synthetic record the same net loss as the regular loss rows.
+    table.loc[_REGULAR:, [short, long]] = table.loc[1, [short, long]].to_numpy()
+    facts = _synthetic_facts(declaration)
+    facts.extend(
+        [
+            _cbo_income_source_projection_fact(2023, "net_capital_gain", value=100.0),
+            _cbo_income_source_projection_fact(2024, "net_capital_gain", value=120.0),
+        ]
+    )
+    aging = prepare_us_puf_donor_aging(
+        facts=facts,
+        build_year=_BUILD_YEAR,
+        arrays=arrays,
+        source_year_puf_csv=source,
+        declaration=declaration,
+    )
+    aged = aging.apply(table, columns=_DEFAULT_OUTPUTS)
+    # Only one gain return. Its two terms are -1/2 and 3/2 of the net.
+    gain = _anchor_value("net_capital_gains_amount") / 10_000 * 1.2
+    index = (15e12 / 155e6 * 1.08) / (_AGI_2015 / _RETURNS_2015)
+    np.testing.assert_allclose(aged.loc[0, [short, long]], [-gain / 2, 1.5 * gain])
+    np.testing.assert_allclose(
+        aged.loc[1, [short, long]], [2_000 * index, -10_000 * index]
+    )
+    for part in (
+        "long_term_capital_gains_on_collectibles",
+        "unrecaptured_section_1250_gain",
+    ):
+        for row in (0, 1):
+            factor = aged.loc[row, long] / table.loc[row, long]
+            assert aged.loc[row, part] == pytest.approx(table.loc[row, part] * factor)

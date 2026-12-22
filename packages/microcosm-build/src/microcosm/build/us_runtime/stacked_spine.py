@@ -5985,7 +5985,8 @@ def _late_virtual_resource_kind(column: str) -> str:
 #: or a checkpoint made under the earlier rule from being finished under this
 #: one. The builder, the late-resource validator, stacked publication and the
 #: pool loader all read this one value.
-PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 8
+#: Schema 9 keeps signed long-term capital gains through finalization.
+PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 9
 
 
 def _late_resource_binding_schema_version(

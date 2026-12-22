@@ -4253,8 +4253,8 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
         "tax_unit_outputs": "canonical_default",
     }
     execution = baseline["tax_unit.@primary_puf_execution_config"]["binding"]
-    # microcosm#2105: schema 8 gives a unit's drawn totals to its filers.
-    assert execution["schema_version"] == 8
+    # Schema 9 preserves losses on both Schedule D terms.
+    assert execution["schema_version"] == 9
     assert execution["clone_attachment"]["support_channels"] == [
         stacked_spine_module.BASE_ASEC_SUPPORT_CHANNEL,
         stacked_spine_module.PUF_TAX_DETAIL_SUPPORT_CHANNEL,
@@ -10112,7 +10112,7 @@ def test_a_pin_from_before_the_filer_rule_is_refused() -> None:
     # microcosm#2105: a pool pinned over everybody does not pass the check.
     current = _primary_execution_binding()
     earlier = _schema_7_execution_binding()
-    assert current["schema_version"] == 8
+    assert current["schema_version"] == 9
 
     _validate_primary_execution_binding(current)
     with pytest.raises(ValueError, match="donor-level pin changed"):

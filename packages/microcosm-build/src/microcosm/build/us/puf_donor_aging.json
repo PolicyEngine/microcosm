@@ -96,7 +96,7 @@
       "members": ["short_term_capital_gains", "long_term_capital_gains_before_response"],
       "legs": [
         {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "net_capital_gains_amount", "returns": "net_capital_gains_returns"},
-        {"leg": "neg", "basis": "index", "carried": "agi_per_return", "note": "The feed has no net capital loss line, and the QRF finalize clips long-term gains at zero (ruling R14: the gain leg only is anchored until that issue closes).", "gate": [
+        {"leg": "neg", "basis": "index", "carried": "agi_per_return", "note": "The donor carries the full net loss. Table 1.4 reports only the deductible loss after the limit, so it cannot anchor this leg. Both terms follow AGI per return on a net loss.", "gate": [
           {"columns": ["short_term_capital_gains"], "field": "P22250"},
           {"columns": ["long_term_capital_gains_before_response"], "field": "P23250"}
         ]}
