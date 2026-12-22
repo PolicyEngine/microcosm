@@ -38,8 +38,8 @@
 #                       --target-loss-multiplier each, their names checked
 #                       first against the dense build's diagnostics
 #   certification       --certify at the certified tier, with
-#                       ROUTE_A_CHECKS=enforce; the release-gate dry run
-#                       stays on
+#                       ROUTE_A_CHECKS=enforce; the release dry run
+#                       (ROUTE_A_DRY_RUN=1) stays on
 # The settings it runs with are written to <RUN_ROOT>/route_a.sparse_cut.env.
 # Rerunning it resumes: accepted stages are skipped.
 #
@@ -250,7 +250,7 @@ OVERLAY=$NEW_ROOT/route_a.sparse_cut.env
   echo "RELEASE_DESPITE_PREFLIGHT_FAIL="
   echo "QRF_TAIL_EXCLUSIONS="
   echo "QRF_TAIL_EXCLUSIONS_SHA="
-  # A certified cut runs every check and stops on a failed one.
+  # A certified sparse build runs every check and stops on a failed one.
   echo "ROUTE_A_CHECKS=enforce"
   echo "STOP_BEFORE_RELEASE=0"
   echo "ROUTE_A_DRY_RUN=1"

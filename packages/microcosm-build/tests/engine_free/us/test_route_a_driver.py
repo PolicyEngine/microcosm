@@ -1933,7 +1933,7 @@ def test_the_dry_run_setting_accepts_only_zero_or_one(
         assert "ROUTE_A_DRY_RUN must be 0 or 1" in result.stderr.decode()
 
 
-#: The opening of the release-gate dry run's section: it runs only for a
+#: The opening of the release dry run's section: it runs only for a
 #: release that will start, with ROUTE_A_DRY_RUN=1, and when the run enforces
 #: its checks.
 _DRY_RUN_GUARD = (
@@ -3456,7 +3456,7 @@ def test_the_sparse_cut_runs_route_a_on_the_dense_runs_base_and_release_args(
     assert settings["ROUTE_A_CERTIFY"] == "1"
     assert settings["ROUTE_A_CERTIFY_TIER"] == "certified"
     assert settings["ROUTE_A_EVIDENCE_FAILURE_OWNERS"] == ""
-    # The cut is certified, so it enforces its checks, whatever the dense
+    # The sparse build is certified, so it enforces its checks, whatever the dense
     # run's settings say; the retired variables they may still set, which
     # the driver refuses, are cleared.
     assert settings["ROUTE_A_CHECKS"] == "enforce"
@@ -3732,7 +3732,7 @@ def test_the_readme_documents_the_sparse_cut_and_another_runs_base() -> None:
 
 # ---------------------------------------------------------------------------
 # ROUTE_A_CHECKS: how the base's and the release's checks run (the tools'
-# --checks option), and the release-gate dry run and preflights around them.
+# --checks option), and the release dry run and preflights around them.
 # ---------------------------------------------------------------------------
 
 _CHECKS_MODES = ["enforce", "report", "skip"]
@@ -3792,7 +3792,7 @@ def test_route_a_passes_checks_only_when_not_enforce(
     if passed:
         given = release.index("--checks")
         assert release[given : given + 2] == passed
-        # Before --seed: the sparse cut takes what follows --seed in a dense
+        # Before --seed: sparse_cut.sh takes what follows --seed in a dense
         # release's command as its extra arguments, which may not carry it.
         assert given < release.index("--seed")
 
@@ -3873,7 +3873,7 @@ def _release_start(
 def _preflight_sections(
     tmp_path: Path, *, checks: str
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
-    """Run the driver's two release-gate preflight sections, on the base and
+    """Run the driver's two preflight sections, on the base and
     on the certified build, with stages that record their command and the
     exit codes they accept."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
@@ -3931,9 +3931,9 @@ def _preflight_sections(
 def test_route_a_runs_the_dry_run_and_preflights_by_checks_mode(
     tmp_path: Path, checks: str
 ) -> None:
-    """Run, not read: the release-gate dry run runs only when the run
-    enforces its checks, and a release started without it records why. The
-    two release-gate preflights accept 0 and 2 at enforce; at report they run
+    """Run, not read: the release dry run runs only when the run enforces its
+    checks, and a release started without it records why. The preflight-base
+    and preflight-release stages accept 0 and 2 at enforce; at report they run
     with --checks report and also accept 1, a failure they still report; at
     skip neither runs, the build-only hand-off says so, and the run may not
     certify."""

@@ -114,9 +114,10 @@ fi
 # --checks option (the README's settings table). enforce, the default, passes
 # nothing, so the tools stop on a failed check as they always have; report
 # runs every check and records the failures without stopping on them; skip
-# runs none. The release-gate dry run runs only at enforce, the two
-# release-gate preflights also accept their failure (exit 1) at report and do
-# not run at skip, and a build whose checks were skipped is never certified.
+# runs none. The release-dry-run stage runs only at enforce, the
+# preflight-base and preflight-release stages also accept their failure (exit
+# 1) at report and do not run at skip, and a build whose checks were skipped
+# is never certified.
 : "${ROUTE_A_CHECKS:=enforce}"
 case "$ROUTE_A_CHECKS" in enforce|report|skip) ;; *) echo "ROUTE_A_CHECKS must be enforce, report or skip" >&2; exit 64 ;; esac
 if [ "$ROUTE_A_CHECKS" = skip ] && [ "$ROUTE_A_CERTIFY" = 1 ]; then
@@ -172,7 +173,7 @@ LOG=$RUN_ROOT/route_a.log
 # RELEASE_DESPITE_PREFLIGHT_FAIL to 0. QRF_TAIL_EXCLUSIONS_SHA is not read.
 case "${RELEASE_DESPITE_PREFLIGHT_FAIL:-0}" in
   0) ;;
-  *) echo "RELEASE_DESPITE_PREFLIGHT_FAIL is retired: set ROUTE_A_CHECKS=report to run the release-gate preflights, the base and the release with their failed checks recorded, without stopping on them. Remove RELEASE_DESPITE_PREFLIGHT_FAIL from $ROUTE_A_ENV or the environment" >&2; exit 64 ;;
+  *) echo "RELEASE_DESPITE_PREFLIGHT_FAIL is retired: set ROUTE_A_CHECKS=report to run the preflight-base and preflight-release stages, the base and the release with their failed checks recorded, without stopping on them. Remove RELEASE_DESPITE_PREFLIGHT_FAIL from $ROUTE_A_ENV or the environment" >&2; exit 64 ;;
 esac
 [ -z "${QRF_TAIL_EXCLUSIONS:-}" ] || { echo "QRF_TAIL_EXCLUSIONS is retired: the release tool reads its QRF tail exclusions from the committed list packages/microcosm-build/src/microcosm/build/us/qrf_tail_reviewed_exclusions.json. Remove QRF_TAIL_EXCLUSIONS and QRF_TAIL_EXCLUSIONS_SHA from $ROUTE_A_ENV or the environment" >&2; exit 64; }
 [[ -z $REFERENCE_BUILD || $REFERENCE_BUILD =~ ^[A-Za-z0-9._-]+$ ]] || { echo "REFERENCE_BUILD must be a build ID of microcosm-us-2024-national" >&2; exit 64; }
@@ -1602,8 +1603,8 @@ fi
 
 # --- 5. Release-gate preflight on the fresh base (32.58 s / 9.76 GB on 09-16).
 # Needs the new-lineage mode: on origin/main --selection-source-manifest is
-# required (tools/preflight_us_release_gates.py:273-277). Both release-gate
-# preflights accept exit 0 (clean) and 2 (AT-RISK only). At
+# required (tools/preflight_us_release_gates.py:273-277). This preflight and
+# the one in section 7 accept exit 0 (clean) and 2 (AT-RISK only). At
 # ROUTE_A_CHECKS=report they run with --checks report and also accept 1 (a
 # failure, which their report still records), and at skip neither runs. ---
 PF_BLOCKED=0
@@ -1709,7 +1710,7 @@ if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ] && [ "$ROUTE_A_CHECK
 fi
 if [ "$STOP_BEFORE_RELEASE" = 1 ] && ! stage_done release; then
   if [ "$ROUTE_A_CHECKS" != enforce ]; then
-    log "STOP_BEFORE_RELEASE=1: stopped before the release, with no dry run of its gates (ROUTE_A_CHECKS=$ROUTE_A_CHECKS); rerun with STOP_BEFORE_RELEASE=0 to build"
+    log "STOP_BEFORE_RELEASE=1: stopped before the release, with no dry run of its checks (ROUTE_A_CHECKS=$ROUTE_A_CHECKS); rerun with STOP_BEFORE_RELEASE=0 to build"
   elif [ "$ROUTE_A_DRY_RUN" = 1 ]; then
     log "STOP_BEFORE_RELEASE=1: stopped before the release, after its gates' dry run ($RUN/release-dry-run.json); rerun with STOP_BEFORE_RELEASE=0 to build"
   else

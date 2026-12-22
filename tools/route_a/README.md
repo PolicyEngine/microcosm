@@ -98,7 +98,7 @@ All machine locations come from the settings file:
 | `STORAGE`, `EDU` | Processed ASEC/PUF/ACS inputs and the pooled years' three ASEC Census person archives (see "ASEC pool") |
 | `FEED`, `LADDER`, `SSI`, `SCF` | Pinned Ledger feed, block ladder, SSI prior basis and SCF summary extract |
 | `AGENT_SECRET` | Credential helper executable used by the release wrapper |
-| `ROUTE_A_CHECKS` | How the base's and the release's checks run, passed to both tools as `--checks`: `enforce`, the default, passes nothing, and a failed check stops the stage; `report` runs every check and records the failures without stopping on them; `skip` runs none. The release-gate dry run runs only at `enforce`. At `report` the two release-gate preflights run with `--checks report` and also accept exit 1; at `skip` neither runs, and `--certify` is refused. `RELEASE_EXTRA_ARGS` may not carry `--checks`. Any other value is refused. |
+| `ROUTE_A_CHECKS` | How the base's and the release's checks run, passed to both tools as `--checks`: `enforce`, the default, passes nothing, and a failed check stops the stage; `report` runs every check and records the failures without stopping on them; `skip` runs none. The `release-dry-run` stage runs only at `enforce`. At `report` the `preflight-base` and `preflight-release` stages run with `--checks report` and also accept exit 1; at `skip` neither runs, and `--certify` is refused. `RELEASE_EXTRA_ARGS` may not carry `--checks`. Any other value is refused. |
 | `REFERENCE_BUILD` | Optional: a listed build of the national line for the export input-mass check to compare with, in place of its current build |
 
 Choose a pushed `COMMIT`; the example deliberately leaves it empty, and run
@@ -889,8 +889,8 @@ that run's recorded release arguments (`release-config.json`), and sets:
   `RELEASE_DESPITE_PREFLIGHT_FAIL`, `QRF_TAIL_EXCLUSIONS` and
   `QRF_TAIL_EXCLUSIONS_SHA`, which the driver refuses too;
 - `ROUTE_A_CERTIFY=1` at the `certified` tier, with `ROUTE_A_CHECKS=enforce`
-  and the release-gate dry run on. A dense run whose base was built with
-  `--checks report` or `skip` is refused as the cut's base.
+  and the release dry run on. A dense run whose base was built with
+  `--checks report` or `skip` is refused as the sparse build's base.
 
 The settings it runs with are written to `<RUN_ROOT>/route_a.sparse_cut.env`.
 `SPARSE_CUT_RUN_ROOT` overrides the new root.
@@ -930,7 +930,7 @@ households must carry at least 1/c of the base's weight (a fifth at the
 default 5x), so the search can settle above the count when fewer households
 cannot carry it.
 
-The cut passes no adult SSI band fence. The release tool's
+`sparse_cut.sh` passes no adult SSI band fence. The release tool's
 `--fence-ssi-adult-bands`, which let the L0+refit arm ship misses of the adult
 SSI recipient bands (18-64 and 65+), is removed, so the L0+refit arm enforces
 both bands, as the `--exact-k` arm does. The script drops the option when a
