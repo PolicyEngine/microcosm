@@ -823,6 +823,25 @@ def money_node(money, resource=MONEY):
     )
 
 
+def cells_read(row):
+    """Every cell a node's kernel can see.
+
+    A rewrite hands the kernel the column's old values, listed as an input or not.
+    materialized_expand_outputs would do the same, so check_money_reads refuses it.
+    """
+    listed = [
+        (item["entity"], column)
+        for item in row.get("inputs", ())
+        for column in item["columns"]
+    ]
+    rewritten = [
+        (output["entity"], output["column"])
+        for output in row.get("outputs", ())
+        if output.get("rewrite")
+    ]
+    return list(dict.fromkeys([*listed, *rewritten]))
+
+
 def check_money_reads(graph, declaration, money_columns):
     """Refuse any reader of money that isn't named, wherever it sits."""
     suffix = declaration["cents_suffix"]
@@ -836,31 +855,37 @@ def check_money_reads(graph, declaration, money_columns):
         for end in ("", suffix)
     }
     for row in graph["nodes"]:
+        # It hands a kernel a column's values without an input or a rewrite.
+        if "materialized_expand_outputs" in row.get("params", {}):
+            raise ValueError(
+                f"{row['id']} declares a materialized_expand_outputs parameter."
+            )
         if row["kernel"] == "money.normalize@1" and row["id"] != MONEY_NORMALIZER:
             raise ValueError(
                 f"{row['id']} normalizes money. Only {MONEY_NORMALIZER} may."
             )
-        for item in row.get("inputs", ()):
-            for column in item["columns"]:
-                cell = (item["entity"], column)
-                if cell in barred and row["id"] != MONEY_NORMALIZER:
-                    raise ValueError(
-                        f"{row['id']} reads barred money column {cell[0]}.{column}."
-                    )
-                if cell in money_columns and cell not in readers.get(row["id"], ()):
-                    raise ValueError(
-                        f"{row['id']} reads money column {cell[0]}.{column}."
-                    )
+        for cell in cells_read(row):
+            if cell in barred and row["id"] != MONEY_NORMALIZER:
+                raise ValueError(
+                    f"{row['id']} reads barred money column {'.'.join(cell)}."
+                )
+            if cell in money_columns and cell not in readers.get(row["id"], ()):
+                raise ValueError(f"{row['id']} reads money column {'.'.join(cell)}.")
         if row["id"] in readers and row.get("population") != FAMILY_BENEFITS:
             raise ValueError(f"{row['id']} may read money only on {FAMILY_BENEFITS}.")
 
 
 def validate_money(graph, money, aging, year):
-    """Refuse a factor that ends outside the policy year, or a changed node.
+    """Refuse a factor profile, a factor for another year, or a changed node.
 
     check_policy_year has already compared the file's own year.
     """
     declaration = validate_money_normalization(money)
+    if declaration["factor_profile"] is not None:
+        raise ValueError(
+            "Belgium's money factors must be named directly, not chosen through "
+            "a factor profile."
+        )
     selected = sorted(
         {
             entry["factor_id"]
@@ -907,12 +932,14 @@ def pay_step_released(references, selection):
             "precal_references", {"exempt": []}
         )["exempt"]
     }
-    # A missing or empty status counts as active, as in shared code.
+    # Shared activation takes an empty status for a placeholder and a missing one
+    # for active. This switch takes neither: each row must state its own.
+    if unstated := [
+        row["name"] for row in rows if not row["metadata"].get("activation_status")
+    ]:
+        raise ValueError(f"RSZ pay rows must state activation_status: {unstated}.")
     states = {
-        (
-            (row["metadata"].get("activation_status") or "active") == "active",
-            row["name"] in exempt,
-        )
+        (row["metadata"]["activation_status"] == "active", row["name"] in exempt)
         for row in rows
     }
     if len(rows) != PAY_ROWS or states not in ({(True, False)}, {(False, True)}):
@@ -989,17 +1016,40 @@ def check_pay_nodes(graph, released):
         raise ValueError(
             f"Pay nodes {found} don't match the pay switch, which allows {expected}."
         )
+    # A listed node could still write pay a second time.
+    writers = [
+        row["id"]
+        for row in graph["nodes"]
+        for item in row.get("outputs", ())
+        if (item["entity"], item["column"]) == PAY
+    ]
+    if released and writers != ["be.earnings.map"]:
+        raise ValueError(
+            f"Only be.earnings.map may write {'.'.join(PAY)}, once. Found {writers}."
+        )
+
+
+def pay_row_facts(references):
+    """The five pay rows without their labels: what each one counts."""
+    return [
+        {key: value for key, value in row.items() if key not in ("metadata", "notes")}
+        for row in references["target_references"]
+        if row["metadata"].get("precal_use") == PAY_USE
+    ]
 
 
 def apply_pay_run(name, references, selection, scenarios):
     """One pay run's precal references and band file, under the same switch.
 
-    Returns copies; the packaged documents don't change.
+    It starts from the packaged pay rows, the main run's, so no run builds on
+    another run's classes. Returns copies; its arguments don't change.
     """
     if not pay_step_released(references, selection):
         raise ValueError(f"Pay run {name!r} is refused while the pay switch is off.")
     if name not in scenarios["runs"]:
         raise ValueError(f"Unknown pay run {name!r}.")
+    if pay_row_facts(references) != pay_row_facts(read("precal_references")):
+        raise ValueError(f"Pay run {name!r} must start from the main run's pay rows.")
     run = scenarios["runs"][name]
     references = deepcopy(references)
     if run["class_rows"] != "main":
@@ -1017,7 +1067,7 @@ def apply_pay_run(name, references, selection, scenarios):
             if row["name"] in changed:
                 changed[row["name"]]["metadata"]["activation_status"] = "active"
                 rows[index] = changed[row["name"]]
-    bands = {"map_bands": run["map_bands"], "tail": run["tail"]}
+    bands = deepcopy({"map_bands": run["map_bands"], "tail": run["tail"]})
     return references, bands
 
 
@@ -1234,8 +1284,12 @@ def merge_work_income(work_income, bindings, closure, mapping, checks):
     # The packaged texts describe the family-benefit modules alone. Each opening
     # says what was added and who decided it.
     for name, document in (("bindings", bindings), ("closure", closure)):
-        for key, opening in work_income["texts"][name].items():
-            document[key] = f"{opening} {document[key]}"
+        for path, opening in work_income["texts"][name].items():
+            *parents, key = path.split(".")
+            holder = document
+            for parent in parents:
+                holder = holder[parent]
+            holder[key] = f"{opening} {holder[key]}"
     (check,) = (row for row in checks["checks"] if row["id"] == "formula_owned_export")
     check["parameters"]["formula_owned_columns"] = sorted(
         {name for row in bindings["bindings"] for name in row["variables"]}
@@ -1575,12 +1629,17 @@ def validate_other_bindings(graph, bindings, closure):
     ids = {binding["id"] for binding in bindings["bindings"]}
     if len(ids) != len(bindings["bindings"]):
         raise ValueError("Belgian rules bindings must have unique ids.")
+
+    def cell(entry):
+        table = "household" if entry["entity"] == "Household" else "person"
+        return table, entry["input"]
+
     paths = {}
     namers = {}
     for entry in closure["entries"]:
-        paths.setdefault(entry["input"], set()).add(entry["rulespec_path"])
+        paths.setdefault(cell(entry), set()).add(entry["rulespec_path"])
         named = entry.get("node") if entry.get("encoded_by") == "graph_node" else None
-        namers.setdefault(entry["input"], set()).add(named)
+        namers.setdefault(cell(entry), set()).add(named)
     rules = {}
     suppliers = {}
     for row in graph["nodes"]:
@@ -1592,8 +1651,8 @@ def validate_other_bindings(graph, bindings, closure):
         # An encoder can skip an absent concept. Only declared graph outputs
         # tell us which inputs an encoder or another operation supplies.
         for output in row.get("outputs", ()):
-            if output.get("entity") == "person":
-                suppliers.setdefault(output.get("column"), []).append((row, output))
+            place = output.get("entity"), output.get("column")
+            suppliers.setdefault(place, []).append((row, output))
 
     for binding in others:
         binding_id = binding["id"]
@@ -1619,12 +1678,12 @@ def validate_other_bindings(graph, bindings, closure):
             raise ValueError(
                 f"{row['id']} must use {FAMILY_BENEFITS}, {RULESPEC} and its bound variables."
             )
-        inputs = sorted(
-            entry["input"]
+        closed = sorted(
+            cell(entry)
             for entry in closure["entries"]
             if entry["rulespec_path"] == binding["rulespec_path"]
-            and entry["entity"] == "Person"
         )
+        inputs = [name for table, name in closed if table == "person"]
         if row.get("inputs") != [slice_("person", inputs)]:
             raise ValueError(f"{row['id']} must read its sorted person closure inputs.")
         if row.get("outputs") != [
@@ -1634,13 +1693,16 @@ def validate_other_bindings(graph, bindings, closure):
                 f"{row['id']} must output exactly its bound variables as person float64 columns."
             )
         for name in variables:
-            producers = [producer["id"] for producer, _ in suppliers[name]]
+            producers = [producer["id"] for producer, _ in suppliers["person", name]]
             if producers != [row["id"]]:
                 raise ValueError(
                     f"{row['id']} must be the only producer of {name}. Found {producers}."
                 )
-        for name in inputs:
-            found = suppliers.get(name, [])
+        # The rules read only the person inputs, but the closure evidence reads
+        # the household defaults too, so each of those also needs its encoder.
+        for place in closed:
+            _, name = place
+            found = suppliers.get(place, [])
             if len(found) != 1 or any(
                 supplier is row
                 or supplier.get("population") != FAMILY_BENEFITS
@@ -1659,18 +1721,18 @@ def validate_other_bindings(graph, bindings, closure):
             encodes = supplier["kernel"] == "concepts.encode@1"
             # A default or a binding is the encoder's to write. Another node
             # may write an input only when the closure says that it does.
-            if namers[name] != {None if encodes else supplier["id"]}:
+            if namers[place] != {None if encodes else supplier["id"]}:
                 raise ValueError(
                     f"{binding_id} input {name} comes from {supplier['id']}. Its "
                     "closure entry must be encoded_by graph_node and name that node, "
                     "or an encoder must write it."
                 )
-            if encodes and paths[name].isdisjoint(
+            if encodes and paths[place].isdisjoint(
                 supplier["params"].get("rulespec_paths", ())
             ):
                 raise ValueError(
                     f"{binding_id} input {name} needs {supplier['id']} to encode one "
-                    f"of {sorted(paths[name])}."
+                    f"of {sorted(paths[place])}."
                 )
 
     variables = {name for binding in others for name in binding["variables"]}
@@ -1920,7 +1982,7 @@ def documents():
         },
         "pending_outputs": [
             "Family benefits remain diagnostic at nominal reform amounts. The Flemish and Walloon older cohorts are excluded. Brussels and German-speaking older children stay in at reform amounts. BE-MC10 was adopted by Max, 2026-12-07, d3517.",
-            "The export projects no money columns. Self-employment, capital, private pension, housing and asset amounts are normalized to 2025 euros inside the build only.",
+            f"The export projects no money columns. Self-employment, capital, private pension, housing and asset amounts are normalized to {year} euros inside the build only.",
             "The export leaves out pay, contributions and income tax. Pay is mapped to RSZ's 2025 pay classes, and only nodes after calibration read it."
             if released
             else "Pay waits for Max's answer to d4552. Until then it stays in raw US dollars, and no node reads or exports it.",

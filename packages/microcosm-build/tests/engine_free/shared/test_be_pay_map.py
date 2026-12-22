@@ -11,7 +11,10 @@ from __future__ import annotations
 import copy
 import gzip
 import hashlib
+import itertools
 import json
+import os
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -19,6 +22,11 @@ import pytest
 
 from microcosm.build.ledger_targets import compile_ledger_target_references
 from microcosm.build.reference_profiles import reference_document_sha256
+from microcosm.build.transport.compose import (
+    TransportGraphConfig,
+    compose_transport_graph,
+    load_transport_spec,
+)
 from microcosm.build.transport.money_kernels import MONEY_MINOR_UNITS
 from microcosm.build.transport.quantile_kernels import TRANSPORT_QUANTILE_MAP_V2
 from microcosm.build.transport.target_kernels import (
@@ -122,7 +130,8 @@ def _node(name):
     )
 
 
-def _map(pay, weights, facts, run="main"):
+def _map(pay, weights, facts, run="main", params=None):
+    """Map pay with one run's rows, on its bands unless ``params`` are given."""
     rows, bands = _pay_rows(run)
     document, parsed, registry = _compile(rows, facts)
     surface = ArtifactValue(
@@ -158,7 +167,8 @@ def _map(pay, weights, facts, run="main"):
                 )
             },
             strata=pd.Series(np.zeros(len(pay))),
-            params={
+            params=params
+            or {
                 "entity": "person",
                 "column": "employment_income",
                 "bands": canonical_json(bands["map_bands"]).decode(),
@@ -172,9 +182,13 @@ def _map(pay, weights, facts, run="main"):
     return result.columns["person", "employment_income"].to_numpy(), result.receipt
 
 
-def test_the_rsz_fixture_matches_its_provenance_and_the_feed():
+def _provenance():
     sidecar = _FIXTURE.with_name(_FIXTURE.name + ".provenance.json")
-    provenance = json.loads(sidecar.read_text())
+    return json.loads(sidecar.read_text())
+
+
+def test_the_rsz_fixture_matches_its_provenance_and_the_feed():
+    provenance = _provenance()
     raw = _FIXTURE.read_bytes()
     assert hashlib.sha256(raw).hexdigest() == provenance["output_sha256"]
     # Each recorded hash covers the line and its newline.
@@ -183,10 +197,40 @@ def test_the_rsz_fixture_matches_its_provenance_and_the_feed():
     assert [hashlib.sha256(line).hexdigest() for line in lines] == [
         entry["sha256"] for entry in provenance["lines"]
     ]
-    # A feed repin fails here until the fixture is extracted again.
-    feed = _read("chronicle_feed")
-    for key in ("facts_sha256", "manifest_sha256"):
-        assert provenance["source"][key] == feed[key]
+    assert [entry["artifact_line"] for entry in provenance["lines"]] == [
+        number
+        for first, last in provenance["artifact_lines"]
+        for number in range(first, last + 1)
+    ]
+    # A feed repin fails here until the provenance names the new feed. Only the
+    # next test shows that the copied lines are that feed's.
+    source, feed = provenance["source"], _read("chronicle_feed")
+    assert (
+        source["chronicle_source_commit"],
+        source["facts_sha256"],
+        source["manifest_sha256"],
+    ) == (feed["source_commit"], feed["facts_sha256"], feed["manifest_sha256"])
+
+
+def test_the_rsz_fixture_is_the_artifacts_own_lines():
+    path = os.environ.get("BE_CHRONICLE_ARTIFACT")
+    if not path:
+        pytest.skip("BE_CHRONICLE_ARTIFACT is unset; Belgian feed audit unavailable")
+    provenance = _provenance()
+    facts_path = Path(path) / provenance["source"]["path"]
+    with facts_path.open("rb") as artifact:
+        digest = hashlib.file_digest(artifact, "sha256").hexdigest()
+        assert digest == provenance["source"]["facts_sha256"]
+        artifact.seek(0)
+        numbers = {entry["artifact_line"] for entry in provenance["lines"]}
+        found = [
+            line
+            for number, line in enumerate(
+                itertools.islice(artifact, max(numbers)), start=1
+            )
+            if number in numbers
+        ]
+    assert b"".join(found) == gzip.decompress(_FIXTURE.read_bytes())
 
 
 def test_the_packaged_switch_is_off():
@@ -209,6 +253,24 @@ def test_the_packaged_switch_is_off():
 def test_some_pay_rows_never_release_the_step(count):
     with pytest.raises(ValueError, match="five RSZ pay rows switch together"):
         builder.pay_step_released(*_switch(count))
+
+
+@pytest.mark.parametrize("exempt", [False, True])
+@pytest.mark.parametrize("status", ["", None])
+def test_a_pay_row_without_a_status_never_releases_the_step(status, exempt):
+    references, selection = _switch(exempt=exempt)
+    row = next(
+        row
+        for row in references["target_references"]
+        if row["metadata"].get("precal_use") == builder.PAY_USE
+    )
+    if status is None:
+        del row["metadata"]["activation_status"]
+    else:
+        row["metadata"]["activation_status"] = status
+    with pytest.raises(ValueError, match="must state activation_status") as error:
+        builder.pay_step_released(references, selection)
+    assert row["name"] in str(error.value)
 
 
 def test_an_active_row_that_is_exempt_never_releases_the_step():
@@ -244,8 +306,19 @@ def test_the_switch_adds_only_the_pay_and_income_nodes(monkeypatch):
     (evidence,) = (
         row for row in graph["nodes"] if row["id"] == "be.evidence.input_closure"
     )
-    assert [len(item["columns"]) for item in evidence["inputs"]] == [180, 11]
-    evidence["inputs"] = kept[evidence["id"]]["inputs"]
+    before = kept[evidence["id"]]["inputs"]
+    (person,) = before
+    added = {"Person": set(), "Household": set()}
+    for entry in json.loads(builder.WORK_INCOME.read_text())["entries"]:
+        added[entry["entity"]].add(entry["input"])
+    assert evidence["inputs"] == [
+        {
+            "entity": "person",
+            "columns": sorted(added["Person"].union(person["columns"])),
+        },
+        {"entity": "household", "columns": sorted(added["Household"])},
+    ]
+    evidence["inputs"] = before
     # So does the line that said pay waits for d4552.
     pending = zip(graph["pending_outputs"], packaged["pending_outputs"], strict=True)
     ((made, waits),) = (pair for pair in pending if pair[0] != pair[1])
@@ -279,6 +352,36 @@ def test_a_pay_run_is_refused_while_the_switch_is_off():
         )
     with pytest.raises(ValueError, match="Unknown pay run 'nope'"):
         builder.apply_pay_run("nope", *_switch(), _scenarios())
+
+
+@pytest.mark.parametrize("first", list(_CLASSES)[1:])
+def test_a_pay_run_refuses_another_runs_classes(first):
+    references, selection = _switch()
+    changed, _ = builder.apply_pay_run(first, references, selection, _scenarios())
+    for run in _scenarios()["runs"]:
+        with pytest.raises(ValueError, match="must start from the main run's pay rows"):
+            builder.apply_pay_run(run, changed, selection, _scenarios())
+
+
+@pytest.mark.parametrize("run", ["q4_classes", "tail_150"])
+def test_a_pay_run_returns_copies(run):
+    (references, selection), scenarios = _switch(), _scenarios()
+    changed, bands = builder.apply_pay_run(run, references, selection, scenarios)
+    bands["map_bands"]["bands"][0]["upper"] = 1.0
+    bands["tail"]["estimator"]["anchor_references"].clear()
+    for row in changed["target_references"]:
+        row["metadata"].clear()
+    assert scenarios == _scenarios()
+    assert (references, selection) == _switch()
+
+
+def test_the_known_pay_days_run_keeps_its_own_factor():
+    """Kept by hand: 235.7 times EUR 100, 150, 200 and 300 a day."""
+    assert _scenarios()["runs"]["known_pay_days"]["annual_factor"] == "235.7"
+    _, bands = _pay_rows("known_pay_days")
+    rows = bands["map_bands"]["bands"]
+    assert [row["upper"] for row in rows] == [23_570, 35_355, 47_140, 70_710, None]
+    assert [row["lower"] for row in rows] == [0, 23_570, 35_355, 47_140, 70_710]
 
 
 @pytest.mark.parametrize(("run", "expected"), _CLASSES.items())
@@ -399,3 +502,112 @@ def test_the_shared_estimator_gives_the_exponent(run, alpha, facts):
     _, receipt = _map(_TEN, [1] * 10, facts, run)
     assert receipt["tail_estimator"]["alpha_decimal"] == alpha
     assert generator.PAY_MAIN_EXPONENT == 3.429181
+
+
+def _documents_with_pay_on(monkeypatch):
+    """What the builder makes with the switch on, and the two files that turn it."""
+    references, selection = _switch()
+    changed = {"precal_references": references, "reference_selection": selection}
+    read = builder.read
+    monkeypatch.setattr(
+        builder,
+        "read",
+        lambda name: copy.deepcopy(changed[name]) if name in changed else read(name),
+    )
+    made = {
+        name.removesuffix(".json"): value for name, value in builder.documents().items()
+    }
+    return {**changed, **made}
+
+
+def _compose(documents):
+    """Compose the real spec with these documents, as a build would."""
+    spec = load_transport_spec("be")
+    for name, value in documents.items():
+        spec["resources"][name] = value
+        spec["resource_hashes"][name] = hashlib.sha256(
+            canonical_json(value)
+        ).hexdigest()
+    nodes = documents["transport_graph"]["nodes"]
+    read = {
+        (item["entity"], column)
+        for row in nodes
+        for item in row.get("inputs", ())
+        for column in item["columns"]
+    }
+    made = {
+        (item["entity"], item["column"])
+        for row in nodes
+        for item in row.get("outputs", ())
+        if not item.get("rewrite")
+    }
+    # Every donor column that isn't a number of euros or a seed.
+    dtypes = {
+        "age": "int64",
+        "sex": "string",
+        "education_enrollment": "string",
+        "has_disability": "bool",
+        "partner_person_id": "Int64",
+        "parent_1_person_id": "Int64",
+        "parent_2_person_id": "Int64",
+        "source_household_id": "string",
+        "family_benefit_unit_head_person_id": "int64",
+    }
+    bindings = spec["resources"]["axiom_rules_bindings"]["bindings"]
+    return compose_transport_graph(
+        spec,
+        TransportGraphConfig(
+            engine_refs={row["id"]: f"test:{row['id']}" for row in bindings},
+            create_outputs=tuple(
+                Owned(entity, column, dtypes.get(column, "float64"))
+                for entity, column in sorted(read - made)
+            ),
+        ),
+    )
+
+
+def test_the_enabled_graph_maps_pay_on_the_annual_bands(monkeypatch, facts):
+    """The map as composed: its own selectors, its own edge, then the kernel."""
+    graph = _compose(_documents_with_pay_on(monkeypatch))
+    mapped_by = graph.node("be.earnings.map")
+    packaged = (builder.BE / "earnings_bands.json").read_bytes()
+    assert mapped_by.params["bands_sha256"] == hashlib.sha256(packaged).hexdigest()
+    bands = json.loads(mapped_by.params["bands"])["bands"]
+    assert [row["upper"] for row in bands] == [22_410, 33_615, 44_820, 67_230, None]
+    (surface,) = mapped_by.artifact_inputs
+    assert (surface.name, surface.producer, surface.artifact, surface.type) == (
+        "surface",
+        "be.facts.precal",
+        "surface",
+        TARGET_SURFACE_TYPE,
+    )
+    producer = graph.node(surface.producer)
+    active = {
+        row["name"]
+        for row in json.loads(producer.params["references"])["target_references"]
+        if row["metadata"].get("activation_status") == "active"
+    }
+    assert {row["reference"] for row in bands} <= active
+    mapped, _ = _map(_TEN, [1] * 10, facts, params=dict(mapped_by.params))
+    assert np.round(mapped, 2).tolist() == [
+        *(22994.18, 26422.14, 29850.10, 33278.06, 37021.81),
+        *(40799.98, 44578.16, 52948.41, 61632.69, 78628.02),
+    ]
+
+
+def _cents_also_write_pay(nodes):
+    nodes[1]["outputs"].append(copy.deepcopy(nodes[0]["outputs"][0]))
+
+
+def _map_writes_nothing(nodes):
+    nodes[0]["outputs"].clear()
+
+
+@pytest.mark.parametrize("change", [_cents_also_write_pay, _map_writes_nothing])
+def test_only_the_map_may_write_pay(monkeypatch, change):
+    nodes = builder.pay_nodes(True)
+    assert nodes[0]["outputs"][0]["rewrite"] is True
+    change(nodes)
+    monkeypatch.setattr(builder, "pay_nodes", lambda released: nodes)
+    with pytest.raises(ValueError, match="Only be.earnings.map may write person.emp"):
+        _documents_with_pay_on(monkeypatch)

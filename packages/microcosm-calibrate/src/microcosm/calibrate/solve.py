@@ -625,11 +625,11 @@ def _cached_transpose_product():
         @staticmethod
         def forward(ctx, weights, operator):
             ctx.operator = operator
-            return operator.matrix @ weights
+            return torch.mv(operator.matrix, weights.squeeze(1)).unsqueeze(1)
 
         @staticmethod
         def backward(ctx, grad):
-            return ctx.operator.transpose @ grad, None
+            return torch.mv(ctx.operator.transpose, grad.squeeze(1)).unsqueeze(1), None
 
     return CachedTransposeProduct
 
@@ -643,6 +643,23 @@ class _CachedTransposeCSR:
     lifetime, one more copy of ``A``'s nonzeros. ``A`` must not change after
     construction and gets no gradient. It carries the ``shape``, ``layout``
     and ``@`` that :func:`_apply_constraint` and the solve read.
+
+    ``@`` takes only the ``(records, 1)`` column that :func:`_apply_constraint`
+    passes to every sparse operator, plain or cached, and returns a
+    ``(targets, 1)`` column, which must not be changed in place. Both
+    multiplies take the column as a vector (``torch.mv``), which on macOS
+    arm64 is over ten times faster than torch's sparse product with a
+    one-column matrix.
+
+    Where torch has no MKL, as on macOS arm64, the results have the one-column
+    product's bytes, except that a row whose nonzero sum underflows to a
+    negative zero comes out as a positive zero. Where torch multiplies through
+    Intel's MKL library, as on Linux x86_64, the two products call different
+    MKL routines, which add a row's terms in different orders. Calibrated
+    weights then move in their last bits, and in the repository's tests loss
+    histories move by at most 1e-5 of their largest value: late entries, near
+    the optimum, move in about their fourth significant digit (about 1e-7).
+    Anthony accepted that on 2026-12-22 (#2264).
     """
 
     def __init__(self, matrix: torch.Tensor) -> None:
@@ -662,9 +679,9 @@ def _torch_constraint_matrix(matrix) -> torch.Tensor | _CachedTransposeCSR:
     problems, fatal at national scale (3,704 x 75k is ~1.1 GB; a 3M-record
     pool would need ~44 GB). Above :data:`_SPARSE_MIN_CELLS` cells and below
     :data:`_SPARSE_DENSITY_CUTOFF` density, the scipy CSR converts directly
-    to a torch sparse-CSR tensor and every epoch runs SpMM instead; autograd
-    flows to the dense weight operand through a transpose built once
-    (:class:`_CachedTransposeCSR`).
+    to a torch sparse-CSR tensor and every epoch runs a sparse
+    matrix-times-vector product instead; autograd flows to the dense weight
+    operand through a transpose built once (:class:`_CachedTransposeCSR`).
     """
 
     import torch

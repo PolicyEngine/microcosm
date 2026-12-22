@@ -1,25 +1,16 @@
-#!/usr/bin/env python
-"""Report Belgium's donor money by donor half, with the #2105 check.
+"""Total Belgium's donor money by donor half, with the #2105 check.
 
-Runs the Belgian graph as far as ``be.money.normalize`` (or resumes a stored
-run) and writes each money column's weighted total, positive and negative
-parts, and people with an amount, split by ``donor_support_stratum``. It then
-gives the share held by children and by likely dependents. Report-only: it
-binds nothing, reads no Belgian total, and belongs in the run tree.
-
-    uv run python tools/report_be_money.py --out <run> \\
-        --source NAME=PATH ... --output <run>/be-money.json
+``frame_report`` takes a built Belgian frame. For each money column it gives the
+weighted total, positive and negative parts, and people with an amount, split by
+``donor_support_stratum``. For person columns it gives the same amounts for
+children and for likely dependents. Report-only: it binds nothing, reads no
+Belgian total and writes no file. It has no command yet.
 """
 
 from __future__ import annotations
 
-import argparse
-import json
-from pathlib import Path
-
 import numpy as np
 
-NODE = "be.money.normalize"
 STRATUM = "donor_support_stratum"
 PAY = "employment_income"
 PEOPLE_LABEL = (
@@ -131,53 +122,3 @@ def frame_report(frame, columns):
         frame.weights_for("household").values,
         {**columns, "person": [PAY, *columns["person"]]},
     )
-
-
-def main(argv=None):
-    from microcosm.build.transport.cli import (
-        _contained_store_root,
-        _run,
-        _source_argument,
-        prepare_transport_build,
-        through,
-    )
-    from microcosm.build.transport.compose import load_transport_spec
-    from microcosm.graph import compile_graph
-    from microcosm.graph.store import ContentStore
-
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--source", type=_source_argument, action="append", default=[])
-    parser.add_argument("--resume", choices=("auto", "require"), default="auto")
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args(argv)
-    spec = load_transport_spec("be")
-    root = _contained_store_root(args.out.resolve())
-    prepared = prepare_transport_build(
-        spec,
-        sources={name: path.resolve() for name, path in args.source},
-        inventory_store=root,
-        resume=args.resume,
-    )
-    graph = through(prepared.graph, NODE)
-    version = compile_graph(graph).versions[NODE]
-    manifest = _run(
-        graph,
-        prepared.registry,
-        prepared.sources,
-        ContentStore(root, codecs=prepared.registry.codecs),
-        args.resume,
-        retain_populations=(version,),
-    )
-    report = frame_report(
-        manifest.population(version),
-        spec["resources"]["money_normalization"]["columns"],
-    )
-    report["spec_resource_hashes"] = dict(spec["resource_hashes"])
-    args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
-    print(f"wrote {args.output}")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -28,6 +28,7 @@ from microcosm.build.us_runtime.chronicle_feed import (
     load_us_chronicle_feed,
     us_chronicle_feed_scope_sha256,
 )
+from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
 from test_support.git_repositories import NO_BACKGROUND_MAINTENANCE
 from test_support.paths import paths_for
 
@@ -35,7 +36,7 @@ _TEST_PATHS = paths_for("microcosm-build")
 
 _ROOT = _TEST_PATHS.repository
 _CHRONICLE_COMMIT = "b3e7b412fafea1b480a7741db7e59079f85ea02f"
-_FACTS_SHA256 = "cff73fb0f2caab31e68c05b13b24a802f83dc5342258697c70c6866aee921817"
+_FACTS_SHA256 = "7aaf816be21616f6e96f5d9f5ea314616be84c1547b76522739b4a1c51779a23"
 _SCHEMA_SHA256 = "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970"
 
 
@@ -58,7 +59,7 @@ def test_pin_records_the_rebuilt_bare_feed() -> None:
     assert pin.source_repo == "PolicyEngine/chronicle"
     assert pin.source_commit == _CHRONICLE_COMMIT
     assert pin.scope == "us_fiscal_targets"
-    assert pin.fact_row_count == 83816
+    assert pin.fact_row_count == 84224
     assert pin.facts_sha256 == _FACTS_SHA256
     assert pin.consumer_fact_schema_versions == ("chronicle.consumer_fact.v5",)
     assert pin.consumer_fact_schema_sha256 == _SCHEMA_SHA256
@@ -272,8 +273,9 @@ def test_scope_names_every_pinned_pair_once() -> None:
     # AGI classes from $100,000 up, the 437 ACS S0101 district age record sets
     # and the ACS B11001 district households record set. The re-pin to
     # Chronicle b3e7b412 (microcosm#2147) keeps the pairs: its new rows are in
-    # record sets already in the scope.
-    assert len(scope["pairs"]) == 1200 == raw["pair_count"]
+    # record sets already in the scope. At that commit microcosm#297 adds
+    # 51 ACS S1501 state attainment pairs.
+    assert len(scope["pairs"]) == 1251 == raw["pair_count"]
     # 62 package runs, plus the B4923C package in its three years (#454),
     # plus the six packages/ed_fsa packages at build year 2026 (#1074). The
     # move to tax year 2023 took six TY2022 runs out and five TY2023 runs in,
@@ -282,7 +284,8 @@ def test_scope_names_every_pinned_pair_once() -> None:
     # SSA Table 5.J1 and the two HUD packages at 2024, the two FNS packages at
     # 2025 (microcosm#1760). The two ACS district packages joined at 2024
     # (microcosm#1731); the AGI classes are in the district file's 2023 run.
-    assert sum(len(p) for p in scope["runs"].values()) == 79
+    # The ACS S1501 package adds one run at 2024 (microcosm#297).
+    assert sum(len(p) for p in scope["runs"].values()) == 80
     assert set(scope["runs"]) == {
         2020,
         2021,
@@ -309,6 +312,29 @@ def test_scope_names_every_pinned_pair_once() -> None:
         "tax_year",
     }
     assert raw["rule"].strip()
+
+
+def test_s1501_scope_keeps_only_age_25_plus_in_the_50_states_and_dc() -> None:
+    scope = _us_resource("chronicle_feed_scope.json")
+    package = "packages/census/acs_s1501_state_2024"
+    prefix = "census_acs.acs1_2024.s1501.state_attainment_25_plus"
+    pairs = [
+        pair
+        for pair in scope["pairs"]
+        if ".s1501." in pair["record_set_id"] or pair["package"] == package
+    ]
+    assert len(pairs) == 51
+    assert pairs == [
+        {
+            "record_set_id": f"{prefix}.{fips}",
+            "period_type": "calendar_year",
+            "period_value": "2024",
+            "package_id": "census-acs-s1501-state-attainment-2024",
+            "package": package,
+            "build_year": 2024,
+        }
+        for fips in sorted(US_STATE_FIPS_TO_POSTAL)
+    ]
 
 
 @pytest.mark.parametrize(

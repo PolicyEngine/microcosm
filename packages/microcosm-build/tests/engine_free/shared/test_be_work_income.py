@@ -160,6 +160,12 @@ def test_switch_on_says_who_set_the_income_defaults(merged):
         text, packaged = merged[f"{resource}.json"][key], READ(resource)[key]
         assert text.endswith(f": {packaged}"), (resource, key)
         assert "three income" in text.removesuffix(packaged), (resource, key)
+    made, packaged = merged["axiom_rules_bindings.json"], READ("axiom_rules_bindings")
+    for block, key in (("rulespec", "verification"), ("input_surface", "notes")):
+        text = made[block][key]
+        assert text.endswith(f": {packaged[block][key]}"), (block, key)
+        assert "three income modules" in text.removesuffix(packaged[block][key])
+        assert {**made[block], key: None} == {**packaged[block], key: None}
 
 
 def test_the_graph_says_pay_waits_only_while_it_does(merged):
@@ -248,6 +254,43 @@ def _set_year(income):
     income["periods"] = {
         "2026": {"kind": "calendar_year", "start": "2026-01-01", "end": "2026-12-31"}
     }
+
+
+def _check_suppliers(documents):
+    builder.validate_other_bindings(
+        documents["transport_graph.json"],
+        documents["axiom_rules_bindings.json"],
+        documents["axiom_input_closure.json"],
+    )
+
+
+def test_only_the_encoder_may_supply_a_household_default(merged):
+    """No bound output reads these, so only this check would see a wrong value."""
+    _check_suppliers(merged)
+    names = [
+        row["input"]
+        for row in _income_file()["entries"]
+        if row["entity"] == "Household"
+    ]
+    assert len(names) == 11 and "belgium_pit_spouse_a_taxable_income" in names
+    for name in names:
+        made = deepcopy(merged)
+        nodes = _nodes(made)
+        outputs, flags = nodes["be.encode.work"]["outputs"], nodes["be.work.flags"]
+        (moved,) = (item for item in outputs if item["column"] == name)
+        assert moved["entity"] == "household"
+        outputs.remove(moved)
+        with pytest.raises(ValueError, match=f"{name} needs exactly one supplier"):
+            _check_suppliers(made)
+        # EUR 42 from another node, where the closure declares a default of zero.
+        declaration = json.loads(flags["params"]["declaration"])
+        declaration["columns"].append(
+            {"entity": "household", "column": name, "expression": 42.0}
+        )
+        flags["params"]["declaration"] = canonical_json(declaration).decode()
+        flags["outputs"].append(moved)
+        with pytest.raises(ValueError, match=f"{name} comes from be.work.flags"):
+            _check_suppliers(made)
 
 
 @pytest.mark.parametrize(

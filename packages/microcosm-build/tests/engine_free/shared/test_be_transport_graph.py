@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from microcosm.build.money_normalization import validate_money_normalization
 from microcosm.build.spec_engine import load_yaml12_file
 from microcosm.build.transport.cli import through
 from microcosm.build.transport.compose import (
@@ -985,6 +986,11 @@ def test_documents_follow_the_policy_year(packaged_documents, monkeypatch):
     }
     assert changed == {"be.family_benefits.selectors", "be.export.prepare"}
     assert _node(graph, "be.export.prepare")["params"]["time_period"] == 2026
+    for document, year in ((packaged, 2025), (graph, 2026)):
+        (status,) = [
+            text for text in document["pending_outputs"] if "are normalized to" in text
+        ]
+        assert f"are normalized to {year} euros inside the build only." in status
     builder.check_family_benefit_geography(graph)
 
 
@@ -998,6 +1004,24 @@ def test_money_aged_to_another_year_is_refused(monkeypatch):
     builder.validate_money(graph, money, aging, 2025)
     with pytest.raises(ValueError, match="cy2025_observed doesn't cover 2026"):
         builder.validate_money(graph, money, aging, 2026)
+
+
+def test_a_factor_chosen_through_a_profile_is_refused():
+    graph, money = _read("transport_graph"), _read("money_normalization")
+    # This factor carries the wrong purpose, so choosing it must never pass.
+    unfit = "rsz_ordinary_remuneration_cy2024_to_cy2025_observed"
+    money["factor_profile"] = {
+        "dimension": "money_factor",
+        "profiles": ["central"],
+        "central_profile": "central",
+    }
+    for entry in money["index_family_factors"].values():
+        if entry.pop("factor_id", None) is not None:
+            entry["factors"] = {"central": unfit}
+    # The shared schema accepts the file, so only the builder can refuse it.
+    validate_money_normalization(deepcopy(money))
+    with pytest.raises(ValueError, match="not chosen through a factor profile"):
+        builder.validate_money(graph, money, _read("reference_aging"), 2025)
 
 
 def _money_reads(graph):
@@ -1032,6 +1056,91 @@ def test_calibration_and_export_nodes_never_read_money(
     with pytest.raises(ValueError) as error:
         _money_reads(graph)
     assert str(error.value) == f"{node_id} {message} {entity}.{column}."
+
+
+@pytest.mark.parametrize(
+    ("column", "message"),
+    [
+        ("employment_income", "reads money column"),
+        ("employment_income_cents", "reads money column"),
+        ("public_pension_income", "reads money column"),
+        ("interest_income", "reads money column"),
+        ("rental_income", "reads barred money column"),
+    ],
+)
+def test_a_node_that_only_rewrites_money_still_reads_it(column, message):
+    # The executor gives a kernel the old values of every column it rewrites,
+    # so the node reads money that its inputs don't name.
+    output = builder.owned("person", column, "float64")
+    node = builder.node(
+        "toy.map",
+        "transport.quantile_map@1",
+        population=builder.FAMILY_BENEFITS,
+        inputs=[builder.slice_("person", ("age",))],
+        outputs=[output],
+    )
+    graph = _read("transport_graph")
+    graph["nodes"].append(node)
+    _money_reads(graph)
+    output["rewrite"] = True
+    with pytest.raises(ValueError) as error:
+        _money_reads(graph)
+    assert str(error.value) == f"be.toy.map {message} person.{column}."
+
+
+@pytest.mark.parametrize(
+    "node_id", [row["id"] for row in _read("transport_graph")["nodes"]]
+)
+def test_no_node_may_declare_materialized_expand_outputs(node_id):
+    # Even an empty list is refused, so no node can start to use the parameter.
+    graph = _read("transport_graph")
+    params = _node(graph, node_id).setdefault("params", {})
+    params["materialized_expand_outputs"] = []
+    with pytest.raises(ValueError) as error:
+        _money_reads(graph)
+    assert str(error.value) == (
+        f"{node_id} declares a materialized_expand_outputs parameter."
+    )
+
+
+def test_a_named_money_reader_may_not_claim_materialized_outputs(monkeypatch):
+    # The executor gives a kernel the old values of the columns it claims here,
+    # though the node lists them as neither inputs nor rewrites.
+    pay = ("person", "employment_income")
+    monkeypatch.setitem(builder.MONEY_READERS, "be.toy.map", {pay})
+    node = builder.node(
+        "toy.map",
+        "transport.quantile_map@1",
+        population=builder.FAMILY_BENEFITS,
+        outputs=[builder.owned(*pay, "float64")],
+    )
+    graph = _read("transport_graph")
+    graph["nodes"].append(node)
+    _money_reads(graph)
+    node["params"] = {"materialized_expand_outputs": ["person.employment_income"]}
+    with pytest.raises(ValueError, match=r"be\.toy\.map declares a materialized_"):
+        _money_reads(graph)
+
+
+def test_a_named_reader_may_rewrite_only_the_money_it_is_named_for(monkeypatch):
+    pay = ("person", "employment_income")
+    monkeypatch.setitem(builder.MONEY_READERS, "be.toy.map", {pay})
+    node = builder.node(
+        "toy.map",
+        "transport.quantile_map@1",
+        population=builder.FAMILY_BENEFITS,
+        outputs=[{**builder.owned(*pay, "float64"), "rewrite": True}],
+    )
+    graph = _read("transport_graph")
+    graph["nodes"].append(node)
+    _money_reads(graph)
+    node["outputs"].append(
+        {**builder.owned("person", "interest_income", "float64"), "rewrite": True}
+    )
+    with pytest.raises(
+        ValueError, match=r"be\.toy\.map reads money column person\.interest_income"
+    ):
+        _money_reads(graph)
 
 
 def test_a_listed_money_reader_must_run_after_calibration(monkeypatch):
