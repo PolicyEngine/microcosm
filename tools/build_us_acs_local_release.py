@@ -243,6 +243,9 @@ from microcosm.build.us_runtime.acs_local_auto_loans import (
 from microcosm.build.us_runtime.acs_local_coverage_anchors import (
     ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS,
 )
+from microcosm.build.us_runtime.acs_local_dependent_income import (
+    ACS_LOCAL_DEPENDENT_INCOME_COLUMNS,
+)
 from microcosm.build.us_runtime.acs_local_esi_premiums import (
     ACS_LOCAL_ESI_PREMIUM_GATE_HOUSEHOLD_COLUMNS,
     ACS_LOCAL_ESI_PREMIUM_GATE_PERSON_COLUMNS,
@@ -10632,6 +10635,29 @@ def finalize_reviewed_limitations(
                 "Medicaid states and every shortfall and excess are "
                 "reported, not failed. The consumer export applies the "
                 "recorded assignment and must reproduce its digest."
+            ),
+            "calibration_blocker": False,
+        },
+        {
+            "id": "acs_dependent_income_set_to_answers",
+            "status": "reviewed_modeling_decision",
+            "affected_spines": ["acs_2024_1yr"],
+            "columns": list(ACS_LOCAL_DEPENDENT_INCOME_COLUMNS),
+            "reason": (
+                "ACS dependents aged 15 and over report their own investment "
+                "and retirement totals. R1 uses positive tax draws to split "
+                "INTP and RETP. With no positive draw it assigns the answer "
+                "to taxable interest or a taxable private pension by convention. "
+                "An investment loss goes to rent. Adjusted OIP caps alimony "
+                "and miscellaneous income because it also includes benefits "
+                "and child support. SEMP already includes business and farm "
+                "earnings. The ACS does not ask about capital gains, so "
+                "dependents' capital gains are zero, including losses."
+            ),
+            "treatment": (
+                "R1 clears additional business draws, tax items outside the "
+                "survey and business flags. The acs_local_dependent_income_signal "
+                "gate checks the answers and zeros before staging export."
             ),
             "calibration_blocker": False,
         },

@@ -1271,12 +1271,21 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "acs_immigration_status_method",
         "acs_work_disability_inputs",
         "acs_local_ssi_medicaid_take_up",
+        "acs_dependent_income_set_to_answers",
         "acs_spm_unit_adult_nonrelatives",
         "acs_snap_receipt_anchor",
         "acs_household_vehicle_value_default",
     ):
         assert required in by_id, required
         assert by_id[required]["calibration_blocker"] is False
+    dependent = by_id["acs_dependent_income_set_to_answers"]
+    assert dependent["status"] == "reviewed_modeling_decision"
+    assert dependent["affected_spines"] == ["acs_2024_1yr"]
+    assert dependent["columns"] == list(module.ACS_LOCAL_DEPENDENT_INCOME_COLUMNS)
+    assert "short_term_capital_gains" in dependent["columns"]
+    assert "employment_income_before_lsr" not in dependent["columns"]
+    assert "dependents' capital gains are zero" in dependent["reason"]
+    assert "acs_local_dependent_income_signal" in dependent["treatment"]
     # microcosm#1023: adult nonrelatives' own SPM units are a reviewed method.
     spm_units = by_id["acs_spm_unit_adult_nonrelatives"]
     assert spm_units["status"] == "reviewed_modeling_decision"

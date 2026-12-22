@@ -226,6 +226,15 @@ sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sy
   and the ACS `FS` answer (microcosm#1712). It checks the donor's
   `receives_snap` in its first minutes, and the summary carries the call's
   receipt (`acs_local_snap_asset_predictors`). This needs no flag either.
+- After the tax and asset draws, R1 sets ACS dependents' investment and
+  retirement totals from age 15 to their own answers. It caps alimony and
+  miscellaneous income at adjusted other income, removes business income
+  already counted in self-employment and sets capital gains and other
+  unasked tax items to zero. The step uses no random numbers. Household
+  totals can still change later car-loan and SNAP take-up results. Check
+  `acs_local_dependent_income` and `acs_local_dependent_income_gate` in the
+  summary. Expect zero people in `under_15_cleared` because the transfers
+  already clear those draws. A failed gate stops staging before export.
 
 ### Step 2: the two checks
 
