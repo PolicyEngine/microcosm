@@ -137,6 +137,9 @@ from microcosm.build.us_runtime.relationship_inputs import (
     US_UNMARRIED_PARTNER_FLAG,
 )
 from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
+from microcosm.build.us_runtime.ssdi_medicare_months import (
+    US_SSDI_MEDICARE_MONTHS_OUTPUT_COLUMNS,
+)
 from microcosm.build.us_runtime.support_provenance import BASE_ASEC_SUPPORT_CHANNEL
 from microcosm.frame import Frame
 
@@ -345,6 +348,9 @@ def build_optional_acs_multispine(
     before any mapping or transfer; its receipt is
     ``provenance["acs_local_spm_units"]``. The default keeps the loader's one
     SPM unit per ACS household, which the pool lane still uses.
+    Where ``base`` carries ``months_receiving_social_security_disability``
+    (microcosm#876), every ACS row gets 0 months, and
+    ``provenance["zeroed_acs_person_columns"]`` names the column.
 
     Large intermediate frames are released as soon as the next stage has
     materialized its own frame.  This cannot make the final dense pool small,
@@ -891,6 +897,20 @@ def build_optional_acs_multispine(
     ]
     if dropped_base_columns:
         pool_options["dropped_base_person_columns"] = dropped_base_columns
+    # The disability months come from ASEC reports of Medicare and Social Security
+    # (microcosm#876), so the national stage gives every ACS row 0. No ACS
+    # transfer fills the column either, so a base that carries it would leave every
+    # ACS row blank. A base without it leaves the column off both spines.
+    zeroed_acs_columns = [
+        column
+        for column in US_SSDI_MEDICARE_MONTHS_OUTPUT_COLUMNS
+        if column in base_person.columns
+    ]
+    if zeroed_acs_columns:
+        zeros = np.zeros(transferred_frame.n("person"), dtype=np.int64)
+        transferred_frame = transferred_frame.with_columns(
+            "person", **dict.fromkeys(zeroed_acs_columns, zeros)
+        )
     pooled = with_optional_acs_spine(base, transferred_frame, **pool_options)
     del transferred_frame
     esi_anchor = None
@@ -961,6 +981,8 @@ def build_optional_acs_multispine(
         provenance["hours_modeled_completion"] = modeled_hours
     if dropped_base_columns:
         provenance["dropped_base_person_columns"] = dropped_base_columns
+    if zeroed_acs_columns:
+        provenance["zeroed_acs_person_columns"] = zeroed_acs_columns
     if esi_premium_donor_factory is not None:
         provenance["fit_configuration"]["esi_premium_donor_channel"] = esi_donor_channel
         provenance["local_esi_premiums"] = _json_ready_mapping(

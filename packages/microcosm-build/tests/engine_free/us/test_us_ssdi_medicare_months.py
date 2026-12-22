@@ -1,6 +1,10 @@
 """National Medicare disability months on synthetic survey and tax support."""
 
 import ast
+import importlib.util
+import json
+from importlib.resources import files
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -55,6 +59,9 @@ def _months(frame):
         ("age", [64, 65]),
         ("age", [20, 19]),
         ("SS_VAL", [1, 0]),
+        # A missing amount is no report, as in the CPS-carried producer.
+        ("SS_VAL", [1, np.nan]),
+        ("SS_VAL", ["1", None]),
         ("social_security_disability", [1, 0]),
         ("MCARE", [1, 2]),
         ("MCARE", [1, 0]),
@@ -146,8 +153,19 @@ def test_invalid_mcare_on_an_asec_copy(bad):
         us.with_us_ssdi_medicare_months(frame)
 
 
-@pytest.mark.parametrize("column", ["age", "SS_VAL", "social_security_disability"])
-@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize(
+    "column,bad",
+    [
+        *(
+            (column, bad)
+            for column in ("age", "SS_VAL", "social_security_disability")
+            for bad in (np.inf, -np.inf, "unreadable")
+        ),
+        # Only SS_VAL may be missing.
+        ("age", np.nan),
+        ("social_security_disability", np.nan),
+    ],
+)
 def test_nonfinite_input_on_an_asec_copy(column, bad):
     frame = _frame(person_support_clone_index=[0, 2], **{column: [40, bad]})
     with pytest.raises(ValueError, match=column):
@@ -165,10 +183,26 @@ def test_acs_values_are_outside_the_asec_source_checks():
     assert _months(frame) == [24, 0]
 
 
-def test_no_assignments_is_an_error_even_with_a_positive_acs_row():
-    frame = _frame(person_support_channel=["asec", "acs"], MCARE=[2, 1])
-    with pytest.raises(ValueError, match="24 months"):
-        us.with_us_ssdi_medicare_months(frame)
+def test_a_sample_with_nobody_who_qualifies_gets_zeros():
+    # One person over 65 with Medicare, one younger person with a disability
+    # benefit and no Medicare yet, and one ACS row that meets every other test.
+    frame = _frame(
+        3,
+        person_support_channel=["asec", "asec", "acs"],
+        age=[70, 50, 50],
+        MCARE=[1, 2, 1],
+    )
+    result, totals = us.with_us_ssdi_medicare_months(frame)
+    months = result.table("person")[_OUTPUT]
+    assert pd.api.types.is_integer_dtype(months)
+    assert months.tolist() == [0, 0, 0]
+    nobody = {"records": 0, "weighted": 0.0}
+    assert totals == {
+        "assigned": nobody,
+        "by_support_channel": {"acs": nobody, "asec": nobody},
+        "no_reported_social_security_weighted": 0.0,
+        "excluded_by_age_floor": nobody,
+    }
 
 
 def test_recomputes_stale_months_and_preserves_other_columns_and_weights():
@@ -214,8 +248,55 @@ def test_manifest_runs_the_national_person_stage():
     assert result[_OUTPUT].tolist() == [24, 0]
 
 
-def test_national_release_requires_the_column():
+def _generated_coverage_columns():
+    path = (
+        paths_for("microcosm-build").repository
+        / "tools/build_us_release_input_coverage_manifest.py"
+    )
+    spec = importlib.util.spec_from_file_location("coverage_generator", path)
+    generator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(generator)
+    return generator.build_manifest()["columns"]
+
+
+def test_a_full_national_build_without_a_24_fails_the_release_coverage_check():
     assert _OUTPUT in us.POST_REFERENCE_ECPS_REQUIRED_INPUTS
+    # The generator can still file a listed input as a reviewed gap, so read the
+    # status it writes.
+    status = _generated_coverage_columns()[_OUTPUT]["status"]
+    assert status == "required"
+    manifest = us.ReleaseInputCoverageManifest(
+        reference={}, columns=(us.ReleaseInputColumn(_OUTPUT, status),)
+    )
+    engine = SimpleNamespace(default_values=lambda names: dict.fromkeys(names, 0))
+
+    def coverage(frame):
+        return us.us_release_input_coverage_gate(frame, engine, manifest=manifest)
+
+    dropped = coverage(_frame())
+    assert not dropped.passed
+    assert f"{_OUTPUT}: required eCPS input column is absent" in dropped.failures[0]
+
+    all_zero, _ = us.with_us_ssdi_medicare_months(_frame(MCARE=2))
+    assert all_zero.table("person")[_OUTPUT].eq(0).all()
+    defaulted = coverage(all_zero)
+    assert not defaulted.passed
+    assert defaulted.failures[0].startswith(f"{_OUTPUT}: ")
+    assert defaulted.details["degenerate_required"] == [_OUTPUT]
+
+    populated, _ = us.with_us_ssdi_medicare_months(_frame(MCARE=[1, 2]))
+    assert coverage(populated).passed
+
+    # The check stops a full build. A sample may fail it, because the number of
+    # households can decide the result.
+    checks = json.loads(files("microcosm.build.us").joinpath("checks.json").read_text())
+    (entry,) = (
+        check
+        for check in checks["checks"]
+        if check["id"] == "us_national_release_input_coverage"
+    )
+    assert entry["criticality"] == "release_blocking"
+    assert entry["size_dependent"]["classification"] == "size_dependent"
 
 
 def test_builder_runs_once_unconditionally_after_the_medicare_gate():

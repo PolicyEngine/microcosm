@@ -41,8 +41,8 @@ _WAITING_MONTHS = 24
 # five-month wait before the 24 months make Medicare before 20 possible but rare.
 _MINIMUM_AGE = 20
 # The survey reports some disability benefits as retirement, including for people
-# under 62, who can't draw retirement benefits. When those are reclassified
-# (microcosm#1213, #1214), the weighted count below rises by roughly 0.5 million.
+# under 62, who can't draw retirement benefits. Reclassifying those benefits
+# (microcosm#1213, #1214) would raise the count below.
 
 
 def us_ssdi_medicare_months_stage_spec() -> SourceStageSpec:
@@ -97,22 +97,25 @@ def _derive_months(
 ) -> tuple[np.ndarray, pd.Series, np.ndarray, np.ndarray]:
     channels, asec, medicare = _asec_medicare_reports(person)
 
-    def finite(column: str) -> np.ndarray:
+    def finite(column: str, *, missing: float = np.nan) -> np.ndarray:
         values = pd.to_numeric(person[column], errors="coerce").to_numpy(
             dtype=float, na_value=np.nan
         )
+        values = np.where(person[column].isna(), missing, values)
         if not np.isfinite(values[asec]).all():
             raise ValueError(f"{column} must be finite on ASEC rows and their copies.")
         return values
 
     age = finite("age")
     ssdi = finite("social_security_disability")
-    reported = finite("SS_VAL") > 0
+    # A missing SS_VAL is no report, as in cps_carried and puf_support. Text that
+    # isn't a number still raises.
+    reported = finite("SS_VAL", missing=0.0) > 0
     candidate = medicare & (age < 65) & (ssdi > 0)
     old_enough = age >= _MINIMUM_AGE
+    # A small sample can hold nobody who qualifies, so all zeros is a valid result
+    # here. The release input coverage check fails a full build with no 24.
     assigned = candidate & old_enough & reported
-    if not assigned.any():
-        raise ValueError("No ASEC row or copy qualified for 24 months of SSDI.")
     return (
         np.where(assigned, _WAITING_MONTHS, 0),
         channels,
