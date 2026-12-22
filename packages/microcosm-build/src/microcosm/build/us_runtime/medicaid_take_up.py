@@ -68,6 +68,7 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.gates import GateResult
+from microcosm.build.ledger_cells import ALSO_GIVEN_BY_KEY
 from microcosm.build.source_runtime import SourceRuntimeConfig, run_source_stage
 from microcosm.build.us_runtime.take_up import (
     _SOURCE_IDENTITY_COLUMNS,
@@ -938,9 +939,9 @@ def _substituted_medicaid_enrollment_spec(
         f"{substitution.substitute_source_record_id}.medicaid_enrollment_substitution"
     )
     metadata = dict(template.metadata)
-    # Per-fact content-hash keys and the fact's own label describe the template
-    # state's row; drop them rather than stamp a neighbouring state's identity
-    # onto this one.
+    # Per-fact content-hash keys, the fact's own label and the other facts of
+    # its cell describe the template state's row; drop them rather than stamp a
+    # neighbouring state's identity onto this one.
     for per_fact_key in (
         "ledger_fact_key",
         "ledger_aggregate_fact_key",
@@ -948,6 +949,7 @@ def _substituted_medicaid_enrollment_spec(
         "ledger_legacy_fact_key",
         "ledger_fact_label",
         "diagnostic_target_label",
+        ALSO_GIVEN_BY_KEY,
     ):
         metadata.pop(per_fact_key, None)
     # Where the feed names the template's state, name this one instead, from the

@@ -761,6 +761,7 @@ def _labelled_state_spec(state_fips: str, state_name: str, value: float) -> Targ
         spec,
         metadata={
             **spec.metadata,
+            "ledger_cell_also_given_by": f"another row of {state_name}",
             "ledger_fact_label": f"{state_name} 2024-12 month count",
             "ledger_geography_name": state_name,
             "ledger_layout_groupby_value_label": state_name,
@@ -1004,6 +1005,7 @@ class TestReviewedSubstitutionRegister:
         assert spec.metadata["ledger_geography_name"] == "Rhode Island"
         assert spec.metadata["ledger_layout_groupby_value_label"] == "Rhode Island"
         assert "ledger_fact_label" not in spec.metadata
+        assert "ledger_cell_also_given_by" not in spec.metadata
         assert not any("California" in value for value in spec.metadata.values())
         # The template is untouched.
         assert template.hierarchy.geography.label == "California"
