@@ -117,6 +117,9 @@ the digests were recorded again. quantile-forest 1.5.0 then moved 22 of the
 1,200 farm rents, 23 of the 600 mortgage balances and 4 of the 600 HSA
 deductions by floating-point rounding alone (at most 4.4e-16 of the value,
 none between zero and non-zero), so they were recorded once more.
+scikit-learn 1.10.0 (microcosm#2239) computes the sign classifier's weighted
+bin edges with one call per column instead of one per edge; on the same code
+it gives the same tables as 1.9.1, so only the recorded versions moved.
 microcosm#2105 then cleared the farm rents and the estate flags of the
 fixture's people under 15 on export, which moves the person digest and no draw.
 QRF draws are bitwise reproducible only
@@ -124,9 +127,10 @@ within one platform (see ``docs/graph-qrf-cross-platform.md``), so the
 digests are kept per operating system and machine. The two
 ``*_reproduces_the_recorded_bytes`` tests run only where both the platform and
 the installed versions of the libraries that compute the draws
-(``_RECORDED_DEPENDENCIES``) match the recording, and skip elsewhere. Those
-versions must be the ones ``uv.lock`` holds, so a lock change that moves one of
-them fails here until the digests are recorded again. Only macOS arm64 is
+(``_RECORDED_DEPENDENCIES``) match, and skip elsewhere. Those versions must be
+the ones ``uv.lock`` holds, so a lock change that moves one of them fails here
+until the versions are recorded again, with the digests where the outputs
+move. Only macOS arm64 is
 recorded. Every other test runs on every platform.
 
 A change that is meant to move these outputs records new digests from its own
@@ -197,7 +201,9 @@ from test_support.microcosm_build.qrf_raw_priors import (
 
 #: ``table_bytes_digest`` of each output table, from ``transfer_acs_inputs``
 #: with scikit-learn 1.9.1 and quantile-forest 1.5.0 on this fixture, in memory
-#: and banked alike.
+#: and banked alike. They no longer match the current code on macOS arm64
+#: (microcosm#2210). On the same code scikit-learn 1.10.0 gives the tables
+#: that 1.9.1 gives (microcosm#2239).
 _RECORDED_DIGESTS: dict[tuple[str, str], dict[str, str]] = {
     ("Darwin", "arm64"): {
         "person": "b01028e55f2410eacbd196f1b967d89682d35015eb6f4d37be2dbf3adcf4079b",
@@ -206,12 +212,14 @@ _RECORDED_DIGESTS: dict[tuple[str, str], dict[str, str]] = {
     },
 }
 
-#: Versions of the libraries that compute the draws, on the recording.
+#: Versions of the libraries that compute the draws, which the digests are
+#: checked under: those ``uv.lock`` holds. The digests were recorded under
+#: scikit-learn 1.9.1 (see ``_RECORDED_DIGESTS``).
 _RECORDED_DEPENDENCIES = {
     "numpy": "2.4.6",
     "pandas": "3.0.3",
     "scipy": "1.17.1",
-    "scikit-learn": "1.9.1",
+    "scikit-learn": "1.10.0",
     "quantile-forest": "1.5.0",
 }
 

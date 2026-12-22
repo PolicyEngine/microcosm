@@ -89,8 +89,11 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # declares us/checks.json, and attested modules name it.
     # Caching the sparse constraint transpose in microcosm.calibrate.solve moves it
     # again through its attested bytes; no draw or solve changes.
+    # microcosm#2239's lock move to scikit-learn 1.10.0 moves it again through
+    # the seed protocol: each QRF seed site's rng_version names the installed
+    # scikit-learn.
     assert first.spec_sha256 == (
-        '746dd4c3738ec69d48892ef99843ea4a8c29265ad1f2f4b1d98d36cd0aafbbf5'
+        "27d25773fdfac9917fce5180a783f46bcad97c0a6f32ce46394acd3b89b7fdca"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

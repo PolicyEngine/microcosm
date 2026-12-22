@@ -9,9 +9,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.check_registry import check_bindings
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.uk_runtime import high_value_homes
-from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
 from microcosm.build.uk_runtime.high_value_home_gates import (
     HIGH_VALUE_HOME_SCOPE,
     high_value_home_benchmarks_gate,
@@ -266,12 +266,13 @@ def test_benchmarks_gate_keeps_a_suppressed_regions_gap_out_of_what_it_ships() -
 
 def test_gates_are_declared_diagnostic_bound_and_outside_the_release_contract() -> None:
     entries = {entry.id: entry for entry in load_country_spec("uk").gates.gates}
+    bindings = check_bindings("uk")
     for gate_id in uk_part_ids("local_diagnostic"):
         entry = entries[gate_id]
         assert entry.criticality == "diagnostic"
         assert entry.phase == "local_diagnostic.end"
-        assert entry.gate in UK_GATE_REGISTRY
-        binding = UK_GATE_REGISTRY[entry.gate]
+        assert entry.gate in bindings
+        binding = bindings[entry.gate]
         assert set(entry.parameters) <= binding.parameter_keys
         assert binding.required_artifacts(entry.parameters) == {
             "uk_high_value_home_evidence"

@@ -22,7 +22,6 @@ import pytest
 from microcosm.build import FitWeightRecord, GateResult
 from microcosm.build.gate_battery import EvidenceContext, ReducedBuild
 from microcosm.build.gates import UNWEIGHTED_KIND
-from microcosm.build.us_runtime.battery_bindings import us_gate_specs
 from microcosm.build.us_runtime.gate_enforcement import (
     current_gate_enforcement,
     us_part_manifest,
@@ -30,6 +29,7 @@ from microcosm.build.us_runtime.gate_enforcement import (
 from test_support.microcosm_build.us_gate_shadow import (
     gate_namespace,
     load_us_gate_tool,
+    part_check_specs,
     stand_in_gates,
 )
 
@@ -39,7 +39,8 @@ _LOCATION = "us_base_block_location"
 _AUDIT = "us_base_weights_audit"
 _MANIFEST = us_part_manifest("base")
 _ENTRIES = {entry.id: entry for entry in _MANIFEST.gates}
-_SPECS = {spec.check: spec for spec in us_gate_specs("base")}
+#: The spec of each check the part names, but the fit weight audit.
+_SPECS = part_check_specs("base")
 _LOCATION_ARTIFACTS = EvidenceContext(
     artifacts={
         "household": object(),
@@ -84,10 +85,10 @@ def _applies(base, args, entry) -> bool:
 def _evidence(entry) -> EvidenceContext:
     """Evidence of the right shape; the stand-in gates ignore its values."""
 
-    if entry.gate == "weights_audit":
+    if entry.gate == "us_weights_audit":
         records = [FitWeightRecord("us_puf_tax_detail_support", "design")]
         return EvidenceContext(artifacts={"fit_weight_records": records})
-    spec = _SPECS[entry.parameters["check"]]
+    spec = _SPECS[entry.gate]
     return EvidenceContext(
         frame=object() if spec.needs_frame else None,
         artifacts={key: object() for key in spec.artifact_keys},
@@ -115,11 +116,21 @@ def _pass_entries(base, args, *, before=None, skip=()) -> list[str]:
 
 def test_the_tool_keeps_every_gate_its_bindings_call(base) -> None:
     tool = vars(base)
-    names = {spec.gate.removeprefix("tool:") for spec in _SPECS.values()}
+    references = {spec.gate for spec in _SPECS.values()}
+    names = {
+        reference.removeprefix("tool:")
+        for reference in references
+        if reference.startswith("tool:")
+    }
     assert all(name in tool for name in names)
     assert len(base._BATTERY_GATE_FUNCTIONS) == len(names)
     assert {id(tool[name]) for name in names} == {
         id(gate) for gate in base._BATTERY_GATE_FUNCTIONS
+    }
+    # The one check that calls a function on its own module, not a tool
+    # global: the block draw's.
+    assert references - {f"tool:{name}" for name in names} == {
+        "microcosm.build.us_runtime.block_location:us_block_location_gate"
     }
 
 
@@ -163,7 +174,7 @@ def _fault_cases():
     return [
         pytest.param(entry_id, id=entry_id)
         for entry_id, entry in _ENTRIES.items()
-        if entry.gate == "stage_health"
+        if entry.gate in _SPECS
     ]
 
 
@@ -176,7 +187,7 @@ def test_an_injected_fault_stops_the_build_at_its_entry(
     stand_in_gates(monkeypatch, "base", base)
     args = _args(tmp_path, location="block_v1")
     entry = _ENTRIES[entry_id]
-    spec = _SPECS[entry.parameters["check"]]
+    spec = _SPECS[entry.gate]
     target, name = gate_namespace(base, spec.gate)
     line = f"{entry_id}: injected failure."
     failing = GateResult(name=spec.legacy_name, passed=False, failures=(line,))
@@ -242,7 +253,10 @@ def test_the_allow_flag_waives_a_location_failure_the_gate_measured(
     tmp_path, monkeypatch, base, allowed
 ) -> None:
     stand_in_gates(
-        monkeypatch, "base", base, failing={"geography_ladder", "block_location"}
+        monkeypatch,
+        "base",
+        base,
+        failing={"us_geography_ladder", "us_block_location"},
     )
     args = _args(
         tmp_path,
@@ -311,7 +325,7 @@ def test_only_a_full_build_cannot_go_on_without_an_entrys_outcome(
 def test_a_sample_build_still_stops_on_a_failed_gate(
     tmp_path, monkeypatch, base
 ) -> None:
-    stand_in_gates(monkeypatch, "base", base, failing={"pregnancy_signal"})
+    stand_in_gates(monkeypatch, "base", base, failing={"us_pregnancy_signal"})
     args = _args(tmp_path, asec_max_households=1_000)
     with base._armed_base_gate_battery(args):
         _pass_entries(base, args, before=_ENTRIES["us_base_pregnancy"])
@@ -380,7 +394,7 @@ def _sample_run(root, base) -> tuple[dict, str | None]:
     "failing",
     [
         pytest.param((), id="every_check_passes"),
-        pytest.param(("pregnancy_signal",), id="a_check_fails"),
+        pytest.param(("us_pregnancy_signal",), id="a_check_fails"),
     ],
 )
 def test_the_reduction_changes_no_outcome_of_the_base_checks(
@@ -411,7 +425,7 @@ def test_the_housing_hint_follows_a_housing_block(tmp_path, monkeypatch, base) -
     entry = _ENTRIES["us_base_housing_inputs_pre_clone"]
     with base._armed_base_gate_battery(args):
         _pass_entries(base, args, before=entry)
-        stand_in_gates(monkeypatch, "base", base, failing={entry.parameters["check"]})
+        stand_in_gates(monkeypatch, "base", base, failing={entry.gate})
         with pytest.raises(SystemExit) as stopped:
             base._battery_frame_gate(
                 entry.id, object(), hint=base._HOUSING_RESTORATION_HINT
@@ -516,7 +530,7 @@ def test_a_step_that_blocks_records_the_earlier_steps_outcomes(
         for entry_id in assembled:
             base._battery_gate(entry_id, _evidence(_ENTRIES[entry_id]))
         save()
-    stand_in_gates(monkeypatch, "base", base, failing={"qbi_inputs_signal"})
+    stand_in_gates(monkeypatch, "base", base, failing={"us_qbi_inputs_signal"})
     second = _args(tmp_path, stage="qbi_inputs")
     with pytest.raises(SystemExit, match=r"\[us_base_qbi_inputs\]"):
         with base._armed_stage_gate_battery(second, ("pre_clone_enrichment",)):

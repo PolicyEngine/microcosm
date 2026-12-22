@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from microcosm.build.gate_battery import EvidenceContext
-from microcosm.build.us_runtime.battery_bindings import us_gate_specs
+from microcosm.build.us_runtime.battery_bindings import US_CHECK_SPECS
 from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 from test_support.microcosm_build.us_gate_shadow import stand_in_gates
 
@@ -67,7 +67,6 @@ def pass_national_phases_before(
 
     manifest = us_part_manifest(NATIONAL_PART)
     earlier = manifest.phases[: manifest.phases.index(phase)]
-    specs = {spec.check: spec for spec in us_gate_specs(NATIONAL_PART)}
     conditions = release._national_gate_conditions(args)
     evaluated: list[str] = []
     with pytest.MonkeyPatch.context() as monkeypatch:
@@ -79,7 +78,7 @@ def pass_national_phases_before(
                     and not conditions[entry.applies_when.condition]
                 ):
                     continue
-                spec = specs[entry.parameters["check"]]
+                spec = US_CHECK_SPECS[entry.gate]
                 release._national_gate(
                     entry.id,
                     EvidenceContext(

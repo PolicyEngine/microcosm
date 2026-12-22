@@ -102,6 +102,7 @@ from microcosm.build.calibration_epoch_telemetry import (
     calibration_epoch_stride,
     forwards_calibration_epoch,
 )
+from microcosm.build.check_registry import check_bindings
 from microcosm.build.gate_battery import (
     EvidenceContext,
     GateBatteryBlockedError,
@@ -251,7 +252,6 @@ from microcosm.build.us_runtime import (
     us_farm_business_income_signal_gate,
     us_fiscal_target_exclusion_receipt,
     us_form_4952_election_signal_gate,
-    us_hours_worked_signal_gate,
     us_housing_inputs_signal_gate,
     us_immigration_composition_gate,
     us_infant_support_signal_gate,
@@ -345,9 +345,8 @@ from microcosm.build.us_runtime.acs_release_predictors import (
 )
 from microcosm.build.us_runtime.battery_bindings import (
     GATE_RETURN_VALUE,
+    US_CHECK_SPECS,
     GateReturnValue,
-    us_gate_registry,
-    us_gate_specs,
 )
 from microcosm.build.us_runtime.block_location import (
     POPULACE_BLOCK_LADDER_SHA256_ATTR,
@@ -20998,7 +20997,6 @@ _NATIONAL_GATE_BATTERY_CALLS = (
     us_esi_premiums_signal_gate,
     us_farm_business_income_signal_gate,
     us_form_4952_election_signal_gate,
-    us_hours_worked_signal_gate,
     us_housing_inputs_signal_gate,
     us_immigration_composition_gate,
     us_infant_support_signal_gate,
@@ -21112,12 +21110,15 @@ def _national_gate_battery(
     """
 
     sample = getattr(args, "sample", None)
+    gates = us_part_manifest(US_NATIONAL_PART)
     return USGateEnforcement(
-        us_part_manifest(US_NATIONAL_PART),
+        gates,
         part=US_NATIONAL_PART,
         release_id=release_id,
         report_path=_national_gate_battery_report_path(args),
-        registry=us_gate_registry(US_NATIONAL_PART, tool=globals()),
+        registry=check_bindings(
+            "us", checks={entry.gate for entry in gates.gates}, tool=globals()
+        ),
         release_candidate=sample is None,
         conditions=_national_gate_conditions(args),
         waivers=_national_gate_waivers(args),
@@ -21201,11 +21202,11 @@ def _finish_national_gate_battery() -> GateBatteryBlockedError | None:
 @cache
 def _national_gate_names() -> Mapping[str, str]:
     """Each entry's gate name as the build's records give it: the name its
-    gate gives its result, which the battery's binding replaces with its own."""
+    gate gives its result, which the battery's binding replaces with the
+    check's own."""
 
-    legacy = {spec.check: spec.legacy_name for spec in us_gate_specs(US_NATIONAL_PART)}
     return {
-        entry.id: legacy[entry.parameters["check"]]
+        entry.id: US_CHECK_SPECS[entry.gate].legacy_name
         for entry in us_part_manifest(US_NATIONAL_PART).gates
     }
 
@@ -21251,7 +21252,7 @@ def _national_gate_verdict(
     if entry_id not in declared:
         raise KeyError(f"{entry_id!r} is not a {US_NATIONAL_PART!r} entry.")
     entry = declared[entry_id]
-    binding = us_gate_registry(US_NATIONAL_PART, tool=globals())[entry.gate]
+    binding = check_bindings("us", checks=(entry.gate,), tool=globals())[entry.gate]
     result = binding.evaluate(context, entry.parameters)
     if result.name != entry.gate:
         return result
@@ -24568,9 +24569,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         EvidenceContext(frame=export_frame, artifacts={"time_period": PERIOD}),
         degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
-    final_immigration_gate: GateResult | None = (
-        immigration_composition_export.verdict
-    )
+    final_immigration_gate: GateResult | None = immigration_composition_export.verdict
     if immigration_composition_export.error is not None:
         final_immigration_gate = None
         early_terminal_gate_failures.append(

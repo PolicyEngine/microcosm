@@ -3444,18 +3444,13 @@ def test_cli_result_names_the_build_and_its_publication_commands(
 def _national_battery_gate(entry_id: str) -> str:
     """The gate the national gate battery's binding calls for ``entry_id``."""
 
-    from microcosm.build.us_runtime.battery_bindings import us_gate_specs
+    from microcosm.build.us_runtime.battery_bindings import US_CHECK_SPECS
     from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 
     (entry,) = [
         entry for entry in us_part_manifest("national").gates if entry.id == entry_id
     ]
-    (spec,) = [
-        spec
-        for spec in us_gate_specs("national")
-        if spec.check == entry.parameters["check"]
-    ]
-    return spec.gate
+    return US_CHECK_SPECS[entry.gate].gate
 
 
 def test_frozen_support_selection_is_followed_by_weeks_unemployed_regate() -> None:
@@ -9958,8 +9953,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "gate": {"passed": True},
         },
     )
+    from microcosm.build.us_runtime import hours_worked as hours_worked_module
+
+    # The ``us_hours_worked_signal`` binding calls the function on its own
+    # module, not on the tool.
     monkeypatch.setattr(
-        builder,
+        hours_worked_module,
         "us_hours_worked_signal_gate",
         lambda frame: builder.GateResult(
             name="hours_worked_signal",

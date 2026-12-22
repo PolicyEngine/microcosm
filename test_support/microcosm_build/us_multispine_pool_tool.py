@@ -26,6 +26,7 @@ import microcosm.build.us_runtime.acs_transfer as acs_transfer_module
 import microcosm.build.us_runtime.immigration as immigration_module
 import microcosm.build.us_runtime.multispine_pool as multispine_pool_module
 import microcosm.build.us_runtime.post_transfer_calibration as post_transfer_calibration_runtime
+import microcosm.build.us_runtime.puma_ladder as us_puma_ladder_module
 import microcosm.build.us_runtime.stacked_spine as stacked_spine_module
 from microcosm.build.gates import GateReport, GateResult
 from microcosm.build.logbook import LOGBOOK_ROW_FIELDS, load_logbook_row
@@ -2190,11 +2191,14 @@ def _install_stacked_entrypoint_stubs(
         passed=True,
         details={"fixture": True},
     )
-    monkeypatch.setattr(
-        pool_tool,
-        "us_puma_ladder_gate",
-        lambda *_args, **_kwargs: fixture_puma_gate,
-    )
+    # The tool's own call and its check's call, which reaches the gate on
+    # its module.
+    for namespace in (pool_tool, us_puma_ladder_module):
+        monkeypatch.setattr(
+            namespace,
+            "us_puma_ladder_gate",
+            lambda *_args, **_kwargs: fixture_puma_gate,
+        )
 
     real_stack = pool_tool.assemble_stacked_spine
 
