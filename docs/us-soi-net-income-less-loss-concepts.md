@@ -109,6 +109,15 @@ lineage:
   income less net loss). Line 26 is after the passive-loss limitation; that
   these PUF fields are too is not verified here. The re-solve lands the
   line-26 net at $98.4B against $95.9B, so the levels are compatible.
+  In the national base, a nonzero sum of the head's and spouse's CPS
+  `RNT_VAL` identifies survey tax units with rent. Within income groups,
+  reported amounts rank those units for assignment from the tax-file
+  distribution of line 26, including losses. The build matches weighted
+  dollars per carrier separately for gains and losses. Dependents keep
+  their own survey reports on both halves. The raw `RNT_VAL` stays on the
+  frame for uses such as matching reported investment income to the ACS.
+  SNAP, SSI and TANF still read the shared `rental_income` input and so
+  see the taxable amounts for filers on both halves.
 
 - The six measure ids bind these concepts.
 - Only HT2 and the district file are reviewed to publish them
