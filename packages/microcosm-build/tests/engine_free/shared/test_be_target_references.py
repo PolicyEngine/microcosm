@@ -88,6 +88,8 @@ ROLES = {
     "diagnostic": "diagnostic",
 }
 COMPARED = ("holdout", "diagnostic")
+# The fit tolerances each file's rows may declare. Rows elsewhere declare none.
+FIT_TOLERANCES = {"calibration": ("0.02", "0.05")}
 # Held out with no planned measure. They stay among the holdouts because compose
 # protects only that file.
 PARKED_ACCOUNTS = (
@@ -515,14 +517,18 @@ def _role_violations(documents, graph_resources):
     violations = []
     for reference_set, document in documents.items():
         compared = reference_set in COMPARED
+        criticality = "diagnostic" if compared else "release_blocking"
+        tolerances = FIT_TOLERANCES.get(reference_set, ())
         for row in document["target_references"]:
             metadata = row["metadata"]
             if metadata["target_role"] != ROLES[reference_set]:
                 violations.append(("role", row["name"]))
-            if (metadata["criticality"] == "diagnostic") != compared:
+            if metadata["criticality"] != criticality:
                 violations.append(("criticality", row["name"]))
-            if compared and (
-                "fit_tolerance" in metadata or row.get("tolerance") is not None
+            if row.get("tolerance") is not None or (
+                metadata["fit_tolerance"] not in tolerances
+                if "fit_tolerance" in metadata
+                else bool(tolerances)
             ):
                 violations.append(("tolerance", row["name"]))
     for reference_set in COMPARED:
@@ -1058,7 +1064,11 @@ def test_compared_rows_read_their_reviewed_facts():
         ("target_with_a_diagnostic_role", "role"),
         ("holdout_with_a_calibration_role", "role"),
         ("diagnostic_that_blocks_a_release", "criticality"),
+        ("target_with_an_unknown_criticality", "criticality"),
         ("holdout_with_a_tolerance", "tolerance"),
+        ("target_without_a_tolerance", "tolerance"),
+        ("target_with_an_unreviewed_tolerance", "tolerance"),
+        ("precal_row_with_a_tolerance", "tolerance"),
         ("diagnostic_with_a_top_level_tolerance", "tolerance"),
         ("graph_reads_the_diagnostics", "graph_read"),
         ("graph_reads_the_holdouts", "graph_read"),
@@ -1077,6 +1087,14 @@ def test_role_mutants_are_caught(mutant, kind):
         first["holdout"]["target_role"] = "calibration"
     elif mutant == "diagnostic_that_blocks_a_release":
         first["diagnostic"]["criticality"] = "release_blocking"
+    elif mutant == "target_with_an_unknown_criticality":
+        first["calibration"]["criticality"] = "typo"
+    elif mutant == "target_without_a_tolerance":
+        del first["calibration"]["fit_tolerance"]
+    elif mutant == "target_with_an_unreviewed_tolerance":
+        first["calibration"]["fit_tolerance"] = "0.10"
+    elif mutant == "precal_row_with_a_tolerance":
+        first["precal"]["fit_tolerance"] = "0.05"
     elif mutant == "holdout_with_a_tolerance":
         first["holdout"]["fit_tolerance"] = "0.05"
     elif mutant == "diagnostic_with_a_top_level_tolerance":
@@ -1310,7 +1328,7 @@ def test_separation_mutants_are_caught(mutant, kind):
 
 
 def test_holdouts_that_share_a_fact_are_disclosed():
-    """The read check compares holdouts with inputs, never with each other."""
+    """One pair shares facts: both operands of the FPB ratio that rolls both rows."""
 
     holdouts = [entry for entry in _reads() if entry["reference_set"] == "holdout"]
     facts = {
@@ -1327,9 +1345,14 @@ def test_holdouts_that_share_a_fact_are_disclosed():
         "eurostat_household_gross_disposable_income",
     }
     assert shared == [pair]
+    first, second = pair
+    assert facts[first] & facts[second] == {
+        "ledger.aggregate_fact.v2:6afbcabff50434464a75425f",
+        "ledger.aggregate_fact.v2:a68cf65b2e40d23c7698b260",
+    }
     overlaps = _document("reference_inventory.json")["holdout_information_overlaps"]
     assert any(all(name in text for name in pair) for text in overlaps)
-    assert "don't compare holdouts with each other" in overlaps[0]
+    assert "one pair of holdouts share facts" in overlaps[0]
 
 
 def test_resolved_reads_bind_every_selector_and_stay_disjoint():

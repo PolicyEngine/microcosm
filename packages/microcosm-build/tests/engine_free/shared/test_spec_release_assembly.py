@@ -42,6 +42,7 @@ from test_support.microcosm_build.spec_release import (
     HOUSEHOLD_WEIGHTS,
     demography_references,
     run_manifest,
+    with_calibrated_row,
     write_transport_build_folder,
 )
 
@@ -331,10 +332,7 @@ def test_assembly_refuses_a_build_that_calibrated_a_diagnostic(
     build = write_transport_build_folder(tmp_path / "out")
     diagnostics_path = build.path / "calibration-diagnostics.json"
     diagnostics = _read(diagnostics_path)
-    name = "fpb_gross_wages_and_salaries"
-    diagnostics["targets"].append(
-        {**diagnostics["targets"][0], "name": f"{name}@2026", "target_name": name}
-    )
+    diagnostics = with_calibrated_row(diagnostics, "fpb_gross_wages_and_salaries")
     diagnostics_path.write_text(json.dumps(diagnostics))
     status_path = build.path / "build-status.json"
     status = _read(status_path)
@@ -405,6 +403,43 @@ def test_assembly_refuses_diagnostic_references_that_are_no_object(
         SpecReleaseAssemblyError, match="diagnostic references must be an object"
     ):
         assemble_spec_release(build.path, country="be", out_dir=tmp_path / "releases")
+
+
+@pytest.mark.parametrize("shape", ["empty", "other_key", "repeated_name"])
+def test_the_command_refuses_diagnostic_references_it_cannot_read(
+    tmp_path: Path, be_spec: dict, monkeypatch, capsys, shape: str
+) -> None:
+    resources = be_spec["resources"]
+    document = resources["diagnostic_references"]
+    if shape == "empty":
+        changed, refusal = {}, "must hold a non-empty target_references list"
+    elif shape == "other_key":
+        changed = {"diagnostic_references": document["target_references"]}
+        refusal = "must hold a non-empty target_references list"
+    else:
+        name = resources["target_references"]["target_references"][0]["name"]
+        changed = {
+            **document,
+            "target_references": [{**document["target_references"][0], "name": name}],
+        }
+        refusal = (
+            f"{name!r} is in both target_references.json and diagnostic_references.json"
+        )
+    spec = {**be_spec, "resources": {**resources, "diagnostic_references": changed}}
+    monkeypatch.setattr(
+        spec_release_assembly, "load_transport_spec", lambda _country: spec
+    )
+    build = write_transport_build_folder(tmp_path / "out")
+    releases = tmp_path / "releases"
+
+    exit_code = main(
+        ["--build-dir", str(build.path), "--country", "be", "--out-dir", str(releases)]
+    )
+
+    assert exit_code == 1
+    error = capsys.readouterr().err
+    assert error.startswith("release assembly refused: ") and refusal in error
+    assert not releases.exists()
 
 
 def test_assembly_refuses_a_build_of_another_spec(tmp_path: Path) -> None:

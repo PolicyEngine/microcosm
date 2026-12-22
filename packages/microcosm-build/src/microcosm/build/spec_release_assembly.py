@@ -59,6 +59,7 @@ import numpy as np
 
 from microcosm.build.spec_release_files import (
     SPEC_RELEASE_FILES,
+    ReferenceDocumentError,
     demographics_payload,
     reform_validation_payload,
     source_coverage_payload,
@@ -684,28 +685,33 @@ def assemble_spec_release(
     )
     payloads: dict[str, object] = {}
     if SPEC_RELEASE_FILES["source_coverage"] in required:
-        coverage = source_coverage_payload(
-            country=country,
-            target_references=target_references,
-            holdout_references=(
-                holdout_references if isinstance(holdout_references, Mapping) else None
-            ),
-            diagnostic_references=diagnostic_references,
-            diagnostics=diagnostics,
-            source_contract={
-                "chronicle_repository": feed.get("source_repo"),
-                "chronicle_commit": chronicle_commit,
-                "resources": {
-                    name: resource_hashes[name]
-                    for name in (
-                        "target_references",
-                        "holdout_references",
-                        "diagnostic_references",
-                    )
-                    if name in resource_hashes
+        try:
+            coverage = source_coverage_payload(
+                country=country,
+                target_references=target_references,
+                holdout_references=(
+                    holdout_references
+                    if isinstance(holdout_references, Mapping)
+                    else None
+                ),
+                diagnostic_references=diagnostic_references,
+                diagnostics=diagnostics,
+                source_contract={
+                    "chronicle_repository": feed.get("source_repo"),
+                    "chronicle_commit": chronicle_commit,
+                    "resources": {
+                        name: resource_hashes[name]
+                        for name in (
+                            "target_references",
+                            "holdout_references",
+                            "diagnostic_references",
+                        )
+                        if name in resource_hashes
+                    },
                 },
-            },
-        )
+            )
+        except ReferenceDocumentError as error:
+            raise SpecReleaseAssemblyError(str(error)) from error
         gate = _mapping(coverage["gate"], "The source coverage gate")
         if gate.get("passed") is not True:
             raise SpecReleaseAssemblyError(
