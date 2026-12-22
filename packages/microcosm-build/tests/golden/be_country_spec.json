@@ -1,6 +1,6 @@
 {
   "country": "be",
-  "fingerprint": "6d3a970503cac6a3672ab3c1a5d2aedb6bb4391203cefa528221ab1f2321bf52",
+  "fingerprint": "a56f98ea8c7b3d2f99a5ad75225ba6e6e98ea046689c759eeb21d6573ae0da41",
   "gate_ids": [
     "calibration_per_family_fit",
     "national_and_nuts1_admin_aggregates",
@@ -56,7 +56,7 @@
     "receipt_contract.json": "8de98d736e2820f7c33382a5a1bc2dfc2d729b9eaa88fc4d84839ea30ed352f5",
     "reference_aging.json": "a37e69c883643eb6c9a611175fe9d124bdb3ba9b873b597bad2dd18ff7e8aae7",
     "reference_intervals.json": "81161ef2b478eed9f754b984ac5d44bf183dbefccb85b474e69f0a0a26035841",
-    "reference_inventory.json": "efd0e8c25d9d9529b35f64f3de22648580b467a27463324359b7bf64d5353b73",
+    "reference_inventory.json": "401dd2c958ee9b03d83ad7a4dc4a3c4843b239607ca2b855503540ce36ecf9e2",
     "reference_profiles.json": "29467fe33e5112eae11c7d97cddaacad62276c2872e778c4de9d3d8fe124e1fa",
     "reference_selection.json": "05ed9614fba122aafc1016bd6e5814dc6afa59ab9895217932a7c2045ec272c3",
     "release_contract.json": "ccf3ed4a1e982feef1297a4daa79809e87742052c4b9a253398d7b396a7f18ef",

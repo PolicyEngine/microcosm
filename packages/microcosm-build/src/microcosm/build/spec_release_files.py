@@ -179,6 +179,10 @@ _HELD_OUT_SUFFIX = ".held_out"
 _DIAGNOSTIC_SUFFIX = ".diagnostic"
 
 
+class ReferenceDocumentError(ValueError):
+    """The spec's reference files can't be told apart by row name."""
+
+
 def _check_diagnostic_references(
     diagnostic_references: object,
     target_references: Mapping,
@@ -197,10 +201,14 @@ def _check_diagnostic_references(
         else None
     )
     if not isinstance(rows, list | tuple) or not rows:
-        raise ValueError(f"{label} must hold a non-empty target_references list.")
+        raise ReferenceDocumentError(
+            f"{label} must hold a non-empty target_references list."
+        )
     names = [row.get("name") if isinstance(row, Mapping) else None for row in rows]
-    if not all(isinstance(name, str) and name for name in names):
-        raise ValueError(f"Every row of {label} must be an object with a name.")
+    if not all(isinstance(name, str) and name.strip() for name in names):
+        raise ReferenceDocumentError(
+            f"Every row of {label} must be an object with a name."
+        )
     documents = {
         "target_references.json": _references(target_references),
         "holdout_references.json": _references(holdout_references),
@@ -210,7 +218,7 @@ def _check_diagnostic_references(
     for document, members in documents.items():
         for name in {row.get("name") for row in members}:
             if owner.setdefault(name, document) != document:
-                raise ValueError(
+                raise ReferenceDocumentError(
                     f"Reference {name!r} is in both {owner[name]} and {document}."
                 )
 
@@ -304,7 +312,7 @@ def source_coverage_payload(
             any: references compared with the build and never calibrated.
 
     Raises:
-        ValueError: If ``diagnostic_references`` is given and holds no rows, a
+        ReferenceDocumentError: If ``diagnostic_references`` is given and holds no rows, a
             row without a name, or if two of the three documents share a name.
     """
     if diagnostic_references is not None:

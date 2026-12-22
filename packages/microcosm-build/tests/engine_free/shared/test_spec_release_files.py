@@ -12,6 +12,7 @@ import pytest
 
 from microcosm.build.spec_release_files import (
     SPEC_RELEASE_FILES,
+    ReferenceDocumentError,
     demographics_payload,
     reform_validation_payload,
     source_coverage_payload,
@@ -23,6 +24,7 @@ from test_support.microcosm_build.spec_release import (
     demography_estimate,
     demography_references,
     demography_target,
+    with_calibrated_row,
 )
 
 #: The fields of ``demographics.json``: the US file's, plus the country, the
@@ -243,13 +245,7 @@ def test_source_coverage_fails_when_the_build_calibrated_a_held_out_reference(
 
 def _with_wages_calibrated(diagnostics: dict) -> dict:
     """The diagnostics of a build that also calibrated the gross-wage diagnostic."""
-    name = "fpb_gross_wages_and_salaries"
-    row = {
-        **diagnostics["targets"][0],
-        "name": f"{name}@2025",
-        "target_name": name,
-    }
-    return {**diagnostics, "targets": [*diagnostics["targets"], row]}
+    return with_calibrated_row(diagnostics, "fpb_gross_wages_and_salaries")
 
 
 def test_source_coverage_fails_when_the_build_calibrated_a_diagnostic(
@@ -314,6 +310,7 @@ def test_a_diagnostic_family_sharing_another_familys_id_is_its_own(
         {"target_references": ["fpb_gross_wages_and_salaries"]},
         {"target_references": [{"family": "wages"}]},
         {"target_references": [{"name": ""}]},
+        {"target_references": [{"name": "   "}]},
     ],
 )
 def test_source_coverage_refuses_diagnostics_it_cannot_read(
@@ -323,7 +320,7 @@ def test_source_coverage_refuses_diagnostics_it_cannot_read(
         **be_spec,
         "resources": {**be_spec["resources"], "diagnostic_references": document},
     }
-    with pytest.raises(ValueError, match="diagnostic_references.json"):
+    with pytest.raises(ReferenceDocumentError, match="diagnostic_references.json"):
         _source_coverage(spec, calibration_diagnostics("be"))
 
 
@@ -336,7 +333,9 @@ def test_source_coverage_refuses_rows_filed_under_another_key(be_spec: dict) -> 
         **be_spec,
         "resources": {**be_spec["resources"], "diagnostic_references": document},
     }
-    with pytest.raises(ValueError, match="non-empty target_references list"):
+    with pytest.raises(
+        ReferenceDocumentError, match="non-empty target_references list"
+    ):
         _source_coverage(spec, calibration_diagnostics("be"))
 
 
@@ -360,7 +359,8 @@ def test_source_coverage_refuses_a_name_in_two_files(
     }
     spec = {**be_spec, "resources": {**resources, second: repeated}}
     with pytest.raises(
-        ValueError, match=rf"{name}' is in both {first}.json and {second}.json"
+        ReferenceDocumentError,
+        match=rf"{name}' is in both {first}.json and {second}.json",
     ):
         _source_coverage(spec, calibration_diagnostics("be"))
 

@@ -240,8 +240,10 @@ def _graph_problems(spec):
         # The filters' node takes no digest of its file.
         if place != _FILTERS and digest != {**whole, "encoding": "sha256"}:
             yield f"{place}_sha256"
+    # The filters' file is pinned too, but it holds no reference rows.
+    row_files = _GRAPH_READS.keys() - {_FILTERS}
     for place, value in params.items():
-        if place not in _GRAPH_READS and _holds_rows(spec, value):
+        if place not in row_files and _holds_rows(spec, value):
             yield place
     if ENTITLEMENT_RESOURCE in spec["resources"]:
         yield ENTITLEMENT_RESOURCE
@@ -838,6 +840,12 @@ def test_node_cannot_carry_its_own_filters(spec, decided):
         first["predicates"],
     )
     _node_params(spec, "be.targets.prepare")["bindings"] = _text_of(bindings)
+    assert undecided(spec, decided) == [("graph", _FILTERS)]
+
+
+def test_filter_file_cannot_hold_rows(spec, decided):
+    bindings = spec["resources"]["calibration_bindings"]
+    bindings["provenance"] = {"mass": _next_year_mass(spec)}
     assert undecided(spec, decided) == [("graph", _FILTERS)]
 
 
