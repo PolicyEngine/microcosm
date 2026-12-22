@@ -875,6 +875,16 @@ def _normalise_transfer_execution(
         if schedule_base.get(key) == value:
             schedule_override.pop(key)
 
+    # Always active: it acts only on covered cells a transfer actually fills.
+    under_15_income = deepcopy(
+        dict(
+            _mapping_like(
+                post_transfer["under_15_income"],
+                "under-15 income post-transfer contract",
+            )
+        )
+    )
+    under_15_income.pop("enabled")
     adult_care = deepcopy(
         dict(
             _mapping_like(
@@ -932,6 +942,10 @@ def _normalise_transfer_execution(
         "housing_mandatory": "acs_person_housing_required",
     }
     result["post_transfer_features"] = {
+        "under_15_income": {
+            "activation": {"all_targets": []},
+            "contract": under_15_income,
+        },
         "adult_care": {
             "activation": {
                 "all_targets": [

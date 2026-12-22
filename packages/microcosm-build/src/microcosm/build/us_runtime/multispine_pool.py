@@ -120,6 +120,7 @@ from microcosm.build.us_runtime.take_up_contract import (
     TakeUpProgram,
     load_take_up_contract,
 )
+from microcosm.build.us_runtime.unit_placement import split_by_weights
 from microcosm.build.us_runtime.us_late_overlap_ownership import (
     US_LATE_EDUCATION_NOOP_TARGETS,
     US_LATE_RETIREMENT_SOURCE_MIRROR_TARGETS,
@@ -3072,10 +3073,10 @@ def derive_multispine_pool_inputs(frame: Frame) -> PoolStageOutput:
     """Complete deterministic post-transfer inputs without reading a spine.
 
     Schedule D capital-gain distributions are derived once per tax unit from
-    the transferred parent inputs, then carried by the first person only when
-    the unit has no pre-existing values. Existing non-null values are never
-    rewritten. The shared QBI reconciliation then restores its documented
-    all-or-nothing identities on the imputed PUF-detail surface.
+    the transferred parent inputs. A unit with no pre-existing values splits
+    them by each person's own positive long-term gain. Existing non-null values
+    are never rewritten. The shared QBI reconciliation then restores its
+    documented all-or-nothing identities on the imputed PUF-detail surface.
     """
 
     remaining_stage_manifest_receipt = pool_remaining_stage_input_manifest_receipt()
@@ -3155,10 +3156,8 @@ def _complete_schedule_d_input(frame: Frame) -> PoolStageOutput:
         )
 
     tax_unit_ids = frame.table("tax_unit")[tax_unit_id_column]
-    grouped = numeric_sources.groupby(
-        person[membership_column],
-        sort=False,
-    ).sum()
+    unit_of_person = person[membership_column]
+    grouped = numeric_sources.groupby(unit_of_person, sort=False).sum()
     grouped = grouped.reindex(tax_unit_ids.to_numpy())
     if grouped.isna().any().any():
         raise ValueError(
@@ -3167,7 +3166,19 @@ def _complete_schedule_d_input(frame: Frame) -> PoolStageOutput:
     derived, derivation_receipt = derive_acs_schedule_d_capital_gain_distributions(
         grouped
     )
-    derived_by_tax_unit = dict(zip(tax_unit_ids.to_numpy(), derived, strict=True))
+    derived_by_tax_unit = pd.Series(derived, index=tax_unit_ids.to_numpy())
+    # The distributions are part of the unit's long-term gain, so each person
+    # gets them in proportion to their own positive gain and never more than it.
+    # A unit has some only when its gains add up to more than zero, so somebody
+    # in it has a gain to split by.
+    placed = pd.Series(
+        split_by_weights(
+            unit_of_person,
+            unit_of_person.map(derived_by_tax_unit),
+            numeric_sources["long_term_capital_gains_before_response"].clip(lower=0.0),
+        ),
+        index=person.index,
+    )
 
     output_column = "schedule_d_capital_gain_distributions"
     if output_column in person:
@@ -3182,26 +3193,13 @@ def _complete_schedule_d_input(frame: Frame) -> PoolStageOutput:
         output = pd.Series(np.nan, index=person.index, dtype=np.float64)
         observed = pd.Series(False, index=person.index)
 
-    derived_units = 0
-    partially_observed_units = 0
-    filled_rows = 0
-    for tax_unit_id, row_indices in person.groupby(
-        membership_column,
-        sort=False,
-    ).groups.items():
-        indices = list(row_indices)
-        missing = [index for index in indices if not bool(observed.loc[index])]
-        if not missing:
-            continue
-        if len(missing) == len(indices):
-            output.loc[missing[0]] = derived_by_tax_unit[tax_unit_id]
-            if len(missing) > 1:
-                output.loc[missing[1:]] = 0.0
-            derived_units += 1
-        else:
-            output.loc[missing] = 0.0
-            partially_observed_units += 1
-        filled_rows += len(missing)
+    # A unit with any existing value keeps it and fills the rest with zero; only
+    # a unit with none gets the derived memo.
+    unit_has_value = observed.groupby(unit_of_person, sort=False).transform("any")
+    derived_rows = ~observed & ~unit_has_value
+    zero_rows = ~observed & unit_has_value
+    output.loc[derived_rows] = placed.loc[derived_rows]
+    output.loc[zero_rows] = 0.0
 
     completed = frame.with_columns(
         "person",
@@ -3218,9 +3216,11 @@ def _complete_schedule_d_input(frame: Frame) -> PoolStageOutput:
             "source_grain": "tax_unit",
             "source_columns": list(source_columns),
             "preserved_nonnull_rows": int(observed.sum()),
-            "filled_rows": filled_rows,
-            "derived_tax_units": derived_units,
-            "partially_observed_tax_units_filled_with_zero": (partially_observed_units),
+            "filled_rows": int((~observed).sum()),
+            "derived_tax_units": int(unit_of_person[derived_rows].nunique()),
+            "partially_observed_tax_units_filled_with_zero": int(
+                unit_of_person[zero_rows].nunique()
+            ),
             "derivation": derivation_receipt,
         },
     )

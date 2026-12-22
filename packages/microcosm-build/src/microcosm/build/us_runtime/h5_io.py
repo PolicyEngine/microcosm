@@ -264,12 +264,17 @@ _LEGACY_POOL_CHECKPOINT_SCHEMA_VERSION = 1
 # 6: The immigration stage draws the humanitarian statuses under pooled
 # control scaling and reconciles them (microcosm#767). Earlier checkpoints
 # must rebuild on resume, so none carries the earlier statuses forward.
-US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION = 6
+# 7: A tax unit's drawn PUF totals go to its head and spouse, and a dependent
+# keeps the survey's amounts (microcosm#2105). Earlier checkpoints must rebuild
+# on resume, because no other field of this identity changes with that rule.
+# No ACS person under 15 has drawn income either, after the ACS transfer or on
+# a copied record (microcosm#2105).
+US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION = 7
 # Finished schema-4 publications retain the same reading contract. Keep this
 # allowlist independent of the current resume version so future producer bumps
-# require an explicit publication-compatibility review. Version 6 (#767)
-# changes stage values, not the publication's reading contract.
-_LEGACY_READABLE_CHECKPOINT_MATERIALIZER_VERSIONS = frozenset({3, 4, 5, 6})
+# require an explicit publication-compatibility review. Versions 6 (#767) and 7
+# (#2105) change stage values, not the publication's reading contract.
+_LEGACY_READABLE_CHECKPOINT_MATERIALIZER_VERSIONS = frozenset({3, 4, 5, 6, 7})
 _LEGACY_REQUIRED_STAGE_RECEIPTS = frozenset({"impute", "derive", "seed", "simulate"})
 _STACKED_ONLY_MANIFEST_FIELDS = frozenset(
     {

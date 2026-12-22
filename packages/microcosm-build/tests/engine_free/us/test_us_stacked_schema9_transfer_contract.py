@@ -36,6 +36,9 @@ def test_the_schema_9_contract_carries_only_the_policies_schema_9_sealed(
         legacy["structural_target_policies"]["is_pregnant"]
         == (current["structural_target_policies"]["is_pregnant"])
     )
+    # The under-15 income rule (microcosm#2105) is younger than schema 9 too.
+    assert "under_15_income" in current["post_transfer_structure"]
+    assert "under_15_income" not in legacy["post_transfer_structure"]
     assert legacy["sha256"] == stacked_spine._canonical_sha256(
         {key: value for key, value in legacy.items() if key != "sha256"}
     )
@@ -53,3 +56,4 @@ def test_rebuilding_the_schema_9_contract_leaves_the_current_one_alone() -> None
 
     assert after == before
     assert "taxable_federal_pension_income" in after["structural_target_policies"]
+    assert "under_15_income" in after["post_transfer_structure"]

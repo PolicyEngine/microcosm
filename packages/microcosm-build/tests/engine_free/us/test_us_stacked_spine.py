@@ -2093,6 +2093,49 @@ def test_gap_fill_validator_rejects_stripped_calibration_evidence(
         )
 
 
+@pytest.mark.parametrize(
+    "mutation",
+    (
+        "missing_age",
+        "missing_rows",
+        "wrong_age",
+        "wrong_rows",
+    ),
+)
+def test_gap_fill_validator_requires_the_age_evidence_of_an_income(
+    mutation: str,
+) -> None:
+    """An income calibration names the age it stopped at (microcosm#2105)."""
+
+    receipt = _canonical_gap_fill_calibration_receipt()
+    owner = next(
+        target["post_transfer_calibration"]
+        for direction in receipt["directions"].values()
+        for key, target in direction["targets"].items()
+        if key.endswith("/unemployment_compensation")
+    )
+    constraint = owner["constraint"]
+    assert constraint == {
+        "constraint": "none",
+        "income_universe_minimum_age": 15,
+        "income_universe_mutable_rows": owner["mutable_rows"],
+    }
+    if mutation == "missing_age":
+        constraint.pop("income_universe_minimum_age")
+    elif mutation == "missing_rows":
+        constraint.pop("income_universe_mutable_rows")
+    elif mutation == "wrong_age":
+        constraint["income_universe_minimum_age"] = 0
+    else:
+        constraint["income_universe_mutable_rows"] += 1
+
+    with pytest.raises(ValueError, match="gap-fill calibration constraint is misbound"):
+        stacked_spine_module.validate_stacked_gap_fill_receipt(
+            receipt,
+            boundary=f"{mutation} income calibration regression",
+        )
+
+
 def test_every_declared_direction_producer_precedes_its_activation_check() -> None:
     receipt = stacked_gap_fill_producer_schedule_receipt()
     assert receipt["status"] == "all_producers_precede_activation"
@@ -4210,7 +4253,8 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
         "tax_unit_outputs": "canonical_default",
     }
     execution = baseline["tax_unit.@primary_puf_execution_config"]["binding"]
-    assert execution["schema_version"] == 7
+    # microcosm#2105: schema 8 gives a unit's drawn totals to its filers.
+    assert execution["schema_version"] == 8
     assert execution["clone_attachment"]["support_channels"] == [
         stacked_spine_module.BASE_ASEC_SUPPORT_CHANNEL,
         stacked_spine_module.PUF_TAX_DETAIL_SUPPORT_CHANNEL,
@@ -4228,7 +4272,7 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
     assert execution["qrf"]["recipient_share_bound"]["rule"] == (
         "recipient_share_slice_mass"
     )
-    # microcosm#1248: schema 7 binds the donor-level pin.
+    # microcosm#1248: the config binds the donor-level pin since schema 7.
     assert execution["qrf"]["donor_level_pin"] == (
         stacked_spine_module.puf_tax_detail_donor_level_pin_identity()
     )
@@ -6841,6 +6885,145 @@ def test_late_calibration_owner_mutates_only_acs_clone_zero_transfer_cells() -> 
     assert receipt["calibration"]["invariants"]["immutable_bytes_preserved"]
 
 
+def _income_calibration_with_children(
+    target: str,
+    *,
+    child_amount: float,
+) -> tuple[Frame, dict[str, object], pd.Series, pd.Series]:
+    """Calibrate an income where all but two ACS recipients are nine years old.
+
+    Returns the calibrated frame, the target's receipt, and the masks of the
+    children and of the adults among the recipients. The two adults weigh less
+    than the reference's share of holders, so matching that share without
+    looking at age has to pick children. Every reference holder has the same
+    amount, so two adults are enough to match the reference's quantiles.
+    """
+
+    frame = _post_puf_transfer_fixture()
+    person = frame.table("person").copy(deep=True)
+    clone_index = pd.to_numeric(
+        person[support_clone_index_column("person")], errors="raise"
+    )
+    channel = person[support_channel_column("person")].astype(str)
+    reference = channel.eq("asec") & clone_index.eq(0)
+    recipient = channel.eq("acs") & clone_index.eq(0)
+    adults = recipient & recipient.cumsum().le(2)
+    children = recipient & ~adults
+    person.loc[children, "age"] = 9.0
+    person[target] = 0.0
+    person.loc[reference, target] = np.resize(
+        np.asarray([0.0, 100.0, 100.0]), int(reference.sum())
+    )
+    person.loc[adults, target] = 10.0
+    person.loc[children, target] = child_amount
+    weights = frame.resolve_weights("person").values
+    holders = reference & person[target].gt(0.0)
+    share = weights[holders.to_numpy()].sum() / weights[reference.to_numpy()].sum()
+    assert (
+        weights[adults.to_numpy()].sum() < share * weights[recipient.to_numpy()].sum()
+    )
+    before = person.copy(deep=True)
+    before.loc[recipient, target] = np.nan
+    family = next(
+        spec.family
+        for spec in (
+            post_transfer_calibration_runtime.POST_TRANSFER_CALIBRATION_SPECS.values()
+        )
+        if spec.entity == "person" and spec.target == target
+    )
+
+    calibrated, receipts = (
+        stacked_spine_module._apply_stacked_post_transfer_calibrations(
+            _with_person(frame, before),
+            _with_person(frame, person),
+            target_families={"person": {family: (target,)}},
+            stage="late_transfer",
+        )
+    )
+    return calibrated, receipts[f"person/{family}/{target}"], children, adults
+
+
+@pytest.mark.parametrize("target", ("child_support_received", "workers_compensation"))
+def test_late_income_calibration_adds_no_holder_under_15(target: str) -> None:
+    """The transfer cleared the child's cell; matching holders must not refill it."""
+
+    calibrated, receipt, children, adults = _income_calibration_with_children(
+        target, child_amount=0.0
+    )
+
+    person = calibrated.table("person")
+    assert person.loc[children, target].eq(0.0).all()
+    assert person.loc[adults, target].eq(100.0).all()
+    assert receipt["mutable_rows"] == int((children | adults).sum())
+    assert receipt["constraint"] == {
+        "constraint": "none",
+        "income_universe_minimum_age": 15,
+        "income_universe_mutable_rows": 2,
+    }
+    scope = receipt["calibration"]["scope"]
+    assert scope["allowed_carrier_rows"] == 2
+
+
+def test_live_income_calibration_check_refuses_a_holder_under_15() -> None:
+    """A calibration that keeps its recipients does not hide a child's income."""
+
+    target = "disability_benefits"
+    spec = next(
+        spec
+        for spec in (
+            post_transfer_calibration_runtime.POST_TRANSFER_CALIBRATION_SPECS.values()
+        )
+        if spec.entity == "person" and spec.target == target
+    )
+    clean, clean_receipt, _children, _adults = _income_calibration_with_children(
+        target, child_amount=0.0
+    )
+    stacked_spine_module._validate_post_transfer_live_output_context(
+        clean,
+        owner_receipt=clean_receipt,
+        spec=spec,
+        boundary="cleared children",
+    )
+    held, held_receipt, children, _adults = _income_calibration_with_children(
+        target, child_amount=100.0
+    )
+    assert held.table("person").loc[children, target].eq(100.0).all()
+
+    with pytest.raises(ValueError, match="too young for the income questions"):
+        stacked_spine_module._validate_post_transfer_live_output_context(
+            held,
+            owner_receipt=held_receipt,
+            spec=spec,
+            boundary="children left with income",
+        )
+
+
+@pytest.mark.parametrize(
+    "key", ("income_universe_minimum_age", "income_universe_mutable_rows")
+)
+def test_late_transfer_validator_requires_the_age_evidence_of_an_income(
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+) -> None:
+    result, _events, _finalizer_calls = _run_real_late_executor_fixture(monkeypatch)
+    transfer = deepcopy(dict(result.receipt["post_puf_transfer"]))
+    surfaces = [group["targets"] for group in transfer["groups"].values()]
+    stripped = 0
+    for targets in (*surfaces, transfer["targets"]):
+        for target_key, target_receipt in targets.items():
+            if target_key.endswith("/child_support_received"):
+                target_receipt["post_transfer_calibration"]["constraint"].pop(key)
+                stripped += 1
+    assert stripped == 2
+
+    with pytest.raises(ValueError, match="calibration age evidence is invalid"):
+        stacked_spine_module.validate_stacked_post_puf_transfer_receipt(
+            transfer,
+            boundary=f"income calibration without {key}",
+            frame=result.frame,
+        )
+
+
 @pytest.mark.parametrize(
     "clone_index",
     (
@@ -7570,6 +7753,12 @@ def test_run_stacked_puf_pass_applies_clone_two_capital_gains_tail() -> None:
     # Put dependents before heads in the multi-person fixture units (#2100).
     person["tax_unit_role_input"] = np.where(
         person["person_tax_unit_id"].duplicated(keep="last"), "DEPENDENT", "HEAD"
+    )
+    # A recipient is matched by its filers' income (microcosm#2105). The head
+    # holds the unit's wages, so a multi-person unit still ranks high enough.
+    unit_wages = person.groupby("person_tax_unit_id")["employment_income_before_lsr"]
+    person["employment_income_before_lsr"] = np.where(
+        person["tax_unit_role_input"].eq("HEAD"), unit_wages.transform("sum"), 0.0
     )
     for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
         person[column] = 0.0
@@ -9898,3 +10087,60 @@ def test_primary_execution_binding_carries_the_donor_level_pin() -> None:
     missing["qrf"].pop("donor_level_pin")
     with pytest.raises(ValueError, match="late primary-QRF config is malformed"):
         _validate_primary_execution_binding(missing)
+
+
+def _schema_7_execution_binding() -> dict[str, object]:
+    """The config of a pool that placed and pinned over everybody."""
+
+    binding = _primary_execution_binding()
+    binding["schema_version"] = 7
+    pin = binding["qrf"]["donor_level_pin"]
+    pin["schema_version"] = 1
+    del pin["arm_people"], pin["all_member_outputs"]
+    return binding
+
+
+def test_a_pin_from_before_the_filer_rule_is_refused() -> None:
+    # microcosm#2105: a pool pinned over everybody does not pass the check.
+    current = _primary_execution_binding()
+    earlier = _schema_7_execution_binding()
+    assert current["schema_version"] == 8
+
+    _validate_primary_execution_binding(current)
+    with pytest.raises(ValueError, match="donor-level pin changed"):
+        _validate_primary_execution_binding(earlier)
+
+
+@pytest.mark.parametrize("mark", ["schema_version", "donor_level_pin"])
+def test_each_mark_of_the_filer_rule_moves_the_saved_work_identity(
+    monkeypatch: pytest.MonkeyPatch, mark: str
+) -> None:
+    # microcosm#2105: the pool names a bank's folder by the identity that holds
+    # this receipt, and its checkpoints carry that identity.
+    arguments = {
+        "clone_attachment_fraction": 1.0,
+        "clone_attachment_seed": 578,
+        "primary_seed": 0,
+        "primary_n_estimators": 100,
+        "transfer_seed": 0,
+        "transfer_n_estimators": 100,
+        "transfer_max_targets_per_fit": (
+            stacked_spine_module.DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT
+        ),
+    }
+    receipt = stacked_spine_module.stacked_late_producer_resource_semantics_receipt
+    current = receipt(**arguments)
+    assert receipt(**arguments)["sha256"] == current["sha256"]
+
+    earlier = _schema_7_execution_binding()
+    if mark == "schema_version":
+        monkeypatch.setattr(
+            stacked_spine_module, "PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION", 7
+        )
+    else:
+        monkeypatch.setattr(
+            stacked_spine_module,
+            "puf_tax_detail_donor_level_pin_identity",
+            lambda: earlier["qrf"]["donor_level_pin"],
+        )
+    assert receipt(**arguments)["sha256"] != current["sha256"]

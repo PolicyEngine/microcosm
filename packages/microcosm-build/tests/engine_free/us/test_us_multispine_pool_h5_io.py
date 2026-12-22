@@ -1100,7 +1100,13 @@ def _canonical_late_calibration_owner_receipt(
         dtype=np.float64,
     )
     entity_ids = table[frame.schema.entity_id_column(spec.entity)].to_numpy(copy=False)
-    constrained = spec.special_constraint != "none"
+    # A transfer clears these incomes under 15 (microcosm#2105), so their
+    # calibration is bounded by age. Every fixture person is an adult.
+    asked_from_15 = (
+        spec.entity == "person"
+        and spec.target in acs_transfer_runtime.ACS_INCOME_UNIVERSE_INPUTS
+    )
+    constrained = spec.special_constraint != "none" or asked_from_15
     application = post_transfer_calibration_runtime.apply_post_transfer_calibration(
         frame,
         entity=spec.entity,
@@ -1131,6 +1137,13 @@ def _canonical_late_calibration_owner_receipt(
         )
     elif spec.special_constraint == "weeks_requires_positive_unemployment_compensation":
         constraint["positive_unemployment_mutable_rows"] = scope["allowed_carrier_rows"]
+    elif asked_from_15:
+        constraint.update(
+            {
+                "income_universe_minimum_age": 15,
+                "income_universe_mutable_rows": scope["allowed_carrier_rows"],
+            }
+        )
     owner: dict[str, object] = {
         "stage": "late_transfer",
         "reference_selection": "asec_origin_clone_0",
@@ -1631,6 +1644,18 @@ def _strip_immigration_transfer_evidence(transfer: dict[str, object]) -> None:
             historical(target_key, receipt)
     for target_key, receipt in transfer["targets"].items():
         historical(target_key, receipt)
+
+
+def _strip_income_calibration_age_evidence(transfer: dict[str, object]) -> None:
+    """Restore the calibration receipts of a pool older than the under-15 rule."""
+
+    surfaces = [group["targets"] for group in transfer["groups"].values()]
+    for targets in (*surfaces, transfer["targets"]):
+        for receipt in targets.values():
+            constraint = receipt.get("post_transfer_calibration", {}).get("constraint")
+            if constraint is not None:
+                constraint.pop("income_universe_minimum_age", None)
+                constraint.pop("income_universe_mutable_rows", None)
 
 
 _IMMIGRATION_SOURCE_PRODUCER = "source:with_us_immigration_inputs"
@@ -2177,6 +2202,7 @@ def _rewrite_as_legacy_relocated_worker_pool(
         )
         dag["producer_schedule"] = schedule
         _strip_immigration_transfer_evidence(dag["post_puf_transfer"])
+        _strip_income_calibration_age_evidence(dag["post_puf_transfer"])
         for row in dag["execution"]:
             group_receipt = dag["post_puf_transfer"]["groups"].get(row["producer"])
             if group_receipt is not None:
@@ -2478,7 +2504,10 @@ def test_ready_legacy_pool_loader_accepts_pre_653_schema_four_envelope(
     "materializer_version",
     (
         pytest.param(2, id="older-version"),
-        pytest.param(7, id="unknown-version"),
+        pytest.param(
+            h5_io.US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION + 1,
+            id="unknown-version",
+        ),
         pytest.param("3", id="string-version"),
         pytest.param(True, id="boolean-version"),
         pytest.param(3.0, id="float-version"),

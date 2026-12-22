@@ -228,6 +228,7 @@ _SPINE_BLIND_OPERATOR_MODULES = (
     "sipp_head_start.py",
     "ssi_disability_criteria.py",
     "ssi_take_up.py",
+    "unit_placement.py",
     "voluntary_filing.py",
     "weeks_unemployed.py",
     "wic_claim.py",
@@ -4280,8 +4281,10 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # Still 91: gate_scopes.py went when each tool selected its part of
         # us/checks.json, which the pool tool does through
         # gate_enforcement.py (1.1 · 4).
-        assert len(runtime_graph) == 91, (
-            f"{tool.name} must reach the pinned 91-module runtime graph; "
+        # 92 adds unit_placement.py, which reads tax-unit roles for
+        # puf_support.py (#2105).
+        assert len(runtime_graph) == 92, (
+            f"{tool.name} must reach the pinned 92-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (

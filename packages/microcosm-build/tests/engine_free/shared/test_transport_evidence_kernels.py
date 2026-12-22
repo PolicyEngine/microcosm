@@ -255,6 +255,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1888: the us_runtime package imports the infant-support
         # release signal.
         "microcosm.build.us_runtime.infant_support",
+        # microcosm#2105: us_runtime.puf_support reads tax-unit roles with
+        # us_runtime.unit_placement.
+        "microcosm.build.us_runtime.unit_placement",
         # microcosm#2133: uk_runtime.weighted_integrity and us_runtime.input_mass
         # import the shared input-mass rule, input_mass_policy, which imports
         # the shared receipts, reviewed_exclusions.

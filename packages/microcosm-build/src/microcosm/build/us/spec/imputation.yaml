@@ -467,6 +467,78 @@ transfer_execution:
     group_required: acs_group_required
     housing_mandatory: acs_person_housing_required
   post_transfer_features:
+    under_15_income:
+      activation:
+        all_targets: []
+      contract:
+        age: age
+        minimum_age: 15
+        amounts:
+        - employment_income_before_lsr
+        - self_employment_income_before_lsr
+        - self_employment_income_last_year
+        - sstb_self_employment_income_before_lsr
+        - farm_income
+        - farm_operations_income
+        - partnership_income
+        - partnership_self_employment_net_earnings
+        - taxable_interest_income
+        - tax_exempt_interest_income
+        - qualified_dividend_income
+        - non_qualified_dividend_income
+        - rental_income
+        - farm_rent_income
+        - estate_income
+        - taxable_private_pension_income
+        - tax_exempt_private_pension_income
+        - taxable_public_pension_income
+        - tax_exempt_public_pension_income
+        - taxable_federal_pension_income
+        - taxable_ira_distributions
+        - tax_exempt_ira_distributions
+        - taxable_401k_distributions
+        - taxable_403b_distributions
+        - taxable_sep_distributions
+        - keogh_distributions
+        - disability_benefits
+        - unemployment_compensation
+        - workers_compensation
+        - strike_benefits
+        - veterans_benefits
+        - alimony_income
+        - child_support_received
+        - educational_assistance
+        - miscellaneous_income
+        - short_term_capital_gains
+        - long_term_capital_gains_before_response
+        - long_term_capital_gains_on_collectibles
+        - non_sch_d_capital_gains
+        - schedule_d_capital_gain_distributions
+        - investment_income_elected_form_4952
+        - salt_refund_income
+        - s_corp_income
+        - passive_partnership_s_corp_income
+        - qualified_bdc_income
+        - qualified_reit_and_ptp_income
+        - w2_wages_from_qualified_business
+        - sstb_w2_wages_from_qualified_business
+        - unadjusted_basis_qualified_property
+        - sstb_unadjusted_basis_qualified_property
+        flags:
+        - estate_income_would_be_qualified
+        - farm_operations_income_would_be_qualified
+        - farm_rent_income_would_be_qualified
+        - partnership_s_corp_income_would_be_qualified
+        - rental_income_would_be_qualified
+        - self_employment_income_would_be_qualified
+        - sstb_self_employment_income_would_be_qualified
+        - business_is_sstb
+        operation: set_amounts_to_zero_and_flags_to_false
+        order: before_every_other_post_transfer_step
+        mutable_rows: newly_imputed_cells_below_the_minimum_age
+        refuse:
+        - age_not_finite_on_a_newly_imputed_cell
+        receipt: cleared_draws_net_and_absolute
     adult_care:
       activation:
         all_targets:
@@ -4552,7 +4624,7 @@ producer_graph:
       resolution: static_exact
       binding:
         resource_kind: primary_puf_execution_config
-        schema_version: 7
+        schema_version: 8
         qrf:
           invocation_mode:
             predictors: canonical_default
@@ -4575,7 +4647,7 @@ producer_graph:
             seam: raw_tax_unit_draws_after_tail_bound_quantiles
           donor_level_pin:
             rule: donor_level_per_carrier
-            schema_version: 1
+            schema_version: 2
             scope: every_amount_output_of_the_invocation
             excluded_output_classes:
             - boolean_person_outputs
@@ -4593,6 +4665,9 @@ producer_graph:
               - self_employment_income_before_lsr
               - sstb_self_employment_income_before_lsr
             unit: tax_unit
+            arm_people: head_and_spouse
+            all_member_outputs:
+            - qualified_tuition_expenses
             legs: sign_of_the_tax_unit_total
             level: weighted_amount_per_weighted_carrier
             weights:

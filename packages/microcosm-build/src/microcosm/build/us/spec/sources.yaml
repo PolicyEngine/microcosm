@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: ff8afa6dd8a0d33234280ea8715a73a854d4abdd7fd9379200891e338d94a710
+  sha256: c4c4c06b5964bf24a48af32be702adff0b60bddb8fe4b26471ebc4ae4561159e
 stage_manifest:
   version: 1
   country: us
@@ -395,34 +395,38 @@ stages:
     lines 90-198; the pinned processed 1.8.0 artifact carries nondefault source signal. The retired processed
     person array embodies a randomized EARNSPLIT filer/spouse allocation (puf.py lines 477-546 and 1513-1601),
     but the hermetic ASEC target has no EARNSPLIT. Microcosm aggregates each processed donor person leaf
-    to a tax-unit QRF target and sparsifies only the PUF support channel to the donor positive rate. Predicted
-    person-output totals are redistributed using copied ASEC within-unit shares or leaf-specific allocation
-    bases, with a stable first-person fallback only where the target support has no allocation mass; this
-    preserves person-sensitive caps and eligibility where a defensible allocation basis exists. Alimony
-    reproduces the retired direct PUF mappings alimony_income = E00800 and alimony_expense = E03500 at
-    archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/puf/puf.py lines 640-641, and is
-    re-derived after aggregate-row disaggregation; reported ASEC OI_VAL with OI_OFF = 20 remains on the
-    ASEC half while codes 20 (alimony) and 12 (strike benefits) are excluded from miscellaneous_income
-    per datasets/cps/cps.py lines 1481-1492. Domestic production reproduces the retired direct mapping
-    domestic_production_ald = E03240 at archived puf.py line 646, appears in the exported field list at
-    lines 808-815, and is re-derived after aggregate-row disaggregation; it is the former Section 199
-    deduction, not Section 199A QBI. The retired weighted-QRF target and override lists include it at
-    calibration/puf_impute.py lines 90-198, with the fit at lines 940-1075. Casualty loss reproduces the
-    retired direct mapping casualty_loss = E20500 at the same commit, datasets/puf/puf.py lines 636-643,
-    and is re-derived after aggregate-row disaggregation. Unreimbursed employee business expenses reproduce
-    the archived E20400 proxy for all deductible miscellaneous expenses at the same commit, datasets/puf/puf.py
-    lines 663-665, and are likewise re-derived after disaggregation. Signed farm business inputs reproduce
-    farm_operations_income = E02100 and farm_rent_income = E27200 at archived puf.py lines 636-704 and
-    are re-derived after disaggregation without clipping; ASEC farm_operations_income = FRSE_VAL at archived
-    cps.py lines 1363-1382 remains measured on that channel, while PUF farm_income = T27800 is a distinct
-    Schedule J leaf and a forbidden substitute. The retired farm QRF overwrote both clone halves (calibration/puf_impute.py
-    lines 513-672); Microcosm deliberately preserves measured ASEC operations income and replaces only
-    the PUF support channel. Section 199A inputs are carried from the versioned processed PUF artifact
-    rather than redrawn: archived puf.py lines 105-405 define the seeded qualification, investment-income,
-    SSTB, W-2, and UBIA simulations; lines 748-787 enforce the all-or-nothing SSTB split; lines 860-879
-    export the 15 leaves; qbi_assumptions.yaml lines 1-118 pin the assumptions; calibration/puf_impute.py
-    lines 90-198 and 940-1075 pin the retired QRF targets and fit. Microcosm source-aligns boolean person
-    counts and restores the archived split/exposure identities after its weighted PUF QRF.'
+    to a tax-unit QRF target and sparsifies only the PUF support channel to the donor positive rate. A
+    predicted person-output total is the return''s, so it is split between the unit''s head and spouse
+    by their copied ASEC amounts, else by a leaf-specific allocation basis, else it goes to the head,
+    or to the spouse where the head may not hold it; this preserves person-sensitive caps and eligibility
+    where a defensible allocation basis exists. A dependent keeps the copied ASEC amount of the 18 leaves
+    the survey asks each person about and holds zero in every other leaf except qualified tuition, which
+    goes to the unit''s students, dependents included, else to its head. A total that no head or spouse
+    may hold is left out and recorded (microcosm#2105). Alimony reproduces the retired direct PUF mappings
+    alimony_income = E00800 and alimony_expense = E03500 at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe,
+    datasets/puf/puf.py lines 640-641, and is re-derived after aggregate-row disaggregation; reported
+    ASEC OI_VAL with OI_OFF = 20 remains on the ASEC half while codes 20 (alimony) and 12 (strike benefits)
+    are excluded from miscellaneous_income per datasets/cps/cps.py lines 1481-1492. Domestic production
+    reproduces the retired direct mapping domestic_production_ald = E03240 at archived puf.py line 646,
+    appears in the exported field list at lines 808-815, and is re-derived after aggregate-row disaggregation;
+    it is the former Section 199 deduction, not Section 199A QBI. The retired weighted-QRF target and
+    override lists include it at calibration/puf_impute.py lines 90-198, with the fit at lines 940-1075.
+    Casualty loss reproduces the retired direct mapping casualty_loss = E20500 at the same commit, datasets/puf/puf.py
+    lines 636-643, and is re-derived after aggregate-row disaggregation. Unreimbursed employee business
+    expenses reproduce the archived E20400 proxy for all deductible miscellaneous expenses at the same
+    commit, datasets/puf/puf.py lines 663-665, and are likewise re-derived after disaggregation. Signed
+    farm business inputs reproduce farm_operations_income = E02100 and farm_rent_income = E27200 at archived
+    puf.py lines 636-704 and are re-derived after disaggregation without clipping; ASEC farm_operations_income
+    = FRSE_VAL at archived cps.py lines 1363-1382 remains measured on that channel, while PUF farm_income
+    = T27800 is a distinct Schedule J leaf and a forbidden substitute. The retired farm QRF overwrote
+    both clone halves (calibration/puf_impute.py lines 513-672); Microcosm deliberately preserves measured
+    ASEC operations income and replaces only the PUF support channel. Section 199A inputs are carried
+    from the versioned processed PUF artifact rather than redrawn: archived puf.py lines 105-405 define
+    the seeded qualification, investment-income, SSTB, W-2, and UBIA simulations; lines 748-787 enforce
+    the all-or-nothing SSTB split; lines 860-879 export the 15 leaves; qbi_assumptions.yaml lines 1-118
+    pin the assumptions; calibration/puf_impute.py lines 90-198 and 940-1075 pin the retired QRF targets
+    and fit. Microcosm source-aligns boolean person counts and restores the archived split/exposure identities
+    after its weighted PUF QRF.'
 - stage: education_inputs
   survey: IRS PUF 2015 (uprated) + Census CPS ASEC
   source: https://www.irs.gov/statistics/soi-tax-stats-individual-public-use-microdata-files

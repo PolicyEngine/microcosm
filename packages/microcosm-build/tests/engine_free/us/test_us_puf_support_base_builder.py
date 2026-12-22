@@ -417,10 +417,17 @@ def _support_donor() -> pd.DataFrame:
 
 
 def _minimal_us_puf_support_frame() -> Frame:
-    return _with_person_column(
+    # Tax detail goes to a unit's head and spouse, so each person needs a role
+    # (microcosm#2105).
+    with_ages = _with_person_column(
         _minimal_us_frame(),
         "age",
         np.asarray([42, 40, 51], dtype="int64"),
+    )
+    return _with_person_column(
+        with_ages,
+        "tax_unit_role_input",
+        np.asarray(["HEAD", "SPOUSE", "HEAD"], dtype=object),
     )
 
 

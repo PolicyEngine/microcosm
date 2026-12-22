@@ -2,7 +2,9 @@
 
 ACS SEMP includes own-partnership income and excludes incorporated-business
 profit. On the ACS local lane, a donor ``partnership_income`` draw that SEMP
-already accounts for is kept at zero; ``s_corp_income`` is never touched.
+already accounts for is kept at zero; this rule never touches
+``s_corp_income``. A transfer first clears what it drew for people under 15,
+``s_corp_income`` included (microcosm#2105; test_us_acs_under_15_income.py).
 
 Invariants of :func:`keep_semp_covered_partnership_income`, for every person
 table and imputation mask, checked against an oracle written here:
@@ -31,7 +33,8 @@ The composition tests run the real transfer: the lane's output passes the
 gate, the same transfer off the lane fails it on exactly the covered rows,
 the two differ only in ``partnership_income`` and the passive subset and
 fit the same models with the same seeds, and a step moved after the passive
-reconciliation fails the gate's passive clause.
+reconciliation fails the gate's passive clause. The nine-year-old among them
+holds nothing on or off the lane: the under-15 rule has run by then.
 """
 
 from __future__ import annotations
@@ -922,6 +925,8 @@ def _donor(s_corp: float, partnership=_DONOR_PARTNERSHIP) -> Frame:
 #   6 dependent of 5, SEMP 3,000   -> own SEMP (positive)
 _SEMP = np.asarray([0.0, 12_000.0, 0.0, -800.0, np.nan, 0.0, 3_000.0])
 _COVERED = np.asarray([False, True, True, True, True, False, True])
+#: Row 4 is nine years old, so the under-15 rule clears it before this one.
+_CHILD = np.asarray([False, False, False, False, True, False, False])
 
 
 def _recipient() -> Frame:
@@ -1037,18 +1042,19 @@ def test_the_lane_keeps_semp_covered_draws_at_zero_and_passes_the_gate(
         "tax_unit_household_weighted_discarded_positive_dollars": 14_000,
         "tax_unit_household_weighted_discarded_negative_dollars": 0,
         "blank_semp_cells": 1,
-        "blank_semp_nonzero_draws_discarded": 1,
-        "blank_semp_discarded_positive_dollars": 2_000,
+        # The under-15 rule cleared this row's draw first; see its receipt.
+        "blank_semp_nonzero_draws_discarded": 0,
+        "blank_semp_discarded_positive_dollars": 0,
         "blank_semp_discarded_negative_dollars": 0,
-        "blank_semp_household_weighted_discarded_positive_dollars": 6_000,
+        "blank_semp_household_weighted_discarded_positive_dollars": 0,
         "blank_semp_household_weighted_discarded_negative_dollars": 0,
         "own_semp_positive_cells": 2,
         "own_semp_negative_cells": 1,
         "cells_kept_at_zero": 5,
-        "nonzero_draws_discarded": 5,
-        "discarded_positive_dollars": 10_000,
+        "nonzero_draws_discarded": 4,
+        "discarded_positive_dollars": 8_000,
         "discarded_negative_dollars": 0,
-        "household_weighted_discarded_positive_dollars": 48_000,
+        "household_weighted_discarded_positive_dollars": 42_000,
         "household_weighted_discarded_negative_dollars": 0,
         "household_design_weights_applied": 1,
         # The blank-SEMP row is the nine-year-old: inside the ACS universe.
@@ -1060,28 +1066,34 @@ def test_the_lane_keeps_semp_covered_draws_at_zero_and_passes_the_gate(
         "passive_kept_on_discarded_rows_dollars": 0,
         "passive_kept_on_discarded_rows_household_weighted_dollars": 0,
     }
+    # The nine-year-old's 2,000 is in the under-15 receipt instead, once.
+    assert record.under_15_income is not None
+    assert record.under_15_income["people_cleared"] == 1
+    assert record.under_15_income["net_dollars_cleared"] == 2_000
+    assert record.under_15_income["household_weighted_net_dollars_cleared"] == 6_000
 
 
-def test_the_lane_keeps_s_corp_income_on_every_row(monkeypatch) -> None:
+def test_the_lane_keeps_s_corp_income_from_age_15(monkeypatch) -> None:
     result = _transfer(monkeypatch, lane=True, s_corp=1_000.0)
     person = result.frame.table("person")
 
-    assert np.allclose(person[_S], 250.0)
+    assert np.allclose(person.loc[~_CHILD, _S], 250.0)
+    assert (person.loc[_CHILD, [_S, _PASSIVE]] == 0.0).all(axis=None)
     assert (person.loc[_COVERED, _P] == 0.0).all()
-    # Line 32 stays nonzero on every row, so every passive draw stands.
-    assert np.allclose(person[_PASSIVE], 100.0)
+    # Line 32 stays nonzero on every other row, so their passive draws stand.
+    assert np.allclose(person.loc[~_CHILD, _PASSIVE], 100.0)
     assert _gate(person).passed
-    # The gate cannot see the passive draws left on the five discarded rows;
-    # the receipt measures them. Household weights of those rows sum to 24.
+    # The gate cannot see the passive draws left on the four discarded rows;
+    # the receipt measures them. Household weights of those rows sum to 21.
     receipt = next(item for item in result.imputed_inputs if item.column == _P)
     assert receipt.reconciliation is not None
-    assert receipt.reconciliation["passive_kept_on_discarded_rows"] == 5
-    assert receipt.reconciliation["passive_kept_on_discarded_rows_dollars"] == 500
+    assert receipt.reconciliation["passive_kept_on_discarded_rows"] == 4
+    assert receipt.reconciliation["passive_kept_on_discarded_rows_dollars"] == 400
     assert (
         receipt.reconciliation[
             "passive_kept_on_discarded_rows_household_weighted_dollars"
         ]
-        == 2_400
+        == 2_100
     )
 
 
@@ -1096,8 +1108,9 @@ def test_a_zero_partnership_draw_is_kept_at_zero_but_not_discarded(
     person = result.frame.table("person")
 
     assert (person[_P] == 0.0).all()
-    assert np.allclose(person[_S], 250.0)
-    assert np.allclose(person[_PASSIVE], 100.0)
+    assert np.allclose(person.loc[~_CHILD, _S], 250.0)
+    assert np.allclose(person.loc[~_CHILD, _PASSIVE], 100.0)
+    assert (person.loc[_CHILD, [_S, _PASSIVE]] == 0.0).all(axis=None)
     assert _gate(person).passed
     receipt = next(item for item in result.imputed_inputs if item.column == _P)
     assert receipt.reconciliation is not None
@@ -1107,7 +1120,9 @@ def test_a_zero_partnership_draw_is_kept_at_zero_but_not_discarded(
     assert receipt.reconciliation["passive_kept_on_discarded_rows_dollars"] == 0
 
 
-def test_off_the_lane_the_gate_fails_on_exactly_the_covered_rows(monkeypatch) -> None:
+def test_off_the_lane_the_gate_fails_on_the_covered_rows_from_age_15(
+    monkeypatch,
+) -> None:
     person = _transfer(monkeypatch, lane=False).frame.table("person")
 
     gate = _gate(person)
@@ -1117,7 +1132,8 @@ def test_off_the_lane_the_gate_fails_on_exactly_the_covered_rows(monkeypatch) ->
     assert gate.details["partnership_on_positive_semp_rows"] == 2
     assert gate.details["partnership_on_negative_semp_rows"] == 1
     assert gate.details["partnership_on_spouse_rows"] == 1
-    assert gate.details["partnership_on_blank_semp_rows"] == 1
+    # The under-15 rule runs off the lane too, and SEMP is blank only there.
+    assert gate.details["partnership_on_blank_semp_rows"] == 0
     assert gate.details["passive_without_line_32_rows"] == 0
 
 
@@ -1155,7 +1171,9 @@ def test_the_lane_changes_only_partnership_income_and_the_passive_subset(
     pd.testing.assert_frame_equal(
         on_person.drop(columns=[_P, _PASSIVE]), off_person.drop(columns=[_P, _PASSIVE])
     )
-    assert (on_person[_P] != off_person[_P]).to_numpy().tolist() == _COVERED.tolist()
+    assert (on_person[_P] != off_person[_P]).to_numpy().tolist() == (
+        (_COVERED & ~_CHILD).tolist()
+    )
     # Same models, seeds, predictors and target order; only the partnership
     # record's receipt and the passive record's counts differ.
     assert on_calls == off_calls and on_calls
@@ -1182,7 +1200,10 @@ def test_a_step_run_after_the_passive_reconciliation_fails_the_gate(
 
     assert not gate.passed
     assert gate.details["partnership_on_semp_rows"] == 0
-    assert gate.details["passive_without_line_32_rows"] == int(_COVERED.sum())
+    # The nine-year-old's passive draw is gone whatever this step does.
+    assert gate.details["passive_without_line_32_rows"] == int(
+        (_COVERED & ~_CHILD).sum()
+    )
 
 
 def test_the_lane_refuses_a_plan_without_s_corp_income(monkeypatch) -> None:
@@ -1301,16 +1322,17 @@ def test_the_contract_is_unchanged_off_the_lane(targets) -> None:
 #: microcosm#776 moves all three pins here, as it does the contract pins in
 #: test_us_acs_transfer.py: the post_transfer_structure gains the
 #: immigration_clock_age_bound entry and the declared plan's discrete
-#: numeric targets gain years_since_us_entry.
+#: numeric targets gain years_since_us_entry. microcosm#2105 moves all three
+#: again: every contract's post_transfer_structure gains under_15_income.
 _DECLARED_PLAN_CONTRACT_SHA256 = (
-    "fbb0abe0a94b216afac99045286b0225978180609e1ed62e8c8866a46ff2b8ca"
+    "e9d12f8348d54d239be9f4e31924104ce32f11900319a4f7bda2779682b936c9"
 )
 _PASS_THROUGH_CONTRACT_SHA256 = (
-    "0bd407dcd8c495ac4c0932afaf33ba441f0391cee8c3119525a855a49160b35d"
+    "01fe246a63875134a1206c85ee469217fd7a06c7ca2c2c62d41b0004320288ff"
 )
 #: On the lane, the declared plan. Moving this is a contract change.
 _DECLARED_PLAN_LANE_CONTRACT_SHA256 = (
-    "8e4b5017e25daa1ee499b1dd4ce31e67d066762ed6f5041544d490d24bc57f1f"
+    "cd32cf86e04781687e3095906b60ae79854ba1f477473ca9724d168b6c2eb035"
 )
 
 

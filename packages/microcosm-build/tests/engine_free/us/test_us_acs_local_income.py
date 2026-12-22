@@ -936,6 +936,37 @@ def test_a_real_fit_fills_missing_acs_income_from_the_asec_role_only(
     assert gate.passed, gate.failures
 
 
+def test_neither_income_pass_leaves_a_child_drawn_income(monkeypatch, tmp_path):
+    """Nobody under 15 is asked about income, so neither the ASEC-only pass nor
+    the shared transfer may leave a draw of theirs in place (microcosm#2105)."""
+
+    children = 6
+    raw = _raw_acs(children=children)
+
+    result = _multispine(monkeypatch, tmp_path, _support_donor(), raw, [])
+
+    person = result.frame.table("person")
+    acs = person.loc[person[TAG].eq(ACS_2024_1YR_SPINE)].reset_index(drop=True)
+    young = acs["age"].lt(15)
+    assert young.sum() == children
+    records = {item["column"]: item for item in result.provenance["imputed_inputs"]}
+    # Child support someone pays is an expense, which the rule leaves alone.
+    assert records["child_support_expense"]["under_15_income"] is None
+    income = [
+        column
+        for column in (*ACS_LOCAL_INCOME_TRANSFER_COLUMNS, _SHARED_LEAF)
+        if column != "child_support_expense"
+    ]
+    receipts = [records[column]["under_15_income"] for column in income]
+    for column, receipt in zip(income, receipts, strict=True):
+        assert acs.loc[young, column].eq(0.0).all(), column
+        assert (acs.loc[~young, column] > 0).any(), column
+        assert receipt["cells_cleared"] == children, column
+        assert receipt["net_dollars_cleared"] >= receipt["people_cleared"], column
+    # Half of the donor's cells hold an amount, so the children drew some.
+    assert sum(receipt["people_cleared"] for receipt in receipts) > 0
+
+
 def test_a_real_fit_refuses_a_plan_that_overlaps_the_shared_plan(monkeypatch, tmp_path):
     shared_leaves = set(ACS_LOCAL_INCOME_SHARED_RETIREMENT_COMPONENTS)
     assert shared_leaves <= required_acs_transfer_inputs()

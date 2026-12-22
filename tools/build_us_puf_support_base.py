@@ -293,6 +293,7 @@ from microcosm.build.us_runtime.puf_support import (
     US_PERSON_REFERENCE_ID_COLUMNS,
 )
 from microcosm.build.us_runtime.take_up_contract import check_us_engine_abi_lock
+from microcosm.build.us_runtime.unit_placement import split_by_weights
 from microcosm.frame import Frame, WeightKind, Weights
 from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 from microcosm.frame.units import US_SCHEMA
@@ -3103,8 +3104,9 @@ def _run_all_steps(
         imputed,
         seed=args.seed,
         time_period=args.target_year,
-        # This is the one ownership boundary where the copied ASEC leaves must
-        # be replaced on the newly created PUF support. Downstream consumers
+        # This is the one ownership boundary where the head's and spouse's
+        # copied ASEC leaves are replaced on the newly created PUF support. A
+        # copied dependent keeps theirs (microcosm#2105). Downstream consumers
         # preserve this completed draw even after selecting a narrower support.
         force_puf_imputation=True,
     )
@@ -4571,20 +4573,30 @@ def _capital_gain_distributions_stage(
             "not cover every tax unit."
         )
 
+    # policyengine-us defines the memo as part of a person's long-term gain, and
+    # the Vermont renter credit and the Maine fairness credit subtract it from
+    # the same person's gain. So the unit's memo is split by each person's own
+    # positive gain, which also keeps it within that gain. A unit has a memo only
+    # when its gains add up to more than zero, so somebody in it has a gain to
+    # split by.
+    person_entity = frame.schema.person_entity
+    person = frame.table(person_entity)
+    unit_of_person = person[frame.schema.membership_column(stage.grain)]
     # The result shares every other column with ``frame`` and carries its mass
     # log and metadata.
-    result = frame.with_columns(
-        stage.grain,
-        **{output: aligned_output.to_numpy(dtype=np.float64)},
+    return (
+        frame.with_columns(
+            person_entity,
+            **{
+                output: split_by_weights(
+                    unit_of_person,
+                    unit_of_person.map(output_by_id),
+                    pd.to_numeric(person[source_column]).clip(lower=0.0),
+                )
+            },
+        ),
+        {},
     )
-    # policyengine-us defines the memo leg as a person input; the stage
-    # derives it once per tax unit (LTCG x SOCA share), so any within-unit
-    # placement that preserves the unit sum is equivalent for filing-unit
-    # tax outcomes. Deterministic first-person carry does that without
-    # inventing a filer/spouse allocation; the QRF path's basis-share
-    # distribution is for person-consumed outputs and does not apply to a
-    # unit-derived memo.
-    return result.place(output, frame.schema.person_entity, how="head"), {}
 
 
 def _post_qrf_frame_stage(
