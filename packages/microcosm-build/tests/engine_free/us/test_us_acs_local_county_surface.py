@@ -29,7 +29,7 @@ from test_support.microcosm_build.frame_contents import (
     with_receipts,
 )
 from test_support.microcosm_build.us_acs_local_release_tool import (
-    armed_local_gate_battery,
+    open_local_check_run,
     passing_self_employment_identity,
 )
 from test_support.microcosm_build.us_pool_stand_ins import (
@@ -1332,9 +1332,9 @@ def _export_county_fixture(module, monkeypatch, run, out_h5, weights):
     # written above stands for that file, so the run identity names its digest.
     identity["staging_sha256"] = module._sha256(run.args.staging_h5)
     run.args.out_h5 = out_h5
-    # The calibrate stage arms the gate battery the write's checks go through
-    # (microcosm#1585 item 11).
-    with armed_local_gate_battery(module, run.args.checkpoint_dir):
+    # The calibrate step opens the check run the write's checks go through
+    # (microcosm#2172).
+    with open_local_check_run(module, run.args.checkpoint_dir):
         module._write_calibrated_artifact(
             run.args,
             weights,

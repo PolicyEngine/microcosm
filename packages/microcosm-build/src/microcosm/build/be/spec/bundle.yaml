@@ -5,7 +5,7 @@ dataset_run:
   target_period: 2026
 status: >-
   Draft Belgian donor-transport specification. Donor period 2024 uses the exact US
-  Build P artifact NZ pins (BE-MC2); target and policy period 2026 is METHOD-CARD-BE row
+  national build NZ pins (BE-MC2); target and policy period 2026 is METHOD-CARD-BE row
   BE-MC0, adopted by Max under d1902. Geography uses NIS 2025 communes. chronicle_feed.json pins
   the Chronicle consumer artifact, and axiom_rules_bindings.json pins the rulespec-be commit
   and the engine. B3's separated calibration, pre-calibration and holdout references carry
@@ -16,8 +16,9 @@ status: >-
   for BE-MC6 (Max, 2026-12-07, d3517). Open BE-MC3 to BE-MC5 and money choices retain their
   proposal labels. The family-benefit receipt contract satisfies activation preflight,
   and the method-card tripwire checks that every active calibration reference has a ruling.
-  CREATE uses populace-us-cps-asec donor profile version 2. It retains rented_public_authority,
-  read_false and tenure_wins, adopted under BE-MC8 and d1902, and adds enrolment staging.
+  CREATE uses populace-us-cps-asec donor profile version 2. It retains rented_public_authority
+  and tenure_wins, adopted under BE-MC8 and d1902, and adds enrolment staging. Blank study
+  answers refuse: BE-MC8 allowed read_false for the earlier Build P donor only.
   BE-MC9's enrolment choices were adopted (Max, 2026-12-07, d3517).
   A_HSCOL supplies enrolment (choice 1). Code 2 stages tertiary (choice 2).
   Code 1 stages upper_secondary (choice 3).

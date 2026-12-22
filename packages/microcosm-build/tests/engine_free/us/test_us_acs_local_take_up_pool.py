@@ -64,7 +64,7 @@ from microcosm.build.us_runtime.target_compilation_pool import (
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_acs_local_release_tool import (
-    armed_local_gate_battery,
+    open_local_check_run,
 )
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import load_tool_module
 from test_support.microcosm_build.us_pool_stand_ins import (
@@ -319,9 +319,9 @@ class _TakeUpRuns:
         log_directory = self.tmp_path / f"engine-log-{label}"
         log_directory.mkdir()
         self.monkeypatch.setenv(CALL_LOG, str(log_directory))
-        # Materialize arms the gate battery the step's signal check goes
-        # through (microcosm#1585 item 11); each run here arms its own.
-        with armed_local_gate_battery(self.module, self.tmp_path / f"gates-{label}"):
+        # Materialize opens the check run the step's signal check goes
+        # through (microcosm#2172); each run here opens its own.
+        with open_local_check_run(self.module, self.tmp_path / f"gates-{label}"):
             result, receipt = self.module._with_local_ssi_medicaid_take_up(
                 self.frame(),
                 seed=5,
@@ -1061,11 +1061,9 @@ class _SnapTakeUpRuns:
         log_directory = self.tmp_path / f"snap-engine-log-{label}"
         log_directory.mkdir()
         self.monkeypatch.setenv(CALL_LOG, str(log_directory))
-        # Materialize arms the gate battery the step's signal check goes
-        # through (microcosm#1585 item 11); each run here arms its own.
-        with armed_local_gate_battery(
-            self.module, self.tmp_path / f"snap-gates-{label}"
-        ):
+        # Materialize opens the check run the step's signal check goes
+        # through (microcosm#2172); each run here opens its own.
+        with open_local_check_run(self.module, self.tmp_path / f"snap-gates-{label}"):
             result, receipt = self.module._with_local_snap_take_up(
                 self.frame(),
                 seed=5,

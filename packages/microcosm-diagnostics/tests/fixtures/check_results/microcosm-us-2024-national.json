@@ -30,7 +30,7 @@
       "stopped_at": null,
       "stages": [
         {
-          "stage": "base.assembled",
+          "stage": "base.relationship_inputs",
           "status": "passed",
           "decided_at": null,
           "outcomes": [
@@ -49,7 +49,14 @@
                 "separated_share": 0.0189
               },
               "evidence_sha256": "e114b6c958d0cedf0a2f2f3bec2a3b85d7cc1a674e10668ad8902018c5d2e9e7"
-            },
+            }
+          ]
+        },
+        {
+          "stage": "base.spm_independence_role",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
             {
               "entry": "us_base_spm_independence_role",
               "check": "us_spm_independence_role_signal",
@@ -68,7 +75,7 @@
           ]
         },
         {
-          "stage": "base.transferred",
+          "stage": "base.weights_audit",
           "status": "passed",
           "decided_at": null,
           "outcomes": [
@@ -87,7 +94,14 @@
                 "zero_weight_households": 0
               },
               "evidence_sha256": "88f7850c8b53b7e378d09d41bcf57d0363168091e9e2931310409751eb0f3400"
-            },
+            }
+          ]
+        },
+        {
+          "stage": "base.prior_year_income",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
             {
               "entry": "us_base_prior_year_income",
               "check": "us_prior_year_income_signal",
@@ -106,7 +120,7 @@
           ]
         },
         {
-          "stage": "base.end",
+          "stage": "base.location",
           "status": "passed",
           "decided_at": null,
           "outcomes": [
@@ -255,7 +269,7 @@
       "stopped_at": null,
       "stages": [
         {
-          "stage": "national.preflight",
+          "stage": "national.target_parity",
           "status": "passed",
           "decided_at": null,
           "outcomes": [
@@ -275,7 +289,29 @@
           ]
         },
         {
-          "stage": "national.assembled",
+          "stage": "national.weeks_unemployed",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "us_national_weeks_unemployed",
+              "check": "us_weeks_unemployed_signal",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "positive_person_share": 0.031
+              },
+              "evidence_sha256": "dd99036279d433988e94cc086cdddec4976c1fced692f9082785356d1282a461"
+            }
+          ]
+        },
+        {
+          "stage": "national.casualty_loss",
           "status": "passed",
           "decided_at": null,
           "outcomes": [
@@ -299,7 +335,14 @@
                 "floor": 0.0001
               },
               "evidence_sha256": "b731bdad13bf8cd673f2f657efaf9fd85f5e819749e86601dd60407551e99761"
-            },
+            }
+          ]
+        },
+        {
+          "stage": "national.misc_itemized",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
             {
               "entry": "us_national_misc_itemized",
               "check": "us_misc_itemized_signal",
@@ -320,44 +363,14 @@
                 "floor": 0.001
               },
               "evidence_sha256": "e5e4962a93c114f8f4ddc2128007669591fc4c92de27a869e95be815f441f11b"
-            },
-            {
-              "entry": "us_national_weeks_unemployed",
-              "check": "us_weeks_unemployed_signal",
-              "criticality": "release_blocking",
-              "status": "passed",
-              "blocking": false,
-              "waived": false,
-              "reduced_build_record": null,
-              "reason": null,
-              "failures": [],
-              "details": {
-                "positive_person_share": 0.031
-              },
-              "evidence_sha256": "dd99036279d433988e94cc086cdddec4976c1fced692f9082785356d1282a461"
             }
           ]
         },
         {
-          "stage": "national.end",
+          "stage": "national.ssi_take_up_final",
           "status": "passed",
-          "decided_at": null,
+          "decided_at": "national.end",
           "outcomes": [
-            {
-              "entry": "us_national_release_gates",
-              "check": "us_release_gate_failures",
-              "criticality": "release_blocking",
-              "status": "passed",
-              "blocking": false,
-              "waived": false,
-              "reduced_build_record": null,
-              "reason": null,
-              "failures": [],
-              "details": {
-                "critical_targets_within_tolerance": 412
-              },
-              "evidence_sha256": "ecc9a405a32c585048d45249193fa6d87b9f320eafe1dc26607e317d7ed13514"
-            },
             {
               "entry": "us_national_ssi_take_up_final",
               "check": "us_ssi_take_up",
@@ -372,6 +385,26 @@
                 "take_up_rate": 0.62
               },
               "evidence_sha256": "4455d81c26c9628d0a0ed1a6590745379a4d00437e5a4f06a86e67d60f274dc0"
+            }
+          ]
+        },
+        {
+          "stage": "national.end",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "us_national_stored_inputs_written",
+              "check": "us_stored_inputs_written",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {},
+              "evidence_sha256": "ecc9a405a32c585048d45249193fa6d87b9f320eafe1dc26607e317d7ed13514"
             }
           ]
         }

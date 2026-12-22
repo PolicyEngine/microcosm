@@ -160,7 +160,7 @@ from microcosm.build.uk_runtime.uc_relationships import (
     frs_uc_claimant_mask,
     uc_family_child_member,
 )
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 from microcosm.frame.adapters.policyengine_uk import ProjectingRulesEngine
 from microcosm.frame.rules import assert_rules_engine_country
 
@@ -1681,9 +1681,9 @@ def redraw_uc_take_up(
 
     validate_uk_national_frame(frame)
     assert_rules_engine_country(engine, "uk")
-    person = frame.table("person").copy()
-    benunit = frame.table("benunit").copy()
-    household = frame.table("household").copy()
+    person = frame.table("person")
+    benunit = copy_for_pandas_writes(frame.table("benunit"))
+    household = frame.table("household")
     for table, columns, label in (
         (
             person,
@@ -1722,7 +1722,7 @@ def redraw_uc_take_up(
     deductions = assign_uc_deduction_attributes(
         frame, resource=deduction_resource or load_uc_deduction_distributions()
     ).frame
-    claiming = deductions.table("benunit").copy()
+    claiming = copy_for_pandas_writes(deductions.table("benunit"))
     claiming[UK_UC_TAKE_UP_OUTPUT] = True
     assessed = uk_national_frame(
         person=deductions.table("person"),

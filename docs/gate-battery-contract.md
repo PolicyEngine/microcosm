@@ -478,59 +478,84 @@ US adoption is in progress (microcosm#1585 item 11), in four steps, and
 `us/checks.json` now declares 154 entries in four parts, one for each US
 build tool: `base` (Route A's base, 37), `pool` (the multispine pool's
 stacked path, 7), `national` (the national release, 81) and `local` (ACS
-local, 29). Each part's stages are `<part>.assembled` and so on, and each
-entry id still starts with `us_<part>`. For `us_national_infant_support`, the
-builder passes the release year as `period` so only national PEP age-0
-targets with that year in their `cyYYYY` name or, for metadata-only matches,
-in `spec.period` count.
+local, 29). Each entry id still starts with `us_<part>`. The `base`,
+`national` and `local` parts have one stage per place where their tool hands
+its checks evidence, listed in the order the build reaches them
+(microcosm#2172): 36 `base` stages, 78 `national` ones, and 29 `local` ones,
+which are 28 places and `local.finalize`.
+A one-entry stage is named for its entry without the `us_<part>_` prefix,
+such as `base.relationship_inputs`. `base.location` holds the block-location
+check and the geography ladder, which the block draw evaluates together and
+the older location rule's places evaluate alone, and `local.package_frame`
+holds the two checks package runs together on the packaged frame.
+`local.finalize` holds no entry: its call decides the stages finalize ran
+before it. `national.release_checks` holds the four release checks, which
+read one solve, and `national.end`, the last one, holds the check of the
+written H5. The `pool` part's stages are `pool.assembled` and so on. For
+`us_national_infant_support`, the builder passes the release year as
+`period` so only national PEP age-0 targets with that year in their `cyYYYY`
+name or, for metadata-only matches, in `spec.period` count.
 
-Three tools have switched, and the battery **decides** their parts' gates
-(`us_runtime/gate_enforcement.py`): Route A's base
-(`tools/build_us_puf_support_base.py`, the `base` part), the national release
-(`tools/build_us_fiscal_refresh_release.py`, the `national` part) and the ACS
-local release (`tools/build_us_acs_local_release.py`, the `local` part). Each
-gate site evaluates its entry through the part's `GateBatteryRun` where the
-gate ran before, and a gate stops its tool where the battery's rule blocks: a
-`release_blocking` failure in every posture, and an entry without an
-outcome on a release candidate. Moving an entry to `diagnostic` in
-`us/checks.json` is then the whole switch for it. The paragraphs on each
-tool below name any stop it keeps in its own code beside the battery's.
+Three tools have switched, and `us/checks.json` **decides** their parts'
+gates: Route A's base (`tools/build_us_puf_support_base.py`, the `base`
+part), the national release (`tools/build_us_fiscal_refresh_release.py`, the
+`national` part) and the ACS local release
+(`tools/build_us_acs_local_release.py`, the `local` part). Each runs its part
+through one check run (`microcosm.build.check_run`). Each place calls
+`run_stage` with its stage's name and evidence where the check ran before,
+and the run stops its tool only where an entry blocks: a `release_blocking`
+failure in every posture, and an entry without an outcome on a release
+candidate. Moving an entry to `diagnostic` in `us/checks.json` is then the
+whole switch for it. The paragraphs on each tool below name any stop it
+keeps in its own code beside the run's.
+
+A check run writes one results file, `check_results.json` (`CheckResultsV1`,
+`kind` `microcosm_check_results`, one part), when it stops or finishes, and
+removes an earlier run's file when it opens. When a stage blocks, the run
+decides every stage before it, records the stages after it that no call made
+as `unreached`, writes the file, and the tool exits with the run's message.
+The part's `run.mode` is `enforce`, or `report` for a run that records every
+stage without stopping, such as a dry run.
+A tool whose steps run as separate processes opens one check run per step.
+Each step saves the stages it ran to
+`<checkpoint dir>/check_results/<step>.json` (`finished: false`) before it
+completes, a file without stages when it ran none, and each later step
+carries them, so the step that stops or finishes the part records every
+stage. The run holds each carried outcome as its own (`carry_outcomes`), and
+decides a carried stage again under its own waivers when it closes. A step
+notes, rather than loads, a file whose part, check file path, policy digest,
+conditions, release-candidate status or reduction differs from its own
+run's. A completed step whose file is missing, unreadable or noted leaves
+its entries without an outcome: on a release candidate the run stops at the
+first stage holding one of them (`evidence_absent`), and the stages after it
+are `unreached`. Where a file is missing, a local release runs that step
+again, and a base starts again in a new checkpoint directory, because it
+skips completed steps. A build resumed from steps that ran before the tools saved
+`check_results/<step>.json` files (microcosm#2172) has none of them: a local
+release starts again from `materialize`, and a base refuses the older
+checkpoint directory.
 
 A full base is a release candidate; a sample base
 (`--asec-max-households`, 1 or more) is not. A sample base that reads raw
 ASEC sources is also a reduced build, with that household cap; a base read
 from `--base-h5` is loaded whole whatever the cap says, so it states no
-reduction. No entry of the `base` part declares `size_dependent`, so the reduction
-changes no outcome; the sample base's report records it. The geography ladder
-applies when the run assigns one (`block_ladder_artifact`) and the
-block-location check on `--location-rule block_v1` runs
+reduction. No entry of the `base` part declares `size_dependent`, so the
+reduction changes no outcome; the sample base's results record it. The
+geography ladder applies when the run assigns one (`block_ladder_artifact`)
+and the block-location check on `--location-rule block_v1` runs
 (`location_rule_block_v1`). Both are declared `waivable`, and the base
 tool maps `--allow-geography-ladder-gate-failures` to them: a failure
-their gate measured is recorded `failed` and the base goes on, while a
-gate that could not measure still stops it. When an entry blocks, the
-battery records each earlier stage whole, then the stage as stopped at
-that entry, writes its report and the base exits with the battery's
-message. The report is `<out>/gate_battery/us_base.gate_battery_report.json`,
-written when the base blocks or before it writes the base, and a run
-removes an earlier run's report when it starts. A checkpointed base saves
-each step's outcomes in `<checkpoint dir>/gate_battery/<step>.outcomes.json`
-before the step completes, and each later step loads them, so the step
-that blocks or `final_export` records every stage whole. The step's run
-holds each loaded outcome as its own (`carry_outcomes`), so the report
-shows it with the status its step saved. The file (schema 2) records the
-saving run's `release_candidate` and `reduced_build`, which decide whether
-an outcome blocks. A step refuses a file whose two values differ from its
-own run's, and a file of schema 1, and its message says to start a new
-checkpoint directory. A completed step whose outcomes are missing,
-unreadable or refused leaves its entries `evidence_absent`, which stops a
-release candidate. A resume after a
-change to the packaged code is refused before any step runs: the step run
-config records a digest of that code (`builder_code_identity`) and the
-household cap, and a step refuses a checkpoint directory locked with other
-values. The base reads no shadow switch.
+their check measured is recorded `failed` and waived and the base goes on,
+while a check that could not measure still stops it. The results are
+`<out>/check_results.json`, written when the base stops or before it writes
+the base. A resume after a change to the packaged code is refused before any
+step runs: the step run config records a digest of that code
+(`builder_code_identity`) and the household cap, and a step refuses a
+checkpoint directory locked with other values. The base reads no shadow
+switch.
 
 The base keeps no stop of its own for a gate: every gate it runs stops it
-only through the battery, at its site. Its other refusals stop it as
+only through its check run, at its place. Its other refusals stop it as
 before, such as an input whose digest does not match or a stage's own
 contract, and one of them checks a measured result that `us/checks.json`
 does not declare: the capital-gains tail transfer stops the base when it
@@ -542,34 +567,37 @@ A full national build is a release candidate; a sample build
 sampled fraction, so a measured failure of one of the 33 entries of the
 part that declare `size_dependent` is recorded with its class and reason and
 does not stop it; the flag waives nothing. The release checks are four
-entries evaluated one after another on the same solve
+entries of one stage, evaluated one after another on the same solve
 (`_evaluate_release_checks`): `us_national_release_gates`, which fails a
 sample build too, and the zero-support, critical-target and SOI Table 1.4
-fits, which declare `size_dependent`. A stage's gate stops the build at its
-site. The terminal batch evaluates its entries without stopping, and a
-failure joins the batched failures when the battery's rule blocks on it. The
-battery records every phase once the written file's own check has run, so a
-build it blocks there keeps its H5 and record and exits 3 with the battery's
+fits, which declare `size_dependent`. A stage before the solve stops the
+build at its place. The stages after it wait for `national.end`
+(`decide_at="national.end"`): their failures join the failures the build
+reports together when their entry blocks. The place that checks the written
+H5 runs `national.end`, which decides them all and writes the results, so a
+build that stops there keeps its H5 and record and exits 3 with the run's
 message, or 1 where the written file failed its own check.
-With earlier terminal failures on record, a terminal gate that raised is one
-more failure line, as before (microcosm#547). The frozen-support, exact-k,
-CPS educational-attainment and SCF education-debt entries apply when the
-run's arguments run their stages, and `_NATIONAL_GATE_WAIVERS` maps each
-`--allow-*` flag to the `waivable` entries it waives. The battery measures
+`national.retirement_distributions`, before the solve, waits as well, and so
+do `national.degenerate_input` and `national.ecps_parity` when an earlier
+failure is on record. With earlier failures on record, a waiting check that
+raised is one more failure line, as before (microcosm#547). The
+frozen-support, exact-k, CPS educational-attainment and SCF education-debt
+entries apply when the run's arguments run their stages, and `_NATIONAL_GATE_WAIVERS` maps each
+`--allow-*` flag to the `waivable` entries it waives. The run measures
 with the thresholds `us/checks.json` declares. A dry run
-(`--dry-run-gates-report`) records every phase without blocking and stops
-where a build would stop. The report is
-`<out>/gate_battery/us_national.gate_battery_report.json`, armed once the
-build has refused to reuse a certified build's `--out`, or, for a dry run,
-in `<report stem>.gate_battery/` beside its report. The dry run's checks at
-base weights, the post-export probe and the US scorers evaluate the same
-gates through the bindings, outside any run (`_national_gate_verdict`).
+(`--dry-run-gates-report`) records every stage without blocking and stops
+where a build would stop. The results are `<out>/check_results.json`, from a
+run opened once the build has refused to reuse a certified build's `--out`,
+or, for a dry run, `<report stem>.check_results.json` beside its report. The
+dry run's checks at base weights, the post-export probe and the US scorers
+evaluate the same gates through the bindings, outside any run
+(`_national_gate_verdict`).
 
 The national release keeps one stop of its own for a gate. The QRF tail
 gate's per-run register (`--qrf-tail-concentration-exclusions`) may name
 only columns the gate finds concentrated: an entry for a column it checked
 and found at or below the threshold, or did not check, joins the build's
-failures even where the battery passes the gate's own entry
+failures even where the gate's own entry passes
 (`us_national_qrf_tail_concentration`) or `--allow-qrf-tail-concentration`
 waives it (`_qrf_tail_gate_lines`), and no evidence-tier certification may
 own it. A sample build, where that entry declares `size_dependent`, lets the
@@ -583,7 +611,7 @@ fails the build where one differs from calibration's final estimate by
 more than its tolerance (`_assert_export_matches_calibration`). That
 failure is the written file's own, so the build exits 1 and no tier
 certifies it. Certifying a build (`certify_main`, which
-`tools/certify_build.py` runs) checks the written H5 outside the battery
+`tools/certify_build.py` runs) checks the written H5 outside the check run
 too: `us/checks.json` declares none of its checks, source coverage and the
 count-calibrated take-up columns among them. Its reform-coverage smoke is
 a diagnostic: a probe below its floor is recorded, and certification goes
@@ -591,35 +619,32 @@ on (microcosm#2088).
 
 A full ACS local build is a release candidate; a sample build (a
 `--sample-fraction` below 1, or staging built with `--max-households`) is
-not, and it states no reduction. The block-location check applies on
+not. A sample build is also a reduced build, with that fraction, that
+household cap, or both, and never the number of households drawn, so every
+step of one run states the same reduction. No entry of the `local` part
+declares `size_dependent`, so the reduction changes no outcome. The
+block-location check applies on
 `block_v1` staging (`staging_location_rule_block_v1`, from the location
 rule the staging summary records), and the two ESI premium entries are
 declared `waivable`, which `--allow-esi-premium-gaps` waives. The tool's
-stages materialize, calibrate, finalize and package, which are not the
-check file's stages, each arm their own battery, whether they run as
-separate processes or in one. Each first discards the outcomes an
-earlier run saved for it and every later stage, then loads the outcomes the
-earlier stages saved in `<checkpoint dir>/gate_battery/<stage>.outcomes.json`,
-which its run holds as its own (`carry_outcomes`), and notes any that are
-missing, unreadable or refused, whose entries are then `evidence_absent`.
-It refuses the files a base step refuses: those of schema 1, and those
-saved under another `release_candidate` or `reduced_build`. Each but
-package saves its own before it returns, so a rerun stage that stops leaves
-none of an earlier run's for a later stage to take.
-Finalize evaluates its entries without stopping, writes its gate summary,
-then blocks on them together (`USGateEnforcement.enforce_stage`). Package
-records the last check stages and writes the report,
-`<checkpoint dir>/gate_battery/us_local.gate_battery_report.json`, before
-it writes the release, never inside it.
+steps materialize, calibrate, finalize and package each open their own check
+run, whether they run as separate processes or in one, and each first
+removes the stages an earlier run saved for it and every later step, so a
+rerun step that stops leaves none of an earlier run's for a later step to
+take. Package, the last step, saves none. Finalize runs each of its stages
+without deciding it (`decide_at="local.finalize"`), writes its gate summary,
+then calls `local.finalize`, which decides them together. Package finishes
+the part, which writes `<checkpoint dir>/check_results.json`, before it
+writes the release, never inside it.
 
 The ACS local release keeps one stop of its own for a gate: under
 `--district-ess-gate-blocking`, its own code stops finalize when the
 district ESS gate fails at the floors the flags set
 (`--district-ess-relative-floor`, `--district-ess-floor`), and package
 refuses a gate summary in which that gate did not pass as blocking at the
-same floors. The battery records the district ESS entry, which is
+same floors. The check run records the district ESS entry, which is
 `diagnostic`, and never stops on it. Every other entry of the part stops
-the release only through the battery, at its site. Its other refusals stop
+the release only through its check run, at its place. Its other refusals stop
 it as before, such as a checkpoint or input whose digest does not match, a
 sample build at package, a stage's own contract, or a finalize gate
 summary that does not vouch for the bytes package ships (each verdict

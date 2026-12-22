@@ -60,7 +60,7 @@ from microcosm.build.uk_runtime.uc_relationships import (
     frs_uc_couple_mask,
 )
 from microcosm.fit.qrf import RegimeGatedQRF
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 from microcosm.frame.rules import assert_rules_engine_country
 
 UC_REPORTER_REDRAW_STAGE_NAME = "uc_reporter_redraw"
@@ -222,9 +222,9 @@ def redraw_spi_reported_uc(
 
     validate_uk_national_frame(frame)
     assert_rules_engine_country(engine, "uk")
-    person = frame.table("person").copy()
-    benunit = frame.table("benunit").copy()
-    household = frame.table("household").copy()
+    person = copy_for_pandas_writes(frame.table("person"))
+    benunit = frame.table("benunit")
+    household = frame.table("household")
     _require_columns(
         person,
         (
@@ -481,7 +481,7 @@ def _materialize_screen_inputs(
     benunit: pd.DataFrame,
     household: pd.DataFrame,
 ) -> Mapping[str, np.ndarray]:
-    temporary_benunit = benunit.copy()
+    temporary_benunit = copy_for_pandas_writes(benunit)
     frs_reporter = temporary_benunit[support_channel_column("benunit")].astype(str).eq(
         BASE_FRS_SUPPORT_CHANNEL
     ).to_numpy(dtype=bool) & (
