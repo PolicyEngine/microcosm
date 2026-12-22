@@ -32,22 +32,43 @@ def _selection(levels=None):
     }
 
 
-def test_default_full_gate_scope_owns_every_country_gate():
-    assert {gate.id for gate in runtime.uk_full_gate_manifest().gates} == {
-        gate.id for gate in load_country_spec("uk").gates.gates
+_LOCAL_FIT_IDS = {
+    "uk_local_target_fit",
+    "uk_local_per_family_fit",
+    "uk_local_area_support",
+}
+_NO_LOCAL_TARGETS = (
+    "No local targets were selected; local fit and per-area fit-support claims "
+    "are inapplicable."
+)
+
+
+def test_default_full_gate_scope_owns_every_gate_the_build_runs():
+    """Every declared entry but the local_release part's, which the candidate
+    preflight runs on the finished build."""
+    declared = load_country_spec("uk").gates
+    manifest = runtime.uk_full_gate_manifest()
+    assert {gate.id for gate in manifest.gates} == {
+        gate.id for gate in declared.gates if gate.phase != "local_release.final"
     }
+    assert manifest.phases == tuple(
+        stage for stage in declared.phases if stage != "local_release.final"
+    )
     assert runtime.uk_full_gate_scope_receipt()["scope_exclusions"] == {}
+    assert runtime.uk_full_gate_conditions() == {"uk_local_targets_selected": True}
 
 
 def test_country_filter_retains_integrity_and_registry_checks_without_local_fit_claims():
     selected = _selection(["country"])
     receipt = runtime.uk_full_gate_scope_receipt(selected)
-    gates = {gate.id for gate in runtime.uk_full_gate_manifest(selected).gates}
+    manifest = runtime.uk_full_gate_manifest(selected)
     assert receipt["local_fit_claim"] is False
-    assert set(receipt["scope_exclusions"]) == {
-        "uk_local_target_fit",
-        "uk_local_per_family_fit",
-        "uk_local_area_support",
+    assert set(receipt["scope_exclusions"]) == _LOCAL_FIT_IDS
+    # Every build evaluates the same manifest; the selection decides only
+    # whether the local fit entries apply.
+    assert manifest == runtime.uk_full_gate_manifest()
+    assert runtime.uk_full_gate_conditions(selected) == {
+        "uk_local_targets_selected": False
     }
     assert {
         "uk_local_geography_ladder_post_calibration",
@@ -55,7 +76,32 @@ def test_country_filter_retains_integrity_and_registry_checks_without_local_fit_
         "uk_release_family_build_stages",
         "uk_ledger_compile_parity_local_incumbent_2025",
         "uk_target_surface_local_default_2025",
-    } <= gates
+    } | _LOCAL_FIT_IDS <= {gate.id for gate in manifest.gates}
+
+
+def test_without_local_targets_the_local_fit_entries_are_not_applicable():
+    """The three local fit entries record not_applicable with the reason the
+    build gave when it dropped them, and are never evaluated."""
+    from microcosm.build.check_registry import check_bindings
+    from microcosm.build.gate_battery import EvidenceContext, GateStatus, evaluate_phase
+
+    selected = _selection(["country"])
+    report = evaluate_phase(
+        runtime.uk_full_gate_manifest(selected),
+        "local.end",
+        EvidenceContext(),
+        registry=check_bindings("uk"),
+        conditions=runtime.uk_full_gate_conditions(selected),
+    )
+    fit = {
+        outcome.entry.id: outcome
+        for outcome in report.outcomes
+        if outcome.entry.id in _LOCAL_FIT_IDS
+    }
+    assert set(fit) == _LOCAL_FIT_IDS
+    for outcome in fit.values():
+        assert outcome.status is GateStatus.NOT_APPLICABLE
+        assert outcome.reason == _NO_LOCAL_TARGETS
 
 
 def test_unfiltered_build_cannot_silently_become_national_only():

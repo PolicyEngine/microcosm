@@ -1568,6 +1568,8 @@ def test_the_dense_gate_replay_binds_an_attempt_the_contract_accepts(tmp_path):
     )
     assert json.loads(path.read_text()) == report
     assert set(report["gates"]) == set(uk_part_ids("local"))
+    # The replay runs only on a build whose selection claims local fit.
+    assert report["conditions"] == {"uk_local_targets_selected": True}
     assert report["posture"] == "local_candidate"
     assert report["shippable"] is True
     failures: list[str] = []
