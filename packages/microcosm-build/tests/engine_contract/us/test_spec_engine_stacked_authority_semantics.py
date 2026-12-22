@@ -70,7 +70,7 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
     assert projected == live
     assert stacked_identity_bytes(projected) == _canonical_bytes(live)
     assert projected["sha256"] == (
-        "0274bcce724437606be962755cafcbce6b0b5779db4c394fb01c9319f2c81e23"
+        "dc472f7c480cff040fda0cad2e03b32b85552c081fd9d3b1e9a6a39164746266"
     )
     assert {
         name: component["sha256"] for name, component in projected["components"].items()
@@ -188,7 +188,7 @@ def test_checkpoint_projection_is_field_and_byte_identical_to_live_oracle(
     ]
     assert (
         projected["pool_code"]["late_producer_schedule"]["schedule_sha256"]
-        == "0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926"
+        == "aae86e85de8b772daa893d83e4a44bc057aab693e6bd097ce470630ce75c3be0"
     )
 
 

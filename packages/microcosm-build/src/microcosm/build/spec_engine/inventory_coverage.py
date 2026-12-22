@@ -410,15 +410,15 @@ EXPECTED_LEGACY_RELEASE_REGEX = EXPECTED_RELEASE_REGEX.replace(
 EXPECTED_HASHES = {
     "acs_group_predictors": "a927bb7ecf3e84f54c93583ab79318654514ac546aefafba67da5285615fbd60",
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
-    "authority": "0274bcce724437606be962755cafcbce6b0b5779db4c394fb01c9319f2c81e23",
+    "authority": 'dc472f7c480cff040fda0cad2e03b32b85552c081fd9d3b1e9a6a39164746266',
     "early_families": "acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a",
-    "full_checkpoint": 'fb55bfecdef765c85bf5f576837fea29fdbe8515f585774a90b1b084510c4b03',
+    "full_checkpoint": 'ac48ff84ae5cd066d27b4144a6dd7e574014396156b292e22ddbfb2fbc2c2689',
     "gap_fill_schedule": "e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0",
-    "graph_nodes": '3f9fe2840de3e1ce54df1531757852ff768638eec16a3767e4cbfad832feb7bd',
+    "graph_nodes": 'd3e6b40abae07f68947a1b180a705a7e4e13701f13cd6338d1e3b38f830c0544',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462",
-    "late_resource_semantics": '57164b6a13a526dd9748db85e5ea5c52a9884adb214cde3f7557f0a0a5ad2c8d',
-    "late_schedule": "0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926",
+    "late_resource_semantics": 'c479adc3fd15aa72d551a2089dee061944dee166d05a85eadef257a4612738bf',
+    "late_schedule": 'aae86e85de8b772daa893d83e4a44bc057aab693e6bd097ce470630ce75c3be0',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
     # #1258: puf_support's source bytes carry the S-corp leaf from the
@@ -562,9 +562,9 @@ EXPECTED_HASHES = {
     # x86_64, where torch multiplies through MKL, weights move in their last
     # bits and loss histories by at most 1e-5 of their largest value, which
     # Anthony accepted on 2026-12-22.
-    "seed_map": "7cb9c906671949e70f90529e0469bbe53f0b7b459b3b83c5e9fa735118c3bf65",
-    "seed_protocol": "c78116144a07553b02ca13f437d395ea76c3b4694e4276f7fc610a0dbabadd81",
-    "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
+    "seed_map": '92985e690dbeddd2b03a9265848c10c759920289d3febc1fd0db71bd3d38a8a6',
+    "seed_protocol": 'de608ad8bf3ff1f535b31dd3c49e30f362782f09e4bd2a09e7f0ae5de6fe7478',
+    "source_manifest": '4456f79fec935839e434e8390f1fb551ad5dd917663061ddc57c6594252802f0',
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
@@ -637,12 +637,12 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "producer_virtual_resources": 75,
     "release_rungs": 5,
     "resolved_references": 353,
-    "seed_owner_bindings": 140,
+    "seed_owner_bindings": 142,
     "seed_owner_rows": 55,
-    "seed_sites": 81,
+    "seed_sites": 83,
     "seed_streams": 14,
     "source_operators": 16,
-    "source_stages": 39,
+    "source_stages": 40,
     "stacked_checkpoint_full_components": 13,
     "stacked_checkpoint_pool_code_components": 20,
     "stacked_checkpoint_static_components": 10,
@@ -1392,7 +1392,7 @@ def build_inventory_coverage(
             "source manifest digest differs": sha256_json(source_manifest)
             == EXPECTED_HASHES["source_manifest"],
             "stage count differs": len(_array(sources["stages"], "source stages"))
-            == 39,
+            == 40,
         },
         homes=("/sources/stage_manifest", "/sources/stages"),
         consumers=(

@@ -91,14 +91,16 @@ PART_PINS: dict[str, dict[str, str]] = {
         # Moved by each entry running at its part's own stage (microcosm#2172).
         # Moved by the housing gate's two owner property tax bands
         # (microcosm#2242).
+        # Moved by the tax-file copies' check (#2134) and the dependents' check
+        # (#2105).
         "gates_manifest_sha256": (
-            "ffd3a49a703570e6702d4037c44ed9980576a6e4eba2c7f6bf678dceda853c77"
+            "2832385390c2a414e39a6825f2eebfcd01af8742222f26113a724ad4797a8399"
         ),
         "policy_sha256": (
-            "0dde56950dd74f8b2996081951ac938ee52fb81fbbc894344ba04b7e65a582b2"
+            "98b8d0026600a4607c4783594431de237682f9d19082e40e08add4cff4028e3c"
         ),
         "spec_fingerprint": (
-            "438cac9dd376135ee53e38053e601c0973bc57271c5d21f0e355ac40768995f2"
+            "bde0bf4ee8f0872ed8407530eb5e59229a1b3609abb365d908639387860d9f7e"
         ),
     },
     "pool": {
@@ -141,14 +143,16 @@ PART_PINS: dict[str, dict[str, str]] = {
         # Moved by each entry running at its part's own stage (microcosm#2172).
         # Moved by the housing gate's two owner property tax bands
         # (microcosm#2242).
+        # Moved by the tax-file copies' check (#2134) and the dependents' check
+        # (#2105).
         "gates_manifest_sha256": (
-            "01f41bdb761a9509160b664d8441be4d75f3d702d61ab274a2aaf24eed192e1d"
+            "eccfd95992136b209b190242f66aa336c3cda98fbd3b01b92b9ad245f51ba92e"
         ),
         "policy_sha256": (
-            "b9a7470d7ddc58574381677f91cca067175942d0fdf9a0cd66cc62d2b03687a6"
+            "698780eabc65bb1645d99d11f58537ab3fb813a9a19d067cac1e0807d825fb91"
         ),
         "spec_fingerprint": (
-            "ad71b485addd92074201a82522d24f4734be22ced559f572ddf90e690f35265e"
+            "3e8cb8c5f128c649e15840a499f1d6569b97c987c21bc0468a10dbd8cbd67e84"
         ),
     },
     "local": {

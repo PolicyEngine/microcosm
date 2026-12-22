@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: f0ef4961b6260f40a7c6af2127a764edaadfb5f157e0cfb9af890a289c7f601b
+  sha256: 43736162e47f8c08a28a489222117d820746f05a9a50eb35cc7a528b24f89d81
 stage_manifest:
   version: 1
   country: us
@@ -380,7 +380,9 @@ stages:
     runtime. That uprating reached TY2021 levels only: its 2021-2024 leg never ran (microcosm#1248). The
     donor build ages every donor dollar column to the build year by the declared plan in puf_donor_aging.json,
     from the feed''s SOI amount per carrier and the targets'' projection, and refuses a column the plan
-    does not declare; finalization then pins the PUF arm''s level per carrier to the aged donor''s. Qualified
+    does not declare; finalization then pins the PUF arm''s level per carrier to the aged donor''s. For
+    rent and royalties the national base first thins excess PUF carriers by sign, then maps the pinned
+    Schedule E line 26 distribution to survey filers ranked by RNT_VAL within income groups. Qualified
     tuition reproduces the retired source transform as max(E03230, E87530), falling back to E03230 when
     the optional field is absent. Educator expense reproduces the retired direct mapping educator_expense
     = E03220 at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/puf/puf.py lines 636-649,
@@ -1394,6 +1396,8 @@ stages:
     - head_is_ibr_new_borrower
     - spouse_is_ibr_new_borrower
     - child_is_ibr_new_borrower
+    - is_household_head
+    - is_unmarried_partner_of_household_head
     - A_SPOUSE
     - PECOHAB
     - PEPAR1
@@ -1514,16 +1518,20 @@ stages:
     predictors are left out: the CPS host carries tax-record imputations of both, so at reference ages
     25-34 42% and 18% of host households report some against 16% and 6% of SCF families, and mapping them
     to the SCF distribution moves the host''s borrower share most of any predictor (experiments/receipts/1073-predictor-shift-diagnosis.json).
-    The reference person is the CPS householder or, with a spouse or partner present, the man of a mixed-sex
-    couple or else the older partner; that person, the member named by its A_SPOUSE (else PECOHAB) pointer,
-    and the youngest child of either aged 18 or over (PEPAR1/PEPAR2) receive the balances. Without a spouse
-    or partner present the spouse''s draw goes to the reference person, and a child''s draw in a household
-    without an adult child splits by its graduate share: the graduate part joins the reference person''s
-    own balance and the rest is the reference person''s Parent PLUS loan. Balances are 2025 survey-date
-    dollars; the FSA calibration (microcosm#1074) pins totals. The SCF financial-asset QRF adds one income
-    predictor to the shared eight (microcosm#1712): business_farm_rental_income, SCF bussefarminc (X5704
-    + X5714; CPS Schedule C, E and F leaves: self-employment including SSTB, farm operations, rent, partnership
-    and S-corp, estate and trust, and farm rent). The net-worth QRF keeps the shared eight.'
+    The reference person is the CPS householder (the person flagged is_household_head, with the same fallback
+    to the lowest line number) or, with a spouse or partner present, the man of a mixed-sex couple or
+    else the older partner. The householder''s A_SPOUSE or PECOHAB links the couple, as does a unique
+    pointer back to the householder. Without a usable pointer, exactly one declared head and one other
+    member flagged is_unmarried_partner_of_household_head also identify a couple. The reference person,
+    the other partner and the youngest child of either aged 18 or over (PEPAR1/PEPAR2) receive the balances.
+    Without a spouse or partner present the spouse''s draw goes to the reference person, and a child''s
+    draw in a household without an adult child splits by its graduate share: the graduate part joins the
+    reference person''s own balance and the rest is the reference person''s Parent PLUS loan. Balances
+    are 2025 survey-date dollars; the FSA calibration (microcosm#1074) pins totals. The SCF financial-asset
+    QRF adds one income predictor to the shared eight (microcosm#1712): business_farm_rental_income, SCF
+    bussefarminc (X5704 + X5714; CPS Schedule C, E and F leaves: self-employment including SSTB, farm
+    operations, rent, partnership and S-corp, estate and trust, and farm rent). The net-worth QRF keeps
+    the shared eight.'
 - stage: ssi_disability_criteria
   survey: Census SIPP
   source: https://www.census.gov/programs-surveys/sipp.html
@@ -2674,6 +2682,26 @@ stages:
     non-imputed CPS variables onto the PUF support half, and datasets/cps/extended_cps.py lines 1747-1754
     renames medicare_enrolled to the leaf takes_up_medicare_if_eligible before export. No take-up rate
     or stochastic draw is used.'
+- stage: ssdi_medicare_months
+  survey: Census CPS ASEC
+  source: https://www.census.gov/programs-surveys/cps.html
+  grain: person
+  artifacts:
+  - kind: public_microdata
+    format: census_asec
+    vintage: hermetic ASEC pool years
+    locator: Census CPS ASEC person Social Security income (SS_VAL) and Medicare coverage last year (MCARE)
+  operations:
+  - kind: read_table
+    table: person
+  - kind: derive_ssdi_medicare_months
+  outputs:
+  - months_receiving_social_security_disability
+  notes: The national build uses 24 months as the statutory waiting period for Medicare through disability
+    (42 U.S.C. 426(b)). ASEC does not measure this duration. Each ASEC row and each of its tax-file copies
+    must have age 20 through 64, SS_VAL > 0, social_security_disability > 0 after benefit repair, and
+    MCARE == 1. The age floor is a modeling assumption. All other rows receive zero. People who did not
+    report Medicare may still have coverage.
 - stage: retirement_distributions
   survey: Census CPS ASEC
   source: https://www.census.gov/programs-surveys/cps.html
@@ -3204,13 +3232,16 @@ stages:
     donor at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe. datasets/sipp/sipp.py lines 430-456
     and 953-1059 pin the exact 20 columns, December household transform, target-specific observed-source
     masks, positive survey weights, and 20,000-row cap; calibration/source_impute.py lines 992-1084 and
-    utils/asset_imputation.py lines 503-603 pin the CPS receiver and output types. Vehicle count is classified
-    first and vehicle value is then drawn conditionally; both are clipped nonnegative, count is rounded
-    int32, and value is float32. The 65.6 MB tip-only slim SIPP file lacks this family. Microcosm deliberately
-    does not execute the old placeholder fold into net_worth: the retired pipeline blended SIPP/SCF vehicle
-    value before reconciling construction-only balance-sheet components, while Microcosm now persists
-    the independently source-backed direct SCF networth anchor. Keeping the vehicle leaves and signed
-    SCF anchor as separate policy inputs avoids inventing a partial component formula.'
+    utils/asset_imputation.py lines 503-603 pin the CPS receiver and output types. The receiver''s age,
+    sex and marital status, and its tenure when that is recorded by person or SPM unit, are those of the
+    person flagged is_household_head (the lowest line number when a household does not have exactly one
+    flagged head). Vehicle count is classified first and vehicle value is then drawn conditionally; both
+    are clipped nonnegative, count is rounded int32, and value is float32. The 65.6 MB tip-only slim SIPP
+    file lacks this family. Microcosm deliberately does not execute the old placeholder fold into net_worth:
+    the retired pipeline blended SIPP/SCF vehicle value before reconciling construction-only balance-sheet
+    components, while Microcosm now persists the independently source-backed direct SCF networth anchor.
+    Keeping the vehicle leaves and signed SCF anchor as separate policy inputs avoids inventing a partial
+    component formula.'
 - stage: voluntary_filing_input
   survey: Census SIPP
   source: https://www.census.gov/programs-surveys/sipp.html
@@ -3513,29 +3544,34 @@ stages:
   - other_health_insurance_premiums
   - health_insurance_premiums
   notes: 'After ACA and Medicaid take-up inputs are materialized, the retired annual residual is max(PHIP_VAL
-    - chip_premium - marketplace_net_premium - medicaid_premium, 0), with tax-unit modeled premiums assigned
-    to the first person (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/cps/cps.py
-    lines 828-944). The archived CPS-only output list and exact eight-predictor, at-most-5,000-person
-    joint QRF are extended_cps.py lines 135-194, 234-248, and 639-745, with only the PUF support half
-    replaced at lines 1014-1076. Because the archive predicted the two PUF leaves jointly without clipping
-    one to the other, PUF-only residual-order exceedances remain diagnostics; measured ASEC rows must
-    preserve the exact residual identity. The archive did not explicitly pin tree count or weights; Microcosm
-    pins 100 trees and typed person weights as reproducibility hardening. The final attribution operation
-    (PolicyEngine/microcosm#451 item 2) is deterministic: it copies the finished reported non-Part-B premium
-    onto the person health_insurance_premiums input exactly where combined Schedule C income (self_employment_income_before_lsr
-    + sstb_self_employment_income_before_lsr) is strictly positive, the person is outside the Medicare
-    proxy (age 65+ or any Social Security disability income), and the person is outside measured employer-sponsored
-    coverage (has_esi - the conservative, incomplete proxy for the 26 USC 162(l)(2)(B) subsidized-employer-plan
-    month exclusion; eligibility through a spouse''s or dependent''s employer is not measured and remains
-    documented residual overbreadth), and marks is_self_employed for every strictly-positive Schedule
-    C person. PolicyEngine-US 2.2.1 then computes self_employed_health_insurance_premiums (a formula-owned
-    adds-aggregation gated by is_self_employed, so it cannot ship as a column) and the section 162(l)
-    ALD as min(total_self_employment_income, premiums). The Medicare proxy keeps the statutory medical-expense
-    premium concept numerically invariant because the direct input equals the decomposed reported premium
-    whenever the modeled Part B add-on is zero. Beyond the federal ALD, PolicyEngine-US 2.2.1 reads the
-    bare health_insurance_premiums input in five state/local formulas (MO qualified-premium subtraction,
-    MI household resources, OH uninsured unreimbursed medical expenses, CA Orange County general relief
-    countable income, MO child-care-subsidy adjusted income): attribution moves those programs from premiums-invisible
-    toward the measured premium structure for the self-employed slice, outside the federal income_tax
-    probe''s scope. External anchor class: IRS SOI Pub 1304 Table 1.4 TY2023 self-employed health insurance
-    deduction, 3,595,764 returns / $31.23B (ledger#105, buildn v9.2 feed).'
+    - chip_premium - marketplace_net_premium - medicaid_premium, 0) (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe,
+    datasets/cps/cps.py lines 828-944). The archive assigned tax-unit modeled premiums to the first person.
+    Microcosm departs from that rule: it splits each modeled premium over the unit''s members by their
+    reported premiums, with zero where nobody in the unit reported one. Under the first-person rule, when
+    the first person reported less than the modeled premiums, the clip at zero dropped the rest of the
+    subtraction, even if other members reported premiums. With the split, the unit''s residual is the
+    larger of zero and its reported premium less its modeled premiums. The archived CPS-only output list
+    and exact eight-predictor, at-most-5,000-person joint QRF are extended_cps.py lines 135-194, 234-248,
+    and 639-745, with only the PUF support half replaced at lines 1014-1076. Because the archive predicted
+    the two PUF leaves jointly without clipping one to the other, PUF-only residual-order exceedances
+    remain diagnostics; measured ASEC rows must preserve the exact residual identity. The archive did
+    not explicitly pin tree count or weights; Microcosm pins 100 trees and typed person weights as reproducibility
+    hardening. The final attribution operation (PolicyEngine/microcosm#451 item 2) is deterministic: it
+    copies the finished reported non-Part-B premium onto the person health_insurance_premiums input exactly
+    where combined Schedule C income (self_employment_income_before_lsr + sstb_self_employment_income_before_lsr)
+    is strictly positive, the person is outside the Medicare proxy (age 65+ or any Social Security disability
+    income), and the person is outside measured employer-sponsored coverage (has_esi - the conservative,
+    incomplete proxy for the 26 USC 162(l)(2)(B) subsidized-employer-plan month exclusion; eligibility
+    through a spouse''s or dependent''s employer is not measured and remains documented residual overbreadth),
+    and marks is_self_employed for every strictly-positive Schedule C person. PolicyEngine-US 2.2.1 then
+    computes self_employed_health_insurance_premiums (a formula-owned adds-aggregation gated by is_self_employed,
+    so it cannot ship as a column) and the section 162(l) ALD as min(total_self_employment_income, premiums).
+    The Medicare proxy keeps the statutory medical-expense premium concept numerically invariant because
+    the direct input equals the decomposed reported premium whenever the modeled Part B add-on is zero.
+    Beyond the federal ALD, PolicyEngine-US 2.2.1 reads the bare health_insurance_premiums input in five
+    state/local formulas (MO qualified-premium subtraction, MI household resources, OH uninsured unreimbursed
+    medical expenses, CA Orange County general relief countable income, MO child-care-subsidy adjusted
+    income): attribution moves those programs from premiums-invisible toward the measured premium structure
+    for the self-employed slice, outside the federal income_tax probe''s scope. External anchor class:
+    IRS SOI Pub 1304 Table 1.4 TY2023 self-employed health insurance deduction, 3,595,764 returns / $31.23B
+    (ledger#105, buildn v9.2 feed).'

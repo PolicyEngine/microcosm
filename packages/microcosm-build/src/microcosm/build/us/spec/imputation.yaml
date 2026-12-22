@@ -364,7 +364,7 @@ transfer_execution:
     - tax_exempt_interest_income
     - qualified_dividend_income
     - non_qualified_dividend_income
-    - rental_income
+    - RNT_VAL
     - estate_income
     __acs_transfer_retirement_income:
     - taxable_private_pension_income
@@ -15271,10 +15271,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/adult_care:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -15283,13 +15283,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -15625,15 +15625,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -16254,10 +16245,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/model_required_boolean:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -16266,13 +16257,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -16599,15 +16590,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -17227,10 +17209,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/puf_tax_itemization__batch_1:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -17239,13 +17221,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -17617,15 +17599,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -18261,10 +18234,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/puf_tax_itemization__batch_2:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -18273,13 +18246,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -18642,15 +18615,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_tuition_expenses
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -19313,10 +19277,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/puf_tax_itemization__batch_3:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -19325,13 +19289,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -19694,15 +19658,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -20356,10 +20311,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/puf_tax_itemization__batch_4:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -20368,13 +20323,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -20737,15 +20692,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -21399,10 +21345,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/puf_tax_itemization__batch_5:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -21411,13 +21357,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -21753,15 +21699,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_reit_and_ptp_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -22432,10 +22369,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_child_support:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -22444,13 +22381,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -22786,15 +22723,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -23415,10 +23343,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_disability_benefits:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -23427,13 +23355,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -23760,15 +23688,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -24388,10 +24307,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_education_inputs:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -24400,13 +24319,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -24778,15 +24697,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -25489,10 +25399,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_immigration:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -25501,13 +25411,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -25834,15 +25744,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -26482,10 +26383,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_medicare_take_up:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -26494,13 +26395,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -26818,15 +26719,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -27455,10 +27347,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_retirement_contributions:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -27467,13 +27359,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -27791,15 +27683,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -28448,10 +28331,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_retirement_distributions:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -28460,13 +28343,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -28793,15 +28676,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -29461,10 +29335,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_weeks_unemployed:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -29473,13 +29347,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -29797,15 +29671,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -30434,10 +30299,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_wic_claim:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -30446,13 +30311,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -30770,15 +30635,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -31407,10 +31263,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_workers_compensation:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -31419,13 +31275,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -31743,15 +31599,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -32362,10 +32209,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:spm_unit/source_operator_energy_subsidy:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -32374,13 +32221,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -32689,15 +32536,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -33344,10 +33182,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:tax_unit/puf_tax_itemization:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -33356,13 +33194,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -33671,15 +33509,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
