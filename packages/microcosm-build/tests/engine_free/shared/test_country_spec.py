@@ -1738,9 +1738,13 @@ class TestUKGatesManifest:
         assert manifest.phases == (
             "spine.assembled",
             "spine.transferred",
+            # 2.1 · 1: the household base's admission checks, run before the
+            # graph, and the certifier's own checks.
+            "calibration.household_base",
             "calibration.end",
             "national.preflight",
             "national.end",
+            "national_release.final",
             "local.end",
             "local_diagnostic.end",
         )
@@ -1844,6 +1848,18 @@ class TestUKGatesManifest:
             "uk_universal_credit_coverage",
             "uk_cgt_projection_entrants",
             "uk_input_mass_parity",
+            # 2.1 · 1: the household base's admission checks.
+            "uk_household_base_spine_checks_passed",
+            "uk_household_base_roster",
+            "uk_household_base_national_shape",
+            "uk_household_base_isa_income_contract",
+            "uk_national_area_basis_exclusion_signed",
+            # 2.1 · 1: the certifier's own checks.
+            "uk_national_household_base_geography",
+            "uk_national_household_base_package",
+            "uk_national_reform_validation_complete",
+            "uk_national_no_clone_index",
+            "uk_national_score_receipt",
             "uk_local_geography_ladder_post_calibration",
             "uk_local_area_support",
             "uk_local_target_fit",

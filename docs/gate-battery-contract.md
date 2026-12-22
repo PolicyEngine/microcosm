@@ -447,7 +447,7 @@ the tree show how far the same executor stretches on declaration alone:
 | stages | `build.end` | `spine.assembled`, `spine.transferred`, `calibration.household_base`, `calibration.end`, `national.preflight`, `national.end`, `national_release.final`, `local.end`, `local_diagnostic.end` |
 | entries | 16 (1 declared not applicable) | 113 (66 spine, 13 calibration, 21 national, 5 national release, 6 local-candidate and 2 local diagnostics) |
 | incumbent posture | none — incumbent-comparison gates deliberately not selected; external oracles, planned in microcosm#264, are to replace self-parity | full — export surface, input coverage and input mass against the current build of the cut's own line (microcosm#1095; until then the pinned enhanced-FRS incumbent) |
-| criticality mix | 15 blocking + 1 diagnostic | 110 blocking + 3 diagnostic |
+| criticality mix | 15 blocking + 1 diagnostic | 109 blocking + 4 diagnostic |
 
 The differences are entirely in the two country inputs — the spec file
 and the registry — which is the point. The UK national build is the
