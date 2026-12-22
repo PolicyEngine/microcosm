@@ -14,7 +14,12 @@ from test_support.microcosm_build.uk_full_build_cli import (
     patch_support_register,
     synthetic_geography_binding,
 )
-from test_support.microcosm_build.uk_local_candidate import good_candidate_manifest
+from test_support.microcosm_build.uk_local_candidate import (
+    BUILD_CHECK_PARTS,
+    good_candidate_manifest,
+    part_file_document,
+    write_build_part_files,
+)
 from test_support.paths import paths_for
 
 #: The committed register reader, kept before the autouse fixture replaces it.
@@ -47,6 +52,9 @@ def _good_candidate(tmp_path: Path) -> Path:
 
     manifest = good_candidate_manifest(
         dataset_path=str(h5), dataset_sha256=hashlib.sha256(b"h5").hexdigest()
+    )
+    manifest["outputs"].update(
+        write_build_part_files(candidate, stem="microcosm_uk_2024_25_local")
     )
     (candidate / "rowwise_candidate_manifest.json").write_text(json.dumps(manifest))
     (candidate / "microcosm_uk_2024_25_local.local_gates.json").write_text(
@@ -528,22 +536,138 @@ def test_a_sized_run_passes_only_at_the_size_doctrine(
         assert any(needle in failure for failure in failures), failures
 
 
-def test_the_restated_size_doctrine_matches_the_ruled_one() -> None:
-    """The pre-flight restates the size doctrine rather than importing it; the
-    restatement and the doctrine module must agree (microcosm#1301)."""
+def test_the_check_file_s_size_doctrine_matches_the_ruled_one() -> None:
+    """The check file restates the size doctrine rather than reading it from
+    the doctrine module; the restatement and the module must agree
+    (microcosm#1301)."""
     from microcosm.build.uk_runtime.dataset_size import uk_size_search_bracket
     from microcosm.build.uk_runtime.local_doctrine import uk_local_size_doctrine
 
-    module = _load()
+    size = _load().ruled_parameters("uk_local_size_doctrine")
     doctrine = uk_local_size_doctrine()
-    assert module.SIZE_DOCTRINE == {key: doctrine[key] for key in module.SIZE_DOCTRINE}
-    assert module.REFIT_L2_DOCTRINE == {
+    for key in ("dataset_households", "selection_pi_hi", "baseline_pi_floor"):
+        assert size[key] == doctrine[key], key
+    assert size["refit_l2"] == {
         "lambda": doctrine["refit_l2_lambda"],
         "anchor": doctrine["refit_l2_anchor"],
         "basis": doctrine["refit_l2_basis"],
     }
     lower, upper = uk_size_search_bracket()
-    assert module.SIZE_SEARCH_BRACKET == {"lower": lower, "upper": upper}
+    assert size["selection_search_bracket"] == {"lower": lower, "upper": upper}
+
+
+def test_the_preflight_writes_the_local_release_part(tmp_path: Path) -> None:
+    """The candidate's data checks run as the ``local_release`` part, whose
+    finished results file the pre-flight writes beside the manifest, passed
+    or stopped, and each failure is named by its entry."""
+
+    from microcosm.diagnostics.check_results import CheckResultsV1
+
+    module = _load()
+    candidate = _good_candidate(tmp_path)
+    assert module.check_candidate_dir(candidate, today=date(2026, 9, 4)) == []
+    results = CheckResultsV1.model_validate(
+        json.loads((candidate / "local_release.check_results.json").read_text())
+    )
+    (part,) = results.parts
+    assert (part.part, part.finished, part.stopped_at) == ("local_release", True, None)
+    assert (part.run.release_candidate, part.run.mode) == (True, "enforce")
+    assert [stage.stage for stage in part.stages] == ["local_release.final"]
+
+    manifest_path = candidate / "rowwise_candidate_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["solve"]["measure_resolution"]["blocks"] = 3
+    manifest_path.write_text(json.dumps(manifest))
+    failures = module.check_candidate_dir(candidate, today=date(2026, 9, 4))
+    assert failures == [
+        "[uk_local_measure_resolution] engine resolved in 3 blocks without an "
+        "exact pool representation; release posture is one block, or one block "
+        "per clone recorded exact."
+    ]
+    results = CheckResultsV1.model_validate(
+        json.loads((candidate / "local_release.check_results.json").read_text())
+    )
+    assert results.parts[0].stopped_at == "local_release.final"
+
+
+def _relist(candidate: Path, part: str, document: dict | None) -> None:
+    """Rewrite ``part``'s file as ``document`` and its listing to match, or,
+    with ``document`` None, drop the listing."""
+
+    import hashlib
+
+    manifest_path = candidate / "rowwise_candidate_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    key = f"{part}_check_results"
+    if document is None:
+        del manifest["outputs"][key]
+    else:
+        content = json.dumps(document).encode("utf-8")
+        Path(manifest["outputs"][key]["path"]).write_bytes(content)
+        manifest["outputs"][key]["sha256"] = hashlib.sha256(content).hexdigest()
+    manifest_path.write_text(json.dumps(manifest))
+
+
+def _overwrite_without_relisting(candidate: Path, part: str) -> None:
+    manifest = json.loads((candidate / "rowwise_candidate_manifest.json").read_text())
+    Path(manifest["outputs"][f"{part}_check_results"]["path"]).write_text("{}")
+
+
+#: One case for each way a build part file fails the pre-flight: what is done
+#: to the candidate, and the failure it names.
+_PART_FILE_FAILURES = {
+    "not_listed": (
+        lambda candidate: _relist(candidate, "local", None),
+        "outputs.local_check_results is missing: the local part file is not listed.",
+    ),
+    "changed_since_listed": (
+        lambda candidate: _overwrite_without_relisting(candidate, "calibration"),
+        "calibration part file digest does not match "
+        "outputs.calibration_check_results.sha256.",
+    ),
+    "stopped": (
+        lambda candidate: _relist(
+            candidate,
+            "national",
+            part_file_document("national", stopped_at="national.preflight"),
+        ),
+        "national part stopped at stage 'national.preflight'.",
+    ),
+    "not_a_release_candidate": (
+        lambda candidate: _relist(
+            candidate, "local", part_file_document("local", release_candidate=False)
+        ),
+        "local part did not run as a release candidate.",
+    ),
+    "skipped": (
+        lambda candidate: _relist(
+            candidate,
+            "local_diagnostic",
+            part_file_document("local_diagnostic", mode="skip"),
+        ),
+        "local_diagnostic part's checks were skipped.",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    list(_PART_FILE_FAILURES.values()),
+    ids=list(_PART_FILE_FAILURES),
+)
+def test_preflight_reads_the_part_files(tmp_path: Path, change, message) -> None:
+    """The build's four part files, listed in the manifest with their
+    digests, each finished as a release candidate with every stage passed."""
+
+    module = _load()
+    candidate = _good_candidate(tmp_path)
+    manifest = json.loads((candidate / "rowwise_candidate_manifest.json").read_text())
+    assert {f"{part}_check_results" for part in BUILD_CHECK_PARTS} <= set(
+        manifest["outputs"]
+    )
+    change(candidate)
+    failures = module.check_candidate_dir(candidate, today=date(2026, 9, 4))
+    assert message in failures, failures
 
 
 def test_an_unsized_run_carries_no_refit_penalty(tmp_path: Path) -> None:
