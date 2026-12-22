@@ -2957,6 +2957,68 @@ def test_schedule_d_derivation_preserves_existing_values_and_receipt() -> None:
     assert receipt["filled_rows"] == len(person) - 1
 
 
+def test_schedule_d_derivation_follows_each_persons_own_gain() -> None:
+    from microcosm.build.us_runtime.capital_gain_distributions import (
+        load_capital_gain_distribution_shares,
+    )
+
+    # Two people per tax unit: gains, amounts reported outside Schedule D, any
+    # memo already there, and the gain each person's memo is a share of.
+    units = [
+        # The person listed first has no gain (microcosm#2105).
+        ([0.0, 10_000.0], 0.0, [np.nan, np.nan], [0.0, 10_000.0]),
+        ([6_000.0, 4_000.0], 0.0, [np.nan, np.nan], [6_000.0, 4_000.0]),
+        # The unit's memo comes from its net gain, 3,000.
+        ([-2_000.0, 5_000.0], 0.0, [np.nan, np.nan], [0.0, 3_000.0]),
+        # A net loss, and gains reported outside Schedule D, have no memo.
+        ([1_000.0, -5_000.0], 0.0, [np.nan, np.nan], [0.0, 0.0]),
+        ([8_000.0, 1_000.0], 3_000.0, [np.nan, np.nan], [0.0, 0.0]),
+    ]
+    unit_ids = np.arange(1, len(units) + 2, dtype=np.int64)
+    person_units = np.repeat(unit_ids, 2)
+    # The last unit already has one person's memo, which stays.
+    gains = np.asarray([*(unit[0] for unit in units), [9_000.0, 9_000.0]]).ravel()
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(1, len(gains) + 1, dtype=np.int64),
+            **{
+                f"person_{entity}_id": person_units
+                for entity in US_SCHEMA.group_entities
+            },
+            "long_term_capital_gains_before_response": gains,
+            "non_sch_d_capital_gains": np.asarray(
+                [*([unit[1], 0.0] for unit in units), [0.0, 0.0]]
+            ).ravel(),
+            "schedule_d_capital_gain_distributions": np.asarray(
+                [*(unit[2] for unit in units), [np.nan, 7.0]]
+            ).ravel(),
+        }
+    )
+    frame = Frame(
+        {
+            "person": person,
+            **{
+                entity: pd.DataFrame({f"{entity}_id": unit_ids})
+                for entity in US_SCHEMA.group_entities
+            },
+        },
+        US_SCHEMA,
+        {"household": Weights(np.ones(len(unit_ids)), WeightKind.DESIGN)},
+    )
+
+    result = _complete_schedule_d_input(frame)
+
+    share = load_capital_gain_distribution_shares().schedule_d_cgd_share_of_lt_net_gains
+    memo = result.frame.table("person")["schedule_d_capital_gain_distributions"]
+    np.testing.assert_allclose(
+        memo, [*(share * np.asarray([unit[3] for unit in units]).ravel()), 0.0, 7.0]
+    )
+    # The memo is part of its holder's own gain.
+    assert (memo <= np.clip(gains, 0.0, None)).all()
+    assert result.receipt["derived_tax_units"] == len(units)
+    assert result.receipt["partially_observed_tax_units_filled_with_zero"] == 1
+
+
 def test_pool_asset_deferrals_are_typed_null_receipted_and_fail_when_stale() -> None:
     frame = _assembled_cloned_with_partial_take_up()
 
