@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pytest
 
@@ -35,6 +35,7 @@ from microcosm.build.uk_runtime.battery_bindings import (
     UK_STAGE_RECEIPT_CHECKS,
     UKStageReceiptBinding,
 )
+from microcosm.build.uk_runtime.full_gates import _OUTSIDE_THE_FULL_BUILD
 from microcosm.build.uk_runtime.weighted_integrity import (
     UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE,
     UK_INPUT_MASS_REFERENCE_REGISTRY,
@@ -225,7 +226,33 @@ def _green_uk_registry(gates: GatesManifest) -> dict[str, _GreenBinding]:
     }
 
 
-def _uk_run(tmp_path, **overrides) -> GateBatteryRun:
+def _exact_record_count_gates() -> GatesManifest:
+    """The check file as an exact-record-count release's one
+    ``terminal_gates.json`` declares it: every stage but
+    ``calibration.household_base`` and ``national_release.final``, which run
+    outside the full build (2.1 · 1), and their entries."""
+
+    gates = load_country_spec("uk").gates
+    return replace(
+        gates,
+        phases=tuple(
+            stage for stage in gates.phases if stage not in _OUTSIDE_THE_FULL_BUILD
+        ),
+        gates=tuple(
+            entry for entry in gates.gates if entry.phase not in _OUTSIDE_THE_FULL_BUILD
+        ),
+    )
+
+
+def _uk_run(
+    tmp_path, gates: GatesManifest | None = None, **overrides
+) -> GateBatteryRun:
+    gates = load_country_spec("uk").gates if gates is None else gates
+    conditions = {
+        entry.applies_when.condition: False
+        for entry in gates.gates
+        if entry.applies_when is not None
+    }
     arguments = {
         "release_id": "populace-uk-2023-frs-k535080",
         "report_path": tmp_path / "terminal_gates.json",
@@ -233,10 +260,10 @@ def _uk_run(tmp_path, **overrides) -> GateBatteryRun:
         "registry": UK_BINDINGS,
         # The check file's entries apply under this condition; the digests
         # don't depend on its value (as release_certification._manifest_digests).
-        "conditions": {"uk_national_role": False},
+        **({"conditions": conditions} if conditions else {}),
         **overrides,
     }
-    return GateBatteryRun(load_country_spec("uk").gates, **arguments)
+    return GateBatteryRun(gates, **arguments)
 
 
 class TestMirrorConstants:
@@ -251,8 +278,21 @@ class TestMirrorConstants:
         assert data_contract._UK_GATE_BATTERY_PRODUCER == GATE_BATTERY_PRODUCER
 
     def test_vintage_pins_mirror_the_committed_spec(self, tmp_path) -> None:
-        run = _uk_run(tmp_path)
-        payload = run.report_payload()
+        # The certification record's pins: the whole check file.
+        payload = _uk_run(tmp_path / "whole").report_payload()
+        assert data_contract._UK_CHECK_FILE_POLICY_SHA256 == payload["policy_sha256"]
+        assert (
+            data_contract._UK_CHECK_FILE_GATES_MANIFEST_SHA256
+            == payload["gates_manifest_sha256"]
+        )
+        assert (
+            data_contract._UK_CHECK_FILE_SPEC_FINGERPRINT == payload["spec_fingerprint"]
+        )
+        # The one-report check's pins: the stages an exact-record-count
+        # release's terminal_gates.json declares (2.1 · 1).
+        payload = _uk_run(
+            tmp_path / "exact", gates=_exact_record_count_gates()
+        ).report_payload()
         assert data_contract._UK_GATE_BATTERY_POLICY_SHA256 == payload["policy_sha256"]
         assert (
             data_contract._UK_GATE_BATTERY_GATES_MANIFEST_SHA256
@@ -468,12 +508,14 @@ class TestProducerRoundTrip:
         )
 
     def test_a_real_report_survives_every_mirror_check(self, tmp_path) -> None:
+        gates = _exact_record_count_gates()
         run = _uk_run(
             tmp_path,
+            gates=gates,
             release_candidate=True,
             release_evidence={"calibration_diagnostics_sha256": "c" * 64},
         )
-        for stage in load_country_spec("uk").gates.phases:
+        for stage in gates.phases:
             run.run_phase(stage, EvidenceContext())
         report = json.loads((tmp_path / "terminal_gates.json").read_text())
 
@@ -507,9 +549,10 @@ class TestProducerRoundTrip:
         test above missed.
         """
 
-        gates = load_country_spec("uk").gates
+        gates = _exact_record_count_gates()
         run = _uk_run(
             tmp_path,
+            gates=gates,
             release_candidate=True,
             registry=_green_uk_registry(gates),
             release_evidence={"calibration_diagnostics_sha256": "c" * 64},
