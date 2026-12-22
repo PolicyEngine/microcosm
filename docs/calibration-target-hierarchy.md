@@ -106,8 +106,14 @@ metadata, not hints for constructing display text.
   as the v5 schema requires; any other shape fails compilation.
 - A layout dimension and a fact dimension merge only when their identifiers
   are exactly equal. Similar labels do not establish identity.
+- A merged dimension can have two value ids on one fact: its row in the source
+  table (`layout.groupby_value_id`, such as `hawaii_aged`) and what the fact
+  measures (`dimensions`, such as `aged`). Chronicle must label both, and the
+  target takes the row's. If the fact's own `dimension_value_labels` list the
+  row's id as another value of the dimension, compilation fails.
 - A multi-fact aggregate inherits only dimensions present with the same value
-  on every member fact. Varying dimension ids are serialized in
+  on every member fact, by either id. Facts from the rows `hawaii_aged` and
+  `ohio_aged` share `aged`. Varying dimension ids are serialized in
   `metadata.ledger_aggregation_varying_dimensions` as provenance.
 
 Dimensions are therefore automatic for new Chronicle facts, while their labels

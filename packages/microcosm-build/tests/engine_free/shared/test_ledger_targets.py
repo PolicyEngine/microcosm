@@ -4153,6 +4153,159 @@ def test_hierarchy_rejects_same_fact_conflicting_dimension_and_layout_groupby_va
         )
 
 
+#: Three facts as Chronicle writes them, where the row's name in the source
+#: table differs from what the fact measures: dimensions, their labels and
+#: their value labels, then the layout.
+_ROW_NAMED_FACTS = {
+    "ssi_area_and_category": (
+        {"ssi_category": "aged"},
+        {"ssi_category": "SSI eligibility category"},
+        {"ssi_category": {"aged": "Aged"}},
+        {
+            "groupby_dimension": "ssi_category",
+            "groupby_dimension_label": "SSI eligibility category",
+            "groupby_ordinal": 49,
+            "groupby_value_id": "hawaii_aged",
+            "groupby_value_label": "Hawaii aged SSI",
+        },
+    ),
+    "bea_series_code_case": (
+        {"bea_nipa.series_code": "A038RC"},
+        {"bea_nipa.series_code": "BEA NIPA series code"},
+        {"bea_nipa.series_code": {"A038RC": "A038RC"}},
+        {
+            "groupby_dimension": "bea_nipa.series_code",
+            "groupby_dimension_label": "BEA NIPA series code",
+            "groupby_ordinal": 0,
+            "groupby_value_id": "a038rc",
+            "groupby_value_label": "A038RC",
+        },
+    ),
+    "liheap_state_programs": (
+        {"administering_entity": "state_programs", "program": "liheap"},
+        {"administering_entity": "State programs", "program": "LIHEAP"},
+        {
+            "administering_entity": {"state_programs": "State programs"},
+            "program": {"liheap": "LIHEAP"},
+        },
+        {
+            "groupby_dimension": "program",
+            "groupby_dimension_label": "LIHEAP",
+            "groupby_ordinal": 0,
+            "groupby_value_id": "state_programs",
+            "groupby_value_label": "State programs",
+        },
+    ),
+}
+
+
+def _row_named_fact(shape: str, *, key: str, value: float, **layout) -> dict:
+    dimensions, labels, value_labels, groupby = _ROW_NAMED_FACTS[shape]
+    return _hierarchy_member_fact(
+        key,
+        value=value,
+        dimensions=dimensions,
+        dimension_labels=labels,
+        dimension_value_labels=value_labels,
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "measure_id": "adjusted_gross_income",
+            **groupby,
+            **layout,
+        },
+    )
+
+
+@pytest.mark.parametrize("shape", sorted(_ROW_NAMED_FACTS))
+def test_hierarchy_takes_the_source_rows_name_for_the_groupby_value(shape: str) -> None:
+    """The pinned US feed has 346 such facts, and microcosm#2206 refused them."""
+    dimensions, labels, value_labels, layout = _ROW_NAMED_FACTS[shape]
+
+    (spec,) = compile_ledger_target_references(
+        [_row_named_fact(shape, key=shape, value=10.0)],
+        [_sum_hierarchy_reference()],
+        country="us",
+    ).specs
+
+    assert spec.hierarchy is not None
+    groupby_id = layout["groupby_dimension"]
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id=groupby_id,
+            label=layout["groupby_dimension_label"],
+            value_id=layout["groupby_value_id"],
+            value_label=layout["groupby_value_label"],
+            value_rank=layout["groupby_ordinal"],
+        ),
+        *(
+            HierarchyDimension(
+                id=other,
+                label=labels[other],
+                value_id=dimensions[other],
+                value_label=value_labels[other][dimensions[other]],
+            )
+            for other in sorted(set(dimensions) - {groupby_id})
+        ),
+    )
+
+
+def test_facts_from_two_rows_share_what_both_measure() -> None:
+    hawaii = _row_named_fact("ssi_area_and_category", key="hawaii", value=10.0)
+    ohio = _row_named_fact(
+        "ssi_area_and_category",
+        key="ohio",
+        value=20.0,
+        groupby_ordinal=130,
+        groupby_value_id="ohio_aged",
+        groupby_value_label="Ohio aged SSI",
+    )
+
+    (spec,) = compile_ledger_target_references(
+        [hawaii, ohio], [_sum_hierarchy_reference()], country="us"
+    ).specs
+
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="ssi_category",
+            label="SSI eligibility category",
+            value_id="aged",
+            value_label="Aged",
+        ),
+    )
+    assert spec.metadata["ledger_aggregation_varying_dimensions"] == "[]"
+
+    blind = _row_named_fact(
+        "ssi_area_and_category",
+        key="blind",
+        value=5.0,
+        groupby_value_id="hawaii_blind",
+        groupby_value_label="Hawaii blind SSI",
+    )
+    blind["dimensions"] = {"ssi_category": "blind"}
+    blind["dimension_value_labels"] = {"ssi_category": {"blind": "Blind"}}
+    (spec,) = compile_ledger_target_references(
+        [hawaii, blind], [_sum_hierarchy_reference()], country="us"
+    ).specs
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.dimensions == ()
+    assert spec.metadata["ledger_aggregation_varying_dimensions"] == '["ssi_category"]'
+
+
+@pytest.mark.parametrize("missing", ["row", "measure"])
+def test_a_row_named_fact_must_label_both_of_its_names(missing: str) -> None:
+    fact = _row_named_fact("ssi_area_and_category", key="unlabelled", value=10.0)
+    if missing == "row":
+        fact["layout"] = {**fact["layout"], "groupby_value_label": None}
+    else:
+        fact["dimension_value_labels"] = {"ssi_category": {}}
+
+    with pytest.raises(LedgerHierarchyMetadataError, match="requires exactly one"):
+        compile_ledger_target_references(
+            [fact], [_sum_hierarchy_reference()], country="us"
+        )
+
+
 def test_multi_fact_hierarchy_merges_canonical_scalar_dimension_and_layout_value() -> (
     None
 ):

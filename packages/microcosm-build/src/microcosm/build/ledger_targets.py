@@ -1930,11 +1930,15 @@ def _validate_chronicle_hierarchy_labels(
             fact, fact_id=fact_id, reference_name=reference_name
         )
 
-        dimensions = _effective_dimensions(
+        dimensions = _fact_dimension_values(
             fact, fact_id=fact_id, reference_name=reference_name
         )
 
-        for dimension_id, value_id in dimensions.items():
+        for dimension_id, value_id in (
+            (dimension_id, value_id)
+            for dimension_id, value_ids in dimensions.items()
+            for value_id in value_ids
+        ):
             labels = _fact_dimension_labels(fact, dimension_id)
             if len(labels) != 1:
                 raise LedgerHierarchyMetadataError(
@@ -2097,38 +2101,49 @@ def _groupby_value_rank(facts: tuple[object, ...]) -> int | None:
     return ordinal
 
 
-def _effective_dimensions(
+def _fact_dimension_values(
     fact: object,
     *,
     fact_id: str | None = None,
     reference_name: str | None = None,
-) -> dict[str, str]:
-    """Return a fact's canonical dimensions merged with its layout group-by."""
+) -> dict[str, tuple[str, ...]]:
+    """Return each dimension's value on one fact, by every name the fact gives it.
 
-    dimensions = {
-        str(key): _dimension_value_id(value) for key, value in _dimensions(fact).items()
+    A fact can name its group-by dimension's value twice. ``dimensions`` says
+    what the fact measures ("aged"), and ``layout.groupby_value_id`` names its
+    row in the source table, which can say more ("hawaii_aged") or spell it
+    another way ("a038rc" for "A038RC"). Both describe the fact, and the row's
+    name comes first. Where the fact's own ``dimension_value_labels`` list the
+    row's name as another value of the dimension, the two contradict each
+    other, and the fact is refused.
+    """
+
+    values = {
+        str(key): (_dimension_value_id(value),)
+        for key, value in _dimensions(fact).items()
     }
     groupby_id = _str_at(fact, "layout", "groupby_dimension").strip()
-    groupby_value_id = _str_at(fact, "layout", "groupby_value_id").strip()
-    if groupby_id and groupby_value_id:
-        existing = dimensions.get(groupby_id, _ABSENT)
-        if existing is not _ABSENT and existing != groupby_value_id:
-            resolved_fact_id = (
-                fact_id or _fact_key(fact) or _source_record_id(fact) or "<unknown>"
-            )
-            prefix = (
-                f"Ledger target reference {reference_name!r}: "
-                if reference_name
-                else ""
-            )
-            raise LedgerHierarchyMetadataError(
-                f"{prefix}Chronicle fact {resolved_fact_id!r} dimension "
-                f"{groupby_id!r} has conflicting values between dimensions "
-                f"({existing!r}) and layout.groupby_value_id "
-                f"({groupby_value_id!r})."
-            )
-        dimensions[groupby_id] = groupby_value_id
-    return dimensions
+    row_value_id = _str_at(fact, "layout", "groupby_value_id").strip()
+    if not groupby_id or not row_value_id:
+        return values
+    own = tuple(value for value in values.get(groupby_id, ()) if value != row_value_id)
+    listed = _nested_mapping_value(
+        fact, "dimension_value_labels", groupby_id, row_value_id
+    )
+    if own and listed is not None:
+        resolved_fact_id = (
+            fact_id or _fact_key(fact) or _source_record_id(fact) or "<unknown>"
+        )
+        prefix = (
+            f"Ledger target reference {reference_name!r}: " if reference_name else ""
+        )
+        raise LedgerHierarchyMetadataError(
+            f"{prefix}Chronicle fact {resolved_fact_id!r} dimension "
+            f"{groupby_id!r} has conflicting values between dimensions "
+            f"({own[0]!r}) and layout.groupby_value_id ({row_value_id!r})."
+        )
+    values[groupby_id] = (row_value_id, *own)
+    return values
 
 
 def _common_dimensions(
@@ -2136,17 +2151,28 @@ def _common_dimensions(
     *,
     reference_name: str | None = None,
 ) -> dict[str, str]:
+    """Return the dimensions whose value every fact shares under one name.
+
+    Facts from different rows of one table can still share what they measure:
+    "hawaii_aged" and "ohio_aged" are both "aged". Where several names are
+    shared, the row's comes first.
+    """
+
     if not facts:
         return {}
-    per_fact = [
-        _effective_dimensions(fact, reference_name=reference_name) for fact in facts
-    ]
-    first = per_fact[0]
-    return {
-        key: value_id
-        for key, value_id in first.items()
-        if all(dims.get(key, _ABSENT) == value_id for dims in per_fact[1:])
-    }
+    first, *rest = (
+        _fact_dimension_values(fact, reference_name=reference_name) for fact in facts
+    )
+    common: dict[str, str] = {}
+    for dimension_id, value_ids in first.items():
+        shared = [
+            value_id
+            for value_id in value_ids
+            if all(value_id in values.get(dimension_id, ()) for values in rest)
+        ]
+        if shared:
+            common[dimension_id] = shared[0]
+    return common
 
 
 def _varying_dimension_ids(
@@ -2154,17 +2180,18 @@ def _varying_dimension_ids(
     *,
     reference_name: str | None = None,
 ) -> list[str]:
+    """Return the dimensions some fact has and the facts don't all share."""
+
     if len(facts) < 2:
         return []
-    per_fact = [
-        _effective_dimensions(fact, reference_name=reference_name) for fact in facts
-    ]
-    dimension_ids = sorted({key for dims in per_fact for key in dims})
-    return [
+    present = {
         dimension_id
-        for dimension_id in dimension_ids
-        if len({dims.get(dimension_id, _ABSENT) for dims in per_fact}) > 1
-    ]
+        for fact in facts
+        for dimension_id in _fact_dimension_values(fact, reference_name=reference_name)
+    }
+    return sorted(
+        present - set(_common_dimensions(facts, reference_name=reference_name))
+    )
 
 
 def _constant_text(facts: tuple[object, ...], *path: str) -> str:
