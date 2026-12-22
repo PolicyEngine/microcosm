@@ -863,24 +863,6 @@ def _vendored_itl_rows(concept: str) -> tuple[Mapping[str, Any], ...]:
     )
 
 
-def _refuse_several_facts(spec: Any, reference: LedgerTargetReference) -> None:
-    """Refuse a target built from several facts.
-
-    It carries the metadata of one of them, so the band read from it would be
-    that fact's, and the factor could depend on the facts' order. The metadata
-    doesn't say whether the others share the band, so none is let through.
-    """
-
-    count = int(spec.metadata.get("ledger_member_fact_count") or 1)
-    if count > 1:
-        raise ValueError(
-            f"UK target {spec.name!r}: uprating_index {reference.uprating_index!r} "
-            "moves a target by the growth of the one total-income band its fact "
-            f"names, but this one is built from {count} facts. Declare one target "
-            "per fact."
-        )
-
-
 _BAND_VALUE_ID = re.compile(r"(?:^|_)band_(\d+)(?:_(\d+|plus))?$")
 
 
@@ -894,10 +876,9 @@ def _spi_band_edges(
     edge implied by the next band), the liabilities and regional tables spell
     both edges (``band_200000_300000``) or an open top (``band_200000_plus``).
     The ledger filters supply the lower edge when the id carries none. All of
-    these describe one fact, so a target built from several is refused.
+    these describe one fact.
     """
 
-    _refuse_several_facts(spec, reference)
     lower = _spi_band_lower_edge(spec, reference)
     value_id = str(spec.metadata.get("ledger_layout_groupby_value_id") or "")
     match = _BAND_VALUE_ID.search(value_id)
@@ -964,10 +945,21 @@ def align_hmrc_row_by_itl_growth(
     engine's own indices agrees with HMRC's direction. The SPI State Pension
     rows are the exception: they move by their own population's level, not by
     all taxpayers' band growth (``UK_HMRC_STATE_PENSION_AGE_GROWTH_INDEX_CONCEPT``).
+
+    A target built from several facts is refused. It carries the metadata of
+    one of them, which can't show whether the others share its band. The
+    compiler allows several facts only under an operation that combines them.
     """
 
     if reference.uprating_index != index_concept:
         return registry
+    if reference.value_operation != "identity":
+        raise ValueError(
+            f"UK target {reference.name!r}: uprating_index {index_concept!r} moves "
+            "a target by the growth of the one total-income band its fact names, "
+            f"so it can't move a {reference.value_operation!r} of several facts. "
+            "Declare one target per fact."
+        )
     concept, measure_id = UK_HMRC_ITL_GROWTH_MEASURES[index_concept]
     target_year = _target_year(reference)
     rows = list(_vendored_itl_rows(concept)) if rows is None else rows

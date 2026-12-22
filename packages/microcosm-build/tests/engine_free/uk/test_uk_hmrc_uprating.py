@@ -335,7 +335,9 @@ def _spi_amount_fact(lower: int, upper: int, area: str = "K02000001") -> dict:
     }
 
 
-def _moved_by_band_growth(*facts: dict):
+def _moved_by_band_growth(
+    *facts: dict, target_year: int = 2025, operation: str | None = None
+):
     from microcosm.build.ledger_targets import target_spec_from_ledger_reference
     from microcosm.build.uk_runtime.hmrc_uprating import align_hmrc_row_by_itl_growth
 
@@ -343,8 +345,8 @@ def _moved_by_band_growth(*facts: dict):
     reference = _reference(
         index,
         uprating_from_period="2023",
-        uprating_to_period=2025,
-        value_operation="sum" if len(facts) > 1 else "identity",
+        uprating_to_period=target_year,
+        value_operation=operation or ("sum" if len(facts) > 1 else "identity"),
     )
     spec = target_spec_from_ledger_reference(facts, reference, country="uk")
     (aligned,) = align_hmrc_row_by_itl_growth(
@@ -383,8 +385,13 @@ def test_band_growth_refuses_a_target_built_from_several_facts() -> None:
     )
 
     for facts in ((low, high), (high, low), constrained, areas):
-        with pytest.raises(ValueError, match="built from 2 facts"):
-            _moved_by_band_growth(*facts)
+        # 2023 needs no growth, and is refused all the same.
+        for target_year in (2023, 2025):
+            with pytest.raises(ValueError, match="'sum' of several facts"):
+                _moved_by_band_growth(*facts, target_year=target_year)
+    # Nor can two facts pass as one: the compiler stops that.
+    with pytest.raises(ValueError, match="require an aggregating value_operation"):
+        _moved_by_band_growth(low, high, operation="identity")
     # Each fact alone moves, however it states its band.
     for fact in (low, high, *constrained, *areas):
         assert _moved_by_band_growth(fact).value != 100.0
