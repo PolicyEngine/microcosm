@@ -180,17 +180,46 @@ def gate_namespace(tool: ModuleType, reference: str) -> tuple[dict, str]:
     return vars(importlib.import_module(namespace)), name
 
 
+def part_check_specs(part: str) -> dict:
+    """The spec of each check the part's entries name, by check name.
+
+    ``us_weights_audit`` is left out: it calls the shared fit weight audit
+    over the fits' real records, which no stand-in replaces.
+    """
+
+    from microcosm.build.us_runtime.battery_bindings import US_CHECK_SPECS
+    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
+
+    names = {entry.gate for entry in us_part_manifest(part).gates}
+    return {
+        name: US_CHECK_SPECS[name]
+        for name in sorted(names)
+        if name in US_CHECK_SPECS and name != "us_weights_audit"
+    }
+
+
+def require_part_checks(part: str, checks) -> None:
+    """Refuse a check name that no entry of the part names, such as an old
+    one: no stand-in would fail, and the test would not notice."""
+
+    unknown = sorted(set(checks) - set(part_check_specs(part)))
+    if unknown:
+        raise ValueError(f"no {part} entry names the check(s) {unknown}.")
+
+
 def stand_in_gates(monkeypatch, part: str, tool: ModuleType, *, failing=()) -> None:
-    """Replace every gate the part's bindings call with a stand-in verdict.
+    """Replace every gate the part's checks call with a stand-in verdict.
 
     A check in ``failing`` fails with one line; a refusal-style check
-    raises its refusal instead.
+    raises its refusal instead. A name in ``failing`` that no entry of the
+    part names is refused.
     """
 
     from microcosm.build.gates import GateResult
-    from microcosm.build.us_runtime.battery_bindings import us_gate_specs
 
-    for spec in us_gate_specs(part):
+    specs = part_check_specs(part)
+    require_part_checks(part, failing)
+    for spec in specs.values():
         target, name = gate_namespace(tool, spec.gate)
         failed = spec.check in failing
         result = (

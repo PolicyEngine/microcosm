@@ -5,19 +5,24 @@ scale (3M+ records) the dense tensor is tens of GB. These tests pin: (1) the
 automatic policy (small/dense problems stay dense; large sparse ones go
 sparse-CSR), (2) numerical equivalence of the two paths on the same problem,
 and (3) the options record builds use for release manifests (including the
-max_weight_ratio bound and the realized matrix format).
+max_weight_ratio bound and the realized matrix format), and (4) the cached
+transpose: built once per solve, with the plain CSR tensor's exact gradients
+and solves.
 """
 
 from __future__ import annotations
 
 import numpy as np
+import pytest
 import torch
 from scipy import sparse
 
 from microcosm.calibrate import Target, TargetSet, calibrate
+from microcosm.calibrate import solve as solve_module
 from microcosm.calibrate.solve import (
     _SPARSE_MIN_CELLS,
     _apply_constraint,
+    _CachedTransposeCSR,
     _torch_constraint_matrix,
 )
 
@@ -128,6 +133,106 @@ class TestPathEquivalence:
         result = calibrate(frame, targets, epochs=200, seed=0, max_weight_ratio=5.0)
         assert result.options["matrix_format"] == "sparse_csr"
         assert result.weights[donor_index] <= 5.0 * 1.0 + 1e-6
+
+
+def _csr(indptr, indices, data, shape) -> torch.Tensor:
+    return torch.sparse_csr_tensor(
+        torch.tensor(indptr, dtype=torch.int64),
+        torch.tensor(indices, dtype=torch.int64),
+        torch.tensor(data, dtype=torch.float32),
+        size=shape,
+    )
+
+
+def _random_csr() -> torch.Tensor:
+    m = sparse.random(40, 300, density=0.05, format="csr", random_state=3)
+    return _csr(m.indptr, m.indices, m.data * 1e4 - 3e3, m.shape)
+
+
+_CSR_CASES = {
+    "random": _random_csr,
+    # Row 1 and columns 0 and 3 hold nothing.
+    "empty_row_and_columns": lambda: _csr(
+        [0, 2, 2, 3], [1, 2, 2], [1.5, -2.0, 3.0], (3, 4)
+    ),
+    "explicit_zero": lambda: _csr([0, 2, 3], [0, 1, 1], [0.0, 2.0, 5.0], (2, 2)),
+    "one_row": lambda: _csr([0, 2], [0, 2], [1.0, 4.0], (1, 3)),
+    "one_column": lambda: _csr([0, 1, 1, 2], [0, 0], [2.0, -7.0], (3, 1)),
+    "no_nonzeros": lambda: _csr([0, 0, 0], [], [], (2, 3)),
+}
+
+
+class TestCachedTranspose:
+    @pytest.mark.parametrize("case_id", sorted(_CSR_CASES))
+    def test_product_and_gradient_equal_the_plain_tensor_bytes(self, case_id) -> None:
+        plain = _CSR_CASES[case_id]()
+        cached = _CachedTransposeCSR(plain)
+        rng = np.random.default_rng(5)
+        start = rng.uniform(0.1, 3.0, plain.shape[1])
+        pull = torch.tensor(rng.normal(size=plain.shape[0]), dtype=torch.float32)
+        outputs = []
+        for matrix in (plain, cached):
+            log_w = torch.tensor(np.log(start), dtype=torch.float32, requires_grad=True)
+            out = _apply_constraint(matrix, torch.exp(log_w))
+            (out * pull).sum().backward()
+            outputs.append(
+                (out.detach().numpy().tobytes(), log_w.grad.numpy().tobytes())
+            )
+        assert outputs[1] == outputs[0]
+
+    def test_backward_multiplies_by_the_stored_transpose(self) -> None:
+        cached = _CachedTransposeCSR(_CSR_CASES["empty_row_and_columns"]())
+        cached.transpose = 2.0 * cached.transpose
+        w = torch.ones(4, requires_grad=True)
+        _apply_constraint(cached, w).sum().backward()
+        assert w.grad.tolist() == [0.0, 3.0, 2.0, 0.0]
+
+    def test_gradients_accumulate_and_a_no_grad_product_records_none(self) -> None:
+        cached = _CachedTransposeCSR(_CSR_CASES["empty_row_and_columns"]())
+        w = torch.ones(4, requires_grad=True)
+        with torch.no_grad():
+            assert not _apply_constraint(cached, w).requires_grad
+        for _ in range(2):
+            _apply_constraint(cached, w).sum().backward()
+        assert w.grad.tolist() == [0.0, 3.0, 2.0, 0.0]
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            dict(mass="conserve", max_weight_ratio=5.0),
+            dict(mass="conserve", max_weight_ratio=5.0, mass_parametrization="softmax"),
+            dict(method="prox", l1_lambda=0.01),
+            dict(target_records=60, budget_iters=3),
+        ],
+        ids=["projection", "softmax", "prox", "l0_budget_search"],
+    )
+    def test_solve_builds_one_transpose_and_keeps_the_plain_solve_bytes(
+        self, options, feasible_frame, monkeypatch
+    ) -> None:
+        """Each solver path, against the plain CSR tensor it used before.
+
+        ``test_l2_basis.py`` holds the default paths to the frozen optimizer.
+        """
+        frame, truths = feasible_frame(n=120)
+        targets = _targets(truths, 1.3)
+        monkeypatch.setattr(solve_module, "_SPARSE_MIN_CELLS", 0)
+        monkeypatch.setattr(solve_module, "_SPARSE_DENSITY_CUTOFF", 1.0)
+        built = []
+
+        def build(matrix):
+            built.append(_CachedTransposeCSR(matrix))
+            return built[-1]
+
+        results = []
+        for operator in (build, lambda matrix: matrix):
+            monkeypatch.setattr(solve_module, "_CachedTransposeCSR", operator)
+            results.append(calibrate(frame, targets, epochs=40, seed=0, **options))
+        cached, plain = results
+        assert len(built) == 1
+        assert cached.options["matrix_format"] == "sparse_csr"
+        assert plain.options["matrix_format"] == "sparse_csr"
+        assert cached.weights.tobytes() == plain.weights.tobytes()
+        assert cached.loss_trajectory.tobytes() == plain.loss_trajectory.tobytes()
 
 
 class TestOptionsRecord:

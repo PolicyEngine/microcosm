@@ -465,10 +465,12 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # them moves it again through the seed protocol; no draw changes.
             # One check file per country (microcosm#2174) moves it again: the
             # package declares us/checks.json, and attested modules name it.
+            # Caching the sparse constraint transpose in microcosm.calibrate.solve moves
+            # it again through its attested bytes; no draw or solve changes.
             # microcosm#2239's lock move to scikit-learn 1.10.0 moves it again
             # through the seed protocol: each QRF seed site's rng_version names
             # the installed scikit-learn.
-            "spec_sha256": "e2732f448059bf9f72444171e80e094cead94227297e367bef47450997fe46f8",
+            "spec_sha256": "231dded51774b8a07f0459deade50cad07abcb6852e0bd32134919542a8228f1",
         },
     }
 

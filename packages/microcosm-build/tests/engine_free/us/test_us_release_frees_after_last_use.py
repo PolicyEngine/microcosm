@@ -398,24 +398,23 @@ def _walk_without_annotations(tree: ast.AST):
 def _national_battery_gates(trees: list[ast.AST]) -> set[str]:
     """The tool functions the national gate battery's bindings call for the
     entries ``trees`` name (``tool:`` gates, microcosm#1585 item 11)."""
-    from microcosm.build.us_runtime.battery_bindings import us_gate_specs
+    from microcosm.build.us_runtime.battery_bindings import US_CHECK_SPECS
     from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 
-    gates = {spec.check: spec.gate for spec in us_gate_specs("national")}
-    checks = {
-        entry.id: entry.parameters["check"]
+    gates = {
+        entry.id: US_CHECK_SPECS[entry.gate].gate
         for entry in us_part_manifest("national").gates
     }
     named = {
         node.value
         for tree in trees
         for node in ast.walk(tree)
-        if isinstance(node, ast.Constant) and node.value in checks
+        if isinstance(node, ast.Constant) and node.value in gates
     }
     return {
-        gates[checks[entry_id]].removeprefix("tool:")
+        gates[entry_id].removeprefix("tool:")
         for entry_id in named
-        if gates[checks[entry_id]].startswith("tool:")
+        if gates[entry_id].startswith("tool:")
     }
 
 

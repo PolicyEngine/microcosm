@@ -99,22 +99,25 @@ def passing_self_employment_identity(*_args, **_kwargs):
 
 
 def _passing_registry():
-    """A ``stage_health`` binding under which every ``local`` entry passes,
-    on no evidence."""
+    """A binding under each check name the ``local`` entries name, with
+    which every entry passes on no evidence."""
 
     from microcosm.build.gate_battery import FunctionBinding
     from microcosm.build.gates import GateResult
     from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 
-    keys = frozenset(
-        key for entry in us_part_manifest("local").gates for key in entry.parameters
-    )
-    return {
-        "stage_health": FunctionBinding(
-            "stage_health",
-            lambda **_: GateResult(name="stage_health", passed=True),
+    entries = us_part_manifest("local").gates
+    keys = frozenset(key for entry in entries for key in entry.parameters)
+
+    def passing_binding(check: str) -> FunctionBinding:
+        return FunctionBinding(
+            check,
+            lambda **_: GateResult(name=check, passed=True),
             parameter_keys=keys,
         )
+
+    return {
+        check: passing_binding(check) for check in {entry.gate for entry in entries}
     }
 
 
@@ -181,7 +184,7 @@ def armed_local_gate_battery(
     new one.
     """
 
-    from microcosm.build.us_runtime.battery_bindings import us_gate_registry
+    from microcosm.build.check_registry import check_bindings
     from microcosm.build.us_runtime.gate_enforcement import (
         USGateEnforcement,
         active_gate_enforcement,
@@ -189,12 +192,15 @@ def armed_local_gate_battery(
         us_part_manifest,
     )
 
+    gates = us_part_manifest("local")
     battery = USGateEnforcement(
-        us_part_manifest("local"),
+        gates,
         part="local",
         release_id=tool.US_LOCAL_RELEASE_ID,
         report_path=gate_battery_report_path(directory, "local"),
-        registry=us_gate_registry("local", tool=vars(tool)),
+        registry=check_bindings(
+            "us", checks={entry.gate for entry in gates.gates}, tool=vars(tool)
+        ),
         release_candidate=release_candidate,
         conditions={"staging_location_rule_block_v1": block_v1},
         waivers=waivers,

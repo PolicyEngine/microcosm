@@ -549,11 +549,13 @@ EXPECTED_HASHES = {
     # moves both seed digests again: its attested bytes change; no draw does.
     # One check file per country (microcosm#2174) moves both again: attested
     # modules name us/checks.json.
+    # Caching the sparse constraint transpose in microcosm.calibrate.solve moves both
+    # again through its attested bytes; no draw or solve changes.
     # microcosm#2239's lock move to scikit-learn 1.10.0 moves both again: each
     # QRF seed site's rng_version names the installed scikit-learn. No seed
     # changes.
-    "seed_map": "6cb16bdd36247300e7d669125c00d81837c208c6f94039ca093d750982d0b986",
-    "seed_protocol": "725608ce37fae53c00188ef4d363d21314ec7f622838596fae52bba6fc0db5de",
+    "seed_map": "86b8f58c5102388d9c0d1a00d0d0d6f769d4b22365e89853b842ff9ee784e392",
+    "seed_protocol": "64956ce42edb6556bd8fa7857d95488f2f8190c2eed12f13896f60852974c772",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

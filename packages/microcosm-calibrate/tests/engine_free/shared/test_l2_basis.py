@@ -784,7 +784,10 @@ _ORACLE_FUNCTION_SHA256 = (
 #: the pin was written), except that ``_apply_constraint`` and
 #: ``_relative_error_loss`` now begin with ``import torch``, so that importing
 #: ``solve`` does not import torch. Their computations are unchanged, so the
-#: oracle runs the pre-change closure exactly.
+#: oracle runs the pre-change closure exactly. ``_apply_constraint`` multiplies
+#: whatever operator it is given, so its digest does not cover the sparse
+#: operator's own gradient: the sparse cases below hand the oracle the plain
+#: CSR tensor the solver used before it cached the transpose.
 _HELPER_SOURCE_SHA256 = {
     "_apply_constraint": (
         "83c043a3e29353196cc38dbbac34b6f0a3158559e3a3fc4b298ea204917b1bf9"
@@ -828,8 +831,11 @@ _DEFAULT_CASES = {
 }
 
 
+@pytest.mark.parametrize("matrix_format", ["dense", "sparse_csr"])
 @pytest.mark.parametrize("case_id", sorted(_DEFAULT_CASES))
-def test_defaults_reproduce_the_pre_change_optimizer_bytes(case_id: str) -> None:
+def test_defaults_reproduce_the_pre_change_optimizer_bytes(
+    case_id: str, matrix_format: str, monkeypatch
+) -> None:
     """Regression pin: the default path is the bda72cb02 optimizer exactly.
 
     The oracle is the verbatim pre-change ``_optimize``; both sides get the
@@ -846,9 +852,16 @@ def test_defaults_reproduce_the_pre_change_optimizer_bytes(case_id: str) -> None
     epochs, learning_rate, seed = 120, 0.03, 3
 
     problem = build_constraint_matrix(frame, targets, "household")
+    if matrix_format == "sparse_csr":
+        monkeypatch.setattr(solve_module, "_SPARSE_MIN_CELLS", 0)
+        monkeypatch.setattr(solve_module, "_SPARSE_DENSITY_CUTOFF", 1.0)
+    old_matrix = solve_module._torch_constraint_matrix(problem.matrix)
+    if matrix_format == "sparse_csr":
+        old_matrix = old_matrix.matrix
+    assert type(old_matrix) is torch.Tensor
     torch.manual_seed(seed)
     old = oracle._optimize(
-        solve_module._torch_constraint_matrix(problem.matrix),
+        old_matrix,
         torch.tensor(problem.target_vector, dtype=torch.float32),
         None,
         torch.tensor(
@@ -888,6 +901,7 @@ def test_defaults_reproduce_the_pre_change_optimizer_bytes(case_id: str) -> None
         },
     ):
         result = calibrate(frame, targets, **common, **spelled)
+        assert result.options["matrix_format"] == matrix_format
         assert result.weights.tobytes() == old_weights.tobytes()
         assert result.loss_trajectory.tobytes() == old_trajectory.tobytes()
         if old_gates is None:
