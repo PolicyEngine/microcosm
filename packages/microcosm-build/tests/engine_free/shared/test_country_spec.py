@@ -1992,6 +1992,9 @@ class TestUKGatesManifest:
             # The #970 projection fence: a seam that cannot project cannot
             # certify the candidate's sub-exempt gainers.
             "uk_cgt_projection_entrants",
+            # 2.1 · 1: a household base whose own check results are missing
+            # is refused, whatever the build.
+            "uk_household_base_spine_checks_passed",
         ]
         assert all(g.not_applicable is None for g in manifest.gates)
 
