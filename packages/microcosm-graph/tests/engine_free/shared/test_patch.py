@@ -418,6 +418,7 @@ def test_a_step_that_rebuilds_a_fragmented_table_copies_only_that_table() -> Non
 
 def test_memory_held_after_120_column_rewrites_stays_within_two_tables() -> None:
     steps = 120
+    _warm_up()
     tracemalloc.start()
     try:
         started, _ = tracemalloc.get_traced_memory()
@@ -456,6 +457,38 @@ def test_memory_held_after_120_column_rewrites_stays_within_two_tables() -> None
         assert person[f"person_value_{step}"].iloc[0] == float(step)
 
 
+def _nullable_population(*, people: int, nullable_columns: int) -> Population:
+    """A population whose person table also holds ``nullable_columns`` Int64 columns."""
+
+    population = _wide_population(people=people, person_columns=1)
+    person = population.frame.table("person").copy()
+    for position in range(nullable_columns):
+        person[f"person_count_{position}"] = pd.array(
+            np.arange(people) % (position + 2), dtype="Int64"
+        )
+    return Population.from_frame(
+        population.frame.replace_tables(person=person), "source"
+    )
+
+
+def _warm_up() -> None:
+    """Build a small population and store a step, outside any measurement.
+
+    A process allocates some memory once, the first time it imports a module
+    or builds a kind of pandas object, and keeps it. Doing that before
+    ``tracemalloc`` starts keeps it out of what a test reads, whichever tests
+    ran before it in the process.
+    """
+
+    population = _nullable_population(people=10, nullable_columns=2)
+    for step in range(2):
+        patch(
+            population,
+            _rewrite("person_value_0"),
+            _new_values(population, "person_value_0", float(step)),
+        )
+
+
 def test_memory_held_after_100_rewrites_of_one_column_stays_within_two_tables() -> None:
     """Rewriting one column again and again never rebuilds the table.
 
@@ -465,20 +498,15 @@ def test_memory_held_after_100_rewrites_of_one_column_stays_within_two_tables() 
     """
 
     steps = 100
-    people = 2_000
+    _warm_up()
     tracemalloc.start()
     try:
         started, _ = tracemalloc.get_traced_memory()
-        population = _wide_population(people=people, person_columns=1)
-        person = population.frame.table("person").copy()
-        for position in range(40):
-            person[f"person_count_{position}"] = pd.array(
-                np.arange(people) % (position + 2), dtype="Int64"
-            )
-        population = Population.from_frame(
-            population.frame.replace_tables(person=person), "source"
-        )
-        del person
+        # pandas keeps a list of references for each block it shares, and
+        # clears the list once it passes 500 entries, which adds up to about
+        # 200 KiB whatever the number of rows; with 5,000 people that stays
+        # small next to the table.
+        population = _nullable_population(people=5_000, nullable_columns=40)
         person_bytes = _table_bytes(population.frame, ("person",))
         most_held = 0
         for step in range(steps):
@@ -662,6 +690,23 @@ def _doubled(context: KernelContext) -> KernelResult:
     )
 
 
+def _everyone(context: KernelContext) -> KernelResult:
+    person_ids = context.tables["person"]["person_id"]
+    return KernelResult(keep=pd.Series(True, index=person_ids, dtype="bool"))
+
+
+def _older(context: KernelContext) -> KernelResult:
+    table = context.tables["person"]
+    return KernelResult(
+        columns={
+            ("person", "age"): pd.Series(
+                table["age"].to_numpy(dtype=np.float64) + 100.0,
+                index=pd.Index(table["person_id"], name="person_id"),
+            )
+        }
+    )
+
+
 def _registry() -> KernelRegistry:
     registry = KernelRegistry()
     registry.register(
@@ -673,6 +718,16 @@ def _registry() -> KernelRegistry:
     )
     registry.register(
         _Kernel("doubled@1", Capabilities(Determinism.DETERMINISTIC), _doubled)
+    )
+    registry.register(
+        _Kernel(
+            "everyone@1",
+            Capabilities(Determinism.DETERMINISTIC, structural=StructuralDelta.FILTER),
+            _everyone,
+        )
+    )
+    registry.register(
+        _Kernel("older@1", Capabilities(Determinism.DETERMINISTIC), _older)
     )
     return registry
 
@@ -699,6 +754,33 @@ def _graph() -> Graph:
         outputs=(Owned("person", "age", "float64"),),
     )
     return Graph("toy", (SourceRef("survey", "csv-tables"),), (created, *members))
+
+
+def _rewriting_graph() -> Graph:
+    """:func:`_graph`, then ``everyone``, a selection of every person, whose
+    member ``older`` rewrites ``age``.
+
+    Storing ``older``'s result replaces the ``age`` column that ``everyone``
+    shares with ``survey``, so ``Frame.replace_tables`` compares it during the
+    run.
+    """
+
+    base = _graph()
+    everyone = Node(
+        "everyone",
+        "everyone@1",
+        inputs=(Slice("person", ("age",)),),
+        structural=StructuralDelta.FILTER,
+        base="survey",
+    )
+    older = Node(
+        "older",
+        "older@1",
+        inputs=(Slice("person", ("age",)),),
+        outputs=(Owned("person", "age", "float64", rewrite=True),),
+        population="everyone",
+    )
+    return Graph(base.country, base.sources, (*base.nodes, everyone, older))
 
 
 def _source(tmp_path: Path) -> Path:
@@ -815,7 +897,7 @@ def test_a_run_refused_for_a_changed_shared_column_leaves_nothing_to_reuse(
             _population_observer=observe,
             _population_observer_detach=False,
         )
-    assert any("evicted" in note for note in refusal.value.__notes__)
+    assert any("evicted" in note for note in getattr(refusal.value, "__notes__", ()))
 
     manifest = run_graph(
         compile_graph(_graph()),
@@ -829,3 +911,45 @@ def test_a_run_refused_for_a_changed_shared_column_leaves_nothing_to_reuse(
     assert person["age"].tolist() == [10.0, 20.0, 30.0]
     assert person["first"].tolist() == [20.0, 40.0, 60.0]
     assert person["second"].tolist() == [20.0, 40.0, 60.0]
+
+
+def test_a_run_refused_during_its_steps_for_a_changed_shared_column_leaves_nothing_to_reuse(
+    tmp_path: Path,
+) -> None:
+    source = _source(tmp_path)
+    store = ContentStore(tmp_path / "store")
+
+    def observe(observed_id: str, population: Population) -> None:
+        if observed_id == "first":
+            _add_at_into_age(population)
+
+    with pytest.raises(SharedColumnChangedError) as refusal:
+        run_graph(
+            compile_graph(_rewriting_graph()),
+            sources={"survey": source},
+            store=store,
+            kernels=_registry(),
+            _population_observer=observe,
+            _population_observer_detach=False,
+        )
+    # Raised by Frame.replace_tables while ``older``'s result is stored, before
+    # the run reaches its end-of-run comparison.
+    assert "check_columns_leaving" in {entry.name for entry in refusal.traceback}
+    assert any("evicted" in note for note in getattr(refusal.value, "__notes__", ()))
+
+    manifest = run_graph(
+        compile_graph(_rewriting_graph()),
+        sources={"survey": source},
+        store=store,
+        kernels=_registry(),
+    )
+
+    assert not any(receipt.hit for receipt in manifest.nodes.values())
+    survey = manifest.populations["survey"].table("person")
+    assert survey["age"].tolist() == [10.0, 20.0, 30.0]
+    assert survey["second"].tolist() == [20.0, 40.0, 60.0]
+    assert manifest.populations["everyone"].table("person")["age"].tolist() == [
+        110.0,
+        120.0,
+        130.0,
+    ]
