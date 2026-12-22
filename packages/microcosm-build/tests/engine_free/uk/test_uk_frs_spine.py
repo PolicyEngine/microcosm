@@ -5405,6 +5405,25 @@ def test_long_integer_text_beside_quoted_tabs_and_line_breaks_converts_as_before
     assert chosen["broken"].dtype == np.int64
 
 
+def test_a_selective_read_of_a_tab_without_rows_gives_the_whole_reads_types(
+    tmp_path: Path,
+) -> None:
+    """A tab with a header and no rows reads as empty columns of the type a
+    whole read gives them, whether read selectively or whole."""
+
+    from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
+
+    tab = tmp_path / "survey.tab"
+    pins = _pinned_tab_file(tab, ["SERNUM\tAmount\tUNUSED"])
+
+    chosen = read_pinned_tab(tab, pins, columns=("sernum", "amount"))
+    whole = read_pinned_tab(tab, pins)
+
+    assert len(chosen) == 0
+    assert list(chosen.columns) == ["sernum", "amount"]
+    pd.testing.assert_frame_equal(chosen, whole[list(chosen.columns)], check_exact=True)
+
+
 def test_a_selective_read_keeps_the_text_of_salsac_and_ucstart(
     tmp_path: Path,
 ) -> None:

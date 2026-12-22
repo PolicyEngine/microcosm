@@ -261,6 +261,32 @@ def test_read_pinned_columns_refuses_missing_and_repeated_names(
         pinned_inputs.read_pinned_columns(tab, entry, [])
 
 
+def test_read_pinned_columns_refuses_a_first_row_with_more_fields_than_names(
+    tmp_path: Path,
+) -> None:
+    """A first row of data with more fields than the header has names (every
+    row ending in a tab, say) would have pandas read its first field as a row
+    label and shift each column, so the file is refused, naming it. A later
+    row's extra field is left out, as the old selective read left it out."""
+    from microcosm.build import pinned_inputs
+
+    trailing_tabs, trailing_entry = _pinned_tab(
+        tmp_path, "A\tB\tC\n1\t2\t3\t\n4\t5\t6\t\n", name="trailing.tab"
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"trailing\.tab: its first row of data has 4 fields, "
+        r"but its header has 3 names",
+    ):
+        pinned_inputs.read_pinned_columns(trailing_tabs, trailing_entry, ["a", "c"])
+
+    later_extra, later_entry = _pinned_tab(
+        tmp_path, "A\tB\tC\n1\t2\t3\n4\t5\t6\t7\n", name="later.tab"
+    )
+    table = pinned_inputs.read_pinned_columns(later_extra, later_entry, ["a", "c"])
+    assert table.to_dict("list") == {"A": ["1", "4"], "C": ["3", "6"]}
+
+
 def test_read_pinned_columns_checks_the_pin_first(tmp_path: Path) -> None:
     from microcosm.build import pinned_inputs
 
