@@ -368,3 +368,20 @@ def test_the_preflight_writes_its_part_beside_its_report(
     assert len(absent) == (
         len(skipped - {"selection_carryover"}) + ("smoke_probe_support" in skipped)
     )
+
+
+def test_the_smoke_probe_audit_is_graded_once(monkeypatch, tmp_path) -> None:
+    # Its support and thin-support entries grade the same audit, which the
+    # report lists once, so a preflight runs the audit once.
+    audits: list[tuple[object, ...]] = []
+    real_audit = preflight_module.check_smoke_probe_support
+
+    def counted_audit(*args, **kwargs):
+        audits.append(args)
+        return real_audit(*args, **kwargs)
+
+    monkeypatch.setattr(preflight_module, "check_smoke_probe_support", counted_audit)
+
+    _run_cli(monkeypatch, tmp_path, "clean")
+
+    assert len(audits) == 1

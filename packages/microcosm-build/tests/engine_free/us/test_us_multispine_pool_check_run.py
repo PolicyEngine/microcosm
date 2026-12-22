@@ -21,8 +21,15 @@ from pathlib import Path
 import pytest
 
 import microcosm.build.gates as gates_module
-from microcosm.build.check_run import StageBlockedError, run_stage
+from microcosm.build.check_run import (
+    STEP_CHECK_RESULTS_DIRECTORY,
+    StageBlockedError,
+    open_check_run,
+    run_stage,
+)
 from microcosm.build.gates import GateResult
+from microcosm.build.us_runtime import hours_worked as hours_worked_module
+from microcosm.build.us_runtime.battery_bindings import us_part_manifest
 from microcosm.build.us_runtime.multispine_pool import (
     prepare_multispine_source_inputs_for_clone,
 )
@@ -33,6 +40,7 @@ from test_support.microcosm_build.us_pool_check_run import (
     open_pool_check_run,
     pool_check_results_path,
 )
+from test_support.microcosm_build.us_tool_checks import load_us_gate_tool
 
 
 def test_a_failed_hours_worked_check_stops_the_pre_clone_preparation(
@@ -99,3 +107,43 @@ def test_the_end_checks_sealed_results_reach_the_pool_unchanged(tmp_path) -> Non
     assert verdicts["us_pool_immigration_composition"].name == (
         "immigration_composition"
     )
+
+
+def test_a_checkpoints_saved_stages_hold_the_outcomes_the_run_holds(
+    monkeypatch, tmp_path
+) -> None:
+    # A resumed pool carries a checkpoint's saved stages as the run decided
+    # them, so the saved file holds each outcome's details as the run's own
+    # document does, keys the tool's build receipts leave out included.
+    pool_tool = load_us_gate_tool("pool")
+    details = {"target_regimes": [], "worked_share": 0.5}
+    monkeypatch.setattr(
+        hours_worked_module,
+        "us_hours_worked_signal_gate",
+        lambda _frame: GateResult(
+            name="hours_worked_signal", passed=True, details=details
+        ),
+    )
+    directory = tmp_path / STEP_CHECK_RESULTS_DIRECTORY
+
+    with open_check_run(
+        us_part_manifest("pool"),
+        "pool",
+        release_id="us-multispine-pool:test",
+        results_path=tmp_path / "pool.check_results.json",
+        save_path=directory / "unsaved.json",
+        release_candidate=False,
+        conditions={"location_rule_block_v1": False, "legacy_two_spine": False},
+    ) as run:
+        run_stage("pool.hours_worked", object())
+        held = run.save()
+        pool_tool._PoolCheckResults(run=run, directory=directory).save("assembled")
+
+    saved = json.loads((directory / "assembled.json").read_text())
+    (held_part,) = held["parts"]
+    (saved_part,) = saved["parts"]
+    assert saved_part["stages"] == [
+        row for row in held_part["stages"] if row["stage"] == "pool.hours_worked"
+    ]
+    (outcome,) = saved_part["stages"][0]["outcomes"]
+    assert outcome["details"] == details

@@ -223,6 +223,39 @@ def test_a_failed_end_check_marks_the_pool_not_ready_and_returns_1(
     assert _stage(part, failed_stage)["status"] == "failed"
 
 
+def test_a_stacked_end_check_that_raises_ends_the_pool_with_its_own_error(
+    pool_tool: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("tables", exc_type=ModuleNotFoundError)
+    sealed_names = gates_module._STACKED_AUTHORITY_GATE_NAMES
+    _install_stacked_entrypoint_stubs(
+        pool_tool,
+        monkeypatch,
+        tmp_path,
+        terminal="completeness_raises",
+    )
+    # As in a real build, the pool's manifest accepts the completeness and
+    # by-origin results only as their checks seal them, which the failed
+    # result of a check that raised is not.
+    monkeypatch.setattr(gates_module, "_STACKED_AUTHORITY_GATE_NAMES", sealed_names)
+
+    with pytest.raises(Exception) as raised:
+        pool_tool.main(_stacked_main_argv(tmp_path))
+
+    assert "fixture completeness crash" in str(raised.value)
+    assert isinstance(raised.value, RuntimeError)
+    assert not (tmp_path / "stacked-pool.manifest.json").exists()
+    part = _tool_results(tmp_path)
+    failed = _outcome(part, "us_pool_stacked_completeness")
+    assert failed["status"] == "failed"
+    assert failed["details"]["evaluation_error"] == {
+        "type": "ValueError",
+        "message": "fixture completeness crash",
+    }
+
+
 def test_a_resumed_pool_carries_the_stages_its_checkpoints_saved(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,

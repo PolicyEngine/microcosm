@@ -2502,6 +2502,8 @@ def _install_stacked_entrypoint_stubs(
     ) -> GateResult:
         order.append("completeness")
         assert tail_manifest == {"fixture": "tail"}
+        if terminal == "completeness_raises":
+            raise ValueError("fixture completeness crash")
         return GateResult(name="us_stacked_completeness", passed=True)
 
     def battery(
