@@ -5,7 +5,8 @@ that kept their rows rebuilt the frame through the ``Frame`` constructor,
 which copied every table again. A step now takes a table it writes to from
 ``copy_for_pandas_writes``, a new DataFrame over the same data, passes a table
 it only reads as it is, and builds its result through ``Frame.replace_tables``
-or ``uk_national_frame``, neither of which copies a table.
+or ``uk_national_frame``, neither of which copies a table's data under pandas
+copy-on-write.
 
 For every step in :data:`STEPS`, the tests run it on invented records
 (``test_support.microcosm_build.uk_row_and_geography_steps``) and check that:
@@ -44,6 +45,7 @@ from microcosm.build.uk_runtime import (
     assign_household_geography,
     assign_uk_geography_ladder,
     clone_entity_frame,
+    expected_uk_rowwise_area_support,
 )
 from microcosm.build.uk_runtime.cgt_residential_split import (
     split_cgt_residential_households,
@@ -357,6 +359,16 @@ STEPS: dict[str, _Step] = {
         ),
         digest="7d5aa275522d6615ed41e77771747f4c024bc733fa9c0e7d533206814c149b61",
         keeps_rows=False,
+    ),
+    # Not a step, but it prepares the households as the step above does.
+    "rowwise_geography.expected_uk_rowwise_area_support": _Step(
+        ladder_households,
+        lambda table: expected_uk_rowwise_area_support(
+            table, rowwise_crosswalk(), n_clones=2, source_year=2023
+        ),
+        digest="f306c1c6bad4c51aed8e4125b7a0f21ecfc44da54cc1b46a74161ad89b1444d4",
+        keeps_rows=False,
+        digest_rounded=True,
     ),
     "rowwise_geography.clone_entity_frame": _Step(
         rowwise_people,
