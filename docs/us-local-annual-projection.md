@@ -260,11 +260,11 @@ step.
    attributes. It reads from the installed US model which columns scale, by
    which series, whether each series is a national total or an index, and
    its levels in 2024 and the projected year. It refuses a receipt that
-   differs on any of these. A projected year must store each of those
-   columns as float64, which is what the builder's `apply_scale` returns,
-   and every other column in the base's dtype. The evidence lists each
-   scaled column that the base stores in another dtype under
-   `schema.promoted`.
+   differs on any of these, or whose years aren't integers. A projected
+   year must store each of those columns as float64, which is what the
+   builder's `apply_scale` returns, and every other column in the base's
+   dtype. The evidence lists each scaled column that the base stores in
+   another dtype under `schema.promoted`.
    The runner counts people at their
    household weights, derives targets from the pinned population series
    and checks every original cell against the receipt, including cells
@@ -398,7 +398,7 @@ from earlier files and computes all measures in batches of 5,000 households.
 For 1.6 million households in each of three years, allow for 960 batch
 simulations plus H5 reads and hashing. The runner prints each batch time
 and records it in the evidence. At 30 seconds per batch, for example,
-simulation alone would take about eight hours. Full-scale acceptance has
+simulation alone would take about eight hours. The full runtime pass has
 not been timed.
 
 **Builder memory.** Let S be the base frame's size in memory. The H5 is about 10 GB
@@ -420,11 +420,13 @@ shares the calibrated frame's tables instead of copying them, and the result is
 released before the export. The write and the loader check each hold
 about 2.5 × S.
 
-**Builder wall time.** Roughly 30 to 60 minutes for two years on an otherwise idle
-host. This is an estimate; the builder has not been run at this scale. The
-setup takes about 5 to 10 minutes: loading and hashing the base, building the
-tax-benefit system, and the uprating map. Each year takes about 12 to 25
-minutes:
+**Builder wall time.** On 22 December 2026 the builder projected 1,875,610
+households to 2026 and 2027 in 12.4 minutes on a Modal host with 8 cores and
+128 GiB. The run peaked at 94 GB of memory. Before any run at this scale we
+estimated 30 to 60 minutes for two years on an otherwise idle host. In that
+estimate, the setup takes about 5 to 10 minutes: loading and hashing the
+base, building the tax-benefit system, and the uprating map. Each year takes
+about 12 to 25 minutes:
 
 - calibration, 300 epochs over 1.6 million household weights and 164 cells,
   a few minutes;

@@ -634,6 +634,31 @@ def test_receipt_cannot_change_how_a_column_grows(
     _refused(inputs, capsys, "input_aggregates", f"Receipt {field} differs from")
 
 
+@pytest.mark.parametrize("field", ["year", "base_year"])
+def test_receipt_year_must_be_an_integer(inputs, capsys, field):
+    """A float year equals the integer but selects another level in the receipt."""
+    column = "employment_income_before_lsr"
+    path = inputs["candidate"] / "projection_2026.json"
+    receipt = read_json(path)
+    year = receipt[field]
+    receipt[field] = float(year)
+    growth = 2.0 if field == "year" else 0.5
+    for series in (*receipt["totals"].values(), *receipt["indices"].values()):
+        series[str(float(year))] = series[str(year)] * growth
+    receipt["factors"][column] *= 2
+    write_json(path, receipt)
+    with pd.HDFStore(inputs["candidate"] / f"{projected_key(2026)}.h5", "a") as store:
+        people = store["person"]
+        people[column] *= 2
+        store.put("person", people, format="fixed")
+    _repin(inputs)
+    _repin(inputs, receipt=True)
+
+    result = aggregates._series(receipt, column)
+    assert result["factor_relative_error"] == pytest.approx(0)
+    _refused(inputs, capsys, "source_identity", "year/base_year mismatch")
+
+
 @pytest.mark.parametrize("limit", [0.5, math.nextafter(0.5, 0)])
 def test_row_limit_catches_transfers_that_preserve_weighted_totals(
     inputs, capsys, limit
@@ -1120,8 +1145,11 @@ def test_scalar_cannot_hide_wrong_growth_even_when_gains_cancel_losses(values):
 
 
 @pytest.mark.parametrize("damage", ["ambiguous", "missing", "zero", "negative"])
-def test_projection_needs_unambiguous_series_and_positive_growth(inputs, damage):
-    receipt = read_json(inputs["candidate"] / "projection_2026.json")
+def test_projection_needs_unambiguous_series_and_positive_growth(
+    inputs, capsys, damage
+):
+    path = inputs["candidate"] / "projection_2026.json"
+    receipt = read_json(path)
     index = receipt["indices"]["cpi"]
     if damage == "ambiguous":
         receipt["totals"]["cpi"] = index
@@ -1133,3 +1161,9 @@ def test_projection_needs_unambiguous_series_and_positive_growth(inputs, damage)
         index["2026"] = -1
     with pytest.raises(ValueError, match="series"):
         aggregates._series(receipt, "employment_income_before_lsr")
+
+    # In a whole run the installed model's series refuse the receipt first.
+    write_json(path, receipt)
+    _repin(inputs, receipt=True)
+    field = "totals" if damage == "ambiguous" else "indices"
+    _refused(inputs, capsys, "input_aggregates", f"Receipt {field} differs from")

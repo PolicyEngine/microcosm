@@ -187,7 +187,9 @@ def _receipt(
     receipt = json.loads(contents, object_pairs_hook=candidate._unique_object)
     # A non-finite receipt must never reach the evidence JSON.
     json.dumps(receipt, allow_nan=False)
-    if (receipt["year"], receipt["base_year"]) != (year, base_year):
+    # 2026.0 equals 2026, but it would select the levels recorded under "2026.0".
+    years = receipt["year"], receipt["base_year"]
+    if any(type(at) is not int for at in years) or years != (year, base_year):
         raise ValueError(f"{path.name} year/base_year mismatch")
     return receipt
 
