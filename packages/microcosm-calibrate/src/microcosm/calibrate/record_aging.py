@@ -35,6 +35,7 @@ import numpy as np
 import pandas as pd
 
 from microcosm.calibrate.static_aging import SeriesProjection
+from microcosm.frame import copy_for_pandas_writes
 
 __all__ = [
     "AgingReceipt",
@@ -241,7 +242,7 @@ def age_records(
     if not to_age.any():
         return table, AgingReceipt(target, distinct_years, column_series, factors)
 
-    result = table.copy()
+    result = copy_for_pandas_writes(table)
     for column, rule in present.items():
         values = result[column].to_numpy(dtype=np.float64, copy=True)
         if isinstance(rule, KeyedSeries):

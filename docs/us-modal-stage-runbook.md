@@ -567,8 +567,8 @@ lists, which do not include these two.
   2.6 · 2) sizes the post-export scoring pool within it, and (tracker task
   2.6 · 5) the target compilation pool and the input runs' pools, each when
   it starts, and (tracker task 3.1 · 2) the ACS local-area release's
-  materialize chunks and its SSI, Medicaid and SNAP take-up runs, each when
-  it starts.
+  materialize chunks and its SSI, Medicaid, ACA and SNAP take-up runs, each
+  when it starts.
 - `--max-cores N`: the most threads any library may use, and the most cores the
   pooled-stage planner plans for (N − 1 workers at most, and at least one; a count set in `MICROCOSM_POST_EXPORT_WORKERS`,
   `MICROCOSM_BUILD_ENGINE_WORKERS`, `MICROCOSM_LOCAL_MATERIALIZE_WORKERS`,

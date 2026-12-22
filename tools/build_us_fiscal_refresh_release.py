@@ -5622,10 +5622,10 @@ class _InputRunWorker:
     runs it, after the unit's cells (``InputRunUnit.columns``) are set on the
     batch. Arguments are unpickled once per worker, so an adapter among them
     (the other-health-insurance premiums') is this worker's own and serves
-    every batch it runs. The local-area release's SSI, Medicaid and SNAP
-    take-up runs (``tools/build_us_acs_local_release.py``) run their batches
-    in these workers too (tracker task 3.1 · 4a). (A plain class, for the reason
-    :class:`_ReleaseDryRun` gives.)
+    every batch it runs. The local-area release's take-up runs
+    (``tools/build_us_acs_local_release.py``) run their batches in these
+    workers too (tracker tasks 3.1 · 4a and 3.1 · 5). (A plain class, for the
+    reason :class:`_ReleaseDryRun` gives.)
     """
 
     def __init__(
@@ -5746,9 +5746,9 @@ def _run_input_batches_in_pool(
     (:func:`_raise_pool_unit_failure`). Returns the pool's report.
 
     The national input runs call this from :func:`_run_input_batches`; the
-    local-area release's SSI, Medicaid and SNAP take-up runs
+    local-area release's take-up runs
     (``tools/build_us_acs_local_release.py``) call it with their own batch
-    files and units (tracker task 3.1 · 4a).
+    files and units (tracker tasks 3.1 · 4a and 3.1 · 5).
     """
     n_batches = len(files)
     if [(unit.run, unit.batch, unit.n_batches) for unit in units] != [
@@ -5994,21 +5994,16 @@ def _aca_source_input_batch(
     return batch_tax_unit[["tax_unit_id", *_ACA_SOURCE_FILL_COLUMNS]]
 
 
-def _aca_source_tax_unit_table_batched(
-    frame: Frame,
-    target_tables: Mapping[str, pd.DataFrame],
-    *,
-    microsimulation_cls=None,
-    maximum_microsim_batch_size: int | None,
-    refuse_population_aggregates: bool | None = None,
-    input_run_workers: _InputRunPooling | None = None,
-) -> pd.DataFrame:
-    """The ACA source-input tax-unit table, from household batch engines.
+def _new_aca_source_tax_unit_table(frame: Frame) -> pd.DataFrame:
+    """The ACA source-input run's tax-unit table before its batches run: a
+    copy of ``frame``'s tax units with each unit's ``state_fips`` and
+    household weight, and every filled column
+    (:data:`_ACA_SOURCE_FILL_COLUMNS`) at its value for a unit no batch
+    fills. A frame that holds a formula-owned column is refused.
 
-    ``microsimulation_cls`` defaults to ``policyengine_us.Microsimulation``.
-    ``input_run_workers`` runs the batches in the shared worker pool when the
-    operator's setting and the machine allow (:func:`_run_input_batches`).
-    """
+    The local-area release's ACA take-up runs
+    (``tools/build_us_acs_local_release.py``) set their tables up with it too
+    (tracker task 3.1 · 5)."""
     _assert_no_formula_owned_columns(frame)
     tax_unit = frame.table("tax_unit").copy()
     household = frame.table("household")
@@ -6030,24 +6025,23 @@ def _aca_source_tax_unit_table_batched(
     tax_unit["aca_magi"] = 0.0
     tax_unit["aca_fpg"] = 0.0
     tax_unit["aca_magi_fraction"] = np.nan
+    return tax_unit
 
+
+def _aca_source_batch_placer(
+    tax_unit: pd.DataFrame,
+) -> Callable[[pd.DataFrame], None]:
+    """A function that writes one ACA source-input batch's filled columns
+    (what :func:`_aca_source_input_batch` returns) into ``tax_unit``, in
+    place, at the rows of the batch's ``tax_unit_id`` values; an ID that is
+    not in ``tax_unit`` is refused.
+
+    The local-area release's ACA take-up runs place their batches with it
+    too (tracker task 3.1 · 5)."""
     tax_unit_positions = pd.Series(
         np.arange(len(tax_unit), dtype=np.int64),
         index=tax_unit["tax_unit_id"].to_numpy(),
     )
-    plan = household_batch_plan(
-        frame,
-        maximum_microsim_batch_size,
-        refuse_population_aggregates=refuse_population_aggregates,
-        work=_ACA_SOURCE_INPUT_PASS,
-    )
-    if len(plan.batches) > 1:
-        print(
-            "Materializing ACA source inputs in "
-            f"{len(plan.batches)} batches of up to "
-            f"{maximum_microsim_batch_size:,} households.",
-            flush=True,
-        )
 
     def place(batch_tax_unit: pd.DataFrame) -> None:
         full_positions = tax_unit_positions.reindex(
@@ -6064,6 +6058,44 @@ def _aca_source_tax_unit_table_batched(
                 full_positions,
                 tax_unit.columns.get_loc(column),
             ] = batch_tax_unit[column].to_numpy()
+
+    return place
+
+
+def _aca_source_tax_unit_table_batched(
+    frame: Frame,
+    target_tables: Mapping[str, pd.DataFrame],
+    *,
+    microsimulation_cls=None,
+    maximum_microsim_batch_size: int | None,
+    refuse_population_aggregates: bool | None = None,
+    input_run_workers: _InputRunPooling | None = None,
+) -> pd.DataFrame:
+    """The ACA source-input tax-unit table, from household batch engines.
+
+    ``microsimulation_cls`` defaults to ``policyengine_us.Microsimulation``.
+    ``input_run_workers`` runs the batches in the shared worker pool when the
+    operator's setting and the machine allow (:func:`_run_input_batches`).
+    The table is set up (:func:`_new_aca_source_tax_unit_table`), each
+    batch's columns are placed by tax-unit ID (:func:`_aca_source_batch_placer`)
+    and the state take-up rates are added (:func:`_with_state_take_up_rates`)
+    as the local-area release's ACA take-up runs do.
+    """
+    tax_unit = _new_aca_source_tax_unit_table(frame)
+    plan = household_batch_plan(
+        frame,
+        maximum_microsim_batch_size,
+        refuse_population_aggregates=refuse_population_aggregates,
+        work=_ACA_SOURCE_INPUT_PASS,
+    )
+    if len(plan.batches) > 1:
+        print(
+            "Materializing ACA source inputs in "
+            f"{len(plan.batches)} batches of up to "
+            f"{maximum_microsim_batch_size:,} households.",
+            flush=True,
+        )
+    place = _aca_source_batch_placer(tax_unit)
 
     arguments: dict[str, object] = {"target_tables": target_tables}
     if microsimulation_cls is not None:
@@ -10195,7 +10227,7 @@ def _print_pool_hold(work: str, hold: MemoryHold) -> None:
     """One line, naming ``work``, when a pool starts holding new units for
     lack of free memory, and one when it stops: post-export scoring's, target
     compilation's and each input run's pool, and the local-area release's
-    materialize pool and SSI, Medicaid and SNAP take-up runs
+    materialize pool and take-up runs
     (``tools/build_us_acs_local_release.py``), through ``report_hold``."""
 
     def gibibytes(count: int) -> str:

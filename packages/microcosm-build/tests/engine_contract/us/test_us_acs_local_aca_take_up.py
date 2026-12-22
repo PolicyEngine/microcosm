@@ -2,9 +2,10 @@
 
 The release tool's pre-pass runs the fiscal lane's batched ACA tax-unit
 table under materialize's engine-pass contract, first on the donor
-households, then on the ACS households, and the stage runs the fiscal lane's
-``aca_marketplace_inputs`` manifest stage on the ACS tax units against what
-the donor rows leave of each state count. From policyengine-us 2.180.7
+households, then on the ACS households, in the take-up steps' context
+(``_TakeUpEngineRuns``, tracker task 3.1 · 5), and the stage runs the fiscal
+lane's ``aca_marketplace_inputs`` manifest stage on the ACS tax units against
+what the donor rows leave of each state count. From policyengine-us 2.180.7
 (microcosm#1985) the stage assigns seven inputs, unsubsidized take-up and
 the price-response inputs included. Engine-free tests cover the accounting
 on invented values; these tests check that the real engine's values flow
@@ -132,8 +133,7 @@ def test_the_stage_runs_on_the_real_engine_and_meets_the_cms_residuals(
             staged,
             seed=3,
             targets={"target_tables": huge},
-            summary_path=summary,
-            hh_chunk=60,
+            engine=tool._TakeUpEngineRuns(summary_path=summary, hh_chunk=60),
         )
     assert measured["engine_prepass"]["acs_eligible_tax_units"] > 0
     assert measured["engine_prepass"]["donor"]["eligible_tax_units"] > 0
@@ -161,8 +161,7 @@ def test_the_stage_runs_on_the_real_engine_and_meets_the_cms_residuals(
             staged,
             seed=3,
             targets={"target_tables": tables},
-            summary_path=summary,
-            hh_chunk=1_000,
+            engine=tool._TakeUpEngineRuns(summary_path=summary, hh_chunk=1_000),
         )
 
     assert receipt["binding_table"] == CMS

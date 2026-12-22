@@ -54,7 +54,12 @@ from microcosm.build.uk_runtime.national_frame import (
     uk_time_period,
     validate_uk_national_frame,
 )
-from microcosm.frame import Frame, MassChangeRecord
+from microcosm.frame import (
+    Frame,
+    MassChangeRecord,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.rules import assert_rules_engine_country
 
 PRIVATE_SCHOOL_ATTENDANCE_STAGE_NAME = "private_school_attendance"
@@ -163,6 +168,7 @@ class UKPrivateSchoolAttendanceStageTransform:
         return {"evidence": self.last_result.evidence()}
 
 
+@fragmentation_warnings_silenced()
 def store_private_school_attendance(
     frame: Frame, *, engine: object, calibration_year: int | None = None
 ) -> UKPrivateSchoolAttendanceResult:
@@ -178,7 +184,7 @@ def store_private_school_attendance(
 
     validate_uk_national_frame(frame)
     assert_rules_engine_country(engine, "uk")
-    person = frame.table("person").copy()
+    person = copy_for_pandas_writes(frame.table("person"))
     if PRIVATE_SCHOOL_ATTENDANCE_DRAW not in person.columns:
         raise ValueError(
             "Private-school attendance needs the stored "
@@ -252,8 +258,8 @@ def store_private_school_attendance(
     )
     result = uk_national_frame(
         person=person,
-        benunit=frame.table("benunit").copy(),
-        household=frame.table("household").copy(),
+        benunit=frame.table("benunit"),
+        household=frame.table("household"),
         time_period=period,
         weight_kind=uk_household_weight_kind(frame),
         household_weights=household_weights.values,
