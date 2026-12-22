@@ -1,0 +1,1 @@
+UK targets that move by one income band's projected growth now stop the build if their facts cover several bands. The band came from one of the facts, so the result depended on their order. No current target does this, so none changes ([#2297](https://github.com/PolicyEngine/microcosm/issues/2297)).

@@ -311,6 +311,71 @@ def test_a_band_moves_by_what_its_fact_measures_not_by_its_rows_id() -> None:
     assert plain == named
 
 
+def _spi_amount_fact(lower: int, upper: int, area: str = "K02000001") -> dict:
+    band = f"band_{lower}_{upper}"
+    return {
+        "aggregate_fact_key": f"ledger.aggregate_fact.v2:{area}.{band}",
+        "aggregation": {"method": "sum"},
+        "assertion": "observation",
+        "value": 100.0,
+        "period": {"type": "tax_year", "value": 2023},
+        "geography": {"level": "country", "id": area},
+        "entity": {"name": "person"},
+        "source": {"source_name": "hmrc"},
+        "lineage": {"source_record_id": f"hmrc.spi.{area}.{band}.amount"},
+        "dimensions": {
+            "hmrc.total_income_band": band,
+            "total_income_lower_bound": lower,
+            "total_income_upper_bound": upper,
+        },
+        "layout": {
+            "groupby_dimension": "hmrc.total_income_band",
+            "groupby_value_id": band,
+        },
+    }
+
+
+def _moved_by_band_growth(*facts: dict):
+    from microcosm.build.ledger_targets import target_spec_from_ledger_reference
+    from microcosm.build.uk_runtime.hmrc_uprating import align_hmrc_row_by_itl_growth
+
+    index = "hmrc.itl_2026.total_income_growth_by_total_income_band"
+    reference = _reference(
+        index,
+        uprating_from_period="2023",
+        uprating_to_period=2025,
+        value_operation="sum" if len(facts) > 1 else "identity",
+    )
+    spec = target_spec_from_ledger_reference(facts, reference, country="uk")
+    (aligned,) = align_hmrc_row_by_itl_growth(
+        reference, TargetRegistry((spec,), country="uk"), index_concept=index
+    ).specs
+    return aligned
+
+
+@pytest.mark.parametrize("last_first", [False, True])
+def test_band_growth_refuses_a_target_that_sums_several_bands(last_first) -> None:
+    """microcosm#2297: its factor was that of whichever fact came last."""
+
+    facts = (_spi_amount_fact(100_000, 150_000), _spi_amount_fact(150_000, 200_000))
+    if last_first:
+        facts = facts[::-1]
+
+    with pytest.raises(ValueError, match="hmrc.total_income_band.*one target per band"):
+        _moved_by_band_growth(*facts)
+
+
+def test_band_growth_moves_a_sum_of_one_band_over_areas() -> None:
+    one = _moved_by_band_growth(_spi_amount_fact(100_000, 150_000))
+    both = _moved_by_band_growth(
+        _spi_amount_fact(100_000, 150_000, "E92000001"),
+        _spi_amount_fact(100_000, 150_000, "W92000004"),
+    )
+
+    assert one.value > 100.0
+    assert both.value == pytest.approx(2 * one.value, rel=1e-12)
+
+
 def test_state_pension_amount_moves_with_its_count_rows_recipients_and_the_rate() -> (
     None
 ):
