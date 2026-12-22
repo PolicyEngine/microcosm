@@ -176,7 +176,10 @@ EURO_INPUTS_REASON = (
 )
 RULES_REASON = (
     "W3: needs a pinned rulespec-be binding for {module} on the transported "
-    "frame, the S5 pre-calibration allowlist entry for it, and " + EURO_INPUTS_REASON
+    "frame, the S5 pre-calibration allowlist entry for it, and "
+    + EURO_INPUTS_REASON
+    + " be.money.normalize runs after calibration, so a binding that runs before "
+    "calibration would also need the donor's money converted earlier."
 )
 # A holdout's module never gets that allowlist entry: shared code refuses a
 # pre-calibration stage that produces a holdout's measure.
@@ -289,10 +292,11 @@ DONOR_MONEY_ARTIFACT = {
     "sha256": "e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864",
     "size_bytes": 2594251268,
 }
-# d1902 item 19: Eurostat's 2024 annual average, US dollars per euro. The one
-# non-Belgian fact a Belgian resource reads. Every field of its selector and
-# validation is reviewed here, so CI binds the committed rate block without the
-# artifact, and a repin that changes any field refuses generation.
+# Session choice 19 (22 December 2026): Eurostat's 2024 annual average, US
+# dollars per euro. The one non-Belgian fact a Belgian resource reads. Every
+# field of its selector and validation is reviewed here, so CI binds the
+# committed rate block without the artifact, and a repin that changes any field
+# refuses generation.
 MONEY_RATE = {
     "record_set_id": "eurostat.ert_bil_eur_a.cy2024.usd_average",
     "aggregate_fact_key": "ledger.aggregate_fact.v2:9f3fc6250d094755b6206244",

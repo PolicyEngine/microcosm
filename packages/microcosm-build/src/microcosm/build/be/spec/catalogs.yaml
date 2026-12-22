@@ -173,10 +173,10 @@ columns:
     domain: donor_transported_money
     public_stability: internal
   docs:
-    description: Donor wages and salaries. Until Max answers d4552 no node writes or reads
-      them, and a build holds raw US dollars. A yes would let a transport quantile map write
-      euros of 2025 from RSZ/ONSS's daily-wage classes. FPB gross wages, a diagnostic in
-      diagnostic_references.json, measures it.
+    description: Donor wages and salaries. Until Max answers d4552 no node after be.create
+      writes or reads them, and a build holds raw US dollars. A yes would let a transport
+      quantile map write euros of 2025 from RSZ/ONSS's daily-wage classes. FPB gross wages,
+      a diagnostic in diagnostic_references.json, measures it.
 - key: person.nonfarm_self_employment_income
   contract:
     entity: person

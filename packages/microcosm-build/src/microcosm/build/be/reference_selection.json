@@ -196,12 +196,12 @@
         {
           "name": "fpb_unemployment_benefit_expenditure",
           "activation_status": "requires_receipt_contract_and_rules_binding",
-          "reason": "W3: needs a pinned rulespec-be binding for be/regulations/unemployment/pilot_oracle_pipeline.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and the euro inputs it reads. be.money.normalize converts the donor's other money once at the donor-year rate (choice 19). Pay has no producer: it waits for Max's answer to d4552. Unemployment history inputs and W3's receipt contract are also missing."
+          "reason": "W3: needs a pinned rulespec-be binding for be/regulations/unemployment/pilot_oracle_pipeline.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and the euro inputs it reads. be.money.normalize converts the donor's other money once at the donor-year rate (choice 19). Pay has no producer: it waits for Max's answer to d4552. be.money.normalize runs after calibration, so a binding that runs before calibration would also need the donor's money converted earlier. Unemployment history inputs and W3's receipt contract are also missing."
         },
         {
           "name": "fpb_grapa_expenditure",
           "activation_status": "requires_pension_route_d1902",
-          "reason": "GRAPA is means-tested on pension income, and legal pensions are not modelled while BE-MC3's pension route is open (d4553). W3: needs a pinned rulespec-be binding for be/statutes/income_guarantee_for_elderly/payable_amount.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and the euro inputs it reads. be.money.normalize converts the donor's other money once at the donor-year rate (choice 19). Pay has no producer: it waits for Max's answer to d4552."
+          "reason": "GRAPA is means-tested on pension income, and legal pensions are not modelled while BE-MC3's pension route is open (d4553). W3: needs a pinned rulespec-be binding for be/statutes/income_guarantee_for_elderly/payable_amount.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and the euro inputs it reads. be.money.normalize converts the donor's other money once at the donor-year rate (choice 19). Pay has no producer: it waits for Max's answer to d4552. be.money.normalize runs after calibration, so a binding that runs before calibration would also need the donor's money converted earlier."
         }
       ]
     },
