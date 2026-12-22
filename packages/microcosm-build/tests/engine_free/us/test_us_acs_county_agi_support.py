@@ -26,6 +26,10 @@ from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
+requires_pytables = pytest.mark.skipif(
+    importlib.util.find_spec("tables") is None,
+    reason="requires pytables (the build environment)",
+)
 
 
 @pytest.fixture(scope="module")
@@ -344,6 +348,23 @@ def _stub_release(frame: Frame) -> SimpleNamespace:
     return SimpleNamespace(_load_staging_frame=lambda path: frame)
 
 
+def _write_staging(path: Path, frame: Frame | None = None) -> Path:
+    """``frame`` (by default :func:`_frame`) written as a staging H5."""
+
+    from microcosm.build.us_runtime.h5_io import (
+        LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+        write_nullable_us_h5,
+    )
+
+    write_nullable_us_h5(
+        _frame() if frame is None else frame,
+        path,
+        period=2024,
+        artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+    )
+    return path
+
+
 def test_command_exits_2_and_reports_an_at_risk_county(
     check, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -461,35 +482,76 @@ def test_command_refuses_without_a_staging_summary(
         check.main(["--h5", str(staging)])
 
 
+@requires_pytables
 def test_command_replays_r2_take_up_in_order_before_checking_agi(
     check, tmp_path, monkeypatch
 ):
-    staging = tmp_path / "staging.h5"
+    """With ``--feed`` the check replays R2's take-up steps as materialize
+    runs them (tracker task 3.1 · 7): it hashes the staging H5 first, loads
+    only the columns the steps read, never the whole frame, runs both steps
+    in one context of engine runs that read their batches from the staging H5
+    it hashed and write them in a new directory beside it, removed when the
+    steps end, and hands the AGI pass the frame with every stored column.
+    A batch directory a killed pre-check left beside the staging H5 is
+    removed first; materialize's own batch directories are not touched."""
+
+    real = check._release_tool()
+    staging = _write_staging(tmp_path / "staging.h5")
     summary = staging.with_suffix(".summary.json")
     summary.write_text("{}")
     feed = tmp_path / "feed"
     feed.write_bytes(b"fixture")
     out = tmp_path / "report.json"
-    frame = _frame()
-    release = _stub_release(frame)
+    stored = _frame()
+    killed_run = tmp_path / f"{check.COUNTY_AGI_TAKE_UP_BATCH_DIRECTORY}killed"
+    (killed_run / "take_up_batches_donor").mkdir(parents=True)
+    (killed_run / "take_up_batches_donor" / "batch-0.pkl").write_bytes(b"left")
+    materialize_batches = tmp_path / "take_up_batches_of_materialize"
+    materialize_batches.mkdir()
+    release = SimpleNamespace(
+        _load_staging_frame=lambda *_a, **_k: pytest.fail("loaded the whole frame"),
+        _materialize_columns=real._materialize_columns,
+        _open_staging_households=real._open_staging_households,
+        _with_stored_columns=real._with_stored_columns,
+    )
+    loads = []
+
+    def load_columns(path, columns, *, expected_sha256):
+        loads.append((path, columns, expected_sha256))
+        return real._load_staging_columns(
+            path, columns, expected_sha256=expected_sha256
+        )
+
+    release._load_staging_columns = load_columns
     calls = []
 
     def seed_take_up(staging_frame, *, seed):
-        assert staging_frame is frame
+        # The steps get the loaded columns of every household, and not the
+        # columns only the AGI pass reads.
+        households = staging_frame.table("household")
+        assert households["state_fips"].tolist() == (
+            stored.table("household")["state_fips"].tolist()
+        )
+        assert "county_fips" not in households.columns
         assert seed == 42
         calls.append("seed")
-        return frame.with_columns("tax_unit", takes_up_eitc=[True] * 6), {}
+        return staging_frame.with_columns("tax_unit", takes_up_eitc=[True] * 6), {}
 
     engines = []
 
     def stage(filled, *, targets, seed, engine):
         assert filled.table("tax_unit").takes_up_eitc.all()
         assert seed == 42
-        # Tracker task 3.1 · 5: one context, with no request to plan a pool,
-        # for both take-up steps' engine runs.
-        assert isinstance(engine, release._TakeUpEngineRuns)
+        # One context, with no request to plan a pool, for both take-up
+        # steps' engine runs (tracker task 3.1 · 5), reading the staging H5
+        # it hashed and writing beside it (tracker task 3.1 · 7).
+        assert isinstance(engine, real._TakeUpEngineRuns)
         assert (engine.summary_path, engine.hh_chunk) == (summary, 2)
-        assert (engine.workers, engine.batch_parent) == (None, None)
+        assert engine.workers is None
+        assert engine.staging_h5 == staging
+        assert engine.staging_sha256 == hashlib.sha256(staging.read_bytes()).hexdigest()
+        assert engine.batch_parent.parent == tmp_path
+        assert engine.batch_parent.is_dir()
         engines.append(engine)
         calls.append(targets)
         return filled, {}
@@ -497,6 +559,10 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
     def agi(filled, *args, **kwargs):
         assert kwargs["batch"] == 1
         assert filled.table("tax_unit").takes_up_eitc.all()
+        for entity in stored.entities:
+            assert set(stored.table(entity).columns) <= set(
+                filled.table(entity).columns
+            ), entity
         calls.append("agi")
         return np.ones(6), {}
 
@@ -505,8 +571,8 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
         assert compiled == (path, ())
         return name
 
-    release._sha256 = check._release_tool()._sha256
-    release._TakeUpEngineRuns = check._release_tool()._TakeUpEngineRuns
+    release._sha256 = real._sha256
+    release._TakeUpEngineRuns = real._TakeUpEngineRuns
     release.ACA_FAMILY = "aca"
     release.state_admin_surface = lambda path, families: SimpleNamespace(
         compiled_registry=path, ri_substitutions=()
@@ -541,6 +607,20 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
     assert calls == ["seed", "ssi", "aca", "agi"]
     ssi_medicaid_engine, aca_engine = engines
     assert aca_engine is ssi_medicaid_engine
+    ((loaded_path, columns, digest),) = loads
+    assert (Path(loaded_path), columns) == (staging, real._materialize_columns())
+    assert digest == hashlib.sha256(staging.read_bytes()).hexdigest()
+    assert not ssi_medicaid_engine.batch_parent.exists()
+    assert ssi_medicaid_engine.batch_parent.name.startswith(
+        check.COUNTY_AGI_TAKE_UP_BATCH_DIRECTORY
+    )
+    assert {path.name for path in tmp_path.iterdir()} == {
+        "staging.h5",
+        "staging.summary.json",
+        "feed",
+        "report.json",
+        materialize_batches.name,
+    }
     report = json.loads(out.read_text())
     assert report["feed"] == str(feed)
     assert report["feed_sha256"] == hashlib.sha256(b"fixture").hexdigest()
@@ -792,15 +872,19 @@ def _write_manifest(directory, facts_sha256):
 
 @pytest.fixture
 def feed_command(check, tmp_path, monkeypatch):
+    # The staging H5 is written with PyTables.
+    pytest.importorskip("tables")
     copies = tmp_path / "copies"
     copies.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(copies))
     release = check._release_tool()
     monkeypatch.setattr(check, "_release_tool", lambda: release)
-    staging = tmp_path / "staging.h5"
+    staging = _write_staging(tmp_path / "staging.h5")
     staging.with_suffix(".summary.json").write_text("{}")
     yield release, ["--h5", str(staging)]
     assert not list(copies.iterdir())
+    # The take-up steps' batch directory beside the staging H5 is gone.
+    assert not [path for path in tmp_path.iterdir() if path.name.startswith("take_up")]
 
 
 @pytest.mark.parametrize("directory", [False, True], ids=["file", "directory"])
@@ -824,11 +908,13 @@ def test_take_up_uses_one_private_feed_copy(
 
     feed, digest, manifest_digest = write_source()
 
-    def load_staging(path):
+    load_columns = release._load_staging_columns
+
+    def load_staging(path, columns, *, expected_sha256):
         write_source(medicaid=600, aptc=200, bronze=not include_bronze)
         if restore == "before_compile":
             write_source()
-        return _frame()
+        return load_columns(path, columns, expected_sha256=expected_sha256)
 
     compile_surface = release.state_admin_surface
     compiled_from = []
@@ -848,7 +934,8 @@ def test_take_up_uses_one_private_feed_copy(
         received.update(targets)
         return frame, {}
 
-    release._load_staging_frame = load_staging
+    release._load_staging_frame = lambda *_a, **_k: pytest.fail("loaded whole")
+    release._load_staging_columns = load_staging
     release.state_admin_surface = surface
     release._with_local_take_up = lambda frame, **kwargs: (frame, {})
     release._with_local_ssi_medicaid_take_up = record_targets
@@ -880,7 +967,7 @@ def test_directory_feed_summary_without_out(
     facts = _take_up_feed(tmp_path)
     digest = hashlib.sha256(facts.read_bytes()).hexdigest()
     manifest = _write_manifest(tmp_path, digest)
-    release._load_staging_frame = lambda path: _frame()
+    release._load_staging_frame = lambda *_a, **_k: pytest.fail("loaded whole")
     release._with_local_take_up = lambda frame, **kwargs: (frame, {})
     release._with_local_ssi_medicaid_take_up = release._with_local_take_up
     release._with_local_aca_take_up = release._with_local_take_up
@@ -904,7 +991,7 @@ def test_feed_copy_preserves_the_loaders_manifest_check(check, feed_command, tmp
     release, arguments = feed_command
     _take_up_feed(tmp_path)
     _write_manifest(tmp_path, "0" * 64)
-    release._load_staging_frame = lambda path: _frame()
+    release._load_staging_frame = lambda *_a, **_k: pytest.fail("loaded whole")
     with pytest.raises(ValueError, match="fact rows do not match the manifest hash"):
         check.main([*arguments, "--feed", str(tmp_path)])
 
@@ -912,7 +999,8 @@ def test_feed_copy_preserves_the_loaders_manifest_check(check, feed_command, tmp
 def test_feed_pin_refuses_mismatch_before_staging_load(check, feed_command, tmp_path):
     release, arguments = feed_command
     feed = _take_up_feed(tmp_path)
-    release._load_staging_frame = lambda path: pytest.fail("loaded staging")
+    release._load_staging_frame = lambda *_a, **_k: pytest.fail("loaded staging")
+    release._load_staging_columns = lambda *_a, **_k: pytest.fail("loaded staging")
     release.state_admin_surface = lambda *args: pytest.fail("compiled targets")
     with pytest.raises(SystemExit, match="feed.*sha256.*mismatch"):
         check.main([*arguments, "--feed", str(feed), "--expect-feed-sha256", "0" * 64])
@@ -923,7 +1011,7 @@ def test_missing_manifest_does_not_mask_a_wrong_facts_hash(
 ):
     release, arguments = feed_command
     _take_up_feed(tmp_path)
-    release._load_staging_frame = lambda path: _frame()
+    release._load_staging_frame = lambda *_a, **_k: pytest.fail("loaded whole")
     arguments.extend(["--feed", str(tmp_path)])
     with pytest.raises(SystemExit, match="feed sha256 mismatch"):
         check.main([*arguments, "--expect-feed-sha256", "0" * 64])

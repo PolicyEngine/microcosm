@@ -1,56 +1,70 @@
-"""The take-up steps' engine runs in the shared worker pool (tracker tasks
-2.5 · 2 and 3.1 · 5): the SSI and Medicaid step's, the ACA step's, and the
-SNAP step's (microcosm#1712 part B).
+"""The take-up steps' engine runs, in the step's process and in the shared
+worker pool (tracker tasks 2.5 · 2, 3.1 · 5 and 3.1 · 7): the SSI and
+Medicaid step's, the ACA step's, and the SNAP step's (microcosm#1712 part B).
 
 Before materialize's chunks, ``_with_local_ssi_medicaid_take_up``
 (``tools/build_us_acs_local_release.py``) runs policyengine-us four times:
 ``uncapped_ssi`` and ``is_medicaid_eligible`` over the donor households, then
-over the ACS households. With materialize's worker plan each run writes its
-view's household batches to files, once per view, and runs them in workers
-of the shared pool (:mod:`microcosm.build.worker_pool`). Since tracker task
-3.1 · 4a the batches are household batch files
-(:class:`~microcosm.build.us_runtime.household_batch_files.HouseholdBatchFiles`)
-and each run's batches run in the national release tool's pooled runner
-(``_run_input_batches_in_pool``), whose workers are the national input runs'
-(``_InputRunWorker``). ``_with_local_snap_take_up`` runs the SNAP month share
-the same way, twice, with a value per SPM unit. Since tracker task 3.1 · 5
-the three take-up steps run their engine runs in one context
-(``_TakeUpEngineRuns``), each step handing it its frame (``with_frame``): the
-ACA step's two ACA source-input runs, over the donor households and then the
-ACS households, can use the pool too. A run in this process runs its batches
-one at a time with the national per-batch function
-(``run_input_batches_here``). These tests cover:
+over the ACS households. ``_with_local_aca_take_up`` runs the ACA source
+inputs twice and ``_with_local_snap_take_up`` the SNAP month share twice, with
+a value per SPM unit, over the same two groups of households. The three steps
+run their eight engine runs in one context (``_TakeUpEngineRuns``), each step
+handing it its frame (``with_frame``).
 
-- that the shared pooled-stage planner plans each run when it starts
+Since tracker task 3.1 · 7 the steps' first run reads the staging H5 once and
+writes two sets of household batch files
+(:class:`~microcosm.build.us_runtime.household_batch_files.HouseholdBatchFiles`),
+each in a directory of its own: one for the households of its person mask and
+one for the other households, each batch holding every column the staging H5
+stores, with the frame's cells for the frame's columns. All eight runs read
+the set of their mask, and leaving the context removes both sets. Each run's
+units carry, in each batch's row order, the take-up columns the steps assign
+as the frame the step handed the run holds them, so a later run reads what an
+earlier step assigned, not the cells the files hold. With materialize's
+worker plan a run's batches run in the national release tool's pooled runner
+(``_run_input_batches_in_pool``), in pool workers of the local-area tool's
+``_StagingBatchWorker``, which runs the national input runs' worker
+(``_InputRunWorker``) over the files; without a plan, or when the plan keeps
+the run in the step's process, the same worker runs each batch there, one at
+a time. These tests cover:
+
+- that the shared pooled-stage planner plans each run
   (:data:`microcosm.build.pool_planner.LOCAL_AREA_STAGES`, tracker task
   3.1 · 2), and that a run of one batch, or with no room for one worker,
   runs in the step's process;
 - the assignment file's bytes, its digest and the take-up columns of a pooled
   step against a serial step, at one, two and three workers;
-- that each run's batches run in the national runner and its workers, and
-  that the Medicaid runs' units carry the SSI take-up cells;
-- that the batch files are written once per view, in a directory of their
-  own, and that the Medicaid run over the ACS households sees the SSI take-up
-  the step assigned;
+- that each run's batches run in the national runner and the local-area
+  tool's workers, and that each run's units carry the take-up columns as the
+  step handed them;
+- that the first run writes both batch file sets, which every later run
+  reads and leaving the context removes, also with a serial setting, and that
+  the Medicaid run over the ACS households sees the SSI take-up the step
+  assigned;
 - that each worker runs only its own batches, and the step's process none;
-- the run records, a serial setting, a failing batch and a refused batch;
+- the run records, a failing batch, a refused batch and a batch file write
+  that fails;
 - that new batches and worker starts wait for free memory, and a run held
   for it still gives the serial step's assignment;
+- that the context refuses a call after its step, a person mask neither set
+  holds and a frame whose persons are not the first run's;
 - that the national release tool's batch loops compute each batch with the
   per-batch functions the workers run;
 - the SNAP take-up step's runs (``_with_local_snap_take_up``, microcosm#1712
   part B), whose values are placed by SPM unit;
 - the three steps' eight runs in one context: pooled against serial, in the
-  national runner, each view's batch files in a directory of their own, which
-  no later step's run reads, and an ACA run's table and a SNAP run's values
-  equal to the national release tool's runs of the same pass.
+  national runner, all reading the two batch file sets the first run wrote,
+  the ACA and SNAP runs with the SSI take-up the first step assigned, and an
+  ACA run's table and a SNAP run's values equal to the national release
+  tool's runs of the same pass.
 
-Stand-ins (:mod:`test_support.microcosm_build.us_pool_stand_ins`) replace the
+Each test writes the frame its steps are given as the staging H5 the context
+reads (``write_staging_file``). Stand-ins
+(:mod:`test_support.microcosm_build.us_pool_stand_ins`) replace the
 per-batch functions in each worker and in this process, so no test here needs
 policyengine-us. Their values come from a digest of each batch they are
 handed, so a pooled step gives the serial step's assignment only when each
-worker is handed the batch the serial step's batch loop hands its own
-per-batch function.
+worker is handed the batch the serial step hands its own per-batch function.
 """
 
 from __future__ import annotations
@@ -78,7 +92,9 @@ from microcosm.build.us_runtime.target_compilation_pool import (
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_acs_local_release_tool import (
+    no_formula_outputs_or_reviewed_nulls,
     open_local_check_run,
+    write_staging_file,
 )
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import load_tool_module
 from test_support.microcosm_build.us_pool_stand_ins import (
@@ -171,8 +187,8 @@ def test_a_mask_with_no_persons_plans_no_pool(monkeypatch, tmp_path) -> None:
     task 3.1 · 2). Since tracker task 3.1 · 5 each run builds its view from
     the step's mask, and a mask with no persons makes no view
     (``Frame.select`` refuses an empty selection), so the run stops before
-    it computes a batch, sends a plan to ``report_pool``, records a run or
-    makes a batch directory."""
+    it reads the staging H5, writes a batch file, computes a batch, sends a
+    plan to ``report_pool`` or records a run."""
     module = load_tool_module()
     import build_us_fiscal_refresh_release as release
 
@@ -185,14 +201,21 @@ def test_a_mask_with_no_persons_plans_no_pool(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(release, "_december_ssi_batch", per_batch)
     reports: list[str] = []
     frame = _batch_loop_frame()
-    engine = module._TakeUpEngineRuns(
-        summary_path=tmp_path / "staging.summary.json",
-        hh_chunk=_HH_CHUNK,
-        workers=_planning(module, "2"),
-        batch_parent=tmp_path / "batches",
-        report_pool=lambda stage_name, record: reports.append(stage_name),
-    )
-    with engine.with_frame(frame) as runs:
+    batch_parent = tmp_path / "batches"
+    # A staging H5 that does not exist, under a digest no file has: reading
+    # it would stop the run with another error.
+    with (
+        module._TakeUpEngineRuns(
+            staging_h5=tmp_path / "unread-staging.h5",
+            staging_sha256="0" * 64,
+            summary_path=tmp_path / "staging.summary.json",
+            hh_chunk=_HH_CHUNK,
+            workers=_planning(module, "2"),
+            batch_parent=batch_parent,
+            report_pool=lambda stage_name, record: reports.append(stage_name),
+        ) as engine,
+        engine.with_frame(frame) as runs,
+    ):
         with pytest.raises(ValueError, match="empty bundle"):
             runs.values("december_ssi_amounts")(
                 np.zeros(frame.n("person"), dtype=bool), {}
@@ -200,7 +223,7 @@ def test_a_mask_with_no_persons_plans_no_pool(monkeypatch, tmp_path) -> None:
     assert batch_calls == []
     assert reports == []
     assert runs.records == []
-    assert not (tmp_path / "batches").exists()
+    assert not batch_parent.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -226,7 +249,7 @@ _RUN_LABELS = {
     "medicaid_eligibility": "Medicaid eligibility",
     "aca_source_inputs": "ACA source-input",
 }
-#: The start of the name of each view's batch directory, in every step.
+#: The start of the name of each batch file set's directory.
 _BATCH_DIRECTORY_PREFIX = "take_up_batches"
 
 
@@ -280,7 +303,9 @@ def _planning(module, value: str | None = None, *, memory_gib: int = 64):
 
 
 class _TakeUpRuns:
-    """The stand-in engine shared by a serial step and pooled steps."""
+    """The SSI and Medicaid step on the stand-in engine, serial or pooled,
+    over the step's own test frame, which is written once as the staging H5
+    the step's engine runs read."""
 
     def __init__(self, monkeypatch, tmp_path) -> None:
         self.module = load_tool_module()
@@ -290,9 +315,7 @@ class _TakeUpRuns:
         self.monkeypatch = monkeypatch
         self.tmp_path = tmp_path
         self.fixtures = _take_up_fixtures()
-        frame = self.fixtures._frame(
-            n_donor=_DONOR_HOUSEHOLDS, n_acs_households=_ACS_HOUSEHOLDS
-        )
+        frame = self.frame()
         ssi, medicaid = self.fixtures._targets(frame)
         # The fixture's counts come from its stub columns, which the stand-ins
         # do not read, so each SSI band is set far above any capacity: every
@@ -306,19 +329,38 @@ class _TakeUpRuns:
         }
         # The step's own tests' preparation: no formula-owned column, no
         # reviewed null to fill.
-        monkeypatch.setattr(self.module, "_formula_owned_columns", lambda view: set())
-        monkeypatch.setattr(
-            self.module,
-            "fill_reviewed_nulls",
-            lambda frame, path, **options: (frame, [], []),
-        )
-        # This process's per-batch functions, which a serial step's batch
-        # loops call.
+        no_formula_outputs_or_reviewed_nulls(self.module, monkeypatch)
+        # This process's per-batch functions, which a run in this process
+        # calls.
         install_stand_ins(release, monkeypatch)
+        self.staging_h5 = tmp_path / "staging.h5"
+        self.staging_sha256 = write_staging_file(self.staging_h5, frame)
 
     def frame(self) -> Frame:
         return self.fixtures._frame(
             n_donor=_DONOR_HOUSEHOLDS, n_acs_households=_ACS_HOUSEHOLDS
+        )
+
+    def engine(
+        self,
+        *,
+        batch_parent: Path,
+        workers=None,
+        hh_chunk: int = _HH_CHUNK,
+        report_pool=None,
+    ):
+        """The take-up steps' context over the staging H5, with its batch
+        directories in ``batch_parent``."""
+
+        return self.module._TakeUpEngineRuns(
+            staging_h5=self.staging_h5,
+            staging_sha256=self.staging_sha256,
+            summary_path=self.tmp_path / "staging.summary.json",
+            hh_chunk=hh_chunk,
+            batch_parent=batch_parent,
+            workers=workers,
+            worker_setup=install_stand_ins_in_worker,
+            report_pool=report_pool,
         )
 
     def run(
@@ -330,28 +372,33 @@ class _TakeUpRuns:
         hh_chunk: int = _HH_CHUNK,
         report_pool=None,
     ):
-        """The step, with each process's stand-in calls, each with the engine
-        variable it computed."""
+        """The step in a context of its own, with each process's stand-in
+        calls, each with the engine variable it computed. The context's batch
+        directories go in ``batch_parent``, by default ``batches-<label>``;
+        when the context made that parent, leaving the context removes it."""
 
+        if batch_parent is None:
+            batch_parent = self.tmp_path / f"batches-{label}"
+        parent_existed = batch_parent.exists()
         log_directory = self.tmp_path / f"engine-log-{label}"
         log_directory.mkdir()
         self.monkeypatch.setenv(CALL_LOG, str(log_directory))
         # Materialize opens the check run the step's signal check goes
         # through (microcosm#2172); each run here opens its own.
-        with open_local_check_run(self.module, self.tmp_path / f"gates-{label}"):
+        with (
+            open_local_check_run(self.module, self.tmp_path / f"gates-{label}"),
+            self.engine(
+                batch_parent=batch_parent,
+                workers=workers,
+                hh_chunk=hh_chunk,
+                report_pool=report_pool,
+            ) as engine,
+        ):
             result, receipt = self.module._with_local_ssi_medicaid_take_up(
-                self.frame(),
-                seed=5,
-                targets=self.targets,
-                engine=self.module._TakeUpEngineRuns(
-                    summary_path=self.tmp_path / "staging.summary.json",
-                    hh_chunk=hh_chunk,
-                    workers=workers,
-                    batch_parent=batch_parent,
-                    worker_setup=install_stand_ins_in_worker,
-                    report_pool=report_pool,
-                ),
+                self.frame(), seed=5, targets=self.targets, engine=engine
             )
+        if not parent_existed:
+            assert not batch_parent.exists(), label
         engines = call_log(log_directory)
         for events in engines.values():
             for event in events:
@@ -367,18 +414,15 @@ class _TakeUpRuns:
         hh_chunk: int = _HH_CHUNK,
         report_pool=None,
     ):
-        # The step makes this parent for its batch directories, and removes
-        # both once it has run.
-        batch_parent = self.tmp_path / f"batches-{label}"
-        result, receipt, engines = self.run(
+        """The step with ``workers`` pool workers requested; its batch
+        directories go in ``batches-<label>``."""
+
+        return self.run(
             label=label,
             workers=_planning(self.module, str(workers)),
-            batch_parent=batch_parent,
             hh_chunk=hh_chunk,
             report_pool=report_pool,
         )
-        assert not batch_parent.exists(), label
-        return result, receipt, engines
 
     def outputs(self, result, receipt, *, label: str) -> dict:
         """What the step hands on, without run metadata: the assignment file's
@@ -418,10 +462,10 @@ def test_pooled_runs_give_the_serial_assignment_at_any_worker_count(
 
 
 def test_views_that_fit_in_one_batch_run_in_this_process(monkeypatch, tmp_path) -> None:
-    """With ``--hh-chunk`` above each view's households every run is one
-    batch, and the shared planner runs a run of one batch in this process
-    (tracker task 3.1 · 2): no batch file is written, no worker starts, the
-    plan says why, and the assignment is the serial step's."""
+    """With ``--hh-chunk`` above each view's households each batch file set
+    is one batch, and the shared planner runs a run of one batch in this
+    process (tracker task 3.1 · 2): no worker starts, the plan says why, and
+    the assignment is the serial step's."""
     runs = _TakeUpRuns(monkeypatch, tmp_path)
     serial_result, serial_receipt, _ = runs.run(label="serial", hh_chunk=1_000)
     serial = runs.outputs(serial_result, serial_receipt, label="serial")
@@ -434,7 +478,8 @@ def test_views_that_fit_in_one_batch_run_in_this_process(monkeypatch, tmp_path) 
         assert plan["mode"] == "serial"
         assert plan["units"] == 1
         assert "it has one household batch" in plan["reason"]
-        assert "batches" not in entry
+        assert entry["batches"] == 1
+        assert "pool" not in entry
     pooled = runs.outputs(result, receipt, label="pooled")
     assert canonical_result_bytes(pooled) == canonical_result_bytes(serial)
 
@@ -493,12 +538,14 @@ def test_no_room_for_one_worker_runs_the_take_up_runs_in_this_process(
     )
 
 
-def test_each_view_is_written_once_and_each_worker_runs_only_its_batches(
+def test_the_first_run_writes_both_batch_file_sets_and_each_worker_runs_its_own(
     monkeypatch, tmp_path
 ) -> None:
-    """The donor batches are written once for both donor runs, and the ACS
-    batches once for both ACS runs. Each worker runs whole batches of one
-    view, and every batch of every run runs once, in a worker."""
+    """The step's first run, the December SSI run over the donor households,
+    writes the donor households' batch files and then the ACS households',
+    once each, each set in a directory of its own in the context's parent;
+    the other three runs read them. Each worker runs whole batches of one
+    set, and every batch of every run runs once, in a worker."""
 
     runs = _TakeUpRuns(monkeypatch, tmp_path)
     writes: list[tuple[Path, int]] = []
@@ -509,13 +556,17 @@ def test_each_view_is_written_once_and_each_worker_runs_only_its_batches(
         writes.append((Path(directory), len(self)))
 
     monkeypatch.setattr(HouseholdBatchFiles, "__init__", counted_init)
-    _result, _receipt, engines = runs.pooled(3, label="three")
+    _result, receipt, engines = runs.pooled(3, label="three")
 
     assert [count for _directory, count in writes] == [
         _DONOR_HOUSEHOLDS // _HH_CHUNK,
         _ACS_HOUSEHOLDS // _HH_CHUNK,
     ]
-    # Each view's files are in a directory of their own in the step's parent.
+    assert [
+        entry["batch_files"] for entry in receipt["engine_prepass"]["engine_runs"]
+    ] == ["written", "reused", "reused", "reused"]
+    # Each set's files are in a directory of their own in the context's
+    # parent.
     batch_parent = tmp_path / "batches-three"
     assert len({directory for directory, _count in writes}) == 2
     for directory, _count in writes:
@@ -558,17 +609,19 @@ def test_each_view_is_written_once_and_each_worker_runs_only_its_batches(
 def test_each_run_s_batches_run_in_the_national_runner_and_its_workers(
     monkeypatch, tmp_path
 ) -> None:
-    """Each run hands its written batch files and its units to the national
-    release tool's pooled runner, named as the national run of its variable;
-    the pool's workers are the national input runs' (``_InputRunWorker``),
-    built by the shared worker loader, and the local-area tool has no worker
-    of its own. The Medicaid runs read the files their view's SSI run wrote;
-    their units carry, in the batch's person order, each column the step
-    handed the run (tracker task 3.1 · 5): none for the donor households,
-    the SSI take-up the step assigned and the Medicaid take-up for the ACS
-    households. The SSI runs, which wrote the files, carry none. Each pool is
-    started with its run's planned limits and this process's
-    policyengine-us lock-check record."""
+    """Each run hands its batch file set and its units to the national
+    release tool's pooled runner, named as the national run of its variable.
+    The pool's workers are the local-area tool's ``_StagingBatchWorker``,
+    built by the shared worker loader, which calls the stand-in setup in
+    each worker; each runs the national input runs' worker
+    (``_InputRunWorker``) over the files. Every run's units carry, in the
+    batch's person order, the SSI and Medicaid take-up columns as the frame
+    the step handed the run holds them (tracker task 3.1 · 7): the donor
+    households' stored flags for the donor runs; for the ACS SSI run every
+    cell read as True, as the step hands a missing cell; and for the ACS
+    Medicaid run the SSI take-up the step assigned, with the Medicaid
+    take-up read as True. Each pool is started with its run's planned limits
+    and this process's policyengine-us lock-check record."""
 
     import microcosm.build.us_runtime.take_up_contract as take_up_contract
 
@@ -588,11 +641,13 @@ def test_each_run_s_batches_run_in_the_national_runner_and_its_workers(
     ]
     assert [batches for _run, batches, _columns in handed] == [2, 2, 6, 6]
     for options in pools:
+        initargs = options["initargs"]
         assert options["initializer"] is start_release_tool_worker
         assert options["unit_function"] is run_release_tool_unit
-        assert options["initargs"][0] == release.__name__
-        assert options["initargs"][3] is install_stand_ins_in_worker
-        assert options["initargs"][4] == "_InputRunWorker"
+        assert initargs[0] == runs.module.__name__
+        assert initargs[3] is None
+        assert initargs[4] == "_StagingBatchWorker"
+        assert initargs[8] is install_stand_ins_in_worker
     assert [options["initargs"][6] for options in pools] == [
         _RUNS[variable] for variable in variables
     ]
@@ -605,52 +660,61 @@ def test_each_run_s_batches_run_in_the_national_runner_and_its_workers(
         assert settings.max_units_per_worker == plan["max_units_per_worker"] == 2
         assert settings.planned_worker_peak_bytes == plan["worker_peak_bytes"]
         assert settings.worker_environment == lock_check
-    assert not hasattr(runs.module, "_TakeUpEngineWorker")
 
     person = result.table("person")
     household_persons = person.groupby("person_household_id")["person_id"].apply(list)
-    assigned = dict(
-        zip(
-            person["person_id"].to_numpy().tolist(),
-            [bool(value) for value in person[_SSI]],
-            strict=True,
+    take_up_of_person = {
+        column: dict(
+            zip(
+                person["person_id"].to_numpy().tolist(),
+                [bool(value) for value in person[column]],
+                strict=True,
+            )
         )
-    )
+        for column in (_SSI, _MEDICAID)
+    }
     household_ids = runs.frame().table("household")["household_id"].to_numpy()
     views = (
         household_ids[:_DONOR_HOUSEHOLDS],
         household_ids[_DONOR_HOUSEHOLDS:],
     )
+    # The columns each run's units carry as True for every person, in run
+    # order; the others carry the step's result: the donor households'
+    # stored flags, and the ACS households' SSI take-up the step assigned.
+    read_as_true = [set(), set(), {_SSI, _MEDICAID}, {_MEDICAID}]
     for position, (_run, _batches, columns) in enumerate(handed):
-        if position < 3:
-            assert columns == [None] * len(columns), position
-            continue
         view = views[position // 2]
-        batch_size = min(_HH_CHUNK, len(view))
         for batch, cells in enumerate(columns):
-            assert set(cells) == {"person"}
-            assert list(cells["person"]) == [_SSI, _MEDICAID]
-            households = view[batch * batch_size : (batch + 1) * batch_size]
+            assert list(cells) == ["person"], (position, batch)
+            assert list(cells["person"]) == [_SSI, _MEDICAID], (position, batch)
+            households = view[batch * _HH_CHUNK : (batch + 1) * _HH_CHUNK]
             persons = [
                 person_id
                 for household in households
                 for person_id in household_persons[household]
             ]
-            assert len(cells["person"][_SSI]) == len(persons), (position, batch)
-            assert len(cells["person"][_MEDICAID]) == len(persons), (position, batch)
-            # The ACS Medicaid run: the SSI take-up the step assigned.
-            assert [bool(value) for value in cells["person"][_SSI]] == [
-                assigned[person_id] for person_id in persons
-            ], batch
+            for column in (_SSI, _MEDICAID):
+                expected = [
+                    True
+                    if column in read_as_true[position]
+                    else take_up_of_person[column][person_id]
+                    for person_id in persons
+                ]
+                assert [bool(value) for value in cells["person"][column]] == expected, (
+                    position,
+                    batch,
+                    column,
+                )
 
 
 def test_the_acs_medicaid_run_sees_the_ssi_take_up_the_step_assigned(
     monkeypatch, tmp_path
 ) -> None:
-    """Its batches are the files the ACS SSI run wrote, with each missing SSI
-    cell read as True; each of its jobs carries the batch's SSI take-up as
-    the step assigned it, and the worker reads that, with the dtype a serial
-    step's engine reads."""
+    """Its batches are the ACS households' batch files the step's first run
+    wrote; each of its units carries the batch's SSI take-up as the step
+    assigned it, which the worker sets on the batch, with the dtype a serial
+    step's batch has. The ACS SSI run's units carry every SSI cell as True,
+    as the step hands a missing cell."""
 
     runs = _TakeUpRuns(monkeypatch, tmp_path)
     _serial_result, _serial_receipt, serial_engines = runs.run(label="serial")
@@ -701,6 +765,9 @@ def test_the_acs_medicaid_run_sees_the_ssi_take_up_the_step_assigned(
 def test_the_receipt_records_each_runs_plan_batches_and_pool(
     monkeypatch, tmp_path
 ) -> None:
+    """Each run's record holds its households, its batches, whether it wrote
+    the batch file sets (the step's first run) or read the ones the first
+    run wrote, its plan and its pool's report."""
     runs = _TakeUpRuns(monkeypatch, tmp_path)
     _result, receipt, _engines = runs.pooled(2, label="two")
     engine_runs = receipt["engine_prepass"].get("engine_runs")
@@ -716,7 +783,7 @@ def test_the_receipt_records_each_runs_plan_batches_and_pool(
     assert [entry["batch_files"] for entry in engine_runs] == [
         "written",
         "reused",
-        "written",
+        "reused",
         "reused",
     ]
     for entry in engine_runs:
@@ -742,11 +809,13 @@ def test_each_run_reports_its_plan_then_its_pool_under_its_pool_s_name(
     monkeypatch, tmp_path
 ) -> None:
     """Tracker task 3.1 · 2: each engine run hands ``report_pool`` its plan
-    before any batch file is written, and its plan and pool's report once
-    the pool has closed, under the name the release build gives the run of
-    the same pass. The report is the planner's pool record
+    before any of its batches runs, and its plan and pool's report once the
+    pool has closed, under the name the release build gives the run of the
+    same pass. The report is the planner's pool record
     (``pool_report_record``), with the largest footprint read from any
-    worker."""
+    worker. The step's first run writes both batch file sets before it is
+    planned (tracker task 3.1 · 7), and they stay until the context closes,
+    so every report arrives with all eight files on disk."""
 
     from microcosm.build import worker_pool
     from microcosm.build.pool_planner import LOCAL_AREA_STAGES
@@ -755,13 +824,15 @@ def test_each_run_reports_its_plan_then_its_pool_under_its_pool_s_name(
 
     runs = _TakeUpRuns(monkeypatch, tmp_path)
     batch_parent = tmp_path / "batches-two"
-    reports: list[tuple[str, dict, int]] = []
+    log_directory = tmp_path / "engine-log-two"
+    reports: list[tuple[str, dict, int, int]] = []
 
     def report_pool(pool_name: str, record: dict) -> None:
-        # Each view's files are in a directory of their own (tracker task
+        # Each set's files are in a directory of their own (tracker task
         # 3.1 · 4a).
         files = len(list(batch_parent.glob("*/*.pickle")))
-        reports.append((pool_name, record, files))
+        batches_run = sum(len(events) for events in call_log(log_directory).values())
+        reports.append((pool_name, record, files, batches_run))
 
     _result, receipt, _engines = runs.pooled(2, label="two", report_pool=report_pool)
 
@@ -770,25 +841,25 @@ def test_each_run_reports_its_plan_then_its_pool_under_its_pool_s_name(
     expected_names = []
     for entry in engine_runs:
         expected_names += [entry["run"]] * 2
-    assert [name for name, _record, _files in reports] == expected_names
+    assert [name for name, _record, _files, _ran in reports] == expected_names
     report_keys = set(pool_report_record(_a_pool_report()))
     for index, entry in enumerate(engine_runs):
-        (_name, planned, _files_then), (_same, closed, _files_after) = reports[
-            2 * index : 2 * index + 2
-        ]
+        planned, closed = (
+            record for _name, record, _files, _ran in reports[2 * index : 2 * index + 2]
+        )
         assert planned == {"plan": entry["plan"]}
         assert closed["plan"] == entry["plan"]
         assert set(closed["pool"]) == report_keys
         assert closed["pool"]["units_completed"] == entry["batches"]
         assert closed["pool"]["peak_worker_memory_bytes"] > 0
-    # Each plan arrives before its run writes any batch file: the donor SSI
-    # run's before the donor view's two files, and the ACS SSI run's while
-    # the donor view's files are still there, before the ACS view's six.
-    assert [files for _name, record, files in reports if "pool" not in record] == [
+    assert {files for _name, _record, files, _ran in reports} == {8}
+    # Each plan arrives once the runs before it have run all their batches,
+    # and before any batch of its own.
+    assert [ran for _name, record, _files, ran in reports if "pool" not in record] == [
         0,
         2,
-        2,
-        6,
+        4,
+        10,
     ]
 
 
@@ -911,20 +982,42 @@ def test_a_step_held_for_free_memory_gives_the_serial_assignment(
         assert stopped.endswith(" s: the run ended.")
 
 
-def test_a_serial_setting_runs_the_step_here_with_no_batch_file(
+def test_a_serial_setting_runs_the_step_here_from_the_batch_files(
     monkeypatch, tmp_path
 ) -> None:
+    """With the setting's ``serial`` every run computes its batches in this
+    process from the batch files a pooled step reads: the first run writes
+    the donor and ACS households' sets in the context's parent, the other
+    runs read them, and leaving the context removes them. The assignment is
+    the step's with no request to plan pools."""
     runs = _TakeUpRuns(monkeypatch, tmp_path)
     batch_parent = tmp_path / "batches-serial"
+    directories: list[Path] = []
+    own_init = HouseholdBatchFiles.__init__
+
+    def recorded_init(self, directory, batches, **options):
+        directories.append(Path(directory))
+        own_init(self, directory, batches, **options)
+
+    monkeypatch.setattr(HouseholdBatchFiles, "__init__", recorded_init)
     result, receipt, engines = runs.run(
         label="serial-setting",
         workers=_planning(runs.module, "serial"),
         batch_parent=batch_parent,
     )
     assert set(engines) == {os.getpid()}
+    assert len(directories) == 2
+    assert {directory.parent for directory in directories} == {batch_parent}
     assert not batch_parent.exists()
     engine_runs = receipt["engine_prepass"].get("engine_runs")
     assert engine_runs is not None
+    assert [entry["batch_files"] for entry in engine_runs] == [
+        "written",
+        "reused",
+        "reused",
+        "reused",
+    ]
+    assert [entry["batches"] for entry in engine_runs] == [2, 2, 6, 6]
     assert [entry["plan"]["mode"] for entry in engine_runs] == ["serial"] * 4
     assert {entry["plan"]["chosen_by"] for entry in engine_runs} == {
         f"{SETTING}=serial"
@@ -989,13 +1082,156 @@ def test_a_refusal_in_a_worker_stops_the_step_as_it_does_in_this_process(
     assert not batch_parent.exists()
 
 
-def test_the_step_removes_its_batch_directories_and_nothing_else(
+def test_each_batch_file_set_asks_for_half_again_the_disk_its_files_take(
     monkeypatch, tmp_path
 ) -> None:
-    """In a parent that exists, such as the checkpoint directory, the step
-    removes the directories it made and leaves everything else. (Directories
-    a killed run left are removed by ``do_materialize`` before its first
-    run.)"""
+    """Before its first file, each of the two batch file sets asks the disk
+    for one and a half times the bytes its files then take, estimated from
+    its first batch as written (a batch file is the batch pickled), within a
+    tenth of that: the batches of a set differ only in their households."""
+
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    store = runs.module.HouseholdBatchFiles
+    asked: list[int] = []
+    written: list[int] = []
+
+    def recording_store(directory, frames, **options):
+        asked.append(options["required_free_bytes"])
+        files = store(directory, frames, **options)
+        written.append(sum(Path(path).stat().st_size for path, _digest in files.files))
+        return files
+
+    monkeypatch.setattr(runs.module, "HouseholdBatchFiles", recording_store)
+    runs.run(label="serial-disk")
+    assert len(asked) == len(written) == 2
+    for asked_bytes, written_bytes in zip(asked, written, strict=True):
+        ratio = asked_bytes / (1.5 * written_bytes)
+        assert 0.9 <= ratio <= 1.1, (asked_bytes, written_bytes)
+
+
+def test_pool_workers_refuse_a_national_tool_other_than_this_process_s(
+    monkeypatch, tmp_path
+) -> None:
+    """A take-up run's pool workers compute every batch with the national
+    release tool's per-batch functions, so each worker loads that tool only
+    if its bytes are those this process loaded (its ``_RELEASE_TOOL_SHA256``),
+    as the national input runs' workers do: given another digest, no worker
+    starts and the step stops with the loader's refusal."""
+
+    from microcosm.build.worker_pool import WorkerPoolError
+
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    # Importable once the local-area tool has put tools/ on the path.
+    import build_us_fiscal_refresh_release as release_tool
+
+    monkeypatch.setattr(release_tool, "_RELEASE_TOOL_SHA256", "0" * 64)
+    batch_parent = tmp_path / "batches-other-national-tool"
+    with pytest.raises(WorkerPoolError, match="has SHA-256"):
+        runs.run(
+            label="other-national-tool",
+            workers=_planning(runs.module, "2"),
+            batch_parent=batch_parent,
+        )
+    assert not batch_parent.exists()
+
+
+def test_a_run_in_this_process_raises_the_batch_s_own_exception(
+    monkeypatch, tmp_path
+) -> None:
+    """A run without pool workers computes its batches in this process, so a
+    batch's exception reaches the step as raised: the step's ``SystemExit``
+    is chained to it directly, and nothing in the chain is a pool worker's
+    traceback or says it came from one."""
+
+    from microcosm.build.us_runtime.target_compilation_pool import (
+        WorkerTracebackError,
+    )
+
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    refused = int(runs.frame().table("household")["household_id"].iloc[-1])
+    monkeypatch.setenv(REFUSE_ON_HOUSEHOLD, str(refused))
+    with pytest.raises(SystemExit) as serial:
+        runs.run(label="serial-refused-here")
+    cause = serial.value.__cause__
+    assert type(cause) is ValueError, repr(cause)
+    assert f"the stand-in engine refuses household {refused}" in str(cause)
+    chained, seen = [cause], []
+    while chained:
+        error = chained.pop()
+        if error is None or any(error is earlier for earlier in seen):
+            continue
+        seen.append(error)
+        assert not isinstance(error, WorkerTracebackError), repr(error)
+        assert "pool worker" not in str(error), repr(error)
+        chained += [error.__cause__, error.__context__]
+
+
+@pytest.mark.skipif(
+    importlib.util.find_spec("tables") is None, reason="pytables is not installed"
+)
+def test_a_refused_batch_plan_keeps_no_reference_to_the_staging_reader(
+    monkeypatch, tmp_path
+) -> None:
+    """A batch file set whose batch plan the national checks refuse keeps the
+    refusal for its first run to raise, without the refusal's traceback,
+    whose frames would keep the closed staging reader (every decoded text
+    column of every row) and the set's view in memory while the other set's
+    runs run."""
+
+    import gc
+    import weakref
+
+    from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+    module = load_tool_module()
+    no_formula_outputs_or_reviewed_nulls(module, monkeypatch)
+    staging_h5 = stand_ins.write_staging(
+        tmp_path / "staging", stand_ins.staging_frame(households_per_stratum=20)
+    )
+    staging_sha256 = module._sha256(staging_h5)
+    loaded = module._load_staging_columns(
+        staging_h5, module._materialize_columns(), expected_sha256=staging_sha256
+    )
+    rules = module.read_reviewed_null_rules(staging_h5.with_suffix(".summary.json"))
+
+    def refusing_plan(view, hh_chunk, **options):
+        raise ValueError("the batch plan refuses this view")
+
+    monkeypatch.setattr(module, "household_batch_plan", refusing_plan)
+    person = loaded.table("person")
+    acs_mask = person[module.spine_column("person")].eq(ACS_2024_1YR_SPINE).to_numpy()
+    with module._open_staging_households(
+        staging_h5, expected_sha256=staging_sha256
+    ) as staging:
+        reader = weakref.ref(staging)
+        staging_set = module._StagingBatchFiles(
+            staging,
+            loaded.select(acs_mask),
+            staging_h5=staging_h5,
+            mask=acs_mask,
+            hh_chunk=10,
+            batch_parent=tmp_path / "batches",
+            formula_owned=set(),
+            rules=rules,
+            work="the test's run",
+        )
+    del staging
+    gc.collect()
+    try:
+        assert str(staging_set.plan_refusal) == "the batch plan refuses this view"
+        assert staging_set.plan_refusal.__traceback__ is None
+        assert reader() is None
+    finally:
+        staging_set.remove()
+
+
+def test_leaving_the_context_removes_its_batch_directories_and_nothing_else(
+    monkeypatch, tmp_path
+) -> None:
+    """In a parent that exists, such as the checkpoint directory, leaving the
+    context removes the batch directories its first run made and leaves
+    everything else. (Directories a killed run left are removed by
+    ``do_materialize`` before its first run.)"""
 
     runs = _TakeUpRuns(monkeypatch, tmp_path)
     batch_parent = tmp_path / "checkpoint"
@@ -1012,7 +1248,7 @@ def test_the_step_removes_its_batch_directories_and_nothing_else(
     assert [entry["batch_files"] for entry in engine_runs] == [
         "written",
         "reused",
-        "written",
+        "reused",
         "reused",
     ]
     assert sorted(batch_parent.iterdir()) == [kept]
@@ -1037,8 +1273,10 @@ def _snap_fixtures():
 
 
 class _SnapTakeUpRuns:
-    """The SNAP take-up step on the stand-in engine, serial or pooled. Its
-    engine runs return a value per SPM unit, placed by SPM unit."""
+    """The SNAP take-up step on the stand-in engine, serial or pooled, over
+    the step's own test frame, which is written once as the staging H5 its
+    engine runs read. Its engine runs return a value per SPM unit, placed by
+    SPM unit."""
 
     def __init__(self, monkeypatch, tmp_path) -> None:
         self.module = load_tool_module()
@@ -1047,21 +1285,19 @@ class _SnapTakeUpRuns:
         self.monkeypatch = monkeypatch
         self.tmp_path = tmp_path
         self.fixtures = _snap_fixtures()
+        frame = self.frame()
         self.targets = {
-            "state_targets": self.fixtures._targets(self.frame()),
+            "state_targets": self.fixtures._targets(frame),
             "fill_propensity": self.fixtures._propensity(),
             "fill_propensity_source": dict(self.fixtures.SOURCE),
         }
-        monkeypatch.setattr(self.module, "_formula_owned_columns", lambda view: set())
-        monkeypatch.setattr(
-            self.module,
-            "fill_reviewed_nulls",
-            lambda frame, path, **options: (frame, [], []),
-        )
-        # This process's engine, for a serial step, which calls the per-batch
-        # function the workers run.
+        no_formula_outputs_or_reviewed_nulls(self.module, monkeypatch)
+        # This process's engine, for a run in this process, which calls the
+        # per-batch function the workers run.
         install_stand_ins(release, monkeypatch)
         self.release = release
+        self.staging_h5 = tmp_path / "snap-staging.h5"
+        self.staging_sha256 = write_staging_file(self.staging_h5, frame)
 
     def frame(self) -> Frame:
         return self.fixtures._frame(
@@ -1069,39 +1305,48 @@ class _SnapTakeUpRuns:
         )
 
     def run(self, *, label: str, workers=None, batch_parent=None, report_pool=None):
+        """The step in a context of its own, with each process's stand-in
+        calls. The context's batch directories go in ``batch_parent``, by
+        default ``snap-batches-<label>``; when the context made that parent,
+        leaving the context removes it."""
+
+        if batch_parent is None:
+            batch_parent = self.tmp_path / f"snap-batches-{label}"
+        parent_existed = batch_parent.exists()
         log_directory = self.tmp_path / f"snap-engine-log-{label}"
         log_directory.mkdir()
         self.monkeypatch.setenv(CALL_LOG, str(log_directory))
         # Materialize opens the check run the step's signal check goes
         # through (microcosm#2172); each run here opens its own.
-        with open_local_check_run(self.module, self.tmp_path / f"snap-gates-{label}"):
+        with (
+            open_local_check_run(self.module, self.tmp_path / f"snap-gates-{label}"),
+            self.module._TakeUpEngineRuns(
+                staging_h5=self.staging_h5,
+                staging_sha256=self.staging_sha256,
+                summary_path=self.tmp_path / "staging.summary.json",
+                hh_chunk=_HH_CHUNK,
+                batch_parent=batch_parent,
+                workers=workers,
+                worker_setup=install_stand_ins_in_worker,
+                report_pool=report_pool,
+            ) as engine,
+        ):
             result, receipt = self.module._with_local_snap_take_up(
-                self.frame(),
-                seed=5,
-                targets=self.targets,
-                engine=self.module._TakeUpEngineRuns(
-                    summary_path=self.tmp_path / "staging.summary.json",
-                    hh_chunk=_HH_CHUNK,
-                    workers=workers,
-                    batch_parent=batch_parent,
-                    worker_setup=install_stand_ins_in_worker,
-                    report_pool=report_pool,
-                ),
+                self.frame(), seed=5, targets=self.targets, engine=engine
             )
+        if not parent_existed:
+            assert not batch_parent.exists(), label
         return result, receipt, call_log(log_directory)
 
     def pooled(self, workers: int, *, label: str, report_pool=None):
-        # The step makes this parent for its batch directories, and removes
-        # both once it has run.
-        batch_parent = self.tmp_path / f"snap-batches-{label}"
-        result, receipt, engines = self.run(
+        """The step with ``workers`` pool workers requested; its batch
+        directories go in ``snap-batches-<label>``."""
+
+        return self.run(
             label=label,
             workers=_planning(self.module, str(workers)),
-            batch_parent=batch_parent,
             report_pool=report_pool,
         )
-        assert not batch_parent.exists(), label
-        return result, receipt, engines
 
     def outputs(self, result, receipt, *, label: str) -> dict:
         path = self.tmp_path / f"snap-assignment-{label}.npz"
@@ -1139,11 +1384,13 @@ def test_pooled_snap_runs_give_the_serial_assignment_by_spm_unit(
 def test_the_snap_runs_batches_run_in_the_national_runner_and_its_workers(
     monkeypatch, tmp_path
 ) -> None:
-    """Each SNAP run hands its written batch files and its units to the
-    national release tool's pooled runner as the national SNAP eligibility
-    run, whose workers (``_InputRunWorker``) are passed the month-share
-    option; its units carry no cells. Each view's files are in a directory of
-    their own in the step's parent, named as the other take-up steps' are."""
+    """Each SNAP run hands its batch file set and its units to the national
+    release tool's pooled runner as the national SNAP eligibility run, whose
+    workers (the local-area tool's ``_StagingBatchWorker``) are passed the
+    month-share option. The SNAP test frame holds none of the take-up columns
+    the steps assign and the step hands its runs no column, so the units
+    carry no cells. The donor run writes both sets, each in a directory of
+    its own in the context's parent, named as the other take-up steps' are."""
 
     runs = _SnapTakeUpRuns(monkeypatch, tmp_path)
     recorded = _RecordedNationalRunner(runs.release, monkeypatch)
@@ -1157,18 +1404,20 @@ def test_the_snap_runs_batches_run_in_the_national_runner_and_its_workers(
     monkeypatch.setattr(HouseholdBatchFiles, "__init__", recorded_init)
     runs.pooled(2, label="two")
     assert recorded.runs == [
-        ("snap_eligibility", 2, [None] * 2),
-        ("snap_eligibility", 6, [None] * 6),
+        ("snap_eligibility", 2, [{}] * 2),
+        ("snap_eligibility", 6, [{}] * 6),
     ]
     for options in recorded.pools:
+        initargs = options["initargs"]
         assert options["initializer"] is start_release_tool_worker
         assert options["unit_function"] is run_release_tool_unit
-        assert options["initargs"][0] == runs.release.__name__
-        assert options["initargs"][3] is install_stand_ins_in_worker
-        assert options["initargs"][4] == "_InputRunWorker"
-        assert options["initargs"][6:] == (
+        assert initargs[0] == runs.module.__name__
+        assert initargs[3] is None
+        assert initargs[4] == "_StagingBatchWorker"
+        assert initargs[6:9] == (
             "snap_eligibility",
             {"benefit_month_share": True},
+            install_stand_ins_in_worker,
         )
     assert len(set(directories)) == 2
     for directory in directories:
@@ -1193,9 +1442,9 @@ def test_the_snap_runs_record_their_spm_units(monkeypatch, tmp_path) -> None:
         _ACS_HOUSEHOLDS,
     ]
     assert [entry["batches"] for entry in engine_runs] == [2, 6]
+    assert [entry["batch_files"] for entry in engine_runs] == ["written", "reused"]
     for entry in engine_runs:
         assert entry["entity"] == "spm_unit"
-        assert entry["batch_files"] == "written"
         assert entry["pool_workers"] == min(2, entry["batches"])
         assert entry["pool"]["units_completed"] == entry["batches"]
         assert "batch_stats" not in entry
@@ -1295,7 +1544,9 @@ _TAKE_UP_RUN_METADATA = ("engine_runs", "stage_wall_s", "peak_rss_gb")
 class _AllSteps:
     """The three take-up steps, the SSI and Medicaid step, the ACA step and
     the SNAP step, in one context, on the materialize test's staging fixture
-    with the stand-in engines and the stand-in policyengine-us system."""
+    with the stand-in engines and the stand-in policyengine-us system. The
+    fixture is written as the staging H5 the context reads, and the steps
+    are given it with the take-up inputs materialize assigns first."""
 
     def __init__(self, monkeypatch, tmp_path) -> None:
         from test_support.microcosm_build import us_pool_stand_ins as stand_ins
@@ -1335,6 +1586,10 @@ class _AllSteps:
                 }
             )
         )
+        # The steps' engine runs read every column the staging H5 stores for
+        # their households (tracker task 3.1 · 7).
+        self.staging_h5 = tmp_path / "staging.h5"
+        self.staging_sha256 = write_staging_file(self.staging_h5, staging)
         # Materialize assigns the ACS take-up inputs to every staging row
         # before the take-up steps (``_checked_staging_rung``); their views'
         # preparation refuses to default those inputs.
@@ -1348,12 +1603,17 @@ class _AllSteps:
             }
         )
 
-    def engine(self, *, workers=None, batch_parent=None, report_pool=None):
+    def engine(self, *, batch_parent: Path, workers=None, report_pool=None):
+        """The three steps' context over the staging H5, with its batch
+        directories in ``batch_parent``."""
+
         return self.module._TakeUpEngineRuns(
+            staging_h5=self.staging_h5,
+            staging_sha256=self.staging_sha256,
             summary_path=self.summary_path,
             hh_chunk=_STAGING_HH_CHUNK,
-            workers=workers,
             batch_parent=batch_parent,
+            workers=workers,
             worker_setup=install_stand_ins_in_worker,
             report_pool=report_pool,
         )
@@ -1362,21 +1622,29 @@ class _AllSteps:
         self, *, label: str, workers=None, batch_parent=None, report_pool=None
     ) -> tuple[Frame, dict, dict]:
         """The three steps in one context: the frame they hand on, each
-        step's receipt, and each process's stand-in calls."""
+        step's receipt, and each process's stand-in calls. The context's
+        batch directories go in ``batch_parent``, by default
+        ``all-steps-batches-<label>``; when the context made that parent,
+        leaving the context removes it."""
 
+        if batch_parent is None:
+            batch_parent = self.tmp_path / f"all-steps-batches-{label}"
+        parent_existed = batch_parent.exists()
         log_directory = self.tmp_path / f"all-steps-log-{label}"
         log_directory.mkdir()
         self.monkeypatch.setenv(CALL_LOG, str(log_directory))
-        engine = self.engine(
-            workers=workers, batch_parent=batch_parent, report_pool=report_pool
-        )
         frame = self.frame()
         receipts = {}
         # Materialize opens the check run each step's signal check goes
         # through (microcosm#2172). A check run runs each stage once, so
         # each run here opens its own.
-        with open_local_check_run(
-            self.module, self.tmp_path / f"all-steps-gates-{label}"
+        with (
+            open_local_check_run(
+                self.module, self.tmp_path / f"all-steps-gates-{label}"
+            ),
+            self.engine(
+                batch_parent=batch_parent, workers=workers, report_pool=report_pool
+            ) as engine,
         ):
             for step, assign, targets in (
                 (
@@ -1398,6 +1666,8 @@ class _AllSteps:
                 frame, receipts[step] = assign(
                     frame, seed=5, targets=copy.deepcopy(targets), engine=engine
                 )
+        if not parent_existed:
+            assert not batch_parent.exists(), label
         return frame, receipts, call_log(log_directory)
 
     def outputs(self, frame, receipts, *, label: str) -> dict:
@@ -1428,10 +1698,12 @@ def test_the_three_steps_share_one_context_and_give_the_serial_outputs_in_the_po
     """The three steps in one context with two pool workers give the serial
     steps' assignment files and receipts, run metadata aside, byte for byte.
     All eight runs use the pool: every batch of each run's view, the donor
-    households' then the ACS households', runs once, in a pool worker. Each
-    step's receipt records its own runs only, each with its plan, batches and
-    pool, planned by the pooled-stage planner's local-area stage of the run,
-    and each run reports its plan and then its pool under that name."""
+    households' then the ACS households', runs once, in a pool worker. The
+    first run writes the two batch file sets, which the other seven read.
+    Each step's receipt records its own runs only, each with its plan,
+    batches and pool, planned by the pooled-stage planner's local-area stage
+    of the run, and each run reports its plan and then its pool under that
+    name."""
 
     steps = _AllSteps(monkeypatch, tmp_path)
     serial_frame, serial_receipts, serial_calls = steps.run(label="serial")
@@ -1463,9 +1735,9 @@ def test_the_three_steps_share_one_context_and_give_the_serial_outputs_in_the_po
         step: [record["batch_files"] for record in records]
         for step, records in runs_of_step.items()
     } == {
-        "ssi_medicaid": ["written", "reused", "written", "reused"],
-        "aca": ["written", "written"],
-        "snap": ["written", "written"],
+        "ssi_medicaid": ["written", "reused", "reused", "reused"],
+        "aca": ["reused", "reused"],
+        "snap": ["reused", "reused"],
     }
     records = [record for runs in runs_of_step.values() for record in runs]
     assert len(records) == 8
@@ -1514,17 +1786,20 @@ def test_the_three_steps_share_one_context_and_give_the_serial_outputs_in_the_po
     assert ran == expected
 
 
-def test_no_step_s_run_reads_another_step_s_batch_files(monkeypatch, tmp_path) -> None:
-    """The three steps' ACS views hold the same persons and households,
-    divided into the same batches, with other values. A run reuses the batch
-    files of the run before it only within one step, over the same persons,
-    when that run's handed columns are among its own: each ACA and SNAP run
-    writes its own files, in a directory of its own, after every earlier
-    view's directory is removed, and its units carry no cells. The national
-    pooled runner is handed each run's arguments for every batch: an ACA
-    run's target tables (the step's tables for the donor households, the
-    residual tables for the ACS households) and a SNAP run's month-share
-    option."""
+def test_all_eight_runs_read_the_two_batch_file_sets_the_first_run_wrote(
+    monkeypatch, tmp_path
+) -> None:
+    """The three steps' views of the donor households hold the same persons
+    and households, as do their views of the ACS households. The steps' first
+    run writes the donor households' batch file set and then the ACS
+    households', each in a directory of its own, and every run reads the set
+    of its households: no later run writes a file. Each run's units carry the
+    take-up columns as the frame its step was given holds them, so the ACA
+    and SNAP runs see the SSI take-up the first step assigned, not the cells
+    the files hold. The national pooled runner is handed each run's arguments
+    for every batch: an ACA run's target tables (the step's tables for the
+    donor households, the residual tables for the ACS households) and a SNAP
+    run's month-share option."""
 
     steps = _AllSteps(monkeypatch, tmp_path)
     writes: list[tuple[Path, int, list[str]]] = []
@@ -1544,37 +1819,41 @@ def test_no_step_s_run_reads_another_step_s_batch_files(monkeypatch, tmp_path) -
     own_runner = steps.release._run_input_batches_in_pool
 
     def recorded_runner(files, units, place, **options):
-        handed.append(
-            (
-                options["run"],
-                [unit.columns for unit in units],
-                dict(options["arguments"]),
-            )
-        )
+        handed.append((options["run"], files.directory, dict(options["arguments"])))
         return own_runner(files, units, place, **options)
 
     monkeypatch.setattr(steps.release, "_run_input_batches_in_pool", recorded_runner)
     batch_parent = tmp_path / "batches-two"
-    _frame, receipts, _calls = steps.run(
+    frame, receipts, calls = steps.run(
         label="two", workers=_planning(steps.module, "2"), batch_parent=batch_parent
     )
     assert not batch_parent.exists()
 
-    # Each step's donor view, then its ACS view: six views, six directories,
-    # each written with no other view's directory beside it.
-    assert [count for _directory, count, _others in writes] == [_STAGING_BATCHES] * 6
-    assert len({directory for directory, _count, _others in writes}) == 6
-    for directory, _count, others in writes:
+    # The donor households' set, then the ACS households' beside it.
+    assert [count for _directory, count, _others in writes] == [_STAGING_BATCHES] * 2
+    (donor_directory, _, donor_others), (acs_directory, _, acs_others) = writes
+    assert donor_others == []
+    assert acs_others == [donor_directory.name]
+    for directory in (donor_directory, acs_directory):
+        assert directory.parent == batch_parent
         assert directory.name.startswith(_BATCH_DIRECTORY_PREFIX)
-        assert others == []
-    assert [run for run, _columns, _arguments in handed] == [
+    assert [run for run, _directory, _arguments in handed] == [
         run for runs in _RUNS_OF_STEP.values() for run in runs
     ]
-    for run, _columns, arguments in handed[:4]:
+    # Each step runs over the donor households, then the ACS households.
+    assert [directory for _run, directory, _arguments in handed] == [
+        donor_directory,
+        donor_directory,
+        acs_directory,
+        acs_directory,
+        donor_directory,
+        acs_directory,
+        donor_directory,
+        acs_directory,
+    ]
+    for run, _directory, arguments in handed[:4]:
         assert arguments == {}, run
-    for run, columns, _arguments in handed[4:]:
-        assert columns == [None] * _STAGING_BATCHES, run
-    for run, _columns, arguments in handed[6:]:
+    for run, _directory, arguments in handed[6:]:
         assert arguments == {"benefit_month_share": True}, run
 
     donor_arguments, acs_arguments = (arguments for _, _, arguments in handed[4:6])
@@ -1594,25 +1873,46 @@ def test_no_step_s_run_reads_another_step_s_batch_files(monkeypatch, tmp_path) -
         zip(acs_aptc["state_fips"], acs_aptc["target"], strict=True)
     ) == pytest.approx(residuals)
 
+    # The ACA and SNAP runs' batches hold the SSI take-up the first step
+    # assigned, which the frame the steps were given does not hold.
+    person = frame.table("person")
+    given_ssi = steps.frame().table("person")[_SSI]
+    assert not given_ssi.equals(person[_SSI])
+    later_runs = {_ACA_RUN, SNAP_ELIGIBILITY_RUN}
+    later_events = [
+        event
+        for events in calls.values()
+        for event in events
+        if event["run"] in later_runs
+    ]
+    assert len(later_events) == 4 * _STAGING_BATCHES
+    for event in later_events:
+        in_batch = person["person_household_id"].isin(event["households"])
+        assert event["ssi_take_up"] == [
+            None if pd.isna(value) else bool(value)
+            for value in person.loc[in_batch, _SSI]
+        ], (event["run"], event["batch"])
+
 
 def test_the_context_refuses_calls_it_cannot_serve(monkeypatch, tmp_path) -> None:
-    """A context with a request to plan pools needs a parent for its batch
-    directories, and a step's engine callable refuses a call after the step
-    has ended, when the context no longer holds the step's frame."""
+    """A step's engine callable refuses a call after the step has ended, when
+    the context no longer holds the step's frame; the refused calls write no
+    batch file."""
 
     steps = _AllSteps(monkeypatch, tmp_path)
-    with pytest.raises(ValueError, match="need a batch_parent"):
-        steps.engine(workers=_planning(steps.module, "2"))
     frame = steps.frame()
-    with steps.engine().with_frame(frame) as runs:
-        callables = (
-            (runs.values("december_ssi_amounts"), ()),
-            (runs.aca_tax_units(), ({},)),
-        )
+    batch_parent = tmp_path / "batches"
     everyone = np.ones(frame.n("person"), dtype=bool)
-    for function, arguments in callables:
-        with pytest.raises(RuntimeError, match="after its step"):
-            function(everyone, {}, *arguments)
+    with steps.engine(batch_parent=batch_parent) as engine:
+        with engine.with_frame(frame) as runs:
+            callables = (
+                (runs.values("december_ssi_amounts"), ()),
+                (runs.aca_tax_units(), ({},)),
+            )
+        for function, arguments in callables:
+            with pytest.raises(RuntimeError, match="after its step"):
+                function(everyone, {}, *arguments)
+    assert not batch_parent.exists()
 
 
 @pytest.mark.parametrize("workers", [None, "2"])
@@ -1670,12 +1970,15 @@ def test_an_aca_run_whose_batches_leave_tax_units_without_a_row_is_refused(
     ineligible (review of PR #2236)."""
 
     steps = _AllSteps(monkeypatch, tmp_path)
-    with open_local_check_run(steps.module, tmp_path / "gates"):
+    with (
+        open_local_check_run(steps.module, tmp_path / "gates"),
+        steps.engine(batch_parent=tmp_path / "batches-step") as engine,
+    ):
         frame, _ = steps.module._with_local_ssi_medicaid_take_up(
             steps.frame(),
             seed=5,
             targets=copy.deepcopy(steps.stand_ins.SSI_MEDICAID_TARGETS),
-            engine=steps.engine(),
+            engine=engine,
         )
     own_batch = steps.release._aca_source_input_batch
 
@@ -1686,51 +1989,69 @@ def test_an_aca_run_whose_batches_leave_tax_units_without_a_row_is_refused(
     monkeypatch.setattr(steps.release, "_aca_source_input_batch", short_batch)
     tables = steps.stand_ins.ACA_TARGET_TABLES["target_tables"]
     everyone = np.ones(frame.n("person"), dtype=bool)
-    with steps.engine().with_frame(frame) as runs:
-        with pytest.raises(
+    with (
+        steps.engine(batch_parent=tmp_path / "batches-aca") as engine,
+        engine.with_frame(frame) as runs,
+        pytest.raises(
             RuntimeError,
             match="ACA source-input take-up batches returned no value for 1 of the",
-        ):
-            runs.aca_tax_units()(everyone, {}, tables)
+        ),
+    ):
+        runs.aca_tax_units()(everyone, {}, tables)
 
 
-def test_batch_files_are_reused_only_for_a_run_they_hold_the_values_of() -> None:
-    """The conditions a run's batch files are reused on, each on its own: the
-    same table of handed columns, the writing run's handed columns among the
-    later run's (its units then carry them), and the same persons,
-    households, columns, dtypes and batches."""
+def test_a_batch_file_set_serves_only_the_frame_and_masks_it_was_written_from(
+    monkeypatch, tmp_path
+) -> None:
+    """The steps' first run writes the batch file set of its person mask and
+    the set of the other persons; a later run over the same frame reads the
+    set of its mask. A run whose mask is neither the first run's nor its
+    complement, or over a frame whose persons are not the first run's
+    frame's, is refused: no set holds its households. Leaving the context
+    removes both sets."""
 
-    module = load_tool_module()
-    frame = _batch_loop_frame()
-    n_households = frame.n("household")
-    batches = (np.arange(n_households - 1), np.asarray([n_households - 1]))
-    written = module._WrittenTakeUpView(
-        entity="person",
-        handed=(_SSI,),
-        person_ids=frame.table("person")["person_id"].to_numpy().copy(),
-        household_ids=frame.table("household")["household_id"].to_numpy().copy(),
-        columns=module._WrittenTakeUpView.columns_of(frame),
-        batches=batches,
-        batch_row_positions=(),
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    frame = runs.frame()
+    person = frame.table("person")
+    acs = person[runs.fixtures.TAG].eq(ACS_2024_1YR_SPINE).to_numpy()
+    donor = ~acs
+    in_first_household = (
+        person["person_household_id"]
+        .eq(frame.table("household")["household_id"].iloc[0])
+        .to_numpy()
     )
-
-    assert written.matches(frame, batches, entity="person", handed=(_SSI,))
-    assert written.matches(frame, batches, entity="person", handed=(_MEDICAID, _SSI))
-    assert not written.matches(frame, batches, entity="tax_unit", handed=(_SSI,))
-    assert not written.matches(frame, batches, entity="person", handed=())
-    assert not written.matches(frame, batches, entity="person", handed=(_MEDICAID,))
-    other_batches = (np.arange(1), np.arange(1, n_households))
-    assert not written.matches(frame, other_batches, entity="person", handed=(_SSI,))
-    other_dtype = frame.with_columns(
-        "person",
-        value=frame.table("person")["value"].to_numpy().astype(np.float32),
-    )
-    assert not written.matches(other_dtype, batches, entity="person", handed=(_SSI,))
-    first_household = frame.table("person")["person_household_id"].iloc[0]
-    fewer = frame.select(
-        frame.table("person")["person_household_id"].ne(first_household).to_numpy()
-    )
-    assert not written.matches(fewer, batches, entity="person", handed=(_SSI,))
+    # The ACS persons' take-up cells are missing; as the step does, the ACS
+    # run is handed them, each read as True.
+    acs_take_up = {
+        column: pd.Series(True, index=person.loc[acs, "person_id"].to_numpy())
+        for column in (_SSI, _MEDICAID)
+    }
+    batch_parent = tmp_path / "batches"
+    with runs.engine(batch_parent=batch_parent) as engine:
+        with engine.with_frame(frame) as frame_runs:
+            frame_runs.values("december_ssi_amounts")(donor, {})
+            frame_runs.values("medicaid_eligibility")(acs, acs_take_up)
+            with pytest.raises(
+                RuntimeError, match="neither the steps' first run's nor its complement"
+            ):
+                frame_runs.values("medicaid_eligibility")(
+                    donor & ~in_first_household, {}
+                )
+        assert [record["batch_files"] for record in frame_runs.records] == [
+            "written",
+            "reused",
+        ]
+        assert len(list(batch_parent.iterdir())) == 2
+        fewer_persons = frame.select(~in_first_household)
+        with engine.with_frame(fewer_persons) as fewer_runs:
+            with pytest.raises(
+                RuntimeError, match="a frame whose persons are not those"
+            ):
+                fewer_runs.values("december_ssi_amounts")(
+                    donor[~in_first_household], {}
+                )
+        assert fewer_runs.records == []
+    assert not batch_parent.exists()
 
 
 def test_local_snap_runs_give_the_national_run_s_values(monkeypatch, tmp_path) -> None:
@@ -1746,7 +2067,10 @@ def test_local_snap_runs_give_the_national_run_s_values(monkeypatch, tmp_path) -
     everyone = np.ones(frame.n("person"), dtype=bool)
     view = take_up_engine_view(frame, everyone, {}, entity="spm_unit")
     view = steps.module._prepass_view_contract(view, summary_path=steps.summary_path)
-    with steps.engine().with_frame(frame) as runs:
+    with (
+        steps.engine(batch_parent=tmp_path / "batches-local") as engine,
+        engine.with_frame(frame) as runs,
+    ):
         local = runs.values(SNAP_ELIGIBILITY_RUN)(everyone, {})
     [record] = runs.records
     assert (record["run"], record["plan"]) == (SNAP_ELIGIBILITY_RUN, None)
@@ -1776,16 +2100,22 @@ def test_a_local_aca_run_gives_the_national_aca_source_input_table(
     the SSI and Medicaid step."""
 
     steps = _AllSteps(monkeypatch, tmp_path)
-    with open_local_check_run(steps.module, tmp_path / "gates"):
+    with (
+        open_local_check_run(steps.module, tmp_path / "gates"),
+        steps.engine(batch_parent=tmp_path / "batches-step") as engine,
+    ):
         frame, _ = steps.module._with_local_ssi_medicaid_take_up(
             steps.frame(),
             seed=5,
             targets=copy.deepcopy(steps.stand_ins.SSI_MEDICAID_TARGETS),
-            engine=steps.engine(),
+            engine=engine,
         )
     tables = steps.stand_ins.ACA_TARGET_TABLES["target_tables"]
     everyone = np.ones(frame.n("person"), dtype=bool)
-    with steps.engine().with_frame(frame) as runs:
+    with (
+        steps.engine(batch_parent=tmp_path / "batches-local") as engine,
+        engine.with_frame(frame) as runs,
+    ):
         local = runs.aca_tax_units()(everyone, {}, tables)
     [record] = runs.records
     assert (record["run"], record["plan"]) == (_ACA_RUN, None)
@@ -1863,13 +2193,14 @@ def _batch_loop_frame() -> Frame:
     )
 
 
-def test_a_write_that_fails_partway_removes_the_step_s_batch_directories(
+def test_a_write_that_fails_partway_removes_both_batch_directories(
     monkeypatch, tmp_path
 ) -> None:
-    """A batch file write that fails partway (a full disk, at the ACS view's
-    second batch) stops the step with its error, and leaves no batch
-    directory: neither the failing view's, with the one file written before
-    the failure, nor the donor view's, written before it. Everything else in
+    """A batch file write that fails partway (a full disk, at the second
+    batch of the ACS households' set, which the step's first run writes after
+    the donor households' set) stops the step with its error and leaves no
+    batch directory: neither the failing set's, with the one file written
+    before the failure, nor the donor households' set's. Everything else in
     the parent stays."""
 
     runs = _TakeUpRuns(monkeypatch, tmp_path)
@@ -1878,16 +2209,16 @@ def test_a_write_that_fails_partway_removes_the_step_s_batch_directories(
     kept = batch_parent / "kept.json"
     kept.write_text("{}")
     files_before_failure: list[list[str]] = []
-    views_written: list[Path] = []
+    sets_written: list[Path] = []
     own_files = runs.module.HouseholdBatchFiles
 
-    class _DiskFillsAtTheSecondViewsSecondBatch(own_files):
+    class _DiskFillsAtTheSecondSetsSecondBatch(own_files):
         def __init__(self, directory, batches, **options) -> None:
-            views_written.append(Path(directory))
+            sets_written.append(Path(directory))
 
             def written_until_the_disk_fills():
                 for position, batch in enumerate(batches):
-                    if len(views_written) == 2 and position == 1:
+                    if len(sets_written) == 2 and position == 1:
                         files_before_failure.append(
                             sorted(path.name for path in Path(directory).iterdir())
                         )
@@ -1897,7 +2228,7 @@ def test_a_write_that_fails_partway_removes_the_step_s_batch_directories(
             super().__init__(directory, written_until_the_disk_fills(), **options)
 
     monkeypatch.setattr(
-        runs.module, "HouseholdBatchFiles", _DiskFillsAtTheSecondViewsSecondBatch
+        runs.module, "HouseholdBatchFiles", _DiskFillsAtTheSecondSetsSecondBatch
     )
     with pytest.raises(OSError, match="No space left on device"):
         runs.run(
@@ -1905,7 +2236,7 @@ def test_a_write_that_fails_partway_removes_the_step_s_batch_directories(
             workers=_planning(runs.module, "2"),
             batch_parent=batch_parent,
         )
-    assert len(views_written) == 2
+    assert len(sets_written) == 2
     assert files_before_failure == [["batch-00000.pickle"]]
     assert sorted(batch_parent.iterdir()) == [kept]
 
