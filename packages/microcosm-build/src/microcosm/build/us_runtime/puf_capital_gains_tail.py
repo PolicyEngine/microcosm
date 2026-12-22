@@ -36,6 +36,10 @@ from microcosm.build.us_runtime.support_provenance import (
     support_clone_index_column,
     support_source_id_column,
 )
+from microcosm.build.us_runtime.unit_placement import (
+    TAX_UNIT_ROLE_COLUMN,
+    tax_unit_filer_mask,
+)
 from microcosm.frame import (
     US_SCHEMA,
     Frame,
@@ -1383,8 +1387,17 @@ def _recipient_candidates(
         column for column in _RECIPIENT_AGI_PROXY_COLUMNS if column in person
     ]
     if proxy_columns:
+        # The donor's band is its return's AGI, so the recipient's proxy adds up
+        # the head's and spouse's amounts and no dependent's (microcosm#2105).
+        if TAX_UNIT_ROLE_COLUMN not in puf_people:
+            raise ValueError(
+                "The PUF tail's recipient AGI proxy adds up each tax unit's "
+                f"filers and needs person column {TAX_UNIT_ROLE_COLUMN!r} "
+                "(microcosm#2105)."
+            )
+        filers = puf_people.loc[tax_unit_filer_mask(puf_people[TAX_UNIT_ROLE_COLUMN])]
         proxy = (
-            person.groupby("person_tax_unit_id", sort=False)[proxy_columns]
+            filers.groupby("person_tax_unit_id", sort=False)[proxy_columns]
             .sum()
             .sum(axis=1)
         )

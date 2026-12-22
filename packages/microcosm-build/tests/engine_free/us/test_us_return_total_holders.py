@@ -5,9 +5,10 @@ head's and spouse's amounts, so the two of them hold the total. A dependent
 keeps what the survey recorded for them where the survey asks each person, and
 holds nothing else, except that tuition goes to the unit's students.
 
-Every test runs the finalizer on made-up survey units. The donor has a positive
-amount on every record and the donor-level pin is off, so no later step moves
-what the placement wrote.
+Every test runs the finalizer on made-up survey units. Up to "The steps around
+the placement" the donor has a positive amount on every record and the
+donor-level pin is off, so no later step moves what the placement wrote. The
+tests after that turn one of those steps on, or all of them.
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ from microcosm.build.us_runtime.puf_support import (
     PUF_ABSENT_CELLS_LEGACY_ZERO_FILL,
     PUF_ABSENT_CELLS_PRESERVE_NULLS,
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
+    PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS,
     PUF_TAX_DETAIL_UNPLACED_TOTALS_RULE,
     clone_us_frame_for_puf_support,
     finalize_us_puf_tax_detail_predictions,
@@ -45,6 +48,14 @@ _GAINS = "short_term_capital_gains"
 _PARTNERSHIP = "partnership_income"
 _TUITION = "qualified_tuition_expenses"
 _STUDENT = "is_full_time_college_student"
+_INTEREST = "taxable_interest_income"
+_RETIREMENT = "social_security_retirement"
+_DISABILITY = "social_security_disability"
+_SOCIAL_SECURITY = PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS
+_PRIVATE = "taxable_private_pension_income"
+_PUBLIC = "taxable_public_pension_income"
+_FEDERAL = "taxable_federal_pension_income"
+_MORTGAGE = "first_home_mortgage_balance"
 _HOUSEHOLD_WEIGHT = 10.0
 
 _BOTH_PATHS = pytest.mark.parametrize(
@@ -104,11 +115,26 @@ def _cloned_frame(
 
 
 def _place(
-    frame: Frame, drawn: dict[str, list[float]], *, absent_cells: str
+    frame: Frame,
+    drawn: dict[str, list[float]],
+    *,
+    absent_cells: str,
+    donor: pd.DataFrame | None = None,
+    pinned: tuple[str, ...] | None = (),
 ) -> tuple[Frame, list[dict[str, object]]]:
-    """Finalize ``drawn``, one total per unit and output, in production order."""
+    """Finalize ``drawn``, one total per unit and output, in production order.
 
-    outputs = [name for name in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS if name in drawn]
+    ``pinned`` names the outputs the donor-level pin moves, and ``None`` pins
+    every amount.
+    """
+
+    person_outputs = [
+        name for name in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS if name in drawn
+    ]
+    tax_unit_outputs = [
+        name for name in PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS if name in drawn
+    ]
+    outputs = [*person_outputs, *tax_unit_outputs]
     assert len(outputs) == len(drawn)
     tax_unit = frame.table("tax_unit")
     copied = tax_unit[support_clone_index_column("tax_unit")].eq(1)
@@ -116,23 +142,24 @@ def _place(
         {name: np.asarray(drawn[name], dtype=np.float64) for name in outputs},
         index=tax_unit.index[copied],
     )
-    donor = pd.DataFrame(
-        {
-            name: [*(value if value != 0.0 else 1.0 for value in drawn[name]), 1.0]
-            for name in outputs
-        }
-    ).assign(weight=1.0)
+    if donor is None:
+        donor = pd.DataFrame(
+            {
+                name: [*(value if value != 0.0 else 1.0 for value in drawn[name]), 1.0]
+                for name in outputs
+            }
+        ).assign(weight=1.0)
     diagnostics: list[dict[str, object]] = []
     finalized = finalize_us_puf_tax_detail_predictions(
         frame,
         donor,
         predictions,
-        person_outputs=tuple(outputs),
-        tax_unit_outputs=(),
+        person_outputs=tuple(person_outputs),
+        tax_unit_outputs=tuple(tax_unit_outputs),
         tail_bound_diagnostics=diagnostics,
         tail_bound_quantiles={},
         recipient_share_bound_outputs=(),
-        donor_level_pin_outputs=(),
+        donor_level_pin_outputs=pinned,
         absent_cells=absent_cells,
     )
     unplaced = [
@@ -307,15 +334,14 @@ def test_a_dependent_holds_nothing_only_a_return_reports(absent_cells: str) -> N
 def test_a_dependents_federal_pension_follows_their_own_pension(
     absent_cells: str,
 ) -> None:
-    public, federal = "taxable_public_pension_income", "taxable_federal_pension_income"
     unit = [
-        _person(_HEAD, 70, **{public: 0.0, federal: 0.0}),
-        _person(_DEPENDENT, 68, **{public: 900.0, federal: 300.0}),
+        _person(_HEAD, 70, **{_PUBLIC: 0.0, _FEDERAL: 0.0}),
+        _person(_DEPENDENT, 68, **{_PUBLIC: 900.0, _FEDERAL: 300.0}),
     ]
-    drawn = {"taxable_private_pension_income": [500.0], public: [500.0]}
+    drawn = {_PRIVATE: [500.0], _PUBLIC: [500.0]}
     placed, _ = _placed([unit], drawn, absent_cells=absent_cells)
-    assert placed.loc[1, public] == 900.0
-    assert placed.loc[1, federal] == pytest.approx(300.0)
+    assert placed.loc[1, _PUBLIC] == 900.0
+    assert placed.loc[1, _FEDERAL] == pytest.approx(300.0)
 
 
 @_BOTH_PATHS
@@ -595,3 +621,247 @@ def test_the_return_total_never_depends_on_dependents_or_order(
     filers_after = again.set_index("key").loc[filers_before.index]
     for column in drawn:
         np.testing.assert_array_equal(filers_after[column], filers_before[column])
+
+
+# The steps around the placement ---------------------------------------------
+
+
+@_BOTH_PATHS
+def test_a_dependents_benefit_does_not_type_the_filers(absent_cells: str) -> None:
+    unit = [
+        _person(_HEAD, 70, **{_RETIREMENT: 900.0, _DISABILITY: 0.0}),
+        _person(_DEPENDENT, 30, **{_RETIREMENT: 0.0, _DISABILITY: 8_100.0}),
+    ]
+    drawn = {name: [0.0] for name in _SOCIAL_SECURITY} | {_RETIREMENT: [2_000.0]}
+    placed, _ = _placed([unit], drawn, absent_cells=absent_cells)
+    assert placed[_RETIREMENT].tolist() == [2_000.0, 0.0]
+    assert placed[_DISABILITY].tolist() == [0.0, 8_100.0]
+
+
+@_BOTH_PATHS
+def test_a_dependents_pension_does_not_type_the_filers(absent_cells: str) -> None:
+    # The second unit's head reported no pension, so the filers' mix types it.
+    # The only filer who reported one has a private pension.
+    units = [
+        [
+            _person(_HEAD, 70, **{_PRIVATE: 100.0, _PUBLIC: 0.0}),
+            _person(_DEPENDENT, 68, **{_PRIVATE: 0.0, _PUBLIC: 900.0}),
+        ],
+        [_person(_HEAD, 70, **{_PRIVATE: 0.0, _PUBLIC: 0.0})],
+    ]
+    drawn = {_PRIVATE: [400.0, 600.0], _PUBLIC: [0.0, 0.0]}
+    placed, _ = _placed(units, drawn, absent_cells=absent_cells)
+    assert placed[_PRIVATE].tolist() == [400.0, 0.0, 600.0]
+    assert placed[_PUBLIC].tolist() == [0.0, 900.0, 0.0]
+
+
+@_BOTH_PATHS
+def test_a_dependents_federal_pension_sets_no_filers_share(absent_cells: str) -> None:
+    # The second unit's head reported no public pension, so its federal share is
+    # the filers' own, and no filer has a federal pension.
+    units = [
+        [
+            _person(_HEAD, 70, **{_PUBLIC: 100.0, _FEDERAL: 0.0}),
+            _person(_DEPENDENT, 68, **{_PUBLIC: 900.0, _FEDERAL: 900.0}),
+        ],
+        [_person(_HEAD, 70, **{_PUBLIC: 0.0, _FEDERAL: 0.0})],
+    ]
+    drawn = {_PRIVATE: [0.0, 0.0], _PUBLIC: [400.0, 600.0]}
+    placed, _ = _placed(units, drawn, absent_cells=absent_cells)
+    assert placed[_PUBLIC].tolist() == [400.0, 900.0, 600.0]
+    assert placed[_FEDERAL].tolist() == [0.0, 900.0, 0.0]
+
+
+@_BOTH_PATHS
+@pytest.mark.parametrize("person_outputs", [{}, {_WAGES: [1.0, 1.0]}])
+def test_a_mortgage_needs_a_filer_in_the_unit(
+    absent_cells: str, person_outputs: dict[str, list[float]]
+) -> None:
+    # Both units live in mortgaged homes. The second has no head or spouse.
+    units = [[_person(_HEAD), _person(_DEPENDENT)], [_person(_DEPENDENT, 17)]]
+    frame = _cloned_frame(units, absent_cells=absent_cells)
+    drawn = {**person_outputs, _MORTGAGE: [90_000.0, 80_000.0]}
+    finalized, _ = _place(frame, drawn, absent_cells=absent_cells)
+    tax_unit = finalized.table("tax_unit")
+    copied = tax_unit[tax_unit[support_clone_index_column("tax_unit")].eq(1)]
+    assert copied.sort_values("tax_unit_id")[_MORTGAGE].tolist() == [90_000.0, 0.0]
+
+
+@_BOTH_PATHS
+def test_pruning_counts_and_moves_the_filers_only(absent_cells: str) -> None:
+    # Half the donor's returns have interest, so the two largest of the four
+    # drawn totals stay and take the others' dollars. The dependent's 9,000 is
+    # on their own return: it doesn't make the first unit the largest, and
+    # nothing prunes or scales it.
+    units = [
+        [_person(_HEAD), _person(_DEPENDENT, **{_INTEREST: 9_000.0})],
+        [_person(_HEAD)],
+        [_person(_HEAD, **{_INTEREST: 30.0}), _person(_SPOUSE, **{_INTEREST: 10.0})],
+        [_person(_HEAD)],
+    ]
+    drawn = {_INTEREST: [100.0, 200.0, 300.0, 400.0]}
+    donor = pd.DataFrame(
+        {_INTEREST: [100.0, 200.0, 300.0, 400.0, 0.0, 0.0, 0.0, 0.0], "weight": 1.0}
+    )
+    frame = _cloned_frame(units, absent_cells=absent_cells)
+    finalized, _ = _place(frame, drawn, absent_cells=absent_cells, donor=donor)
+    interest = _half(finalized, 1)[_INTEREST].to_numpy(dtype=np.float64)
+    scale = 1_000.0 / 700.0
+    expected = [0.0, 9_000.0, 0.0, 225.0 * scale, 75.0 * scale, 400.0 * scale]
+    np.testing.assert_allclose(interest, expected, rtol=1e-12)
+
+
+@_BOTH_PATHS
+def test_the_pin_measures_and_moves_the_filers_only(absent_cells: str) -> None:
+    # The donor's returns gain 1,000 each and none has a loss. The filers' draws
+    # average 200, so the pin multiplies them by 5. The dependents' own gain and
+    # loss are on no drawn return: they neither count nor move.
+    units = [
+        [_person(_HEAD), _person(_DEPENDENT, **{_GAINS: 7_000.0})],
+        [_person(_DEPENDENT, **{_GAINS: -600.0}), _person(_HEAD)],
+    ]
+    donor = pd.DataFrame({_GAINS: [1_000.0, 1_000.0], "weight": 1.0})
+    frame = _cloned_frame(units, absent_cells=absent_cells)
+    finalized, _ = _place(
+        frame,
+        {_GAINS: [100.0, 300.0]},
+        absent_cells=absent_cells,
+        donor=donor,
+        pinned=None,
+    )
+    placed = _half(finalized, 1)
+    assert placed[_GAINS].tolist() == [500.0, 7_000.0, -600.0, 1_500.0]
+
+
+@_BOTH_PATHS
+def test_the_pin_measures_tuition_on_everybody(absent_cells: str) -> None:
+    unit = [_person(_HEAD), _person(_DEPENDENT, 20, **{_TUITION: 300.0})]
+    donor = pd.DataFrame({_TUITION: [4_000.0, 8_000.0], "weight": 1.0})
+    frame = _cloned_frame([unit], absent_cells=absent_cells)
+    finalized, _ = _place(
+        frame,
+        {_TUITION: [4_000.0]},
+        absent_cells=absent_cells,
+        donor=donor,
+        pinned=None,
+    )
+    assert _half(finalized, 1)[_TUITION].tolist() == [0.0, 6_000.0]
+
+
+# What every step may draw on, and what the draws and donor hold. The donor has
+# zeros, gains and losses, so pruning and both of the pin's legs apply.
+_NONNEGATIVE = (_WAGES, _INTEREST, *_SOCIAL_SECURITY, _PRIVATE, _PUBLIC, _MORTGAGE)
+_SIGNED = (_GAINS, _PARTNERSHIP)
+_EVERY_STEP_DONOR = pd.DataFrame(
+    {
+        **{
+            name: [0.0, 0.0, 0.0, 0.0, 0.0, 50.0, 1_000.0, 20_000.0]
+            for name in _NONNEGATIVE
+        },
+        **{
+            name: [0.0, 0.0, -400.0, -9_000.0, 0.0, 50.0, 1_000.0, 20_000.0]
+            for name in _SIGNED
+        },
+        "weight": [3.0, 1.0, 2.0, 1.0, 5.0, 2.0, 2.0, 1.0],
+    }
+)
+
+
+@st.composite
+def _own_amounts(draw: st.DrawFn) -> _Person:
+    own: _Person = {
+        name: abs(draw(_amounts)) for name in _NONNEGATIVE if name != _MORTGAGE
+    }
+    own |= {name: draw(_amounts) for name in _SIGNED}
+    own[_FEDERAL] = own[_PUBLIC] * draw(st.sampled_from([0.0, 0.5, 1.0]))
+    return own
+
+
+@st.composite
+def _units_and_other_dependents(
+    draw: st.DrawFn,
+) -> tuple[list[list[_Person]], list[list[_Person]]]:
+    """Survey units, and the same units with other amounts on the dependents."""
+
+    units, others = [], []
+    for _ in range(draw(st.integers(2, 5))):
+        roles = [
+            *([_HEAD] if draw(st.integers(0, 9)) else []),
+            *([_SPOUSE] if draw(st.booleans()) else []),
+            *([_DEPENDENT] * draw(st.integers(0, 2))),
+        ] or [_DEPENDENT]
+        unit = [
+            _person(role, draw(st.integers(10, 80)), **draw(_own_amounts()))
+            for role in draw(st.permutations(roles))
+        ]
+        units.append(unit)
+        others.append(
+            [
+                person | draw(_own_amounts())
+                if person["tax_unit_role_input"] == _DEPENDENT
+                else person
+                for person in unit
+            ]
+        )
+    return units, others
+
+
+@settings(max_examples=40, deadline=None)
+@given(
+    _units_and_other_dependents(),
+    st.data(),
+    st.sampled_from(
+        [PUF_ABSENT_CELLS_PRESERVE_NULLS, PUF_ABSENT_CELLS_LEGACY_ZERO_FILL]
+    ),
+)
+def test_no_step_lets_a_dependents_amount_reach_a_filer(
+    both: tuple[list[list[_Person]], list[list[_Person]]],
+    data: st.DataObject,
+    absent_cells: str,
+) -> None:
+    """For any units and draws, through the shares, the mortgage mask, the
+    placement, the pruning and the pin:
+
+    - other amounts on the dependents change no filer's amount and no tax-unit
+      amount;
+    - each dependent ends with their own survey amounts, and with nothing in an
+      output only a return reports;
+    - a unit with no head or spouse has no mortgage.
+    """
+
+    units, others = both
+    size = {"min_size": len(units), "max_size": len(units)}
+    drawn = {
+        name: [abs(value) for value in data.draw(st.lists(_amounts, **size))]
+        for name in _NONNEGATIVE
+    } | {name: data.draw(st.lists(_amounts, **size)) for name in _SIGNED}
+
+    results = []
+    for people in (units, others):
+        frame = _cloned_frame(people, absent_cells=absent_cells)
+        finalized, _ = _place(
+            frame,
+            drawn,
+            absent_cells=absent_cells,
+            donor=_EVERY_STEP_DONOR,
+            pinned=None,
+        )
+        survey, placed = _half(frame, 1), _half(finalized, 1)
+        dependent = survey["tax_unit_role_input"].eq(_DEPENDENT)
+        for name in (*(set(drawn) - {_MORTGAGE}), _FEDERAL):
+            own = survey[name].to_numpy(dtype=np.float64)
+            if name == _WAGES:
+                own = np.where(survey["age"].ge(15), own, 0.0)
+            elif name == _PARTNERSHIP:
+                own = np.zeros_like(own)
+            np.testing.assert_allclose(
+                placed.loc[dependent, name], own[dependent], rtol=1e-12
+            )
+        results.append((placed[~dependent], finalized.table("tax_unit")))
+
+    (filers, tax_unit), (filers_again, tax_unit_again) = results
+    pd.testing.assert_frame_equal(filers_again, filers, check_exact=True)
+    pd.testing.assert_frame_equal(tax_unit_again, tax_unit, check_exact=True)
+    copied = tax_unit[tax_unit[support_clone_index_column("tax_unit")].eq(1)]
+    without_a_filer = ~copied["tax_unit_id"].isin(filers["person_tax_unit_id"])
+    assert copied.loc[without_a_filer, _MORTGAGE].eq(0.0).all()

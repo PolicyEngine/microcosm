@@ -2132,7 +2132,7 @@ def impute_us_puf_tax_detail_support(
     )
     if not puf_mask.any():
         raise ValueError("PUF detail clone has no tax-unit rows.")
-    if person_outputs:
+    if _outputs_need_filers(person_outputs, tax_unit_outputs):
         # Placement needs every copied person's role, so refuse a missing or
         # unknown one before any fit too.
         _recipient_filer_rows(frame, puf_mask)
@@ -2251,7 +2251,7 @@ def prepare_us_puf_tax_detail_chain_inputs(
     )
     if not puf_mask.any():
         raise ValueError("PUF detail clone has no tax-unit rows.")
-    if person_outputs:
+    if _outputs_need_filers(person_outputs, tax_unit_outputs):
         # Placement needs every copied person's role, so refuse a missing or
         # unknown one before any fit too.
         _recipient_filer_rows(frame, puf_mask)
@@ -2334,6 +2334,12 @@ def finalize_us_puf_tax_detail_predictions(
     the units and the weighted total; an output without a record dropped
     nothing. Every copied person needs a tax-unit role, and a missing or
     unknown one raises.
+
+    The steps around the placement read the same people. The Social Security,
+    pension and federal pension shares, the mortgage mask, the donor-rate
+    sparsification and the donor-level pin take the head's and spouse's amounts
+    only (everybody's for tuition), so no dependent's amount changes a filer's
+    and none of these steps changes a dependent's.
 
     The module tail-bound configuration is validated against the canonical
     production surface and applies whenever a configured target is present.
@@ -2479,7 +2485,7 @@ def finalize_us_puf_tax_detail_predictions(
     # A copied record's drawn totals go to its head and spouse.
     filers = (
         _recipient_filer_rows(frame, puf_mask)
-        if person_outputs
+        if _outputs_need_filers(person_outputs, tax_unit_outputs)
         else np.zeros(len(frame.table("person")), dtype=bool)
     )
     snapped_outputs = (
@@ -2592,7 +2598,7 @@ def finalize_us_puf_tax_detail_predictions(
     _reconcile_puf_social_security_components(
         predictions,
         tables["person"],
-        person_clone_index=person_clone_index,
+        filers=filers,
         tax_unit_ids=tax_unit_ids,
         requested_components=person_outputs,
     )
@@ -2600,7 +2606,7 @@ def finalize_us_puf_tax_detail_predictions(
     _reconcile_puf_pension_components(
         predictions,
         tables["person"],
-        person_clone_index=person_clone_index,
+        filers=filers,
         tax_unit_ids=tax_unit_ids,
         requested_components=person_outputs,
         person_weights=person_weights,
@@ -2612,7 +2618,7 @@ def finalize_us_puf_tax_detail_predictions(
     federal_shares = None
     if "taxable_public_pension_income" in person_outputs:
         federal_shares = _puf_federal_pension_shares(
-            tables["person"], person_puf_mask, person_weights
+            tables["person"], person_puf_mask, person_weights, filers
         )
     homeowner_eligible_mask: pd.Series | None = None
     mortgaged_eligible_mask: pd.Series | None = None
@@ -2639,7 +2645,7 @@ def finalize_us_puf_tax_detail_predictions(
         mortgaged_tax_unit_mask = _puf_tax_unit_mask_from_person_mask(
             tables,
             puf_mask=puf_mask,
-            person_mask=mortgaged_eligible_mask,
+            person_mask=mortgaged_eligible_mask & filers,
         )
     for column in tax_unit_outputs:
         _ensure_float_output_column(
@@ -2677,6 +2683,17 @@ def finalize_us_puf_tax_detail_predictions(
             person_puf_mask=person_puf_mask,
         )
     unit_weights = pd.Series(recipient_weights, index=tax_unit_ids)
+    # Who a drawn total can sit on: the filers, or everybody for tuition. The
+    # sparsification and the pin compare these people's amounts with a return.
+    copied_people = np.asarray(person_puf_mask, dtype=bool)
+    return_holders = {
+        column: (
+            copied_people
+            if column in _PUF_TAX_DETAIL_ALL_MEMBER_PERSON_OUTPUTS
+            else filers
+        )
+        for column in person_outputs
+    }
     for column in person_outputs:
         is_boolean_column = (
             column in _PUF_TAX_DETAIL_BOOLEAN_PERSON_OUTPUTS and preserve_nulls
@@ -2705,8 +2722,7 @@ def finalize_us_puf_tax_detail_predictions(
         ):
             allocation_mask = allocation_mask & mortgaged_eligible_mask
         allocation_mask = np.asarray(allocation_mask, dtype=bool)
-        all_members = column in _PUF_TAX_DETAIL_ALL_MEMBER_PERSON_OUTPUTS
-        holders = allocation_mask if all_members else allocation_mask & filers
+        holders = allocation_mask & return_holders[column]
         keeps_survey_amount = (
             allocation_mask & ~filers
             if column in _PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
@@ -2742,7 +2758,7 @@ def finalize_us_puf_tax_detail_predictions(
                 totals=totals,
                 unit_weights=unit_weights,
                 nonnegative=column in _PUF_TAX_DETAIL_NONNEGATIVE_OUTPUTS,
-                all_members=all_members,
+                all_members=column in _PUF_TAX_DETAIL_ALL_MEMBER_PERSON_OUTPUTS,
                 allow_legacy_numeric_boolean_basis=not preserve_nulls,
                 fallback_basis_columns=_PERSON_OUTPUT_DISTRIBUTION_BASIS.get(
                     column, ()
@@ -2763,6 +2779,7 @@ def finalize_us_puf_tax_detail_predictions(
                     donor["weight"],
                 ),
                 household_weights=frame.weights_for("household").values,
+                return_holders=return_holders[column],
                 person_clone_index=person_clone_index,
                 tax_unit_clone_index=tax_unit_clone_index,
                 puf_role_only=preserve_nulls,
@@ -2773,6 +2790,7 @@ def finalize_us_puf_tax_detail_predictions(
             donor=donor,
             units=pin_units,
             household_weights=frame.weights_for("household").values,
+            return_holders=return_holders,
             person_clone_index=person_clone_index,
             tax_unit_clone_index=tax_unit_clone_index,
             diagnostics=tail_bound_diagnostics,
@@ -2805,6 +2823,21 @@ def finalize_us_puf_tax_detail_predictions(
         requested_components=person_outputs,
     )
     return frame.replace_tables(**tables)
+
+
+def _outputs_need_filers(
+    person_outputs: Sequence[str], tax_unit_outputs: Sequence[str]
+) -> bool:
+    """Say whether finalization reads the roles of the copied people.
+
+    Every person output does. So does a mortgage held on the tax unit, which
+    is written only where the head or spouse lives in a mortgaged home.
+    """
+
+    return bool(
+        person_outputs
+        or set(tax_unit_outputs) & _PUF_MORTGAGED_HOMEOWNER_UNIVERSE_TAX_UNIT_OUTPUTS
+    )
 
 
 def _require_declared_person_output_holders(person_outputs: Sequence[str]) -> None:
@@ -4987,12 +5020,13 @@ def _write_person_tax_unit_totals(
 def _rescale_person_amounts_to_unit_totals(
     person: pd.DataFrame,
     *,
-    mask: pd.Series,
+    mask: np.ndarray,
     column: str,
     totals: pd.Series,
 ) -> None:
-    """Scale each unit's amounts to a new unit total, keeping everybody's share.
+    """Scale each unit's amounts in ``mask`` to a new unit total.
 
+    Everybody in ``mask`` keeps their share of the unit, and nobody else moves.
     Pruning only shrinks or grows amounts people already hold, so nobody has to
     be chosen to hold one: a unit with no positive amount keeps what it has. A
     missing amount becomes zero.
@@ -5121,12 +5155,22 @@ def _sparsify_tax_unit_person_output_to_donor_positive_rate(
     column: str,
     donor_positive_rate: float,
     household_weights: np.ndarray,
+    return_holders: np.ndarray,
     person_clone_index: str | None = None,
     tax_unit_clone_index: str | None = None,
     person_channel: str | None = None,
     tax_unit_channel: str | None = None,
     puf_role_only: bool = False,
 ) -> None:
+    """Prune a sparse person amount to the donor's weighted positive rate.
+
+    The donor's rate is a rate of returns, so on the PUF clone arm a unit's
+    amount is what the people in ``return_holders`` hold: its head and spouse,
+    or everybody for tuition. One factor moves them all, and a dependent's own
+    amount neither counts nor changes (microcosm#2105). The survey half, which
+    only the legacy zero-fill policy prunes, counts and scales everybody.
+    """
+
     if (person_clone_index is None) == (person_channel is None) or (
         (tax_unit_clone_index is None) == (tax_unit_channel is None)
     ):
@@ -5163,12 +5207,7 @@ def _sparsify_tax_unit_person_output_to_donor_positive_rate(
         .astype("int64")
     )
     tax_unit_weight = tax_unit_household_id.map(household_weight).fillna(0.0)
-    tax_unit_amount = (
-        pd.to_numeric(person[column], errors="coerce")
-        .fillna(0.0)
-        .groupby(person["person_tax_unit_id"], sort=False)
-        .sum()
-    )
+    person_amount = pd.to_numeric(person[column], errors="coerce").fillna(0.0)
 
     clone_indices = tax_unit[tax_unit_role_column].dropna().unique()
     if puf_role_only or column in _PUF_TAX_DETAIL_PRESERVE_BASE_ASEC_OUTPUTS:
@@ -5176,6 +5215,14 @@ def _sparsify_tax_unit_person_output_to_donor_positive_rate(
             [clone_index for clone_index in clone_indices if clone_index == puf_role]
         )
     for clone_index in clone_indices:
+        counted = (person[person_role_column] == clone_index).to_numpy(dtype=bool)
+        if clone_index == puf_role:
+            counted = counted & return_holders
+        tax_unit_amount = (
+            person_amount.loc[counted]
+            .groupby(person.loc[counted, "person_tax_unit_id"], sort=False)
+            .sum()
+        )
         channel_tax_unit_ids = tax_unit.loc[
             tax_unit[tax_unit_role_column] == clone_index,
             "tax_unit_id",
@@ -5208,7 +5255,7 @@ def _sparsify_tax_unit_person_output_to_donor_positive_rate(
 
         _rescale_person_amounts_to_unit_totals(
             person,
-            mask=person[person_role_column] == clone_index,
+            mask=counted,
             column=column,
             totals=sparse_totals,
         )
@@ -5404,22 +5451,26 @@ def _pin_puf_arm_levels_to_donor(
     donor: pd.DataFrame,
     units: Sequence[tuple[str, str, tuple[str, ...]]],
     household_weights: np.ndarray,
+    return_holders: Mapping[str, np.ndarray],
     person_clone_index: str,
     tax_unit_clone_index: str,
     diagnostics: list[dict[str, object]] | None,
 ) -> None:
     """Set the PUF arm's level per carrier, by sign leg, to the donor's.
 
-    Each unit's value is its tax-unit total (a person output's total over the
-    unit's people), weighted by the household design weight. Every value of a
-    leg is multiplied by that leg's factor from :func:`_donor_level_pin_legs`,
-    and every member of a joint unit by the same factor, so each value keeps
-    its share of its leg and each person keeps its share of the unit. Signs,
-    zeros and carriers do not change, except that a leg the donor lacks goes
-    to zero. Only the PUF clone arm moves: the ASEC arm holds measured source
-    values. When a sink is given, one diagnostics record per unit gives each
-    leg's factor and its level ratio before the pin; build callers always give
-    one, because the recipient-share bound needs it.
+    Each unit's value is its tax-unit total, weighted by the household design
+    weight. A person output's total is over the rows ``return_holders`` marks
+    for it: the unit's head and spouse, or everybody for tuition. Every value
+    of a leg is multiplied by that leg's factor from
+    :func:`_donor_level_pin_legs`, and every member of a joint unit by the same
+    factor, so each value keeps its share of its leg and each holder keeps
+    their share of the unit. Signs, zeros and carriers do not change, except
+    that a leg the donor lacks goes to zero. Only the PUF clone arm moves: the
+    ASEC arm holds measured source values, and so does a dependent on the
+    clone arm, whose own amounts are on no drawn return (microcosm#2105). When
+    a sink is given, one diagnostics record per unit gives each leg's factor
+    and its level ratio before the pin; build callers always give one, because
+    the recipient-share bound needs it.
     """
 
     if not units:
@@ -5474,7 +5525,17 @@ def _pin_puf_arm_levels_to_donor(
         member_values = table.loc[rows, list(members)].apply(
             pd.to_numeric, errors="coerce"
         )
-        row_totals = member_values.fillna(0.0).sum(axis=1).to_numpy(dtype=np.float64)
+        held = (
+            np.column_stack([return_holders[member][rows] for member in members])
+            if entity == "person"
+            else np.ones(member_values.shape, dtype=bool)
+        )
+        row_totals = (
+            member_values.fillna(0.0)
+            .where(held, 0.0)
+            .sum(axis=1)
+            .to_numpy(dtype=np.float64)
+        )
         if entity == "person":
             arm_values = np.bincount(
                 person_position,
@@ -5496,9 +5557,10 @@ def _pin_puf_arm_levels_to_donor(
             row_factor = (
                 unit_factor[person_position] if entity == "person" else unit_factor
             )
-            for member in members:
-                table.loc[rows, member] = (
-                    member_values[member].to_numpy(dtype=np.float64) * row_factor
+            for position, member in enumerate(members):
+                values = member_values[member].to_numpy(dtype=np.float64)
+                table.loc[rows, member] = np.where(
+                    held[:, position], values * row_factor, values
                 )
         if diagnostics is None:
             continue
@@ -5573,14 +5635,66 @@ def _preserve_cps_reported_social_security(
     person.loc[reporters, list(components)] = source_components
 
 
+def _reported_component_amounts(
+    person: pd.DataFrame, people: np.ndarray, components: Sequence[str]
+) -> np.ndarray:
+    """Return what ``people`` reported of each component, one column each.
+
+    A missing amount or column reads as zero and a negative one is clipped.
+    """
+
+    amounts = np.zeros((int(people.sum()), len(components)), dtype=np.float64)
+    for index, component in enumerate(components):
+        if component in person.columns:
+            amounts[:, index] = (
+                pd.to_numeric(person.loc[people, component], errors="coerce")
+                .fillna(0.0)
+                .clip(lower=0.0)
+                .to_numpy(dtype=np.float64)
+            )
+    return amounts
+
+
+def _tax_unit_component_shares(
+    reported: np.ndarray, person_tax_unit_ids: pd.Series, tax_unit_ids: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return each unit's share by component, and which units have one.
+
+    A unit whose people reported nothing has no share; its row is zero.
+    """
+
+    basis = (
+        pd.DataFrame(reported)
+        .groupby(person_tax_unit_ids.to_numpy(), sort=False)
+        .sum()
+        .reindex(tax_unit_ids)
+        .fillna(0.0)
+        .to_numpy(dtype=np.float64)
+    )
+    basis_sums = basis.sum(axis=1)
+    has_basis = basis_sums > 0
+    shares = np.zeros_like(basis)
+    shares[has_basis] = basis[has_basis] / basis_sums[has_basis, np.newaxis]
+    return shares, has_basis
+
+
 def _reconcile_puf_social_security_components(
     predictions: pd.DataFrame,
     person: pd.DataFrame,
     *,
-    person_clone_index: str,
+    filers: np.ndarray,
     tax_unit_ids: np.ndarray,
     requested_components: Sequence[str],
 ) -> None:
+    """Split each drawn Social Security total among the four benefit types.
+
+    The PUF reports one benefit total per return (``E02400``). A unit's total
+    follows the types its head and spouse reported in the survey; ``filers``
+    marks them. A dependent's benefit is on their own return, so it types no
+    part of this one (microcosm#2105). Where no filer reported a type, each
+    type takes a quarter.
+    """
+
     components = tuple(
         component
         for component in PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS
@@ -5600,40 +5714,10 @@ def _reconcile_puf_social_security_components(
             f"{missing}."
         )
 
-    puf_person = person.loc[
-        person[person_clone_index] == PUF_TAX_DETAIL_CLONE_INDEX,
-        ["person_tax_unit_id"],
-    ].copy()
-    for component in components:
-        if component in person.columns:
-            puf_person[component] = (
-                pd.to_numeric(
-                    person.loc[
-                        person[person_clone_index] == PUF_TAX_DETAIL_CLONE_INDEX,
-                        component,
-                    ],
-                    errors="coerce",
-                )
-                .fillna(0.0)
-                .clip(lower=0.0)
-                .to_numpy(dtype=np.float64)
-            )
-        else:
-            puf_person[component] = np.zeros(
-                len(puf_person),
-                dtype=np.float64,
-            )
-    basis = (
-        puf_person.groupby("person_tax_unit_id", sort=False)[list(components)]
-        .sum()
-        .reindex(tax_unit_ids)
-        .fillna(0.0)
+    reported = _reported_component_amounts(person, filers, components)
+    shares, has_basis = _tax_unit_component_shares(
+        reported, person.loc[filers, "person_tax_unit_id"], tax_unit_ids
     )
-    basis_values = basis.to_numpy(dtype=np.float64)
-    basis_sums = basis_values.sum(axis=1)
-    shares = np.zeros_like(basis_values)
-    has_basis = basis_sums > 0
-    shares[has_basis] = basis_values[has_basis] / basis_sums[has_basis, np.newaxis]
     shares[~has_basis] = 1.0 / len(components)
 
     total = (
@@ -5652,7 +5736,7 @@ def _reconcile_puf_pension_components(
     predictions: pd.DataFrame,
     person: pd.DataFrame,
     *,
-    person_clone_index: str,
+    filers: np.ndarray,
     tax_unit_ids: np.ndarray,
     requested_components: Sequence[str],
     person_weights: np.ndarray | None = None,
@@ -5661,11 +5745,13 @@ def _reconcile_puf_pension_components(
 
     The PUF reports only total taxable pensions (``E01700``). When both
     ``taxable_private_pension_income`` and ``taxable_public_pension_income``
-    are requested, preserve each tax unit's measured ASEC private/public share
-    (and fall back to the frame's weighted aggregate ASEC private/public share
-    — or unweighted when ``person_weights`` is omitted, or 50/50 when no
-    positive ASEC pensions exist — for tax units with zero ASEC pension basis),
-    mirroring :func:`_reconcile_puf_social_security_components`
+    are requested, preserve the private/public share each tax unit's head and
+    spouse reported in the ASEC; ``filers`` marks them. A unit whose filers
+    reported no pension takes the filers' weighted aggregate share, or the
+    unweighted one when ``person_weights`` is omitted, or 50/50 when no filer
+    reported a positive pension. A dependent's pension is on their own return
+    and enters neither share (microcosm#2105). This mirrors
+    :func:`_reconcile_puf_social_security_components`
     (``PolicyEngine/microcosm#1068``).
     """
 
@@ -5690,10 +5776,6 @@ def _reconcile_puf_pension_components(
             f"{missing}."
         )
 
-    puf_clone_mask = (
-        person[person_clone_index] == PUF_TAX_DETAIL_CLONE_INDEX
-    ).to_numpy(dtype=bool)
-    puf_person = person.loc[puf_clone_mask, ["person_tax_unit_id"]].copy()
     if person_weights is not None:
         weights_array = np.asarray(person_weights, dtype=np.float64)
         if len(weights_array) != len(person):
@@ -5701,40 +5783,14 @@ def _reconcile_puf_pension_components(
                 "person_weights length must match person table length "
                 f"({len(weights_array)} != {len(person)})."
             )
-        clone_weights = np.clip(weights_array[puf_clone_mask], 0.0, None)
+        filer_weights = np.clip(weights_array[filers], 0.0, None)
     else:
-        clone_weights = np.ones(len(puf_person), dtype=np.float64)
-    for component in components:
-        if component in person.columns:
-            puf_person[component] = (
-                pd.to_numeric(
-                    person.loc[puf_clone_mask, component],
-                    errors="coerce",
-                )
-                .fillna(0.0)
-                .clip(lower=0.0)
-                .to_numpy(dtype=np.float64)
-            )
-        else:
-            puf_person[component] = np.zeros(len(puf_person), dtype=np.float64)
-    basis = (
-        puf_person.groupby("person_tax_unit_id", sort=False)[list(components)]
-        .sum()
-        .reindex(tax_unit_ids)
-        .fillna(0.0)
+        filer_weights = np.ones(int(filers.sum()), dtype=np.float64)
+    reported = _reported_component_amounts(person, filers, components)
+    shares, has_basis = _tax_unit_component_shares(
+        reported, person.loc[filers, "person_tax_unit_id"], tax_unit_ids
     )
-    basis_values = basis.to_numpy(dtype=np.float64)
-    basis_sums = basis_values.sum(axis=1)
-    shares = np.zeros_like(basis_values)
-    has_basis = basis_sums > 0
-    shares[has_basis] = basis_values[has_basis] / basis_sums[has_basis, np.newaxis]
-    weighted_components = np.column_stack(
-        [
-            puf_person[component].to_numpy(dtype=np.float64) * clone_weights
-            for component in components
-        ]
-    )
-    aggregate_basis = weighted_components.sum(axis=0)
+    aggregate_basis = (reported * filer_weights[:, np.newaxis]).sum(axis=0)
     aggregate_sum = float(aggregate_basis.sum())
     if aggregate_sum > 0.0:
         fallback_shares = aggregate_basis / aggregate_sum
@@ -5757,9 +5813,18 @@ def _reconcile_puf_pension_components(
 
 
 def _puf_federal_pension_shares(
-    person: pd.DataFrame, person_puf_mask: np.ndarray, person_weights: np.ndarray
+    person: pd.DataFrame,
+    person_puf_mask: np.ndarray,
+    person_weights: np.ndarray,
+    filers: np.ndarray,
 ) -> np.ndarray:
-    """Keep each person's share in allocation order, including string clone indices."""
+    """Keep each person's share in allocation order, including string clone indices.
+
+    A person with no public pension of their own takes the weighted federal
+    share of the heads' and spouses' public pensions, which ``filers`` marks. A
+    dependent's pension is on their own return and sets no filer's share
+    (microcosm#2105).
+    """
 
     if "taxable_federal_pension_income" not in person:
         return np.zeros(person_puf_mask.sum(), dtype=np.float64)
@@ -5773,10 +5838,14 @@ def _puf_federal_pension_shares(
         public = np.zeros(len(federal), dtype=np.float64)
     federal_values = federal.to_numpy(dtype=np.float64)
     validate_federal_pension(public, federal_values)
-    clone_weights = np.clip(person_weights[person_puf_mask], 0.0, None)
-    weighted_public = (public * clone_weights).sum()
+    filer_weights = np.where(
+        filers[person_puf_mask],
+        np.clip(person_weights[person_puf_mask], 0.0, None),
+        0.0,
+    )
+    weighted_public = (public * filer_weights).sum()
     fallback = (
-        (federal_values * clone_weights).sum() / weighted_public
+        (federal_values * filer_weights).sum() / weighted_public
         if weighted_public > 0.0
         else 0.0
     )

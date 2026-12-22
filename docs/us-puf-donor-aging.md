@@ -111,10 +111,13 @@ not have, or a donor that is aged twice.
 ## The donor-level pin
 
 After placement and sparsification, finalization pins the PUF arm's level
-per carrier to the aged donor's, by sign leg, for every amount output. Social
-Security (four columns), taxable pensions (two) and self-employment income
-with its SSTB share are joint units. The pin runs before the CPS Social
-Security restore (#1178). A leg that the donor lacks goes to zero on the arm.
+per carrier to the aged donor's, by sign leg, for every amount output. A
+donor record is a return, so the arm's amount for a tax unit is what its head
+and spouse hold, or what everybody holds for tuition. The pin neither counts
+nor moves a dependent's own amounts (microcosm#2105). Social Security (four
+columns), taxable pensions (two) and self-employment income with its SSTB
+share are joint units. The pin runs before the CPS Social Security restore
+(#1178). A leg that the donor lacks goes to zero on the arm.
 A leg that the arm lacks stays as it is, and the receipt records it. The
 primary PUF execution config (schema 7) binds the pin's identity, so a pool
 built without the pin does not pass the late-resource check.

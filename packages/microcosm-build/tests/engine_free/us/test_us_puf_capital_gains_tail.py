@@ -348,6 +348,40 @@ def test_tail_recipient_head_gets_person_amounts(roles: tuple[str, str]) -> None
         assert record["tail_person_id"] == head["person_id"]
 
 
+def _candidate_proxies(frame: Frame) -> pd.Series:
+    candidates = tail_module._recipient_candidates(
+        frame, maximum_transfer_weight=1.0, seed=567
+    )
+    return candidates.set_index("recipient_tax_unit_source_id")[
+        ["recipient_agi_proxy", "recipient_agi_band_index"]
+    ]
+
+
+def test_tail_recipient_agi_proxy_adds_up_the_filers() -> None:
+    # Everybody in a unit has the same amounts here, so a dependent who counted
+    # would raise the proxy, and with it the band a donor is matched to.
+    head = _candidate_proxies(_expanded_recipient_frame(("HEAD",)))
+    couple = _candidate_proxies(_expanded_recipient_frame(("HEAD", "SPOUSE")))
+    family = _candidate_proxies(
+        _expanded_recipient_frame(("DEPENDENT", "SPOUSE", "HEAD", "DEPENDENT"))
+    )
+    assert head["recipient_agi_proxy"].tolist() == [51_110.0, 83_820.0, 8_330.0, 13_640]
+    pd.testing.assert_frame_equal(family, couple)
+    assert couple["recipient_agi_proxy"].eq(2.0 * head["recipient_agi_proxy"]).all()
+
+
+def test_tail_recipient_agi_proxy_needs_every_role() -> None:
+    frame = _expanded_recipient_frame()
+    person = frame.table("person")
+    for broken in (
+        person.drop(columns="tax_unit_role_input"),
+        person.assign(tax_unit_role_input="PRIMARY"),
+        person.assign(tax_unit_role_input=None),
+    ):
+        with pytest.raises(ValueError, match=r"tax_unit_role_input.*microcosm#2105"):
+            _candidate_proxies(frame.replace_tables(person=broken))
+
+
 @pytest.mark.parametrize("roles", [("DEPENDENT", "SPOUSE"), ("HEAD", "HEAD")])
 def test_tail_recipient_head_must_be_unique(roles: tuple[str, str]) -> None:
     with pytest.raises(ValueError, match="#2100"):

@@ -7571,6 +7571,12 @@ def test_run_stacked_puf_pass_applies_clone_two_capital_gains_tail() -> None:
     person["tax_unit_role_input"] = np.where(
         person["person_tax_unit_id"].duplicated(keep="last"), "DEPENDENT", "HEAD"
     )
+    # A recipient is matched by its filers' income (microcosm#2105). The head
+    # holds the unit's wages, so a multi-person unit still ranks high enough.
+    unit_wages = person.groupby("person_tax_unit_id")["employment_income_before_lsr"]
+    person["employment_income_before_lsr"] = np.where(
+        person["tax_unit_role_input"].eq("HEAD"), unit_wages.transform("sum"), 0.0
+    )
     for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
         person[column] = 0.0
     tables["person"] = person
