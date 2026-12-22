@@ -2361,6 +2361,11 @@ def _passing_critical_diagnostics(builder) -> tuple[SimpleNamespace, ...]:
             11_644_348.0,
             11_929_445.0,
         ),
+        diagnostic(
+            "irs_soi.ty2023.historic_table_2.us.all.rental_royalty_income_amount",
+            84_957_000_000.0,
+            90_000_000_000.0,
+        ),
         # The SOI Table 1.4 national dollar blanket (microcosm#462) needs at
         # least one Table 1.4 amount row on the surface, within tolerance.
         diagnostic(
@@ -6523,6 +6528,52 @@ def test_builder_critical_gate_matches_publish_role_aliases() -> None:
     assert "total_itemized_deductions_amount@2024" in failures[0]
     assert "relative_error=0.5" in failures[0]
     assert "exceeding 0.15" in failures[0]
+
+
+@pytest.mark.parametrize(
+    ("final_estimate", "passes"),
+    [
+        (264_848_000_000.0, False),
+        (110_000_000_000.0, False),
+        (100_000_000_000.0, True),
+        (60_000_000_000.0, False),
+    ],
+)
+def test_builder_stops_a_national_build_far_off_its_rental_income(
+    final_estimate, passes
+) -> None:
+    """microcosm#2254: a national file passed every check with 3.1 times its
+    rental income target. A worse incumbent doesn't excuse a new miss."""
+
+    builder = _load_builder_module()
+    name = "irs_soi.ty2023.historic_table_2.us.all.rental_royalty_income_amount@2024"
+    target = 84_957_000_000.0
+    row = SimpleNamespace(
+        name=name,
+        target=target,
+        initial_estimate=target,
+        final_estimate=final_estimate,
+        relative_error=(final_estimate - target) / target,
+    )
+
+    failures = builder._release_critical_target_fit_failures(
+        SimpleNamespace(
+            skipped=(),
+            diagnostics=_critical_surface(builder, row),
+            initial_loss=10.0,
+            final_loss=5.0,
+        ),
+        incumbent_diagnostics={
+            name: {"target": target, "final_estimate": 275_819_000_000.0}
+        },
+    )
+
+    if passes:
+        assert failures == []
+    else:
+        (failure,) = failures
+        assert "rental and royalty income less loss" in failure
+        assert "exceeding 0.25" in failure
 
 
 def test_builder_critical_gate_rejects_medical_incumbent_escape() -> None:

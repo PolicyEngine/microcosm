@@ -1,0 +1,1 @@
+A US national release now stops when its rental and royalty income misses the IRS total by more than 25%. Three national files since 27 November passed every check with 2.6 to 3.1 times that total (microcosm#2254). The publication contract holds a release to the same limit.
