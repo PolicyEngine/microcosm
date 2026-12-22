@@ -390,11 +390,11 @@ prints before step 4; it is also in `$RUN/logs/staging_reading.log`:
 - `engine_versions` is the engine the checkout locks. Materialize refuses a
   staging made on another.
 - `gates` lists every gate the summary records, each `true`.
-  `acs_local_snap_asset_predictors_gate` is the newest: R1 draws the ACS
-  rows' bank, bond and stock assets again in a call that reads household
-  SNAP receipt (microcosm#1712), and the summary's
-  `acs_local_snap_asset_predictors` holds that call's receipt, with the
-  liquid-asset shares it records without grading.
+  For `acs_local_snap_asset_predictors_gate`, R1 draws the ACS rows' bank,
+  bond and stock assets again in a call that reads household SNAP receipt
+  (microcosm#1712). The summary's `acs_local_snap_asset_predictors` holds
+  that call's receipt, with the liquid-asset shares it records without
+  grading.
 - `acs_local_tips`, `acs_local_overtime` and `acs_local_auto_loans` are the
   ACS rows' tip income, FLSA overtime premium and car-loan interest, drawn
   from the donor's own models (microcosm#1720). Each lists the cells it

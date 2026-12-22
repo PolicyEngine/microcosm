@@ -232,6 +232,12 @@ sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sy
   numbers. Later steps that read these amounts can also change, including
   weeks unemployed, the car-loan draw and the SSI disability flag in R1,
   then SSI, Medicaid, marketplace and SNAP take-up in R2.
+  Other households can change as well. One national share scales every ACS
+  household's qualified car-loan interest. County support moves a set number
+  of households, and take-up fills set counts. Calibration solves all the
+  weights together. To compare with a file built without this step, first check
+  `acs_local_auto_loans.qualified_share` in the two staging summaries and
+  `minimum_support.moves_sha256` in the two `county_support.json` files.
   Check `acs_local_dependent_income` and `acs_local_dependent_income_gate`
   in the summary. In the full county build, the number of people in
   `under_15_cleared` should be well above zero. Zero means the step
@@ -400,11 +406,14 @@ R2 can run again on a staging R1 has already written:
    `--target-family-loss-multiplier ssa=<value>`, then qa, finalize and
    package: about 3 hours, with no new materialize.
 
-The staging has to come from an R1 with microcosm#1720's staging stages, on
-this commit's engine. The 5 December staging predates both: 25 columns those
-stages fill are null on its ACS rows (`NEVER_DEFAULT_FILLED`), and it ran
-policyengine-us 2.145.3, where this commit runs 2.180.7 (microcosm#1985). So
-the reviewed-fill check of step 2 refuses it on both counts, as materialize
+The staging has to come from an R1 with microcosm#1720's staging stages and
+the dependents' own-answers step, on this commit's engine. Materialize refuses
+an earlier staging, such as the 19 December one.
+
+The 5 December staging also predates microcosm#1720 and this engine: 25 columns
+those stages fill are null on its ACS rows (`NEVER_DEFAULT_FILLED`), and it
+ran policyengine-us 2.145.3, where this commit runs 2.180.7 (microcosm#1985).
+So the reviewed-fill check of step 2 refuses it on both counts, as materialize
 would.
 
 ## 5. The rehearsal, before certification ends (files only)

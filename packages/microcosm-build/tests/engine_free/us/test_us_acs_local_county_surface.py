@@ -1325,6 +1325,10 @@ def _export_county_fixture(module, monkeypatch, run, out_h5, weights):
     # Materialize hashed the fixture's placeholder staging bytes; the H5
     # written above stands for that file, so the run identity names its digest.
     identity["staging_sha256"] = module._sha256(run.args.staging_h5)
+    summary_path = module._staging_summary_path(run.args)
+    summary = json.loads(summary_path.read_text())
+    summary["output"] = {"sha256": identity["staging_sha256"]}
+    summary_path.write_text(json.dumps(summary))
     run.args.out_h5 = out_h5
     module._write_calibrated_artifact(
         run.args,
