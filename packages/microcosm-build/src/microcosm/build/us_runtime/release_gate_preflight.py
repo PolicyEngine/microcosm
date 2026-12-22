@@ -424,32 +424,25 @@ def export_mass_parity_risk_verdict(
     )
 
 
-def smoke_probe_support_verdict(
-    base_frame: Frame,
-    selected_household_ids: np.ndarray,
-    smoke_probes: Sequence[ReformCoverageProbe],
-) -> GateResult:
+def smoke_probe_support_verdict(smoke_probe_support: CheckResult) -> GateResult:
     """The smoke-probe support entry: a probe leaf with no selected support
-    fails it."""
+    fails it. The preflight grades the audit once, before its stage, for this
+    entry and its thin-support one."""
 
     return _verdict(
-        "us_preflight_smoke_probe_support",
-        check_smoke_probe_support(base_frame, selected_household_ids, smoke_probes),
-        fails_on="FAIL",
+        "us_preflight_smoke_probe_support", smoke_probe_support, fails_on="FAIL"
     )
 
 
 def smoke_probe_thin_support_verdict(
-    base_frame: Frame,
-    selected_household_ids: np.ndarray,
-    smoke_probes: Sequence[ReformCoverageProbe],
+    smoke_probe_support: CheckResult,
 ) -> GateResult:
     """The smoke-probe audit's diagnostic entry: thin support, or a net sign
     against the probe's, fails it when no leaf lacks support."""
 
     return _verdict(
         "us_preflight_smoke_probe_thin_support",
-        check_smoke_probe_support(base_frame, selected_household_ids, smoke_probes),
+        smoke_probe_support,
         fails_on="AT_RISK",
     )
 
@@ -1373,10 +1366,12 @@ def run_preflight(
         probe_set = tuple(
             probes if probes is not None else us_release_reform_coverage_probes()
         )
-        evidence["selected_household_ids"] = selected
-        evidence["smoke_probes"] = probe_set
-        # The report lists the audit once; its thin-support entry grades the
-        # same audit's at-risk lines.
+        # The report lists the audit once, and its two entries grade it: the
+        # support entry its failure lines, the thin-support entry its at-risk
+        # lines.
+        evidence["smoke_probe_support"] = check_smoke_probe_support(
+            base_frame, selected, probe_set
+        )
         listed.append("us_preflight_smoke_probe_support")
     else:
         listed.append(

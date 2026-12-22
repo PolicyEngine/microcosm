@@ -22,10 +22,19 @@ from microcosm.build.us_runtime.battery_bindings import (
     us_part_manifest,
 )
 
-__all__ = ["US_POOL_PART", "pool_check_verdicts", "pool_end_verdicts"]
+__all__ = [
+    "US_POOL_PART",
+    "pool_check_verdicts",
+    "pool_end_verdicts",
+    "raise_sealed_end_check_errors",
+]
 
 US_POOL_PART = "pool"
 """The pool's part of ``us/checks.json``."""
+
+#: The end entries whose results the pool's manifest accepts only as their
+#: checks seal them (``GateReport.to_manifest``).
+_SEALED_END_ENTRIES = ("us_pool_stacked_completeness", "us_pool_by_origin_battery")
 
 
 @cache
@@ -82,3 +91,27 @@ def pool_end_verdicts(
     for decided_stage in decided:
         verdicts.update(pool_check_verdicts(decided_stage))
     return verdicts
+
+
+def raise_sealed_end_check_errors(verdicts: Mapping[str, GateResult]) -> None:
+    """End the build with the error of a stacked end check that raised.
+
+    The runner fails the entry of a check that raises with a result of its
+    own, which carries no stacked authority receipt or seal, and the pool's
+    manifest refuses such a completeness or by-origin result. So the build
+    ends with the check's error, as it did before the checks ran as entries;
+    the part's results file records the failed entry.
+
+    Raises:
+        RuntimeError: A sealed end check raised; the message names its entry
+            and its error.
+    """
+
+    for entry_id in _SEALED_END_ENTRIES:
+        verdict = verdicts.get(entry_id)
+        error = None if verdict is None else verdict.details.get("evaluation_error")
+        if isinstance(error, Mapping):
+            raise RuntimeError(
+                f"Pool end check {entry_id!r} raised {error.get('type')}: "
+                f"{error.get('message')}"
+            )

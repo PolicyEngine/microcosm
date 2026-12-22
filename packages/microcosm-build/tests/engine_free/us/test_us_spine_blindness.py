@@ -536,10 +536,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "operator_boundary.py",  # Raw-stage validator; no population treatment.
         "org_wages.py",
         "parity_reference.py",
-        # The pool's checks as stages of its check run (#1585 item 11): runs
-        # the hours-worked and legacy spine agreement checks and renames
-        # their verdicts; no population treatment. Remains subject to the
-        # all-runtime source-identity scan.
+        # The names the pool's records give its check verdicts (#1585 item
+        # 11); no population treatment. Remains subject to the all-runtime
+        # source-identity scan.
         "pool_checks.py",
         # Reviewed held-out population-structure diagnostic over the written
         # H5; no population treatment.

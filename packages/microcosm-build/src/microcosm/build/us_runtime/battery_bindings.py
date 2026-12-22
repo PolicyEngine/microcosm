@@ -197,8 +197,7 @@ class USGateSpec:
             returning at all is a pass and whose ``refusals`` are its
             failures.
         refusals: Exception types a refusal-style check raises to fail; the
-            binding reads one as a failure whose line is its message, as
-            the shadow reads today's.
+            binding reads one as a failure whose line is its message.
         flags: Routed parameter to the tool's argparse destination that
             also sets it per run. The entry declares the parser's default,
             and the battery grades the entry at the declared value.
@@ -989,10 +988,11 @@ def _us_release_check_preflight_specs() -> tuple[USGateSpec, ...]:
     """The checks Route A's release-check preflight
     (``tools/preflight_us_release_gates.py``) runs before a release solve.
 
-    Two take a check the preflight graded before its stage ran: the selection
+    Four take a check the preflight graded before its stage ran: the selection
     carryover, whose mapping also gives the selected households every other
-    check grades, and the SPM composition, whose unreadable inputs mean no
-    evidence rather than a failure.
+    check grades; the smoke-probe audit, which its support and thin-support
+    entries both grade; and the SPM composition, whose unreadable inputs mean
+    no evidence rather than a failure.
     """
 
     return (
@@ -1022,16 +1022,12 @@ def _us_release_check_preflight_specs() -> tuple[USGateSpec, ...]:
         _preflight_spec(
             "us_preflight_smoke_probe_support",
             "smoke_probe_support_verdict",
-            "base_frame",
-            "selected_household_ids",
-            "smoke_probes",
+            "smoke_probe_support",
         ),
         _preflight_spec(
             "us_preflight_smoke_probe_thin_support",
             "smoke_probe_thin_support_verdict",
-            "base_frame",
-            "selected_household_ids",
-            "smoke_probes",
+            "smoke_probe_support",
         ),
         _preflight_spec(
             "us_preflight_spm_composition",

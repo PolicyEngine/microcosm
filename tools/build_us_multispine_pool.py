@@ -218,6 +218,7 @@ from microcosm.build.us_runtime.pool_checks import (
     US_POOL_PART,
     pool_check_verdicts,
     pool_end_verdicts,
+    raise_sealed_end_check_errors,
 )
 from microcosm.build.us_runtime.puf_capital_gains_tail import (
     PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION,
@@ -5424,6 +5425,7 @@ def build_stacked_pool(
     except StageBlockedError as blocked:
         end = blocked
     terminal = pool_end_verdicts(end)
+    raise_sealed_end_check_errors(terminal)
     completeness = terminal["us_pool_stacked_completeness"]
     battery = terminal["us_pool_by_origin_battery"]
     immigration = terminal["us_pool_immigration_composition"]
@@ -7191,10 +7193,21 @@ class _PoolCheckResults:
         document = self.run.save()
         (part,) = document["parts"]
         new = [row for row in part["stages"] if row["stage"] not in self.saved]
-        _atomic_write_json(
-            self.directory / f"{checkpoint_stage}.json",
-            {**document, "parts": [{**part, "stages": new}]},
+        # Written as the runner writes its own files, not through the build
+        # receipts' JSON preparation, so a carried stage holds each outcome as
+        # the run decided it.
+        target = self.directory / f"{checkpoint_stage}.json"
+        temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+        temporary.write_text(
+            json.dumps(
+                {**document, "parts": [{**part, "stages": new}]},
+                indent=2,
+                allow_nan=False,
+            )
+            + "\n",
+            encoding="utf-8",
         )
+        os.replace(temporary, target)
         self.saved.update(row["stage"] for row in new)
         (self.directory / _UNSAVED_CHECK_RESULTS).unlink(missing_ok=True)
 

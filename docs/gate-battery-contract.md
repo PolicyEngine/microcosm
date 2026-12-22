@@ -485,8 +485,9 @@ checks evidence, listed in the order the build reaches them
 (microcosm#2172): 36 `base` stages, 5 `pool` ones, 1 preflight one, 78
 `national` ones, and 29 `local` ones, which are 28 places and
 `local.finalize`.
-A one-entry stage is named for its entry without the `us_<part>_` prefix,
-such as `base.relationship_inputs`. `base.location` holds the block-location
+A one-entry stage is usually named for its entry without the
+`us_<part>_` prefix, such as `base.relationship_inputs`; `pool.immigration`
+is the exception, named for its check. `base.location` holds the block-location
 check and the geography ladder, which the block draw evaluates together and
 the older location rule's places evaluate alone, and `local.package_frame`
 holds the two checks package runs together on the packaged frame.
@@ -494,7 +495,8 @@ holds the two checks package runs together on the packaged frame.
 before it. `national.release_checks` holds the four release checks, which
 read one solve, and `national.end`, the last one, holds the check of the
 written H5. The pool's stages are `pool.location` (the PUMA ladder, and on
-`--location-rule block_v1` the block-location check before it),
+`--location-rule block_v1` the block-location check after it, in the
+check file's order; the pool's receipt lists the block check first),
 `pool.hours_worked` (before the pool's clones are prepared),
 `pool.weights_audit` (after imputation), `pool.immigration` and `pool.end`
 (completeness and the by-origin comparison on the stacked path, the spine
@@ -678,7 +680,10 @@ receipt did: the tool still writes its outputs, records the checks' failures
 by their record names (`us_stacked_completeness`, `us_by_origin_battery`,
 `immigration_composition`, `us_spine_agreement`) and exits 1. A check that
 raises now fails its entry, and the stage stops the pool, rather than the
-exception leaving the tool. The block-location entry applies only on
+exception leaving the tool. The exception is a stacked completeness or
+by-origin check that raises: the pool's manifest accepts their results only
+as the checks seal them, so the build ends with the check's error, and the
+results file records the failed entry. The block-location entry applies only on
 `--location-rule block_v1` (`location_rule_block_v1`); the legacy two-spine
 path (`legacy_two_spine`) runs the spine agreement, and its weights audit
 and hours-worked check, and records its location, immigration, completeness
