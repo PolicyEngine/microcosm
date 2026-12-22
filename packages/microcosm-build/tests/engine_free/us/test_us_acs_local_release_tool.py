@@ -3877,7 +3877,8 @@ def test_calibrated_writer_refuses_public_only_staging(tmp_path, monkeypatch) ->
         "_recorded_aca_take_up",
         "_recorded_snap_take_up",
     ):
-        monkeypatch.setattr(module, name, lambda *a: ({}, None))
+        # Each reader takes the step's --checks mode as a keyword.
+        monkeypatch.setattr(module, name, lambda *arguments, **keywords: ({}, None))
     staging = SimpleNamespace(
         columns=lambda entity: ["taxable_public_pension_income"], close=lambda: None
     )
