@@ -1402,10 +1402,12 @@ def test_restoring_refuses_a_raw_write_into_a_column_it_shares() -> None:
         adapter.restore(_calibrated(prepared))
 
 
-def test_restoring_refuses_a_raw_write_made_before_the_prepared_frame() -> None:
+def test_the_prepared_frame_refuses_a_raw_write_made_before_it() -> None:
     """The adapter records the digests of the columns it shares when it is
-    built, so ``restore`` also refuses a raw write made before
-    ``prepared_frame()``, on a frame whose columns nothing shared before."""
+    built, so ``prepared_frame()``, which compares each column it replaces
+    with a copy, refuses a raw write made before it, on a frame whose columns
+    nothing shared before. A write made after it is ``restore``'s to refuse
+    (``test_restoring_refuses_a_raw_write_into_a_column_it_shares``)."""
 
     from microcosm.build.uk_runtime.national_calibration import (
         CalibrationFrameAdapter,
@@ -1416,7 +1418,7 @@ def test_restoring_refuses_a_raw_write_made_before_the_prepared_frame() -> None:
     np.add.at(adapter.tables["household"]["sda"].to_numpy(), 0, 1.0)
 
     with pytest.raises(SharedColumnChangedError, match="sda"):
-        adapter.restore(_calibrated(adapter.prepared_frame()))
+        adapter.prepared_frame()
 
 
 def test_the_target_adapter_records_the_columns_it_shares_when_built() -> None:
@@ -1455,6 +1457,50 @@ def test_the_target_adapters_frame_shares_the_columns_it_did_not_set() -> None:
         rebuilt.table("household")["probe/measure"], [1.0, 2.0, 3.0]
     )
     assert "probe/measure" not in frame.table("household")
+
+
+def _fragmented_frame(households: int) -> Frame:
+    """:func:`_wide_frame` with each household column in a pandas block of its
+    own, and more than 100 of them, as a table assembled column by column
+    holds its columns."""
+
+    from microcosm.frame import fragmentation_warnings_silenced
+
+    frame = _wide_frame(households)
+    household = frame.table("household")
+    fragmented = household[["household_id"]].copy()
+    with fragmentation_warnings_silenced():
+        for column in household.columns.drop("household_id"):
+            fragmented[column] = household[column].to_numpy()
+        for position in range(110):
+            fragmented[f"household_padding_{position}"] = np.zeros(households)
+    return frame.replace_tables(household=fragmented)
+
+
+def test_the_target_adapter_inserts_columns_into_a_fragmented_frame_quietly() -> None:
+    """The working tables keep the frame's blocks, so inserting a column into
+    a table of more than 100 blocks raises pandas' "highly fragmented"
+    warning unless the adapter silences it; the deep copies the adapter held
+    before had their blocks merged and never raised it."""
+
+    import warnings
+
+    from microcosm.build.target_materialization import inject_measure_inputs
+    from microcosm.build.uk_runtime.ledger_targets import UKFrameTargetAdapter
+    from test_support.microcosm_frame.table_layouts import block_layout
+
+    adapter = UKFrameTargetAdapter(_fragmented_frame(20))
+    assert len(block_layout(adapter.tables["household"])) > 100
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", pd.errors.PerformanceWarning)
+        adapter.set_column("household", "probe/measure", np.arange(20, dtype=float))
+        inject_measure_inputs(adapter, {("household", "probe_input"): np.ones(20)})
+
+    assert list(adapter.tables["household"].columns[-2:]) == [
+        "probe/measure",
+        "probe_input",
+    ]
 
 
 def test_the_prepared_frame_keeps_the_block_layout_of_a_deep_copy() -> None:
