@@ -382,7 +382,7 @@ def _local_area_case(mode, tmp_path, monkeypatch) -> None:
     """Each step's exit code and the check results each step writes.
 
     What finalize and package write in each mode (the summary that is not
-    simulation_ready, the gate report and the release directory) is tested
+    simulation_ready, ``gate_summary.json`` and the release directory) is tested
     on the tool's finalize and package fixtures, in
     ``test_us_acs_local_release_tool.py``
     (``test_each_checks_mode_through_finalize_and_package``)."""

@@ -8879,9 +8879,10 @@ def test_finalize_report_round_trips_into_package(tmp_path, monkeypatch) -> None
     )
 
 
-def _refuse_failed_gates_as_the_contract_does(monkeypatch) -> None:
-    """The release contract's own refusal of a release whose gate summary
-    records a gate that did not pass, in place of the passing stand-in."""
+def _refuse_failed_results_as_the_contract_does(monkeypatch) -> None:
+    """The release contract's own refusal of a release whose
+    ``gate_summary.json`` records a result that did not pass, in place of the
+    passing stand-in."""
 
     from microcosm.data import contract
 
@@ -8904,7 +8905,8 @@ def test_each_checks_mode_through_finalize_and_package(
     """``--checks`` on finalize and package, with the ESI premium anchor red.
 
     ``enforce``: finalize stops on it, as before the option, and package
-    refuses the summary. ``report``: finalize records it in the gate report,
+    refuses the summary. ``report``: finalize records it in
+    ``gate_summary.json``,
     writes a summary that is not simulation_ready and names it, and ends;
     package writes the release directory, which the release contract refuses,
     and ends without the record of its checks or ``package_result.json``.
@@ -8940,7 +8942,7 @@ def test_each_checks_mode_through_finalize_and_package(
         (args.checkpoint_dir / name).write_text(json.dumps(value))
     _patch_finalize_collaborators(module, monkeypatch, identity=False)
     _stub_esi_premium_gates(module, monkeypatch, anchor=("invented: off the anchor",))
-    _refuse_failed_gates_as_the_contract_does(monkeypatch)
+    _refuse_failed_results_as_the_contract_does(monkeypatch)
 
     if mode == "enforce":
         with pytest.raises(SystemExit, match=r"\[us_local_esi_premiums_anchor\]"):
@@ -12247,13 +12249,13 @@ def test_finalize_hard_fails_on_a_red_esi_premium_gate(
     assert report["gates"]["input_coverage"]["passed"] is False
 
 
-def test_finalize_under_checks_report_records_a_red_esi_premium_gate(
+def test_finalize_under_checks_report_records_a_red_esi_premium_verdict(
     tmp_path, monkeypatch, esi_lane_frame
 ) -> None:
     """Under ``--checks report`` the check run records the red ESI premium
     anchor and every other failed entry, and does not stop finalize; a check
     this code decides (``consumer_ready``, red on this fixture's evidence)
-    still stops it, after the summary and the gate report are written."""
+    still stops it, after the summary and ``gate_summary.json`` are written."""
 
     module = _load_tool_module()
     args = _finalize_args(module, tmp_path, "--checks", "report")
@@ -12440,8 +12442,9 @@ def _sibling_refusal(name: str) -> str:
 
 
 def _bound_verdict_refusal(name: str) -> str:
-    """The text a bound finalize gate refuses with under ``--checks report``
-    or ``skip``, where a failed verdict packages."""
+    """The text package refuses a finalize result with that is missing or
+    bound to other bytes, under ``--checks report`` or ``skip``, where a failed
+    result packages."""
 
     return f"Packaging requires a present {name} verdict bound to the packaged H5"
 
@@ -12457,7 +12460,8 @@ _ESI_VERDICT_STATES = {
 @pytest.mark.parametrize(
     ("state", "mode", "match"),
     [
-        # Enforcing, the gates are held as every other finalize gate is.
+        # Enforcing, package holds both results as it holds every other
+        # finalize result.
         *(
             (state, "enforce", _sibling_refusal(name))
             for state, name in _ESI_VERDICT_STATES.items()
@@ -12558,8 +12562,8 @@ def test_package_ships_a_red_esi_premium_verdict_only_under_report_or_skip(
 
 
 #: The finalize results package requires bound to the bytes it packages,
-#: by their names in the gate summary.
-_PACKAGE_BOUND_FINALIZE_GATES = (
+#: by their names in ``gate_summary.json``.
+_PACKAGE_BOUND_FINALIZE_RESULTS = (
     "hours_worked_signal",
     "acs_local_take_up_signal",
     "acs_local_immigration_signal",
@@ -12575,7 +12579,7 @@ _PACKAGE_BOUND_FINALIZE_GATES = (
 )
 
 
-@pytest.mark.parametrize("name", _PACKAGE_BOUND_FINALIZE_GATES)
+@pytest.mark.parametrize("name", _PACKAGE_BOUND_FINALIZE_RESULTS)
 def test_package_under_checks_report_takes_a_failed_finalize_verdict_only_if_bound(
     tmp_path: Path, monkeypatch, name
 ) -> None:

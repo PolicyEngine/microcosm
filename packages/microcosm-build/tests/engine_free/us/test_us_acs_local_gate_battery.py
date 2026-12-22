@@ -469,7 +469,7 @@ def test_checks_report_records_an_esi_failure_and_goes_on(
 def test_each_step_runs_its_checks_in_its_own_mode(tmp_path, monkeypatch, acs) -> None:
     # Finalize ran under --checks report and went on past the failed ESI
     # check; a package run that enforces stops on the stages finalize saved,
-    # as its own check of the gate summary does.
+    # as its own check of gate_summary.json does.
     stand_in_gates(monkeypatch, "local", acs, failing={"us_local_esi_premiums_signal"})
     reporting = _args(tmp_path, checks="report")
     for step in ("materialize", "calibrate", "finalize"):
