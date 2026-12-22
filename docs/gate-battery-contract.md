@@ -679,11 +679,12 @@ before. A blocking end stage marks the pool not ready, as its end checks'
 receipt did: the tool still writes its outputs, records the checks' failures
 by their record names (`us_stacked_completeness`, `us_by_origin_battery`,
 `immigration_composition`, `us_spine_agreement`) and exits 1. A check that
-raises now fails its entry, and the stage stops the pool, rather than the
-exception leaving the tool. The exception is a stacked completeness or
-by-origin check that raises: the pool's manifest accepts their results only
-as the checks seal them, so the build ends with the check's error, and the
-results file records the failed entry. The block-location entry applies only on
+raises now fails its entry, rather than the exception leaving the tool,
+and its stage then stops the pool or marks it not ready as above. The
+exception is a stacked completeness or by-origin check that raises: the
+pool's manifest accepts their results only as the checks seal them, so the
+build ends with a `RuntimeError` naming the check and its error's type and
+message, and the results file records the failed entry. The block-location entry applies only on
 `--location-rule block_v1` (`location_rule_block_v1`); the legacy two-spine
 path (`legacy_two_spine`) runs the spine agreement, and its weights audit
 and hours-worked check, and records its location, immigration, completeness

@@ -4309,8 +4309,8 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # the tools' checks ran one stage at a time (microcosm#2172).
         # Still 90 when the pool's checks ran one stage at a time too: the
         # module that compared the pool's verdicts with the shared checks'
-        # went, and pool_checks.py, which runs the stages the pool's runtime
-        # functions take as arguments, came.
+        # went, and pool_checks.py, which gives the stages' results the
+        # record names the pool's receipts use, came.
         assert len(runtime_graph) == 90, (
             f"{tool.name} must reach the pinned 90-module runtime graph; "
             f"reached {len(runtime_graph)}"
