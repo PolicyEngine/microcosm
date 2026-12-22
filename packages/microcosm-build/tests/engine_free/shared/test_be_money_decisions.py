@@ -105,8 +105,8 @@ def _whole_year(year):
     return f"{year}-01-01", f"{year}-12-31"
 
 
-def _file_problems(held, records):
-    """Compare the no-ageing file with its record."""
+def _file_problems(money, held, records):
+    """Compare the no-ageing file with its record and with the main file."""
     name = f"{_HELD}.json"
     rows = [row for row in records["files"] if row["file"] == name]
     if len(rows) != 1 or len(records["files"]) != 1:
@@ -123,10 +123,15 @@ def _file_problems(held, records):
     label = f"session_decision_{records['decided_on']}"
     texts = [
         held["description"],
+        # The status puts a colon after the date.
+        held["status"].replace(f"{label}: ", f"{label}, ", 1).replace(". ", ": ", 1),
         *(entry["reason"] for entry in held["index_family_factors"].values()),
     ]
     if any(_labelled(text, label) != row["choices"] for text in texts):
         problems.append(f"{name}: other choices or date")
+    # Both files convert the same donor year at the same rate.
+    if held["notes"] != money["notes"]:
+        problems.append(f"{name}: other notes")
     return problems
 
 
@@ -204,7 +209,7 @@ def _left_out_problems(money, records):
 def record_problems(money, aging, records, held):
     """Every way the packaged money files and their decision records disagree."""
     problems = [
-        *_file_problems(held, records),
+        *_file_problems(money, held, records),
         *_status_problems(money, records),
         *_validity_problems(aging, records),
         *_left_out_problems(money, records),
@@ -254,6 +259,8 @@ def record_problems(money, aging, records, held):
                 problems.append(f"{name}: wrong label")
             elif cited != row["choices"]:
                 problems.append(f"{name}: other choices")
+            if row["columns"] != [".".join(path[1:])]:
+                problems.append(f"{name}: other columns")
             continue
         if path[0] != "index_family_factors":
             continue
@@ -309,6 +316,9 @@ def test_every_money_choice_has_its_decision_record():
     assert opened == [
         {"card": "d4552", "who": "Max"},
         {"card": "d4553", "who": "Max"},
+    ]
+    assert [row["column"] for row in records["left_out"]] == [
+        "person.public_pension_income"
     ]
     validity = records["factor_validity"]
     (factor,) = [
@@ -485,6 +495,16 @@ def _sensitivity_renamed_everywhere(money, aging, records):
             row["sensitivity"] = "other_run"
 
 
+def _pay_record_names_rental_income(money, aging, records):
+    pay = _record(records, "quantile_mapped", "person", "employment_income")
+    pay["columns"] = ["person.rental_income"]
+
+
+def _principal_record_names_interest(money, aging, records):
+    row = _record(records, "pending", "household", "mortgage_principal")
+    row["columns"] = ["household.mortgage_interest"]
+
+
 def _drop_file_record(money, aging, records):
     records["files"].clear()
 
@@ -574,6 +594,14 @@ _HELD_FILE = "money_normalization_hold_fixed.json"
             "index_family_factors.pensions: another sensitivity",
         ),
         (_sensitivity_renamed_everywhere, f"{_HELD_FILE}: another sensitivity"),
+        (
+            _pay_record_names_rental_income,
+            "quantile_mapped.person.employment_income: other columns",
+        ),
+        (
+            _principal_record_names_interest,
+            "pending.household.mortgage_principal: other columns",
+        ),
         (_drop_file_record, f"{_HELD_FILE}: needs the one file record"),
         (_file_record_names_another_file, f"{_HELD_FILE}: needs the one file record"),
         (_file_record_cites_m11, f"{_HELD_FILE}: other choices or date"),
@@ -583,6 +611,22 @@ def test_a_changed_choice_is_caught(change, problem):
     money, aging, records, held = _parts()
     change(money, aging, records)
     assert problem in record_problems(money, aging, records, held)
+
+
+@pytest.mark.parametrize(
+    ("field", "old", "new", "problem"),
+    [
+        ("status", "choice M12", "choice M11", "other choices or date"),
+        ("status", "2026-12-22", "2026-12-21", "other choices or date"),
+        ("description", "choice M12", "choice M11", "other choices or date"),
+        ("notes", "(choice M13)", "(choice M12)", "other notes"),
+    ],
+)
+def test_a_changed_no_ageing_file_is_caught(field, old, new, problem):
+    money, aging, records, held = _parts()
+    assert old in held[field]
+    held[field] = held[field].replace(old, new)
+    assert f"{_HELD_FILE}: {problem}" in record_problems(money, aging, records, held)
 
 
 def test_the_no_ageing_file_differs_only_in_ageing():
