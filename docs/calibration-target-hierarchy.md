@@ -88,8 +88,8 @@ metadata, not hints for constructing display text.
   from `layout.groupby_ordinal`: the value's position, from 0, among the
   source table's rows, so a reader can list the values in the source's order
   (FSA's debt-size bands from "Less than 5K" to "200K+") rather than by
-  label. Every selected fact must come from the same table row
-  (`layout.groupby_value_id`) and give the same ordinal; otherwise, and for a
+  label. Every fact that supplies the hierarchy must come from the same table
+  row (`layout.groupby_value_id`) and give the same ordinal; otherwise, and for a
   Microcosm-derived fact (`microcosm.derived_fact.*`), the value has no rank.
   Chronicle gives the remaining dimensions' values no position, so they have
   none either.

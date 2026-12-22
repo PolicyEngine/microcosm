@@ -1571,6 +1571,46 @@ def test_debt_redraws_legacy_balances_and_reuses_the_rule_after_h5(tmp_path) -> 
     assert draw(constant) is not constant
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"reference_person": "oldest_adult"},
+        {"partnered": "married_spouse"},
+        {"children": "of_reference"},
+        {"income_unit": "household"},
+    ],
+    ids=lambda change: next(iter(change)),
+)
+def test_debt_redraws_when_any_part_of_its_definition_changes(change) -> None:
+    frame = _us_frame(
+        pd.DataFrame.from_records(
+            [row for number in range(1, 9) for row in _roommate_household(number)]
+        )
+    )
+    donor = _all_borrowing_donor().assign(
+        head_own_share=0.5,
+        spouse_own_share=0.0,
+        child_own_share=0.0,
+        parent_plus_share=0.5,
+    )
+
+    def draw(frame, **definition):
+        return with_us_scf_education_debt_inputs(
+            frame,
+            seed=6,
+            time_period=TIME_PERIOD,
+            scf_education_debt_donor=donor,
+            n_estimators=2,
+            definition=education_debt.RecipientDefinition(**definition),
+        )
+
+    current = draw(frame)
+    assert draw(current) is current
+    changed = draw(current, **change)
+    assert changed is not current
+    assert draw(changed, **change) is changed
+
+
 @pytest.mark.parametrize("head_line", [None, 1, 2])
 @pytest.mark.parametrize(
     ("couple", "reference_line"),
