@@ -240,8 +240,10 @@ def _graph_problems(spec):
         # The filters' node takes no digest of its file.
         if place != _FILTERS and digest != {**whole, "encoding": "sha256"}:
             yield f"{place}_sha256"
+    # The filters' file is pinned too, but it holds no reference rows.
+    row_files = _GRAPH_READS.keys() - {_FILTERS}
     for place, value in params.items():
-        if place not in _GRAPH_READS and _holds_rows(spec, value):
+        if place not in row_files and _holds_rows(spec, value):
             yield place
     if ENTITLEMENT_RESOURCE in spec["resources"]:
         yield ENTITLEMENT_RESOURCE
@@ -661,6 +663,11 @@ def test_packaged_records_hold_up(decided):
     ]
     for group in decided["decisions"]:
         assert group["decision"]["scope"] == group["card_row"]
+    # Only the population cells moved with the policy year.
+    assert [
+        (group.get("policy_year_decision") or {}).get("id")
+        for group in decided["decisions"]
+    ] == ["d4540", None, None]
 
 
 def test_listed_digests_match_the_facts_the_feed_resolved(spec, decided):
@@ -709,17 +716,19 @@ def test_invented_status_is_refused(spec, decided, status):
 
 
 @pytest.mark.parametrize(
-    "name",
+    ("resource", "name"),
     [
-        "onss_worker_personal_contributions",
-        "onem_complete_unemployment_recipients",
-        "fpb_unemployment_benefit_expenditure",
-        "fpb_grapa_expenditure",
+        ("target_references", "onem_complete_unemployment_recipients"),
+        ("target_references", "fpb_unemployment_benefit_expenditure"),
+        ("target_references", "fpb_grapa_expenditure"),
+        ("holdout_references", "onss_worker_personal_contributions"),
+        ("holdout_references", "nbb_household_gross_disposable_income"),
+        ("diagnostic_references", "fpb_gross_wages_and_salaries"),
     ],
 )
-def test_undecided_target_switched_on_is_refused(spec, decided, name):
-    _switch_on(spec, "target_references", name)
-    assert undecided(spec, decided) == [("unlisted", f"target_references.{name}")]
+def test_undecided_row_switched_on_is_refused(spec, decided, resource, name):
+    _switch_on(spec, resource, name)
+    assert undecided(spec, decided) == [("unlisted", f"{resource}.{name}")]
 
 
 @pytest.mark.parametrize("status", [None, ""], ids=["missing", "empty"])
@@ -831,6 +840,12 @@ def test_node_cannot_carry_its_own_filters(spec, decided):
         first["predicates"],
     )
     _node_params(spec, "be.targets.prepare")["bindings"] = _text_of(bindings)
+    assert undecided(spec, decided) == [("graph", _FILTERS)]
+
+
+def test_filter_file_cannot_hold_rows(spec, decided):
+    bindings = spec["resources"]["calibration_bindings"]
+    bindings["provenance"] = {"mass": _next_year_mass(spec)}
     assert undecided(spec, decided) == [("graph", _FILTERS)]
 
 
@@ -1147,7 +1162,7 @@ def test_unselected_profile_cannot_set_a_status(spec, decided):
     [
         pytest.param(None, [], id="rewrite"),
         pytest.param(
-            {"policy_year_decision": "d4540"},
+            {"policy_year_decision": "d9999"},
             [
                 ("policy_year", f"target_references.{POPULATION}"),
                 ("profile_metadata", "probe.on.policy_year_decision"),
@@ -1193,10 +1208,13 @@ def test_policy_year_decision_must_match_the_list(
     group = _group(decided, "target_references")
     names = [row["name"] for row in group["rows"]]
     assert len(names) == 18
-    if on_rows is not None:
-        for name in names:
-            metadata = _row(spec, "target_references", name)["metadata"]
+    # The package and the list both name d4540, so each case sets both sides.
+    for name in names:
+        metadata = _row(spec, "target_references", name)["metadata"]
+        assert metadata.pop("policy_year_decision") == "d4540"
+        if on_rows is not None:
             metadata["policy_year_decision"] = on_rows
+    assert group.pop("policy_year_decision")["id"] == "d4540"
     if on_list is not None:
         group["policy_year_decision"] = {**_YEAR_RECORD, "id": on_list}
     assert undecided(spec, decided) == (

@@ -12,7 +12,7 @@
       "income_column": "statbel_net_taxable_income_proxy_v1_cents",
       "universe_column": "statbel_net_taxable_income_proxy_v1_universe_status",
       "source_period": 2023,
-      "target_period": 2026,
+      "target_period": 2025,
       "positive_band_closure": "left",
       "nil_band": "present",
       "negative_income_policy": "floor_zero",

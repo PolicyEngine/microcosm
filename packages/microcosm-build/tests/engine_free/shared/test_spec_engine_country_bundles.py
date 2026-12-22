@@ -42,7 +42,7 @@ _TEST_PATHS = paths_for("microcosm-build")
         ),
         (
             "be",
-            2026,
+            2025,
             {
                 "household.commune_nis",
                 "household.community_code",
@@ -275,6 +275,7 @@ def test_be_generation_zero_views_still_come_from_the_country_spec_seam() -> Non
         "calibration_settings.json",
         "chronicle_feed.json",
         "concept_mapping.json",
+        "diagnostic_references.json",
         "donor_profile.json",
         "checks.json",
         "geography_assignment.json",
