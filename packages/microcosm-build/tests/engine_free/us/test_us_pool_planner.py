@@ -1291,9 +1291,12 @@ LOCAL_AREA_STAGE_NAMES = (
     "materialize_chunks",
     "december_ssi_amounts",
     "medicaid_eligibility",
+    "aca_source_inputs",
     "snap_eligibility",
 )
-#: The local-area stages of the take-up steps' engine runs.
+#: The local-area stages of the take-up steps' engine runs, named as the
+#: national build names its runs of the same pass (tracker tasks 3.1 · 2 and
+#: 3.1 · 5).
 LOCAL_AREA_TAKE_UP_STAGE_NAMES = LOCAL_AREA_STAGE_NAMES[1:]
 
 
@@ -1306,16 +1309,16 @@ def _local_parent(footprint: int | None = 20 * GIB) -> ParentAtStart:
 
 def test_the_local_area_build_s_stages_plan_when_they_start() -> None:
     """The shared planner plans the pools of the local-area release build's
-    ``materialize`` stage when each starts: the matrix chunks, the SSI and
-    Medicaid take-up step's engine runs, and the SNAP take-up step's
-    (microcosm#1712 part B), named as the national build names its runs of
-    the same pass. They read ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``,
-    replace a worker after two units, and with no room for one worker run
-    in the build process. Until a build measures them, a chunk worker is
-    planned at post-export scoring's 6 GiB and 8 GiB, a take-up worker at
-    6 GiB and 16 GiB. They are kept apart from ``POOLED_STAGES`` and from
-    ``STAGES_PLANNED_WHEN_THEY_START``, where the take-up stages' names are
-    the national input runs'."""
+    ``materialize`` stage when each starts: the matrix chunks, and the
+    take-up steps' engine runs (the SSI and Medicaid step's, the ACA step's
+    since tracker task 3.1 · 5, and the SNAP step's, microcosm#1712 part B),
+    named as the national build names its runs of the same pass. They read
+    ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, replace a worker after two
+    units, and with no room for one worker run in the build process. Until a
+    build measures them, a chunk worker is planned at post-export scoring's
+    6 GiB and 8 GiB, a take-up worker at 6 GiB and 16 GiB. They are kept
+    apart from ``POOLED_STAGES`` and from ``STAGES_PLANNED_WHEN_THEY_START``,
+    where the take-up stages' names are the national input runs'."""
     local_area_stages = pool_planner.LOCAL_AREA_STAGES
     assert "LOCAL_AREA_STAGES" in pool_planner.__all__
     assert tuple(local_area_stages) == LOCAL_AREA_STAGE_NAMES
@@ -1346,6 +1349,9 @@ def test_the_local_area_build_s_stages_plan_when_they_start() -> None:
         }
         assert take_up.unit_name == "household batch"
         assert take_up != INPUT_RUN_STAGES[name]
+    assert local_area_stages["aca_source_inputs"].description == (
+        "the local-area ACA source-input run"
+    )
     # One setting for them all, named as the materialize stage names it.
     with pytest.raises(
         PoolPlanError,
@@ -1361,13 +1367,26 @@ def test_the_local_area_build_s_stages_plan_when_they_start() -> None:
         )
 
 
-def test_a_local_area_take_up_run_is_planned_from_the_build_process_then() -> None:
+@pytest.mark.parametrize(
+    ("name", "run_label"),
+    [
+        ("december_ssi_amounts", "The local-area December SSI run"),
+        ("medicaid_eligibility", "The local-area Medicaid eligibility run"),
+        ("aca_source_inputs", "The local-area ACA source-input run"),
+        ("snap_eligibility", "The local-area SNAP eligibility run"),
+    ],
+)
+def test_a_local_area_take_up_run_is_planned_from_the_build_process_then(
+    name, run_label
+) -> None:
     """On the 128 GiB, 18-core build Mac the budget is 96 GiB. With the build
     process at 20 GiB and 1 GiB for the run's results, 75 GiB remain: four
     take-up workers of 16 GiB for batches of 40,000 households, each capped
     at a quarter of 75 GiB and replaced after two batches. With 4 cores, the
-    cores bound the count at three."""
-    stage = pool_planner.LOCAL_AREA_STAGES["december_ssi_amounts"]
+    cores bound the count at three. Each take-up run, the ACA step's since
+    tracker task 3.1 · 5, is planned so."""
+    assert name in LOCAL_AREA_TAKE_UP_STAGE_NAMES
+    stage = pool_planner.LOCAL_AREA_STAGES[name]
     plan = _plan_at_start(
         128 * GIB,
         18,
@@ -1387,12 +1406,12 @@ def test_a_local_area_take_up_run_is_planned_from_the_build_process_then() -> No
         planned_worker_peak_bytes=16 * GIB,
     )
     record = plan.record()
-    assert record["stage"] == "december_ssi_amounts"
+    assert record["stage"] == name
     assert record["maximum_batch_size"] == 40_000
     assert record["max_units_per_worker"] == 2
     line = plan.describe()
     assert line.startswith(
-        "The local-area December SSI run: 9 household batches on up to 4 pool "
+        f"{run_label}: 9 household batches on up to 4 pool "
         "workers (planner; 18 usable core(s), 128.00 GiB of memory)."
     )
     assert "replaced after 2 household batches" in line

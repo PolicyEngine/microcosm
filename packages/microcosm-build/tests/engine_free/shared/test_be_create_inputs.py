@@ -385,14 +385,14 @@ def test_transport_inputs_donor_is_the_source_stage_pin():
     pinned = _document("source_stages.json")["stages"][0]["artifacts"][0]
     assert set(donor) == set(pinned)
     for key in sorted(set(pinned) - {"integrity_note"}):
-        # Type too: 462915783.0 equals 462915783, but the donor reader wants an int.
+        # Type too: 2594251268.0 equals 2594251268, but the donor reader wants an int.
         assert donor[key] == pinned[key], key
         assert type(donor[key]) is type(pinned[key]), key
     # CREATE and the donor receipt read these four values.
     assert donor["sha256"] == (
-        "48b9d479fb4fd1c3537f9383ce4697d130b6f618658409d74f6233c43b994c7e"
+        "e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864"
     )
-    assert donor["size_bytes"] == 462915783
+    assert donor["size_bytes"] == 2594251268
     assert "source_stages.json" in donor["integrity_note"]
 
 
@@ -416,7 +416,8 @@ def test_create_selects_the_adopted_be_mc8_donor_profile():
         "donor_sha256": pinned["sha256"],
         "choices": {
             "assisted_renter_tenure": "rented_public_authority",
-            "blank_full_time_study": "read_false",
+            # BE-MC8 allows read_false for the earlier donor 48b9d479 only.
+            "blank_full_time_study": "refuse",
             "housing_cost_contradicting_tenure": "tenure_wins",
             "school_enrollment_college": "tertiary",
             "school_enrollment_high_school": "upper_secondary",

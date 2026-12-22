@@ -414,13 +414,13 @@ def _run_materialize(
     real code. ``seen`` collects the frame materialize hands to the SSI and
     Medicaid step; ``replacement`` replaces that frame for every later step;
     ``stop_after_draw`` is called with that frame and then stops the run.
-    The stage saves its gate battery outcomes in the checkpoint's
-    ``gate_battery`` folder when it completes. ``workers`` is the stage's
+    The step saves its check results in the checkpoint's
+    ``check_results`` folder when it completes. ``workers`` is the step's
     ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, if not
     ``None``; ``materialize_calls`` collects the options the stage hands
     the engine pass, and ``take_up_calls`` those it hands the SSI and
-    Medicaid step and the SNAP step, by step. ``report_pool`` is handed to
-    ``do_materialize``.
+    Medicaid step, the ACA step and the SNAP step, by step. ``report_pool``
+    is handed to ``do_materialize``.
     """
 
     directory = staging.parent
@@ -507,14 +507,13 @@ def _run_materialize(
     # microcosm#1720: likewise the ACA take-up stage, which follows the SSI
     # and Medicaid step and hands its frame on unchanged here.
     monkeypatch.setattr(module, "acs_local_aca_take_up_targets", lambda *_a, **_k: {})
-    monkeypatch.setattr(
-        module,
-        "_with_local_aca_take_up",
-        lambda frame, *, seed, **_k: (
-            frame,
-            {"seed": seed, "assigned_sha256": _frame_digest(frame)},
-        ),
-    )
+
+    def aca_step(frame, *, seed, **options):
+        if take_up_calls is not None:
+            take_up_calls["aca"] = options
+        return frame, {"seed": seed, "assigned_sha256": _frame_digest(frame)}
+
+    monkeypatch.setattr(module, "_with_local_aca_take_up", aca_step)
     monkeypatch.setattr(module, "_write_aca_take_up", write_ssi_medicaid_assignment)
     # microcosm#1712 part B: likewise the SNAP take-up stage, which follows
     # the ACA stage and hands its frame on unchanged here.
@@ -758,7 +757,7 @@ def test_sampled_materialize_never_loads_the_whole_staging_frame(
     assert whole_loads == []
 
 
-#: The gate battery entries of materialize's two checks on the staging frame.
+#: The entries of materialize's two checks on the staging frame.
 _STAGING_CHECKS = (
     "us_local_hours_materialize",
     "us_local_self_employment_identity_materialize",
@@ -768,20 +767,23 @@ _STAGING_CHECKS = (
 def test_sampled_materialize_grades_its_staging_checks_as_full_size_does(
     module, monkeypatch, tmp_path, small_staging
 ) -> None:
-    """The hours and self-employment checks are gate battery entries
-    (microcosm#1585 item 11), graded on the frame before the draw. On the
-    column subset a reduced-size run loads, the battery records the outcomes
-    it records on the whole frame, and neither fails closed."""
+    """The hours and self-employment checks are stages of the step's check
+    run (microcosm#2172), graded on the frame before the draw. On the column
+    subset a reduced-size run loads, the run records the outcomes it records
+    on the whole frame, and neither fails closed."""
 
     saved = {}
     for fraction in (0.10, 1.0):
         checkpoint_dir = tmp_path / f"checkpoint_{fraction}"
         _run_materialize(module, monkeypatch, small_staging, checkpoint_dir, fraction)
-        outcomes = json.loads(
-            (checkpoint_dir / "gate_battery" / "materialize.outcomes.json").read_text()
-        )["outcomes"]
+        (part,) = json.loads(
+            (checkpoint_dir / "check_results" / "materialize.json").read_text()
+        )["parts"]
         saved[fraction] = {
-            row["id"]: row for row in outcomes if row["id"] in _STAGING_CHECKS
+            outcome["entry"]: outcome
+            for stage in part["stages"]
+            for outcome in stage["outcomes"]
+            if outcome["entry"] in _STAGING_CHECKS
         }
     assert set(saved[0.10]) == set(_STAGING_CHECKS)
     assert {row["status"] for row in saved[0.10].values()} == {"passed"}
@@ -1117,21 +1119,22 @@ def test_materialize_plans_its_pools_when_they_start_and_records_the_plan(
     assert record["figures"]["sample_fraction"] == 0.10
 
 
-def test_each_take_up_step_gets_the_planning_request_and_the_pool_reporter(
+def test_the_take_up_steps_get_one_context_with_the_planning_request(
     module, monkeypatch, tmp_path, small_staging
 ) -> None:
-    """Tracker task 3.1 · 2: the SSI and Medicaid step and the SNAP step
-    (microcosm#1712 part B) are each handed the materialize stage's one
-    request to plan their engine runs' pools and the stage's ``report_pool``,
-    so every local-area pool is planned by the shared planner and reports
-    under ``pool_records``."""
+    """Tracker tasks 3.1 · 2 and 3.1 · 5: the SSI and Medicaid step, the ACA
+    step and the SNAP step (microcosm#1712 part B) are handed one context for
+    their engine runs, which holds the materialize stage's one request to
+    plan its pools, the stage's ``report_pool``, its staging summary and its
+    ``--hh-chunk``, so every local-area pool is planned by the shared planner
+    and reports under ``pool_records``."""
 
     take_up_calls: dict = {}
 
     def report_pool(stage_name: str, record: dict) -> None:
         raise AssertionError("the stand-in steps run no pool")
 
-    _run_materialize(
+    args = _run_materialize(
         module,
         monkeypatch,
         small_staging,
@@ -1142,28 +1145,34 @@ def test_each_take_up_step_gets_the_planning_request_and_the_pool_reporter(
         report_pool=report_pool,
     )
 
-    assert set(take_up_calls) == {"ssi_medicaid", "snap"}
-    planning = take_up_calls["ssi_medicaid"]["workers"]
-    assert isinstance(planning, module._LocalPoolPlanning)
-    assert take_up_calls["snap"]["workers"] is planning
+    assert list(take_up_calls) == ["ssi_medicaid", "aca", "snap"]
+    engine = take_up_calls["ssi_medicaid"]["engine"]
     for step, options in take_up_calls.items():
-        assert options["report_pool"] is report_pool, step
+        assert options["engine"] is engine, step
+        assert set(options) == {"targets", "engine"}, step
+    assert isinstance(engine.workers, module._LocalPoolPlanning)
+    assert engine.report_pool is report_pool
+    assert engine.hh_chunk == args.hh_chunk
+    assert engine.summary_path == small_staging.with_suffix(".summary.json")
 
 
 def test_materialize_removes_the_batch_directories_a_killed_run_left(
     module, monkeypatch, tmp_path, small_staging, capsys
 ) -> None:
-    """The SSI and Medicaid step, the SNAP step and the engine pass each write
-    their batch files in new directories in the checkpoint folder and remove
-    them when they return or raise; a run killed before that leaves them.
-    Before its first step writes any, ``do_materialize`` removes every
-    directory in the checkpoint folder whose name starts as theirs do, and
-    prints each, including the fixed directories that runs before tracker
-    task 3.1 · 4a wrote. Files of those names and other directories stay."""
+    """The take-up steps' runs and the engine pass each write their batch
+    files in a new directory in the checkpoint folder and remove it when they
+    return or raise; a run killed before that leaves it. Before its first
+    step writes any, ``do_materialize`` removes every directory in the
+    checkpoint folder whose name starts as theirs do, and prints each,
+    including the fixed directories that runs before tracker task 3.1 · 4a
+    wrote and the take-up directories of runs before tracker task 3.1 · 5,
+    the SSI and Medicaid step's and the SNAP step's. Files of those names and
+    other directories stay."""
 
     checkpoint = tmp_path / "checkpoint"
     checkpoint.mkdir()
     left = [
+        checkpoint / "take_up_batchesq1w2e3r4",
         checkpoint / "ssi_medicaid_take_up_batches",
         checkpoint / "ssi_medicaid_take_up_batches4kq2z_0d",
         checkpoint / "snap_take_up_batches",
@@ -1199,12 +1208,17 @@ def test_materialize_removes_the_batch_directories_a_killed_run_left(
         assert f"removed the batch directory {directory} an earlier run left" in (
             printed
         ), directory
-    # Every step is handed the checkpoint folder for its batch directories.
-    assert set(take_up_calls) == {"ssi_medicaid", "snap"}
+    # The three take-up steps are handed one context (tracker task 3.1 · 5),
+    # which writes in the checkpoint folder, as the engine pass does.
+    assert list(take_up_calls) == ["ssi_medicaid", "aca", "snap"]
+    engine = take_up_calls["ssi_medicaid"]["engine"]
+    assert isinstance(engine, module._TakeUpEngineRuns)
     for step, options in take_up_calls.items():
-        assert options["batch_parent"] == checkpoint, step
+        assert options["engine"] is engine, step
+    assert engine.batch_parent == checkpoint
     [materialize_options] = materialize_calls
     assert materialize_options["batch_parent"] == checkpoint
+    assert engine.workers is materialize_options["workers"]
 
 
 def test_materialize_refuses_a_worker_setting_before_it_hashes_the_staging_inputs(

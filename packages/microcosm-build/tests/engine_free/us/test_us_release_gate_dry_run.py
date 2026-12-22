@@ -2187,7 +2187,7 @@ _SAMPLE = {"households": 3000, "fraction": 0.05}
 
 
 def _size_dependent_reason(entry_id: str) -> str:
-    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
+    from microcosm.build.us_runtime.battery_bindings import us_part_manifest
 
     (entry,) = [
         entry for entry in us_part_manifest("national").gates if entry.id == entry_id
@@ -2407,7 +2407,7 @@ def test_a_sample_dry_run_fails_on_the_checks_a_sample_build_fails_on(
 
 def test_a_sample_dry_run_report_names_the_sample(builder, monkeypatch) -> None:
     """The report's inputs name the sample. What the build recorded before the
-    dry run's stop point is in the battery's report beside it."""
+    dry run's stop point is in the check results beside it."""
 
     monkeypatch.setattr(builder, "_ACTIVE_DRY_RUN", None)
     args = builder._parse_args(

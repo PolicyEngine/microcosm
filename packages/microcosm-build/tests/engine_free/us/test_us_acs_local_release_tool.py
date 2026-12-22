@@ -15,7 +15,6 @@ import shlex
 import subprocess
 import sys
 import textwrap
-import types
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -39,10 +38,10 @@ from microcosm.data import stored_inputs
 from microcosm.data.build_folder_manifests import publication_commands
 from test_support.microcosm_build.prepared_engine_views import EngineViewPreparations
 from test_support.microcosm_build.us_acs_local_release_tool import (
-    armed_local_gate_battery,
     load_staging_builder_module,
     load_tool_module,
-    save_passing_local_gate_outcomes,
+    open_local_check_run,
+    save_passing_local_check_results,
 )
 from test_support.microcosm_build.us_local_gate_thresholds import (
     with_declared_thresholds,
@@ -2495,8 +2494,8 @@ def test_release_checks_self_employment_wherever_it_loads_staging() -> None:
         (module._checked_staging_rung, "materialize"),
         (module._write_calibrated_artifact, "calibrate"),
     ):
-        # Each check is its stage's gate battery entry (microcosm#1585 item
-        # 11), evaluated on the frame just loaded: the hours entry, then the
+        # Each check is its own stage of us/checks.json (microcosm#2172),
+        # run on the frame just loaded: the hours check, then the
         # self-employment one. The statements may sit in a nested block (the
         # calibrated write runs them inside the try that closes the staging
         # H5), so every block of the function is searched.
@@ -2510,12 +2509,13 @@ def test_release_checks_self_employment_wherever_it_loads_staging() -> None:
                 for index, statement in enumerate(block):
                     text = ast.unparse(statement)
                     if isinstance(statement, simple_statements) and (
-                        f"_battery_gate('us_local_hours_{step}'" in text
+                        f"_local_check('local.hours_{step}'" in text
                     ):
                         assert "EvidenceContext(frame=frame" in text
                         assert (
-                            "_battery_frame_gate("
-                            f"'us_local_self_employment_identity_{step}', frame)"
+                            "_local_check("
+                            f"'local.self_employment_identity_{step}', "
+                            "EvidenceContext(frame=frame))"
                         ) in ast.unparse(block[index + 1])
                         checked += 1
         assert checked == 1, stage.__name__
@@ -4264,8 +4264,8 @@ def test_aca_consumers_accept_a_checkpoint_whose_report_only_grade_failed(
 def test_the_aca_stage_records_a_failed_grade_and_goes_on(
     tmp_path, monkeypatch
 ) -> None:
-    """microcosm#1720: materialize never stops on the ACA grade, whose gate
-    battery entry is diagnostic, not even in a full build."""
+    """microcosm#1720: materialize never stops on the ACA grade, whose entry
+    in us/checks.json is diagnostic, not even in a full build."""
 
     from microcosm.build.gate_battery import GateStatus
 
@@ -4306,11 +4306,12 @@ def test_the_aca_stage_records_a_failed_grade_and_goes_on(
         ),
     )
     targets = {"target_tables": {}}
-    with armed_local_gate_battery(module, tmp_path, release_candidate=True) as battery:
+    engine = module._TakeUpEngineRuns(summary_path=Path("s"), hh_chunk=10)
+    with open_local_check_run(module, tmp_path, release_candidate=True) as check_run:
         frame, recorded = module._with_local_aca_take_up(
-            "frame", seed=1, targets=targets, summary_path=Path("s"), hh_chunk=10
+            "frame", seed=1, targets=targets, engine=engine
         )
-        outcome = battery.outcome("us_local_aca_take_up_materialize")
+        outcome = check_run.outcome("us_local_aca_take_up_materialize")
     assert outcome.status is GateStatus.FAILED
     assert frame == "frame"
     assert recorded["gate"] == {
@@ -4325,10 +4326,10 @@ def test_the_aca_stage_records_a_failed_grade_and_goes_on(
         raise KeyError("tables")
 
     monkeypatch.setattr(module, "acs_local_aca_take_up_signal_gate", broken)
-    # A battery evaluates each entry once, so the second call arms its own.
-    with armed_local_gate_battery(module, tmp_path, release_candidate=True):
+    # A check run runs each stage once, so the second call opens its own.
+    with open_local_check_run(module, tmp_path, release_candidate=True):
         _frame, recorded = module._with_local_aca_take_up(
-            "frame", seed=1, targets=targets, summary_path=Path("s"), hh_chunk=10
+            "frame", seed=1, targets=targets, engine=engine
         )
     assert recorded["gate"]["passed"] is False
     assert recorded["gate"]["failures"][0].startswith(
@@ -4340,9 +4341,7 @@ def test_the_aca_stage_records_a_failed_grade_and_goes_on(
 
     monkeypatch.setattr(module, "with_acs_local_aca_take_up", unreadable)
     with pytest.raises(SystemExit, match="microcosm#1720.*no SERIALNO"):
-        module._with_local_aca_take_up(
-            "frame", seed=1, targets=targets, summary_path=Path("s"), hh_chunk=10
-        )
+        module._with_local_aca_take_up("frame", seed=1, targets=targets, engine=engine)
 
 
 def test_the_recorded_aca_assignment_file_round_trips(tmp_path) -> None:
@@ -4624,7 +4623,7 @@ def _snap_stage_receipt(share: float = 0.8) -> dict:
 def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
     tmp_path, monkeypatch, capsys
 ) -> None:
-    """The gate is release-blocking: the gate battery stops materialize on a
+    """The gate is release-blocking: the check run stops materialize on a
     failure before the engine pass. The share of ACS units taking up is
     logged; finalize reports it without a band."""
 
@@ -4648,9 +4647,10 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
             name="acs_local_snap_take_up_signal", passed=True
         ),
     )
-    with armed_local_gate_battery(module, tmp_path, release_candidate=True):
+    engine = module._TakeUpEngineRuns(summary_path=Path("s"), hh_chunk=10)
+    with open_local_check_run(module, tmp_path, release_candidate=True):
         frame, recorded = module._with_local_snap_take_up(
-            "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
+            "frame", seed=3, targets=targets, engine=engine
         )
     assert frame == "frame"
     (call,) = calls
@@ -4684,21 +4684,17 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
     )
     # A sample build stops on it too: the entry is release-blocking.
     with (
-        armed_local_gate_battery(module, tmp_path),
+        open_local_check_run(module, tmp_path),
         pytest.raises(SystemExit, match=r"\[us_local_snap_take_up_materialize\]"),
     ):
-        module._with_local_snap_take_up(
-            "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
-        )
+        module._with_local_snap_take_up("frame", seed=3, targets=targets, engine=engine)
 
     def unreadable(frame, **_k):
         raise ValueError("no SERIALNO")
 
     monkeypatch.setattr(module, "with_acs_local_snap_take_up", unreadable)
     with pytest.raises(SystemExit, match="microcosm#1712.*no SERIALNO"):
-        module._with_local_snap_take_up(
-            "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
-        )
+        module._with_local_snap_take_up("frame", seed=3, targets=targets, engine=engine)
 
 
 def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
@@ -4742,9 +4738,12 @@ def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
             name="acs_local_snap_take_up_signal", passed=True
         ),
     )
-    with armed_local_gate_battery(module, tmp_path):
+    with open_local_check_run(module, tmp_path):
         module._with_local_snap_take_up(
-            frame, seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
+            frame,
+            seed=3,
+            targets=targets,
+            engine=module._TakeUpEngineRuns(summary_path=Path("s"), hh_chunk=10),
         )
     assert read == [(Path("s"), person.dtypes.to_dict())]
     assert str(read[0][1]["is_household_head"]) == "Int64"
@@ -4916,6 +4915,482 @@ def test_the_engine_pass_fills_a_false_default_on_a_float_variable_as_zero(
         # Only a Boolean default is numbered: any other fills as itself.
         other = module._filled_values(pd.Series([null], dtype=dtype), 2.5, float)
         assert other.tolist() == [2.5]
+
+
+#: Households of the batch-fill fixture (one person each), and their batches.
+_FILL_HOUSEHOLDS = 12
+_FILL_BATCHES = (range(0, 4), range(4, 8), range(8, 12))
+#: The engine inputs the batch-fill tests declare: (default, value type).
+_FILL_INPUTS = {
+    "age": (40, int),
+    "rental_income": (0.0, float),
+    "own_children_in_household": (0, int),
+    "has_marketplace_health_coverage": (False, bool),
+    "marital_status_input": ("SINGLE", str),
+    "immigration_status_input": ("CITIZEN", str),
+    "farm_rent_income": (0.0, float),
+    "is_snap_abawd_discretionary_exempt": (False, bool),
+    "employer_sponsored_insurance_premiums": (0.0, float),
+    "tax_unit_childcare_expenses": (0.0, float),
+    "household_vehicles_owned": (0, int),
+}
+#: The registered null counts; childcare's differs from the fixture's, which
+#: the fill manifest records as a warning.
+_FILL_REGISTER = {
+    ("person", "age"): 0,
+    ("person", "rental_income"): 5,
+    ("person", "own_children_in_household"): 2,
+    ("person", "has_marketplace_health_coverage"): 2,
+    ("person", "marital_status_input"): 3,
+    ("person", "immigration_status_input"): 1,
+    ("tax_unit", "tax_unit_childcare_expenses"): 9,
+    ("household", "household_vehicles_owned"): 2,
+}
+
+
+def _batch_fill_frame():
+    """Twelve households whose registered nulls fall in some batches only."""
+
+    from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
+        reviewed_null_frame,
+    )
+
+    def with_nulls(values, rows):
+        values = np.asarray(values, dtype=np.float64).copy()
+        values[list(rows)] = np.nan
+        return values
+
+    number = np.arange(_FILL_HOUSEHOLDS)
+    spines = ["asec_puf"] * 3 + ["acs_2024_1yr"] * (_FILL_HOUSEHOLDS - 3)
+    frame = reviewed_null_frame(
+        role=[True] * _FILL_HOUSEHOLDS,
+        rent=[1.0] * _FILL_HOUSEHOLDS,
+        spines=spines,
+    )
+    person = frame.table("person")
+    person["age"] = number + 20
+    person["rental_income"] = with_nulls(number * 1.5, (1, 3, 5, 6, 11))
+    # Nulls in the second batch only.
+    person["own_children_in_household"] = with_nulls(number % 3, (4, 7))
+    # Nulls in the first batch only, in a nullable Boolean column.
+    person["has_marketplace_health_coverage"] = pd.array(
+        [None if row in (0, 2) else bool(row % 2) for row in number], dtype="boolean"
+    )
+    # Nulls in the last two batches, in a text column the fill doesn't convert.
+    person["marital_status_input"] = pd.array(
+        [None if row in (4, 8, 9) else "MARRIED" for row in number],
+        dtype=pd.StringDtype(storage="python", na_value=np.nan),
+    )
+    # A null in the first batch only, in a number column with a text default.
+    person["immigration_status_input"] = with_nulls(number, (2,))
+    person["farm_rent_income"] = number * 2.0
+    person["is_snap_abawd_discretionary_exempt"] = np.zeros(_FILL_HOUSEHOLDS)
+    person["employer_sponsored_insurance_premiums"] = number * 100.0
+    tax_unit = frame.table("tax_unit")
+    tax_unit["tax_unit_childcare_expenses"] = with_nulls(number * 10.0, range(4, 12))
+    household = frame.table("household")
+    household["household_vehicles_owned"] = with_nulls(number % 2, (3, 8))
+    return frame.replace_tables(person=person, tax_unit=tax_unit, household=household)
+
+
+def _write_fill_register(path: Path, register) -> Path:
+    path.write_text(
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [
+                    {"entity": entity, "column": column, "missing_rows": rows}
+                    for (entity, column), rows in register.items()
+                ]
+            }
+        )
+    )
+    return path
+
+
+def _fill_engine(inputs=_FILL_INPUTS) -> dict:
+    """The engine adapter and tax-benefit system the batch-fill tests pass."""
+
+    from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
+
+    return {
+        "engine": SimpleNamespace(
+            variables=lambda: [*inputs, NATIVE_SPM_ROLE],
+        ),
+        "system": SimpleNamespace(
+            variables={
+                name: SimpleNamespace(default_value=default, value_type=value_type)
+                for name, (default, value_type) in inputs.items()
+            }
+        ),
+    }
+
+
+def _household_batches(frame) -> list:
+    household = frame.table("person")["person_household_id"].to_numpy()
+    return [frame.select(np.isin(household - 1, batch)) for batch in _FILL_BATCHES]
+
+
+def _fill_in_batches(module, batches, summary_path, manifest_path, inputs=_FILL_INPUTS):
+    """Count each batch's nulls, decide the fills once, then fill each batch.
+
+    Returns the decision and the filled batches."""
+
+    rules = module.read_reviewed_null_rules(summary_path, **_fill_engine(inputs))
+    counts = [
+        module.count_reviewed_nulls(
+            entity,
+            batch.table(entity),
+            module.reviewed_null_origin_tags(entity, batch.table(entity)),
+            rules,
+        )
+        for batch in batches
+        for entity in batch.entities
+    ]
+    decision = module.decide_reviewed_fills(
+        counts, rules, manifest_path=manifest_path, quiet=True
+    )
+    filled_batches = []
+    for batch in batches:
+        tables = {entity: batch.table(entity) for entity in batch.entities}
+        for entity, table in tables.items():
+            module.apply_reviewed_fills(table, decision.fills_of(entity))
+        filled_batches.append(batch.replace_tables(**tables))
+    return decision, filled_batches
+
+
+def test_nulls_counted_and_filled_in_batches_match_the_whole_frame_fill(
+    tmp_path,
+) -> None:
+    """Counting each household batch, deciding once and filling each batch
+    gives the whole-frame fill's values, column types and manifest bytes.
+
+    A registered column whose nulls fall in some batches only ends with the
+    variable's type in every batch."""
+
+    module = _load_tool_module()
+    whole = _batch_fill_frame()
+    batches = _household_batches(whole)
+    assert [
+        int(batch.table("person")["own_children_in_household"].isna().sum())
+        for batch in batches
+    ] == [0, 2, 0]
+    summary = _write_fill_register(tmp_path / "summary.json", _FILL_REGISTER)
+
+    decision, filled_batches = _fill_in_batches(
+        module, batches, summary, tmp_path / "batches.json"
+    )
+    filled, fills, drift = module.fill_reviewed_nulls(
+        whole, summary, tmp_path / "whole.json", quiet=True, **_fill_engine()
+    )
+
+    assert decision.entries == fills
+    assert [(entry["entity"], entry["column"]) for entry in fills] == [
+        ("person", "has_marketplace_health_coverage"),
+        ("person", "immigration_status_input"),
+        ("person", "marital_status_input"),
+        ("person", "own_children_in_household"),
+        ("person", "rental_income"),
+        ("household", "household_vehicles_owned"),
+        ("tax_unit", "tax_unit_childcare_expenses"),
+    ]
+    assert decision.drift_warnings == drift
+    assert [entry["column"] for entry in drift] == ["tax_unit_childcare_expenses"]
+    assert (tmp_path / "batches.json").read_bytes() == (
+        tmp_path / "whole.json"
+    ).read_bytes()
+    for batch, expected in zip(filled_batches, _household_batches(filled), strict=True):
+        for entity in whole.entities:
+            pd.testing.assert_frame_equal(
+                batch.table(entity), expected.table(entity), check_exact=True
+            )
+        person = batch.table("person")
+        assert person["own_children_in_household"].dtype == np.int64
+        assert person["has_marketplace_health_coverage"].dtype == bool
+        assert person["immigration_status_input"].dtype == object
+
+
+def _with_infinite_child_count(frame):
+    """In the first batch, which has no null in the column."""
+
+    person = frame.table("person")
+    person.loc[1, "own_children_in_household"] = np.inf
+    return frame.replace_tables(person=person)
+
+
+def _with_null_never_default_filled(frame):
+    person = frame.table("person")
+    person.loc[10, "is_snap_abawd_discretionary_exempt"] = np.nan
+    return frame.replace_tables(person=person)
+
+
+def _assert_both_refuse(module, frame, summary, tmp_path, error, match) -> None:
+    """The batches and the whole frame are refused alike, with no manifest and
+    no table changed."""
+
+    batches = _household_batches(frame)
+    before = _household_batches(frame)
+    for name, fill in {
+        "batches": lambda manifest: _fill_in_batches(
+            module, batches, summary, manifest
+        ),
+        "whole": lambda manifest: module.fill_reviewed_nulls(
+            frame, summary, manifest, quiet=True, **_fill_engine()
+        ),
+    }.items():
+        with pytest.raises(error, match=match) as raised:
+            fill(tmp_path / f"{name}.json")
+        assert raised.type is error
+        assert not (tmp_path / f"{name}.json").exists()
+    for parts in (batches, _household_batches(frame)):
+        for part, untouched in zip(parts, before, strict=True):
+            for entity in frame.entities:
+                pd.testing.assert_frame_equal(
+                    part.table(entity), untouched.table(entity), check_exact=True
+                )
+
+
+def test_a_value_a_fill_cannot_convert_is_refused_from_a_batch_without_nulls(
+    tmp_path,
+) -> None:
+    """An infinite value where an integer input is filled is refused before
+    the manifest, also from a batch whose rows hold no null in the column."""
+
+    module = _load_tool_module()
+    frame = _with_infinite_child_count(_batch_fill_frame())
+    summary = _write_fill_register(tmp_path / "summary.json", _FILL_REGISTER)
+    _assert_both_refuse(
+        module, frame, summary, tmp_path, pd.errors.IntCastingNaNError, "non-finite"
+    )
+
+
+def test_a_never_default_filled_null_is_refused_before_a_failing_conversion(
+    tmp_path,
+) -> None:
+    module = _load_tool_module()
+    frame = _with_null_never_default_filled(
+        _with_infinite_child_count(_batch_fill_frame())
+    )
+    summary = _write_fill_register(tmp_path / "summary.json", _FILL_REGISTER)
+    _assert_both_refuse(
+        module,
+        frame,
+        summary,
+        tmp_path,
+        module.DeniedDefaultFillError,
+        r"is_snap_abawd_discretionary_exempt \(1 null rows\)",
+    )
+
+
+#: Columns whose type the fill changes before converting them, with the
+#: variable's default and type, and what filling the whole column raises.
+_TYPE_CHANGING_FILLS = {
+    "datetime-under-a-flag": ("datetime", False, bool, None),
+    "datetime-under-an-integer": ("datetime", 0, int, TypeError),
+    "text-categories-under-an-integer": ("category", 0, int, TypeError),
+    "infinity-under-an-integer-defaulting-to-false": (
+        "float",
+        False,
+        int,
+        OverflowError,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_TYPE_CHANGING_FILLS))
+def test_a_batch_without_nulls_converts_as_the_whole_column_does(
+    case, tmp_path
+) -> None:
+    """Filling the whole column, which holds a null, can change its type (to
+    object) before the conversion to the variable's type, so the values it
+    converts differ from the stored ones. Batches without a null, and a batch
+    of nulls only, must end as the whole column does: the same values, or the
+    same refusal."""
+
+    module = _load_tool_module()
+    stored, default, value_type, refusal = _TYPE_CHANGING_FILLS[case]
+    frame = _batch_fill_frame()
+    row = np.arange(_FILL_HOUSEHOLDS)
+    if stored == "datetime":
+        values = pd.Series(pd.to_datetime(row, unit="D"))
+    elif stored == "category":
+        values = pd.Series(["a"] * _FILL_HOUSEHOLDS, dtype="category")
+    else:
+        values = pd.Series(np.where(row == 1, np.inf, 1.0))
+    # The second batch holds only nulls; the others none.
+    values[4:8] = None
+    frame = frame.with_columns("person", type_changing_input=values)
+    inputs = {**_FILL_INPUTS, "type_changing_input": (default, value_type)}
+    register = {**_FILL_REGISTER, ("person", "type_changing_input"): 4}
+    summary = _write_fill_register(tmp_path / "summary.json", register)
+    batches = _household_batches(frame)
+
+    def outcome(fill):
+        """The refusal (``None`` for none) and the result."""
+
+        try:
+            return None, fill()
+        except Exception as error:
+            return (type(error), str(error)), None
+
+    in_batches, batches_result = outcome(
+        lambda: _fill_in_batches(
+            module, batches, summary, tmp_path / "batches.json", inputs
+        )
+    )
+    whole, whole_result = outcome(
+        lambda: module.fill_reviewed_nulls(
+            frame, summary, tmp_path / "whole.json", quiet=True, **_fill_engine(inputs)
+        )
+    )
+
+    assert (whole or (None,))[0] is refusal
+    assert in_batches == whole
+    if refusal is None:
+        _decision, filled_batches = batches_result
+        filled_whole, _fills, _drift = whole_result
+        for batch, expected in zip(
+            filled_batches, _household_batches(filled_whole), strict=True
+        ):
+            pd.testing.assert_frame_equal(
+                batch.table("person"), expected.table("person"), check_exact=True
+            )
+
+
+def test_a_kept_fill_failure_holds_none_of_the_counted_rows(tmp_path) -> None:
+    """Counting keeps a column's failing fill until the decision raises it,
+    without the traceback of any exception in its chain, whose frames hold
+    the rows counted. Filling a nullable Boolean null with an integer default
+    raises an exception chained to another."""
+
+    module = _load_tool_module()
+    frame = _batch_fill_frame().with_columns(
+        "person",
+        own_children_in_household=pd.array(
+            [None, *[True] * (_FILL_HOUSEHOLDS - 1)], dtype="boolean"
+        ),
+    )
+    summary = _write_fill_register(tmp_path / "summary.json", _FILL_REGISTER)
+    rules = module.read_reviewed_null_rules(summary, **_fill_engine())
+    person = frame.table("person")
+    counts = module.count_reviewed_nulls(
+        "person", person, module.reviewed_null_origin_tags("person", person), rules
+    )
+
+    failure = counts[("person", "own_children_in_household")].fill_failure
+    chain = []
+    while failure is not None:
+        chain.append(failure)
+        failure = failure.__cause__ or failure.__context__
+    assert len(chain) == 2
+    assert [error.__traceback__ for error in chain] == [None, None]
+    assert chain[0].__notes__ == [
+        "Raised by the reviewed-null fill of person.own_children_in_household."
+    ]
+
+
+def test_an_infinite_value_in_a_column_without_nulls_is_kept(tmp_path) -> None:
+    """A registered column with no null in any batch isn't filled, so a value
+    its variable's type can't hold refuses nothing, as before."""
+
+    module = _load_tool_module()
+    whole = _batch_fill_frame().with_columns(
+        "person",
+        own_children_in_household=np.where(
+            np.arange(_FILL_HOUSEHOLDS) == 1, np.inf, 1.0
+        ),
+    )
+    batches = _household_batches(whole)
+    summary = _write_fill_register(tmp_path / "summary.json", _FILL_REGISTER)
+    _decision, filled_batches = _fill_in_batches(
+        module, batches, summary, tmp_path / "batches.json"
+    )
+    filled, _fills, _drift = module.fill_reviewed_nulls(
+        whole, summary, quiet=True, **_fill_engine()
+    )
+    for frame in (*filled_batches, filled):
+        assert frame.table("person")["own_children_in_household"].dtype == np.float64
+    assert np.isinf(filled.table("person")["own_children_in_household"]).sum() == 1
+
+
+def test_the_null_fill_refuses_in_one_order_for_batches_and_the_whole_frame(
+    tmp_path,
+) -> None:
+    """Every refusal applies at first; each step settles the one just raised.
+
+    The order: a null never filled with a default, an unassigned ESI premium,
+    a staging summary without a register, a register naming a declared source
+    input, and the first failing conversion in fill order (``age`` is filled
+    before ``own_children_in_household``). Only then is the manifest written,
+    and an unregistered null refused."""
+
+    from microcosm.build.source_runtime import SourceRuntimeError
+    from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
+
+    module = _load_tool_module()
+    frame = _with_null_never_default_filled(
+        _with_infinite_child_count(_batch_fill_frame())
+    )
+    # Each refusal below reads the frame with this table's columns.
+    person = frame.table("person")
+    person.loc[[5, 9], "employer_sponsored_insurance_premiums"] = np.nan
+    person.loc[6, "farm_rent_income"] = np.nan
+    ages = person["age"]
+    # Text that no batch can convert to an integer, in the first and the last
+    # batch, beside one null age; the first in row order is raised.
+    text = {2: "unknown", 10: "later"}
+    person["age"] = pd.Series(
+        [text.get(row, None if row == 9 else row) for row in ages.index],
+        dtype=object,
+    )
+    absent = tmp_path / "absent.json"
+    no_register = _write_fill_register(tmp_path / "no_register.json", {})
+    declared = _write_fill_register(
+        tmp_path / "declared.json", {**_FILL_REGISTER, ("person", NATIVE_SPM_ROLE): 1}
+    )
+    summary = _write_fill_register(tmp_path / "summary.json", _FILL_REGISTER)
+
+    def refused(summary_path, error, match) -> None:
+        _assert_both_refuse(
+            module,
+            frame.replace_tables(person=person),
+            summary_path,
+            tmp_path,
+            error,
+            match,
+        )
+
+    for summary_path in (absent, no_register, declared, summary):
+        refused(summary_path, module.DeniedDefaultFillError, "discretionary_exempt")
+    person["is_snap_abawd_discretionary_exempt"] = 0.0
+    for summary_path in (absent, no_register, declared, summary):
+        refused(
+            summary_path,
+            SourceRuntimeError,
+            "'employer_sponsored_insurance_premiums': 2",
+        )
+    person["employer_sponsored_insurance_premiums"] = 100.0
+    refused(absent, FileNotFoundError, "absent.json")
+    refused(no_register, ValueError, "carries no reviewed_engine_input_nulls")
+    refused(declared, module.DeclaredSourceInputNullError, NATIVE_SPM_ROLE)
+    refused(summary, ValueError, "'unknown'")
+    person["age"] = ages
+    refused(summary, pd.errors.IntCastingNaNError, "non-finite")
+    person["own_children_in_household"] = 1.0
+
+    frame = frame.replace_tables(person=person)
+    batches = _household_batches(frame)
+    with pytest.raises(module.UnregisteredNullError, match="farm_rent_income"):
+        _fill_in_batches(module, batches, summary, tmp_path / "batches.json")
+    with pytest.raises(module.UnregisteredNullError, match="farm_rent_income"):
+        module.fill_reviewed_nulls(
+            frame, summary, tmp_path / "whole.json", quiet=True, **_fill_engine()
+        )
+    recorded = (tmp_path / "whole.json").read_bytes()
+    assert (tmp_path / "batches.json").read_bytes() == recorded
+    assert [
+        (item["column"], item["missing_rows"], item["rows"])
+        for item in json.loads(recorded)["unregistered_violations"]
+    ] == [("farm_rent_income", 1, _FILL_HOUSEHOLDS)]
 
 
 def test_the_recorded_snap_assignment_file_round_trips(tmp_path) -> None:
@@ -5273,7 +5748,8 @@ def test_recorded_ssi_medicaid_assignment_round_trips_through_the_checkpoint(
 
 def _stub_ssi_medicaid_engine(module, monkeypatch, fixtures, calls, *, eligible=None):
     """Replace projection, the reviewed-null fill and the fiscal lane's two
-    batched helpers; each helper returns the fixture's stub column."""
+    per-batch functions, which the step's runs call on each household batch
+    (tracker task 3.1 · 5); each returns the fixture's stub column."""
 
     import build_us_fiscal_refresh_release as release
 
@@ -5290,31 +5766,31 @@ def _stub_ssi_medicaid_engine(module, monkeypatch, fixtures, calls, *, eligible=
     monkeypatch.setattr(module, "fill_reviewed_nulls", fill)
 
     def helper(column, name):
-        def evaluate(
-            view, *, maximum_microsim_batch_size, refuse_population_aggregates=None
-        ):
+        def evaluate(batch_frame, *, batch, batches, refuse_population_aggregates):
             # The engine sees the projected view, never a formula output.
-            assert "invented_formula_output" not in view.table("person")
+            person = batch_frame.table("person")
+            assert "invented_formula_output" not in person
             calls.append(
                 (
                     name,
-                    view.n("household"),
-                    maximum_microsim_batch_size,
+                    batch_frame.n("household"),
+                    batch,
+                    batches,
                     refuse_population_aggregates,
                 )
             )
-            values = view.table("person")[column].to_numpy()
-            return (
+            values = person[column].to_numpy()
+            return person["person_id"].to_numpy(), (
                 values if eligible is None or name != "eligible" else eligible(values)
             )
 
         return evaluate
 
     monkeypatch.setattr(
-        release, "_ssi_person_uncapped_amount", helper(fixtures.UNCAPPED, "uncapped")
+        release, "_december_ssi_batch", helper(fixtures.UNCAPPED, "uncapped")
     )
     monkeypatch.setattr(
-        release, "_medicaid_person_eligibility", helper(fixtures.ELIGIBLE, "eligible")
+        release, "_medicaid_eligibility_batch", helper(fixtures.ELIGIBLE, "eligible")
     )
 
 
@@ -5337,7 +5813,7 @@ def test_ssi_medicaid_stage_runs_both_engine_passes_in_household_chunks(
     calls: list = []
     _stub_ssi_medicaid_engine(module, monkeypatch, fixtures, calls)
     summary = tmp_path / "staging.summary.json"
-    with armed_local_gate_battery(module, tmp_path, release_candidate=True):
+    with open_local_check_run(module, tmp_path, release_candidate=True):
         result, receipt = module._with_local_ssi_medicaid_take_up(
             frame,
             seed=5,
@@ -5346,24 +5822,24 @@ def test_ssi_medicaid_stage_runs_both_engine_passes_in_household_chunks(
                 "medicaid_state_targets": medicaid,
                 "medicaid_substitutions": [],
             },
-            summary_path=summary,
-            hh_chunk=100,
+            engine=module._TakeUpEngineRuns(summary_path=summary, hh_chunk=100),
         )
+    acs_batches = [(100, batch, 6, True) for batch in range(1, 7)]
     assert calls == [
         ("project",),
         ("fill", summary),
         # The donor and ACS views are each part of the population, so the
         # population-aggregate refusal is on even for a view in one chunk.
-        ("uncapped", 40, 100, True),
+        ("uncapped", 40, 1, 1, True),
         ("project",),
         ("fill", summary),
-        ("eligible", 40, 100, True),
+        ("eligible", 40, 1, 1, True),
         ("project",),
         ("fill", summary),
-        ("uncapped", 600, 100, True),
+        *(("uncapped", *batch) for batch in acs_batches),
         ("project",),
         ("fill", summary),
-        ("eligible", 600, 100, True),
+        *(("eligible", *batch) for batch in acs_batches),
     ]
     assert receipt["gate"] == {
         "name": "acs_local_ssi_medicaid_take_up_signal",
@@ -5379,71 +5855,80 @@ def test_ssi_medicaid_stage_runs_both_engine_passes_in_household_chunks(
         assert result.table("person")[column].notna().all()
 
 
-def test_the_ssi_medicaid_engine_callable_keeps_only_its_prepared_view(
-    tmp_path,
+#: Each take-up run's fixture frame, by the run's name in the release tool,
+#: and how many of its first persons are donors, each in a household of their
+#: own.
+_TAKE_UP_RUN_FIXTURE_FRAMES = {
+    "DECEMBER_SSI_RUN": (
+        lambda: _ssi_medicaid_fixtures()._frame(n_donor=40, n_acs_households=60),
+        40,
+    ),
+    "MEDICAID_ELIGIBILITY_RUN": (
+        lambda: _ssi_medicaid_fixtures()._frame(n_donor=40, n_acs_households=60),
+        40,
+    ),
+    "ACA_SOURCE_INPUT_RUN": (
+        lambda: _aca_fixtures()._frame(n_donor=30, n_acs=60),
+        30,
+    ),
+    "SNAP_ELIGIBILITY_RUN": (
+        lambda: _snap_fixtures()._frame(n_donor=40, n_acs_households=60),
+        40,
+    ),
+}
+
+
+@pytest.mark.parametrize("run_name", sorted(_TAKE_UP_RUN_FIXTURE_FRAMES))
+def test_each_take_up_engine_callable_keeps_only_its_prepared_view(
+    run_name, tmp_path, monkeypatch
 ) -> None:
-    """The callable prepares the view it builds once and runs the engine on
-    the prepared view alone, so a column the preparation drops or replaces
-    takes no memory while the engine runs."""
+    """Each take-up run's engine callable builds its view, prepares it once
+    with materialize's engine-pass contract and runs the engine on the
+    prepared view alone, so a column the preparation drops or replaces takes
+    no memory while the engine runs (microcosm#2198, tracker task 3.1 · 5)."""
 
     module = _load_tool_module()
-    fixtures = _ssi_medicaid_fixtures()
-    frame = fixtures._frame(n_donor=40, n_acs_households=60)
-    donor_persons = np.arange(frame.n("person")) < 40
-    preparations = EngineViewPreparations()
-    engine = types.SimpleNamespace(
-        prepared_view=preparations.prepare,
-        values=preparations.checked(
-            lambda view, *, variable: view.table("person")["person_id"].to_numpy()
-        ),
-    )
-    engine_values = module._take_up_engine_values(
-        frame, engine, variable="uncapped_ssi"
-    )
-
-    values = engine_values(donor_persons, {})
-
-    assert preparations.households == [40]
-    assert preparations.engine_runs == 1
-    donor_ids = frame.table("person")["person_id"].to_numpy()[donor_persons]
-    assert values.index.tolist() == donor_ids.tolist()
-    assert values.tolist() == donor_ids.tolist()
-
-
-def test_the_aca_engine_callable_keeps_only_its_prepared_view(
-    tmp_path, monkeypatch
-) -> None:
-    """As the SSI and Medicaid callables: one preparation per view, and the
-    engine runs on the prepared view alone."""
-
-    module = _load_tool_module()
-    fixtures = _aca_fixtures()
-    frame = fixtures._frame(n_donor=30, n_acs=60)
-    donor_persons = np.arange(frame.n("person")) < 30
-    preparations = EngineViewPreparations()
+    run = getattr(module, run_name)
+    entity = module._TAKE_UP_RUNS[run].entity
+    build_frame, donors = _TAKE_UP_RUN_FIXTURE_FRAMES[run_name]
+    frame = build_frame()
+    donor_persons = np.arange(frame.n("person")) < donors
+    donor_view = frame.select(donor_persons)
     summary = tmp_path / "staging.summary.json"
+    preparations = EngineViewPreparations()
 
     def prepare(view, *, summary_path):
         assert summary_path == summary
         return preparations.prepare(view)
 
-    def tax_units(view, tables, *, hh_chunk):
-        assert hh_chunk == 25
-        return view.table("tax_unit")[["tax_unit_id"]]
+    def engine_run(view, target_tables):
+        if target_tables is not None:
+            return view.table("tax_unit")[["tax_unit_id"]]
+        return view.table(entity)[f"{entity}_id"].to_numpy()
+
+    checked_engine_run = preparations.checked(engine_run)
+
+    def run_on_view(frame_runs, run_of_view, view, *, handed, target_tables=None):
+        assert run_of_view == run
+        return checked_engine_run(view, target_tables)
 
     monkeypatch.setattr(module, "_prepass_view_contract", prepare)
-    monkeypatch.setattr(
-        module, "_acs_engine_aca_tax_units", preparations.checked(tax_units)
-    )
-    engine_table = module._take_up_aca_tax_units(
-        frame, summary_path=summary, hh_chunk=25
-    )
+    monkeypatch.setattr(module._TakeUpFrameRuns, "_run", run_on_view)
+    engine = module._TakeUpEngineRuns(summary_path=summary, hh_chunk=25)
+    with engine.with_frame(frame) as runs:
+        if run == module.ACA_SOURCE_INPUT_RUN:
+            result = runs.aca_tax_units()(donor_persons, {}, {})
+        else:
+            result = runs.values(run)(donor_persons, {})
 
-    table = engine_table(donor_persons, {}, {})
-
-    assert preparations.households == [frame.select(donor_persons).n("household")]
+    assert preparations.households == [donor_view.n("household")]
     assert preparations.engine_runs == 1
-    assert len(table) == frame.select(donor_persons).n("tax_unit")
+    donor_ids = donor_view.table(entity)[f"{entity}_id"].to_numpy()
+    if run == module.ACA_SOURCE_INPUT_RUN:
+        assert result["tax_unit_id"].tolist() == donor_ids.tolist()
+    else:
+        assert result.index.tolist() == donor_ids.tolist()
+        assert result.tolist() == donor_ids.tolist()
 
 
 def test_ssi_medicaid_stage_failure_stops_materialize(tmp_path, monkeypatch) -> None:
@@ -5462,7 +5947,7 @@ def test_ssi_medicaid_stage_failure_stops_materialize(tmp_path, monkeypatch) -> 
         eligible=lambda values: np.zeros(len(values), dtype=bool),
     )
     with (
-        armed_local_gate_battery(module, tmp_path),
+        open_local_check_run(module, tmp_path),
         pytest.raises(
             SystemExit, match=r"\[us_local_ssi_medicaid_take_up_materialize\]"
         ),
@@ -5475,8 +5960,9 @@ def test_ssi_medicaid_stage_failure_stops_materialize(tmp_path, monkeypatch) -> 
                 "medicaid_state_targets": medicaid,
                 "medicaid_substitutions": [],
             },
-            summary_path=tmp_path / "staging.summary.json",
-            hh_chunk=100,
+            engine=module._TakeUpEngineRuns(
+                summary_path=tmp_path / "staging.summary.json", hh_chunk=100
+            ),
         )
 
 
@@ -5683,9 +6169,9 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
 
     ckpt = tmp_path / "ckpt"
     ckpt.mkdir()
-    # The gate outcomes materialize, calibrate and finalize saved, which the
-    # package stage's gate battery records (microcosm#1585 item 11).
-    save_passing_local_gate_outcomes(ckpt)
+    # The check results materialize, calibrate and finalize saved, which the
+    # package step's check run carries (microcosm#2172).
+    save_passing_local_check_results(ckpt)
     staging = tmp_path / "staging.h5"
     staging.write_bytes(b"staging")
     (tmp_path / "staging.summary.json").write_text(
@@ -6335,7 +6821,7 @@ def _package_args_before_evidence(
     ckpt = tmp_path / "ckpt"
     ckpt.mkdir()
     # The gate outcomes the earlier stages saved (microcosm#1585 item 11).
-    save_passing_local_gate_outcomes(ckpt)
+    save_passing_local_check_results(ckpt)
     if soi_mode is not _UNSET:
         (ckpt / "materialize_rss.json").write_text(json.dumps({"soi_mode": soi_mode}))
     staging = tmp_path / "staging.h5"
@@ -6959,9 +7445,9 @@ def _finalize_args(module, tmp_path: Path):
     (tmp_path / "out.h5").write_bytes(b"invented-finalize-artifact")
     ckpt = tmp_path / "ckpt"
     ckpt.mkdir(exist_ok=True)
-    # The gate outcomes materialize and calibrate saved, which finalize's gate
-    # battery records with its own when it blocks (microcosm#1585 item 11).
-    save_passing_local_gate_outcomes(ckpt, ("materialize", "calibrate"))
+    # The check results materialize and calibrate saved, which finalize's
+    # check run records with its own when it stops (microcosm#2172).
+    save_passing_local_check_results(ckpt, ("materialize", "calibrate"))
     (ckpt / "calibration_summary.json").write_text(
         json.dumps(
             {
@@ -8500,7 +8986,7 @@ def _package_args_with_hours(
 
     _stub_local_hours_gate(module, monkeypatch)
     args = _finalize_args(module, tmp_path)
-    save_passing_local_gate_outcomes(args.checkpoint_dir, ("finalize",))
+    save_passing_local_check_results(args.checkpoint_dir, ("finalize",))
     args.out = tmp_path / "release"
     args.allow_dirty = True
     _write_frame_h5(args.out_h5, _plausible_hours_frame())
@@ -9287,7 +9773,9 @@ def test_package_refuses_an_unmeasurable_release_before_any_release_dir(
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Gate battery blocked at phase 'local.end'")
+    assert message.startswith(
+        "Checks stopped the build at stage 'local.spm_measurement'"
+    )
     assert (
         "[us_local_spm_measurement] Refusing to package: the SPM measurement gate "
         "failed"
@@ -9326,7 +9814,9 @@ def test_package_refuses_a_complex_role_after_the_h5_round_trip(tmp_path, monkey
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Gate battery blocked at phase 'local.end'")
+    assert message.startswith(
+        "Checks stopped the build at stage 'local.spm_measurement'"
+    )
     assert (
         "[us_local_spm_measurement] Refusing to package: the SPM measurement gate "
         "failed"
@@ -9553,7 +10043,7 @@ def test_package_refuses_a_stale_stored_input_before_any_release_dir(
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Gate battery blocked at phase 'local.end'")
+    assert message.startswith("Checks stopped the build at stage 'local.stored_inputs'")
     assert (
         "[us_local_stored_inputs] Refusing to package: stored-input contract "
         "refused the release: stored column 'would_claim_wic' (person table)"
@@ -11317,7 +11807,7 @@ def _write_calibrated(
         code = module._repo_code_identity(allow_dirty=True)
     # The run identity materialize records for this staging H5.
     identity = {"staging_sha256": module._sha256(args.staging_h5)}
-    with armed_local_gate_battery(module, tmp_path):
+    with open_local_check_run(module, tmp_path):
         module._write_calibrated_artifact(
             args, frame.weights_for("household").values.copy(), identity, {}, code=code
         )
@@ -11411,8 +11901,9 @@ def test_package_of_a_block_v1_staging_run_records_its_location_rule(
     )
     ladder_path, _ = _block_located_hours_frame(tmp_path)
     _mark_staging_block_v1(module, args, ladder_path)
-    # On block_v1 staging finalize also evaluated the block location.
-    save_passing_local_gate_outcomes(args.checkpoint_dir, ("finalize",), block_v1=True)
+    # On block_v1 staging finalize also evaluated the block location, and every
+    # step states that location rule.
+    save_passing_local_check_results(args.checkpoint_dir, block_v1=True)
     result = module.do_package(args)
     build_manifest = json.loads(
         (Path(result["release_dir"]) / "build_manifest.json").read_text()
@@ -11649,7 +12140,7 @@ def test_finalize_hard_fails_on_a_red_esi_premium_gate(
 def test_finalize_records_a_waived_esi_premium_gate_without_failing_on_it(
     tmp_path, monkeypatch, esi_lane_frame
 ) -> None:
-    from microcosm.build.gate_battery import GateBatteryBlockedError
+    from microcosm.build.check_run import StageBlockedError
 
     module = _load_tool_module()
     args = _finalize_args(module, tmp_path)
@@ -11662,20 +12153,30 @@ def test_finalize_records_a_waived_esi_premium_gate_without_failing_on_it(
     report = json.loads(args.gate_report.read_text())
 
     # Finalize still fails here on the fixture's other evidence, not on this:
-    # the gate battery records the waived failure, beside the flag, and stops
-    # on the others. Its message lists every failure line of the phase.
+    # the check run records the waived failure, beside the flag, and stops on
+    # the others. Its message lists every failure line of the stages that block.
     blocked = exc.value.__cause__
-    assert isinstance(blocked, GateBatteryBlockedError)
+    assert isinstance(blocked, StageBlockedError)
     esi_entries = {f"us_local_{name}" for name in module.ESI_PREMIUM_GATE_NAMES}
     assert "us_local_hours_worked" in blocked.blocking_gate_ids
     assert not esi_entries & set(blocked.blocking_gate_ids)
     assert "esi_premiums" not in str(exc.value).splitlines()[-1]
-    battery = json.loads(module._local_gate_battery_report_path(args).read_text())
-    assert battery["blocked_at_phase"] == "local.end"
-    assert battery["waivers"] == {
+    (part,) = json.loads(module._local_check_results_path(args).read_text())["parts"]
+    assert part["stopped_at"] == blocked.stopped_at
+    assert part["run"]["waivers"] == {
         entry_id: ["--allow-esi-premium-gaps"] for entry_id in esi_entries
     }
-    assert battery["gates"]["us_local_esi_premiums_anchor"]["status"] == "failed"
+    (anchor_row,) = [
+        outcome
+        for stage in part["stages"]
+        for outcome in stage["outcomes"]
+        if outcome["entry"] == "us_local_esi_premiums_anchor"
+    ]
+    assert (anchor_row["status"], anchor_row["waived"], anchor_row["blocking"]) == (
+        "failed",
+        True,
+        False,
+    )
     anchor = report["gates"]["esi_premiums_anchor"]
     assert anchor["passed"] is False
     assert anchor["enforced"] is False
@@ -11685,29 +12186,67 @@ def test_finalize_records_a_waived_esi_premium_gate_without_failing_on_it(
     assert report["gates"]["input_coverage"]["passed"] is False
 
 
+_SUMMARIES_BEFORE = (
+    Path(__file__).parents[2]
+    / "fixtures"
+    / "us_local_gate_summaries_before_stage_by_stage.json"
+)
+
+
+@pytest.mark.parametrize("step", ["finalize", "package"])
+def test_the_gate_summary_keeps_its_keys_and_values(
+    tmp_path, monkeypatch, step
+) -> None:
+    """Running the checks stage by stage (microcosm#2172) changes nothing in
+    ``gate_summary.json``: finalize's, on a failed take-up check, and
+    package's, on checks that all pass, equal the ones the tool wrote for the
+    same inputs when its old runner decided them, key order included.
+    ``generated_at`` differs on every run."""
+
+    module = _load_tool_module()
+    if step == "finalize":
+        args = _finalize_args(module, tmp_path)
+        _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+        _stub_local_take_up_gate(module, monkeypatch, passed=False)
+        with pytest.raises(SystemExit):
+            module.do_finalize(args)
+        summary = json.loads(args.gate_report.read_text())
+    else:
+        args = _package_evidence_args(
+            module, tmp_path, monkeypatch, hours_report=_PASSING_HOURS_REPORT
+        )
+        release = Path(module.do_package(args)["release_dir"])
+        summary = json.loads((release / "gate_summary.json").read_text())
+    summary.pop("generated_at", None)
+    before = json.loads(_SUMMARIES_BEFORE.read_text())["summaries"][step]
+    assert json.dumps(summary) == json.dumps(before)
+
+
 @pytest.mark.parametrize("factor", [1.0, 0.0, 1.4])
-def test_the_gate_battery_grades_the_esi_premium_as_finalize_does(
+def test_the_esi_entries_grade_the_premium_as_finalize_does(
     esi_lane_frame, factor
 ) -> None:
     """The us_local ESI entries bind the lane's own gates, which grade by row
-    kind, so the shadow's verdict (microcosm#1585 item 11) is finalize's on a
+    kind, so an entry's verdict (microcosm#1585 item 11) is finalize's on a
     lane frame: green on the fixture and red on the same lines when the ACS
     premium is zeroed or scaled. The shared ESI checks, at their default,
     refuse the lane frame, so binding them would be a verdict difference on
     every local build."""
 
+    from microcosm.build.check_registry import check_bindings
     from microcosm.build.gate_battery import EvidenceContext
-    from microcosm.build.us_runtime.battery_bindings import us_gate_registry
+    from microcosm.build.us_runtime.battery_bindings import us_part_manifest
     from microcosm.build.us_runtime.esi_premiums import (
         us_esi_premiums_anchor_gate,
         us_esi_premiums_signal_gate,
     )
-    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 
     module = _load_tool_module()
     frame = _with_acs_premium_scaled(esi_lane_frame, factor)
-    binding = us_gate_registry("local", tool=vars(module))["stage_health"]
     entries = {entry.id: entry for entry in us_part_manifest("local").gates}
+    registry = check_bindings(
+        "us", checks={entry.gate for entry in entries.values()}, tool=vars(module)
+    )
     today = {
         "us_local_esi_premiums_signal": module.acs_local_esi_premium_signal_gate(frame),
         "us_local_esi_premiums_anchor": module.acs_local_esi_premium_anchor_gate(
@@ -11716,9 +12255,10 @@ def test_the_gate_battery_grades_the_esi_premium_as_finalize_does(
     }
     context = EvidenceContext(frame=frame, artifacts={"time_period": module.PERIOD})
     for entry_id, legacy in today.items():
-        battery = binding.evaluate(context, entries[entry_id].parameters)
-        assert battery.passed is legacy.passed, (entry_id, battery.failures)
-        assert tuple(battery.failures) == tuple(legacy.failures), entry_id
+        entry = entries[entry_id]
+        verdict = registry[entry.gate].evaluate(context, entry.parameters)
+        assert verdict.passed is legacy.passed, (entry_id, verdict.failures)
+        assert tuple(verdict.failures) == tuple(legacy.failures), entry_id
     if factor != 1.0:
         red = "signal" if factor == 0.0 else "anchor"
         assert today[f"us_local_esi_premiums_{red}"].passed is False
@@ -11729,13 +12269,13 @@ def test_the_gate_battery_grades_the_esi_premium_as_finalize_does(
 
 
 @pytest.mark.parametrize("factor", [1.0, 0.0, 1.4])
-def test_finalize_reports_each_esi_verdict_as_the_gate_battery_graded_it(
+def test_finalize_reports_each_esi_verdict_as_its_check_run_graded_it(
     tmp_path, monkeypatch, esi_lane_frame, factor
 ) -> None:
-    """Finalize evaluates each ESI premium entry through the gate battery
-    (microcosm#1585 item 11), and its gate report records the battery's
-    verdict line for line. A red verdict stops finalize with the battery's
-    message, after the report is written."""
+    """Finalize runs each ESI premium entry's stage through its check run
+    (microcosm#2172), and its gate report records the run's verdict line for
+    line. A red verdict stops finalize with the run's message, after the
+    report is written."""
 
     from microcosm.build.gate_battery import GateStatus
 
@@ -11745,11 +12285,11 @@ def test_finalize_reports_each_esi_verdict_as_the_gate_battery_graded_it(
         module, monkeypatch, args, _with_acs_premium_scaled(esi_lane_frame, factor)
     )
 
-    with armed_local_gate_battery(module, tmp_path) as battery:
+    with open_local_check_run(module, tmp_path) as check_run:
         with pytest.raises(SystemExit) as exc:
             module.do_finalize.__wrapped__(args)
         outcomes = {
-            name: battery.outcome("us_local_" + name)
+            name: check_run.outcome("us_local_" + name)
             for name in module.ESI_PREMIUM_GATE_NAMES
         }
 
@@ -11765,7 +12305,7 @@ def test_finalize_reports_each_esi_verdict_as_the_gate_battery_graded_it(
         assert all(gates[name]["passed"] for name in module.ESI_PREMIUM_GATE_NAMES)
     else:
         red = "esi_premiums_signal" if factor == 0.0 else "esi_premiums_anchor"
-        assert message.startswith("Gate battery blocked at phase 'local.end'")
+        assert message.startswith("Checks stopped the build at stage 'local.")
         assert f"[us_local_{red}]" in message
         assert gates[red]["passed"] is False
         assert gates["input_coverage"]["passed"] is False
@@ -11925,10 +12465,11 @@ def test_the_esi_premium_waiver_is_off_by_default(tmp_path: Path) -> None:
 
 
 def test_the_staged_lane_frame_passes_the_null_refusal(esi_lane_frame) -> None:
-    """Every row of the staged lane frame carries the premium, so the
-    refusal ``fill_reviewed_nulls`` runs first
-    (``refuse_unassigned_us_esi_premiums``) passes it. This calls the refusal
-    alone; ``fill_reviewed_nulls`` itself needs the engine, and the
+    """Every row of the staged lane frame carries the premium, so the ESI
+    premium refusal of ``fill_reviewed_nulls`` passes it. This calls the
+    refusal alone, through ``refuse_unassigned_us_esi_premiums``, which counts
+    the frame's nulls and passes them to ``refuse_us_esi_premium_nulls``, as
+    the fill does; ``fill_reviewed_nulls`` itself needs the engine, and the
     engine-contract test of this tool runs it on a lane frame."""
 
     from microcosm.build.us_runtime.esi_premiums import (
@@ -13422,12 +13963,13 @@ def _assert_handed_today_s_batches(calls: dict, configuration: str) -> None:
     process it runs in, and was handed the registered flag with today's
     dtype.
 
-    The SSI, Medicaid and SNAP runs and the chunks run in pool workers in a
-    pooled configuration; the ACA runs and the county AGI pass always run in this
-    process. The flag is ``object``, the loader's dtype, in a batch without
-    an ACS household, where the reviewed fill fills no null, and ``bool`` in
-    one with ACS households and in every matrix chunk, whose engine runs
-    are handed the configuration's ``--batch``. The county configuration's
+    The take-up steps' runs (the ACA step's too since tracker task 3.1 · 5)
+    and the chunks run in pool workers in a pooled configuration; the county
+    AGI pass always runs in this process. The flag is ``object``, the
+    loader's dtype, in a batch without an ACS household, where the reviewed
+    fill fills no null, and ``bool`` in one with ACS households and in every
+    matrix chunk, whose engine runs are handed the configuration's
+    ``--batch``. The county configuration's
     AGI pass has a batch of donor households only.
     """
 
@@ -13441,6 +13983,7 @@ def _assert_handed_today_s_batches(calls: dict, configuration: str) -> None:
             stand_ins.STAND_IN_RUNS["_december_ssi_batch"],
             stand_ins.STAND_IN_RUNS["_medicaid_eligibility_batch"],
             stand_ins.STAND_IN_RUNS["_snap_eligibility_batch"],
+            stand_ins.STAND_IN_RUNS["_aca_source_input_batch"],
             stand_ins.CHUNK_ENGINE_RUN,
         }
     )

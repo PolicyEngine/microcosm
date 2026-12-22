@@ -1,0 +1,862 @@
+{
+  "recorded_at_commit": "cf41ee50f8e4a079f9c414f434d1cc59e85575ee",
+  "summaries": {
+    "finalize": {
+      "gates": {
+        "acs_local_hours_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "028b897dcb93446dc0fb04432289a094326fa85130689354dec47f4ab86d45b4"
+        },
+        "us_puma_ladder_gate": {
+          "passed": true,
+          "failures": [],
+          "detail": {}
+        },
+        "hours_worked_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {
+            "worked_share": 0.5,
+            "mean_weekly_hours_workers": 35.75,
+            "worked_share_band": [
+              0.35,
+              0.62
+            ],
+            "mean_weekly_hours_band": [
+              30.0,
+              45.0
+            ],
+            "unique_counts": {
+              "weekly_hours_worked_before_lsr": 5,
+              "hours_worked_last_week": 5
+            }
+          },
+          "artifact_sha256": "028b897dcb93446dc0fb04432289a094326fa85130689354dec47f4ab86d45b4"
+        },
+        "acs_local_take_up_signal": {
+          "passed": false,
+          "failures": [
+            "acs_2024_1yr: invented constant take-up"
+          ],
+          "detail": {},
+          "artifact_sha256": "028b897dcb93446dc0fb04432289a094326fa85130689354dec47f4ab86d45b4"
+        },
+        "acs_local_immigration_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "028b897dcb93446dc0fb04432289a094326fa85130689354dec47f4ab86d45b4"
+        },
+        "acs_local_work_disability_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "028b897dcb93446dc0fb04432289a094326fa85130689354dec47f4ab86d45b4"
+        },
+        "acs_local_income_transfer_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "028b897dcb93446dc0fb04432289a094326fa85130689354dec47f4ab86d45b4"
+        },
+        "acs_local_ssi_disability_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "028b897dcb93446dc0fb04432289a094326fa85130689354dec47f4ab86d45b4"
+        },
+        "acs_local_ssi_medicaid_take_up_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "028b897dcb93446dc0fb04432289a094326fa85130689354dec47f4ab86d45b4"
+        },
+        "acs_local_receipt_anchor_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "028b897dcb93446dc0fb04432289a094326fa85130689354dec47f4ab86d45b4"
+        },
+        "acs_local_reviewed_fill_consumers": {
+          "passed": true,
+          "failures": [],
+          "detail": {
+            "issue": "microcosm#1022",
+            "register": "acs_local_reviewed_fill_consumers.yaml",
+            "register_sha256": "b0aeab8d72ae1f99e914e0cf6b65aa92297f48c27cc35639aab5cfe7c6938d97",
+            "manifests": {
+              "reviewed_null_fills.json": 0,
+              "consumer_reviewed_null_fills.json": 0
+            },
+            "applied_fills": 0,
+            "installed_policyengine_us": "2.180.7",
+            "reviewed_against": {
+              "policyengine_us": "2.180.7"
+            },
+            "register_entries": 36,
+            "engine_matches_review": true,
+            "fills": {},
+            "known_bias": {},
+            "unused_entries": [
+              "household.block_geoid",
+              "household.cbsa_code",
+              "household.household_vehicles_owned",
+              "household.household_vehicles_value",
+              "household.net_worth",
+              "household.place_fips",
+              "household.sldl",
+              "household.sldu",
+              "household.tenure_type",
+              "household.tract_geoid",
+              "person.attends_eligible_educational_institution_for_american_opportunity_credit",
+              "person.detailed_occupation_recode",
+              "person.educational_assistance",
+              "person.employment_income_before_lsr",
+              "person.federal_parent_plus_loan_balance",
+              "person.federal_student_loan_balance",
+              "person.federal_student_loan_graduate_share",
+              "person.has_american_opportunity_credit_1098_t_or_exception",
+              "person.has_american_opportunity_credit_institution_ein",
+              "person.is_enrolled_at_least_half_time_for_american_opportunity_credit",
+              "person.is_income_based_repayment_new_borrower",
+              "person.is_pursuing_credential_for_american_opportunity_credit",
+              "person.other_health_insurance_premiums",
+              "person.pre_subsidy_rent",
+              "person.previous_year_income_available",
+              "person.real_estate_taxes",
+              "person.s_corp_income",
+              "person.self_employment_income_before_lsr",
+              "person.self_employment_income_last_year",
+              "person.ssi_reported",
+              "person.strike_benefits",
+              "person.weeks_worked",
+              "spm_unit.spm_unit_energy_subsidy",
+              "spm_unit.spm_unit_tenure_type",
+              "tax_unit.second_home_mortgage_balance",
+              "tax_unit.second_home_mortgage_origination_year"
+            ],
+            "warnings": [
+              "36 register entries describe a fill this release did not apply (reported, not failed)."
+            ]
+          },
+          "artifact_sha256": "028b897dcb93446dc0fb04432289a094326fa85130689354dec47f4ab86d45b4"
+        },
+        "acs_local_spm_unit_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "028b897dcb93446dc0fb04432289a094326fa85130689354dec47f4ab86d45b4"
+        },
+        "calibration": {
+          "passed": true,
+          "initial_loss": 0.5,
+          "final_loss": 0.1,
+          "fraction_within_10pct": null,
+          "effective_sample_size": null,
+          "ess_fraction": null,
+          "realized_max_weight_ratio": null,
+          "mass_conserved_ratio": 1.0,
+          "n_targets": null,
+          "calibrated_surface": {
+            "soi_mode": "state",
+            "n_targets": 0,
+            "n_admin": null,
+            "n_population": null,
+            "n_trained": null,
+            "n_holdout": null,
+            "n_scored_only": null,
+            "breakdown": {},
+            "target_matrix": null,
+            "rung": null
+          }
+        },
+        "cd_holdout": {
+          "passed": true,
+          "report_only": true,
+          "detail": {}
+        },
+        "cd_scored_only": {
+          "passed": true,
+          "report_only": true,
+          "detail": {}
+        },
+        "weight_origin": {
+          "passed": true,
+          "report_only": true,
+          "note": "Household-weight share by spine and Kish ESS over rows and over distinct households (household_spine, household_source_id), and by congressional district the weight share of the 5 heaviest rows and of the heaviest 1%, the rows holding half the weight and the donor rows' share, at design and calibrated weights.",
+          "detail": null
+        },
+        "esi_premiums_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "028b897dcb93446dc0fb04432289a094326fa85130689354dec47f4ab86d45b4",
+          "enforced": true
+        },
+        "esi_premiums_anchor": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "028b897dcb93446dc0fb04432289a094326fa85130689354dec47f4ab86d45b4",
+          "enforced": true
+        },
+        "input_coverage": {
+          "passed": true,
+          "binds": "donor_certified_release",
+          "graded_on_artifact": [
+            "esi_premiums_signal",
+            "esi_premiums_anchor"
+          ],
+          "note": "Input coverage is enforced on the certified donor release before transfer; the ACS spine inherits required inputs via QRF transfer. The ESI employer premium (microcosm#454) is also graded on the calibrated artifact: esi_premiums_signal and esi_premiums_anchor. ACS native GQ-housing / source-universe nulls are reviewed_limitations (calibration_blocker: false) and are NOT re-imposed on the ACS spine. Take-up draws are not transferred: ACS SNAP/TANF take-up is seeded by this tool and gated by acs_local_take_up_signal (microcosm#1019). The same stage fills the ACS rows' discretionary ABAWD exemption (a cap-based proxy: the donor's seeded 18-64 draw at the statutory-cap manifest rate, not an observed assignment), housing-assistance receipt (the transferred housing take-up flag; False in group quarters), Medicare take-up (native HINS3) and Head Start take-up (a keyed draw at the donor spine's share among ages 3-5) without the engine, gated by the same gate (microcosm#1022; reviewed limitation acs_engine_free_default_fills); ACS VEH is recorded as vehicle availability only and the ACS vehicle count and value keep their default, 0 (reviewed limitation acs_household_vehicle_value_default); the other ACS take-up flags are the reviewed limitation acs_take_up_engine_defaults. Immigration labels are not transferred either: staging derives ACS ssn_card_type/immigration_status_str from native ACS fields and years_since_us_entry on both spines, gated by acs_local_immigration_signal (microcosm#1020; reviewed limitation acs_immigration_status_method). ACS is_disabled/is_blind are not transferred: staging reads them from the native ACS difficulty items (and SSIP) on every ACS row, gated by acs_local_work_disability_signal (microcosm#1021; reviewed limitation acs_work_disability_inputs). Native ACS weeks_worked is exported: on policyengine-us 2.145.3 it is an input (policyengine-us#9660). ACS child support received/paid, workers' compensation, disability benefits and 401(k)/403(b)/SEP/Keogh/Roth-IRA distributions come from a separate local QRF pass on the donor's ASEC observation role, outside the shared transfer plan, gated by acs_local_income_transfer_signal (microcosm#1022; reviewed limitation acs_local_income_transfer). ACS meets_ssi_disability_criteria is not transferred: staging runs the donor release's archived SIPP SSI disability model on the ACS rows, with the native ACS difficulty items as its difficulty predictors, gated by acs_local_ssi_disability_signal (microcosm#1022; reviewed limitation acs_local_ssi_disability_criteria). ACS SSI and Medicaid take-up are not transferred either: materialize assigns them on the ACS rows after an engine pre-pass, against the SSA band and CMS state counts scaled to the ACS rows' weight share, gated by acs_local_ssi_medicaid_take_up_signal (microcosm#1022; reviewed limitation acs_local_ssi_medicaid_take_up). ACS receives_snap is not the transfer's either: staging replaces it with native household FS on every ACS SPM unit before pooling, gated by acs_local_receipt_anchor_signal (microcosm#1022; reviewed limitation acs_snap_receipt_anchor). The inputs that remain reviewed engine-default fills are listed, with each means-tested consumer and a harmless or known-bias note, in acs_local_reviewed_fill_consumers.yaml, gated by acs_local_reviewed_fill_consumers (microcosm#1022; reviewed limitation acs_reviewed_default_fill_consumers). ACS SPM units are not the loader's whole households: staging gives each ACS roommate and other nonrelative aged 15 or over (except a 36 a generation from an unmarried partner's age) an SPM unit of their own before the transfer, gated by acs_local_spm_unit_signal (microcosm#1023; reviewed limitation acs_spm_unit_adult_nonrelatives)."
+        },
+        "spine_composition": {
+          "passed": true,
+          "note": "Recorded evidence for the microcosm#403 weight-composition signature; not a pass/fail bound.",
+          "detail": {}
+        },
+        "consumer_ready": {
+          "passed": false,
+          "consumer_export": null,
+          "plain_load_proven_by": null,
+          "artifact_sha256": null
+        },
+        "district_ess_collapse": {
+          "blocking": false,
+          "report_only": true,
+          "relative_floor": 0.25,
+          "absolute_floor": 15.0,
+          "note": "A congressional district collapses when its calibrated Kish ESS is below relative_floor x its design-weight Kish ESS, and is below the floor when its calibrated Kish ESS is below absolute_floor (0 turns a check off); from calibration_summary.json weight_origin.",
+          "passed": true,
+          "criteria_met": null,
+          "failures": [
+            "calibration_summary.json weight_origin records no finite, nonnegative effective_sample_size_by_district at both the design and the calibrated weights"
+          ]
+        }
+      },
+      "reviewed_limitations": [
+        {
+          "id": "ssi_aged_band_collapse_inherited",
+          "status": "reviewed_inherited_defect",
+          "reason": "The donor lineage (base-O via the certified Build O sparse release) carries the microcosm#507 SSI aged-band take-up collapse: the 65+ one-shot Bernoulli seed at 8.4% collapses the aged SSI baseline to roughly 0.94M against SSA's 2.42M. The QRF transfer replicates donor SSI participation onto the ACS spine, so both spines of this artifact inherit the defect by construction.",
+          "treatment": "microcosm#508 owns the fix; when the corrected base certifies, this artifact's refresh_recipe re-runs the chain against the new certified release in one command.",
+          "measured_spine_ssi": {},
+          "calibration_blocker": false
+        },
+        {
+          "id": "miscellaneous_income_loss_side_donor_defect",
+          "status": "reviewed_inherited_distortion",
+          "column": "miscellaneous_income",
+          "affected_spines": [
+            "asec_puf",
+            "acs_2024_1yr"
+          ],
+          "reason": "The donor pool's miscellaneous_income loss side remains distorted (microcosm#393, open at build time; roughly 4.6x SOI's loss-return prevalence measured in the Build J dense remedy experiments). The QRF transfer replicates the donor distribution onto the ACS spine.",
+          "treatment": "Tracked via microcosm#393; propagates on re-transfer.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "tips_return_count_carrier_deficit_inherited",
+          "status": "reviewed_inherited_defect",
+          "reason": "The certified Build O sparse donor under-carries tip-return counts (-50.25% against its ledger target, recorded in its own release evidence). Tip columns transfer from that donor, so the deficit rides this artifact too.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "acs_take_up_engine_defaults",
+          "status": "reviewed_known_gap",
+          "affected_spines": [
+            "acs_2024_1yr"
+          ],
+          "reason": "TANF take-up on ACS rows is seeded by the local runtime and gated by acs_local_take_up_signal (microcosm#1019), Medicare take-up is native ACS HINS3 and Head Start take-up a keyed draw at the donor spine's share among ages 3-5 (acs_engine_free_default_fills), SSI and Medicaid take-up are assigned after an engine pre-pass (acs_local_ssi_medicaid_take_up), ACA take-up with the Marketplace plan ratio after one more (acs_local_aca_take_up, microcosm#1720), and SNAP take-up after one more by the fiscal lane's state stage, over the local runtime's first draw (acs_local_snap_take_up, microcosm#1712; its reporters are the native household FS anchor, acs_snap_receipt_anchor). EITC take-up is the take-up contract's seeded draw by number of qualifying children (microcosm#1675), and WIC take-up the national generator's draw, made in staging (microcosm#1154). The other runtime-owned takes_up_* flags (Early Head Start, CHIP and the rest) are neither transferred nor seeded on ACS rows, so they ship at the engine default, universal take-up; the reviewed-fill consumer register records their known biases (acs_reviewed_default_fill_consumers). The QA probe's SNAP take-up table is a December-eligible snapshot (unit- and person-weighted), informational and never graded; it is not the FNS fiscal-year participation rate, which is among eligible people over a federal fiscal year.",
+          "treatment": "Tracked via microcosm#1720.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "acs_engine_free_default_fills",
+          "status": "reviewed_modeling_decision",
+          "affected_spines": [
+            "acs_2024_1yr"
+          ],
+          "columns": [
+            "is_snap_abawd_discretionary_exempt",
+            "receives_housing_assistance",
+            "takes_up_medicare_if_eligible",
+            "takes_up_head_start_if_eligible"
+          ],
+          "reason": "Four inputs are filled on ACS rows without the engine (microcosm#1022) instead of taking their engine defaults; the first three bias SNAP. is_snap_abawd_discretionary_exempt mirrors the donor seeding: every person aged 18-64 draws against the snap_abawd_discretionary_exemption manifest rate (the statutory cap), keyed on acs_2024_1yr:SERIALNO:SPORDER. It is a cap-based proxy, not an observed exemption assignment: seeding all adults rather than covered individuals only, at the cap rather than actual state usage, makes it an upper-bound propensity, as on the donor. receives_housing_assistance copies the transferred takes_up_housing_assistance_if_eligible (equal on the donor by construction) and is False in TYPEHUGQ 2/3 group quarters, where staging also sets the transferred take-up flag False (microcosm#975; reviewed limitation acs_local_staged_inputs). takes_up_medicare_if_eligible is ACS HINS3 == 1 (coverage at interview), as the donor maps ASEC MCARE == 1; a blank or invalid HINS3 reads as not covered. takes_up_head_start_if_eligible is True for a person aged 3-5 whose stable draw, keyed on acs_2024_1yr:SERIALNO:SPORDER, falls below the donor spine's weighted take-up share at those ages, the output of the donor's measured SIPP model (sipp_head_start) at its population rate but without its household and earnings conditioning; it is False at every other age, as on the donor, and the engine applies Head Start eligibility. ACS VEH is not filled into household_vehicles_owned (microcosm#1064 review): it counts vehicles available, long-term leased and employer-provided ones included, while the donor's SIPP TVEH_NUM counts vehicles owned, so the receipt records it as availability only and both vehicle columns keep their default (acs_household_vehicle_value_default).",
+          "treatment": "Filled by the release tool before both reviewed-null fills, digested in run_identity.json and re-derived at export; gated by acs_local_take_up_signal (exempt share of ages 18-64 around the manifest rate, receipt equal to the transferred take-up, Medicare equal to HINS3 with a high share at 65+, no ACS owned vehicle count but the default, Head Start take-up only at ages 3-5 and within half to one and a half times the donor spine's share there). Blank and invalid HINS3 counts (unweighted, weighted and at 65+) are reported in the receipt and the gate detail, not graded.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "acs_household_vehicle_value_default",
+          "status": "reviewed_modeling_decision",
+          "affected_spines": [
+            "acs_2024_1yr"
+          ],
+          "columns": [
+            "household_vehicles_owned",
+            "household_vehicles_value"
+          ],
+          "reason": "Both ACS vehicle columns stay at the reviewed engine default, 0, on ACS rows (microcosm#1022). The ACS asks how many vehicles a household keeps (VEH) but not what they are worth, so household_vehicles_value has no ACS source. household_vehicles_owned is not taken from VEH either (microcosm#1064 review): VEH counts the vehicles kept at home and available to the household, long-term leased and employer-provided ones included, while the donor's SIPP TVEH_NUM and the engine count vehicles owned. policyengine-us 2.145.3 reads the owned count on its own only in San Francisco CAAP's one-vehicle limit for a single person (ca_sf_caap_vehicle_eligible), Los Angeles General Relief's vehicle cap (la_general_relief_motor_vehicle_value_eligible) and lives_in_vehicle, which Los Angeles and Marin General Relief read, so VEH as the owned count would deny a single San Francisco applicant who leases two cars and owns none. Its other readers only scale exemptions of the value by the count or average the value over it, which the zero value leaves at zero. The engine has no vehicles-available input, so VEH is recorded in the take-up receipt as availability only. A zero count always passes the San Francisco CAAP and Los Angeles General Relief count caps, so they overstate eligibility for households that own more vehicles than the cap, the same direction as the zero value; lives_in_vehicle is never true on ACS rows, which only picks Los Angeles's value limit and Marin's vehicle exemption, both applied to the zero value. In policyengine-us 2.145.3 the value's only SNAP consumer is Texas's broad-based categorical eligibility asset test (meets_tanf_non_cash_asset_test), which counts vehicle value above $22,500 for the first vehicle and $8,700 for each other against a $5,000 limit; SNAP's own asset test reads no vehicle, and the count there only scales the per-vehicle exclusions, so a zero count is harmless for SNAP. The value also feeds the TANF resource tests of Texas, Washington, Montana, Tennessee, California and Wisconsin (TANF is SNAP unearned income), Illinois AABD, California CAPI and California county general assistance. A zero value counts no vehicle equity, so those tests pass more often on ACS rows than on donor rows, whose count and value are the SIPP model's (sipp_vehicles). Through Illinois AABD it also passes the asset test of Illinois's Medicaid buy-in for workers with disabilities (HBWD), so modeled Medicaid eligibility is overstated there and, because Medicaid eligibility bars the premium tax credit (pays_aca_premium), the PTC is understated: an otherwise eligible Illinois Marketplace adult it reaches loses the whole credit (microcosm#1071 review).",
+          "treatment": "Reviewed-null fill to 0 for both, recorded in the consumer fill manifest; their per-program notes are in the reviewed-fill consumer register (acs_reviewed_default_fill_consumers). acs_local_take_up_signal fails on an ACS owned count other than 0, and the take-up receipt keeps VEH as availability (engine_free_fills.vehicles_available: code counts, top-coded rows and the weighted share of housing units with a vehicle available). If the count-limited county programs or the Texas asset test matter, the follow-up is the donor stage's SIPP vehicle model run at staging on the ACS rows for the owned count and value, with VEH as a predictor rather than the count, after reviewing the available-to-owned crosswalk and the 6-or-more top code.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "acs_immigration_status_method",
+          "status": "reviewed_modeling_decision",
+          "affected_spines": [
+            "acs_2024_1yr",
+            "asec_puf"
+          ],
+          "columns": [
+            "ssn_card_type",
+            "immigration_status_str",
+            "years_since_us_entry"
+          ],
+          "reason": "ACS rows run the ASEC immigration stage's cited residual method through a CPS-named view of native ACS fields (microcosm#1020): CIT for citizenship, the exact YOEP entry year for the PEINUSYR bins, POBP for nativity, and HINS3-7 / COW / ESR / MIL / SSP / SSIP / SCHG for the legal-status indicators. ACS coverage is at interview (CPS: any time last year), and the federal-pension, Social Security reason and housing-subsidy indicators have no ACS field, so the ACS residual (likely undocumented) pool can only be as large or larger than the ASEC method would find for the same people. The ACS rows target the Pew worker and Higher Ed student controls less the donor rows' pooled delivered counts, floored at zero, so the pooled file meets each control whenever the ACS rows have the capacity. years_since_us_entry is an arrival-based status-duration proxy: the period minus the measured arrival year (age for the US-born). Known limitation: neither the ACS nor the ASEC donor records the date qualified status was granted, so the clock runs from arrival, while 8 U.S.C. 1613(a) starts it at entry with qualified status. It can clear the five-year bar early for people who adjusted status after arriving (arrival in 2014 and status in 2023 gives 10 modeled years in 2024, against one qualifying year; policyengine-us#9658). That affects the policyengine-us 2.145.3 tests that read the clock. SNAP's qualified-alien waiting period, the federal Medicaid and CHIP immigration-status tests, Medicare Part B for permanent residents, Washington TANF, Missouri and New Hampshire SSP, Nevada LIHEAP and Utah HEAT read it against a bar, five years for SNAP and Medicaid, so the long clock can clear the bar early; Washington RCA reads it as a window that closes (years_since_us_entry < window_years), so the long clock can wrongly exclude a recently qualified person from RCA. The receipt reports the size of the affected group under each lag of one to ten, 15 and 20 years; the real-data check is microcosm#1093.",
+          "treatment": "Gated by acs_local_immigration_signal; the staging summary's acs_local_immigration receipt records the mapping, the per-status control, donor delivered, residual, ACS assigned and pooled counts, the adjustment-lag sensitivity of the entry clock (affected bar-status weight and its cumulative share for lags of one to ten, 15 and 20 years, and the largest observed clock), and an assignment digest. Packaging refuses a receipt whose targets are not the donor residual.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "acs_work_disability_inputs",
+          "status": "reviewed_modeling_decision",
+          "affected_spines": [
+            "acs_2024_1yr"
+          ],
+          "columns": [
+            "is_disabled",
+            "is_blind"
+          ],
+          "reason": "ACS rows read is_disabled and is_blind from their own disability-difficulty items (microcosm#1021), not the ASEC transfer: is_disabled is any of DEAR/DEYE/DOUT/DPHY/DREM/DDRS == 1, or SSIP > 0 under age 65 (the ASEC eligibility-inputs definition), and is_blind is DEYE == 1. An item below its minimum question age (5 for DPHY/DREM/DDRS, 15 for DOUT) is blank and reads as no difficulty. Native ACS weeks_worked (WKWN, under the WKHP universe rules) is exported on ACS rows: on policyengine-us 2.145.3 it is an input (policyengine-us#9660). Its blank cells, persons under 16 among them, take the reviewed fill 0, the value the donor gives its own not-in-universe rows. is_veteran (ACS MIL == 2) is not exported because policyengine-us computes it from veterans_benefits for every year; is_incapable_of_self_care stays on the ASEC transfer.",
+          "treatment": "Gated by acs_local_work_disability_signal at staging and finalize; the staging summary's acs_local_work_disability receipt records the definitions, item universes, SSI increment, zero transfer-imputed cells and the weeks-worked counts.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "acs_local_income_transfer",
+          "status": "reviewed_modeling_decision",
+          "affected_spines": [
+            "acs_2024_1yr"
+          ],
+          "columns": [
+            "child_support_received",
+            "child_support_expense",
+            "workers_compensation",
+            "disability_benefits",
+            "taxable_401k_distributions",
+            "taxable_403b_distributions",
+            "taxable_sep_distributions",
+            "keogh_distributions",
+            "tax_exempt_ira_distributions"
+          ],
+          "reason": "ACS rows get child support received and paid, workers' compensation, non-SSA disability benefits and 401(k)/403(b)/SEP/Keogh/Roth-IRA distributions from a separate local-lane QRF pass (microcosm#1022), outside the shared declared transfer plan and its execution contract. The ACS asks none of them separately (OIP and RETP are combined amounts), so the pass fits on the donor's ASEC observation role, the measured CPS values, never the PUF clone role's CPS-trained predictions. It uses the existing transfer predictors plus two local-only predictor extensions of its own transfer call, which leave the shared execution contract and the shared transfer's draws unchanged: ACS OIP (times ADJINC) for the child support family only, against a donor analog of UC, workers' compensation, VA, child support, alimony, strike and other ASEC other income (ASEC FIN_VAL, contributions from outside the household, is not carried); and, for the work/disability and retirement-distribution families, an ACS-aligned RETP analog that adds the five account distributions and disability benefits to the shared pension and regular-IRA analog (survivor income and other-account distributions are not carried). OIP is withheld from workers' compensation pending review. The shared plan already transfers taxable_private_pension_income, tax_exempt_private_pension_income, taxable_public_pension_income, taxable_federal_pension_income, tax_exempt_public_pension_income, taxable_ira_distributions, so this pass transfers only the other account types and refuses any overlap with the shared plan.",
+          "treatment": "Gated by acs_local_income_transfer_signal at staging and finalize (complete, non-negative amounts on both spines, ACS signal where the donor has recipients, a complete ASEC-channel receipt with the reviewed method, each predictor extension on exactly its own families, and ACS OIP and donor coverage); ACS/donor recipient-share and recipient-mean ratios outside the review band are reported, not failed.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "acs_local_ssi_disability_criteria",
+          "status": "reviewed_modeling_decision",
+          "affected_spines": [
+            "acs_2024_1yr"
+          ],
+          "columns": [
+            "meets_ssi_disability_criteria"
+          ],
+          "reason": "ACS rows get meets_ssi_disability_criteria from the donor release's archived SIPP QRF (the same pinned full SIPP 2023 file, screens, predictors, weighted sample and fixed forest), run on a CPS-named view of each ACS person (microcosm#1022). The six ACS difficulty items stand in for the ASEC PEDIS* items, and a blank below an item's minimum question age reads as no difficulty; age, sex, wages and marriage are native; interest, dividend and rental income, liquid assets and Social Security disability come from the shared transfer, and disability benefits from the local income pass. ACS persons under 65 who report SSI (SSIP) are anchored, and the draws are keyed on acs_2024_1yr:SERIALNO:SPORDER and the build seed. SSI take-up on ACS rows is then assigned against these criteria (acs_local_ssi_medicaid_take_up).",
+          "treatment": "Gated by acs_local_ssi_disability_signal at staging and finalize (a complete boolean on both spines, non-constant with a positive weighted share among ACS persons aged 18-64, and a receipt pinned to the SIPP file with no unfilled ACS row); the ACS/donor 18-64 share ratio outside the review band and under-65 SSI reporters without the criteria are reported, not failed. Packaging is blocked while any ACS person meets the criteria and the run records no SSI take-up handling for ACS rows (the SSI take-up release block); the recorded acs_local_ssi_medicaid_take_up assignment is that handling.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "acs_local_ssi_medicaid_take_up",
+          "status": "reviewed_modeling_decision",
+          "affected_spines": [
+            "acs_2024_1yr"
+          ],
+          "columns": [
+            "takes_up_ssi_if_eligible",
+            "takes_up_medicaid_if_eligible"
+          ],
+          "reason": "ACS rows get takes_up_ssi_if_eligible and takes_up_medicaid_if_eligible from the donor stages' own methods at materialize (microcosm#1022), after a household-batched engine pre-pass over the ACS households (December 2024 uncapped_ssi > 0 as the SSI candidates, then is_medicaid_eligible with the SSI flags assigned). Each target is the residual of the donor stage's count (the SSA federal-payment recipients by age band; the CMS December 2024 state enrollment) after the donor rows' pooled recipients: the donor H5 was assigned against the full count and pool assembly scaled its weights by 1 - acs_share, so the stage measures the donor's contribution with the same two engine passes over the donor households (stored flag x candidacy or eligibility x pre-calibration person weight) and targets count minus contribution, floored at zero (microcosm#1060 review). SSI: ssi_reported (SSIP, asked from age 15) reporters always take up, as a floor even above the residual, and everyone else draws at the ssi_take_up band prior; where the ACS candidate capacity is below the residual every candidate takes up and the shortfall is recorded. The under-18 band draws but is fenced from grading, as on the donor. Medicaid: the medicaid_take_up manifest stage fills and greedily calibrates each state to its residual among eligible non-anchored persons. ACS HINS4 == 1 is the anchor, but HINS4 also covers CHIP and state-funded means-tested plans, so it is not forced wholesale: where a state's anchored eligible weight exceeds its residual, each HINS4 record there stays anchored with probability residual / anchored eligible weight on a keyed draw, and the state's excess is recorded. The treatment is state-level because the CMS counts carry no child/adult split; policyengine-us 2.145.3 keeps CHIP take-up separate and CHIP eligibility exclusive of Medicaid eligibility. From policyengine-us 2.180.7 (microcosm#1985) the adult group's child-coverage test (42 CFR 435.119(c)) counts a child's medicaid_enrolled, so is_medicaid_eligible reads the children's Medicaid take-up. The pre-pass reads a missing ACS cell at True, so the stage can assign take-up to a caretaker who is eligible there only through a child it then assigns none; where that child has no other listed coverage, the final pass finds the caretaker ineligible and the state delivers less than the residual the receipt records (unmeasured, microcosm#2035). Draws are keyed on acs_2024_1yr:SERIALNO:SPORDER and the build seed. The targets bind the pre-calibration frame; the release solve does not carry the SSA band counts.",
+          "treatment": "Gated by acs_local_ssi_medicaid_take_up_signal at materialize and finalize: both flags complete and non-constant on both spines, every ACS SSIP reporter taking up and every HINS4 anchor outside the thinned states taking up, every band and state target equal to its count minus the donor contribution, the 18-64 and 65+ SSI bands within 5% of their residuals wherever the prior was count-truthful (every candidate assigned where saturated), and the donor medicaid_take_up gate passing on the ACS state diagnostics at the residuals. The under-18 band, SSI bands the donor meets or whose anchors exceed the residual, saturated Medicaid states and every shortfall and excess are reported, not failed. The consumer export applies the recorded assignment and must reproduce its digest.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "acs_spm_unit_adult_nonrelatives",
+          "status": "reviewed_modeling_decision",
+          "affected_spines": [
+            "acs_2024_1yr"
+          ],
+          "reason": "The ACS has no SPM unit id, so the loader makes each ACS housing unit one SPM unit. Staging (microcosm#1023) gives every roommate or housemate (RELSHIPP 34) aged 15 or over an SPM unit of their own, per the Census SPM unit definition (related people, co-resident unrelated children cared for by the family, and cohabiting partners and their children). An other nonrelative (36) aged 15 or over gets their own unit unless the household has an unmarried partner (22 or 24) whose age differs from theirs by at least 15 years (the closest-aged partner, if several): the ACS records relationship to the householder only, so a partner's child or parent is coded 36, and a generation's age gap makes a 36 plausibly one (microcosm#1061 review, C2). This generational rule is a documented proxy, not an exact SPM partition: the ACS codes relationship to Person 1 only, so code 36 cannot separate a partner's kin from an unrelated adult, and no fixed age threshold can. Known misclassifications: a 31-year-old partner's 17-year-old child coded 36 (a gap under 15) is wrongly split from the couple, and a 50-year-old unrelated lodger coded 36 living with a 25-year-old partner (a gap of 15 or more) is wrongly kept with them; a partner's sibling or cousin near the partner's age is also split. The staging receipt counts the 36s on each side, and benefit sensitivity is measured in the first real build (microcosm#1093). A build with the split also changes the transfer's SPM-unit draws in households the split does not touch, because the QRF draws by row; there, SNAP after the receipt anchor is set from FS and does not change. RELSHIPP relates each person to the reference person only, so a couple or a parent and child among the nonrelatives is not identifiable: each mover is a one-person unit, and a 36 moved from a household that also holds a roommate, who may be the roommate's child, is counted in the staging receipt, with the unit-size sensitivity under the 34-only, 34-and-every-36 and 34-and-36-with-partner-kin rules. A mover aged 15 to 17 heads their own unit and holds the SPM independence role, as an independent minor (docs/us-acs-spm-role.md). Census keeps a teen whose parent also lives in the household as a nonrelative in that parent's unit, as a child; RELSHIPP cannot link the two, so the staging receipt counts the movers aged 15 to 17 and, as an upper bound on such teens, those sharing a household with a 34 or 36 at least 15 years older. Nonrelatives under 15 stay in the reference person's unit, whose tax unit claims them. Unmarried partners (22, 24), foster children (35) and every relative stay with the reference person. Foster children stay at every age, although the Census SPM unit includes foster children only under 22 (SPM technical documentation, footnote 12), so a foster child aged 22 or over is kept in a unit Census would not count them in. New units take the household's tenure through SPM membership; the household's measured housing amounts stay on the reference person, and the transferred pre_subsidy_rent is a person-level fit. ACS families remain whole households. Related adults who buy and prepare food apart are not split: SNAP-unit construction is option 2 of the same issue.",
+          "treatment": "Gated by acs_local_spm_unit_signal at staging and finalize: no ACS SPM unit holds a mover together with the reference person (a roommate aged 15 or over, or an other nonrelative aged 15 or over in a household with no unmarried partner or within 15 years of the closest partner's age), no other nonrelative aged 15 or over at least 15 years from the closest partner's age is outside the reference person's unit, the ACS partition is exactly the rule, ACS tax units nest in SPM units, and the staging receipt moved and kept as many people as the packaged ACS rows hold.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "acs_local_aca_take_up",
+          "status": "reviewed_modeling_decision",
+          "affected_spines": [
+            "acs_2024_1yr"
+          ],
+          "columns": [
+            "takes_up_aca_if_eligible",
+            "takes_up_unsubsidized_aca_marketplace",
+            "selected_marketplace_plan_benchmark_ratio",
+            "aca_take_up_draw",
+            "aca_take_up_reference_probability",
+            "aca_take_up_reference_net_premium_share",
+            "aca_take_up_reference_coshare"
+          ],
+          "reason": "ACS tax units get the seven ACA inputs of the fiscal lane's own aca_marketplace_inputs manifest stage (takes_up_aca_if_eligible, takes_up_unsubsidized_aca_marketplace, selected_marketplace_plan_benchmark_ratio and the four Option E1 price-response inputs of policyengine-us 2.180.7, microcosm#1985) from that stage, run whole on them at materialize (microcosm#1720), after one more household-batched engine pre-pass over the donor households and then the ACS households, with the ACS rows' SSI take-up assigned: Medicaid eligibility bars the credit and reads SSI receipt. Each state target is the residual of the stage's counts (the CMS 2024 APTC recipients, and the CMS 2024 OEP unsubsidized plan selections, QHP minus APTC, which the registry lacks and the stage reads from the manifest step's pinned asset, as its handler would) after the donor rows' contribution on the pooled weights, floored at zero. As on the donor since microcosm#1905 (decision d3800), each unit's keyed draw is divided by the propensity of its state and CMS 2024 OEP FPL band (from its aca_magi_fraction), computed against the residual after the kept anchors, so the takers follow the state's FPL-band mix, and the CMS APTC recipient residual binds; the stage reads no IRS SOI premium tax credit table. The CMS 2024 rows supersede the state SOI premium tax credit returns and amounts (TY2022), as in the national build. With the aca family, in the default --families since microcosm#1994, R2's solve fits the same CMS 2024 APTC recipient rows, so it targets each state's count also where the stage's pooled total misses it (a shortfall, an excess, or a thinned state's draw); a run without it fits no state ACA row, and the weights can move the takers away from those counts. The registry has no unsubsidized row, so the solve fits none, and the weights can move the unsubsidized takers away from the stage's count. Each take-up flag's anchor is the manifest stage's own column, which staging writes on ACS persons from the PUMS subsidy item HIMRKS: reported_has_subsidized_marketplace_health_coverage_at_interview for subsidized take-up and reported_has_unsubsidized_marketplace_health_coverage_at_interview for unsubsidized take-up (ruled 10 Dec 2026); each reads False where absent, the fiscal lane's rule. Where a state's anchors weigh more than their residual in the table their calibration binds to, each stays anchored with probability residual / anchored weight on its own keyed draw (acs_local_aca_subsidized_anchor_keep and acs_local_aca_unsubsidized_anchor_keep), the Medicaid stage's HINS4 rule in the shared microcosm.build.anchor_thinning; a unit not kept is an ordinary non-anchor. The draw meets the residual in expectation only, and the kept anchors' excess over each table is recorded. Unsubsidized take-up binds to its residual among the units with Marketplace enrollees and no credit. The derivation then sets take-up True for every unsubsidized buyer, so full-price enrollment reaches the engine, and places each unit's draw below its reference take-up probability exactly when it takes up: the staged ACS units' weighted take-up rate in its state and CMS FPL band (the derivation's rule over the rows it runs on), so the baseline keeps the assigned flags and a reform's net premium moves them, as on the donor. A unit with a stored take-up flag keeps the static price-response inputs (a draw of -1.0), so its flag stands. The plan ratio is (premium + credit) / SLCSP for takers, clipped to 0.5-1.5, and 1.0 otherwise; the feed carries no bronze count, so the ratio is not calibrated, as on the donor. Draws are keyed on acs_2024_1yr:SERIALNO and the unit's lowest SPORDER, with the build seed. The eligible pool reads the employer coverage staging writes from ACS HINS1 and the direct-purchase flags it bounds with HINS2 (reviewed limitation acs_local_staged_inputs), and the targets bind the pre-calibration frame. The SSI and Medicaid pre-pass and this stage's own pre-pass both read the ACS cells at their engine defaults (take-up True, no price response) before the stage assigns them, while the final pass reads the assigned inputs; from policyengine-us 2.180.7 Medicaid's adult-group child-coverage test reads takes_up_aca_if_eligible, so a parent whose child has no listed coverage and counts only through modeled Marketplace enrollment (is_aca_marketplace_enrollee with the tax unit's take-up flag) can count as adult-group eligible in the pre-pass but not in the final pass (unmeasured).",
+          "treatment": "Graded by acs_local_aca_take_up_signal at materialize, report-only: the grade and its diagnostic gate battery entry (us_local_aca_take_up_materialize) are recorded and materialize never stops on them. The receipt records each table's state residuals, ACS capacity and delivery, every shortfall and donor excess, each state's anchored weight, keep probability and thinned rows for each set of anchors, the share of ACS takers and of unsubsidized buyers that are anchors, the derived and static price-response rows and whether each derived draw reproduces its flag (graded), the people per taker unit of each set of rows (microcosm#168) and the ACS takers' FPL-band mix against the CMS 2024 OEP shares (microcosm#232). A thinned state is reported, not graded against the tolerance. The consumer export applies the recorded assignment and must reproduce its digest.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "acs_local_snap_take_up",
+          "status": "reviewed_modeling_decision",
+          "affected_spines": [
+            "acs_2024_1yr"
+          ],
+          "columns": [
+            "takes_up_snap_if_eligible"
+          ],
+          "reason": "ACS SPM units get takes_up_snap_if_eligible from the fiscal lane's own snap_state_take_up stage, run on them at materialize (microcosm#1712 part B) after one more household-batched engine pre-pass over the donor households and then the ACS households, with the ACS rows' SSI, Medicaid and ACA take-up assigned. The engine-free stage's national-rate draw (acs_local_take_up_signal) is the flag's first value only, an input of that pre-pass; this stage owns the final value on every ACS SPM unit. A unit is in the domain when its share of 2024's twelve months with snap_if_takes_up > 0 is positive, and counts by its weight times that share, as on the donor (microcosm#1713). Each state target is FNS's FY2024 average-monthly households (the usda_snap rows the release calibrates to) minus the donor rows' pooled take-up (stored flag x month share on the donor households x pre-calibration SPM-unit weight), floored at zero: the donor H5 was assigned against the full count and pool assembly scaled its weights by 1 - acs_share. A receives_snap reporter (the native household FS anchor, acs_snap_receipt_anchor) always takes up, as a floor even above the residual. Every other unit draws at the state's rate (a unit outside the domain keeps that draw, as on the donor), its draw divided by the fill propensity the donor release measured for the unit's income over its poverty threshold and its household's bank, stock and bond assets (the assets alone for a donor built before the joint table; the fill_propensity record of the donor's us_snap_state_take_up.json, read through --donor-snap-take-up and recorded by sha256), and the manifest's greedy calibration meets the residual among the non-anchored units in the domain; where the residual is at or above the state's ACS domain households, every unit in the domain takes up (saturated, recorded). Draws are keyed on acs_2024_1yr:SERIALNO and the unit's lowest SPORDER, with the build seed, so each of several SPM units in a housing unit draws on its own key and no draw moves with the pool's ids. The targets bind the pre-calibration frame.",
+          "treatment": "Gated by acs_local_snap_take_up_signal at materialize (us_local_snap_take_up_materialize, which stops the stage): the ACS flags complete and equal to the recorded assignment, every ACS receives_snap reporter taking up, every state target equal to its FNS count minus the donor part, floored at zero, and the donor snap_state_take_up gate passing on the ACS state diagnostics at the residuals. The receipt records each state's FNS count, donor part, residual, ACS domain and anchored households, assigned households, saturation, anchored and filled units and take-up share in the domain, how many ACS units moved from the engine-free draw, and the weighted share of ACS units taking up against the band finalize's us_local_take_up gate grades. The consumer export applies the recorded assignment and must reproduce its digest.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "acs_snap_receipt_anchor",
+          "status": "reviewed_modeling_decision",
+          "affected_spines": [
+            "acs_2024_1yr"
+          ],
+          "columns": [
+            "receives_snap",
+            "receives_tanf"
+          ],
+          "reason": "receives_snap on ACS rows is anchored by native household FS (anyone in the household received SNAP in the past 12 months), not left to the QRF transfer, whose predictors carry no receipt signal (microcosm#1022). FS names the housing unit, not the SNAP household, so FS == 1 is a constraint that at least one SPM unit of the housing unit received SNAP (microcosm#1062 review): the only SPM unit of a single-unit housing unit is True. The ACS loader makes each ACS housing unit one SPM unit, and staging then gives every roommate or housemate (RELSHIPP 34) aged 15+ a unit of their own, and an other nonrelative (36) one too unless an unmarried partner is present and the two are at least 15 years apart (microcosm#1023, microcosm#1061). Where that puts several SPM units in a housing unit, each unit keeps its transferred QRF value, which is conditioned on the unit's own size, ages, income and tenure, and the reference person's unit is set True when the QRF names none, so a roommate who buys and prepares food apart, a SNAP household of their own (7 U.S.C. 2012(m)(1)), is not forced to report the family's receipt. Known limitation: a 36 the split keeps with an unmarried partner still shares the reference person's unit, which is right for a partner's child or parent and wrong for an unrelated lodger, whose income and size then enter the recipient's SNAP test when FS == 1. microcosm#1353 would replace that age-gap rule for code-36 adults in partner households with an ASEC-estimated probability. The size of the remaining error is unmeasured; microcosm#1093 lists it. Census prorates a household SNAP amount to every SPM unit (the donor's SPM_SNAPSUB > 0) to measure poverty resources, which does not establish that every unit enrolled. FS == 2 marks none; group quarters, outside the FS universe, are False. FS under-reports administrative SNAP, so the anchor is a floor: the ACS rows' SNAP take-up stage (acs_local_snap_take_up, microcosm#1712 part B) fills it to what the donor rows leave of each state's FNS households. receives_tanf keeps its QRF transfer: ACS PAP covers TANF and general assistance together, and PAP > 0 is not TANF receipt (microcosm#591); PAP is loaded and its overlap with the transferred receives_tanf is recorded, not applied, and the SNAP x TANF cross-tab of ACS units before and after the override is recorded beside the donor spine's.",
+          "treatment": "Applied at staging after the transfer, whose declared plan is unchanged, and before pooling, so donor rows keep their ASEC receipt. Gated by acs_local_receipt_anchor_signal at staging and finalize: no unit of an FS == 2 housing unit or of group quarters reports SNAP, the only SPM unit of an FS == 1 housing unit does, every FS == 1 housing unit with several SPM units has at least one reporting unit, every ACS housing unit carries FS 1 or 2, and the staging receipt counts the households, units, anchors, non-reference reporters, resolution paths and PAP recipients the packaged ACS rows hold. The weighted FS == 1 share of ACS housing units is reported against the 2023 ACS figure (12.2%), not graded.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "acs_local_staged_inputs",
+          "status": "reviewed_modeling_decision",
+          "affected_spines": [
+            "acs_2024_1yr"
+          ],
+          "columns": [
+            "is_separated",
+            "is_surviving_spouse",
+            "is_military",
+            "has_never_worked",
+            "is_computer_scientist",
+            "is_farmer_fisher",
+            "is_executive_administrative_professional",
+            "health_insurance_premiums",
+            "is_self_employed",
+            "weeks_unemployed",
+            "traditional_401k_contributions_desired",
+            "roth_401k_contributions_desired",
+            "roth_ira_contributions_desired",
+            "would_file_taxes_voluntarily",
+            "takes_up_housing_assistance_if_eligible",
+            "has_esi",
+            "has_marketplace_health_coverage_at_interview",
+            "has_non_marketplace_direct_purchase_health_coverage_at_interview",
+            "tip_income",
+            "treasury_tipped_occupation_code",
+            "cps_race",
+            "is_hispanic",
+            "hourly_wage",
+            "is_paid_hourly",
+            "is_union_member_or_covered",
+            "fsla_overtime_premium",
+            "auto_loan_balance",
+            "auto_loan_interest",
+            "qualified_passenger_vehicle_loan_interest"
+          ],
+          "reason": "Staging writes these inputs on ACS rows from ACS items or the donor's own rules instead of leaving the engine default (microcosm#1720). is_separated and is_surviving_spouse follow the donor's relationship_inputs rule on the ACS rows' A_MARITL (ACS MAR 4, separated, and MAR 2, widowed; as on the donor, widowed is wider than the surviving-spouse tax status). policyengine-us's surviving_spouse_eligible does not check that the spouse died in one of the two prior tax years (IRC section 2(a)), so on both spines every widowed, unmarried tax unit head with a child dependent files as a surviving spouse, with the joint brackets and standard deduction, not as a head of household. policyengine-us#10059 tracks the missing window: the engine has no input for when the spouse died. On ACS rows, MARHW (widowed in the past 12 months) could feed one, though it overlaps the window only in part. is_military is ACS MIL == 1, now on active duty, and MIL's blank under 17 reads False; the donor reads a military occupation (POCCU2 52), which on ACS rows would also mark a veteran whose last job was military. has_never_worked, is_computer_scientist, is_farmer_fisher and is_executive_administrative_professional follow the donor's org_wages rule on the native detailed_occupation_recode. is_self_employed and health_insurance_premiums come from the donor's own attribution (attribute_us_se_health_premiums), run on the ACS rows after the shared transfer: the flag marks positive Schedule C income (SEMP plus the transferred SSTB leaf), not ACS COW 6 or 7, and the premium is the transferred non-Part-B premium of a flagged person under 65 with no Social Security disability and no employer coverage. The ACS rows' MAGI is then final before materialize assigns Medicaid take-up; the national build applies the attribution in another order (microcosm#1689). weeks_unemployed and the traditional and Roth 401(k) and Roth IRA deferrals come from a separate local QRF pass on the donor's ASEC observation role (measured LKWEEKS, and RETCB_VAL split by the archived shares), run after the shared transfer so the weeks read its unemployment_compensation, with the donor's own post-processing: weeks 0 without UC, 401(k) deferrals 0 without wages. The shared plan keeps the traditional IRA and self-employed pension leaves. The deferrals lower the ACS rows' AGI. would_file_taxes_voluntarily (tax unit) comes from the donor release's own SIPP model (voluntary_filing: the weighted QRF on the pinned full SIPP 2023 file's December filing answers), run on the ACS tax units with tax-unit wages, the head's age and sex, JOINT filing status and the household's persons under 18 as predictors; it reads the file staging already verifies for the SSI disability model. Last, staging sets the transferred takes_up_housing_assistance_if_eligible False on every group-quarters SPM unit (TYPEHUGQ 2/3), which has no housing unit (microcosm#975): a lane-own step after the shared transfer, whose plan is unchanged, rather than the structural policy inside the shared transfer that microcosm#975 proposed. has_esi is ACS HINS1 == 1 (employer or union coverage, current or former, own or a family member's, at interview; the donor reads ASEC NOW_GRP), written over the shared transfer's draw after every transfer, so no other draw moves, and before the self-employed premium attribution reads it. HINS2 (any direct purchase) sets both direct-purchase flags False where it is 2; where it is 1 the draws stand unless both are False, and then one keyed draw picks the type at the donor ASEC role's shares among direct purchasers by age band, except that HIMRKS (Subsidized Marketplace Coverage) code 1, direct purchase with a premium subsidy, sets the Marketplace flag True (ruled 25 Nov 2026). Staging also writes the ACA stage's anchor columns on ACS rows: reported_has_subsidized_marketplace_health_coverage_at_interview, True where HINS2 is 1 and HIMRKS is 1 (ruled 25 Nov 2026), and reported_has_unsubsidized_marketplace_health_coverage_at_interview, True where HINS2 is 1, HIMRKS is 2 (direct purchase without a subsidy) and the Marketplace flag above is True (ruled 10 Dec 2026), Census-allocated values included. Donor rows are not written, so they carry both columns missing, although the donor release derives its own anchors from ASEC NOW_MRKS and, since microcosm#1985, NOW_MRKUN; this lane's ACA stage reads them on ACS rows only. The inputs of the tip, overtime and car-loan interest deductions (tax years 2025 to 2028; microcosm#1720) come from the donor release's own functions, run unchanged on the ACS-only frame after every other staging step and before pooling, on their pinned donor files: tip_income and treasury_tipped_occupation_code from impute_us_sipp_tips (SIPP 2023 tip extract); hourly_wage, is_paid_hourly, is_union_member_or_covered, cps_race and is_hispanic from impute_us_org_wages (2024 CPS ORG), and fsla_overtime_premium from derive_flsa_overtime_premium; auto_loan_balance and auto_loan_interest (household) from impute_us_scf_auto_loans (SCF 2022), and qualified_passenger_vehicle_loan_interest from qualified_auto_loan_interest_proxy. The models' CPS-named predictors come from the ACS rows' own items through the release predictor crosswalk, for the model call only: PEIOOCC, POCCU2, WEIND, WEMIND and WKSWORK from OCCP, INDP and WKWN, and PRDTRACE and PRDTHSP from RAC1P and HISP. impute_us_org_wages carries those two into cps_race and is_hispanic, so policyengine-us's race splits ACS people into White, Black, Hispanic and Other. policyengine-us reads cps_race and is_hispanic only in race, and no tax or benefit formula reads race. cps_race holds the crosswalk's bins on ACS rows (1 White, 2 Black, 4 Asian, 3 every other race, two or more races included) and CPS PRDTRACE's detailed codes on donor rows, where 3 is American Indian or Alaska Native alone; race reads only codes 1 and 2, so it means the same on both spines. The overtime premium reads WAGP, WKHP, WKWN, the shared transfer's reference-week hours, the drawn is_paid_hourly and the exemption flags above, so is_military is ACS MIL == 1 there, where the donor reads POCCU2 52. tip_income is the tipped part of wages, which ACS WAGP already includes. policyengine-us's Florida School Readiness income counts employment_income and tip_income from October 2025, so it counts tips twice on ACS rows, as it does on donor rows (ASEC wages include tips too): School Readiness eligibility and benefits are understated for Florida families with tips from October 2025 (known bias, understates; the reviewed default 0 avoided it on ACS rows only). The qualified car-loan interest is the drawn interest times one share, 6 million qualifying loans a year over the weighted households with positive interest (capped at 1), computed on the ACS rows' own design weights before pooling, while donor rows keep the donor release's own share; the receipt records both. Group-quarters households draw car loans as any other household does. The three federal deductions start in tax year 2025.",
+          "treatment": "Written at staging only in missing ACS cells, except the group-quarters housing take-up flag and the three coverage flags, which override the shared transfer's draws; donor rows keep the donor release's values. The staging summary's receipts record each rule, its source columns and the filled and true rows (acs_local_status_inputs: also the agreement of is_military with POCCU2 52 and ESR 4 or 5; acs_local_se_health_premiums: also the premiums the Medicare proxy and employer coverage withheld, and the agreement of the flag with COW 6 or 7; acs_local_weeks_deferrals: the donor's ASEC coverage and the post-processing counts; acs_local_voluntary_filing: the SIPP identity and the ACS and donor true shares; acs_local_group_quarters_housing: the units turned False by TYPEHUGQ; acs_local_coverage_anchors: the agreement of each native value with the draw it replaces and the donor's type shares; acs_local_tips, acs_local_overtime and acs_local_auto_loans: the donor files' identities, the blanks read as 0, the weighted incidences and totals and the donor's own summary, with the staged exemption flags' agreement with the donor's occupation rule and the thresholds for overtime, and the share's basis and the donor release's share for car loans). Recorded, not graded. A null in any column that replaced an engine default stops materialize (NEVER_DEFAULT_FILLED), so a staging run from before them is refused there.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "acs_reviewed_default_fill_consumers",
+          "status": "reviewed_modeling_decision",
+          "register": "acs_local_reviewed_fill_consumers.yaml",
+          "register_sha256": "b0aeab8d72ae1f99e914e0cf6b65aa92297f48c27cc35639aab5cfe7c6938d97",
+          "reason": "The engine inputs the lane still fills with their policyengine-us defaults are listed in acs_local_reviewed_fill_consumers.yaml (36 entries, reviewed against policyengine-us 2.180.7; microcosm#1022), each with the means-tested programs that read it in the engine's static dependency graph and, for every one of them, a note that the default is harmless there (and why) or biases it in a stated direction. Known biases: person.attends_eligible_educational_institution_for_american_opportunity_credit (ctc); person.educational_assistance (general_assistance, snap, wic); person.has_american_opportunity_credit_1098_t_or_exception (ctc); person.has_american_opportunity_credit_institution_ein (ctc); person.is_enrolled_at_least_half_time_for_american_opportunity_credit (ctc); person.is_pursuing_credential_for_american_opportunity_credit (ctc); person.pre_subsidy_rent (aca_ptc, general_assistance, head_start, lifeline, medicaid, school_meals, snap, state_benefits, tanf, wic); person.s_corp_income (aca_ptc, chip, ctc, eitc, head_start, housing_assistance, lifeline, medicaid, school_meals, snap, state_benefits, tanf, wic); household.household_vehicles_owned (general_assistance, snap); household.household_vehicles_value (aca_ptc, chip, general_assistance, head_start, lifeline, medicaid, school_meals, snap, state_benefits, tanf, wic); spm_unit.spm_unit_energy_subsidy (liheap).",
+          "treatment": "Gated by acs_local_reviewed_fill_consumers at finalize and package: a fill either engine pass applied without an entry, an entry whose fill value or spines differ from the fill manifests, a declared consumer without a note, a Medicaid, CHIP, SSI or TANF known bias that leaves the PTC or SNAP harmless, and a policyengine-us other than the one the register was reviewed against fail; an entry the release did not use is reported. The engine-tier test recomputes every entry's consumers from the installed engine.",
+          "known_bias": {
+            "person.attends_eligible_educational_institution_for_american_opportunity_credit": [
+              "ctc"
+            ],
+            "person.educational_assistance": [
+              "general_assistance",
+              "snap",
+              "wic"
+            ],
+            "person.has_american_opportunity_credit_1098_t_or_exception": [
+              "ctc"
+            ],
+            "person.has_american_opportunity_credit_institution_ein": [
+              "ctc"
+            ],
+            "person.is_enrolled_at_least_half_time_for_american_opportunity_credit": [
+              "ctc"
+            ],
+            "person.is_pursuing_credential_for_american_opportunity_credit": [
+              "ctc"
+            ],
+            "person.pre_subsidy_rent": [
+              "aca_ptc",
+              "general_assistance",
+              "head_start",
+              "lifeline",
+              "medicaid",
+              "school_meals",
+              "snap",
+              "state_benefits",
+              "tanf",
+              "wic"
+            ],
+            "person.s_corp_income": [
+              "aca_ptc",
+              "chip",
+              "ctc",
+              "eitc",
+              "head_start",
+              "housing_assistance",
+              "lifeline",
+              "medicaid",
+              "school_meals",
+              "snap",
+              "state_benefits",
+              "tanf",
+              "wic"
+            ],
+            "household.household_vehicles_owned": [
+              "general_assistance",
+              "snap"
+            ],
+            "household.household_vehicles_value": [
+              "aca_ptc",
+              "chip",
+              "general_assistance",
+              "head_start",
+              "lifeline",
+              "medicaid",
+              "school_meals",
+              "snap",
+              "state_benefits",
+              "tanf",
+              "wic"
+            ],
+            "spm_unit.spm_unit_energy_subsidy": [
+              "liheap"
+            ]
+          },
+          "calibration_blocker": false
+        },
+        {
+          "id": "cd_population_marginal_vintage_2020",
+          "status": "reviewed_vintage",
+          "reason": "Congressional-district population marginals use 119th-boundary / 2020-apportionment Census populations from the PUMA ladder; the build period is 2024. Boundaries are 2020-census-drawn (honest v1).",
+          "calibration_blocker": false
+        },
+        {
+          "id": "low_effective_sample_size_lambda_zero",
+          "status": "reviewed_concentration",
+          "reason": "Kish ESS is None = 0.00% of 0 households under the hard 5x weight cap with l2_lambda=0 (kept for consistency with the certified default and the Build L doctrine; no new calibration knobs per microcosm#492).",
+          "calibration_blocker": false
+        },
+        {
+          "id": "donor_sparse_selection_training_set",
+          "status": "reviewed_construction",
+          "reason": "The QRF transfer donor is the certified Build O sparse release (unknown donor id): the 57,240-household certified selection rather than a dense full-row donor (buildl trained on the June dense artifact). The conditioning set is thinner; per-fit donor row counts are recorded in the staging provenance.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "mixed_sub_puma_column_coverage",
+          "status": "reviewed_construction",
+          "columns": [
+            "block_geoid",
+            "tract_geoid",
+            "cbsa_code",
+            "place_fips",
+            "sldl",
+            "sldu"
+          ],
+          "reason": "Donor rows keep their certified block-ladder geography columns; ACS rows carry no sub-PUMA geography, so these columns are donor-spine-only. Consumers filtering on them must scope to the asec_puf spine.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "social_security_cps_reporters_erased_inherited",
+          "status": "reviewed_inherited_defect",
+          "issue": "microcosm#1178",
+          "fixed_by": "microcosm#1186 (980282520), in the national base build",
+          "donor_release": null,
+          "affected_spines": [
+            "asec_puf",
+            "acs_2024_1yr"
+          ],
+          "reason": "The donor was built before microcosm#1186, so its PUF-support records carry the microcosm#1178 erasure of CPS-reported Social Security: on the national default populace-us-2024-spm-20260915 (the parent of the reported-receipt donor, which keeps every existing field's bytes and adds three receipt columns), 4,495 PUF-support records lost their reported benefit, while no ASEC-arm record did. Donor rows enter this artifact as they are, and the ACS transfer learns the Social Security components from those donor rows, so ACS rows can inherit the distortion; its size on this artifact is not measured.",
+          "treatment": "Refresh this artifact against the first national release built after microcosm#1186 (its refresh_recipe re-runs the chain with that release as the donor), then add the donor's build ID to DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE once its PUF-support CPS reporters are checked.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "district_effective_sample_size_gate",
+          "status": "recorded_concentration",
+          "reason": "The district ESS gate could not be evaluated: calibration_summary.json weight_origin records no finite, nonnegative effective_sample_size_by_district at both the design and the calibrated weights. The gate is report-only for this build; --district-ess-gate-blocking makes it a hard failure.",
+          "gate": "district_ess_collapse",
+          "criteria_met": null,
+          "n_collapsed": null,
+          "n_below_floor": null,
+          "relative_floor": 0.25,
+          "absolute_floor": 15.0,
+          "blocking": false,
+          "calibration_blocker": false
+        }
+      ]
+    },
+    "package": {
+      "gates": {
+        "us_puma_ladder_gate": {
+          "passed": true,
+          "failures": []
+        },
+        "hours_worked_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c"
+        },
+        "acs_local_take_up_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c"
+        },
+        "acs_local_immigration_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c"
+        },
+        "acs_local_work_disability_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c"
+        },
+        "acs_local_income_transfer_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c"
+        },
+        "acs_local_ssi_disability_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c"
+        },
+        "acs_local_ssi_medicaid_take_up_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c"
+        },
+        "acs_local_receipt_anchor_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c"
+        },
+        "acs_local_spm_unit_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c"
+        },
+        "acs_local_reviewed_fill_consumers": {
+          "passed": true,
+          "failures": [],
+          "detail": {
+            "issue": "microcosm#1022",
+            "register": "acs_local_reviewed_fill_consumers.yaml",
+            "register_sha256": "b0aeab8d72ae1f99e914e0cf6b65aa92297f48c27cc35639aab5cfe7c6938d97",
+            "manifests": {
+              "reviewed_null_fills.json": 0,
+              "consumer_reviewed_null_fills.json": 0
+            },
+            "applied_fills": 0,
+            "installed_policyengine_us": "2.180.7",
+            "reviewed_against": {
+              "policyengine_us": "2.180.7"
+            },
+            "register_entries": 36,
+            "engine_matches_review": true,
+            "fills": {},
+            "known_bias": {},
+            "unused_entries": [
+              "household.block_geoid",
+              "household.cbsa_code",
+              "household.household_vehicles_owned",
+              "household.household_vehicles_value",
+              "household.net_worth",
+              "household.place_fips",
+              "household.sldl",
+              "household.sldu",
+              "household.tenure_type",
+              "household.tract_geoid",
+              "person.attends_eligible_educational_institution_for_american_opportunity_credit",
+              "person.detailed_occupation_recode",
+              "person.educational_assistance",
+              "person.employment_income_before_lsr",
+              "person.federal_parent_plus_loan_balance",
+              "person.federal_student_loan_balance",
+              "person.federal_student_loan_graduate_share",
+              "person.has_american_opportunity_credit_1098_t_or_exception",
+              "person.has_american_opportunity_credit_institution_ein",
+              "person.is_enrolled_at_least_half_time_for_american_opportunity_credit",
+              "person.is_income_based_repayment_new_borrower",
+              "person.is_pursuing_credential_for_american_opportunity_credit",
+              "person.other_health_insurance_premiums",
+              "person.pre_subsidy_rent",
+              "person.previous_year_income_available",
+              "person.real_estate_taxes",
+              "person.s_corp_income",
+              "person.self_employment_income_before_lsr",
+              "person.self_employment_income_last_year",
+              "person.ssi_reported",
+              "person.strike_benefits",
+              "person.weeks_worked",
+              "spm_unit.spm_unit_energy_subsidy",
+              "spm_unit.spm_unit_tenure_type",
+              "tax_unit.second_home_mortgage_balance",
+              "tax_unit.second_home_mortgage_origination_year"
+            ],
+            "warnings": [
+              "36 register entries describe a fill this release did not apply (reported, not failed)."
+            ]
+          },
+          "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+          "checked_at_stage": "package"
+        },
+        "esi_premiums_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+          "enforced": true
+        },
+        "esi_premiums_anchor": {
+          "passed": true,
+          "failures": [],
+          "detail": {},
+          "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+          "enforced": true
+        },
+        "acs_local_hours_signal": {
+          "passed": true,
+          "failures": [],
+          "detail": {
+            "per_spine": {
+              "acs_2024_1yr": {
+                "rows": 1
+              }
+            }
+          },
+          "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+          "checked_at_stage": "package"
+        },
+        "work_experience_inputs": {
+          "passed": true,
+          "failures": [],
+          "columns": [
+            "detailed_occupation_recode",
+            "detailed_industry_recode",
+            "major_industry_recode",
+            "worked_last_year"
+          ],
+          "person_rows": 8,
+          "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+          "checked_at_stage": "package"
+        },
+        "acs_self_employment_identity": {
+          "passed": true,
+          "failures": [],
+          "detail": {
+            "tolerance": 1.0,
+            "acs_person_rows": 8,
+            "semp_reported_rows": 6,
+            "mismatched_rows": 0,
+            "max_abs_gap": 0.0,
+            "excess_over_semp": 0.0,
+            "blank_semp_rows": 2,
+            "blank_semp_nonzero_rows": 0,
+            "non_acs_component_rows": 0,
+            "base_and_sstb_rows": 0,
+            "infinite_semp_rows": 0,
+            "nonfinite_leaf_rows": 0,
+            "nonfinite_adjinc_rows": 0,
+            "partnership_on_semp_rows": 0,
+            "partnership_on_positive_semp_rows": 0,
+            "partnership_on_negative_semp_rows": 0,
+            "partnership_on_spouse_rows": 0,
+            "partnership_on_blank_semp_rows": 0,
+            "partnership_blank_on_covered_rows": 0,
+            "non_numeric_semp_rows": 0,
+            "semp_age": null,
+            "passive_without_line_32_rows": 0,
+            "infinite_line_32_rows": 0,
+            "malformed_tax_unit_role_rows": 0,
+            "nonzero_rows_by_leaf": {
+              "self_employment_income_before_lsr": 1,
+              "farm_operations_income": 0,
+              "partnership_self_employment_net_earnings": 0,
+              "sstb_self_employment_income_before_lsr": 0
+            }
+          },
+          "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+          "checked_at_stage": "package"
+        },
+        "stored_inputs": {
+          "passed": true,
+          "failures": [],
+          "engine": "policyengine-us 2.2.1",
+          "register_sha256": "0b8efdfd3dd6da45d6c0b0a072e9839a3e81b1eeacbd04d7f4c04a9544c11cd7",
+          "registered_non_variables": [],
+          "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+          "checked_at_stage": "package"
+        },
+        "spm_measurement_composition": {
+          "passed": true,
+          "failures": [],
+          "engine": "policyengine-us 2.2.1",
+          "details": {
+            "role_column_present": true,
+            "role_null_values": 0,
+            "role_non_boolean_values": 0,
+            "engine_scopes_spm_universe": false,
+            "universe_declared_in_release": false,
+            "measured_scope": "all_units",
+            "n_units": 8,
+            "n_units_by_universe": {
+              "INCLUDED": 8,
+              "OUTSIDE": 0
+            },
+            "n_measured_units": 8,
+            "n_measured_units_without_classified_adult": 0,
+            "n_units_without_classified_adult": 0,
+            "n_units_without_classified_adult_by_universe": {
+              "INCLUDED": 0,
+              "OUTSIDE": 0
+            }
+          },
+          "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+          "checked_at_stage": "package"
+        }
+      },
+      "reviewed_limitations": []
+    }
+  }
+}

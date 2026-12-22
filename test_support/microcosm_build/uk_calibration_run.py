@@ -289,7 +289,7 @@ def _write_spine_sidecar(
 def _admin_anchor_values():
     values = {}
     for entry in load_country_spec("uk").gates.gates:
-        if entry.gate == "aggregate_admin":
+        if entry.gate == "uk_aggregate_admin":
             for anchor in entry.parameters["anchors"]:
                 values[str(anchor["name"])] = float(anchor["value"])
     return values
@@ -307,7 +307,7 @@ def _manifest_with_small_anchor():
     committed = calibration_run._calibration_gate_manifest()
     gates = []
     for gate in committed.gates:
-        if gate.gate == "aggregate_admin":
+        if gate.gate == "uk_aggregate_admin":
             anchors = [
                 *gate.parameters["anchors"],
                 {

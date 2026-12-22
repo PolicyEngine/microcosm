@@ -1004,7 +1004,9 @@ def test_energy_is_checked_at_stage_time_by_the_energy_rake_gate() -> None:
         a["name"] for a in by_id["uk_aggregate_admin"]["parameters"]["anchors"]
     ] == ["nhs_spending_total"]
     parameters = by_id["uk_stage_lcfs_consumption_energy_rake"]["parameters"]
-    assert parameters["check"] == "energy_rake"
+    assert by_id["uk_stage_lcfs_consumption_energy_rake"]["check"] == (
+        "uk_stage_energy_rake"
+    )
     assert parameters["margins_period_value"] == NEED_PERIOD
     assert by_id["uk_stage_lcfs_consumption_energy_rake"]["evidence_absent_blocks"]
     _, _, _, _, receipt = _synthetic_rake_receipt()
