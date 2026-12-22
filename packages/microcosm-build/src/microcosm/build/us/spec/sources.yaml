@@ -1443,7 +1443,8 @@ stages:
   - federal_parent_plus_loan_balance
   - federal_student_loan_graduate_share
   notes: 'Microcosm #374 restores the retired 50/50 SIPP/SCF financial-asset blend: a seeded recipient-household
-    draw selects one complete three-leaf vector, and the reference person carries it while all other people
+    draw selects one complete three-leaf vector, and the person flagged is_household_head carries it (the
+    lowest line number when a household does not have exactly one flagged head) while all other people
     receive zero. The SIPP mapping matches archived commit 42ed5d45''s final 13-predictor asset QRF, while
     the explicitly requested immutable pu2023.csv artifact replaces that commit''s later pu2024 default.
     The full SCF joins all five implicates to the summary extract on (y1, yy1). Archived commit 42ed5d45

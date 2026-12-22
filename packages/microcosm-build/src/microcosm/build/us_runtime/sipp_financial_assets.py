@@ -73,6 +73,7 @@ __all__ = [
     "SIPP_SNAP_RECEIPT_COLUMN",
     "build_sipp_2023_financial_asset_donor",
     "fetch_sipp_2023_financial_asset_donor",
+    "household_head_carrier_mask",
     "impute_us_sipp_financial_assets",
     "recipient_household_snap_reported",
 ]
@@ -580,7 +581,16 @@ def _recipient_is_married(person: pd.DataFrame) -> np.ndarray:
     return np.zeros(len(person), dtype=np.float64)
 
 
-def _household_head_mask(person: pd.DataFrame) -> np.ndarray:
+def household_head_carrier_mask(person: pd.DataFrame) -> np.ndarray:
+    """Select one carrier per frame household for both financial-asset draws.
+
+    Use the stage's declared ``is_household_head`` when exactly one member
+    is flagged. Otherwise keep the lowest A_LINENO, breaking ties by row
+    order. Row order alone suffices when line numbers are absent.
+    """
+
+    if person.empty:
+        return np.zeros(0, dtype=bool)
     household = pd.to_numeric(person[_HOUSEHOLD_ID_COLUMN], errors="coerce").to_numpy()
     if "A_LINENO" in person.columns:
         line = (
@@ -594,9 +604,23 @@ def _household_head_mask(person: pd.DataFrame) -> np.ndarray:
     first = np.empty(len(person), dtype=bool)
     first[0] = True
     first[1:] = ordered_household[1:] != ordered_household[:-1]
-    mask = np.zeros(len(person), dtype=bool)
-    mask[order[first]] = True
-    return mask
+    lowest_line = np.zeros(len(person), dtype=bool)
+    lowest_line[order[first]] = True
+    if "is_household_head" not in person:
+        return lowest_line
+
+    # Coerce missing and nonnumeric flags (including "False") to zero.
+    flag = (
+        pd.to_numeric(person["is_household_head"], errors="coerce").to_numpy(
+            dtype=np.float64, na_value=0.0
+        )
+        != 0
+    )
+    # Use the fallback's groups so each missing household id stays separate.
+    group = np.empty(len(person), dtype=np.intp)
+    group[order] = np.cumsum(first) - 1
+    counts = np.bincount(group, weights=flag)
+    return np.where(counts[group] == 1, flag, lowest_line)
 
 
 def recipient_household_snap_reported(person: pd.DataFrame) -> np.ndarray:
@@ -711,7 +735,7 @@ def impute_us_sipp_financial_assets(
             f"SIPP financial-asset donor table missing column(s): {missing}."
         )
 
-    head_mask = _household_head_mask(person)
+    head_mask = household_head_carrier_mask(person)
     head_features = _recipient_sipp_asset_predictor_table(person).loc[head_mask]
     augmented = head_features.copy()
     draws = pd.DataFrame(index=head_features.index)
