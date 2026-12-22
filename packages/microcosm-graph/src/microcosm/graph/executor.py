@@ -18,7 +18,13 @@ from types import MappingProxyType
 import numpy as np
 import pandas as pd
 
-from microcosm.frame import Frame, MassChangeRecord, WeightKind, Weights
+from microcosm.frame import (
+    Frame,
+    MassChangeRecord,
+    SharedColumnChangedError,
+    WeightKind,
+    Weights,
+)
 from microcosm.frame.read_only import read_only_strata, read_only_table
 
 from . import keys as graph_keys
@@ -2726,8 +2732,12 @@ def run_graph(
     began sharing that memory (``Frame.check_shared_columns``). A raw write
     into it, such as ``np.<ufunc>.at``, which a read-only table does not stop,
     raises :class:`~microcosm.frame.SharedColumnChangedError` and fails the
-    run. The comparison costs about a second per GiB of the kept populations'
-    shared columns; a run that keeps no population compares nothing.
+    run, and everything the run wrote is evicted from the store first, so a
+    resumed run computes again what was derived from the changed memory. A
+    write made before a column was first shared, such as one into the column
+    a node just wrote, becomes its recorded value and is not found. The
+    comparison costs about a second per GiB of the kept populations' shared
+    columns; a run that keeps no population compares nothing.
 
     The private population observer exposes a detached snapshot of each node's
     admitted population, design anchors included, to an integrating verifier.
@@ -3335,10 +3345,34 @@ def _execute_graph(
     # private attributes still reach that memory, so each kept population is
     # compared with the digests recorded when frames began sharing it, once,
     # before any leaves the run. A write into a population the run did not
-    # keep is found too where a kept one shares the memory. With no population
-    # kept, nothing is compared.
-    for population in populations.values():
-        population.frame.check_shared_columns()
+    # keep is found too where a kept one shares the memory. A digest is
+    # recorded when a column is first shared, so a write made before that,
+    # such as one into the column the observed node just wrote, is not found.
+    # With no population kept, nothing is compared.
+    #
+    # Nodes after the write computed from the changed memory and stored their
+    # results under the keys a clean run computes, so a refusal evicts
+    # everything the run wrote, as for a changed source; run_sources is
+    # settled, so run_graph does not.
+    try:
+        for population in populations.values():
+            population.frame.check_shared_columns()
+    except SharedColumnChangedError as refusal:
+        stranded = _evict_run_writes(store, written)
+        note = (
+            "Everything this run wrote was evicted, because a raw write changed "
+            "memory its populations share."
+        )
+        if stranded:
+            note = (
+                "Everything this run wrote was evicted, because a raw write "
+                "changed memory its populations share, except "
+                + ", ".join(stranded)
+                + ", which could not be evicted and may hold work derived from"
+                " the changed memory."
+            )
+        refusal.add_note(note)
+        raise
 
     return RunManifest(
         country=compiled.graph.country,

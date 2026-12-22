@@ -11,12 +11,16 @@ only when a write reaches it. These tests pin that contract:
   weights copies no table;
 - a table pandas holds in more than 100 NumPy blocks is rebuilt once, which
   costs one copy of that table and no copy of any other;
-- over 120 steps that each rewrite a different column of one table, the
-  memory the latest population holds stays within 2.2 copies of the table;
+- over 120 steps that each rewrite a different column of one table, and over
+  100 steps that rewrite the same column, the memory the latest population
+  holds after every step stays within 2.2 copies of the table;
+- a step's result must name the owned ids exactly, without a cast between
+  integer and float labels;
 - ``run_graph`` compares the shared columns and weight vectors of every
   population it keeps once at the end of the run, so a ``ufunc.at`` write
-  into one, which read-only memory does not stop, fails the run, and it
-  compares nothing when the run keeps no population;
+  into one, which read-only memory does not stop, fails the run and evicts
+  what the run wrote, and it compares nothing when the run keeps no
+  population;
 - a stored population's tables refuse item writes, and a pandas write into a
   later population's table leaves the earlier population's values as they
   were.
@@ -417,7 +421,10 @@ def test_memory_held_after_120_column_rewrites_stays_within_two_tables() -> None
     tracemalloc.start()
     try:
         started, _ = tracemalloc.get_traced_memory()
-        population = _wide_population(people=5_000, person_columns=steps + 10)
+        # Each new column also costs pandas and the shared-column check a few
+        # kilobytes whatever the number of rows; with 10,000 people that stays
+        # small next to the table.
+        population = _wide_population(people=10_000, person_columns=steps + 10)
         person_bytes = _table_bytes(population.frame, ("person",))
         most_held = 0
         largest_block_count = 0

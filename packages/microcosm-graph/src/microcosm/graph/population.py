@@ -1801,14 +1801,7 @@ def _patch_columns(
                 owned.dtype,
                 label=f"Node {node.id!r} output {owned.entity}.{owned.column}",
             )
-            # The ids are unique and as many as the owned ids, so finding every
-            # owned id among them shows the two sets are equal. Python sets of
-            # the ids would hold an object for each row.
-            if (
-                not incoming.index.is_unique
-                or len(incoming) != len(ids)
-                or (incoming.index.get_indexer(ids) < 0).any()
-            ):
+            if not _names_exactly(incoming.index, ids):
                 raise PopulationError(
                     f"Node {node.id!r} output {owned.entity}.{owned.column} ids must "
                     "equal the declared owned ids exactly."
@@ -1875,6 +1868,25 @@ def _patch_columns(
         if _numpy_block_count(table) > _MOST_NUMPY_BLOCKS:
             written_tables[entity] = copy_table(table)
     return frame.replace_tables(**written_tables), owners
+
+
+def _names_exactly(labels: pd.Index, ids: pd.Index) -> bool:
+    """Whether ``labels`` name each of ``ids`` once, and nothing else.
+
+    The labels are unique and as many as the ids, so finding every id among
+    them shows the two sets are equal; Python sets of the ids would hold an
+    object for each row. ``Index.get_indexer`` casts labels and ids of
+    different types to a common one, where two int64 ids above 2**53 can match
+    one float64 label, and finds no int64 id among boolean labels. Labels of
+    another type are therefore also compared as Python sets, which compare an
+    integer and a float exactly.
+    """
+
+    if not labels.is_unique or len(labels) != len(ids):
+        return False
+    if (labels.get_indexer(ids) < 0).any():
+        return False
+    return labels.dtype == ids.dtype or set(labels) == set(ids)
 
 
 def _numpy_block_count(table: pd.DataFrame) -> int:

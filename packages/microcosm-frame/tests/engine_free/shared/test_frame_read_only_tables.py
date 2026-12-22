@@ -960,6 +960,32 @@ def test_a_table_taken_and_stored_again_keeps_one_wrapper_over_its_memory(
         assert _read_only_wrappers(array) == 1
 
 
+@pytest.mark.parametrize("type_name", sorted(_VIEWED_ARRAYS))
+def test_memory_of_a_table_taken_and_stored_again_cannot_be_written(
+    type_name: str,
+) -> None:
+    frame = _frame()
+    for _ in range(3):
+        frame = frame.replace_tables(
+            household=copy_for_pandas_writes(frame.table("household"))
+        )
+    column = frame.table("household")[f"household_{type_name}"]
+
+    for values in _VIEWED_ARRAYS[type_name](column):
+        # Every array between the column and its ReadOnlyMemory refuses an
+        # item write and being made writable, and so does the memory object.
+        while isinstance(values, np.ndarray):
+            with pytest.raises(ValueError):
+                values.setflags(write=True)
+            with pytest.raises(ValueError):
+                values[0] = values[0]
+            values = values.base
+        assert isinstance(values, ReadOnlyMemory)
+        with pytest.raises(ValueError):
+            values[0] = 0
+    frame.check_shared_columns()
+
+
 def test_a_selection_that_drops_rows_builds_its_own_views() -> None:
     frame = _without_links(_frame())
     for name in frame.entities:
