@@ -1,0 +1,1 @@
+On the copied half of the US survey, the step that predicts 401(k), 403(b), Keogh and SEP distributions now writes them for the head and spouse of each tax unit only. A dependent keeps the amounts the survey recorded for them. Heads and spouses get the prediction they would have had.
