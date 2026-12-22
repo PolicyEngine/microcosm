@@ -1,6 +1,6 @@
 {
   "country": "be",
-  "fingerprint": "56a3f37b807a5239f8c58fa29600042a272d967edc8a1ff7b5fae6be116091cb",
+  "fingerprint": "ca40b9b7a2c6ce1a49cfa5326e0a2ab56af17c081a362fe3625c359771ee4cf1",
   "gate_ids": [
     "calibration_per_family_fit",
     "national_and_nuts1_admin_aggregates",
@@ -55,7 +55,7 @@
     "receipt_contract.json": "32fbd0494d3cc08867ecbe283579972b16457c034a9a247a78815600e2359cc2",
     "reference_aging.json": "a37e69c883643eb6c9a611175fe9d124bdb3ba9b873b597bad2dd18ff7e8aae7",
     "reference_intervals.json": "81161ef2b478eed9f754b984ac5d44bf183dbefccb85b474e69f0a0a26035841",
-    "reference_inventory.json": "da05f4b115193f5a4d28b0eeacccf3de2faa6e76d948b76dd10f6b1df63df23c",
+    "reference_inventory.json": "04e8e57e61db39235934062fa487505ae2aa860073be6a5c782e5c6209ce6bff",
     "reference_profiles.json": "29467fe33e5112eae11c7d97cddaacad62276c2872e778c4de9d3d8fe124e1fa",
     "reference_selection.json": "27fe81b4e3c38f292838f9d23900c680ef55c750a6d5ede82d1d63ab75a0ce42",
     "release_contract.json": "ccf3ed4a1e982feef1297a4daa79809e87742052c4b9a253398d7b396a7f18ef",
@@ -67,7 +67,7 @@
     "spec/sources.yaml": "e7f6a19a678d76f88c6661d46cd90c6b42691cdf65827982b56763ce423fe8a9",
     "spec/spine.yaml": "981be4881954d7696fbabf1bc989f619577b6e5600262f1a9c20915461808d41",
     "spec/vintages.yaml": "71c00b8c0d4de0eff429007330fc3edda613c9869b80af701fbbf9963a9d456a",
-    "target_references.json": "125aaa471f0fbe12d32a7fe39295220770631cea9a473406a77d7c5360f58b3a",
+    "target_references.json": "3ba5e59e7421097f7f1345d373a10553f6f5722ed08ce4a6d5d71eaff7e16357",
     "transport_atomic_geography_support.json": "32d46539a4be2c9a774a75396bf670e0b900e77df1bdb8ec193ff126936d0fa2",
     "transport_graph.json": "22066d9426d5e300ed1606005c898802d782d187f3b7f97db1a25e191131343b",
     "transport_inputs.json": "3973fd6beda7f929f3b9687c174fd3b31a23202ec409fb7b7126a67a804680c3",

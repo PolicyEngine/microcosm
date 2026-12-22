@@ -9,7 +9,8 @@ holds BE-MC3's donor money declaration. The policy year is 2025. The Belgium
 session decided it on Max's delegation (d4540, 2026-12-22), replacing the 2026 of
 BE-MC0. Max adopted BE-MC0's method (facts rolled forward by FPB ratio pairs) and
 BE-MC12 (the commune geography) under d1902, and BE-MC6 (2026-12-07, d3517).
-BE-MC3 to BE-MC5 are still proposals awaiting his ruling.
+BE-MC3 to BE-MC5 are still proposals. Pay is open with Max in d4552 and legal
+pensions in d4553. The rest is the Belgium session's to settle.
 
 ``--pin-feed SOURCE_COMMIT`` rewrites ``chronicle_feed.json`` from the loaded
 artifact's verified identity before generating; use it only when Chronicle
@@ -1195,8 +1196,9 @@ def calibration_references(inventory, pairs, members):
         "income year 2023 (inactive: checks failed)"
     )
     # BE-MC6 sets the four administrative rows' 5% tolerance. Their selection,
-    # ageing and measures (d1902-choices items 2, 3, 5, 8 and 15) stay open under
-    # d3846, so each row keeps the pending status.
+    # ageing and measures (d1902-choices items 2, 3, 5, 8 and 15) are the Belgium
+    # session's to settle. No decision is recorded here yet, so each row keeps the
+    # pending status.
     onss = inventory.one(
         spec="onss.contributions.worker_personal_contributions.country.v1",
         geography="BE",
@@ -2818,9 +2820,11 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             "delegation (d4540). The roll-forward method is BE-MC0's, adopted by Max under "
             "d1902. BE-MC6 also sets the 5% tolerance of four parked administrative "
             "rows, whose selection, ageing and measures (d1902-choices items 2, 3, "
-            "5, 8 and 15) are open under d3846; those four rows keep the proposed "
-            "pending d1902 label. So do the rows of BE-MC3 to BE-MC5, which stay "
-            "open under d3846 with the 26 money and reference choices."
+            "5, 8 and 15) are the Belgium session's to settle; those four rows keep "
+            "the proposed pending d1902 label. So do the rows of BE-MC3 to BE-MC5. "
+            "Among those and the 26 money and reference choices, pay is open with "
+            "Max in d4552 and legal pensions in d4553, and the rest is the Belgium "
+            "session's to settle. No decision on any of them is recorded here yet."
         ),
         "precal": "Belgian pre-calibration references: Statbel commune population on 1 January 2025 as the atomic geography support mass, unaged (support shares), and BE-MC3's two quantile surfaces (B4a, quantile_surfaces.json). The wage surface is RSZ/ONSS T17's five known-pay daily-wage classes of employees at the end of 2025-Q1, each the sum of its 24 age and sex cells, parked until a wage quantile map reads them. The legal-pension surface is SFPD's 26 amount bands of January 2025, parked until shared rank_only support lands. Identity and sums only; no observation is carried.",
         "holdout": "Belgian held-out references: compared with the model, never fitted. No calibration-side node may read this resource. Every row is parked until its measure has a producer; JRC's EUROMOD-BE statistics are deferred while d1822 is open.",
@@ -3041,7 +3045,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
         "generated_by": "tools/generate_be_target_references.py",
         "feed_identity": feed_pin,
         "policy_year": POLICY_YEAR,
-        "method_card_status": "The policy year is 2025, decided by the Belgium session on Max's delegation (d4540); it replaces the 2026 of BE-MC0. BE-MC0's roll-forward method and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517); its four parked administrative rows stay pending because their selection, ageing and measures are open under d3846. BE-MC3 to BE-MC5 are proposed and still pending.",
+        "method_card_status": "The policy year is 2025, decided by the Belgium session on Max's delegation (d4540); it replaces the 2026 of BE-MC0. BE-MC0's roll-forward method and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517); its four parked administrative rows stay pending because their selection, ageing and measures are the Belgium session's to settle. BE-MC3 to BE-MC5 are proposed and still pending: pay is open with Max in d4552 and legal pensions in d4553, and the rest is the Belgium session's to settle.",
         "reference_counts": counts,
         "regions": list(REGIONS),
         "age_bands": list(AGE_BANDS),

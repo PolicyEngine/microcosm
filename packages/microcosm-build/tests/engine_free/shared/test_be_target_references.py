@@ -2012,7 +2012,7 @@ def test_a_missing_roster_member_refuses_compilation(name):
         compile_ledger_target_references(facts[1:], [reference], country="be")
 
 
-def test_rows_equal_to_the_fpb_projection_declare_it():
+def test_rows_equal_to_the_fpb_level_declare_it():
     flagged = set()
     for reference_set in SETS:
         for row in _rows(reference_set):

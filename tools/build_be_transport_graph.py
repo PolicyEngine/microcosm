@@ -1120,7 +1120,9 @@ def check_family_benefit_geography(graph, year=None):
     scheme_rows = schemes(policy_year() if year is None else year)
     examples = []
     for program, region, community, age_limit in scheme_rows:
+        # Age 0 shows a selector that admits only the youngest children.
         examples += [
+            (region, community, 0, program),
             (region, community, age_limit - 1, program),
             (region, community, age_limit, None),
         ]

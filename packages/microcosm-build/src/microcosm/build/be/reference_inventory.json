@@ -19,7 +19,7 @@
     "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3"
   },
   "policy_year": 2025,
-  "method_card_status": "The policy year is 2025, decided by the Belgium session on Max's delegation (d4540); it replaces the 2026 of BE-MC0. BE-MC0's roll-forward method and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517); its four parked administrative rows stay pending because their selection, ageing and measures are open under d3846. BE-MC3 to BE-MC5 are proposed and still pending.",
+  "method_card_status": "The policy year is 2025, decided by the Belgium session on Max's delegation (d4540); it replaces the 2026 of BE-MC0. BE-MC0's roll-forward method and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517); its four parked administrative rows stay pending because their selection, ageing and measures are the Belgium session's to settle. BE-MC3 to BE-MC5 are proposed and still pending: pay is open with Max in d4552 and legal pensions in d4553, and the rest is the Belgium session's to settle.",
   "reference_counts": {
     "target_references.json": {
       "total": 60,

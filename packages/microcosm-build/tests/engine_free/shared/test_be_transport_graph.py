@@ -1418,6 +1418,24 @@ def test_each_cutoff_is_checked_on_both_sides(program, step):
         builder.check_family_benefit_geography(graph)
 
 
+@pytest.mark.parametrize("age_limit", [1, 3])
+def test_lgaf_selector_must_refuse_the_youngest_children(age_limit):
+    graph = _read("transport_graph")
+    params = _node(graph, "be.family_benefits.selectors")["params"]
+    bindings = json.loads(params["bindings"])
+    (selector,) = (
+        column
+        for column in bindings["columns"]
+        if column["name"] == builder.LGAF_SELECTOR
+    )
+    (age,) = selector["predicates"]
+    assert age == {"column": "age", "operator": "lt", "value": 0}
+    age["value"] = age_limit
+    params["bindings"] = json.dumps(bindings)
+    with pytest.raises(ValueError, match="LGAF must admit nobody"):
+        builder.check_family_benefit_geography(graph)
+
+
 @pytest.mark.parametrize("year", [2025, 2026, 2027])
 def test_flemish_selector_needs_its_region_in_every_year(year):
     graph = {"nodes": builder.family_benefit_geography_nodes(year)}
