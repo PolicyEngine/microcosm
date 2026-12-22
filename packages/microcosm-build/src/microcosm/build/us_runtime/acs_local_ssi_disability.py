@@ -97,6 +97,7 @@ from microcosm.build.us_runtime.ssi_disability_criteria import (
     us_ssi_disability_criteria_stage_spec,
 )
 from microcosm.frame import Frame
+from microcosm.frame.table_rows import selected_rows
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -478,7 +479,8 @@ def with_acs_local_ssi_disability_criteria(
         )
     missing = acs & ~present
 
-    rows = person.loc[acs]
+    # The view, the draw keys and the receipt's digest read these alone.
+    rows = selected_rows(person, acs, (*ACS_SSI_DISABILITY_SOURCE_COLUMNS, "person_id"))
     view, mapping = _acs_ssi_disability_view(rows)
     receiver = _person_table_ssi_disability_predictors(view)
     acs_age = receiver[_AGE].to_numpy(dtype=np.float64)
@@ -516,17 +518,7 @@ def with_acs_local_ssi_disability_criteria(
         filled = person[_OUTPUT].astype(object).copy()
         filled.iloc[np.flatnonzero(missing)] = derived[fill]
         updated[_OUTPUT] = filled.astype(bool) if filled.notna().all() else filled
-        result = Frame(
-            {
-                entity: updated if entity == "person" else frame.table(entity)
-                for entity in frame.entities
-            },
-            frame.schema,
-            {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-            frame.strata,
-            mass_log=frame.mass_log,
-            metadata=frame.metadata,
-        )
+        result = frame.replace_tables(person=updated)
 
     final_flags, final_present, _ = _boolean_cells(result.table("person")[_OUTPUT])
     weights = np.asarray(frame.resolve_weights("person").values, dtype=np.float64)

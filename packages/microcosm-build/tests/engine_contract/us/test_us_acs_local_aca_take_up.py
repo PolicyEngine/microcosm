@@ -2,9 +2,10 @@
 
 The release tool's pre-pass runs the fiscal lane's batched ACA tax-unit
 table under materialize's engine-pass contract, first on the donor
-households, then on the ACS households, and the stage runs the fiscal lane's
-``aca_marketplace_inputs`` manifest stage on the ACS tax units against what
-the donor rows leave of each state count. From policyengine-us 2.180.7
+households, then on the ACS households, in the take-up steps' context
+(``_TakeUpEngineRuns``, tracker task 3.1 · 5), and the stage runs the fiscal
+lane's ``aca_marketplace_inputs`` manifest stage on the ACS tax units against
+what the donor rows leave of each state count. From policyengine-us 2.180.7
 (microcosm#1985) the stage assigns seven inputs, unsubsidized take-up and
 the price-response inputs included. Engine-free tests cover the accounting
 on invented values; these tests check that the real engine's values flow
@@ -30,6 +31,7 @@ from test_support.microcosm_build.us_acs_local_esi_premiums import (
 from test_support.microcosm_build.us_acs_local_release_tool import (
     load_staging_builder_module,
     load_tool_module,
+    open_local_check_run,
 )
 
 TAKE_UP = "takes_up_aca_if_eligible"
@@ -124,13 +126,15 @@ def test_the_stage_runs_on_the_real_engine_and_meets_the_cms_residuals(
     # unit takes up, which measures each state's donor contribution and ACS
     # capacity with the engine.
     huge = _tables(staged, {CMS: 1e9, UNSUBSIDIZED_TABLE: 1e9})
-    _saturated, measured = tool._with_local_aca_take_up(
-        staged,
-        seed=3,
-        targets={"target_tables": huge},
-        summary_path=summary,
-        hh_chunk=60,
-    )
+    # Materialize opens the check run the stage's grade goes through
+    # (microcosm#2172); each run here opens its own.
+    with open_local_check_run(tool, tmp_path / "saturated"):
+        _saturated, measured = tool._with_local_aca_take_up(
+            staged,
+            seed=3,
+            targets={"target_tables": huge},
+            engine=tool._TakeUpEngineRuns(summary_path=summary, hh_chunk=60),
+        )
     assert measured["engine_prepass"]["acs_eligible_tax_units"] > 0
     assert measured["engine_prepass"]["donor"]["eligible_tax_units"] > 0
     rows = {
@@ -152,13 +156,13 @@ def test_the_stage_runs_on_the_real_engine_and_meets_the_cms_residuals(
         for name, by_state in rows.items()
     }
     # One batch this time: the donor contributions must not depend on it.
-    result, receipt = tool._with_local_aca_take_up(
-        staged,
-        seed=3,
-        targets={"target_tables": tables},
-        summary_path=summary,
-        hh_chunk=1_000,
-    )
+    with open_local_check_run(tool, tmp_path / "measured"):
+        result, receipt = tool._with_local_aca_take_up(
+            staged,
+            seed=3,
+            targets={"target_tables": tables},
+            engine=tool._TakeUpEngineRuns(summary_path=summary, hh_chunk=1_000),
+        )
 
     assert receipt["binding_table"] == CMS
     assert receipt["unsubsidized_binding_table"] == UNSUBSIDIZED_TABLE

@@ -2,8 +2,9 @@
 
 The kernel is a thin wrapper over the shared battery
 (:func:`microcosm.build.gate_battery.evaluate_phase`). A node declares one
-phase of any country's ``gates.json``; the kernel evaluates that phase's
-gates in one batch against the evidence the node declares, and returns:
+stage of any country's ``checks.json`` in its ``phase`` parameter (for
+example ``build.end``); the kernel evaluates that stage's gates in one batch
+against the evidence the node declares, and returns:
 
 - the phase report as a ``microcosm.gates.phase-report`` artifact: the
   battery's own portable payload
@@ -32,7 +33,7 @@ binding can check an artifact's identity header against the graph it runs in
 an artifact input under that alias is refused. When the node declares
 ``entities`` (with ``weight_entity``), the population slices it reads are
 rebuilt as the phase's ``frame``. No spec object is offered: thresholds reach
-a gate only through the ``gates.json`` document the node carries as a
+a gate only through the ``checks.json`` document the node carries as a
 parameter.
 
 Bindings. The kernel takes its binding registry as a constructor argument and
@@ -93,6 +94,7 @@ import microcosm.build.country_spec as country_spec_module
 import microcosm.build.gate_battery as gate_battery_module
 import microcosm.build.gates as gates_module
 import microcosm.calibrate.artifacts as calibrate_artifacts_module
+import microcosm.diagnostics.check_constants as check_constants_module
 import microcosm.frame.bundle as frame_bundle_module
 import microcosm.frame.schema as frame_schema_module
 from microcosm.build.country_spec import GatesManifest
@@ -712,12 +714,12 @@ def _required_upstream_phases(gates: GatesManifest, phase: str) -> set[str]:
 
 
 class GateBatteryKernel(KernelBase):
-    """Evaluate one declared ``gates.json`` phase with a given binding registry.
+    """Evaluate one declared ``checks.json`` phase with a given binding registry.
 
     Args:
-        registry: Gate name to binding. Pass the country-neutral bindings
-            merged with :data:`~microcosm.build.gate_battery.DEFAULT_REGISTRY`;
-            ``DEFAULT_REGISTRY`` alone binds only four gates.
+        registry: Check name to binding. Pass the checks the transport
+            countries share
+            (:func:`~microcosm.build.check_registry.shared_check_bindings`).
     """
 
     ref = _REF
@@ -797,6 +799,7 @@ class GateBatteryKernel(KernelBase):
             target_kernels.reference_profiles_module,
             target_kernels.reference_selection_module,
             gate_battery_module,
+            check_constants_module,
             gates_module,
             country_spec_module,
             calibrate_artifacts_module,

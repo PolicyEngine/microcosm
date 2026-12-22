@@ -30,16 +30,14 @@ def test_production_operator_invocations_are_total_and_guarded(
             multispine_pool_module.prepare_multispine_source_inputs_for_clone,
             POOL_PRE_CLONE_SOURCE_OPERATOR_ORDER,
             {
-                "Frame",
                 "PoolStageOutput",
                 "_pool_bedroom_diagnostics",
                 "_pool_bedroom_household_mask",
                 "_run_source_operator_chain",
-                "assign",
-                "link",
                 "table",
-                "update",
-                "weights_for",
+                # Adds an all-missing bedrooms column without copying the
+                # frame's tables, when no household is eligible for a draw.
+                "with_columns",
                 "with_cps_bedrooms",
                 "with_us_housing_inputs",
             },
@@ -268,8 +266,9 @@ def test_derive_stage_rejects_mutated_qbi_output_with_fresh_receipt(
 
     def mutate_kernel(frame: Frame) -> Frame:
         result = real_kernel(frame)
-        result.table("person").loc[0, "qualified_bdc_income"] = 0.25
-        return result
+        person = result.table("person")
+        person.loc[0, "qualified_bdc_income"] = 0.25
+        return result.replace_tables(person=person)
 
     monkeypatch.setattr(
         multispine_pool_module,

@@ -22,6 +22,7 @@ from microcosm.build.us_runtime.population_structure_holdout import (
     population_structure_holdout_unavailable,
     write_population_structure_holdout,
 )
+from tools import report_us_population_structure
 
 
 def _components(n, **positive):
@@ -352,6 +353,150 @@ def test_h5_reader_matches_the_array_payload(tmp_path):
         **fixture, period=2024, release_id="h5"
     )
     assert from_h5 == from_arrays
+    assert from_h5["zero_weeks_worked_18_59"]["status"] == "unavailable"
+
+
+def test_zero_weeks_by_full_spm_roster_in_report_tool(tmp_path):
+    # Two unrelated adults in household 1 have separate SPM units. The
+    # 17-year-old in unit 60 makes the 38-year-old a multi-person member.
+    person = pd.DataFrame(
+        {
+            "person_household_id": [1, 2, 3, 4, 5, 6, 6, 7, 7, 1],
+            "person_marital_unit_id": np.arange(10),
+            "person_spm_unit_id": [10, 20, 30, 40, 50, 60, 60, 70, 70, 11],
+            "SPM_ID": [101, 102, 103, 104, 105, 106, 106, np.nan, np.nan, 111],
+            "age": [18, 59, 60, 40, 42, 38, 17, 32, 39, 30],
+            "is_female": False,
+            "worked_last_year": [0, 1, 0, np.nan, 2, 0, 0, 1, 1, 1],
+            "weeks_worked": [0, 20, 0, 0, 0, 0, 0, 10, 1, 52],
+            **_components(10),
+        }
+    )
+    household = pd.DataFrame(
+        {
+            "household_id": [7, 6, 5, 4, 3, 2, 1],
+            "household_weight": [13, 5, 11, 7, 100, 3, 2],
+        }
+    )
+    path = tmp_path / "release.h5"
+    with pd.HDFStore(path, "w") as store:
+        store.put("person", person, format="table")
+        store.put("household", household, format="table")
+    report = tmp_path / "holdout.json"
+    assert report_us_population_structure.main([str(path), "--out", str(report)]) == 0
+    payload = json.loads(report.read_text())
+    assert payload["enforced"] is payload["used_for_calibration"] is False
+    work = payload["zero_weeks_worked_18_59"]
+    assert work["benchmark"] is None
+    assert "benchmark_us_zero_weeks.py" in work["benchmark_note"]
+    assert work["work_source"] == "worked_last_year"
+    assert work["one_person"] == {
+        "records": 5,
+        "numerator_records": 1,
+        "denominator_records": 3,
+        "unknown_work_records": 2,
+        "weighted_numerator": 2,
+        "weighted_denominator": 7,
+        "weighted_unknown_work": 18,
+        "share": pytest.approx(2 / 7),
+        "fallback_spm_units": 0,
+    }
+    multi = work["multi_person"]
+    assert multi["records"] == multi["denominator_records"] == 3
+    assert multi["numerator_records"] == 1
+    assert multi["weighted_numerator"] == 5
+    assert multi["weighted_denominator"] == 31
+    assert multi["share"] == pytest.approx(5 / 31)
+    assert multi["fallback_spm_units"] == 1
+
+
+def test_missing_native_id_flags_only_its_own_unit(tmp_path):
+    person = pd.DataFrame(
+        {
+            "person_household_id": [1, 2, 2],
+            "person_marital_unit_id": [10, 20, 21],
+            "person_spm_unit_id": [1, 2, 2],
+            "SPM_ID": [101, 102, np.nan],
+            "A_AGE": [30, 30, 5],
+            "A_SEX": [1, 2, 1],
+            "weeks_worked": [0, 0, 0],
+            **_components(3),
+        }
+    )
+    path = tmp_path / "legacy.h5"
+    with pd.HDFStore(path, "w") as store:
+        store["person"] = person
+        store["household"] = pd.DataFrame(
+            {"household_id": [1, 2], "household_weight": [3, 7]}
+        )
+    work = population_structure_holdout_from_h5(path, period=2024)[
+        "zero_weeks_worked_18_59"
+    ]
+    # Only unit 2 has a member without a native SPM_ID.
+    assert work["one_person"]["fallback_spm_units"] == 0
+    assert work["multi_person"]["fallback_spm_units"] == 1
+    for group in ("one_person", "multi_person"):
+        assert work[group]["unknown_work_records"] == 1
+        assert work[group]["numerator_records"] == 0
+        assert work[group]["share"] is None
+
+
+def test_zero_weeks_requires_valid_work_and_positive_weight():
+    fixture = _fixture()
+    fixture.update(age=np.full(6, 30), spm_unit_id=np.arange(6))
+    work = population_structure_holdout_payload(**fixture, period=2024)[
+        "zero_weeks_worked_18_59"
+    ]
+    assert work["work_source"] is None
+    assert work["one_person"]["unknown_work_records"] == 6
+    assert work["one_person"]["weighted_numerator"] == 0
+    assert work["one_person"]["share"] is None
+    assert work["one_person"]["fallback_spm_units"] is None
+    assert work["multi_person"]["share"] is None
+
+    # When only raw WKSWORK survives, apply the same 0–52 integer rule.
+    fixture["wkswork"] = np.array([0, 52, -1, 53, 2.5, np.nan])
+    row = population_structure_holdout_payload(**fixture, period=2024)[
+        "zero_weeks_worked_18_59"
+    ]["one_person"]
+    assert row["unknown_work_records"] == 4
+    assert row["share"] == 0.5
+    fixture["weights"] = np.zeros(6)
+    fixture["worked_last_year"] = np.zeros(6, dtype=bool)
+    row = population_structure_holdout_payload(**fixture, period=2024)[
+        "zero_weeks_worked_18_59"
+    ]["one_person"]
+    assert row["numerator_records"] == 6
+    assert row["share"] is None
+
+
+def test_only_visibly_missing_native_ids_count_as_fallbacks():
+    fixture = _fixture()
+    common = dict(
+        period=2024,
+        spm_unit_id=fixture["household_id"],
+        worked_last_year=np.array([True, True, True, False, False, True]),
+    )
+    # Without the SPM_ID column there is no evidence either way.
+    no_column = holdout_module._spm_id_fallback(pd.DataFrame({"age": fixture["age"]}))
+    assert no_column is None
+    work = population_structure_holdout_payload(
+        **fixture, **common, spm_id_fallback=no_column
+    )["zero_weeks_worked_18_59"]
+    assert work["one_person"]["fallback_spm_units"] is None
+    assert work["multi_person"]["fallback_spm_units"] is None
+
+    # A missing ID flags its own unit: the 30-year-old's, not the 40-year-old's.
+    person = pd.DataFrame({"SPM_ID": [1, 1, 2, 3, 3, np.nan]})
+    work = population_structure_holdout_payload(
+        **fixture,
+        **common,
+        spm_id_fallback=holdout_module._spm_id_fallback(person),
+    )["zero_weeks_worked_18_59"]
+    assert work["one_person"]["fallback_spm_units"] == 1
+    assert work["one_person"]["share"] == 0
+    assert work["multi_person"]["fallback_spm_units"] == 0
+    assert work["multi_person"]["share"] == 1
 
 
 def test_unavailable_receipt_is_observational():

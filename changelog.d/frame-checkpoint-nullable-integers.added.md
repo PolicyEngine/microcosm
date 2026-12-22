@@ -1,0 +1,1 @@
+Frame checkpoints now preserve pandas nullable integer dtypes, values and missing entries in entity and link columns, indexes and strata. Only frames with nullable integers use version 4. Existing version 2 and 3 checkpoints retain their file bytes in the same runtime.

@@ -32,6 +32,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import warnings
 from importlib.resources import files
 
 import numpy as np
@@ -71,6 +72,10 @@ from microcosm.build.us_runtime.release_input_coverage import (
 )
 from microcosm.build.us_runtime.source_runtime import us_source_operation_handlers
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.fragmented_tables import (
+    fragmentation_warning_messages,
+    with_fragmented_table,
+)
 from test_support.paths import paths_for
 
 TIME_PERIOD = 2024
@@ -657,7 +662,9 @@ class TestRefusals:
     )
     def test_a_missing_source_column_is_source_unavailable(self, column) -> None:
         frame = _frame(_realistic_rows(40), state_on_household=False)
-        frame.table("person").drop(columns=[column], inplace=True)
+        frame = frame.replace_tables(
+            person=frame.table("person").drop(columns=[column])
+        )
         with pytest.raises(SourceRuntimeError, match="source-unavailable"):
             with_us_esi_premium_inputs(frame, seed=0, time_period=TIME_PERIOD)
 
@@ -667,6 +674,7 @@ class TestRefusals:
         person = frame.table("person")
         person[column] = person[column].astype(float)
         person.loc[3, column] = np.nan
+        frame = frame.replace_tables(person=person)
         with pytest.raises(SourceRuntimeError, match="missing or non-integer"):
             with_us_esi_premium_inputs(frame, seed=0, time_period=TIME_PERIOD)
 
@@ -776,6 +784,7 @@ class TestIdempotenceAndClones:
         person = once.table("person")
         holder = int(np.flatnonzero(person[EMPLOYER].to_numpy() > 0)[0])
         person.loc[holder, EMPLOYER] *= 2
+        once = once.replace_tables(person=person)
         with pytest.raises(SourceRuntimeError, match="fail the signal gate"):
             with_us_esi_premium_inputs(once, seed=0, time_period=TIME_PERIOD)
 
@@ -817,7 +826,9 @@ class TestSignalGate:
     @pytest.mark.parametrize("column", US_ESI_PREMIUMS_OUTPUT_COLUMNS)
     def test_a_missing_column_fails(self, column) -> None:
         frame = self._staged()
-        frame.table("person").drop(columns=[column], inplace=True)
+        frame = frame.replace_tables(
+            person=frame.table("person").drop(columns=[column])
+        )
         gate = us_esi_premiums_signal_gate(frame)
         assert not gate.passed
         assert gate.failures == (f"person column missing: {column}.",)
@@ -825,15 +836,16 @@ class TestSignalGate:
     @pytest.mark.parametrize("column", US_ESI_PREMIUMS_OUTPUT_COLUMNS)
     def test_a_zero_mass_column_fails(self, column) -> None:
         frame = self._staged()
-        frame.table("person")[column] = 0.0
+        frame = frame.with_columns("person", **{column: 0.0})
         gate = us_esi_premiums_signal_gate(frame)
         assert not gate.passed
         assert any("constant column" in failure for failure in gate.failures)
 
     def _fails_with(self, mutate, match: str) -> None:
         frame = self._staged()
-        mutate(frame.table("person"))
-        gate = us_esi_premiums_signal_gate(frame)
+        person = frame.table("person")
+        mutate(person)
+        gate = us_esi_premiums_signal_gate(frame.replace_tables(person=person))
         assert not gate.passed
         assert any(match in failure for failure in gate.failures), gate.failures
 
@@ -846,7 +858,9 @@ class TestSignalGate:
 
     def test_a_premium_where_the_employer_pays_none_fails(self) -> None:
         frame = _run(_realistic_rows() + [{"NOW_HIPAID": 3}])
-        frame.table("person").loc[400, EMPLOYER] = 5_000.0
+        person = frame.table("person")
+        person.loc[400, EMPLOYER] = 5_000.0
+        frame = frame.replace_tables(person=person)
         gate = us_esi_premiums_signal_gate(frame)
         assert any("employer pays none" in failure for failure in gate.failures)
 
@@ -868,6 +882,7 @@ class TestSignalGate:
         person = cloned.table("person")
         holder = int(np.flatnonzero(person[EMPLOYER].to_numpy() > 0)[0])
         person.loc[holder, EMPLOYER] = 0.0
+        cloned = cloned.replace_tables(person=person)
         gate = us_esi_premiums_signal_gate(cloned)
         assert any("support-clone disagreement" in f for f in gate.failures)
 
@@ -923,7 +938,9 @@ class TestSignalGate:
     )
     def test_a_frame_without_a_raw_column_cannot_be_certified(self, column) -> None:
         frame = self._staged()
-        frame.table("person").drop(columns=[column], inplace=True)
+        frame = frame.replace_tables(
+            person=frame.table("person").drop(columns=[column])
+        )
         gate = us_esi_premiums_signal_gate(frame)
         assert not gate.passed
         assert gate.details["source_columns_missing"] == [column]
@@ -938,11 +955,13 @@ class TestSignalGate:
         person = frame.table("person")
         before = person[EMPLOYER].sum()
         person[EMPLOYER] = person[EMPLOYER].to_numpy()[::-1].copy()
+        frame = frame.replace_tables(person=person)
         assert person[EMPLOYER].sum() == pytest.approx(before)
         with_raw = us_esi_premiums_signal_gate(frame)
         assert not with_raw.passed
         assert any("outside employed policyholders" in f for f in with_raw.failures)
         person.drop(columns=["NOEMP"], inplace=True)
+        frame = frame.replace_tables(person=person)
         without = us_esi_premiums_signal_gate(frame)
         assert not without.passed
         assert any("assignment provenance incomplete" in f for f in without.failures)
@@ -1028,7 +1047,9 @@ class TestAnchorGate:
     @pytest.mark.parametrize("column", US_ESI_PREMIUMS_OUTPUT_COLUMNS)
     def test_an_absent_column_is_red(self, column) -> None:
         frame = self._export()
-        frame.table("person").drop(columns=[column], inplace=True)
+        frame = frame.replace_tables(
+            person=frame.table("person").drop(columns=[column])
+        )
         gate = us_esi_premiums_anchor_gate(frame, time_period=TIME_PERIOD)
         assert not gate.passed
         assert gate.failures == (f"person column missing: {column}.",)
@@ -1036,7 +1057,7 @@ class TestAnchorGate:
     @pytest.mark.parametrize("column", US_ESI_PREMIUMS_OUTPUT_COLUMNS)
     def test_a_zero_mass_column_is_red(self, column) -> None:
         frame = self._export()
-        frame.table("person")[column] = 0.0
+        frame = frame.with_columns("person", **{column: 0.0})
         gate = us_esi_premiums_anchor_gate(frame, time_period=TIME_PERIOD)
         assert not gate.passed
         assert f"{column}: zero weighted mass." in gate.failures
@@ -1049,7 +1070,9 @@ class TestAnchorGate:
         # The anchor counts every policyholder, so the gate cannot grade a
         # frame that no longer says who they are.
         frame = self._export()
-        frame.table("person").drop(columns=[column], inplace=True)
+        frame = frame.replace_tables(
+            person=frame.table("person").drop(columns=[column])
+        )
         gate = us_esi_premiums_anchor_gate(frame, time_period=TIME_PERIOD)
         assert not gate.passed
         assert any("assignment provenance incomplete" in f for f in gate.failures)
@@ -1058,7 +1081,9 @@ class TestAnchorGate:
     def test_a_frame_without_the_household_state_fails_both_gates(self) -> None:
         # State sits on the household table; without it no cell can be read.
         frame = self._export()
-        frame.table("household").drop(columns=["state_fips"], inplace=True)
+        frame = frame.replace_tables(
+            household=frame.table("household").drop(columns=["state_fips"])
+        )
         for gate in (
             us_esi_premiums_signal_gate(frame),
             us_esi_premiums_anchor_gate(frame, time_period=TIME_PERIOD),
@@ -1163,6 +1188,31 @@ _LATER_REPIN_REPORTS: tuple[tuple[str, str, tuple[str, str, str] | None], ...] =
     # 54 fenced record sets of four other sources, and moves the record-set
     # hash of the Table 1.4 rows.
     (_CHANGES_ROWS, "experiments/us-feed-00151520/anchor_rows.json", None),
+    # microcosm#1731: the district targets add, at the same Chronicle commit,
+    # the district file's AGI classes from $100,000 up (irs_soi) and the ACS
+    # district age and households tables (census_acs), 18,348 rows. Every row
+    # of the feed before stays byte for byte, but the added rows come from two
+    # sources, so the report lists the B4923C rows of both feeds.
+    (
+        _CHANGES_ROWS,
+        "experiments/us-feed-00151520-district-targets/anchor_rows.json",
+        None,
+    ),
+    # microcosm#2147: the re-pin to Chronicle b3e7b412 (chronicle#464, #474,
+    # #497) adds seven Table 1.4 all-returns lines of tax years 2020 to 2023
+    # and the national age 0 row, and moves the record-set hash of the Table
+    # 1.4 and national age rows.
+    (_CHANGES_ROWS, "experiments/us-feed-b3e7b412/anchor_rows.json", None),
+    # microcosm#297 adds only ACS S1501 state attainment rows for ages 25 and up.
+    (
+        _KEEPS_ROWS,
+        "experiments/us-feed-s1501-297/compare.json",
+        (
+            "experiments/us-feed-s1501-297/added_rows.json",
+            "census_acs",
+            "census_acs.acs1_2024.s1501.state_attainment_25_plus.",
+        ),
+    ),
 )
 #: The row fields a re-pin that keeps rows may change: labels, and the
 #: record-set hash that covers the labels.
@@ -1993,7 +2043,9 @@ class TestUnassignedRefusal:
     def test_a_null_on_any_row_is_refused(self, column) -> None:
         # ACS-spine rows pooled beside an ASEC donor carry no assignment.
         frame = _run(_realistic_rows(60))
-        frame.table("person").loc[[3, 4], column] = np.nan
+        person = frame.table("person")
+        person.loc[[3, 4], column] = np.nan
+        frame = frame.replace_tables(person=person)
         with pytest.raises(SourceRuntimeError, match="never filled") as error:
             refuse_unassigned_us_esi_premiums(frame, consumer="ACS local release")
         assert "ACS local release" in str(error.value)
@@ -2218,8 +2270,10 @@ def test_staging_is_deterministic_restageable_and_clone_safe(population, seed) -
     # Staging a staged frame again from its raw columns changes no one: the
     # stage reads only the raw ASEC columns, never its own outputs.
     stripped = _reweighted(once, once.weights_for("household").values)
-    stripped.table("person").drop(
-        columns=list(US_ESI_PREMIUMS_OUTPUT_COLUMNS), inplace=True
+    stripped = stripped.replace_tables(
+        person=stripped.table("person").drop(
+            columns=list(US_ESI_PREMIUMS_OUTPUT_COLUMNS)
+        )
     )
     restaged = with_us_esi_premium_inputs(stripped, seed=seed, time_period=TIME_PERIOD)
     for column in US_ESI_PREMIUMS_OUTPUT_COLUMNS:
@@ -2485,3 +2539,20 @@ class TestCellsTool:
             tool._row_values([row, row], "Ohio", 3, "X")
         with pytest.raises(tool.ExtractionError, match="has 3 values, not 8"):
             tool._row_values([row], "Ohio", 8, "X")
+
+
+def test_a_fragmented_person_table_takes_the_stage_without_a_fragmentation_warning():
+    """A person table read from a checkpoint holds one block per column, and
+    the stage adds its columns to a shallow copy of it; pandas' "highly
+    fragmented" warning must not reach the build log."""
+
+    fragmented = with_fragmented_table(
+        _frame([{"NOW_HIPAID": 1}, {}, {"NOW_HIPAID": 1}]), "person"
+    )
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        result = with_us_esi_premium_inputs(fragmented, seed=0, time_period=TIME_PERIOD)
+
+    assert fragmentation_warning_messages(recorded) == []
+    assert EMPLOYER in result.table("person")

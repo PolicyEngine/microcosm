@@ -115,6 +115,7 @@ def _capital_gain_stage_args(builder, checkpoint_dir: Path) -> SimpleNamespace:
         checkpoint_dir=checkpoint_dir,
         seed=0,
         target_year=2024,
+        out=checkpoint_dir / "out",
     )
 
 

@@ -471,19 +471,19 @@ def test_receipt_says_whether_the_stage_held_the_ratio(ratio, support, held) -> 
 def _gate(evidence: dict):
     """The declared stage-health gate, called as the gate battery calls it."""
 
-    gates = json.loads(files("microcosm.build.uk").joinpath("gates.json").read_text())
+    gates = json.loads(files("microcosm.build.uk").joinpath("checks.json").read_text())
     entry = next(
         gate
-        for gate in gates["gates"]
+        for gate in gates["checks"]
         if gate["id"] == "uk_stage_frs_annual_income_spells"
     )
-    assert entry["gate"] == "stage_health"
+    assert entry["check"] == "uk_stage_frs_annual_income_spells"
     assert entry["evidence_absent_blocks"] is True
     parameters = entry["parameters"]
     return uk_stage_health_gate(
         evidence=evidence,
         stage=parameters["stage"],
-        check=parameters["check"],
+        check="frs_annual_income_spells",
         parameters=parameters,
     )
 

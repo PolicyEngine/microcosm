@@ -303,7 +303,7 @@ HDF_WRITE_EXCLUSIONS = (
         exclusion_id="puf_monolith_geography_attrs",
         writer=HdfWriteSite(
             "tools/build_us_puf_support_base.py",
-            "_run_all",
+            "_run_all_steps",
         ),
         reason="Adds geography provenance root attributes only.",
     ),

@@ -9,9 +9,11 @@ household AGI), so no country engine is imported; the engine-tier test
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -243,11 +245,11 @@ def test_null_stage_filled_columns_on_acs_rows_outside_the_agi_are_held_back(
 @pytest.mark.parametrize(
     ("columns", "agi_inputs", "message"),
     [
-        # An R2 stage fills it on the ACS rows, but the AGI reads it.
+        # An R2 stage fills it on the ACS rows, but the SOI AGI or filing decision reads it.
         (
             {"takes_up_ssi_if_eligible": [True] * 4 + [np.nan, True]},
             {"takes_up_ssi_if_eligible"},
-            r"person\.takes_up_ssi_if_eligible: the AGI reads it",
+            r"person\.takes_up_ssi_if_eligible: the SOI AGI or filing decision reads it",
         ),
         # R2's stages fill the ACS rows only; this null is on a donor row.
         (
@@ -294,13 +296,20 @@ class _Closure:
     input_leaves: tuple[str, ...]
 
 
-def test_agi_engine_inputs_are_the_static_closure_of_agi(check) -> None:
+def test_agi_engine_inputs_include_filing_inputs(check) -> None:
     class _Index:
         def variable_dependency_closure(self, name):
+            if name == "files_return_for_aca_ptc":
+                return _Closure(("age", "takes_up_eitc", "takes_up_aca_if_eligible"))
             assert name == "adjusted_gross_income"
             return _Closure(("age", "employment_income_before_lsr"))
 
-    assert check.agi_engine_inputs(_Index()) == {"age", "employment_income_before_lsr"}
+    assert check.agi_engine_inputs(_Index()) == {
+        "age",
+        "employment_income_before_lsr",
+        "takes_up_eitc",
+        "takes_up_aca_if_eligible",
+    }
 
 
 def _formula_variable(formula) -> SimpleNamespace:
@@ -345,8 +354,8 @@ def test_command_exits_2_and_reports_an_at_risk_county(
     monkeypatch.setattr(check, "_release_tool", lambda: _stub_release(_frame()))
     calls = []
 
-    def agi(frame, summary_path, *, release, hh_chunk):
-        calls.append((summary_path, hh_chunk))
+    def agi(frame, summary_path, *, release, hh_chunk, batch):
+        calls.append((summary_path, hh_chunk, batch))
         # 01003's households have an AGI of 0; a negative AGI is stored.
         return np.asarray([100.0, 0.0, 0.0, 0.0, -5.0, 0.0]), {"stub": True}
 
@@ -364,9 +373,9 @@ def test_command_exits_2_and_reports_an_at_risk_county(
     assert report["agi_engine"] == {"stub": True}
     assert report["minimum_support"] is None
     # The summary path defaults as R2's does: the H5 with .summary.json.
-    assert calls == [(tmp_path / "staging.summary.json", check.DEFAULT_HH_CHUNK)]
+    assert calls == [(tmp_path / "staging.summary.json", check.DEFAULT_HH_CHUNK, 5_000)]
 
-    def healthy(frame, summary_path, *, release, hh_chunk):
+    def healthy(frame, summary_path, *, release, hh_chunk, batch):
         return np.asarray([1.0, 0.0, 0.0, 2.0, 0.0, 3.0]), {}
 
     monkeypatch.setattr(check, "household_agi", healthy)
@@ -385,7 +394,7 @@ def test_command_exits_3_when_r2_refuses_before_its_engine_pass(
     monkeypatch.setattr(
         check,
         "household_agi",
-        lambda frame, path, *, release, hh_chunk: (
+        lambda frame, path, *, release, hh_chunk, batch: (
             np.asarray([1.0, 1.0, 0.0, 0.0, 1.0, 1.0]),
             {},
         ),
@@ -430,7 +439,7 @@ def test_an_agi_below_float32_resolution_is_stored_as_zero(
     monkeypatch.setattr(
         check,
         "household_agi",
-        lambda frame, path, *, release, hh_chunk: (
+        lambda frame, path, *, release, hh_chunk, batch: (
             np.asarray([1.0, 0.0, 1e-50, 0.0, 1.0, 0.0]),
             {},
         ),
@@ -450,3 +459,558 @@ def test_command_refuses_without_a_staging_summary(
 
     with pytest.raises(SystemExit, match="Staging summary not found"):
         check.main(["--h5", str(staging)])
+
+
+def test_command_replays_r2_take_up_in_order_before_checking_agi(
+    check, tmp_path, monkeypatch
+):
+    staging = tmp_path / "staging.h5"
+    summary = staging.with_suffix(".summary.json")
+    summary.write_text("{}")
+    feed = tmp_path / "feed"
+    feed.write_bytes(b"fixture")
+    out = tmp_path / "report.json"
+    frame = _frame()
+    release = _stub_release(frame)
+    calls = []
+
+    def seed_take_up(staging_frame, *, seed):
+        assert staging_frame is frame
+        assert seed == 42
+        calls.append("seed")
+        return frame.with_columns("tax_unit", takes_up_eitc=[True] * 6), {}
+
+    engines = []
+
+    def stage(filled, *, targets, seed, engine):
+        assert filled.table("tax_unit").takes_up_eitc.all()
+        assert seed == 42
+        # Tracker task 3.1 · 5: one context, with no request to plan a pool,
+        # for both take-up steps' engine runs.
+        assert isinstance(engine, release._TakeUpEngineRuns)
+        assert (engine.summary_path, engine.hh_chunk) == (summary, 2)
+        assert (engine.workers, engine.batch_parent) == (None, None)
+        engines.append(engine)
+        calls.append(targets)
+        return filled, {}
+
+    def agi(filled, *args, **kwargs):
+        assert kwargs["batch"] == 1
+        assert filled.table("tax_unit").takes_up_eitc.all()
+        calls.append("agi")
+        return np.ones(6), {}
+
+    def targets(name, path, compiled):
+        assert path != feed
+        assert compiled == (path, ())
+        return name
+
+    release._sha256 = check._release_tool()._sha256
+    release._TakeUpEngineRuns = check._release_tool()._TakeUpEngineRuns
+    release.ACA_FAMILY = "aca"
+    release.state_admin_surface = lambda path, families: SimpleNamespace(
+        compiled_registry=path, ri_substitutions=()
+    )
+    release.acs_local_ssi_medicaid_take_up_targets = lambda path, compiled: targets(
+        "ssi", path, compiled
+    )
+    release.acs_local_aca_take_up_targets = lambda path, compiled: targets(
+        "aca", path, compiled
+    )
+    release._with_local_take_up = seed_take_up
+    release._with_local_ssi_medicaid_take_up = release._with_local_aca_take_up = stage
+    monkeypatch.setattr(check, "_release_tool", lambda: release)
+    monkeypatch.setattr(check, "household_agi", agi)
+    arguments = [
+        "--h5",
+        str(staging),
+        "--feed",
+        str(feed),
+        "--expect-feed-sha256",
+        hashlib.sha256(b"fixture").hexdigest(),
+        "--batch",
+        "1",
+        "--out",
+        str(out),
+        "--seed",
+        "42",
+        "--hh-chunk",
+        "2",
+    ]
+    assert check.main(arguments) == 0
+    assert calls == ["seed", "ssi", "aca", "agi"]
+    ssi_medicaid_engine, aca_engine = engines
+    assert aca_engine is ssi_medicaid_engine
+    report = json.loads(out.read_text())
+    assert report["feed"] == str(feed)
+    assert report["feed_sha256"] == hashlib.sha256(b"fixture").hexdigest()
+    assert report["expect_feed_sha256"] == report["feed_sha256"]
+    assert report["seed"] == 42
+
+
+def _take_up_feed(
+    tmp_path, *, medicaid=500, aptc=100, include_bronze=True, district_bands=None
+):
+    """A natural California Medicaid row supplies the template for missing RI.
+
+    ``district_bands`` maps a district to its population: one ACS age band of
+    every age, which a run with the PUMA ladder needs (microcosm#2036).
+    """
+    from microcosm.build.us_runtime import target_nesting
+    from microcosm.build.us_runtime.fiscal_targets import (
+        US_DISTRICT_AGE_BAND_RECORD_SET_SPEC_ID,
+        US_JCT_TAX_EXPENDITURE_TARGET_REFERENCES,
+        US_STATE_AGE_BAND_RECORD_SET_SPEC_ID,
+    )
+    from test_support.microcosm_build import us_fiscal_targets as facts
+
+    rows = [
+        # The compiler always resolves these references.
+        *(
+            facts._ledger_fact_for_reference(ref, value=1.0)
+            for ref in US_JCT_TAX_EXPENDITURE_TARGET_REFERENCES
+        ),
+        facts._cms_state_enrollment_fact(
+            "2024-12",
+            state="ca",
+            state_fips="06",
+            measure_id="total_medicaid_enrollment",
+            value=medicaid,
+        ),
+        facts._cms_aptc_recipients_fact(st="ri", fips="44", value=aptc),
+    ]
+    if include_bronze:
+        bronze = facts._dynamic_ledger_fact(
+            source_record_id="cms_aca.oep2024.state_metal.ri.bronze_aptc_consumers",
+            source_name="cms_aca",
+            measure_id="bronze_aptc_consumers",
+            value=30,
+            geography_level="state",
+            geography_id="0400000US44",
+            groupby_value_id="ri",
+            layout_record_set_id="cms_aca.oep2024.state_metal",
+        )
+        bronze["observed_measure"]["unit"] = "count"
+        rows.append(bronze)
+    for band, lower, upper, value in (
+        ("under_18", 0, 18, 10),
+        ("age_18_to_64", 18, 65, 20),
+        ("age_65_or_older", 65, None, 30),
+    ):
+        constraints = [{"variable": "age", "operator": ">=", "value": lower}]
+        if upper is not None:
+            constraints.append({"variable": "age", "operator": "<", "value": upper})
+        rows.append(
+            facts._ssa_ssi_by_age_fact(
+                groupby_value_id=band, value=value, universe_constraints=constraints
+            )
+        )
+
+    # The ladder splits the state population and the county facts split the
+    # two required state SOI totals. Each has one county in this fixture.
+    pep = "census_pep.v2025.cy2024.state_resident_population_age_bands.44"
+    population = facts._dynamic_ledger_fact(
+        source_record_id=f"{pep}.all_ages.population",
+        source_name="census_pep",
+        source_concept=target_nesting.PEP_POPULATION_CONCEPT,
+        measure_id="population",
+        value=1_000,
+        geography_level="state",
+        geography_id="0400000US44",
+        groupby_dimension="age",
+        groupby_value_id="all_ages",
+        layout_record_set_id=pep,
+        layout_record_set_spec_id=US_STATE_AGE_BAND_RECORD_SET_SPEC_ID,
+        universe_constraints=[{"variable": "age", "operator": ">=", "value": 0}],
+    )
+    population["observed_measure"]["unit"] = "count"
+    rows.append(population)
+    # A ladder run takes each district's population row from its ACS age
+    # bands as they nest in its state's age groups (microcosm#2036). Here one
+    # band holds every age, as the state's one group does.
+    for district, value in sorted((district_bands or {}).items()):
+        s0101 = f"census_acs.acs1_2024.s0101.congressional_district_age.{district:04d}"
+        band = facts._dynamic_ledger_fact(
+            source_record_id=f"{s0101}.all_ages.population",
+            source_name="census_acs",
+            measure_id="population",
+            value=value,
+            geography_level="congressional_district",
+            geography_id=f"5001900US{district:04d}",
+            groupby_dimension="age",
+            groupby_value_id="all_ages",
+            layout_record_set_id=s0101,
+            layout_record_set_spec_id=US_DISTRICT_AGE_BAND_RECORD_SET_SPEC_ID,
+            universe_constraints=[{"variable": "age", "operator": ">=", "value": 0}],
+        )
+        band["observed_measure"]["unit"] = "count"
+        rows.append(band)
+    record_set = "irs_soi.ty2022.historic_table_2.state_broad.ri"
+    for measure, value, unit in (
+        ("return_count", 500, "count"),
+        ("adjusted_gross_income", 50_000, "usd"),
+    ):
+        row = facts._dynamic_ledger_fact(
+            source_record_id=f"{record_set}.all.{measure}",
+            source_name="irs_soi",
+            measure_id=measure,
+            value=value,
+            period_value=2022,
+            geography_level="state",
+            geography_id="0400000US44",
+            layout_record_set_id=record_set,
+            dimensions={"income_range": "all", "filing_status": "all"},
+        )
+        row["observed_measure"]["unit"] = unit
+        rows.append(row)
+    for year in (2022, 2024):
+        rows.append(
+            facts._cbo_income_source_projection_fact(
+                year, "adjusted_gross_income", value=50_000
+            )
+        )
+    feed = tmp_path / "consumer_facts.jsonl"
+    feed.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    return feed
+
+
+@pytest.fixture(params=[False, True], ids=["aptc-only", "aptc-and-bronze"])
+def include_bronze(request):
+    return request.param
+
+
+def _expected_aca_tables(include_bronze):
+    tables = {
+        "cms_aca_aptc_recipients_by_state": [
+            {
+                "state_fips": "44",
+                "target": 100,
+                "source_record_id": "cms_aca.oep2024.state_marketplace.ri.aptc_recipients",
+            }
+        ]
+    }
+    if include_bronze:
+        tables["cms_aca_bronze_aptc_consumers_by_state"] = [
+            {
+                "state_fips": "44",
+                "target": 30,
+                "source_record_id": "cms_aca.oep2024.state_metal.ri.bronze_aptc_consumers",
+            }
+        ]
+    return tables
+
+
+def test_take_up_targets_do_not_depend_on_the_rows_r2_adds(
+    check, tmp_path, monkeypatch, include_bronze
+) -> None:
+    from microcosm.build import us_runtime
+    from microcosm.build.us_runtime import target_nesting
+    from test_support.microcosm_build import us_county_tier, us_population_tier
+
+    release = check._release_tool()
+    feed = _take_up_feed(
+        tmp_path, include_bronze=include_bronze, district_bands={4401: 1_000}
+    )
+    ladder = target_nesting.LadderPopulations(
+        districts={4401: 1_000},
+        counties={44007: 1_000},
+        period=us_population_tier.LADDER_PERIOD,
+    )
+    crosswalk = tmp_path / "crosswalk.csv"
+    us_population_tier.crosswalk(ladder.districts).assign(weight=1.0).to_csv(
+        crosswalk, index=False
+    )
+    monkeypatch.setattr(
+        us_runtime,
+        "default_congressional_district_vintage_crosswalk_path",
+        lambda: crosswalk,
+    )
+    county_facts = SimpleNamespace(
+        rows=[
+            us_county_tier.households_fact(44007, 400),
+            us_county_tier.soi_county_fact(44007, "return_count", 500),
+            us_county_tier.soi_county_fact(44007, "adjusted_gross_income", 50_000),
+        ]
+    )
+
+    precheck = release.state_admin_surface(feed, ["medicaid", release.ACA_FAMILY])
+    r2 = release.state_admin_surface(
+        feed,
+        ["medicaid", release.ACA_FAMILY, "soi"],
+        soi_mode=release.SOI_MODE_STATE_COUNTY,
+        county_facts=county_facts,
+        population_ladder=ladder,
+        geographies=["state", "cd", "county"],
+    )
+    assert r2.populations["county"] == {44007: 1_000}
+    assert r2.county_receipts["soi"]
+    assert any(
+        record["state_fips"] == "44" and record["applied"]
+        for record in precheck.ri_substitutions
+    )
+    assert r2.ri_substitutions == precheck.ri_substitutions
+
+    def targets(surface):
+        compiled = (surface.compiled_registry, surface.ri_substitutions)
+        ssi_medicaid = release.acs_local_ssi_medicaid_take_up_targets(
+            feed, compiled=compiled
+        )
+        aca = release.acs_local_aca_take_up_targets(feed, compiled=compiled)
+        ssi_medicaid["medicaid_state_targets"] = ssi_medicaid[
+            "medicaid_state_targets"
+        ].to_dict("records")
+        aca["target_tables"] = {
+            name: table.to_dict("records")
+            for name, table in aca["target_tables"].items()
+        }
+        assert aca["target_tables"] == _expected_aca_tables(include_bronze)
+        return ssi_medicaid, aca
+
+    ssi_medicaid, aca = targets(precheck)
+    assert len(ssi_medicaid["ssi_band_targets"]) == 3
+    assert {row["state_fips"] for row in ssi_medicaid["medicaid_state_targets"]} == {
+        "06",
+        "44",
+    }
+    assert targets(r2) == (ssi_medicaid, aca)
+
+
+def _write_manifest(directory, facts_sha256):
+    from microcosm.build.ledger_artifact import CONSUMER_ARTIFACT_SCHEMA_VERSION
+
+    manifest = directory / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "schema_version": CONSUMER_ARTIFACT_SCHEMA_VERSION,
+                "facts_sha256": facts_sha256,
+            }
+        )
+    )
+    return manifest
+
+
+@pytest.fixture
+def feed_command(check, tmp_path, monkeypatch):
+    copies = tmp_path / "copies"
+    copies.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(copies))
+    release = check._release_tool()
+    monkeypatch.setattr(check, "_release_tool", lambda: release)
+    staging = tmp_path / "staging.h5"
+    staging.with_suffix(".summary.json").write_text("{}")
+    yield release, ["--h5", str(staging)]
+    assert not list(copies.iterdir())
+
+
+@pytest.mark.parametrize("directory", [False, True], ids=["file", "directory"])
+@pytest.mark.parametrize("restore", ["never", "before_compile", "after_compile"])
+def test_take_up_uses_one_private_feed_copy(
+    check, feed_command, tmp_path, monkeypatch, directory, restore, include_bronze
+):
+    release, arguments = feed_command
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "unused.json").write_text("{}")
+    out = tmp_path / "report.json"
+
+    def write_source(*, bronze=include_bronze, **values):
+        facts = _take_up_feed(source, include_bronze=bronze, **values)
+        digest = hashlib.sha256(facts.read_bytes()).hexdigest()
+        if directory:
+            manifest = _write_manifest(source, digest)
+            return source, digest, hashlib.sha256(manifest.read_bytes()).hexdigest()
+        return facts, digest, None
+
+    feed, digest, manifest_digest = write_source()
+
+    def load_staging(path):
+        write_source(medicaid=600, aptc=200, bronze=not include_bronze)
+        if restore == "before_compile":
+            write_source()
+        return _frame()
+
+    compile_surface = release.state_admin_surface
+    compiled_from = []
+
+    def surface(path, families):
+        files = path.iterdir() if directory else path.parent.iterdir()
+        compiled_from.append((path, {p.name for p in files}))
+        result = compile_surface(path, families)
+        if restore == "after_compile":
+            # The old check saw A at both hashes even when it compiled B.
+            write_source()
+        return result
+
+    received = {}
+
+    def record_targets(frame, *, targets, **kwargs):
+        received.update(targets)
+        return frame, {}
+
+    release._load_staging_frame = load_staging
+    release.state_admin_surface = surface
+    release._with_local_take_up = lambda frame, **kwargs: (frame, {})
+    release._with_local_ssi_medicaid_take_up = record_targets
+    release._with_local_aca_take_up = record_targets
+    monkeypatch.setattr(check, "household_agi", lambda *a, **kw: (np.ones(6), {}))
+    assert check.main([*arguments, "--feed", str(feed), "--out", str(out)]) == 0
+    medicaid = received["medicaid_state_targets"].set_index("state_fips")
+    assert medicaid.loc["06", "target"] == 500
+    assert {
+        name: table.to_dict("records")
+        for name, table in received["target_tables"].items()
+    } == _expected_aca_tables(include_bronze)
+    [(copy, files)] = compiled_from
+    assert copy != feed
+    assert files == (
+        {"manifest.json", "consumer_facts.jsonl"} if directory else {copy.name}
+    )
+    assert not copy.exists()
+    report = json.loads(out.read_text())
+    assert report["feed"] == str(feed)
+    assert report["feed_sha256"] == digest
+    assert report["feed_manifest_sha256"] == manifest_digest
+
+
+def test_directory_feed_summary_without_out(
+    check, feed_command, tmp_path, monkeypatch, capsys
+):
+    release, arguments = feed_command
+    facts = _take_up_feed(tmp_path)
+    digest = hashlib.sha256(facts.read_bytes()).hexdigest()
+    manifest = _write_manifest(tmp_path, digest)
+    release._load_staging_frame = lambda path: _frame()
+    release._with_local_take_up = lambda frame, **kwargs: (frame, {})
+    release._with_local_ssi_medicaid_take_up = release._with_local_take_up
+    release._with_local_aca_take_up = release._with_local_take_up
+    monkeypatch.setattr(check, "household_agi", lambda *a, **kw: (np.ones(6), {}))
+
+    assert (
+        check.main(
+            [*arguments, "--feed", str(tmp_path), "--expect-feed-sha256", digest]
+        )
+        == 0
+    )
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["feed_sha256"] == digest
+    assert (
+        summary["feed_manifest_sha256"]
+        == hashlib.sha256(manifest.read_bytes()).hexdigest()
+    )
+
+
+def test_feed_copy_preserves_the_loaders_manifest_check(check, feed_command, tmp_path):
+    release, arguments = feed_command
+    _take_up_feed(tmp_path)
+    _write_manifest(tmp_path, "0" * 64)
+    release._load_staging_frame = lambda path: _frame()
+    with pytest.raises(ValueError, match="fact rows do not match the manifest hash"):
+        check.main([*arguments, "--feed", str(tmp_path)])
+
+
+def test_feed_pin_refuses_mismatch_before_staging_load(check, feed_command, tmp_path):
+    release, arguments = feed_command
+    feed = _take_up_feed(tmp_path)
+    release._load_staging_frame = lambda path: pytest.fail("loaded staging")
+    release.state_admin_surface = lambda *args: pytest.fail("compiled targets")
+    with pytest.raises(SystemExit, match="feed.*sha256.*mismatch"):
+        check.main([*arguments, "--feed", str(feed), "--expect-feed-sha256", "0" * 64])
+
+
+def test_missing_manifest_does_not_mask_a_wrong_facts_hash(
+    check, feed_command, tmp_path
+):
+    release, arguments = feed_command
+    _take_up_feed(tmp_path)
+    release._load_staging_frame = lambda path: _frame()
+    arguments.extend(["--feed", str(tmp_path)])
+    with pytest.raises(SystemExit, match="feed sha256 mismatch"):
+        check.main([*arguments, "--expect-feed-sha256", "0" * 64])
+    with pytest.raises(
+        FileNotFoundError, match="Ledger consumer artifact has no manifest.json"
+    ):
+        check.main(arguments)
+
+
+def test_feed_pin_requires_feed(check, capsys):
+    with pytest.raises(SystemExit):
+        check._parse_args(["--h5", "staging.h5", "--expect-feed-sha256", "0" * 64])
+    assert "--expect-feed-sha256 requires --feed" in capsys.readouterr().err
+
+
+def test_explicit_seed_even_zero_requires_feed(check, capsys):
+    with pytest.raises(SystemExit) as exc:
+        check._parse_args(["--h5", "staging.h5", "--seed", "0"])
+    assert exc.value.code == 2
+    assert "--seed requires --feed" in capsys.readouterr().err
+
+
+def test_agi_batches_preserve_order_and_check_both_id_vectors(
+    check, monkeypatch, tmp_path
+):
+    import build_us_fiscal_refresh_release as fiscal
+
+    release = check._release_tool()
+    from test_support.microcosm_build.us_batched_target_materialization import (
+        ACA_INPUTS,
+    )
+
+    frame = _frame().with_columns(
+        "tax_unit",
+        would_file_taxes_voluntarily=[False] * 6,
+        **{name: [value] * 6 for name, value in ACA_INPUTS.items()},
+    )
+    sizes = []
+    reverse = None
+
+    class Simulation:
+        def __init__(self, dataset):
+            sizes.append(dataset.n("household"))
+            self.ids = dataset.table("household").household_id.to_numpy()
+
+        def calculate(self, name, period):
+            if name in ("household_id", "tax_unit_id"):
+                return pd.Series(self.ids[::-1] if name == reverse else self.ids)
+            if name == "files_return_for_aca_ptc":
+                return self.ids % 2 == 1
+            assert name == "adjusted_gross_income"
+            return self.ids * -100.0
+
+        def get_holder(self, variable):
+            return SimpleNamespace(get_known_periods=lambda: ())
+
+    monkeypatch.setitem(
+        sys.modules,
+        "policyengine_us",
+        SimpleNamespace(
+            CountryTaxBenefitSystem=lambda: SimpleNamespace(
+                variables={"files_return_for_aca_ptc": None}
+            ),
+            Microsimulation=Simulation,
+        ),
+    )
+    monkeypatch.setattr(fiscal, "_dataset_from_frame", lambda frame, **kwargs: frame)
+    monkeypatch.setattr(
+        release, "project_input_only", lambda frame, **kwargs: (frame, {})
+    )
+    monkeypatch.setattr(
+        release, "fill_reviewed_nulls", lambda frame, *args, **kwargs: (frame, [], [])
+    )
+
+    def agi(batch):
+        sizes.clear()
+        return release._household_agi(
+            frame, tmp_path / "summary.json", hh_chunk=4, batch=batch
+        )
+
+    whole = agi(10)
+    assert sizes == [4, 2]
+    np.testing.assert_array_equal(whole, [-100, 0, -300, 0, -500, 0])
+    np.testing.assert_array_equal(agi(3), whole)
+    assert sizes == [3, 1, 2]
+    np.testing.assert_array_equal(agi(1), whole)
+    assert sizes == [1] * 6
+    for reverse in ("tax_unit_id", "household_id"):
+        with pytest.raises(RuntimeError, match=reverse):
+            agi(2)

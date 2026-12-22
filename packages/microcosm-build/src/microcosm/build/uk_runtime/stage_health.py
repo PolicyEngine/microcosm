@@ -3334,6 +3334,8 @@ _WEALTH_IDENTITY_ZERO_KEYS = (
     # The share split and the secured debts (microcosm#1095).
     "share_split_violation_rows",
     "secured_debt_violation_rows",
+    # The buy-to-let part of other residential property (microcosm#1521).
+    "buy_to_let_violation_rows",
 )
 
 
@@ -3353,8 +3355,9 @@ def _wealth_coherence_gate(
     none off an owner tenure carries a main-residence value, every total
     equals its components, the share split and the ISA sum to corporate
     wealth, every secured debt sits on a held asset within the mortgages on
-    other property, and owners without a main-residence value are no more
-    common than on the donor beyond the reviewed excess.
+    other property, the buy-to-let part lies between zero and the other
+    residential property it is part of, and owners without a main-residence
+    value are no more common than on the donor beyond the reviewed excess.
     """
 
     check = "wealth_coherence"
@@ -3760,20 +3763,19 @@ def _consumption_basis_gate(
     """Every LCFS spend column is on the declared base year's prices.
 
     Checks on the receipts of the steps that set the spend levels
-    (microcosm#1113). The donor uprating must end at the declared year and
-    carry every diary spend column from the April-to-March diary year, placed
-    on the calendar-year index at three quarters and one quarter, not by a
-    full year's step, which would land a quarter past the calendar year. The
-    energy prices' and the energy level's periods, the bus prices' re-pricing
-    year and the road-fuel level's period must all be the declared calendar
-    year. policyengine-uk can then project every column from the H5's year
-    with no per-column bases. A step whose receipt is absent fails the check.
+    (microcosm#1113). The donor aging must end at the declared year and carry
+    every diary spend column from the April-to-March diary year, placed on
+    the calendar-year index at three quarters and one quarter, not by a full
+    year's step, which would land a quarter past the calendar year; each
+    column's recorded factor must be its destination level over its placed
+    level. The energy prices' and the energy level's periods, the bus prices'
+    re-pricing year and the road-fuel level's period must all be the declared
+    calendar year. policyengine-uk can then project every column from the
+    H5's year with no per-column bases. A step whose receipt is absent fails
+    the check.
     """
 
-    from microcosm.build.uk_runtime.donor_uprating import (
-        FROM_WINDOW_FISCAL_YEAR,
-        UK_FISCAL_YEAR_CALENDAR_WEIGHTS,
-    )
+    from microcosm.build.uk_runtime.donor_aging import UK_FISCAL_YEAR_CALENDAR_WEIGHTS
     from microcosm.build.uk_runtime.lcfs_consumption import (
         UK_LCFS_DIARY_PRICE_COLUMNS,
     )
@@ -3799,67 +3801,90 @@ def _consumption_basis_gate(
     def period_of(block: Mapping[str, object]) -> tuple[object, object]:
         return (block.get("period_type"), block.get("period_value"))
 
-    uprating = receipt("donor_uprating")
-    if uprating is not None:
-        if uprating.get("to_period") != period_value:
+    def number(value: object) -> float | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return float(value)
+
+    aging = receipt("donor_aging")
+    if aging is not None:
+        if aging.get("to_period") != period_value:
             failures.append(
-                f"{stage}: the donor uprating moves the diary to "
-                f"{uprating.get('to_period')!r}, not {period_value}."
+                f"{stage}: the donor aging moves the diary to "
+                f"{aging.get('to_period')!r}, not {period_value}."
             )
-        bridge = uprating.get("fiscal_year_bridge")
-        bridge = bridge if isinstance(bridge, Mapping) else {}
-        weights = (bridge.get("start_year_weight"), bridge.get("next_year_weight"))
-        columns = uprating.get("columns")
-        columns = columns if isinstance(columns, Mapping) else {}
-        full_step = [
-            column
-            for column in UK_LCFS_DIARY_PRICE_COLUMNS
-            if not isinstance(columns.get(column), Mapping)
-            or columns[column].get("from_window") != FROM_WINDOW_FISCAL_YEAR
-        ]
-        bridged = not full_step and weights == UK_FISCAL_YEAR_CALENDAR_WEIGHTS
-        found["donor_uprating"] = (
-            "calendar_year" if bridged else "fiscal_year",
-            uprating.get("to_period"),
-        )
-        # The recorded factor must be the bridge's: after / base, where base is
-        # the declared mix of the starting and following years (the #1167
-        # re-review's nit).
-        off_bridge = []
+        lineage = aging.get("lineage")
+        lineage = lineage if isinstance(lineage, Mapping) else {}
+        legs: dict[str, Mapping[str, object]] = {}
+        groups = aging.get("groups")
+        for group in groups if isinstance(groups, list) else []:
+            if not isinstance(group, Mapping):
+                continue
+            group_lineage = lineage.get(group.get("group"))
+            group_lineage = group_lineage if isinstance(group_lineage, Mapping) else {}
+            if len(group_lineage) != 1:
+                continue
+            (leg,) = group_lineage.values()
+            if not isinstance(leg, Mapping):
+                continue
+            for member in group.get("members") or ():
+                legs[str(member)] = leg
+        full_step: list[str] = []
+        off_bridge_weights: list[str] = []
+        off_destination: list[str] = []
+        off_factor: list[str] = []
         for column in UK_LCFS_DIARY_PRICE_COLUMNS:
-            entry = columns.get(column)
-            if not isinstance(entry, Mapping):
+            leg = legs.get(column)
+            placed = leg.get("from") if leg is not None else None
+            if not isinstance(placed, Mapping) or "fiscal_years" not in placed:
+                full_step.append(column)
                 continue
-            after, base, factor = (
-                entry.get("after"),
-                entry.get("base"),
-                entry.get("factor"),
-            )
-            if not all(
-                isinstance(v, (int, float)) and not isinstance(v, bool)
-                for v in (after, base, factor)
+            bridge = placed.get("fiscal_year_bridge")
+            bridge = bridge if isinstance(bridge, Mapping) else {}
+            weights = (bridge.get("start_year_weight"), bridge.get("next_year_weight"))
+            if weights != UK_FISCAL_YEAR_CALENDAR_WEIGHTS:
+                off_bridge_weights.append(column)
+            destination = leg.get("to")
+            destination = destination if isinstance(destination, Mapping) else {}
+            if destination.get("calendar_year") != period_value:
+                off_destination.append(column)
+            before = number(placed.get("level"))
+            after = number(destination.get("level"))
+            factor = number(leg.get("factor"))
+            if (
+                before is None
+                or after is None
+                or factor is None
+                or before <= 0
+                or abs(factor - after / before) > 1e-9 * max(1.0, abs(factor))
             ):
-                continue
-            if base <= 0 or abs(
-                float(factor) - float(after) / float(base)
-            ) > 1e-9 * max(1.0, abs(float(factor))):
-                off_bridge.append(column)
-        if off_bridge:
-            failures.append(
-                f"{stage}: the donor uprating's recorded factor is not after / base "
-                f"for {off_bridge}."
-            )
+                off_factor.append(column)
+        bridged = not (full_step or off_bridge_weights or off_destination)
+        found["donor_aging"] = (
+            "calendar_year" if bridged else "fiscal_year",
+            aging.get("to_period"),
+        )
         if full_step:
             failures.append(
-                f"{stage}: the donor uprating does not carry {full_step} from "
+                f"{stage}: the donor aging does not carry {full_step} from "
                 "the April-to-March diary year, so a full year's step leaves "
                 f"them a quarter past calendar {period_value}."
             )
-        elif weights != UK_FISCAL_YEAR_CALENDAR_WEIGHTS:
+        if off_bridge_weights:
             failures.append(
-                f"{stage}: the donor uprating places the diary year on the "
-                f"calendar-year index at {weights}, not "
-                f"{UK_FISCAL_YEAR_CALENDAR_WEIGHTS}."
+                f"{stage}: the donor aging places the diary year of "
+                f"{off_bridge_weights} on the calendar-year index at other "
+                f"weights than {UK_FISCAL_YEAR_CALENDAR_WEIGHTS}."
+            )
+        if off_destination:
+            failures.append(
+                f"{stage}: the donor aging moves {off_destination} to another "
+                f"year than calendar {period_value}."
+            )
+        if off_factor:
+            failures.append(
+                f"{stage}: the donor aging's recorded factor is not after / base "
+                f"for {off_factor}."
             )
     energy = receipt("energy_pricing")
     if energy is not None:
@@ -5909,16 +5934,17 @@ def _area_home_values_gate(
     evidence: Mapping[str, object],
     parameters: Mapping[str, object],
 ) -> GateResult:
-    """The WAS chain read its home values off each owner's constituency
-    (microcosm#931).
+    """The WAS chain read its home values off each owner's (MSOA, council tax
+    band) cell, else its constituency (microcosm#931, microcosm#1521).
 
     The home-value ranking check (microcosm#1308), for the area home values
     the WAS stage records in its ``area_home_values`` block, in place of the
     retired ``regional_home_values`` stage's: every declared region has
-    rewritten sources; no more sources sit at the knots' cap than the
-    declared count, which the stage counts in geographic clone 0's rows, so
-    the count holds at any clone count; the knots are the declared basis year
-    and level, and the ranking the declared basis. A count the receipt bands
+    rewritten sources; some sources read their cell; no more sources sit at
+    their knots' cap than the declared count, which the stage counts in
+    geographic clone 0's rows, so the count holds at any clone count; the
+    knots are the declared basis year, the cells and the fallback knots the
+    declared levels, and the ranking the declared basis. A count the receipt bands
     for resting on fewer than three sources is flagged rather than failed
     where the band cannot tell (María's ruling of 2026-10-26). The block
     carries no value, sum or factor (C-16), so neither does this check, and
@@ -5997,6 +6023,20 @@ def _area_home_values_gate(
         )
     if block.get("knots_level") != parameters["knots_level"]:
         failures.append(f"{stage}: {check}: the knots' level is not the declared one.")
+    if block.get("cells_level") != parameters["cells_level"]:
+        failures.append(f"{stage}: {check}: the cells' level is not the declared one.")
+    by_source = block.get("sources_by_home_value_source")
+    read_cells = (
+        by_source.get("msoa_band_cell") if isinstance(by_source, Mapping) else None
+    )
+    try:
+        if _printed_count_bounds(read_cells, label="msoa_band_cell")[0] <= 0:
+            failures.append(f"{stage}: {check}: no source read its cell's knots.")
+    except (TypeError, ValueError):
+        failures.append(
+            f"{stage}: {check}: the sources read off their cells are not a "
+            "printed count."
+        )
     ranking = block.get("ranking")
     basis = ranking.get("rank_basis") if isinstance(ranking, Mapping) else None
     if basis != parameters["rank_basis"]:
@@ -6014,6 +6054,7 @@ def _area_home_values_gate(
         "regions_rewritten_under_floor": banded,
         "sources_at_cap_unchecked": cap_unchecked,
         "knots_level": str(parameters["knots_level"]),
+        "cells_level": str(parameters["cells_level"]),
     }
     if failures:
         return _fail(stage, check, failures, details)
@@ -6074,13 +6115,14 @@ def _copy_area_agreement_gate(
       bit for bit. A copy placed in another authority that kept its parent's
       bill fails.
     - ``home_values``: every England and Wales owner household with a
-      positive kept draw holds, as its main residence, its stored
-      constituency's knots at the point ``was_wealth`` kept for it, to one
-      rounding, and a home read at the knots' cap the cap or up to four
-      roundings below it, never above. That is what the area home values and
-      the regional uprating leave an owner, and what
-      ``high_value_home_support`` gives a copy it places in another
-      constituency, so a moved copy that kept its parent's value fails. The
+      positive kept draw holds, as its main residence, its stored key's
+      knots at the point ``was_wealth`` kept for it, to one rounding, and a
+      home read at its knots' cap the cap or up to four roundings below it,
+      never above. Its key is its (MSOA, council tax band) cell where the
+      area home values read one, else its constituency (microcosm#1521).
+      That is what the area home values and the regional uprating leave an
+      owner, and what ``high_value_home_support`` gives a copy it places at
+      another key, so a moved copy that kept its parent's value fails. The
       check reads no factor: a home's knot bounds what the two stages give it.
 
     Its details are booleans per layer and column, and its texts name the
@@ -6311,38 +6353,58 @@ def _home_values_on_knots_failure(
     household: pd.DataFrame, declared: object
 ) -> str | None:
     """Why an England and Wales owner's main residence is not its stored
-    constituency's knots at its kept point, or ``None`` (microcosm#1815).
+    key's knots at its kept point, or ``None`` (microcosm#1815, microcosm#1521).
 
-    ``declared`` names the packaged knots resource the homes are read off
-    (the gate declares the one the area home values read; a test holds the
-    two names equal). The rows are the owner households with a
-    positive kept draw whose constituency is in England and Wales. Below the
-    cap a home is within one rounding of its knot value; at the cap it is the
-    cap or up to :data:`_HOME_AT_CAP_ROUNDINGS` roundings below, never above.
+    ``declared`` names the two packaged resources the homes are read off: the
+    stock table's value block (``cells``) and the constituency knots
+    (``knots``); the gate declares the ones the area home values read, and a
+    test holds the names equal. The rows are the owner households with a
+    positive kept draw whose constituency is in England and Wales, each read
+    as the area home values read it
+    (:func:`~microcosm.build.uk_runtime.area_home_values.read_home_values`):
+    off its (MSOA, band) cell, else off its constituency. Below the cap a
+    home is within one rounding of its knot value; at the cap it is the cap
+    or up to :data:`_HOME_AT_CAP_ROUNDINGS` roundings below, never above.
     """
 
     from importlib.resources import files
 
+    from microcosm.build.uk_runtime.area_home_values import (
+        BAND_COLUMN,
+        BAND_OBSERVED_COLUMN,
+        MSOA_COLUMN,
+        home_value_band_available,
+        load_home_value_cells,
+        read_home_values,
+    )
     from microcosm.build.uk_runtime.property_localisation import (
         RANK_BASIS_COLUMN,
         SLICE_POINT_COLUMN,
         _england_wales,
         load_value_knots,
-        localise_main_residence_values,
         owner_mask,
     )
     from microcosm.build.uk_runtime.rowwise_geography import (
         AREA_TYPE_TO_CROSSWALK_COLUMN,
     )
 
-    resource = declared.get("knots") if isinstance(declared, Mapping) else None
-    if not isinstance(resource, str) or not resource.endswith(".json"):
-        return "home_values declares no packaged knots resource."
+    resources = {
+        name: declared.get(name) if isinstance(declared, Mapping) else None
+        for name in ("cells", "knots")
+    }
+    if not all(
+        isinstance(resource, str) and resource.endswith(".json")
+        for resource in resources.values()
+    ):
+        return "home_values declares no packaged cells and knots resources."
     constituency = AREA_TYPE_TO_CROSSWALK_COLUMN["constituency"]
     needed = (
         "tenure_type",
         "main_residence_value",
         constituency,
+        MSOA_COLUMN,
+        BAND_COLUMN,
+        BAND_OBSERVED_COLUMN,
         RANK_BASIS_COLUMN,
         SLICE_POINT_COLUMN,
     )
@@ -6366,22 +6428,28 @@ def _home_values_on_knots_failure(
             return (
                 f"an owner's {SLICE_POINT_COLUMN} is not a point of the unit interval."
             )
-        # The committed knots alone: the hold reads no regional reference.
-        knots = load_value_knots(
-            files("microcosm.build.uk").joinpath(resource).read_bytes()
-        )
-        knot, _ = localise_main_residence_values(
-            u=point[rows],
+        # The committed cells and knots alone: the hold reads no regional
+        # reference.
+        package = files("microcosm.build.uk")
+        knots = load_value_knots(package.joinpath(resources["knots"]).read_bytes())
+        cells = load_home_value_cells(package.joinpath(resources["cells"]).read_bytes())
+        read = read_home_values(
+            point[rows],
             constituency_code=codes[rows],
+            msoa_code=household[MSOA_COLUMN].to_numpy(dtype=object)[rows],
+            council_tax_band=household[BAND_COLUMN].to_numpy(dtype=object)[rows],
+            band_available=home_value_band_available(household)[rows],
             tenure_type=tenure[rows],
             value=drawn[rows],
             knots=knots,
+            cells=cells,
         )
+        knot = read.value
     except (OSError, TypeError, ValueError) as error:
         return f"the homes cannot be read off their knots: {error}"
     held = value[rows]
     spacing = np.spacing(knot)
-    at_cap = knot >= knots.cap
+    at_cap = knot >= read.cap
     on_knot = np.where(
         at_cap,
         (held <= knot) & (held >= knot - _HOME_AT_CAP_ROUNDINGS * spacing),
@@ -6390,7 +6458,8 @@ def _home_values_on_knots_failure(
     if not bool(np.all(on_knot)):
         return (
             "an England and Wales owner's main_residence_value is not its "
-            f"{constituency}'s knots at its {SLICE_POINT_COLUMN}."
+            f"key's knots at its {SLICE_POINT_COLUMN}: its ({MSOA_COLUMN}, "
+            f"{BAND_COLUMN}) cell's, else its {constituency}'s."
         )
     return None
 

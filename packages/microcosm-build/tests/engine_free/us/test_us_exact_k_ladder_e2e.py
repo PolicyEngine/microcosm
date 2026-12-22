@@ -314,7 +314,13 @@ def test_ready_pool_to_refit_and_release_manifests_for_each_ladder_point(
         },
     )
     monkeypatch.setattr(builder, "_git_output", lambda *args: "a" * 40)
-    monkeypatch.setattr(builder, "_release_gate_failures", lambda *args, **kwargs: [])
+    for release_check in (
+        "_release_gate_failures",
+        "_release_zero_support_target_failures",
+        "_release_critical_target_fit_failures",
+        "_release_soi_table_1_4_national_dollar_fit_failures",
+    ):
+        monkeypatch.setattr(builder, release_check, lambda *args, **kwargs: [])
     builder._build_manifests(
         release_id=release_id,
         release_dir=release_dir,

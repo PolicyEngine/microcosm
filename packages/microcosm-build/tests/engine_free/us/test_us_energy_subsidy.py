@@ -104,7 +104,9 @@ def test_with_input_materializes_first_person_spm_unit_values() -> None:
 
 def test_existing_output_is_recomputed_from_measured_source() -> None:
     frame = _frame()
-    frame.table("spm_unit")[_OUTPUT] = [111.0, 222.0, 333.0, 444.0, 555.0]
+    frame = frame.with_columns(
+        "spm_unit", **{_OUTPUT: [111.0, 222.0, 333.0, 444.0, 555.0]}
+    )
 
     result = with_us_energy_subsidy_input(frame, seed=0, time_period=2024)
 
@@ -146,7 +148,7 @@ def test_production_release_can_preserve_only_a_valid_existing_surface() -> None
         is release
     )
 
-    release.table("spm_unit")[_OUTPUT] = 0.0
+    release = release.with_columns("spm_unit", **{_OUTPUT: 0.0})
     with pytest.raises(ValueError, match="cannot heal.*without measured"):
         with_us_energy_subsidy_input(
             release,
@@ -284,12 +286,12 @@ def test_signal_gate_rejects_missing_default_invalid_and_channel_drift() -> None
     ):
         candidate = _frame()
         if values is not None:
-            candidate.table("spm_unit")[_OUTPUT] = values
+            candidate = candidate.with_columns("spm_unit", **{_OUTPUT: values})
         assert not us_energy_subsidy_signal_gate(candidate).passed
 
     assert us_energy_subsidy_signal_gate(valid).passed
 
-    valid.table("spm_unit")["spm_unit_support_channel"] = "asec"
+    valid = valid.with_columns("spm_unit", spm_unit_support_channel="asec")
     channel_gate = us_energy_subsidy_signal_gate(valid)
     assert not channel_gate.passed
     assert any("asec positive share" in failure for failure in channel_gate.failures)

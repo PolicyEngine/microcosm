@@ -5,9 +5,10 @@ and register (``test_support.microcosm_build.uk_calibration_run``): the same
 inputs the seam solved, now bound as a spine checkpoint and solved through
 ``uk.full.national_targets`` → ``uk.full.national_problem`` →
 ``uk.full.dense`` → ``uk.full.calibrated`` → ``uk.full.gates.calibrated``.
-The register materialises from the frame's own columns (no engine), the
-seam's ``measure_resolver=None`` route. The national line builds only on a
-geography-first spine of one geographic clone (microcosm#931), so the bound
+The register materialises from the frame's own columns (no engine), as
+scoring does with no resolved measures (``resolution=None``). The national
+line builds only on a geography-first spine of one geographic clone
+(microcosm#931), so the bound
 sidecar records the stand-in geography-first roster and block
 (``uk_full_build_cli.geography_first_sidecar_fields``) at the frame's clone
 count; the frame itself carries no area column, since the problem's refusal
@@ -23,10 +24,6 @@ import numpy as np
 import pytest
 
 from microcosm.build.uk_runtime import calibration_run, full_targets, graph_national
-from microcosm.build.uk_runtime.calibration_run import (
-    UK_CALIBRATION_GATE_SCOPE,
-    UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS,
-)
 from microcosm.build.uk_runtime.geographic_clones import geographic_clone_count
 from microcosm.build.uk_runtime.geography_first_roster import (
     GEOGRAPHY_FIRST_STAGES,
@@ -63,6 +60,7 @@ from test_support.microcosm_build import uk_calibration_run as seam
 from test_support.microcosm_build.uk_calibration_run import (  # noqa: F401
     _cgt_projection,
 )
+from test_support.microcosm_build.uk_check_parts import uk_part_ids
 from test_support.microcosm_build.uk_clone_first_frames import clone_first_frame
 from test_support.microcosm_build.uk_full_build_cli import (
     committed_registers_review_date,
@@ -255,7 +253,7 @@ def test_national_graph_composes_the_bound_checkpoint_line():
         "spine_provenance",
     ]
     problem = national.graph.node(NATIONAL_PROBLEM_NODE)
-    assert problem.params["target_weight_rule"] == "loss_family_equal"
+    assert problem.params["target_weight_rule"] == "loss_family_sized"
     assert problem.params["target_loss_cap"] == 10.0
     assert problem.params["max_weight_ratio"] == 10.0
     assert {source.name for source in national.graph.sources} == {
@@ -341,13 +339,13 @@ def test_national_problem_binds_the_seam_doctrine(tmp_path, monkeypatch):
         bindings["target_loss_weights"]
         == uk_national_target_loss_weights(
             families,
-            rule="loss_family_equal",
+            rule="loss_family_sized",
             contract_target_ids=[
                 spec.metadata.get("contract_target_id") for spec in registry.specs
             ],
         ).tolist()
     )
-    assert bindings["target_weight_rule"] == "loss_family_equal"
+    assert bindings["target_weight_rule"] == "loss_family_sized"
     assert bindings["target_loss_cap"] == 10.0
     assert bindings["max_weight_ratio"] == 10.0
     assert bindings["mass_rule"] == "free"
@@ -472,18 +470,19 @@ def test_national_orrery_uses_shared_codec_provider(tmp_path, monkeypatch):
     )
 
 
-def test_national_gates_evaluate_the_seam_scope_and_record_the_evidence(
+def test_national_gates_evaluate_the_calibration_part_and_record_the_evidence(
     tmp_path, monkeypatch
 ):
     national, manifest, store, frame, registry = _run(tmp_path, monkeypatch)
     report = json.loads(_payload(manifest, store, NATIONAL_GATES_NODE, "gate_report"))
     assert report["kind"] == "uk_national_gate_report"
+    assert report["schema_version"] == 2
     assert report["posture"] == "calibration_seam"
-    assert report["policy_suffix"] == "calibration_seam_scope"
-    assert report["scope"] == list(UK_CALIBRATION_GATE_SCOPE)
-    assert set(report["scope_exclusions"]) == set(UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS)
+    assert report["part"] == "calibration"
+    assert not {"policy_suffix", "scope", "scope_exclusions"} & set(report)
+    assert report["report"]["phase"] == "calibration.end"
     outcomes = {row["id"]: row for row in report["report"]["outcomes"]}
-    assert set(outcomes) == set(UK_CALIBRATION_GATE_SCOPE)
+    assert list(outcomes) == list(uk_part_ids("calibration"))
     assert report["blocking"] == []
     assert report["artifact_permitted"] is True
     assert manifest.nodes[NATIONAL_GATES_NODE].receipt["outcome"] == "pass"
@@ -507,7 +506,7 @@ def test_national_gates_evaluate_the_seam_scope_and_record_the_evidence(
     assert calibration["solve"]["n_households"] == 4
     assert (
         calibration["parameters"]["doctrine"]["target_weight_rule"]
-        == "loss_family_equal"
+        == "loss_family_sized"
     )
     assert calibration["parameters"]["doctrine"]["epochs"] == 5
     assert calibration["target_materialization"]["prepared_count"] == 2
@@ -556,7 +555,7 @@ def test_national_gates_hold_universal_credit_to_the_calibrated_figures(
     reads both Universal Credit rows from the calibration's own relative
     errors."""
 
-    assert "uk_universal_credit_coverage" in UK_CALIBRATION_GATE_SCOPE
+    assert "uk_universal_credit_coverage" in uk_part_ids("calibration")
     national, manifest, store, frame, registry = _run(tmp_path, monkeypatch)
     report = json.loads(_payload(manifest, store, NATIONAL_GATES_NODE, "gate_report"))
     outcomes = {outcome["id"]: outcome for outcome in report["report"]["outcomes"]}
@@ -662,7 +661,7 @@ def test_dense_solve_refuses_a_bound_doctrine_it_cannot_honour():
             )
 
 
-def test_national_gate_node_reads_its_scope_from_the_posture():
+def test_national_gate_node_reads_its_part_from_the_posture():
     from microcosm.build.uk_runtime.rowwise_posture import UK_ROWWISE_NATIONAL_POSTURE
 
     national = uk_national_graph(
@@ -672,10 +671,13 @@ def test_national_gate_node_reads_its_scope_from_the_posture():
         review_date=REVIEW_DATE,
     )
     node = national.graph.node(NATIONAL_GATES_NODE)
-    assert json.loads(node.params["gate_scope"]) == list(
-        UK_ROWWISE_NATIONAL_POSTURE.gate_scope
-    )
-    assert len(json.loads(node.params["gate_scope"])) == 8
+    assert node.params["gate_part"] == UK_ROWWISE_NATIONAL_POSTURE.gate_part
+    assert node.params["gate_part"] == "calibration"
+    assert sorted(name for name in node.params if name.startswith("gate_")) == [
+        "gate_manifest",
+        "gate_part",
+        "gate_posture",
+    ]
 
 
 def test_national_run_config_refuses_an_empty_register():

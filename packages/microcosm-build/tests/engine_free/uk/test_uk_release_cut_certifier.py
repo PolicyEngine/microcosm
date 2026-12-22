@@ -931,6 +931,40 @@ def test_certifier_refuses_a_clone_indexed_candidate_where_it_loads_it(
         )
 
 
+def test_certifier_reads_only_the_facts_its_compiles_select(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The certifier compiles national and local-area registries, so the
+    Ledger read keeps the facts either list of selectors selects, and checks
+    the same hashes as before (3.2 · 3)."""
+    read = _past_the_ledger(monkeypatch, _candidate_with())
+    reads: list[dict[str, object]] = []
+
+    def ledger_read(path, **kwargs):
+        reads.append(kwargs)
+        return read(path, **kwargs)
+
+    monkeypatch.setattr(
+        certifier,
+        "uk_fact_filter",
+        lambda *, national, local: ("keep", national, local),
+    )
+    with pytest.raises(_PastTheFrameLoadError):
+        _certify_bound_inputs(
+            tmp_path,
+            monkeypatch,
+            recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
+            ledger_read=ledger_read,
+        )
+    assert len(reads) == 1
+    assert reads[0]["keep_fact"] == ("keep", True, True)
+    assert set(reads[0]) == {
+        "expected_facts_sha256",
+        "expected_manifest_sha256",
+        "keep_fact",
+    }
+
+
 def test_certifier_hands_the_composer_the_commits_and_the_build_record_digest(
     monkeypatch, tmp_path: Path
 ) -> None:

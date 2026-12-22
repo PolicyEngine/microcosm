@@ -9,10 +9,7 @@ from microcosm.build.uk_runtime.age_tail import (
     disaggregate_uk_age_top_code,
     load_uk_age_tail_band_populations,
 )
-from microcosm.build.uk_runtime.battery_bindings import (
-    UK_GATE_REGISTRY,
-    UKGateBinding,
-)
+from microcosm.build.uk_runtime.battery_bindings import UKGateBinding
 from microcosm.build.uk_runtime.calibration_run import (
     load_bound_spine_checkpoint,
     load_bound_spine_sidecar,
@@ -371,6 +368,11 @@ from microcosm.build.uk_runtime.local_targets import (
     metric_names_from_target_profile,
     metric_tables_by_area_group,
 )
+from microcosm.build.uk_runtime.loss_families import (
+    UK_LOSS_FAMILIES,
+    UK_LOSS_FAMILY_SIZE_POWER,
+    uk_loss_families,
+)
 from microcosm.build.uk_runtime.national_calibration import (
     CalibrationFrameAdapter,
     drop_injected_measure_inputs,
@@ -380,7 +382,6 @@ from microcosm.build.uk_runtime.national_calibration import (
 from microcosm.build.uk_runtime.national_doctrine import (
     UK_NATIONAL_L0_LAMBDA,
     UK_NATIONAL_LEARNING_RATE,
-    UK_NATIONAL_LOSS_FAMILIES,
     UK_NATIONAL_MASS_RULE,
     UK_NATIONAL_MAX_WEIGHT_RATIO,
     UK_NATIONAL_SEED,
@@ -390,7 +391,6 @@ from microcosm.build.uk_runtime.national_doctrine import (
     UK_NATIONAL_TARGET_WEIGHT_RULE,
     UKNationalSolveDoctrine,
     uk_doctrine_with_overrides,
-    uk_national_loss_families,
     uk_national_target_loss_weights,
 )
 from microcosm.build.uk_runtime.national_frame import (
@@ -596,7 +596,6 @@ __all__ = [
     "UKGateBinding",
     "UKRowwiseDoctrineSolve",
     "UK_CGT_ANNUAL_EXEMPT_AMOUNTS",
-    "UK_GATE_REGISTRY",
     "UK_FRAME_METADATA_KEY",
     "UK_LOCAL_CLONE_COUNT",
     "UK_LOCAL_MAX_WEIGHT_RATIO",
@@ -771,7 +770,8 @@ __all__ = [
     "UKStagingProvenance",
     "UK_NATIONAL_L0_LAMBDA",
     "UK_NATIONAL_LEARNING_RATE",
-    "UK_NATIONAL_LOSS_FAMILIES",
+    "UK_LOSS_FAMILIES",
+    "UK_LOSS_FAMILY_SIZE_POWER",
     "UK_NATIONAL_MASS_RULE",
     "UK_NATIONAL_MAX_WEIGHT_RATIO",
     "UK_NATIONAL_SCHEMA",
@@ -781,7 +781,7 @@ __all__ = [
     "UK_NATIONAL_TARGET_LOSS_CAP",
     "UK_NATIONAL_TARGET_WEIGHT_RULE",
     "uk_doctrine_with_overrides",
-    "uk_national_loss_families",
+    "uk_loss_families",
     "uk_national_target_loss_weights",
     "UKNationalStage",
     "UKRowwiseDatasetResult",

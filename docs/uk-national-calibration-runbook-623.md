@@ -81,13 +81,19 @@ supply, and no way for the receipt to claim an identity the file does not have.
 
 Solve parameters are per-run overrides of the declared doctrine. Since the
 2026-09-20 ruling (microcosm#823) the doctrine is the campaign posture itself:
-1,500 epochs, `loss_family_equal`, learning rate 0.02, seed 0, so a doctrine run
+1,500 epochs, `loss_family_sized`, learning rate 0.02, seed 0, so a doctrine run
 passes no solve flags and records no overrides. `loss_family_equal` (María's
 ruling of 2026-11-25, microcosm#1710) is `family_equal` over loss families: a
-row's loss family is its register family, except that DWP's Universal Credit
-family splits into award bands, composition, and housing with the single-row
-tables (`UK_NATIONAL_LOSS_FAMILIES`). `--target-weight-rule family_equal` or
-`uniform`, another `--epochs`, `--learning-rate` or `--target-loss-cap` is validated
+row's loss family is its register family, unless the UK declaration
+(`UK_LOSS_FAMILIES` in `uk_runtime/loss_families.py`) lists its contract
+target under a loss family. DWP's Universal Credit family splits into award
+bands, composition, and housing with the single-row tables; HMRC's SPI family
+splits into its eight income sources, and Scotland's property rows (two
+totals and their 16 income bands) join the property source.
+`loss_family_sized` sizes each loss family's share by its row count to the
+power `UK_LOSS_FAMILY_SIZE_POWER` (0.25) instead of
+giving each the same share; it is the doctrine. `--target-weight-rule
+loss_family_equal`, `family_equal` or `uniform`, another `--epochs`, `--learning-rate` or `--target-loss-cap` is validated
 through the doctrine dataclass and echoed as an explicit deviation in the
 manifest, diagnostics and build record. The national role refuses
 `--release-candidate` outright: its six-gate battery cannot claim

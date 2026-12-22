@@ -72,3 +72,65 @@ def test_policyengine_2_145_3_contract_and_aca_ptc_neutralization() -> None:
     # pre-take-up credit, which shows the filing leaf binds.
     assert baseline.calculate("assigned_aca_ptc", 2024)[0] == 0.0
     assert neutralized.calculate("assigned_aca_ptc", 2024)[0] == 0.0
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_a_file_without_price_response_inputs_files_on_its_stored_flag(stored) -> None:
+    """The SOI filer check reads a file that holds none of these inputs, so the
+    engine must then decide on the stored take-up flag. It decides on the draw
+    only when a file holds one."""
+    from policyengine_us import Simulation
+
+    from microcosm.data.us_engine_variables import (
+        ACA_PRICE_RESPONSE_INPUTS,
+        SOI_FILER_VARIABLE,
+    )
+
+    draw, probability, share, coshare = ACA_PRICE_RESPONSE_INPUTS
+
+    def files(*, credit: bool = True, **inputs: float) -> bool:
+        members = {"members": ["adult"]}
+        unit = {
+            "filing_status": "SINGLE",
+            _OUTPUT: False,
+            "tax_unit_is_required_to_file": False,
+            "eligible_for_refundable_credits": False,
+            "would_file_if_eligible_for_refundable_credit": False,
+            "takes_up_aca_if_eligible": stored,
+            "aca_magi": 0,
+            "aca_required_contribution_percentage": 0,
+            **inputs,
+        }
+        simulation = Simulation(
+            situation={
+                "people": {
+                    "adult": {"age": {2024: 45}, "is_aca_ptc_eligible": {2024: credit}}
+                },
+                "tax_units": {
+                    "unit": {
+                        **members,
+                        "slcsp": {"2024-01": 11_600},
+                        **{name: {2024: value} for name, value in unit.items()},
+                    }
+                },
+                "families": {"family": members},
+                "spm_units": {"spm": members},
+                "households": {
+                    "household": {**members, "state_code_str": {2024: "CA"}}
+                },
+                "marital_units": {"marital": members},
+            }
+        )
+        return bool(simulation.calculate(SOI_FILER_VARIABLE, 2024)[0])
+
+    # The credit covers the whole premium, so a reference year with a zero
+    # share and a zero co-share leaves the reference probability unchanged.
+    anchors = {probability: 0.5, share: 0.0, coshare: 0.0}
+    assert files() is stored
+    assert files(**{draw: -1.0}) is stored
+    assert files(**anchors) is stored
+    assert files(**anchors, **{draw: 0.2}) is True
+    assert files(**anchors, **{draw: 0.8}) is False
+    # Taking up coverage without a credit is not a reason to file.
+    assert files(credit=False) is False
+    assert files(credit=False, **anchors, **{draw: 0.2}) is False

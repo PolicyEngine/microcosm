@@ -21,20 +21,18 @@ what those passes share:
   (:func:`refuse_batch_population_aggregates`), including one computed on a
   branch the batch created through ``get_branch``
   (:func:`record_engine_branches`).
-* :func:`automatic_gc_suspended`, :func:`collect_batch_garbage` and
-  :func:`collect_pass_garbage` are the garbage-collection pattern of a batch
-  loop: no automatic collection inside a batch, a youngest-generation
-  collection after it, and one full collection when the pass ends.
-  :func:`one_pass_garbage_collection` runs several calls of a pass function
-  as one pass, with one full collection at the end.
 * :func:`run_input_batches_here` runs an input-stage pass's per-batch
-  function on each batch in this process, with that pattern, and hands each
+  function on each batch in this process, with the garbage-collection
+  pattern of a batch loop (no automatic collection inside a batch, a
+  youngest-generation collection after it, and one full collection when the
+  pass ends; :mod:`microcosm.frame.adapters.engine_release` holds it, with
+  the release of a finished engine), and hands each
   result to the pass to place. The US release build can instead run them in
   the shared worker pool (:mod:`microcosm.build.us_runtime.input_run_pool`).
 
 A population-aggregate variable is a policyengine-us formula that sums or ranks
 over every person or household in its engine
-(:data:`microcosm.data.compatibility_recertification.POPULATION_AGGREGATE_VARIABLES`).
+(:data:`microcosm.data.us_engine_variables.POPULATION_AGGREGATE_VARIABLES`).
 A batch engine holds one batch, so it would compute that batch's value instead
 of the whole population's. The refusal is on by default when a pass has more
 than one batch. A caller that hands a pass only part of the population switches
@@ -43,7 +41,6 @@ it on whatever the batch count (``refuse_population_aggregates=True``).
 
 from __future__ import annotations
 
-import gc
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -53,26 +50,27 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from microcosm.build.us_runtime.engine_lifecycle import release_engine_simulation
-from microcosm.data.compatibility_recertification import (
+from microcosm.data.us_engine_variables import (
     POPULATION_AGGREGATE_VARIABLES,
     engine_known_periods,
 )
 from microcosm.frame import Frame
+from microcosm.frame.adapters.engine_release import (
+    automatic_gc_suspended,
+    collect_batch_garbage,
+    collect_pass_garbage,
+    release_engine_simulation,
+)
 
 __all__ = [
     "INPUT_PASS_POPULATION_AGGREGATE_REMEDY",
     "HouseholdBatchPlan",
     "assert_group_entities_nest_in_households",
     "assert_medicaid_claiming_tax_units_local",
-    "automatic_gc_suspended",
     "checked_batch_engine",
-    "collect_batch_garbage",
-    "collect_pass_garbage",
     "group_to_household_positions",
     "household_batch_plan",
     "household_position_batches",
-    "one_pass_garbage_collection",
     "record_engine_branches",
     "refuse_batch_population_aggregates",
     "run_input_batches_here",
@@ -379,71 +377,6 @@ def checked_batch_engine(
             )
     finally:
         release_engine_simulation(simulation)
-
-
-def collect_batch_garbage() -> None:
-    """Keep batch loops tidy without traversing the full object graph."""
-
-    gc.collect(0)
-
-
-def collect_pass_garbage() -> None:
-    """Full collection when a batched pass ends (microcosm#456).
-
-    ``release_engine_simulation`` frees each batch's array mass by refcount,
-    but the residual simulation skeletons are cyclic, and anything promoted
-    past generation 0 is invisible to :func:`collect_batch_garbage` forever —
-    CPython's own full collections are throttled against the build's multi-GB
-    long-lived heap, so without an explicit sweep the skeletons accumulate
-    for the run's lifetime. One full collection per pass (a target family,
-    an input stage) is cheap next to the pass's engine work. Inside
-    :func:`one_pass_garbage_collection` it leaves the collection to the end.
-    """
-
-    if _PASS_GARBAGE_DEFERRED:
-        return
-    gc.collect()
-
-
-#: While set, :func:`collect_pass_garbage` leaves the full collection to
-#: :func:`one_pass_garbage_collection`.
-_PASS_GARBAGE_DEFERRED = False
-
-
-@contextmanager
-def one_pass_garbage_collection() -> Iterator[None]:
-    """Run the pass calls inside as one pass: one full collection at the end.
-
-    A reuse of an earlier pass (``microcosm.build.household_pass_reuse``)
-    calls the pass function once per batch of households it reruns, and each
-    call ends with :func:`collect_pass_garbage`; a full pass collects once.
-    Nested uses collect once, when the outermost ends, also after an
-    exception.
-    """
-
-    global _PASS_GARBAGE_DEFERRED
-    already_deferred = _PASS_GARBAGE_DEFERRED
-    _PASS_GARBAGE_DEFERRED = True
-    try:
-        yield
-    finally:
-        _PASS_GARBAGE_DEFERRED = already_deferred
-        if not already_deferred:
-            gc.collect()
-
-
-@contextmanager
-def automatic_gc_suspended() -> Iterator[None]:
-    """Avoid surprise full-graph cyclic GC inside memory-heavy PE batches."""
-
-    was_enabled = gc.isenabled()
-    if was_enabled:
-        gc.disable()
-    try:
-        yield
-    finally:
-        if was_enabled:
-            gc.enable()
 
 
 def run_input_batches_here(

@@ -57,8 +57,8 @@ def with_capital_gains_tail_copies(
 
     ``frame`` must be a PUF-support clone (clone indices 0 and 1). Each selected
     source household's primary PUF-detail copy is split: ``weight_share`` of
-    its household weight moves to a new clone-index-2 copy whose first
-    tax-unit member receives a nonzero capital-gains vector, exactly as the
+    its household weight moves to a new clone-index-2 copy whose
+    tax-unit head receives a nonzero capital-gains vector, exactly as the
     production transfer writes it.
     """
 

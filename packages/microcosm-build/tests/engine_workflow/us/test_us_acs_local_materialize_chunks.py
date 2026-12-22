@@ -19,10 +19,12 @@ population-aggregate variables, the source scan in
 the engine's sources, and neither proves that every formula stays within a
 household.
 
-The targets are the local build's default families: SNAP amounts and
-household counts, Medicaid enrollment, and IRS SOI state rows with district
-rows split from their state parents, beside district rows that name no parent
-and are materialized directly.
+The targets are of three of the local build's families, SNAP, Medicaid and
+SOI (its default before microcosm#1528; the default now adds ``age`` and
+``aca``, and this test has no row of either): SNAP amounts and household
+counts, Medicaid enrollment, and IRS SOI state rows with district rows split
+from their state parents, beside district rows that name no parent and are
+materialized directly.
 ``engine_free/us/test_us_acs_local_sparse_cd.py`` checks the same comparison
 over more layouts with a fake engine.
 

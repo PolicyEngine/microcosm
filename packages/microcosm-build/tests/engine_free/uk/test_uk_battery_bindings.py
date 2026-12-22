@@ -7,6 +7,7 @@ survived the differential receipt.
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import patch
@@ -16,7 +17,8 @@ import pandas as pd
 import pytest
 
 from microcosm.build import load_country_spec
-from microcosm.build.country_spec import GatesManifest
+from microcosm.build.check_registry import check_bindings
+from microcosm.build.country_spec import GatesManifest, country_resource
 from microcosm.build.gate_battery import (
     BlockingMode,
     EvidenceContext,
@@ -28,8 +30,9 @@ from microcosm.build.gate_battery import (
     validate_gate_parameters,
 )
 from microcosm.build.gates import FitWeightRecord, GateResult
+from microcosm.build.uk_runtime import donor_aging as uk_donor_aging
 from microcosm.build.uk_runtime.battery_bindings import (
-    UK_GATE_REGISTRY,
+    UK_STAGE_RECEIPT_CHECKS,
     UKGateBinding,
     _ledger_compile_parity_registry,
 )
@@ -50,7 +53,14 @@ from microcosm.build.uk_runtime.terminal_gates import (
 from microcosm.build.uk_runtime.weighted_integrity import UKReviewedExclusion
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.frame import engine_tables
+from test_support.microcosm_build.uk_check_parts import (
+    evaluate_uk_end_stages,
+    uk_part_ids,
+)
 from test_support.microcosm_build.uk_cut_reference import reference_surface
+from test_support.microcosm_build.uk_donor_aging import (
+    install_invented_engine_indices,
+)
 from tools.generate_uk_local_target_references import SUPPORT_FLOOR_DEFERRED_AREA_IDS
 
 #: The shared exclusion-expiry clock, fixed inside the committed registers'
@@ -62,9 +72,23 @@ from tools.generate_uk_local_target_references import SUPPORT_FLOOR_DEFERRED_ARE
 CLOCK = date(2026, 11, 27)
 
 VALIDATE_REFERENCE = (
-    "microcosm.build.uk_runtime.weighted_integrity."
-    "_validate_input_mass_reference_for_descriptor"
+    "microcosm.build.input_mass_policy.validate_input_mass_reference_for_descriptor"
 )
+
+
+#: The UK checks' bindings by check name.
+UK_BINDINGS = check_bindings("uk")
+
+#: The prefix of every stage receipt check's name: ``uk_stage_<check>``.
+STAGE_CHECK_PREFIX = "uk_stage_"
+
+
+def _stage_check(entry) -> str | None:
+    """The receipt check a ``uk_stage_<check>`` entry evaluates, else None."""
+
+    if entry.gate.startswith(STAGE_CHECK_PREFIX):
+        return entry.gate.removeprefix(STAGE_CHECK_PREFIX)
+    return None
 
 
 # A reference that carries no input: the coverage tests' manifests declare
@@ -212,7 +236,7 @@ def _tables(*, n: int = 4, weights=None):
 
 def _coverage() -> GateResult:
     return GateResult(
-        name="uk_release_input_coverage",
+        name="release_input_coverage",
         passed=True,
         details={"fixture": True},
     )
@@ -254,27 +278,26 @@ def _fixture_coverage_registry():
     the re-minting path stays exercised."""
 
     return {
-        **UK_GATE_REGISTRY,
-        "release_input_coverage": UKGateBinding(
-            name="release_input_coverage",
+        **UK_BINDINGS,
+        "uk_release_input_coverage": UKGateBinding(
+            name="uk_release_input_coverage",
             evaluator=lambda context, parameters: _coverage(),
-            parameter_keys=frozenset({"check"}),
-            legacy_name="uk_release_input_coverage",
+            legacy_names=frozenset({"release_input_coverage"}),
             needs_frame=False,
         ),
-        "take_up_signal": UKGateBinding(
-            name="take_up_signal",
+        "uk_take_up_signal": UKGateBinding(
+            name="uk_take_up_signal",
             evaluator=lambda context, parameters: GateResult(
-                name="take_up_signal", passed=True
+                name="uk_take_up_signal", passed=True
             ),
-            parameter_keys=UK_GATE_REGISTRY["take_up_signal"].parameter_keys,
+            parameter_keys=UK_BINDINGS["uk_take_up_signal"].parameter_keys,
         ),
-        "enum_domain": UKGateBinding(
-            name="enum_domain",
+        "uk_enum_domain": UKGateBinding(
+            name="uk_enum_domain",
             evaluator=lambda context, parameters: GateResult(
-                name="enum_domain", passed=True
+                name="uk_enum_domain", passed=True
             ),
-            parameter_keys=UK_GATE_REGISTRY["enum_domain"].parameter_keys,
+            parameter_keys=UK_BINDINGS["uk_enum_domain"].parameter_keys,
         ),
     }
 
@@ -378,9 +401,8 @@ def _run_battery(
     # the binding's declared-pin check compares spec to runtime constant and
     # needs no patching.
     with patch(VALIDATE_REFERENCE, return_value=None):
-        return evaluate_phase(
+        return evaluate_uk_end_stages(
             load_country_spec("uk").gates,
-            "terminal",
             EvidenceContext(frame=frame, artifacts=artifacts),
             registry=_fixture_coverage_registry(),
         )
@@ -432,14 +454,16 @@ class TestUKSurfaceAdapter:
             if gate.id == "uk_uc_capital_coherence"
         )
 
-        passing = UK_GATE_REGISTRY["column_implication"].evaluate(
+        passing = UK_BINDINGS["uk_column_implication"].evaluate(
             EvidenceContext(frame=frame), entry.parameters
         )
         assert passing.passed
 
-        frame.table("benunit").loc[0, "would_claim_uc"] = False
-        frame.table("benunit").loc[1, "uc_reported_capital"] = -1.0
-        failing = UK_GATE_REGISTRY["column_implication"].evaluate(
+        changed_benunit = frame.table("benunit")
+        changed_benunit.loc[0, "would_claim_uc"] = False
+        changed_benunit.loc[1, "uc_reported_capital"] = -1.0
+        frame = frame.replace_tables(benunit=changed_benunit)
+        failing = UK_BINDINGS["uk_column_implication"].evaluate(
             EvidenceContext(frame=frame), entry.parameters
         )
         assert not failing.passed
@@ -469,10 +493,10 @@ class TestUKSurfaceAdapter:
             if gate.id == "uk_uc_capital_coherence"
         )
         parameters = {**dict(entry.parameters), "threshold": 100.0}
-        frame.table("person")["universal_credit_reported"] = 500.0
-        frame.table("benunit")["would_claim_uc"] = False
+        frame = frame.with_columns("person", universal_credit_reported=500.0)
+        frame = frame.with_columns("benunit", would_claim_uc=False)
 
-        failing = UK_GATE_REGISTRY["column_implication"].evaluate(
+        failing = UK_BINDINGS["uk_column_implication"].evaluate(
             EvidenceContext(frame=frame), parameters
         )
         assert not failing.passed
@@ -501,10 +525,11 @@ class TestUKSurfaceAdapter:
             for gate in load_country_spec("uk").gates.gates
             if gate.id == "uk_uc_capital_coherence"
         )
-        frame.table("benunit")["uc_reported_capital"] = -0.5
-        frame.table("benunit")["frs_benunit_capital"] = -0.5
+        frame = frame.with_columns(
+            "benunit", uc_reported_capital=-0.5, frs_benunit_capital=-0.5
+        )
 
-        failing = UK_GATE_REGISTRY["column_implication"].evaluate(
+        failing = UK_BINDINGS["uk_column_implication"].evaluate(
             EvidenceContext(frame=frame), entry.parameters
         )
         assert not failing.passed
@@ -535,10 +560,11 @@ class TestUKSurfaceAdapter:
             for gate in load_country_spec("uk").gates.gates
             if gate.id == "uk_uc_capital_coherence"
         )
-        frame.table("benunit")["uc_reported_capital"] = -1.000005
-        frame.table("benunit")["frs_benunit_capital"] = -1.000005
+        frame = frame.with_columns(
+            "benunit", uc_reported_capital=-1.000005, frs_benunit_capital=-1.000005
+        )
 
-        failing = UK_GATE_REGISTRY["column_implication"].evaluate(
+        failing = UK_BINDINGS["uk_column_implication"].evaluate(
             EvidenceContext(frame=frame), entry.parameters
         )
         assert not failing.passed
@@ -574,7 +600,7 @@ class TestUKSurfaceAdapter:
             person=person, benunit=benunit, household=household, time_period="2023"
         )
         entry = self._capital_gate()
-        evaluate = UK_GATE_REGISTRY["column_implication"].evaluate
+        evaluate = UK_BINDINGS["uk_column_implication"].evaluate
         context = EvidenceContext(frame=frame)
 
         passing = evaluate(context, entry.parameters)
@@ -584,9 +610,13 @@ class TestUKSurfaceAdapter:
             assert rule["valuation"] == 0.9
 
         # The carrier alone, without the property, fails on both columns.
-        frame.table("benunit").loc[0, "uc_reported_capital"] = 0.0
-        frame.table("benunit").loc[0, "pension_credit_reported_capital"] = 0.0
-        failing = evaluate(context, entry.parameters)
+        changed_benunit = frame.table("benunit")
+        changed_benunit.loc[0, "uc_reported_capital"] = 0.0
+        changed_benunit.loc[0, "pension_credit_reported_capital"] = 0.0
+        failing = evaluate(
+            EvidenceContext(frame=frame.replace_tables(benunit=changed_benunit)),
+            entry.parameters,
+        )
         assert not failing.passed
         share_failures = [
             failure
@@ -637,7 +667,7 @@ class TestUKSurfaceAdapter:
             time_period="2023",
         )
         entry = self._capital_gate()
-        result = UK_GATE_REGISTRY["column_implication"].evaluate(
+        result = UK_BINDINGS["uk_column_implication"].evaluate(
             EvidenceContext(frame=frame), entry.parameters
         )
 
@@ -659,15 +689,19 @@ class TestUKSurfaceAdapter:
             person=person, benunit=benunit, household=household, time_period="2023"
         )
         entry = self._capital_gate()
-        evaluate = UK_GATE_REGISTRY["column_implication"].evaluate
+        evaluate = UK_BINDINGS["uk_column_implication"].evaluate
         context = EvidenceContext(frame=frame)
 
         passing = evaluate(context, entry.parameters)
         assert passing.passed, passing.failures
 
         # The property it would hold is refused on a reporting unit.
-        frame.table("benunit").loc[0, "uc_reported_capital"] = 36_000.0
-        failing = evaluate(context, entry.parameters)
+        benunit = frame.table("benunit")
+        benunit.loc[0, "uc_reported_capital"] = 36_000.0
+        failing = evaluate(
+            EvidenceContext(frame=frame.replace_tables(benunit=benunit)),
+            entry.parameters,
+        )
         assert not failing.passed
         columns = failing.details["capital_columns"]
         assert columns["benunit.uc_reported_capital"]["same_source_mismatch_count"] == 1
@@ -694,12 +728,14 @@ class TestUKSurfaceAdapter:
             person=person, benunit=benunit, household=household, time_period="2023"
         )
         entry = self._capital_gate()
-        evaluate = UK_GATE_REGISTRY["column_implication"].evaluate
+        evaluate = UK_BINDINGS["uk_column_implication"].evaluate
         context = EvidenceContext(frame=frame)
 
         assert evaluate(context, entry.parameters).passed
-        frame.table("benunit").loc[1, "uc_reported_capital"] = expected + 1.0
-        assert not evaluate(context, entry.parameters).passed
+        benunit = frame.table("benunit")
+        benunit.loc[1, "uc_reported_capital"] = expected + 1.0
+        changed = EvidenceContext(frame=frame.replace_tables(benunit=benunit))
+        assert not evaluate(changed, entry.parameters).passed
 
     def test_uc_column_implication_binding_refuses_a_drifted_property_rule(
         self,
@@ -719,7 +755,7 @@ class TestUKSurfaceAdapter:
             },
         }
         with pytest.raises(ValueError, match="not the recorded-capital rules"):
-            UK_GATE_REGISTRY["column_implication"].evaluate(
+            UK_BINDINGS["uk_column_implication"].evaluate(
                 EvidenceContext(frame=frame), parameters
             )
 
@@ -728,7 +764,7 @@ class TestUKSurfaceAdapter:
         # that scheduled the stage but lost the column must fail — the
         # missing-column path is the reason the required set is never
         # pre-filtered to present columns.
-        binding = UK_GATE_REGISTRY["nonnegative_columns"]
+        binding = UK_BINDINGS["uk_nonnegative_columns"]
         context = EvidenceContext(
             frame=self._nonnegative_frame(sic=None),
             artifacts={"build_stage_names": ("frs_employment",)},
@@ -740,7 +776,7 @@ class TestUKSurfaceAdapter:
         assert "sic_industry_division" in result.failures[0]
 
     def test_nonnegative_binding_fails_on_negative_values(self) -> None:
-        binding = UK_GATE_REGISTRY["nonnegative_columns"]
+        binding = UK_BINDINGS["uk_nonnegative_columns"]
         context = EvidenceContext(
             frame=self._nonnegative_frame(sic=[1.0, -2.0, 3.0, 4.0]),
             artifacts={"build_stage_names": ("frs_employment",)},
@@ -748,14 +784,14 @@ class TestUKSurfaceAdapter:
 
         result = binding.evaluate(context, {})
 
-        assert result.name == "nonnegative_columns"
+        assert result.name == "uk_nonnegative_columns"
         assert result.passed is False
         assert (
             "sic_industry_division: 1 finite value(s) below zero" in result.failures[0]
         )
 
     def test_nonnegative_binding_passes_clean_scheduled_columns(self) -> None:
-        binding = UK_GATE_REGISTRY["nonnegative_columns"]
+        binding = UK_BINDINGS["uk_nonnegative_columns"]
         context = EvidenceContext(
             frame=self._nonnegative_frame(sic=[1.0, 0.0, 3.0, 4.0]),
             artifacts={"build_stage_names": ("frs_employment",)},
@@ -804,7 +840,7 @@ class TestUKSurfaceAdapter:
     def test_nonnegative_binding_reads_export_dropped_columns_from_the_spine(
         self,
     ) -> None:
-        binding = UK_GATE_REGISTRY["nonnegative_columns"]
+        binding = UK_BINDINGS["uk_nonnegative_columns"]
         release, spine = self._salary_sacrifice_frames(carrier=[0.0, 30.0, 0.0, 20.0])
         # Without the spine frame the dropped carrier is a missing column.
         missing = binding.evaluate(
@@ -906,7 +942,7 @@ class TestUKSurfaceAdapter:
     def test_nonnegative_binding_does_not_demand_unscheduled_stages(self) -> None:
         # This isolated stage declares no nonnegative outputs. Outputs of
         # unscheduled employment and income stages must not be demanded.
-        binding = UK_GATE_REGISTRY["nonnegative_columns"]
+        binding = UK_BINDINGS["uk_nonnegative_columns"]
         context = EvidenceContext(
             frame=self._nonnegative_frame(sic=None),
             artifacts={"build_stage_names": ("frs_household_draws",)},
@@ -916,7 +952,8 @@ class TestUKSurfaceAdapter:
 
         assert result.passed is True
 
-    def test_support_binding_passes_in_range_was_outputs(self) -> None:
+    def test_support_binding_passes_in_range_was_outputs(self, monkeypatch) -> None:
+        install_invented_engine_indices(monkeypatch)
         person, benunit, household = _tables(n=2)
         household["owned_land"] = [0.0, 100.0]
         household["cash_isa"] = [0.0, 1000.0]
@@ -927,7 +964,7 @@ class TestUKSurfaceAdapter:
             household=household,
             time_period="2023",
         )
-        binding = UK_GATE_REGISTRY["support"]
+        binding = UK_BINDINGS["uk_support"]
 
         result = binding.evaluate(
             EvidenceContext(frame=frame, artifacts={}),
@@ -945,8 +982,46 @@ class TestUKSurfaceAdapter:
         # The fixture's other residential and non-residential property are
         # WAS outputs too.
         assert result.details["columns_checked"] == 5
+        aged = result.details["aged_bounds"]["was_wealth_support_bounds.json"]
+        assert aged["plan"] == "uk:was_wealth"
+        assert "num_vehicles" not in aged["factors"]
 
-    def test_support_binding_fails_out_of_range_was_outputs(self) -> None:
+    def test_support_binding_moves_was_bounds_by_the_declared_aging(
+        self, monkeypatch
+    ) -> None:
+        # The committed WAS bounds are at round-8 levels; the draws are aged.
+        # A balance above the committed bound but inside the aged one passes.
+        indices = install_invented_engine_indices(monkeypatch)
+        factors = uk_donor_aging.plan_column_factors(
+            uk_donor_aging.resolve_uk_donor_aging_plan("was_wealth", indices=indices)
+        )
+        assert factors["cash_isa"] > 1.0
+        high = float(
+            json.loads(
+                country_resource("uk", "was_wealth_support_bounds.json").read_text()
+            )["bounds"]["cash_isa"][1]
+        )
+        binding = check_bindings("uk")["uk_support"]
+
+        def evaluate(value: float) -> GateResult:
+            person, benunit, household = _tables(n=1)
+            household["cash_isa"] = [value]
+            frame = uk_national_frame(
+                person=person,
+                benunit=benunit,
+                household=household,
+                time_period="2023",
+            )
+            return binding.evaluate(
+                EvidenceContext(frame=frame, artifacts={}),
+                {"support_bounds_resource": "was_wealth_support_bounds.json"},
+            )
+
+        assert evaluate(high * (1.0 + factors["cash_isa"]) / 2.0).passed is True
+        assert evaluate(high * factors["cash_isa"] * 1.01).passed is False
+
+    def test_support_binding_fails_out_of_range_was_outputs(self, monkeypatch) -> None:
+        install_invented_engine_indices(monkeypatch)
         person, benunit, household = _tables(n=1)
         household["cash_isa"] = [99_999_999.0]
         frame = uk_national_frame(
@@ -955,7 +1030,7 @@ class TestUKSurfaceAdapter:
             household=household,
             time_period="2023",
         )
-        binding = UK_GATE_REGISTRY["support"]
+        binding = UK_BINDINGS["uk_support"]
 
         result = binding.evaluate(
             EvidenceContext(frame=frame, artifacts={}),
@@ -974,7 +1049,7 @@ class TestUKSurfaceAdapter:
             household=household,
             time_period="2023",
         )
-        binding = UK_GATE_REGISTRY["support"]
+        binding = UK_BINDINGS["uk_support"]
 
         result = binding.evaluate(
             EvidenceContext(frame=frame, artifacts={}),
@@ -985,7 +1060,7 @@ class TestUKSurfaceAdapter:
         assert "full_rate_vat_expenditure_rate" in result.failures[0]
 
     def test_aggregate_admin_binding_checks_declared_anchors(self) -> None:
-        binding = UK_GATE_REGISTRY["aggregate_admin"]
+        binding = UK_BINDINGS["uk_aggregate_admin"]
 
         result = binding.evaluate(
             EvidenceContext(
@@ -1033,30 +1108,37 @@ class TestUKCompatibility:
     def test_the_uk_spec_runs_as_declared_with_named_gaps(
         self, tmp_path, uk_gates
     ) -> None:
-        run = GateBatteryRun(
-            uk_gates,
-            release_id="uk-test-build",
-            report_path=tmp_path / "terminal_gates.json",
-            release_candidate=True,
-            registry=UK_GATE_REGISTRY,
-        )
-        run.run_phase("preflight", EvidenceContext())
-        run.run_phase("assembled", EvidenceContext())
-        run.run_phase("transferred", EvidenceContext())
-        run.run_phase("terminal", EvidenceContext())
-        report = run.report_payload()
+        def run_stages(stages: tuple[str, ...], report_name: str) -> GateBatteryRun:
+            run = GateBatteryRun(
+                uk_gates,
+                release_id="uk-test-build",
+                report_path=tmp_path / report_name,
+                release_candidate=True,
+                registry=UK_BINDINGS,
+            )
+            for stage in stages:
+                run.run_phase(stage, EvidenceContext())
+            return run
+
+        stages = tuple(uk_gates.phases)
+        report = run_stages(stages, "every_stage.json").report_payload()
 
         assert set(report["gates"]) == {entry.id for entry in uk_gates.gates}
         assert {gate["status"] for gate in report["gates"].values()} == {
             "evidence_absent"
         }
         assert report["shippable"] is False
+        # A run enforces only the stage it ran last, and the stages after
+        # national.end are the local part's.
+        national = run_stages(
+            stages[: stages.index("national.end") + 1], "to_national_end.json"
+        )
         with pytest.raises(GateBatteryBlockedError):
-            run.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+            national.enforce("national.end", mode=BlockingMode.BLOCKS_ARTIFACT)
 
     def test_missing_evidence_names_its_keys(self, uk_gates) -> None:
-        phase = evaluate_phase(
-            uk_gates, "terminal", EvidenceContext(), registry=UK_GATE_REGISTRY
+        phase = evaluate_uk_end_stages(
+            uk_gates, EvidenceContext(), registry=UK_BINDINGS
         )
         reasons = {o.entry.id: o.reason for o in phase.outcomes}
         assert reasons["uk_weights_audit"] == ("missing evidence: fit_weight_records")
@@ -1069,7 +1151,9 @@ class TestUKCompatibility:
 
 
 class TestBatteryRegressions:
-    def test_fully_armed_battery_evaluates_gate_for_gate(self) -> None:
+    def test_fully_armed_battery_evaluates_gate_for_gate(self, monkeypatch) -> None:
+        # uk_support ages the WAS bounds by the declared plan's factors.
+        install_invented_engine_indices(monkeypatch)
         battery = _run_battery(
             _tables(),
             parity=_parity(),
@@ -1100,7 +1184,10 @@ class TestBatteryRegressions:
         # the dense line's area-BRMA rewrite (microcosm#1262), retired when the
         # dense line took its areas from the spine, whose transferred gate
         # checks the column (microcosm#931).
-        assert len(passed) == 23
+        # Plus uk_calibration_aggregate_admin, the calibration part's own entry
+        # of the check uk_aggregate_admin runs in the national part (1.1 · 4).
+        assert len(passed) == 24
+        assert {"uk_aggregate_admin", "uk_calibration_aggregate_admin"} <= set(passed)
         assert "uk_local_brma_enum_domain" not in by_id
         assert "uk_soc2020_major_group_enum_domain" in passed
         assert "uk_soc2020_sub_major_group_enum_domain" in passed
@@ -1202,7 +1289,10 @@ class TestUniversalCreditCoverage:
         declared = {entry.id: entry for entry in uk_gates.gates}
         assert UC_COVERAGE_ID in declared
         entry = declared[UC_COVERAGE_ID]
-        assert (entry.phase, entry.criticality) == ("terminal", "release_blocking")
+        assert (entry.phase, entry.criticality) == (
+            "calibration.end",
+            "release_blocking",
+        )
         assert list(entry.parameters["targets"]) == [
             "dwp.uc.households",
             "obr.universal_credit",
@@ -1269,7 +1359,8 @@ class TestUnevidencedArms:
     (``uk_weights_audit`` — "an absent audit is not a passing audit", the
     legacy strictness ported during the #654 retirement)."""
 
-    def test_battery_records_evidence_absent(self, uk_gates) -> None:
+    def test_battery_records_evidence_absent(self, uk_gates, monkeypatch) -> None:
+        install_invented_engine_indices(monkeypatch)
         battery = _run_battery(_tables(), armed=False)
 
         absent = {
@@ -1287,6 +1378,7 @@ class TestUnevidencedArms:
             "uk_cgt_projection_entrants",
             "uk_input_mass_parity",
             "uk_aggregate_admin",
+            "uk_calibration_aggregate_admin",
             "uk_local_area_support",
             "uk_local_target_fit",
             "uk_local_per_family_fit",
@@ -1325,9 +1417,8 @@ class TestUnevidencedArms:
         frame = uk_national_frame(
             person=person, benunit=benunit, household=household, time_period="2023"
         )
-        battery = evaluate_phase(
+        battery = evaluate_uk_end_stages(
             load_country_spec("uk").gates,
-            "terminal",
             EvidenceContext(frame=frame, artifacts={"coverage_engine": object()}),
             registry=_fixture_coverage_registry(),
         )
@@ -1393,7 +1484,7 @@ class TestExclusionDiscipline:
         } <= failed
 
     def test_review_override_is_loud_in_the_evidence_payload(self) -> None:
-        binding = UK_GATE_REGISTRY["degenerate_release_surface"]
+        binding = UK_BINDINGS["uk_degenerate_release_surface"]
         committed = binding.evidence_payload(
             EvidenceContext(artifacts={"exclusions_evaluated_on": CLOCK}), {}
         )
@@ -1422,7 +1513,7 @@ class TestExclusionDiscipline:
             uk_default_degenerate_reviewed_exclusions,
         )
 
-        binding = UK_GATE_REGISTRY["degenerate_release_surface"]
+        binding = UK_BINDINGS["uk_degenerate_release_surface"]
         committed = binding.evidence_payload(
             EvidenceContext(artifacts={"exclusions_evaluated_on": CLOCK}), {}
         )
@@ -1484,7 +1575,7 @@ class TestExclusionDiscipline:
             assert outcome.status is GateStatus.FAILED
 
     def test_an_unknown_release_line_is_refused(self) -> None:
-        binding = UK_GATE_REGISTRY["degenerate_release_surface"]
+        binding = UK_BINDINGS["uk_degenerate_release_surface"]
         context = EvidenceContext(
             artifacts={"exclusions_evaluated_on": CLOCK, "release_line": "regional"}
         )
@@ -1500,9 +1591,9 @@ class TestExclusionDiscipline:
             person=person, benunit=benunit, household=household, time_period="2023"
         )
         entry = {e.id: e for e in uk_gates.gates}["uk_degenerate_release_surface"]
-        binding = UK_GATE_REGISTRY["degenerate_release_surface"]
+        binding = UK_BINDINGS["uk_degenerate_release_surface"]
         result = _evaluate_gate(
-            "degenerate_release_surface",
+            "uk_degenerate_release_surface",
             lambda: binding.evaluate(
                 EvidenceContext(
                     frame=frame,
@@ -1532,9 +1623,9 @@ class TestTerminalCoverageBinding:
     def test_terminal_mode_threads_frame_engine_and_manifest(self) -> None:
         # The differential test feeds fixture coverage to both sides (the
         # real gate needs the committed licensed manifest), so this is the
-        # one place the binding's terminal branch runs the real gate: same
-        # frame surface, engine, and manifest as a direct call, re-minted
-        # onto the declared neutral name.
+        # one place the binding uk_release_input_coverage runs the real
+        # coverage check: same frame surface, engine, and manifest as a direct
+        # call, under the declared check name.
         person, benunit, household = _tables()
         frame = uk_national_frame(
             person=person, benunit=benunit, household=household, time_period="2023"
@@ -1546,7 +1637,7 @@ class TestTerminalCoverageBinding:
             columns=(UKReleaseInputColumn("employment_income", "required"),),
             family_coverage={},
         )
-        binding = UK_GATE_REGISTRY["release_input_coverage"]
+        binding = UK_BINDINGS["uk_release_input_coverage"]
         # The binding needs the spine build state (microcosm#1115 review);
         # here the spine frame is the frame itself.
         result = binding.evaluate(
@@ -1570,7 +1661,7 @@ class TestTerminalCoverageBinding:
         )
 
         assert direct.name == "uk_release_input_coverage"
-        assert result.name == "release_input_coverage"
+        assert result.name == "uk_release_input_coverage"
         assert direct.passed is True
         assert result.passed == direct.passed
         assert result.failures == direct.failures
@@ -1624,7 +1715,7 @@ class TestTerminalCoverageBinding:
             reference_surface=NO_REFERENCE_INPUTS,
             manifest=manifest,
         )
-        result = UK_GATE_REGISTRY["release_input_coverage"].evaluate(
+        result = UK_BINDINGS["uk_release_input_coverage"].evaluate(
             EvidenceContext(
                 frame=frame,
                 artifacts={
@@ -1648,14 +1739,14 @@ class TestPreflightBindings:
         manifest = load_uk_release_input_coverage_manifest()
         phase = evaluate_phase(
             uk_gates,
-            "preflight",
+            "national.preflight",
             EvidenceContext(
                 artifacts={
                     "coverage_engine": None,
                     "build_stage_names": tuple(sorted(manifest.required_build_stages)),
                 }
             ),
-            registry=UK_GATE_REGISTRY,
+            registry=UK_BINDINGS,
         )
         statuses = {o.entry.id: o.status for o in phase.outcomes}
         assert statuses == {
@@ -1900,7 +1991,7 @@ class TestPreflightBindings:
         entry = {entry.id: entry for entry in uk_gates.gates}[
             "uk_target_surface_local_default_2025"
         ]
-        result = UK_GATE_REGISTRY["target_surface"].evaluate(
+        result = UK_BINDINGS["uk_target_surface"].evaluate(
             EvidenceContext(
                 artifacts={"uk_ledger_compiled_local_registries": {2025: registry}}
             ),
@@ -1968,11 +2059,11 @@ class TestPreflightBindings:
     ) -> None:
         phase = evaluate_phase(
             uk_gates,
-            "preflight",
+            "national.preflight",
             EvidenceContext(
                 artifacts={"coverage_engine": None, "build_stage_names": ()}
             ),
-            registry=UK_GATE_REGISTRY,
+            registry=UK_BINDINGS,
         )
         stages = {o.entry.id: o for o in phase.outcomes}[
             "uk_release_family_build_stages"
@@ -1988,7 +2079,7 @@ def test_area_support_binding_resolves_register_and_rejects_expired_entry(
     import microcosm.build.uk_runtime.battery_bindings as battery_bindings
 
     entry = {entry.id: entry for entry in uk_gates.gates}["uk_local_area_support"]
-    binding = UK_GATE_REGISTRY["area_support"]
+    binding = UK_BINDINGS["uk_area_support"]
     # The committed register carries the two micro local authorities Maria
     # excluded on the measured K=4 shortfalls (microcosm#762 A4); the
     # synthetic roster carries them below the floor, at made-up figures, so
@@ -2075,28 +2166,26 @@ class TestParameterVocabulary:
     ) -> None:
         # The whole shipped spec arms against the shipped registry: a
         # parameter either routes into its gate or the battery refuses to
-        # start. Guards the vocabulary against drifting behind gates.json.
-        validate_gate_parameters(uk_gates, UK_GATE_REGISTRY)
+        # start. Guards the vocabulary against drifting behind checks.json.
+        validate_gate_parameters(uk_gates, UK_BINDINGS)
 
     def test_a_stray_preflight_parameter_is_refused_at_arm_time(self) -> None:
-        # The preflight coverage evaluator reads `check` selectively rather
-        # than splatting, so before vocabulary validation an extra key here
-        # was the one place a declared parameter could ship inside
-        # policy_sha256 while governing nothing.
+        # The preflight coverage check reads no parameter at all, so before
+        # vocabulary validation an extra key here was a place a declared
+        # parameter could ship inside policy_sha256 while governing nothing.
         manifest = GatesManifest.from_mapping(
             {
                 "version": 1,
                 "country": "uk",
                 "policy": "test battery",
-                "phases": ["preflight"],
-                "gates": [
+                "stages": [{"name": "national.preflight"}],
+                "checks": [
                     {
                         "id": "uk_manifest_current",
-                        "gate": "release_input_coverage",
-                        "phase": "preflight",
+                        "check": "uk_release_input_coverage_manifest_current",
+                        "stage": "national.preflight",
                         "criticality": "release_blocking",
                         "parameters": {
-                            "check": "manifest_current",
                             "cheks": "manifest_current",  # typo'd on purpose
                         },
                     }
@@ -2106,33 +2195,33 @@ class TestParameterVocabulary:
         with pytest.raises(ValueError, match=r"'uk_manifest_current'.*cheks"):
             evaluate_phase(
                 manifest,
-                "preflight",
+                "national.preflight",
                 EvidenceContext(artifacts={"coverage_engine": None}),
-                registry=UK_GATE_REGISTRY,
+                registry=UK_BINDINGS,
             )
 
 
 class TestBindingUnits:
     def test_only_the_declared_legacy_name_is_reminted(self) -> None:
         binding = UKGateBinding(
-            name="release_input_coverage",
+            name="uk_release_input_coverage",
             evaluator=lambda context, parameters: GateResult(
-                name="uk_release_input_coverage", passed=True, details={}
+                name="release_input_coverage", passed=True, details={}
             ),
-            legacy_name="uk_release_input_coverage",
+            legacy_names=frozenset({"release_input_coverage"}),
         )
         result = binding.evaluate(EvidenceContext(), {})
-        assert result.name == "release_input_coverage"
+        assert result.name == "uk_release_input_coverage"
 
         impostor = UKGateBinding(
-            name="release_input_coverage",
+            name="uk_release_input_coverage",
             evaluator=lambda context, parameters: GateResult(
                 name="weight_ess", passed=True, details={}
             ),
-            legacy_name="uk_release_input_coverage",
+            legacy_names=frozenset({"release_input_coverage"}),
         )
         checked = _evaluate_gate(
-            "release_input_coverage",
+            "uk_release_input_coverage",
             lambda: impostor.evaluate(EvidenceContext(), {}),
         )
         assert checked.passed is False
@@ -2147,7 +2236,7 @@ class TestBindingUnits:
             person=person, benunit=benunit, household=household, time_period="2023"
         )
         entry = {e.id: e for e in uk_gates.gates}["uk_zero_weight_strata"]
-        binding = UK_GATE_REGISTRY["zero_weight_strata"]
+        binding = UK_BINDINGS["uk_zero_weight_strata"]
         result = binding.evaluate(EvidenceContext(frame=frame), entry.parameters)
         assert result.passed is True
 
@@ -2163,9 +2252,9 @@ class TestBindingUnits:
                 for declaration in entry.parameters["declarations"]
             ]
         }
-        binding = UK_GATE_REGISTRY["zero_weight_strata"]
+        binding = UK_BINDINGS["uk_zero_weight_strata"]
         result = _evaluate_gate(
-            "zero_weight_strata",
+            "uk_zero_weight_strata",
             lambda: binding.evaluate(EvidenceContext(frame=frame), seeded),
         )
         assert result.passed is False
@@ -2176,9 +2265,9 @@ class TestBindingUnits:
         frame = uk_national_frame(
             person=person, benunit=benunit, household=household, time_period="2023"
         )
-        binding = UK_GATE_REGISTRY["weight_ess"]
+        binding = UK_BINDINGS["uk_weight_ess"]
         result = _evaluate_gate(
-            "weight_ess",
+            "uk_weight_ess",
             lambda: binding.evaluate(
                 EvidenceContext(frame=frame),
                 {"minimum_ess_fraction": 0.01, "unreviewed_knob": 1},
@@ -2198,9 +2287,9 @@ class TestBindingUnits:
             name: {**payload, "scope_note": "a drifted scope note"}
             for name, payload in drifted["reference_registry"].items()
         }
-        binding = UK_GATE_REGISTRY["input_mass_parity"]
+        binding = UK_BINDINGS["uk_input_mass_parity"]
         result = _evaluate_gate(
-            "input_mass_parity",
+            "uk_input_mass_parity",
             lambda: binding.evaluate(
                 EvidenceContext(
                     frame=frame,
@@ -2229,10 +2318,13 @@ def test_measured_local_quality_failure_blocks_release(
     gate_id, weights, relative_error, tmp_path
 ):
     """Use real program errors and weights, then exercise battery enforcement."""
-    from microcosm.build.uk_runtime.calibration_run import uk_scoped_gate_manifest
+    from dataclasses import replace
 
-    manifest = uk_scoped_gate_manifest(
-        frozenset({gate_id}), phases=("terminal",), policy_suffix="local_candidate"
+    from microcosm.build.gate_battery import part_manifest
+
+    local = part_manifest(load_country_spec("uk").gates, "local")
+    manifest = replace(
+        local, gates=tuple(entry for entry in local.gates if entry.id == gate_id)
     )
     person, benunit, household = _tables(n=len(weights), weights=weights)
     frame = uk_national_frame(
@@ -2255,10 +2347,10 @@ def test_measured_local_quality_failure_blocks_release(
         release_id="synthetic-quality-refusal",
         report_path=report_path,
         release_candidate=True,
-        registry=UK_GATE_REGISTRY,
+        registry=UK_BINDINGS,
     )
     battery.run_phase(
-        "terminal",
+        "local.end",
         EvidenceContext(
             frame=frame,
             artifacts={
@@ -2268,7 +2360,7 @@ def test_measured_local_quality_failure_blocks_release(
         ),
     )
     with pytest.raises(GateBatteryBlockedError):
-        battery.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+        battery.enforce("local.end", mode=BlockingMode.BLOCKS_ARTIFACT)
     report = battery.report_payload()
     assert report["shippable"] is False
     assert report["gates"][gate_id]["status"] == "failed"
@@ -2343,7 +2435,6 @@ class TestEnumDomainResolution:
 
         from microcosm.build.gate_battery import GateOutcome, GatePhaseReport
         from microcosm.build.uk_runtime.battery_bindings import _evaluate_enum_domain
-        from microcosm.build.uk_runtime.gate_scopes import UK_SPINE_GATE_SCOPE
 
         person, benunit, household = _tables()
         household["brma"] = ["LOTHIAN", "NOT_A_BRMA", "CARDIFF", "LOTHIAN"][
@@ -2367,8 +2458,8 @@ class TestEnumDomainResolution:
             for gate in load_country_spec("uk").gates.gates
             if gate.id == "uk_brma_enum_domain"
         )
-        assert entry.phase == "transferred"
-        assert entry.id in UK_SPINE_GATE_SCOPE
+        assert entry.phase == "spine.transferred"
+        assert entry.id in uk_part_ids("spine")
         result = _evaluate_enum_domain(
             EvidenceContext(frame=frame, artifacts={"rules_engine": Accessor()}),
             entry.parameters,
@@ -2529,20 +2620,15 @@ class TestCouncilTaxBandDomain:
         # The spine entry stops at the transferred boundary; the terminal one
         # checks the frame the release ships, after any later step that writes
         # the band (microcosm#1278 review). The release cut owns it.
-        from microcosm.build.uk_runtime.calibration_run import (
-            UK_NATIONAL_GATE_SCOPE,
-            UK_SPINE_GATE_SCOPE,
-        )
-
         entries = {entry.id: entry for entry in load_country_spec("uk").gates.gates}
         spine = entries["uk_council_tax_band_domain"]
         terminal = entries["uk_council_tax_band_domain_terminal"]
-        assert (spine.gate, spine.phase) == ("enum_domain", "transferred")
-        assert (terminal.gate, terminal.phase) == ("enum_domain", "terminal")
+        assert (spine.gate, spine.phase) == ("uk_enum_domain", "spine.transferred")
+        assert (terminal.gate, terminal.phase) == ("uk_enum_domain", "national.end")
         assert terminal.criticality == "release_blocking"
         assert dict(terminal.parameters) == dict(spine.parameters)
-        assert spine.id in UK_SPINE_GATE_SCOPE
-        assert terminal.id in UK_NATIONAL_GATE_SCOPE
+        assert spine.id in uk_part_ids("spine")
+        assert terminal.id in uk_part_ids("national")
 
     def test_each_nation_holds_its_own_bands(self) -> None:
         from microcosm.build.uk_runtime.battery_bindings import _evaluate_enum_domain
@@ -2635,7 +2721,7 @@ def test_weight_gate_bindings_fold_support_families_before_evaluating() -> None:
         person=person, benunit=benunit, household=household, time_period="2023"
     )
 
-    ratio = UK_GATE_REGISTRY["weight_ratio"].evaluate(
+    ratio = UK_BINDINGS["uk_weight_ratio"].evaluate(
         EvidenceContext(frame=frame), {"maximum_max_to_median_ratio": 20.0}
     )
     assert ratio.passed
@@ -2647,7 +2733,7 @@ def test_weight_gate_bindings_fold_support_families_before_evaluating() -> None:
         30.0 / ((3.0 + 30.0) / 2)
     )
 
-    ess = UK_GATE_REGISTRY["weight_ess"].evaluate(
+    ess = UK_BINDINGS["uk_weight_ess"].evaluate(
         EvidenceContext(frame=frame), {"minimum_ess_fraction": 0.01}
     )
     assert ess.details["evaluated_on"] == "family_folded_weights"
@@ -2719,7 +2805,7 @@ class TestLocalTargetFitRegister:
         }
         if line is not None:
             artifacts["release_line"] = line
-        return UK_GATE_REGISTRY["target_fit"].evaluate(
+        return UK_BINDINGS["uk_target_fit"].evaluate(
             EvidenceContext(artifacts=artifacts),
             entry.parameters if parameters is None else parameters,
         )
@@ -2733,7 +2819,7 @@ class TestLocalTargetFitRegister:
         assert entry.parameters["reviewed_exclusions_resource"] == (
             UK_LOCAL_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE
         )
-        assert UK_GATE_REGISTRY["target_fit"].required_artifacts(entry.parameters) == {
+        assert UK_BINDINGS["uk_target_fit"].required_artifacts(entry.parameters) == {
             "local_target_diagnostics",
             "exclusions_evaluated_on",
         }
@@ -2789,11 +2875,11 @@ class TestLocalTargetFitRegister:
     def test_a_missing_review_date_is_evidence_absent(self, uk_gates) -> None:
         phase = evaluate_phase(
             uk_gates,
-            "terminal",
+            "local.end",
             EvidenceContext(
                 artifacts={"local_target_diagnostics": self._diagnostics(-0.30)}
             ),
-            registry=UK_GATE_REGISTRY,
+            registry=UK_BINDINGS,
         )
         outcome = {o.entry.id: o for o in phase.outcomes}["uk_local_target_fit"]
         assert outcome.status is GateStatus.EVIDENCE_ABSENT
@@ -2857,7 +2943,7 @@ class TestThinRowsAreJudged:
             lambda: MappingProxyType(register or {}),
         )
         entry = {entry.id: entry for entry in uk_gates.gates}[gate_id]
-        return UK_GATE_REGISTRY[entry.gate].evaluate(
+        return UK_BINDINGS[entry.gate].evaluate(
             EvidenceContext(
                 artifacts={
                     "local_target_diagnostics": rows,
@@ -2963,7 +3049,7 @@ class TestGateOnlyAreaSupport:
                 "release_line": "local",
             }
         )
-        return UK_GATE_REGISTRY["area_support"].evaluate(context, entry.parameters)
+        return UK_BINDINGS["uk_area_support"].evaluate(context, entry.parameters)
 
     def test_local_authority_and_constituency_keys_are_honoured(
         self, monkeypatch, uk_gates
@@ -3072,8 +3158,8 @@ class TestInputMassReferenceBuild:
 
 # The band donor check reads the phase's frame (microcosm#931). A capped
 # seating's receipt gives no exact count, so the check recomputes the seats
-# from the transferred phase's frame, which the stage-health binding hands it
-# for that check alone. Every frame below is synthetic.
+# from the transferred phase's frame, which its stage receipt check's binding
+# hands it, as it does only three other receipt checks. Every frame below is synthetic.
 
 _BAND_DONOR_CHECK = "spi_income_band_donor_support"
 _BAND_DONOR_BOUNDS = (200_000, 500_000, 1_000_000, 2_000_000)
@@ -3081,10 +3167,7 @@ _BAND_DONOR_BOUNDS = (200_000, 500_000, 1_000_000, 2_000_000)
 
 def _band_donor_entry(uk_gates):
     (entry,) = [
-        entry
-        for entry in uk_gates.gates
-        if entry.gate == "stage_health"
-        and entry.parameters["check"] == _BAND_DONOR_CHECK
+        entry for entry in uk_gates.gates if _stage_check(entry) == _BAND_DONOR_CHECK
     ]
     return entry
 
@@ -3155,30 +3238,36 @@ def _capped_band_donor_receipt() -> dict[str, object]:
     }
 
 
-def test_the_stage_health_binding_reads_the_frame_for_its_four_frame_checks_only(
+def test_the_stage_check_bindings_read_the_frame_for_their_four_frame_checks_only(
     uk_gates,
 ) -> None:
-    """Of the packaged stage-health gates, only the band donor check, the
+    """Of the packaged stage receipt checks, only the band donor check, the
     copy area check (uk_copy_area_agreement), the council-tax check
     (uk_council_tax_reduction_within_bill) and the area mapping check (the
     area draw's and the SPI-copy area stage's gates) read the phase's frame
-    (microcosm#931)."""
+    (microcosm#931). Each receipt check has its own binding,
+    ``uk_stage_<check>``."""
 
-    binding = UK_GATE_REGISTRY["stage_health"]
-    entries = [entry for entry in uk_gates.gates if entry.gate == "stage_health"]
+    entries = [entry for entry in uk_gates.gates if _stage_check(entry) is not None]
     frame_checks = {
         _BAND_DONOR_CHECK,
         "copy_area_agreement",
         _COUNCIL_TAX_CHECK,
         "atomic_mapping_integrity",
     }
-    assert any(entry.parameters["check"] not in frame_checks for entry in entries)
+    assert frame_checks <= set(UK_STAGE_RECEIPT_CHECKS)
+    for check in UK_STAGE_RECEIPT_CHECKS:
+        binding = UK_BINDINGS[f"{STAGE_CHECK_PREFIX}{check}"]
+        assert binding.requires_frame({}) is (check in frame_checks), check
+    assert any(_stage_check(entry) not in frame_checks for entry in entries)
     for entry in entries:
-        assert binding.requires_frame(entry.parameters) is (
-            entry.parameters["check"] in frame_checks
+        assert UK_BINDINGS[entry.gate].requires_frame(entry.parameters) is (
+            _stage_check(entry) in frame_checks
         ), entry.id
     assert sorted(
-        entry.id for entry in entries if binding.requires_frame(entry.parameters)
+        entry.id
+        for entry in entries
+        if UK_BINDINGS[entry.gate].requires_frame(entry.parameters)
     ) == [
         "uk_atomic_area_mapping_integrity",
         "uk_copy_area_agreement",
@@ -3193,36 +3282,38 @@ def test_the_stage_health_binding_reads_the_frame_for_its_four_frame_checks_only
     assert {
         entry.id: entry.phase
         for entry in entries
-        if entry.parameters["check"] in frame_checks and entry.phase != "transferred"
-    } == {"uk_atomic_area_mapping_integrity": "assembled"}
+        if _stage_check(entry) in frame_checks and entry.phase != "spine.transferred"
+    } == {"uk_atomic_area_mapping_integrity": "spine.assembled"}
 
 
 def test_the_copy_area_check_reads_the_phase_frame_and_the_new_keys_route() -> None:
     """The copy area check compares each copy with its parent on the phase's
     frame, and the area mapping check re-derives every household's area and
-    ladder from it, so the stage-health binding hands both the frame. The
+    ladder from it, so both checks' bindings hand them the frame. The
     mapping check alone also reads the spine's geography block and the
-    supports it pins, which the binding declares for it, so a battery
-    without them reports its gate evidence_absent. The spine geography
-    checks' parameter keys route through the binding (microcosm#931)."""
+    supports it pins, which its binding declares, so a battery without them
+    reports its gate evidence_absent. The spine geography checks' parameter
+    keys route through their bindings (microcosm#931)."""
 
     from microcosm.build.uk_runtime.stage_health import (
         ATOMIC_AREA_SUPPORTS_ARTIFACT,
         SPINE_GEOGRAPHY_ARTIFACT,
     )
 
-    binding = UK_GATE_REGISTRY["stage_health"]
-    assert binding.requires_frame({"check": "copy_area_agreement"}) is True
-    assert binding.requires_frame({"check": "atomic_mapping_integrity"}) is True
-    assert binding.requires_frame({"check": "area_home_values"}) is False
-    assert binding.required_artifacts({"check": "atomic_mapping_integrity"}) == {
+    def binding(check):
+        return UK_BINDINGS[f"{STAGE_CHECK_PREFIX}{check}"]
+
+    assert binding("copy_area_agreement").requires_frame({}) is True
+    assert binding("atomic_mapping_integrity").requires_frame({}) is True
+    assert binding("area_home_values").requires_frame({}) is False
+    assert binding("atomic_mapping_integrity").required_artifacts({}) == {
         "stage_evidence",
         SPINE_GEOGRAPHY_ARTIFACT,
         ATOMIC_AREA_SUPPORTS_ARTIFACT,
     }
     for check in ("copy_area_agreement", "area_home_values", _COUNCIL_TAX_CHECK):
-        assert binding.required_artifacts({"check": check}) == {"stage_evidence"}
-    assert {
+        assert binding(check).required_artifacts({}) == {"stage_evidence"}
+    geography_keys = {
         "knots_level",
         "accepted_outcomes",
         "validation_scope",
@@ -3233,7 +3324,13 @@ def test_the_copy_area_check_reads_the_phase_frame_and_the_new_keys_route() -> N
         "maximum_sources_at_cap",
         "knots_basis_year",
         "rank_basis",
-    } <= binding.parameter_keys
+    }
+    for check in (
+        "copy_area_agreement",
+        "atomic_mapping_integrity",
+        "area_home_values",
+    ):
+        assert geography_keys <= binding(check).parameter_keys, check
 
 
 def test_the_band_donor_check_recomputes_a_capped_seating_from_the_phase_frame(
@@ -3254,9 +3351,9 @@ def test_the_band_donor_check_recomputes_a_capped_seating_from_the_phase_frame(
     def outcome(frame):
         report = evaluate_phase(
             gates,
-            "transferred",
+            "spine.transferred",
             EvidenceContext(frame=frame, artifacts=artifacts),
-            registry=UK_GATE_REGISTRY,
+            registry=UK_BINDINGS,
         )
         (only,) = report.outcomes
         return only
@@ -3298,7 +3395,6 @@ _COUNCIL_TAX_KEYS = (
 def _council_tax_parameters(**overrides) -> dict[str, object]:
     return {
         "stage": _COUNCIL_TAX_STAGE,
-        "check": _COUNCIL_TAX_CHECK,
         "bill_column": "council_tax",
         "household_reduction_columns": ["council_tax_rebate"],
         "person_reduction_columns": ["council_tax_benefit_reported"],
@@ -3309,19 +3405,19 @@ def _council_tax_parameters(**overrides) -> dict[str, object]:
 
 
 def _council_tax_gates(parameters: dict[str, object]) -> GatesManifest:
-    """One transferred-phase stage-health gate declaring ``parameters``."""
+    """One transferred-phase council-tax check declaring ``parameters``."""
 
     return GatesManifest.from_mapping(
         {
             "version": 1,
             "country": "uk",
             "policy": "council-tax check binding test",
-            "phases": ["transferred"],
-            "gates": [
+            "stages": [{"name": "spine.transferred"}],
+            "checks": [
                 {
                     "id": "uk_council_tax_check_binding_test",
-                    "gate": "stage_health",
-                    "phase": "transferred",
+                    "check": f"{STAGE_CHECK_PREFIX}{_COUNCIL_TAX_CHECK}",
+                    "stage": "spine.transferred",
                     "criticality": "release_blocking",
                     "parameters": parameters,
                 }
@@ -3365,31 +3461,29 @@ def _council_tax_frame(*, second_reduction: float = 0.0):
 def _council_tax_outcome(parameters: dict[str, object], frame):
     report = evaluate_phase(
         _council_tax_gates(parameters),
-        "transferred",
+        "spine.transferred",
         EvidenceContext(
             frame=frame,
             artifacts={
                 "stage_evidence": {_COUNCIL_TAX_STAGE: {"stage": _COUNCIL_TAX_STAGE}}
             },
         ),
-        registry=UK_GATE_REGISTRY,
+        registry=UK_BINDINGS,
     )
     (only,) = report.outcomes
     return only
 
 
 def test_the_council_tax_check_reads_the_phase_frame_and_its_keys_route() -> None:
-    """The stage-health binding hands the council-tax check the phase's
+    """The council-tax check's binding hands it the phase's
     frame and routes its four keys beside absolute_tolerance, each of which
     governs the verdict; a misspelt key is refused before any gate runs
     (microcosm#931)."""
 
-    binding = UK_GATE_REGISTRY["stage_health"]
-    assert binding.requires_frame({"check": _COUNCIL_TAX_CHECK}) is True
+    binding = UK_BINDINGS[f"{STAGE_CHECK_PREFIX}{_COUNCIL_TAX_CHECK}"]
+    assert binding.requires_frame({}) is True
     assert {*_COUNCIL_TAX_KEYS, "absolute_tolerance"} <= binding.parameter_keys
-    validate_gate_parameters(
-        _council_tax_gates(_council_tax_parameters()), UK_GATE_REGISTRY
-    )
+    validate_gate_parameters(_council_tax_gates(_council_tax_parameters()), UK_BINDINGS)
     for key in _COUNCIL_TAX_KEYS:
         parameters = _council_tax_parameters()
         parameters[key[:-1]] = parameters.pop(key)
@@ -3397,7 +3491,7 @@ def test_the_council_tax_check_reads_the_phase_frame_and_its_keys_route() -> Non
             ValueError,
             match=rf"'uk_council_tax_check_binding_test'.*'{key[:-1]}'",
         ):
-            validate_gate_parameters(_council_tax_gates(parameters), UK_GATE_REGISTRY)
+            validate_gate_parameters(_council_tax_gates(parameters), UK_BINDINGS)
 
     # Without the phase's frame the check is evidence_absent, never a verdict.
     absent = _council_tax_outcome(_council_tax_parameters(), None)
@@ -3510,7 +3604,7 @@ class TestNationalLineExport:
         }
         if line is not None:
             artifacts["release_line"] = line
-        return UK_GATE_REGISTRY["degenerate_release_surface"].evaluate(
+        return UK_BINDINGS["uk_degenerate_release_surface"].evaluate(
             EvidenceContext(frame=frame, artifacts=artifacts),
             _DEGENERATE_PARAMETERS,
         )
@@ -3591,7 +3685,7 @@ class TestNationalLineExport:
         so the release cut's nonnegative gate, on a national candidate that
         does not carry them, checks them on the spine frame, and fails them
         as missing without the national line or the spine."""
-        binding = UK_GATE_REGISTRY["nonnegative_columns"]
+        binding = UK_BINDINGS["uk_nonnegative_columns"]
         release = _one_clone_national_frame(indices=False)
         spine = _one_clone_national_frame()
 
@@ -3666,19 +3760,19 @@ class TestNationalLineExport:
         context = EvidenceContext(frame=frame, artifacts=artifacts)
         entries = {entry.id: entry for entry in uk_gates.gates}
         for gate, entry in (
-            ("release_input_coverage", "uk_release_input_coverage"),
-            ("input_mass_parity", "uk_input_mass_parity"),
+            ("uk_release_input_coverage", "uk_release_input_coverage"),
+            ("uk_input_mass_parity", "uk_input_mass_parity"),
         ):
-            result = UK_GATE_REGISTRY[gate].evaluate(context, entries[entry].parameters)
+            result = UK_BINDINGS[gate].evaluate(context, entries[entry].parameters)
             assert result.passed is True
         for read in ("coverage", "input_mass"):
             for entity, column in _CLONE_INDICES.items():
                 assert (column in seen[read][entity]) is (line != "national")
 
     def test_the_coverage_gate_refuses_a_line_the_gates_do_not_know(self) -> None:
-        """The coverage gate reads the line as declared, since it also runs
-        the preflight's manifest check, and the export refuses a line the
-        gate contexts do not declare, as the other gates' line check does."""
+        """The coverage gate reads the line as declared, and the export
+        refuses a line the gate contexts do not declare, as the other gates'
+        line check does."""
         frame = _one_clone_national_frame()
         context = EvidenceContext(
             frame=frame,
@@ -3689,4 +3783,4 @@ class TestNationalLineExport:
             },
         )
         with pytest.raises(ValueError, match="line must be one of"):
-            UK_GATE_REGISTRY["release_input_coverage"].evaluate(context, {})
+            UK_BINDINGS["uk_release_input_coverage"].evaluate(context, {})

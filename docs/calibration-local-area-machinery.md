@@ -20,7 +20,7 @@ Two rules hold for every piece:
 | L2 penalty anchor | `calibrate(l2_anchor=, l2_anchor_weights=)` | `uniform` on the refit stage (`UK_LOCAL_SIZE_REFIT_L2_ANCHOR`) | `--l2-anchor` (default `initial`), `--l2-anchor-weights` |
 | Target loss weights | `microcosm.calibrate.target_loss_rules` | `UK_LOCAL_TARGET_WEIGHT_RULE_DECLARATIONS` (`uk_runtime.target_weights`), `UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS` (`uk_runtime.national_doctrine`) | `US_ACS_LOCAL_TARGET_WEIGHT_RULES`, `--target-weight-rule` |
 | Loss cap for a level or a family | `target_loss_caps`, `single_cap_equivalent` | one number (`UK_LOCAL_TARGET_LOSS_CAP`) | one number; `--county-target-loss-cap-scope county_rows` |
-| Area support | `gates.area_support_gate`; measurement in `microcosm.build.area_support` | three absolute floors in `uk/gates.json` | `district_ess_collapse_gate` declares a relative and an absolute ESS floor |
+| Area support | `gates.area_support_gate`; measurement in `microcosm.build.area_support` | three absolute floors in `uk/checks.json` | `district_ess_collapse_gate` declares a relative and an absolute ESS floor |
 | Weight bound | `max_weight_ratio`, `max_weight_reference`; contract in `microcosm.calibrate.weight_bound` | `UK_LOCAL_MAX_WEIGHT_RATIO`, against each record's own weight | `--max-weight-ratio`, `--weight-bound-reference` (default `own`) |
 | Which rows carry each target | `microcosm.calibrate.spine_target_shares`, `tools/spine_target_shares.py` | not run | run on a checkpoint |
 
@@ -49,13 +49,21 @@ Any rule may carry `family_multipliers`.
   default.
 - **UK.** The UK computes every loss weight with the shared rules.
   `uk_runtime.target_weights` says what a UK row is and declares each local
-  rule name as a shared rule: the doctrine's
-  `nation_grain_family_equal_sqrt_count` is `level_family_equal` with
-  `count_power` 0.5, over the UK's own mapping of rows to levels. The national
-  build's `family_equal` (`uk_runtime.national_doctrine`) is `level_equal`
-  with each family as one level. The vectors are the same as before, bit for
-  bit: the tests hold them to verbatim copies of the UK arithmetic as it
-  stood before the move.
+  rule name as a shared rule: `nation_grain_family_equal_sqrt_count` is
+  `level_family_equal` with `count_power` 0.5, over the UK's own mapping of
+  rows to levels. `nation_nested_loss_family_sqrt_count` also weighs the SPI's national rows
+  in their loss families (`loss_families` over the part of the UK
+  declaration in `uk_runtime.loss_families` that
+  `UK_LOCAL_LOSS_FAMILY_SOURCES` names), and gives a family's UK and nation
+  rows one budget (`nested_budget_levels`). The national build's `loss_family_equal`
+  (`uk_runtime.national_doctrine`) is `level_equal` with each loss family as
+  one level. The `*_sized` rules of both lines add `size_power` 0.25
+  (`UK_LOSS_FAMILY_SIZE_POWER`): a family's share is sized by its row count.
+  The doctrines are the sized rules: `loss_family_sized` nationally and
+  `nation_nested_loss_family_sized_sqrt_count` locally.
+  The rules that existed at the move keep their vectors bit for bit: the
+  tests hold them to verbatim copies of the UK arithmetic as it stood before
+  the move.
 
   The shared module is in the hash of the UK nodes that bind loss weights
   (`uk.full.problem@1`, the two national kernels and the rotated holdout), so
@@ -122,10 +130,16 @@ stood before the floors became optional, reviewed exclusions included.
 - `area_support_floor_table` gives the gate's verdict area by area, with one
   flag for each declared floor.
 
-The US district gate (`us_local_district_ess_collapse` in `us/gates.json`)
+The US district gate (`us_local_district_ess_collapse` in `us/checks.json`)
 declares a relative floor of 0.25 and an absolute floor of 15 to the shared
 gate. Its entry in `gate_summary.json` is the same as before. It is
 report-only unless a build passes the existing `--district-ess-gate-blocking`.
+When the calibration summary records each district's Kish ESS over distinct
+source households (copies of one `household_spine` x `household_source_id`
+pooled), the entry also checks the same floors on it with
+`area_support_floor_table`, under `distinct_households`. That block is
+report-only: `passed`, `criteria_met` and the failure lines read ESS over
+rows.
 
 ## The weight bound
 

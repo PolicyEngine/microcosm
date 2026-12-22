@@ -1,8 +1,11 @@
-"""Shared helpers for the US gate battery's shadow tests (microcosm#1585 item 11).
+"""Shared helpers for the US gate battery's tests (microcosm#1585 item 11).
 
-Each US scope is evaluated by one build tool whose gate functions the
+Each part of us/checks.json is evaluated by one build tool whose gate functions the
 bindings call through the tool's own globals, so the tests load the tools
-the way their own tests do: by path, without engines.
+the way their own tests do: by path, without engines. The base builder, the
+national release and the ACS local tool decide their parts' checks through a
+check run (``check_run``); the pool tool still runs the shared runner in
+shadow.
 """
 
 from __future__ import annotations
@@ -10,6 +13,8 @@ from __future__ import annotations
 import ast
 import importlib.util
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from types import ModuleType
@@ -30,29 +35,29 @@ def arm_us_tool_gate_shadows(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(US_GATE_SHADOW_SWITCH, raising=False)
 
 
-#: Scope to the build tool that evaluates it.
-US_GATE_SCOPE_TOOLS = {
-    "us_base": "build_us_puf_support_base",
-    "us_pool": "build_us_multispine_pool",
-    "us_national": "build_us_fiscal_refresh_release",
-    "us_local": "build_us_acs_local_release",
+#: Each part of us/checks.json and the build tool that evaluates it.
+US_GATE_PART_TOOLS = {
+    "base": "build_us_puf_support_base",
+    "pool": "build_us_multispine_pool",
+    "national": "build_us_fiscal_refresh_release",
+    "local": "build_us_acs_local_release",
 }
 
 
-def us_gate_tool_path(scope: str) -> Path:
+def us_gate_tool_path(part: str) -> Path:
     return (
         paths_for("microcosm-build").repository
         / "tools"
-        / f"{US_GATE_SCOPE_TOOLS[scope]}.py"
+        / f"{US_GATE_PART_TOOLS[part]}.py"
     )
 
 
 @cache
-def load_us_gate_tool(scope: str) -> ModuleType:
-    """The scope's build tool, loaded once per process."""
+def load_us_gate_tool(part: str) -> ModuleType:
+    """The part's build tool, loaded once per process."""
 
-    path = us_gate_tool_path(scope)
-    name = f"us_gate_shadow_{US_GATE_SCOPE_TOOLS[scope]}"
+    path = us_gate_tool_path(part)
+    name = f"us_gate_shadow_{US_GATE_PART_TOOLS[part]}"
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
@@ -77,26 +82,37 @@ def _lambda_call_name(node: ast.AST) -> str | None:
     return None
 
 
-#: Package modules where a scope observes a gate inside a runtime function
+#: Package modules where a part observes a gate inside a runtime function
 #: rather than in its tool.
-US_GATE_SCOPE_RUNTIME_SITES = {
-    "us_pool": ("microcosm.build.us_runtime.multispine_pool",),
+US_GATE_PART_RUNTIME_SITES = {
+    "pool": ("microcosm.build.us_runtime.multispine_pool",),
 }
 
-_HELPERS = frozenset(
+#: The tools' helpers that run a stage at a place of their check run: the
+#: first argument names the stage.
+CHECK_PLACE_HELPERS = frozenset(
     {
-        "shadow_gate",
-        "shadow_failures",
-        "shadow_check",
-        "shadow_not_run",
-        "shadow_value",
-        "_shadow_frame_gate",
-        "_observe_frame_gate",
-        "_shadow_tail_survival",
-        "_shadow_local_frame_gate",
-        "_shadow_local_refusal",
+        "_base_check",
+        "_base_stage",
+        "_national_check",
+        "_national_stage",
+        "_national_tail_survival",
+        "_national_waiting_check",
+        "_finalize_check",
+        "_local_check",
+        "_local_stage",
     }
 )
+#: Those of them whose stage a later stage's call decides.
+_WAITING_PLACE_HELPERS = frozenset({"_national_waiting_check", "_finalize_check"})
+
+_HELPERS = CHECK_PLACE_HELPERS | {
+    "shadow_gate",
+    "shadow_failures",
+    "shadow_check",
+    "shadow_not_run",
+    "shadow_value",
+}
 
 
 def _module_path(module: str) -> Path:
@@ -108,8 +124,84 @@ def _module_path(module: str) -> Path:
     )
 
 
+def _name_reader(tree: ast.Module) -> Callable[[ast.AST], str | None]:
+    """Reads the string a place names its stage with: a literal, or one of
+    the module's constants."""
+
+    constants = {
+        target.id: value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and (value := _literal_string(node.value)) is not None
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+
+    def named(node: ast.AST) -> str | None:
+        if isinstance(node, ast.Name):
+            return constants.get(node.id)
+        return _literal_string(node)
+
+    return named
+
+
+@dataclass(frozen=True)
+class StagePlace:
+    """One place of a build tool that runs a stage: whether the stage waits
+    there for a later stage's call to decide it, and whether a check that
+    crashes there always stops the build (``degraded=False``)."""
+
+    stage: str
+    waits: bool
+    stops_on_a_crash: bool = False
+
+
+def stage_places_in_call_order(part: str, *starts: str) -> list[StagePlace]:
+    """The places the part's tool runs its stages at, in the order its source
+    reaches them from the functions ``starts``, one after another.
+
+    Walks each function and, in place of each call, the tool function it
+    calls, so it reads the tool itself and not a table of its places. Every
+    branch counts, whatever its condition.
+    """
+
+    tree = ast.parse(us_gate_tool_path(part).read_text(encoding="utf-8"))
+    named = _name_reader(tree)
+    functions = {
+        node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)
+    }
+    places: list[StagePlace] = []
+
+    def visit(node: ast.AST, calling: tuple[str, ...]) -> None:
+        for child in ast.iter_child_nodes(node):
+            visit(child, calling)
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+            return
+        name = node.func.id
+        if name in CHECK_PLACE_HELPERS or name == "run_stage":
+            stage = named(node.args[0]) if node.args else None
+            if stage is not None:
+                waits = name in _WAITING_PLACE_HELPERS or any(
+                    keyword.arg == "decide_at" for keyword in node.keywords
+                )
+                stops_on_a_crash = any(
+                    keyword.arg == "degraded"
+                    and isinstance(keyword.value, ast.Constant)
+                    and keyword.value.value is False
+                    for keyword in node.keywords
+                )
+                places.append(StagePlace(stage, waits, stops_on_a_crash))
+        elif name in functions and name not in calling:
+            visit(functions[name], (*calling, name))
+
+    for start in starts:
+        visit(functions[start], (start,))
+    return places
+
+
 def _sites(path: Path, namespace: str) -> list[tuple[str, str | None, str]]:
     tree = ast.parse(path.read_text())
+    named = _name_reader(tree)
     sites = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or not node.args:
@@ -118,52 +210,57 @@ def _sites(path: Path, namespace: str) -> list[tuple[str, str | None, str]]:
         name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
         if name not in _HELPERS:
             continue
-        entry_id = _literal_string(node.args[0])
-        if entry_id is None:
+        first = node.args[0]
+        # A site that evaluates several entries together names them in a
+        # tuple of literals.
+        entry_ids = (
+            [named(element) for element in first.elts]
+            if isinstance(first, (ast.Tuple, ast.List))
+            else [named(first)]
+        )
+        if not entry_ids or None in entry_ids:
             continue
         gate = _lambda_call_name(node.args[1]) if len(node.args) > 1 else None
         reference = None if gate is None else f"{namespace}:{gate}"
-        sites.append((entry_id, reference, f"{path.name}:{node.lineno}"))
+        sites.extend(
+            (entry_id, reference, f"{path.name}:{node.lineno}")
+            for entry_id in entry_ids
+        )
     return sites
 
 
-def shadow_wiring(scope: str) -> list[tuple[str, str | None, str]]:
-    """Every shadow call site of a scope: (entry id, gate reference, where).
+def shadow_wiring(part: str) -> list[tuple[str, str | None, str]]:
+    """Every gate site of a part: (entry id, gate reference, where).
 
-    Reads the scope's tool and the runtime modules it observes gates in: a
-    call to one of the shadow helpers whose first argument is an entry id
-    literal. The gate reference names the function today's lambda calls at
-    that site, as a binding names it (``tool:<name>`` in the tool,
-    ``<module>:<name>`` in a runtime module), when the site has one.
+    Reads the part's tool and the runtime modules it observes gates in: a
+    call to one of the shadow helpers, whose first argument is an entry id
+    literal or a tuple of them, or to one of a deciding tool's check run
+    helpers, whose first argument is a stage name, as a literal or a constant
+    of the module, which stands for each entry of that stage. The gate reference names the function today's
+    lambda calls at a shadow site, as a binding names it (``tool:<name>`` in
+    the tool, ``<module>:<name>`` in a runtime module), when the site has
+    one; a check run place has none, since the entry's binding calls the
+    gate.
     """
 
-    sites = _sites(us_gate_tool_path(scope), "tool")
-    for module in US_GATE_SCOPE_RUNTIME_SITES.get(scope, ()):
+    from microcosm.build.us_runtime.battery_bindings import us_part_manifest
+
+    stages: dict[str, list[str]] = {}
+    for entry in us_part_manifest(part).gates:
+        stages.setdefault(entry.phase, []).append(entry.id)
+    sites = _sites(us_gate_tool_path(part), "tool")
+    for module in US_GATE_PART_RUNTIME_SITES.get(part, ()):
         sites.extend(_sites(_module_path(module), module))
-    return sites
+    return [
+        (entry_id, reference, where)
+        for name, reference, where in sites
+        for entry_id in stages.get(name, [name])
+    ]
 
 
 # ---------------------------------------------------------------------------
-# Stand-in gates: every gate a scope's bindings call, answering a verdict
+# Stand-in gates: every gate a part's bindings call, answering a verdict
 # ---------------------------------------------------------------------------
-
-
-def _verdicts():
-    from microcosm.build.us_runtime.gate_shadow import LegacyVerdict
-
-    return {
-        "result": LegacyVerdict.from_result,
-        "receipt": lambda value: LegacyVerdict.from_failures(()),
-        "failures": LegacyVerdict.from_failures,
-        "failures_and_details": lambda value: LegacyVerdict.from_failures(value[0]),
-        "result_and_details": lambda value: LegacyVerdict.from_result(value[0]),
-        "failure_or_none": lambda value: LegacyVerdict.from_failures(
-            [] if value is None else [value]
-        ),
-        "mapping": lambda value: LegacyVerdict.from_failures(
-            () if value["passed"] else value["failures"]
-        ),
-    }
 
 
 def gate_namespace(tool: ModuleType, reference: str) -> tuple[dict, str]:
@@ -175,17 +272,48 @@ def gate_namespace(tool: ModuleType, reference: str) -> tuple[dict, str]:
     return vars(importlib.import_module(namespace)), name
 
 
-def stand_in_gates(monkeypatch, scope: str, tool: ModuleType, *, failing=()) -> None:
-    """Replace every gate the scope's bindings call with a stand-in verdict.
+def part_check_specs(part: str) -> dict:
+    """The spec of each check the part's entries name, by check name.
+
+    ``us_weights_audit`` is left out: it calls the shared fit weight audit
+    over the fits' real records, which no stand-in replaces.
+    """
+
+    from microcosm.build.us_runtime.battery_bindings import (
+        US_CHECK_SPECS,
+        us_part_manifest,
+    )
+
+    names = {entry.gate for entry in us_part_manifest(part).gates}
+    return {
+        name: US_CHECK_SPECS[name]
+        for name in sorted(names)
+        if name in US_CHECK_SPECS and name != "us_weights_audit"
+    }
+
+
+def require_part_checks(part: str, checks) -> None:
+    """Refuse a check name that no entry of the part names, such as an old
+    one: no stand-in would fail, and the test would not notice."""
+
+    unknown = sorted(set(checks) - set(part_check_specs(part)))
+    if unknown:
+        raise ValueError(f"no {part} entry names the check(s) {unknown}.")
+
+
+def stand_in_gates(monkeypatch, part: str, tool: ModuleType, *, failing=()) -> None:
+    """Replace every gate the part's checks call with a stand-in verdict.
 
     A check in ``failing`` fails with one line; a refusal-style check
-    raises its refusal instead.
+    raises its refusal instead. A name in ``failing`` that no entry of the
+    part names is refused.
     """
 
     from microcosm.build.gates import GateResult
-    from microcosm.build.us_runtime.battery_bindings import us_gate_specs
 
-    for spec in us_gate_specs(scope):
+    specs = part_check_specs(part)
+    require_part_checks(part, failing)
+    for spec in specs.values():
         target, name = gate_namespace(tool, spec.gate)
         failed = spec.check in failing
         result = (
@@ -218,46 +346,3 @@ def stand_in_gates(monkeypatch, scope: str, tool: ModuleType, *, failing=()) -> 
                 return _value
 
         monkeypatch.setitem(target, name, gate)
-
-
-def observe_entries(scope: str, tool: ModuleType, entry_ids, *, legacy=None) -> None:
-    """Observe ``entry_ids`` as their sites do, calling the stand-in gates.
-
-    ``legacy`` maps an entry id to today's own call, to make today's verdict
-    differ from the battery's.
-    """
-
-    from microcosm.build.gate_battery import EvidenceContext
-    from microcosm.build.us_runtime.battery_bindings import FRAME, us_gate_specs
-    from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
-    from microcosm.build.us_runtime.gate_shadow import shadow_value
-
-    specs = {spec.check: spec for spec in us_gate_specs(scope)}
-    entries = {entry.id: entry for entry in us_scoped_gate_manifest(scope).gates}
-    verdicts = _verdicts()
-    for entry_id in entry_ids:
-        spec = specs[entries[entry_id].parameters["check"]]
-        target, name = gate_namespace(tool, spec.gate)
-        evidence = EvidenceContext(
-            frame=object() if spec.needs_frame else None,
-            artifacts={key: object() for key in spec.artifact_keys},
-        )
-
-        def today(target=target, name=name, spec=spec, evidence=evidence):
-            return target[name](
-                *(
-                    evidence.frame if source == FRAME else evidence.artifacts[source]
-                    for source in spec.positional
-                )
-            )
-
-        try:
-            shadow_value(
-                entry_id,
-                (legacy or {}).get(entry_id) or today,
-                evidence,
-                verdict=verdicts[spec.returns],
-                refusals=spec.refusals,
-            )
-        except spec.refusals:
-            pass

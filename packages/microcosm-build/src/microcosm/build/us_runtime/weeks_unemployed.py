@@ -21,6 +21,7 @@ import hashlib
 import os
 import urllib.request
 import zipfile
+from collections.abc import Mapping
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -47,7 +48,11 @@ from microcosm.build.us_runtime.support_provenance import (
     support_gate_source_channel_series,
     support_role_series,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -189,21 +194,6 @@ WEEKS_UNEMPLOYED_PUF_IMPUTATION_PARAMETERS: dict[str, object] = {
     "clip": [0, 52],
     "round": "nearest_integer",
     "zero_unless": "unemployment_compensation > 0",
-}
-
-# Deliberately broad source-plausibility bands. The full official 2023 ASEC
-# source has a 3.1456% weighted positive share and 0.5234 weighted weeks per
-# person; the persisted sparse production smoke has 5.2182% / 0.9036 on ASEC
-# and 0.5594% / 0.0913 on PUF support. These floors reject a one-row or
-# effectively collapsed QRF surface while allowing support selection and
-# adjacent ASEC vintages ample room to move.
-_CHANNEL_POSITIVE_SHARE_BANDS: dict[str, tuple[float, float]] = {
-    _ASEC_CHANNEL: (0.015, 0.10),
-    _PUF_CHANNEL: (0.001, 0.03),
-}
-_CHANNEL_WEIGHTED_MEAN_WEEKS_BANDS: dict[str, tuple[float, float]] = {
-    _ASEC_CHANNEL: (0.20, 2.0),
-    _PUF_CHANNEL: (0.01, 0.50),
 }
 
 
@@ -678,6 +668,7 @@ def load_asec_2023_weeks_unemployed_source(
     return result
 
 
+@fragmentation_warnings_silenced()
 def fill_asec_2022_weeks_unemployed_source(
     person: pd.DataFrame,
     source: pd.DataFrame,
@@ -699,7 +690,7 @@ def fill_asec_2022_weeks_unemployed_source(
         raise ValueError(
             f"ASEC weeks-unemployed sidecar missing column(s): {missing_source}."
         )
-    result = person.copy(deep=True)
+    result = copy_for_pandas_writes(person)
     year = pd.to_numeric(result["source_year"], errors="coerce").to_numpy(
         dtype=np.float64
     )
@@ -829,7 +820,7 @@ def derive_us_weeks_unemployed_from_manifest(
         raise SourceRuntimeError(
             f"US weeks-unemployed derivation requires source column {_SOURCE!r}."
         )
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     result[_OUTPUT] = _direct_weeks(frame[_SOURCE], label="ASEC LKWEEKS")
     return result
 
@@ -856,7 +847,7 @@ def impute_us_weeks_unemployed_to_puf_support_from_manifest(
             "reviewed QRF contract."
         )
     if not has_support_role_metadata(frame, entity="person"):
-        return frame.copy(deep=True)
+        return copy_for_pandas_writes(frame)
 
     roles = support_role_series(frame, entity="person")
     asec_mask = roles.eq(_ASEC_CHANNEL)
@@ -986,7 +977,7 @@ def impute_us_weeks_unemployed_to_puf_support_from_manifest(
             "US weeks-unemployed postprocessed predictions left the integer "
             "0--52 domain."
         )
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     result[_OUTPUT] = pd.to_numeric(result[_OUTPUT], errors="coerce").astype("float64")
     result.loc[puf_mask, _OUTPUT] = predicted
     return result
@@ -1154,18 +1145,10 @@ def _person_weeks_unemployed_predictors(frame: Frame) -> pd.DataFrame:
 
 
 def _replace_person_table(frame: Frame, person: pd.DataFrame) -> Frame:
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"] = person
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(person=person)
 
 
+@fragmentation_warnings_silenced()
 def with_us_weeks_unemployed(
     frame: Frame,
     *,
@@ -1178,7 +1161,7 @@ def with_us_weeks_unemployed(
     if frame.schema != US_SCHEMA:
         raise ValueError("US weeks unemployed requires the US schema.")
     person = frame.table("person")
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     has_2022 = False
     if "source_year" in stage_person:
         source_year = pd.to_numeric(stage_person["source_year"], errors="coerce")
@@ -1234,7 +1217,12 @@ def with_us_weeks_unemployed(
     return _replace_person_table(frame, output)
 
 
-def us_weeks_unemployed_summary(frame: Frame) -> dict[str, object]:
+def us_weeks_unemployed_summary(
+    frame: Frame,
+    *,
+    channel_positive_share_bands: Mapping[str, tuple[float, float]],
+    channel_weighted_mean_weeks_bands: Mapping[str, tuple[float, float]],
+) -> dict[str, object]:
     """Return integer-domain, source-reconciliation, and channel diagnostics."""
 
     person = frame.table("person")
@@ -1284,10 +1272,10 @@ def us_weeks_unemployed_summary(frame: Frame) -> dict[str, object]:
                 else 0.0
             ),
             "positive_share_band": list(
-                _CHANNEL_POSITIVE_SHARE_BANDS[plausibility_role]
+                channel_positive_share_bands[plausibility_role]
             ),
             "weighted_mean_weeks_band": list(
-                _CHANNEL_WEIGHTED_MEAN_WEEKS_BANDS[plausibility_role]
+                channel_weighted_mean_weeks_bands[plausibility_role]
             ),
         }
 
@@ -1336,9 +1324,7 @@ def us_weeks_unemployed_summary(frame: Frame) -> dict[str, object]:
         "weighted_weeks": float(np.dot(weights, np.nan_to_num(values))),
         "source_missing": source_missing,
         "source_rows": int(np.count_nonzero(source_rows)),
-        "source_reconciliation_rows": int(
-            np.count_nonzero(source_reconciliation_rows)
-        ),
+        "source_reconciliation_rows": int(np.count_nonzero(source_reconciliation_rows)),
         "source_invalid": source_invalid,
         "source_mismatch_count": source_mismatch,
         "uc_constraint_rows": int(np.count_nonzero(uc_constraint_rows)),
@@ -1413,7 +1399,20 @@ def _weeks_unemployed_gate_scopes(
     )
 
 
-def us_weeks_unemployed_signal_gate(frame: Frame) -> GateResult:
+# The gate takes ``channel_positive_share_bands`` and
+# ``channel_weighted_mean_weeks_bands`` from its entry in us/checks.json.
+# Deliberately broad source-plausibility bands. The full official 2023 ASEC
+# source has a 3.1456% weighted positive share and 0.5234 weighted weeks per
+# person; the persisted sparse production smoke has 5.2182% / 0.9036 on ASEC
+# and 0.5594% / 0.0913 on PUF support. These floors reject a one-row or
+# effectively collapsed QRF surface while allowing support selection and
+# adjacent ASEC vintages ample room to move.
+def us_weeks_unemployed_signal_gate(
+    frame: Frame,
+    *,
+    channel_positive_share_bands: Mapping[str, tuple[float, float]],
+    channel_weighted_mean_weeks_bands: Mapping[str, tuple[float, float]],
+) -> GateResult:
     """Require exact ASEC carry and integer signal on every support channel."""
 
     person = frame.table("person")
@@ -1425,7 +1424,11 @@ def us_weeks_unemployed_signal_gate(frame: Frame) -> GateResult:
             details={"missing": [_OUTPUT]},
         )
     try:
-        summary = us_weeks_unemployed_summary(frame)
+        summary = us_weeks_unemployed_summary(
+            frame,
+            channel_positive_share_bands=channel_positive_share_bands,
+            channel_weighted_mean_weeks_bands=channel_weighted_mean_weeks_bands,
+        )
     except (TypeError, ValueError) as error:
         return GateResult(
             name="weeks_unemployed_signal",

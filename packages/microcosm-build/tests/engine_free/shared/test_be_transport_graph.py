@@ -1,9 +1,14 @@
 """Composition contracts for Belgium's family-benefit transport graph."""
 
 import json
+import runpy
+import shutil
+from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
+from microcosm.build.spec_engine import load_yaml12_file
 from microcosm.build.transport.cli import through
 from microcosm.build.transport.compose import (
     TransportGraphConfig,
@@ -14,6 +19,7 @@ from microcosm.build.transport.compose import (
 from microcosm.graph import Owned, compile_graph
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
+from tools import generate_be_target_references as generator
 
 _BE = paths_for("microcosm-build").package / "src/microcosm/build/be"
 
@@ -195,9 +201,9 @@ def test_builder_requires_uniform_source_household_weights():
 
 _FLEMISH_RULES = "be.rules.flanders_family_benefits_amounts"
 _ENCODER = "be.family_benefits.closure"
-_RULES_INPUTS = "must use its Child roots, selector and January binding"
-_CLOSURE_COVERAGE = "encoder and evidence must cover all 277 roots"
-_SELECTOR_OWNERSHIP = "must own each family-benefit selector and region code once"
+_RULES_INPUTS = "must use its Child roots, selector and September binding"
+_CLOSURE_COVERAGE = "encoder and evidence must cover all 170 roots"
+_SELECTOR_OWNERSHIP = "must own each family-benefit selector once"
 _TAKEUP_INPUTS = "must use the four determined judgments, CREATE seed"
 
 
@@ -220,9 +226,9 @@ _TAKEUP_INPUTS = "must use the four determined judgments, CREATE seed"
         ),
         pytest.param(
             "bindings",
-            ("periods", "2026-01"),
-            lambda period: period.update(end="2026-12-31"),
-            "must use the January 2026 calendar month",
+            ("periods", "2025-09"),
+            lambda period: period.update(end="2025-12-31"),
+            "must use the September 2025 calendar month",
             id="binding-period-ends-in-december",
         ),
         pytest.param(
@@ -235,7 +241,7 @@ _TAKEUP_INPUTS = "must use the four determined judgments, CREATE seed"
                     if node["id"] == "be.rules.belgium_lgaf_amounts"
                 )
             ),
-            "must run all twelve family-benefit bindings once",
+            "must run all eleven family-benefit bindings once",
             id="missing-lgaf-rules-node",
         ),
         pytest.param(
@@ -295,7 +301,7 @@ _TAKEUP_INPUTS = "must use the four determined judgments, CREATE seed"
             id="missing-evidence-column",
         ),
         pytest.param(
-            "be.family_benefits.outside_regional_selectors",
+            "be.family_benefits.selectors",
             ("outputs",),
             lambda outputs: outputs.append(
                 builder.owned(
@@ -306,11 +312,11 @@ _TAKEUP_INPUTS = "must use the four determined judgments, CREATE seed"
             id="duplicate-selector-output",
         ),
         pytest.param(
-            "be.family_benefits.region",
+            "be.family_benefits.selectors",
             ("outputs", 0),
             lambda output: output.update(dtype="int32"),
             _SELECTOR_OWNERSHIP,
-            id="wrong-region-output-dtype",
+            id="wrong-selector-output-dtype",
         ),
         pytest.param(
             "be.takeup.assign",
@@ -381,6 +387,1026 @@ def test_builder_refuses_family_benefit_document_mutations(
         builder.validate_family_benefits(graph, bindings, closure, receipts)
 
 
+_TOY = "toy_worker_contributions"
+_TOY_RULES = f"be.rules.{_TOY}"
+_TOY_ENCODER = "be.encode.toy"
+
+
+def _node(graph, node_id):
+    return next(row for row in graph["nodes"] if row["id"] == node_id)
+
+
+@pytest.fixture(scope="module")
+def packaged_documents():
+    return (
+        _read("transport_graph"),
+        _read("axiom_rules_bindings"),
+        _read("axiom_input_closure"),
+        _read("receipt_contract")["receipts"],
+    )
+
+
+@pytest.fixture
+def toy_documents(packaged_documents):
+    graph, bindings, closure, receipts = deepcopy(packaged_documents)
+    path = "be/regulations/social_security/workers/employee_contributions.yaml"
+    inputs = ["toy_pay", "toy_reference_pay"]
+    bindings["periods"]["2025"] = {
+        "kind": "calendar_year",
+        "start": "2025-01-01",
+        "end": "2025-12-31",
+    }
+    bindings["bindings"].append(
+        {
+            "id": _TOY,
+            "rulespec_path": path,
+            "entity": "person",
+            "engine_entity": "Person",
+            "period": "2025",
+            "variables": ["toy_contribution"],
+        }
+    )
+    closure["entries"].extend(
+        {
+            "rulespec_path": path,
+            "entity": "Person",
+            "input": name,
+            "class": "defaulted",
+            "value": 0.0,
+        }
+        for name in reversed(inputs)
+    )
+    graph["nodes"].append(
+        builder.node(
+            "encode.toy",
+            "concepts.encode@1",
+            population="be.family_benefits",
+            params={"rulespec_paths": [path]},
+            outputs=[builder.owned("person", name, "float64") for name in inputs],
+        )
+    )
+    graph["nodes"].append(
+        builder.node(
+            f"rules.{_TOY}",
+            "simulate.rules_by_ref@1",
+            population="be.family_benefits",
+            sources=["rulespec_be"],
+            rules_binding=_TOY,
+            inputs=[builder.slice_("person", inputs)],
+            outputs=[builder.owned("person", "toy_contribution", "float64")],
+            params={"variables": ["toy_contribution"]},
+        )
+    )
+    evidence = _node(graph, "be.evidence.input_closure")["inputs"][0]
+    evidence["columns"] = sorted(evidence["columns"] + inputs)
+    return graph, bindings, closure, receipts
+
+
+def _validate_bindings(graph, bindings, closure, receipts):
+    builder.validate_family_benefits(graph, bindings, closure, receipts)
+    builder.validate_other_bindings(graph, bindings, closure)
+
+
+def test_packaged_bindings_are_all_family_benefits(packaged_documents):
+    _, bindings, _, _ = packaged_documents
+    assert len(builder.family_benefit_bindings(bindings)) == 11
+    assert builder.other_bindings(bindings) == []
+    _validate_bindings(*packaged_documents)
+
+
+def test_other_binding_leaves_family_nodes_unchanged(toy_documents, packaged_documents):
+    _, bindings, closure, _ = toy_documents
+    graph, family, _, _ = packaged_documents
+    assert builder.family_benefit_bindings(bindings) == family["bindings"]
+    assert builder.other_bindings(bindings) == [bindings["bindings"][-1]]
+    generated = builder.family_benefit_rule_nodes(
+        bindings, closure, _read("concept_mapping")
+    )
+    assert list(generated) == [
+        row for row in graph["nodes"] if row["id"] == _ENCODER or "rules_binding" in row
+    ]
+    _validate_bindings(*toy_documents)
+
+
+@pytest.mark.parametrize(
+    ("mutate", "column"),
+    [
+        (lambda nodes, encoder: nodes.remove(encoder), "toy_pay"),
+        (lambda nodes, encoder: encoder["outputs"].pop(), "toy_reference_pay"),
+        (lambda nodes, encoder: encoder.update(population="be.central"), "toy_pay"),
+        (lambda nodes, encoder: encoder["outputs"][0].update(rewrite=True), "toy_pay"),
+        (
+            lambda nodes, encoder: encoder["outputs"][0].update(ownership="absent"),
+            "toy_pay",
+        ),
+    ],
+    ids=["no-encoder", "missing-output", "wrong-population", "rewrite", "absent"],
+)
+def test_other_binding_requires_input_supplier(toy_documents, mutate, column):
+    graph, bindings, closure, _ = toy_documents
+    mutate(graph["nodes"], _node(graph, _TOY_ENCODER))
+    with pytest.raises(ValueError, match=rf"{_TOY}.*{column}"):
+        builder.validate_other_bindings(graph, bindings, closure)
+
+
+def test_other_binding_refuses_duplicate_suppliers(toy_documents):
+    graph, bindings, closure, _ = toy_documents
+    encoder = _node(graph, _TOY_ENCODER)
+    graph["nodes"].append(
+        {**encoder, "id": "be.encode.duplicate", "outputs": encoder["outputs"][:1]}
+    )
+    with pytest.raises(ValueError, match=rf"{_TOY}.*toy_pay") as error:
+        builder.validate_other_bindings(graph, bindings, closure)
+    assert _TOY_ENCODER in str(error.value)
+    assert "be.encode.duplicate" in str(error.value)
+
+
+def test_other_binding_accepts_direct_input_supplier(toy_documents):
+    graph, _, _, _ = toy_documents
+    reference_pay = _node(graph, _TOY_ENCODER)["outputs"].pop()
+    graph["nodes"].append(
+        builder.node(
+            "toy.group",
+            "transport.group_columns@1",
+            population="be.family_benefits",
+            outputs=[reference_pay],
+        )
+    )
+    _validate_bindings(*toy_documents)
+
+
+@pytest.mark.parametrize("duplicate", [False, True], ids=["missing", "duplicate"])
+def test_other_binding_requires_one_rules_node(toy_documents, duplicate):
+    graph, bindings, closure, _ = toy_documents
+    rules = _node(graph, _TOY_RULES)
+    if duplicate:
+        graph["nodes"].append({**rules, "id": "be.rules.duplicate"})
+    else:
+        graph["nodes"].remove(rules)
+    with pytest.raises(ValueError, match=_TOY):
+        builder.validate_other_bindings(graph, bindings, closure)
+
+
+@pytest.mark.parametrize("reference", [{}, {"rules_binding": "unknown"}])
+def test_rules_node_requires_known_binding(toy_documents, reference):
+    graph, bindings, closure, _ = toy_documents
+    graph["nodes"].append(
+        builder.node("rules.orphan", "simulate.rules_by_ref@1", **reference)
+    )
+    with pytest.raises(ValueError, match=r"^be\.rules\.orphan"):
+        builder.validate_other_bindings(graph, bindings, closure)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"id": "be.rules.misnamed"},
+        {"population": "be.central"},
+        {"sources": []},
+        {"params": {"variables": ["toy_contribution"], "period": "2025"}},
+        {"inputs": [builder.slice_("person", ["toy_reference_pay", "toy_pay"])]},
+        {"outputs": [builder.owned("household", "toy_contribution", "float64")]},
+        {"outputs": [builder.owned("person", "toy_contribution", "float32")]},
+        {"outputs": [{"entity": "person", "column": "toy_contribution"}]},
+        {"outputs": [builder.owned("person", "other_amount", "float64")]},
+    ],
+)
+def test_other_binding_requires_matching_rules_node(toy_documents, changes):
+    graph, bindings, closure, _ = toy_documents
+    _node(graph, _TOY_RULES).update(changes)
+    with pytest.raises(ValueError, match=_TOY):
+        builder.validate_other_bindings(graph, bindings, closure)
+
+
+def test_other_binding_requires_declared_period(toy_documents):
+    graph, bindings, closure, _ = toy_documents
+    del bindings["periods"]["2025"]
+    with pytest.raises(ValueError, match=_TOY):
+        builder.validate_other_bindings(graph, bindings, closure)
+
+
+@pytest.mark.parametrize(
+    "node_id",
+    ["be.export.prepare", "be.targets.prepare", "be.calibrate", "be.gates.terminal"],
+)
+def test_other_binding_variables_stay_out_of_calibration_battery_and_export(
+    toy_documents, node_id
+):
+    graph, bindings, closure, _ = toy_documents
+    inputs = _node(graph, node_id)["inputs"]
+    if node_id == "be.calibrate":
+        inputs.append(builder.slice_("person", ["toy_contribution"]))
+    else:
+        next(item for item in inputs if item["entity"] == "person")["columns"].append(
+            "toy_contribution"
+        )
+    with pytest.raises(ValueError, match=node_id):
+        builder.validate_other_bindings(graph, bindings, closure)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"entity": "household"},
+        {"engine_entity": "Household"},
+        {"views": []},
+        {"views": None},
+        {"views": [{"logical_entity": "Person"}]},
+    ],
+)
+def test_other_bindings_require_person_without_views(toy_documents, changes):
+    _, bindings, _, _ = toy_documents
+    bindings["bindings"][-1].update(changes)
+    with pytest.raises(ValueError, match=_TOY):
+        builder.other_bindings(bindings)
+
+
+@pytest.mark.parametrize("entity", ["Child", "Person"])
+def test_family_binding_refuses_multiple_views(toy_documents, entity):
+    _, bindings, _, _ = toy_documents
+    first = bindings["bindings"][0]
+    first["views"].append({"logical_entity": entity})
+    with pytest.raises(ValueError, match=first["id"]):
+        builder.family_benefit_bindings(bindings)
+
+
+_FAMILY_COUNT = "must run all eleven family-benefit bindings once"
+
+
+def test_extra_child_binding_still_fails_family_count(toy_documents, monkeypatch):
+    graph, bindings, _, _ = toy_documents
+    first = bindings["bindings"][0]
+    amount = "extra_child_amount"
+    extra = {
+        **deepcopy(first),
+        "id": "extra_child",
+        "variables": [amount],
+        "views": [{**first["views"][0], "outside": {amount: 0.0}}],
+    }
+    bindings["bindings"].append(extra)
+    graph["nodes"].append(
+        {
+            **deepcopy(_node(graph, f"be.rules.{first['id']}")),
+            "id": "be.rules.extra_child",
+            "rules_binding": "extra_child",
+            "outputs": [builder.owned("person", amount, "float64")],
+            "params": {"variables": [amount]},
+        }
+    )
+    _node(graph, _ENCODER)["params"]["rulespec_paths"].append(extra["rulespec_path"])
+    with pytest.raises(ValueError, match=_FAMILY_COUNT):
+        builder.validate_family_benefits(*toy_documents)
+    # Only the count refuses it: the twelfth binding is otherwise complete.
+    monkeypatch.setattr(builder, "FAMILY_BENEFIT_BINDING_COUNT", 12)
+    builder.validate_family_benefits(*toy_documents)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda nodes, rules, bindings: rules.update(id="be.rules.renamed"),
+        lambda nodes, rules, bindings: nodes.append({**rules, "id": "be.rules.second"}),
+        lambda nodes, rules, bindings: bindings.__setitem__(1, bindings[0]),
+    ],
+    ids=["renamed-node", "second-node", "repeated-binding"],
+)
+def test_family_bindings_run_once_under_their_own_names(toy_documents, mutate):
+    graph, bindings, _, _ = toy_documents
+    mutate(graph["nodes"], _node(graph, _FLEMISH_RULES), bindings["bindings"])
+    with pytest.raises(ValueError, match=_FAMILY_COUNT):
+        builder.validate_family_benefits(*toy_documents)
+
+
+def test_family_binding_requires_one_month_of_the_policy_year(toy_documents):
+    _, bindings, _, _ = toy_documents
+    bindings["bindings"][0]["period"] = "2025"
+    with pytest.raises(
+        ValueError, match=r"must name one calendar month in 2025\. Found \['2025', "
+    ):
+        builder.validate_family_benefits(*toy_documents)
+
+
+def _bundle_at(directory, value):
+    """Write a package folder that holds only a bundle with this target period."""
+    (directory / "spec").mkdir(parents=True)
+    (directory / "spec/bundle.yaml").write_text(
+        f"dataset_run:\n  target_period: {value}\n"
+    )
+    return directory
+
+
+def test_policy_year_is_the_bundle_target_period(tmp_path, monkeypatch):
+    assert builder.policy_year() == generator.POLICY_YEAR == 2025
+    monkeypatch.setattr(builder, "BE", _bundle_at(tmp_path / "be", 2031))
+    assert builder.policy_year() == 2031
+
+
+def _generator_year(root, value):
+    """Run a copy of the generator beside a bundle that holds this year.
+
+    The generator finds the package from its own path, so a copy in another
+    tree reads that tree's bundle.
+    """
+    tool = root / "tools" / Path(generator.__file__).name
+    tool.parent.mkdir()
+    shutil.copyfile(generator.__file__, tool)
+    _bundle_at(root / generator.SPEC.relative_to(builder.ROOT), value)
+    return runpy.run_path(str(tool))["POLICY_YEAR"]
+
+
+# YAML 1.1 reads 33:45 as the base-60 integer 2025. The bundle compiler reads
+# YAML 1.2, where it is text.
+@pytest.mark.parametrize(
+    "value", ['"2025"', "true", "2025.0", "null", "[2025]", "33:45"]
+)
+def test_policy_year_refuses_anything_but_an_integer(tmp_path, monkeypatch, value):
+    monkeypatch.setattr(builder, "BE", _bundle_at(tmp_path / "be", value))
+    with pytest.raises(ValueError, match="target_period must be an integer year"):
+        builder.policy_year()
+    with pytest.raises(ValueError, match="target_period must be an integer year"):
+        _generator_year(tmp_path, value)
+
+
+# YAML 1.1 reads 02025 as octal, which is 1045.
+@pytest.mark.parametrize("value", [2031, "02025"])
+def test_both_tools_read_the_year_the_bundle_compiler_reads(
+    tmp_path, monkeypatch, value
+):
+    bundle = _bundle_at(tmp_path / "be", value)
+    compiled = load_yaml12_file(bundle / "spec/bundle.yaml")
+    expected = compiled["dataset_run"]["target_period"]
+    assert expected == int(value)
+    monkeypatch.setattr(builder, "BE", bundle)
+    assert builder.policy_year() == _generator_year(tmp_path, value) == expected
+
+
+@pytest.mark.parametrize(
+    ("year", "cutoffs"),
+    [(2025, [6, 25, 5, 25]), (2026, [7, 25, 6, 25]), (2027, [8, 25, 7, 25])],
+)
+def test_only_the_birth_year_cutoffs_move_with_the_year(year, cutoffs):
+    rows = builder.schemes(year)
+    assert [row[:3] for row in rows] == [
+        ("flanders_family_benefits", "BE2", "dutch"),
+        ("brussels_family_benefits", "BE1", "brussels_bilingual"),
+        ("wallonia_family_benefits", "BE3", "french"),
+        ("german_speaking_community_family_benefits", "BE3", "german"),
+    ]
+    assert [row[3] for row in rows] == cutoffs
+
+
+def _move_family(bindings, label):
+    """Declare this period under its own label and point every binding at it."""
+    bindings["periods"] = {label: builder.calendar_period(label)}
+    for row in bindings["bindings"]:
+        row["period"] = label
+
+
+def test_family_period_returns_the_one_declared_month(packaged_documents):
+    bindings = deepcopy(packaged_documents[1])
+    assert builder.family_period(bindings, 2025) == (
+        "2025-09",
+        {"kind": "calendar_month", "start": "2025-09-01", "end": "2025-09-30"},
+    )
+    _move_family(bindings, "2026-01")
+    assert builder.family_period(bindings, 2026) == (
+        "2026-01",
+        {"kind": "calendar_month", "start": "2026-01-01", "end": "2026-01-31"},
+    )
+
+
+def _relabel_month(bindings):
+    bindings["periods"] = {"september": bindings["periods"]["2025-09"]}
+    for row in bindings["bindings"]:
+        row["period"] = "september"
+
+
+_ONE_MONTH = "must name one calendar month in"
+_SEPTEMBER = "must use the September 2025 calendar month"
+
+
+@pytest.mark.parametrize(
+    ("mutate", "year", "message"),
+    [
+        (lambda bindings: None, 2026, rf"{_ONE_MONTH} 2026\. Found \['2025-09'\]"),
+        (
+            lambda bindings: bindings["bindings"][3].update(period="2025-10"),
+            2025,
+            rf"{_ONE_MONTH} 2025\. Found \['2025-09', '2025-10'\]",
+        ),
+        (
+            lambda bindings: bindings["bindings"][3].pop("period"),
+            2025,
+            rf"{_ONE_MONTH} 2025\. Found \['2025-09', 'None'\]",
+        ),
+        (
+            lambda bindings: _move_family(bindings, "2025"),
+            2025,
+            rf"{_ONE_MONTH} 2025\. Found \['2025'\]",
+        ),
+        (_relabel_month, 2025, rf"{_ONE_MONTH} 2025\. Found \['september'\]"),
+        (
+            lambda bindings: bindings["bindings"].clear(),
+            2025,
+            rf"{_ONE_MONTH} 2025\. Found \[\]",
+        ),
+        (
+            lambda bindings: bindings["periods"]["2025-09"].update(start="2025-09-02"),
+            2025,
+            _SEPTEMBER,
+        ),
+        (
+            lambda bindings: bindings["periods"]["2025-09"].update(kind="custom"),
+            2025,
+            _SEPTEMBER,
+        ),
+        (
+            lambda bindings: bindings["periods"].update(
+                {"2025-09": builder.calendar_period("2025-10")}
+            ),
+            2025,
+            _SEPTEMBER,
+        ),
+        (lambda bindings: bindings["periods"].clear(), 2025, _SEPTEMBER),
+    ],
+    ids=[
+        "month-in-another-year",
+        "two-months",
+        "no-period",
+        "whole-year",
+        "key-is-not-a-month",
+        "no-family-binding",
+        "starts-on-the-second",
+        "wrong-kind",
+        "key-names-another-month",
+        "undeclared",
+    ],
+)
+def test_family_period_refuses(packaged_documents, mutate, year, message):
+    bindings = deepcopy(packaged_documents[1])
+    mutate(bindings)
+    with pytest.raises(ValueError, match=message):
+        builder.family_period(bindings, year)
+
+
+def test_family_messages_name_the_declared_month(packaged_documents):
+    graph, bindings, closure, receipts = deepcopy(packaged_documents)
+    _move_family(bindings, "2025-11")
+    builder.validate_family_benefits(graph, bindings, closure, receipts, 2025)
+    rules = _node(graph, _FLEMISH_RULES)
+    rules["population"] = "be.calibrate"
+    with pytest.raises(ValueError, match="selector and November binding"):
+        builder.validate_family_benefits(graph, bindings, closure, receipts, 2025)
+    bindings["periods"]["2025-11"]["end"] = "2025-12-31"
+    with pytest.raises(ValueError, match="use the November 2025 calendar month"):
+        builder.validate_family_benefits(graph, bindings, closure, receipts, 2025)
+
+
+def test_family_checks_default_to_the_policy_year(packaged_documents, monkeypatch):
+    graph = packaged_documents[0]
+    monkeypatch.setattr(builder, "policy_year", lambda: 2026)
+    with pytest.raises(ValueError, match=f"{_ONE_MONTH} 2026"):
+        builder.validate_family_benefits(*packaged_documents)
+    with pytest.raises(ValueError, match="Incorrect geography or cohort cut-off"):
+        builder.check_family_benefit_geography(graph)
+    builder.validate_family_benefits(*packaged_documents, 2025)
+    builder.check_family_benefit_geography(graph, 2025)
+
+
+@pytest.mark.parametrize("year", [2025, 2026, 2027])
+def test_selectors_pass_only_for_their_own_year(year):
+    graph = {"nodes": builder.family_benefit_geography_nodes(year)}
+    builder.check_family_benefit_geography(graph, year)
+    for other in {2025, 2026, 2027} - {year}:
+        with pytest.raises(
+            ValueError, match="cohort cut-off for flanders_family_benefits"
+        ):
+            builder.check_family_benefit_geography(graph, other)
+
+
+_YEAR_FILES = (
+    "money_normalization",
+    "target_references",
+    "axiom_rules_bindings",
+    "axiom_input_closure",
+)
+
+
+def _year_documents(year=2025, label="2025-09"):
+    """The four files that state the policy year, moved to this year and month."""
+    documents = {name: _read(name) for name in _YEAR_FILES}
+    documents["money_normalization"]["target_period"] = year
+    for row in documents["target_references"]["target_references"]:
+        row["period"] = year
+    _move_family(documents["axiom_rules_bindings"], label)
+    for entry in documents["axiom_input_closure"]["entries"]:
+        if entry["input"] == builder.BENEFIT_YEAR:
+            entry["value"] = year
+    return documents
+
+
+def _check_year(year, documents):
+    builder.check_policy_year(year, *(documents[name] for name in _YEAR_FILES))
+
+
+def _replace_documents(monkeypatch, documents):
+    read = builder.read
+    monkeypatch.setattr(
+        builder,
+        "read",
+        lambda name: documents[name] if name in documents else read(name),
+    )
+
+
+def test_documents_refuse_a_package_without_family_bindings(monkeypatch):
+    documents = _year_documents()
+    documents["axiom_rules_bindings"]["bindings"].clear()
+    _replace_documents(monkeypatch, documents)
+    with pytest.raises(ValueError, match=rf"{_ONE_MONTH} 2025\. Found \[\]"):
+        builder.documents()
+
+
+def test_documents_follow_the_policy_year(packaged_documents, monkeypatch):
+    packaged = packaged_documents[0]
+    monkeypatch.setattr(builder, "policy_year", lambda: 2026)
+    _replace_documents(monkeypatch, _year_documents(2026, "2026-01"))
+    graph = json.loads(json.dumps(builder.documents()["transport_graph.json"]))
+    changed = {
+        new["id"]
+        for new, old in zip(graph["nodes"], packaged["nodes"], strict=True)
+        if new != old
+    }
+    assert changed == {"be.family_benefits.selectors", "be.export.prepare"}
+    assert _node(graph, "be.export.prepare")["params"]["time_period"] == 2026
+    builder.check_family_benefit_geography(graph)
+
+
+def test_a_new_year_names_every_file_that_states_the_old_one(monkeypatch):
+    _check_year(2025, {name: _read(name) for name in _YEAR_FILES})
+    monkeypatch.setattr(builder, "policy_year", lambda: 2026)
+    with pytest.raises(ValueError, match="don't match the policy year 2026") as error:
+        builder.documents()
+    for name in _YEAR_FILES:
+        assert f"{name}.json" in str(error.value)
+    assert "has 18 active rows for another period" in str(error.value)
+    assert f"{_ONE_MONTH} 2026. Found ['2025-09']." in str(error.value)
+
+
+@pytest.mark.parametrize("name", _YEAR_FILES)
+def test_policy_year_check_names_only_the_file_that_differs(name):
+    documents = _year_documents(2026, "2026-01")
+    _check_year(2026, documents)
+    with pytest.raises(ValueError) as error:
+        _check_year(2026, {**documents, name: _read(name)})
+    assert [other for other in _YEAR_FILES if f"{other}.json" in str(error.value)] == [
+        name
+    ]
+
+
+def test_policy_year_check_reads_each_german_speaking_benefit_year():
+    documents = {name: _read(name) for name in _YEAR_FILES}
+    entries = documents["axiom_input_closure"]["entries"]
+    years = [entry for entry in entries if entry["input"] == builder.BENEFIT_YEAR]
+    assert [entry["value"] for entry in years] == [2025, 2025]
+    message = rf"year 2025: axiom_input_closure\.json has {builder.BENEFIT_YEAR} values"
+    for entry in years:
+        entry["value"] = 2026
+        with pytest.raises(ValueError, match=message):
+            _check_year(2025, documents)
+        entry["value"] = 2025
+    entries.remove(years[0])
+    with pytest.raises(ValueError, match=message):
+        _check_year(2025, documents)
+
+
+def test_policy_year_check_skips_parked_rows():
+    documents = {name: _read(name) for name in _YEAR_FILES}
+    rows = documents["target_references"]["target_references"]
+    parked = [row for row in rows if row["metadata"]["activation_status"] != "active"]
+    assert len(parked) == 40
+    for row in parked:
+        row["period"] = 2023
+    _check_year(2025, documents)
+    # Reference selection reads a row without a status as active.
+    del parked[0]["metadata"]["activation_status"]
+    with pytest.raises(ValueError, match=f"1 active rows.*{parked[0]['name']}"):
+        _check_year(2025, documents)
+
+
+def test_packaged_rule_dates_cover_the_declared_month(packaged_documents):
+    bindings = deepcopy(packaged_documents[1])
+    builder.check_rule_dates(bindings)
+    assert {
+        row["id"]
+        for row in bindings["bindings"]
+        if row["rule_dates"]["last_day"] is None
+    } == builder.RULES_WITHOUT_LAST_DAY
+    _move_family(bindings, "2025-01")
+    with pytest.raises(ValueError) as error:
+        builder.check_rule_dates(bindings)
+    ids = [row["id"] for row in bindings["bindings"]]
+    assert [name for name in ids if name in str(error.value)] == [
+        "brussels_family_benefits_eligibility"
+    ]
+    assert "runs 2025-01-01 to 2025-01-31" in str(error.value)
+    assert "give first_day 2025-09-01 and last_day None" in str(error.value)
+
+
+_HELD_FOR_2025 = {
+    "first_day": "2025-01-01",
+    "last_day": "2025-12-31",
+    "basis": "synthetic",
+}
+
+
+def _dated(label, rule_dates):
+    return {
+        "periods": {label: builder.calendar_period(label)},
+        "bindings": [{"id": _TOY, "period": label, "rule_dates": rule_dates}],
+    }
+
+
+def test_rule_dates_accept_the_year_they_cover():
+    builder.check_rule_dates(_dated("2025", _HELD_FOR_2025))
+
+
+@pytest.mark.parametrize(
+    ("label", "rule_dates"),
+    [
+        ("2026", _HELD_FOR_2025),
+        ("2024", _HELD_FOR_2025),
+        ("2025", {**_HELD_FOR_2025, "last_day": None}),
+        ("2025", {**_HELD_FOR_2025, "last_day": "2025-12-30"}),
+        ("2025", {**_HELD_FOR_2025, "first_day": "2025-01-02"}),
+        ("2025", {**_HELD_FOR_2025, "first_day": None}),
+        ("2025", {**_HELD_FOR_2025, "first_day": "January"}),
+        ("2025", {**_HELD_FOR_2025, "basis": ""}),
+        ("2025", None),
+    ],
+    ids=[
+        "year-after",
+        "year-before",
+        "no-last-day",
+        "ends-early",
+        "starts-late",
+        "no-first-day",
+        "not-a-date",
+        "no-basis",
+        "undeclared",
+    ],
+)
+def test_rule_dates_refuse(label, rule_dates):
+    with pytest.raises(ValueError, match=f"{_TOY} runs {label}-01-01 to {label}-12-31"):
+        builder.check_rule_dates(_dated(label, rule_dates))
+
+
+def test_one_rule_date_error_lists_every_binding(packaged_documents):
+    bindings = deepcopy(packaged_documents[1])
+    _move_family(bindings, "2019-01")
+    with pytest.raises(ValueError) as error:
+        builder.check_rule_dates(bindings)
+    assert {
+        row["id"] for row in bindings["bindings"] if row["id"] in str(error.value)
+    } == {
+        row["id"]
+        for row in bindings["bindings"]
+        if row["rule_dates"]["first_day"] > "2019-01-01"
+    }
+
+
+@pytest.mark.parametrize(
+    "period",
+    [
+        {"kind": "calendar_year", "start": "2031-01-01", "end": "2031-12-31"},
+        {"kind": "calendar_year", "start": "2025-01-01", "end": "2025-01-31"},
+        {"kind": "calendar_month", "start": "2025-01-01", "end": "2025-12-31"},
+    ],
+    ids=["start", "end", "kind"],
+)
+def test_other_binding_period_matches_its_label(toy_documents, period):
+    graph, bindings, closure, _ = toy_documents
+    bindings["periods"]["2025"] = period
+    with pytest.raises(ValueError, match=rf"{_TOY}.*match its label"):
+        builder.validate_other_bindings(graph, bindings, closure)
+
+
+def test_calendar_period_reads_months_and_years():
+    assert builder.calendar_period("2028-02") == {
+        "kind": "calendar_month",
+        "start": "2028-02-01",
+        "end": "2028-02-29",
+    }
+    assert builder.calendar_period("2025") == {
+        "kind": "calendar_year",
+        "start": "2025-01-01",
+        "end": "2025-12-31",
+    }
+
+
+def test_other_binding_refuses_doubled_output(toy_documents):
+    graph, bindings, closure, _ = toy_documents
+    outputs = _node(graph, _TOY_RULES)["outputs"]
+    outputs.append(outputs[0])
+    with pytest.raises(ValueError, match="must output exactly its bound variables"):
+        builder.validate_other_bindings(graph, bindings, closure)
+
+
+def test_other_binding_variable_has_one_producer(toy_documents):
+    graph, bindings, closure, _ = toy_documents
+    graph["nodes"].append(
+        builder.node(
+            "toy.second",
+            "measure.combine@1",
+            outputs=[builder.owned("person", "toy_contribution", "float64")],
+        )
+    )
+    with pytest.raises(ValueError, match="must be the only producer of toy_contrib"):
+        builder.validate_other_bindings(graph, bindings, closure)
+
+
+def test_bindings_have_unique_ids(toy_documents):
+    graph, bindings, closure, _ = toy_documents
+    bindings["bindings"].append(bindings["bindings"][-1])
+    with pytest.raises(ValueError, match="must have unique ids"):
+        builder.validate_other_bindings(graph, bindings, closure)
+
+
+def test_rules_node_cannot_supply_its_own_input(toy_documents):
+    graph, bindings, closure, _ = toy_documents
+    graph["nodes"].remove(_node(graph, _TOY_ENCODER))
+    variables = ["toy_contribution", "toy_pay", "toy_reference_pay"]
+    bindings["bindings"][-1]["variables"] = variables
+    _node(graph, _TOY_RULES).update(
+        params={"variables": variables},
+        outputs=[builder.owned("person", name, "float64") for name in variables],
+    )
+    with pytest.raises(ValueError, match="input toy_pay needs exactly one supplier"):
+        builder.validate_other_bindings(graph, bindings, closure)
+
+
+def test_household_column_does_not_supply_a_person_input(toy_documents):
+    graph, _, _, _ = toy_documents
+    graph["nodes"].append(
+        builder.node(
+            "toy.household",
+            "transport.group_columns@1",
+            outputs=[builder.owned("household", "toy_pay", "float64")],
+        )
+    )
+    _validate_bindings(*toy_documents)
+
+
+def test_encoder_must_encode_the_input_it_supplies(toy_documents):
+    graph, bindings, closure, _ = toy_documents
+    _node(graph, _TOY_ENCODER)["params"]["rulespec_paths"] = ["be/other.yaml"]
+    with pytest.raises(ValueError, match=rf"toy_pay needs {_TOY_ENCODER} to encode"):
+        builder.validate_other_bindings(graph, bindings, closure)
+
+
+@pytest.mark.parametrize(
+    ("kernel", "refused"),
+    [
+        ("export.prepare@1", True),
+        ("measure.combine@1", True),
+        ("transport.weights_audit@1", True),
+        ("takeup.compare@1", False),
+    ],
+)
+def test_only_comparisons_read_other_binding_variables(toy_documents, kernel, refused):
+    graph, bindings, closure, _ = toy_documents
+    graph["nodes"].append(
+        builder.node(
+            "toy.reader",
+            kernel,
+            inputs=[builder.slice_("person", ["toy_contribution"])],
+        )
+    )
+    if not refused:
+        builder.validate_other_bindings(graph, bindings, closure)
+        return
+    with pytest.raises(ValueError, match=r"be\.toy\.reader must not read"):
+        builder.validate_other_bindings(graph, bindings, closure)
+
+
+_CLOSURE_PATHS = "Each closure path must belong to"
+
+
+def test_closure_check_accepts_packaged_and_other_bindings(
+    packaged_documents, toy_documents
+):
+    mapping = _read("concept_mapping")
+    builder.validate_closure(*packaged_documents[:3], mapping)
+    builder.validate_closure(*toy_documents[:3], mapping)
+
+
+def _orphan_entry(bindings, entries):
+    entries.append({**entries[-1], "rulespec_path": "be/orphan.yaml"})
+
+
+def _unclosed_binding(bindings, entries):
+    bindings.append({**bindings[-1], "id": "bare", "rulespec_path": "be/bare.yaml"})
+
+
+def _other_binding_on_family_path(bindings, entries):
+    bindings[-1]["rulespec_path"] = bindings[0]["rulespec_path"]
+    del entries[-2:]
+
+
+def _other_binding_adds_family_path_entry(bindings, entries):
+    bindings[-1]["rulespec_path"] = bindings[0]["rulespec_path"]
+    entries.pop()
+    entries[-1]["rulespec_path"] = bindings[0]["rulespec_path"]
+
+
+def _household_entry(bindings, entries):
+    entries[-1]["entity"] = "Household"
+
+
+def _person_entry_on_family_path(bindings, entries):
+    entries[0]["entity"] = "Person"
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        _orphan_entry,
+        _unclosed_binding,
+        _other_binding_on_family_path,
+        _other_binding_adds_family_path_entry,
+        _household_entry,
+        _person_entry_on_family_path,
+    ],
+)
+def test_closure_paths_match_bindings_and_entities(toy_documents, mutate):
+    graph, bindings, closure, _ = toy_documents
+    mutate(bindings["bindings"], closure["entries"])
+    with pytest.raises(ValueError, match=_CLOSURE_PATHS):
+        builder.validate_closure(graph, bindings, closure, _read("concept_mapping"))
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"class": "nonsense"},
+        {"encoded_by": "graph_guess"},
+        {"class": "nonsense", "encoded_by": "concept_binding"},
+    ],
+)
+def test_closure_refuses_unsupported_entry(toy_documents, changes):
+    graph, bindings, closure, _ = toy_documents
+    closure["entries"][-1].update(changes)
+    with pytest.raises(ValueError, match="Unsupported Belgian closure entry"):
+        builder.validate_closure(graph, bindings, closure, _read("concept_mapping"))
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        (
+            "brussels_family_benefits_single_child_without_article_8_9_or_12_supplement",
+            1.5,
+        ),
+        ("brussels_family_benefits_child_age_years", 0.0),
+    ],
+    ids=["default-against-default", "default-against-encoded"],
+)
+def test_other_entry_must_agree_with_family_entry(toy_documents, name, value):
+    graph, bindings, closure, _ = toy_documents
+    closure["entries"][-1].update(input=name, value=value)
+    with pytest.raises(ValueError, match=f"Conflicting.* for {name}:"):
+        builder.validate_closure(graph, bindings, closure, _read("concept_mapping"))
+
+
+def _share_toy_pay(documents, first, second):
+    """Add a binding that also reads toy_pay, and close both entries as given.
+
+    A default is a number and an encoded input is a concept id.
+    """
+    graph, bindings, closure, _ = documents
+    mapping = _read("concept_mapping")
+    path = "be/statutes/income_tax/toy.yaml"
+    bindings["bindings"].append(
+        {
+            **bindings["bindings"][-1],
+            "id": "toy_tax",
+            "rulespec_path": path,
+            "variables": ["toy_tax_due"],
+        }
+    )
+    entry = next(row for row in closure["entries"] if row["input"] == "toy_pay")
+    closure["entries"].remove(entry)
+    for module, supply in ((entry["rulespec_path"], first), (path, second)):
+        row = {"rulespec_path": module, "entity": "Person", "input": "toy_pay"}
+        if isinstance(supply, str):
+            row.update({"class": "encoded", "encoded_by": "concept_binding"})
+            mapping["bindings"].append(
+                {
+                    "module": module,
+                    "engine_entity": "Person",
+                    "engine_input": "toy_pay",
+                    "concepts": [supply],
+                    "transform": {"kind": "identity"},
+                }
+            )
+        else:
+            # The reason may differ between modules. The supply may not.
+            row.update({"class": "defaulted", "value": supply, "reason": module})
+        closure["entries"].append(row)
+    graph["nodes"].append(
+        builder.node(
+            "rules.toy_tax",
+            "simulate.rules_by_ref@1",
+            population="be.family_benefits",
+            sources=["rulespec_be"],
+            rules_binding="toy_tax",
+            inputs=[builder.slice_("person", ["toy_pay"])],
+            outputs=[builder.owned("person", "toy_tax_due", "float64")],
+            params={"variables": ["toy_tax_due"]},
+        )
+    )
+    return mapping
+
+
+_PAY = "fact:person.employment_income"
+_FARM = "fact:person.farm_self_employment_income"
+
+
+@pytest.mark.parametrize("supply", [0.0, _PAY], ids=["defaulted", "encoded"])
+def test_bindings_may_share_an_agreeing_input(toy_documents, supply):
+    graph, bindings, closure, _ = toy_documents
+    mapping = _share_toy_pay(toy_documents, supply, supply)
+    builder.validate_closure(graph, bindings, closure, mapping)
+    _validate_bindings(*toy_documents)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [(0.0, _PAY), (_PAY, _FARM), (0.0, 0), (0.0, 1.5)],
+    ids=["class", "encoding", "dtype", "value"],
+)
+def test_bindings_cannot_share_a_conflicting_input(toy_documents, first, second):
+    graph, bindings, closure, _ = toy_documents
+    mapping = _share_toy_pay(toy_documents, first, second)
+    with pytest.raises(ValueError, match="Conflicting.* for toy_pay:"):
+        builder.validate_closure(graph, bindings, closure, mapping)
+
+
+def test_supplier_dtype_matches_the_closure(toy_documents):
+    graph, bindings, closure, _ = toy_documents
+    _node(graph, _TOY_ENCODER)["outputs"][0]["dtype"] = "int64"
+    with pytest.raises(ValueError, match="write closure input toy_pay as float64"):
+        builder.validate_closure(graph, bindings, closure, _read("concept_mapping"))
+
+
+def _add_other_binding_without_node(bindings, closure, toy):
+    bindings["periods"] = toy[1]["periods"]
+    bindings["bindings"].append(toy[1]["bindings"][-1])
+    closure["entries"].extend(toy[2]["entries"][-2:])
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        (
+            lambda bindings, closure, toy: bindings["periods"]["2025-09"].update(
+                end="2025-12-31"
+            ),
+            "must use the September 2025 calendar month",
+        ),
+        (_add_other_binding_without_node, f"{_TOY} must run exactly once"),
+        (
+            lambda bindings, closure, toy: closure["entries"].append(
+                toy[2]["entries"][-1]
+            ),
+            _CLOSURE_PATHS,
+        ),
+        (
+            lambda bindings, closure, toy: bindings["bindings"][0]["rule_dates"].update(
+                last_day="2025-08-31"
+            ),
+            "Each binding must run within rule dates",
+        ),
+    ],
+    ids=["family", "other", "closure", "rule-dates"],
+)
+def test_generator_runs_every_binding_check(
+    packaged_documents, toy_documents, monkeypatch, mutate, message
+):
+    _, bindings, closure, _ = deepcopy(packaged_documents)
+    mutate(bindings, closure, toy_documents)
+    changed = {"axiom_rules_bindings": bindings, "axiom_input_closure": closure}
+    _replace_documents(monkeypatch, changed)
+    with pytest.raises(ValueError, match=message):
+        builder.documents()
+
+
+def test_evidence_still_requires_other_inputs(toy_documents):
+    graph, _, _, _ = toy_documents
+    _node(graph, "be.evidence.input_closure")["inputs"][0]["columns"].remove("toy_pay")
+    with pytest.raises(ValueError, match=_CLOSURE_COVERAGE):
+        builder.validate_family_benefits(*toy_documents)
+
+
 @pytest.mark.parametrize(("scheme", "cutoff"), [("flanders", 8), ("brussels", 26)])
 def test_builder_refuses_incorrect_family_benefit_cutoff(scheme, cutoff):
     graph = _read("transport_graph")
@@ -404,19 +1430,62 @@ def test_builder_refuses_incorrect_family_benefit_cutoff(scheme, cutoff):
         builder.check_family_benefit_geography(graph)
 
 
-def test_builder_refuses_missing_family_benefit_region_component():
+@pytest.mark.parametrize("step", [-1, 1])
+@pytest.mark.parametrize("program", [row[0] for row in builder.schemes(2025)])
+def test_each_cutoff_is_checked_on_both_sides(program, step):
     graph = _read("transport_graph")
-    node = next(
-        row for row in graph["nodes"] if row["id"] == "be.family_benefits.region"
+    params = _node(graph, "be.family_benefits.selectors")["params"]
+    bindings = json.loads(params["bindings"])
+    (age,) = (
+        condition
+        for column in bindings["columns"]
+        if column["name"] == f"{program}_child_candidate"
+        for condition in column["predicates"]
+        if condition["column"] == "age"
     )
-    params = node["params"]
-    measure = json.loads(params["measure"])
-    measure["components"].pop()
-    params["measure"] = json.dumps(measure)
-    with pytest.raises(
-        ValueError, match="The bridge must encode Flanders, Brussels, Wallonia and DG"
-    ):
+    age["value"] += step
+    params["bindings"] = json.dumps(bindings)
+    with pytest.raises(ValueError, match=f"cohort cut-off for {program}"):
         builder.check_family_benefit_geography(graph)
+
+
+@pytest.mark.parametrize("age_limit", [1, 3])
+def test_lgaf_selector_must_refuse_the_youngest_children(age_limit):
+    graph = _read("transport_graph")
+    params = _node(graph, "be.family_benefits.selectors")["params"]
+    bindings = json.loads(params["bindings"])
+    (selector,) = (
+        column
+        for column in bindings["columns"]
+        if column["name"] == builder.LGAF_SELECTOR
+    )
+    (age,) = selector["predicates"]
+    assert age == {"column": "age", "operator": "lt", "value": 0}
+    age["value"] = age_limit
+    params["bindings"] = json.dumps(bindings)
+    with pytest.raises(ValueError, match="LGAF must admit nobody"):
+        builder.check_family_benefit_geography(graph)
+
+
+@pytest.mark.parametrize("year", [2025, 2026, 2027])
+def test_flemish_selector_needs_its_region_in_every_year(year):
+    graph = {"nodes": builder.family_benefit_geography_nodes(year)}
+    params = _node(graph, "be.family_benefits.selectors")["params"]
+    bindings = json.loads(params["bindings"])
+    (selector,) = (
+        column
+        for column in bindings["columns"]
+        if column["name"] == "flanders_family_benefits_child_candidate"
+    )
+    kept = [row for row in selector["predicates"] if row["column"] != "region_nuts1"]
+    assert len(kept) == len(selector["predicates"]) - 1
+    selector["predicates"] = kept
+    params["bindings"] = json.dumps(bindings)
+    with pytest.raises(
+        ValueError,
+        match="Incorrect geography or cohort cut-off for flanders_family_benefits",
+    ):
+        builder.check_family_benefit_geography(graph, year)
 
 
 def test_target_problem_reads_prepared_outputs_on_their_entities(monkeypatch):
@@ -493,7 +1562,7 @@ def test_composes_through_export_with_test_receipt():
     for binding in bindings:
         rules = graph.node(f"be.rules.{binding['id']}")
         assert rules.kernel == "simulate.rules_by_ref@1"
-        assert rules.params["period"] == "2026-01"
+        assert rules.params["period"] == "2025-09"
         assert rules.params["engine_ref"] == config.engine_refs[binding["id"]]
         assert {output.column for output in rules.outputs} == set(binding["variables"])
         assert "be.family_benefits.closure" in compiled.predecessors[rules.id]
@@ -524,7 +1593,7 @@ def test_composes_through_export_with_test_receipt():
     assert graph.node("be.export.prepare").params == {
         "entities": ("person", "household", "family_benefit_unit"),
         "weight_entity": "household",
-        "time_period": 2026,
+        "time_period": 2025,
     }
     assert graph.node("be.export.readback").sources == ("be_exported_dataset",)
     assert [

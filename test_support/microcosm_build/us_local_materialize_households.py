@@ -18,6 +18,7 @@ import pandas as pd
 from microcosm.build.cross_grain import PARENT_KEY
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_batched_target_materialization import (
+    ACA_INPUTS,
     _soi,
     _spec,
 )
@@ -86,6 +87,12 @@ def _frame() -> Frame:
     for entity in ("tax_unit", "spm_unit", "family", "marital_unit"):
         ids = np.unique(persons[f"person_{entity}_id"].to_numpy())
         tables[entity] = pd.DataFrame({f"{entity}_id": ids})
+    # District 3601 needs a return below $50k. The retiree files voluntarily
+    # on $12k of interest, while unit 31 in the same household does not.
+    tables["tax_unit"] = tables["tax_unit"].assign(**ACA_INPUTS)
+    tables["tax_unit"]["would_file_taxes_voluntarily"] = tables["tax_unit"][
+        "tax_unit_id"
+    ].eq(30)
     tables["household"] = pd.DataFrame(
         {
             "household_id": np.asarray([row[0] for row in _HOUSEHOLDS], "int64"),

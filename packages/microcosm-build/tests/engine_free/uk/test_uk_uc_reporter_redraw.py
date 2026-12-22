@@ -3,6 +3,7 @@
 # ruff: noqa: F403, F405
 import json
 
+from microcosm.build.check_registry import check_bindings
 from microcosm.build.uk_runtime.household_lineage import GEOGRAPHIC_FOLD_EVIDENCE
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from test_support.microcosm_build.uk_geographic_clones import with_geographic_clones
@@ -14,6 +15,7 @@ def test_reporter_predictor_and_receipt_use_claimant_couple_not_marriage():
     benunit = frame.table("benunit")
     benunit.loc[benunit["benunit_id"].isin([101, 201]), "is_married"] = False
     benunit.loc[benunit["benunit_id"] == 102, "is_married"] = True
+    frame = frame.replace_tables(benunit=benunit)
     marital_before = benunit["is_married"].copy()
     factory = _StubQRFFactory()
 
@@ -31,7 +33,7 @@ def test_reporter_predictor_and_receipt_use_claimant_couple_not_marriage():
 
 def test_reporter_refuses_missing_relationship_inputs_before_engine_call():
     frame = _frame()
-    del frame.table("person")["is_parent"]
+    frame = frame.replace_tables(person=frame.table("person").drop(columns="is_parent"))
     engine = _StubEngine()
     with pytest.raises(ValueError, match="person columns missing.*is_parent"):
         redraw_spi_reported_uc(frame, engine=engine, qrf_factory=_StubQRFFactory())
@@ -81,6 +83,7 @@ def test_screen_capital_adds_the_units_uc_property_share() -> None:
     household.loc[rows, "other_residential_property_value"] = 50_000.0
     household.loc[rows, "non_residential_property_value"] = 10_000.0
     household.loc[rows, "owned_land"] = 99_999.0
+    frame = frame.replace_tables(household=household)
     engine = _StubEngine()
 
     redraw_spi_reported_uc(frame, engine=engine, qrf_factory=_StubQRFFactory())
@@ -108,6 +111,7 @@ def test_an_frs_unit_reporting_universal_credit_is_screened_on_its_carrier() -> 
     household = frame.table("household")
     rows = household["household_id"].isin([1, 2, 7])
     household.loc[rows, "other_residential_property_value"] = 50_000.0
+    frame = frame.replace_tables(household=household)
     engine = _StubEngine()
 
     redraw_spi_reported_uc(frame, engine=engine, qrf_factory=_StubQRFFactory())
@@ -233,7 +237,7 @@ def test_downstream_capital_coherence_picks_up_redrawn_anchor() -> None:
         for gate in load_country_spec("uk").gates.gates
         if gate.id == "uk_uc_capital_coherence"
     )
-    verdict = UK_GATE_REGISTRY["column_implication"].evaluate(
+    verdict = check_bindings("uk")["uk_column_implication"].evaluate(
         EvidenceContext(frame=coherent.frame),
         gate.parameters,
     )

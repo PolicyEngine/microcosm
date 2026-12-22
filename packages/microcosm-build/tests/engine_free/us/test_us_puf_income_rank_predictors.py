@@ -410,7 +410,9 @@ def test_recipient_rank_covers_only_the_puf_detail_rows() -> None:
 
 def test_recipient_demographics_require_constructed_tax_unit_roles() -> None:
     frame = _recipient_frame([100.0, 200.0], topcode=None)
-    frame.table("person").drop(columns="tax_unit_role_input", inplace=True)
+    frame = frame.replace_tables(
+        person=frame.table("person").drop(columns="tax_unit_role_input")
+    )
     with pytest.raises(ValueError, match="tax_unit_role_input"):
         puf_support._tax_unit_feature_frame(frame, PUF_TAX_DETAIL_DEFAULT_PREDICTORS)
 
@@ -490,6 +492,9 @@ def _imputed_puf_wages(
         n_estimators=8,
         seed=0,
         tail_bound_diagnostics=[],
+        # These tests compare predictor designs on the draws; the donor-level
+        # pin that rescales the leg has its own tests.
+        donor_level_pin_outputs=(),
     )
     person = imputed.table("person")
     detail = person[support_channel_column("person")].eq(PUF_TAX_DETAIL_SUPPORT_CHANNEL)
@@ -566,6 +571,7 @@ def test_survey_non_workers_receive_no_puf_wages(
     person.loc[retiree_rows, "taxable_interest_income"] = source_ids[retiree_rows].map(
         lambda source_id: levels[source_id - 1]
     )
+    frame = frame.replace_tables(person=person)
     retirees = pd.Index(
         person.loc[retiree_rows, support_source_id_column("person")].unique()
     )

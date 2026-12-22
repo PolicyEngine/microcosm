@@ -11,9 +11,10 @@ cancel from no records.
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import math
-from types import SimpleNamespace
+from datetime import date
 
 import numpy as np
 import pandas as pd
@@ -22,6 +23,7 @@ from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from microcosm.build.gates import input_mass_parity_gate
+from microcosm.build.input_mass_policy import TermCarriers
 from microcosm.build.us_runtime import release_gate_dry_run as dry
 from microcosm.build.us_runtime.input_mass import (
     US_LINE_32_COLUMNS,
@@ -31,6 +33,13 @@ from microcosm.build.us_runtime.input_mass import (
     us_line_32_carriers,
     us_line_32_counts_both,
     us_line_32_on_reference_terms,
+)
+from microcosm.build.us_runtime.input_mass_reference import (
+    US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP,
+    USInputMassReference,
+    us_current_build_input_mass_parity_gate,
+    us_export_input_mass_policy,
+    us_totals_on_terms,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.paths import paths_for
@@ -46,6 +55,15 @@ BOTH_COLUMNS = ["partnership_income", "s_corp_income"]
 # reference, populace_us_2024.h5, which carries no s_corp_income record.
 REFERENCE = {"partnership_income": 847.756e9, "s_corp_income": 0.0}
 EXPORT = {"partnership_income": 391.947e9, "s_corp_income": 664.150e9}
+
+# An export that keeps half the line 32 mass the export check's drop limit lets
+# it keep, in both columns: the gate refuses it on either terms.
+_KEPT = (
+    REFERENCE["partnership_income"]
+    * (1.0 - US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP)
+    / 2.0
+)
+LOST_EXPORT = {"partnership_income": _KEPT * 2.0 / 3.0, "s_corp_income": _KEPT / 3.0}
 
 # That pair's carriers: weighted export records hold partnership income, and no
 # reference record holds S corporation income.
@@ -63,7 +81,13 @@ LOST = UsLine32Carriers(
 
 # The rule tests for exact zeros, so every draw can land on one.
 _mass = st.floats(min_value=-2e12, max_value=2e12) | st.just(0.0)
-_REFUSING_VERDICTS = {"zero_mass", "zero_mass_by_cancellation", "out_of_band"}
+_REFUSING_VERDICTS = {
+    "absent",
+    "zero_mass",
+    "zero_mass_by_cancellation",
+    "out_of_band",
+    "excess_drop",
+}
 
 # Small frames: amounts that cancel in pairs or go missing, and weights that
 # include zero.
@@ -115,6 +139,37 @@ def _frame_gate(candidate, reference, floor=0.0):
     )
 
 
+def _record(reference, *, s_corp_records):
+    """A current-build record of ``reference``: three partnership records, and
+    ``s_corp_records`` records that hold S corporation income."""
+    return USInputMassReference(
+        totals=reference,
+        filename="microcosm_us_2024.h5",
+        revision="populace-us-2024-current",
+        sha256="a" * 64,
+        vintage="2024",
+        label="microcosm-us-2024-national@populace-us-2024-current",
+        carriers={"partnership_income": 3, "s_corp_income": s_corp_records},
+    )
+
+
+def _export_gate(candidate, reference, carriers=PRE_SPLIT):
+    """The export check against a current-build record, with ``carriers``."""
+    record = _record(reference, s_corp_records=int(carriers.reference_s_corp_income))
+    term_carriers = TermCarriers(
+        candidate={"partnership_income": carriers.candidate_partnership_income},
+        reference={"s_corp_income": carriers.reference_s_corp_income},
+    )
+    gate = us_current_build_input_mass_parity_gate(
+        candidate,
+        record,
+        term_carriers=term_carriers,
+        policy=us_export_input_mass_policy({}),
+        now=date(2026, 12, 15),
+    )
+    return gate, record, term_carriers
+
+
 def _preview(
     candidate,
     reference,
@@ -123,23 +178,31 @@ def _preview(
     gate_failures=None,
     partnership_share=0.02,
 ):
-    gate = _gate(candidate, reference, carriers)
+    gate, record, term_carriers = _export_gate(candidate, reference, carriers)
+    policy = us_export_input_mass_policy({})
+    if gate_failures is not None:
+        # A gate whose failure lines no longer match its drift table.
+        gate = dataclasses.replace(
+            gate, passed=not gate_failures, failures=tuple(gate_failures)
+        )
+    candidate_on_terms, reference_on_terms = us_totals_on_terms(
+        candidate, record, term_carriers=term_carriers
+    )
     return dry.export_input_mass_check(
-        gate_failures=gate.failures if gate_failures is None else gate_failures,
-        gate_details=gate.details,
-        candidate_totals=us_line_32_on_reference_terms(candidate, reference, carriers),
-        reference_totals=reference,
+        gate=gate,
+        candidate_totals=candidate_on_terms,
+        reference_totals=reference_on_terms,
         candidate_nonzero_shares={
             "partnership_income": partnership_share,
             "s_corp_income": 0.02,
         },
         reviewed_exclusions={},
-        relative_tolerance=TOLERANCE,
-        minimum_reference_total=FLOOR,
+        relative_tolerance=policy.relative_tolerance,
+        minimum_reference_total=policy.minimum_reference_total,
+        maximum_relative_drop=policy.maximum_relative_drop,
         margin=0.1,
         allow_drift=False,
-        reference_is_candidate=False,
-        reference_label="reference.h5",
+        reference_label=record.label,
     )
 
 
@@ -500,7 +563,7 @@ def test_the_dry_run_preview_agrees_with_the_gate(
     share = 0.02 if carriers.candidate_partnership_income else unweighted_share
     reference = {"partnership_income": 8e11, "s_corp_income": reference_s_corp}
     candidate = {"partnership_income": partnership, "s_corp_income": s_corp}
-    gate = _gate(candidate, reference, carriers)
+    gate, _, _ = _export_gate(candidate, reference, carriers)
     refused = any(line.startswith("partnership_income:") for line in gate.failures)
     row = _partnership_row(
         _preview(candidate, reference, carriers, partnership_share=share)
@@ -509,13 +572,12 @@ def test_the_dry_run_preview_agrees_with_the_gate(
 
 
 def test_the_preview_raises_when_the_gate_passes_what_it_reads_as_failing() -> None:
-    lost = {"partnership_income": 2e11, "s_corp_income": 1e11}
-    with pytest.raises(ValueError, match="the release's gate passes it"):
-        _preview(lost, REFERENCE, gate_failures=())
+    with pytest.raises(ValueError, match="have no failure line"):
+        _preview(LOST_EXPORT, REFERENCE, gate_failures=())
 
 
 def test_the_preview_raises_when_the_gate_fails_what_it_reads_in_band() -> None:
-    with pytest.raises(ValueError, match="the preview reads it in band"):
+    with pytest.raises(ValueError, match=r"in-band columns \['partnership_income'\]"):
         _preview(EXPORT, REFERENCE, gate_failures=("partnership_income: refused",))
 
 
@@ -572,88 +634,44 @@ def test_the_preview_reads_records_that_cancel_across_the_columns_as_at_risk() -
     )
 
 
-def _sentinel_frames(monkeypatch, builder, *, carriers_from, **totals_by_label):
-    frames = {label: SimpleNamespace(label=label) for label in totals_by_label}
-    monkeypatch.setattr(builder, "_engine_input_variables", lambda: ())
-    monkeypatch.setattr(
-        builder,
-        "us_input_mass_totals",
-        lambda frame, columns=None: totals_by_label[frame.label],
+def _release_export_check(builder, monkeypatch, export, *, s_corp_records=0):
+    """The release's export check on a one-household export, against the
+    record of the reference this file's fixed examples come from."""
+    frame = _frame([export["partnership_income"]], [export["s_corp_income"]], [1.0])
+    monkeypatch.setattr(builder, "_engine_input_variables", lambda: US_LINE_32_COLUMNS)
+    return builder._export_input_mass_gate(
+        frame, _record(REFERENCE, s_corp_records=s_corp_records), reviewed_exclusions={}
     )
-
-    def carriers(candidate, reference):
-        # The gate must read carriers from the frames whose totals it compares.
-        assert (candidate.label, reference.label) == carriers_from
-        return PRE_SPLIT
-
-    monkeypatch.setattr(builder, "us_line_32_carriers", carriers)
-    return frames
 
 
 def test_the_release_export_gate_reads_line_32_on_the_reference_terms(
     builder, monkeypatch
 ) -> None:
-    frames = _sentinel_frames(
-        monkeypatch,
-        builder,
-        carriers_from=("export", "reference"),
-        export=EXPORT,
-        base=EXPORT,
-        reference=REFERENCE,
-    )
-    gate = builder._export_input_mass_gate(
-        frames["export"],
-        frames["base"],
-        relative_tolerance=TOLERANCE,
-        minimum_reference_total=FLOOR,
-        reference_frame=frames["reference"],
-        reference_name="populace_us_2024.h5",
-    )
+    gate = _release_export_check(builder, monkeypatch, EXPORT)
     assert gate.passed, gate.failures
     assert gate.details["partnership_income_counts"] == BOTH_COLUMNS
+
+
+def test_the_release_export_gate_compares_each_column_with_a_split_reference(
+    builder, monkeypatch
+) -> None:
+    # Against a reference that carries the split, partnership income is
+    # graded alone: the release attempt's export keeps 46% of it.
+    gate = _release_export_check(builder, monkeypatch, EXPORT, s_corp_records=2)
+    rows = {row["column"]: row for row in gate.details["drift_table"]}
+    assert rows["partnership_income"]["drift"] == pytest.approx(
+        EXPORT["partnership_income"] / REFERENCE["partnership_income"] - 1.0
+    )
+    assert "partnership_income_counts" not in gate.details
+    lost = _release_export_check(builder, monkeypatch, LOST_EXPORT, s_corp_records=2)
+    assert not lost.passed
+    assert lost.failures[0].startswith("partnership_income:")
 
 
 def test_the_release_export_gate_refuses_lost_line_32_mass(
     builder, monkeypatch
 ) -> None:
-    lost = {"partnership_income": 2e11, "s_corp_income": 1e11}
-    frames = _sentinel_frames(
-        monkeypatch,
-        builder,
-        carriers_from=("export", "reference"),
-        export=lost,
-        base=EXPORT,
-        reference=REFERENCE,
-    )
-    gate = builder._export_input_mass_gate(
-        frames["export"],
-        frames["base"],
-        relative_tolerance=TOLERANCE,
-        minimum_reference_total=FLOOR,
-        reference_frame=frames["reference"],
-        reference_name="populace_us_2024.h5",
-    )
+    gate = _release_export_check(builder, monkeypatch, LOST_EXPORT)
     assert not gate.passed
     assert gate.failures[0].startswith("partnership_income:")
-
-
-def test_the_release_base_gate_reads_line_32_on_the_reference_terms(
-    builder, monkeypatch, tmp_path
-) -> None:
-    frames = _sentinel_frames(
-        monkeypatch,
-        builder,
-        carriers_from=("base", "reference"),
-        base=EXPORT,
-        reference=REFERENCE,
-    )
-    monkeypatch.setattr(builder, "load_us_frame", lambda path: frames["reference"])
-    gate = builder._input_mass_reference_gate(
-        frames["base"],
-        reference_h5=tmp_path / "populace_us_2024.h5",
-        relative_tolerance=TOLERANCE,
-        minimum_reference_total=FLOOR,
-    )
-    assert gate is not None
-    assert gate.passed, gate.failures
     assert gate.details["partnership_income_counts"] == BOTH_COLUMNS

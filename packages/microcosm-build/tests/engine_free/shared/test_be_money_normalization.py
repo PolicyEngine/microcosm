@@ -261,11 +261,10 @@ def test_every_family_is_an_interim_hold_fixed_proposal_not_a_ruled_rule():
         assert entry["identity"] is True, family
         assert reason.startswith(_HOLD_FIXED), family
         assert "interim" in reason, family
-        assert "2024 levels in the 2026 policy year" in reason, family
+        assert "2024 levels in the 2025 policy year" in reason, family
         # Item 20 names no hold-fixed rule; no reason may attribute one to it.
         assert not _ITEM_20_RULE.search(reason), family
-    # Self-employment's identity is forced by the shared gap; item 20's
-    # factor replaces it.
+    # Self-employment's identity stands until item 20's factor is declared.
     mixed = families["mixed_income"]["reason"]
     assert "d1902 item 20 proposes" in mixed
     assert "replaces it" in mixed
@@ -406,7 +405,7 @@ def test_money_ages_to_the_bundle_policy_year():
         _declaration()["target_period"]
         == bundle["dataset_run"]["target_period"]
         == generator.POLICY_YEAR
-        == 2026
+        == 2025
     )
 
 
@@ -445,7 +444,7 @@ def _microdata_pins(root):
     ]
 
 
-def test_no_factor_is_selected_until_a_shared_operation_admits_one():
+def test_no_factor_is_selected_until_one_is_declared():
     # Every family is an identity today, so the factor checks below have
     # nothing to check on the committed document. This fails loudly when a
     # family binds a factor, so that change also carries its own review.
@@ -515,8 +514,11 @@ def test_a_factor_labelled_2026_but_measuring_2025_is_caught():
     # check_money_factor reads only the label and accepts it.
     entry = copy.deepcopy(_factor_entry(_RSZ_2024))
     entry["declaration"]["purpose"] = "money_normalization_input"
-    entry["declaration"]["target_period"] = 2026
     declaration = validate_money_normalization(_bound(_RSZ_2024))
+    # Under its own label the factor measures the declaration's year.
+    assert _entry_violations(entry, declaration) == []
+    entry["declaration"]["target_period"] = 2026
+    declaration = {**declaration, "target_period": 2026}
     assert check_money_factor(entry, declaration) == (1032192, 6)
     assert _entry_violations(entry, declaration) == ["target_coverage"]
 

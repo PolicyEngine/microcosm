@@ -29,12 +29,15 @@ import inspect
 import json
 import types
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
 import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
 from microcosm.build import country_spec
+from microcosm.build.check_registry import check_bindings
 from microcosm.build.uk_runtime import battery_bindings, weighted_integrity
 from microcosm.build.uk_runtime.graph_evidence import UKSpineGateKernel
 from microcosm.build.uk_runtime.graph_targets import (
@@ -68,9 +71,15 @@ _PATHS = paths_for("microcosm-build")
 _REPOSITORY = _PATHS.repository
 _BUILD_SOURCE = _PATHS.package / "src" / "microcosm" / "build"
 
+#: The country packages, ``microcosm/build/<country>/country_package.json``.
+_COUNTRIES = frozenset(
+    path.parent.name for path in _BUILD_SOURCE.glob("*/country_package.json")
+)
+
 #: Names that reach a gate-only register: the loaders and the resource-name
-#: constants. A module naming one of these, or a gate-only filename, reads
-#: (or can read) a gate-only register.
+#: constants. A module naming one of these reads (or can read) a gate-only
+#: register, whatever country's code it is. A gate-only filename reads one
+#: too, unless it names another country's register (``_names_gate_only``).
 _GATE_ONLY_READERS = frozenset(
     {
         "uk_default_target_fit_reviewed_exclusions",
@@ -168,6 +177,21 @@ def _module_path(name: str) -> str:
     return str((source / shard / relative).relative_to(_REPOSITORY))
 
 
+def _code_countries(relative: str) -> frozenset[str]:
+    """The countries whose own code the file at repository path ``relative``
+    is: the country of the ``<country>_runtime`` package or the country
+    package it is in, or each country a tool's file name has as a word.
+    Shared code is no one country's, so its set is empty."""
+
+    parts = PurePosixPath(relative).parts
+    build = _BUILD_SOURCE.relative_to(_REPOSITORY).parts
+    if parts[: len(build)] == build and len(parts) > len(build) + 1:
+        return frozenset({parts[len(build)].removesuffix("_runtime")}) & _COUNTRIES
+    if parts[:1] == ("tools",):
+        return frozenset(PurePosixPath(relative).stem.split("_")) & _COUNTRIES
+    return frozenset()
+
+
 def _docstrings(tree: ast.Module) -> set[int]:
     nodes = [tree] + [
         node
@@ -191,12 +215,21 @@ def _references(
     path: Path,
     readers: frozenset[str] | None = None,
     resources: frozenset[str] | None = None,
+    countries: frozenset[str] | None = None,
 ) -> set[str]:
     """The qualified scopes of ``path`` that name a gate-only register (or,
-    with ``readers`` and ``resources``, another excluded set)."""
+    with ``readers`` and ``resources``, another excluded set). ``countries``
+    are the countries whose own code ``path`` is: by default, those of its
+    repository path (``_code_countries``)."""
 
     readers = _GATE_ONLY_READERS if readers is None else readers
     resources = UK_GATE_ONLY_RESOURCES if resources is None else resources
+    if countries is None:
+        countries = (
+            _code_countries(path.relative_to(_REPOSITORY).as_posix())
+            if path.is_relative_to(_REPOSITORY)
+            else frozenset()
+        )
 
     tree = ast.parse(path.read_text(encoding="utf-8"))
     docstrings = _docstrings(tree)
@@ -210,7 +243,7 @@ def _references(
                     child.name if scope == "<module>" else f"{scope}.{child.name}",
                 )
                 continue
-            if _names_gate_only(child, docstrings, readers, resources):
+            if _names_gate_only(child, docstrings, readers, resources, countries):
                 scopes.add(scope)
             visit(child, scope)
 
@@ -223,18 +256,33 @@ def _names_gate_only(
     docstrings: set[int],
     readers: frozenset[str] = _GATE_ONLY_READERS,
     resources: frozenset[str] = UK_GATE_ONLY_RESOURCES,
+    countries: frozenset[str] = frozenset(),
 ) -> bool:
     """Whether ``node`` names a gate-only register as code would use it.
 
     A string is a use when it is a reader's name or a path-like literal
     holding a gate-only filename. Prose that cites a register by name (a
     docstring, or a rationale with spaces in it) reads nothing.
+
+    A filename is the register of the country whose folder the literal puts
+    it in. A bare filename is a register of the code's own country
+    (``countries``): another country's code names its own register so (the
+    US export input-mass register has the UK input-mass register's file
+    name, microcosm#2133), and UK or shared code can read the UK's. A
+    reader's name reaches the UK's register from any country's code.
     """
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         value = node.value
         if id(node) in docstrings or any(character.isspace() for character in value):
             return False
-        return value in readers or any(name in value for name in resources)
+        if value in readers:
+            return True
+        if not any(name in value for name in resources):
+            return False
+        folders = _COUNTRIES.intersection(PurePosixPath(value).parts[:-1])
+        if folders:
+            return "uk" in folders
+        return not countries or "uk" in countries
     if isinstance(node, ast.Name):
         return node.id in readers
     if isinstance(node, ast.Attribute):
@@ -341,15 +389,17 @@ def test_the_gate_only_set_is_the_gate_registers_in_lockstep():
             resource = (entry.parameters or {}).get(key)
             if resource is not None:
                 named.setdefault(resource, set()).add(entry.phase)
-    # Each gate-only register is a gate's own register, read at the terminal
-    # phase only. The degenerate register is a gate register too, but stays
+    # Each gate-only register is a gate's own register, read at an end stage
+    # only. The degenerate register is a gate register too, but stays
     # solve-scoped by ruling: the release contract pins its digest.
     assert set(named) - UK_GATE_ONLY_RESOURCES == {
         "degenerate_reviewed_exclusions.json"
     }
     assert UK_GATE_ONLY_RESOURCES <= set(named)
     for resource in UK_GATE_ONLY_RESOURCES:
-        assert named[resource] == {"terminal"}, resource
+        assert {stage.rpartition(".")[2] for stage in named[resource]} == {"end"}, (
+            resource
+        )
 
 
 def test_the_solve_reuse_refusal_reads_every_gate_only_register():
@@ -409,22 +459,39 @@ def test_every_gate_reading_a_gate_only_register_is_terminal():
         if not more:
             break
         reading |= more
+
+    def computes_through(binding) -> set[str]:
+        """The names a binding computes through: its evaluator and evidence
+        hook, and what its class's evaluate and evidence_payload call (a
+        stage receipt check's binding calls the module's functions there)."""
+
+        hooks = {
+            getattr(function, "__name__", None)
+            for function in (
+                getattr(binding, "evaluator", None),
+                getattr(binding, "evidence", None),
+            )
+            if function is not None
+        }
+        for method in ("evaluate", "evidence_payload"):
+            hooks |= names(getattr(type(binding), method).__code__)
+        return hooks
+
     gates = {
         binding.name
-        for binding in battery_bindings.UK_GATE_REGISTRY.values()
-        for function in (
-            getattr(binding, "evaluator", None),
-            getattr(binding, "evidence", None),
-        )
-        if function is not None and getattr(function, "__name__", None) in reading
+        for binding in check_bindings("uk").values()
+        if computes_through(binding) & reading
     }
     # Positive control: the scan finds the three register-reading gates.
-    assert {"target_fit", "input_mass_parity", "area_support"} <= gates
+    assert {"uk_target_fit", "uk_input_mass_parity", "uk_area_support"} <= gates
     phases = {}
     for entry in country_spec.load_country_spec("uk").gates.gates:
         if entry.gate in gates:
             phases.setdefault(entry.gate, set()).add(entry.phase)
-    assert phases and all(found == {"terminal"} for found in phases.values()), phases
+    assert phases and all(
+        {stage.rpartition(".")[2] for stage in found} == {"end"}
+        for found in phases.values()
+    ), phases
 
 
 # ---------------------------------------------------------------------------
@@ -452,7 +519,7 @@ def test_fingerprint_excluding_refuses_what_it_cannot_honour():
     with pytest.raises(ValueError, match="country_package.json"):
         spec.fingerprint_excluding({"country_package.json"})
     with pytest.raises(TypeError, match="collection"):
-        spec.fingerprint_excluding("gates.json")
+        spec.fingerprint_excluding("checks.json")
     # The excluded names are bound: another set is another fingerprint, and
     # excluding nothing is not the full fingerprint.
     assert spec.fingerprint_excluding(()) != spec.fingerprint
@@ -474,7 +541,7 @@ def test_fingerprint_excluding_refuses_what_it_cannot_honour():
     # every resource hashed by its bytes is another fingerprint.
     assert spec.fingerprint_excluding(excluded) != solve
     with pytest.raises(ValueError, match="have no content hash"):
-        spec.fingerprint_excluding(excluded, by_content={"gates.json"})
+        spec.fingerprint_excluding(excluded, by_content={"checks.json"})
     with pytest.raises(ValueError, match="both excluded and hashed by content"):
         spec.fingerprint_excluding(excluded | by_content, by_content=by_content)
     with pytest.raises(TypeError, match="collection"):
@@ -798,6 +865,119 @@ def test_the_scan_sees_a_reader_that_prose_does_not_make(tmp_path):
     }
 
 
+#: How a module can name a gate-only register, with whether the scan finds
+#: that use in UK or shared code, and in another country's code.
+_USES = {
+    "reader name": ("def scope():\n    return {reader}()\n", True, True),
+    "imported reader": ("from somewhere import {reader}\n", True, True),
+    "reader attribute": (
+        "def scope(module):\n    return module.{reader}()\n",
+        True,
+        True,
+    ),
+    "reader name in a string": (
+        'def scope(module):\n    return getattr(module, "{reader}")\n',
+        True,
+        True,
+    ),
+    "bare filename": ('def scope():\n    return "{resource}"\n', True, False),
+    "filename in the UK's folder": (
+        'def scope():\n    return "microcosm/build/uk/{resource}"\n',
+        True,
+        True,
+    ),
+    "filename in another country's folder": (
+        'def scope():\n    return "{other}/{resource}"\n',
+        False,
+        False,
+    ),
+    "prose": (
+        'def scope():\n    """Reads {resource} through {reader}."""\n',
+        False,
+        False,
+    ),
+}
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    use=st.sampled_from(sorted(_USES)),
+    reader=st.sampled_from(sorted(_GATE_ONLY_READERS)),
+    resource=st.sampled_from(sorted(UK_GATE_ONLY_RESOURCES)),
+    other=st.sampled_from(sorted(_COUNTRIES - {"uk"})),
+    countries=st.frozensets(st.sampled_from(sorted(_COUNTRIES))),
+)
+# microcosm#2133: the US export input-mass register's own module names that
+# register by its bare filename, which is the UK input-mass register's too.
+@example(
+    use="bare filename",
+    reader="UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE",
+    resource="input_mass_reviewed_exclusions.json",
+    other="us",
+    countries=frozenset({"us"}),
+)
+# The same filename in shared code can be the UK's register.
+@example(
+    use="bare filename",
+    reader="UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE",
+    resource="input_mass_reviewed_exclusions.json",
+    other="us",
+    countries=frozenset(),
+)
+# US code that imports the UK's loader reads the UK's register.
+@example(
+    use="imported reader",
+    reader="uk_default_input_mass_reviewed_exclusions",
+    resource="input_mass_reviewed_exclusions.json",
+    other="us",
+    countries=frozenset({"us"}),
+)
+def test_a_filename_is_the_register_of_its_folder_or_of_its_code_s_country(
+    use, reader, resource, other, countries, tmp_path_factory
+):
+    """A reader's name is a use in any country's code. A filename in a
+    country's folder is that country's register. A bare filename is the UK's
+    in UK or shared code, and not in another country's code."""
+    template, in_uk_or_shared_code, in_another_country_s_code = _USES[use]
+    module = tmp_path_factory.mktemp("scan") / "module.py"
+    module.write_text(
+        template.format(reader=reader, resource=resource, other=other),
+        encoding="utf-8",
+    )
+    another_country_s = bool(countries) and "uk" not in countries
+    expected = in_another_country_s_code if another_country_s else in_uk_or_shared_code
+    assert bool(_references(module, countries=countries)) == expected
+
+
+@pytest.mark.parametrize(
+    ("relative", "countries"),
+    [
+        # microcosm#2133: the US export input-mass register's module, and the
+        # tool that lists that register among the US package's resources.
+        (
+            "packages/microcosm-build/src/microcosm/build/us_runtime/input_mass_reference.py",
+            {"us"},
+        ),
+        ("tools/generate_us_bundle_from_constants.py", {"us"}),
+        (
+            "packages/microcosm-build/src/microcosm/build/uk_runtime/weighted_integrity.py",
+            {"uk"},
+        ),
+        ("tools/draft_uk_dense_signoff.py", {"uk"}),
+        ("tools/build_nz_transport_graph.py", {"nz"}),
+        # Shared code is no one country's.
+        ("packages/microcosm-build/src/microcosm/build/input_mass_policy.py", set()),
+        ("tools/ci_test_plan.py", set()),
+    ],
+)
+def test_code_is_its_runtime_package_s_or_its_tool_name_s_country_s(
+    relative, countries
+):
+    assert {"uk", "us"} <= _COUNTRIES
+    assert (_REPOSITORY / relative).is_file()
+    assert _code_countries(relative) == countries
+
+
 # ---------------------------------------------------------------------------
 # The stock cells' land side (microcosm#1524)
 # ---------------------------------------------------------------------------
@@ -820,8 +1000,30 @@ _REVIEWED_POST_SOLVE_READERS = {
     "packages/microcosm-build/src/microcosm/build/uk_runtime/solve_scope.py": (
         "declares the post-solve set"
     ),
+    "packages/microcosm-build/src/microcosm/build/uk_runtime/household_land_leaf.py": (
+        "the household land leaf, which runs after the solve and before the "
+        "export (microcosm#1521)"
+    ),
     "tools/build_uk_stock_cells.py": "writes the resources, after no solve",
 }
+
+#: Modules that only a post-solve step may import: no solve module reaches
+#: one through any chain of first-party imports.
+_POST_SOLVE_LEAVES = frozenset(
+    {
+        "microcosm.build.uk_runtime.household_land_leaf",
+        "microcosm.build.uk_runtime.household_land_overlay",
+        # The main-home purchase report (microcosm#1521, workstream 6). The
+        # rule it reads, purchase_probability, is the property purchases
+        # spine stage's too, so the solve reaches that module.
+        "microcosm.build.uk_runtime.purchase_report_leaf",
+    }
+)
+#: The leaves the dense line composes, which reach every module above.
+_POST_SOLVE_LEAF_ROOTS = (
+    "microcosm.build.uk_runtime.household_land_leaf",
+    "microcosm.build.uk_runtime.purchase_report_leaf",
+)
 
 
 def test_the_post_solve_set_is_the_stock_cells_land_side():
@@ -883,3 +1085,75 @@ def test_only_reviewed_modules_name_a_post_solve_resource():
     }
     assert not solve & found
     assert not set(_SOLVE_GENERATORS) & found
+
+
+def _source_of(name: str) -> Path | None:
+    """A first-party module's source file, a package's ``__init__.py``, or
+    None for a name that is no first-party module."""
+    parts = name.split(".")
+    if len(parts) < 2 or parts[0] != "microcosm":
+        return None
+    shard, rest = parts[1], parts[2:]
+    base = _REPOSITORY / "packages" / f"microcosm-{shard}" / "src" / "microcosm"
+    base = base / shard
+    module = base.joinpath(*rest).with_suffix(".py") if rest else None
+    if module is not None and module.is_file():
+        return module
+    package = base.joinpath(*rest, "__init__.py")
+    return package if package.is_file() else None
+
+
+def _first_party_imports(name: str) -> set[str]:
+    """Every first-party module ``name`` imports, at any depth of its code
+    (an import inside a function included)."""
+    path = _source_of(name)
+    package = name.split(".")
+    if path.name != "__init__.py":
+        package = package[:-1]
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found |= {alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                stem = package[: len(package) - (node.level - 1)]
+                module = ".".join([*stem, *([node.module] if node.module else [])])
+            else:
+                module = node.module or ""
+            found.add(module)
+            found |= {f"{module}.{alias.name}" for alias in node.names}
+    return {module for module in found if _source_of(module) is not None}
+
+
+def _import_closure(roots) -> set[str]:
+    """The first-party modules importing ``roots`` loads: each import, its
+    imports, and the packages above each."""
+    seen: set[str] = set()
+    pending = list(roots)
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        parts = name.split(".")
+        pending.extend(
+            parent
+            for parent in (".".join(parts[:i]) for i in range(2, len(parts)))
+            if _source_of(parent) is not None
+        )
+        pending.extend(_first_party_imports(name) - seen)
+    return seen
+
+
+def test_no_solve_module_reaches_a_post_solve_leaf():
+    """The household land leaf and the overlay it calls, and the purchase
+    probability leaf and the probability it calls (microcosm#1521), are
+    outside every import chain of the solve's modules, so no solve kernel can
+    read the land model or the probability; the leaves themselves reach both
+    (the control)."""
+    roots = (*UK_TARGET_COMPILE_MODULE_NAMES, *_SOLVE_MODULES)
+    assert all(_source_of(name) is not None for name in roots)
+    solve = _import_closure(roots)
+    assert "microcosm.build.uk_runtime.graph_terminal" in solve
+    assert not solve & _POST_SOLVE_LEAVES, sorted(solve & _POST_SOLVE_LEAVES)
+    assert _POST_SOLVE_LEAVES <= _import_closure(_POST_SOLVE_LEAF_ROOTS)

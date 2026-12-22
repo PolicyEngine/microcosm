@@ -26,12 +26,22 @@ takes new builds publishes each build into its own folder,
 which build of each release is current. The loader reads that record, then
 the current build's `release_manifest.json`, then the dataset it names, all
 from the build's folder. It verifies the artifact SHA-256 and refuses model
-or Core versions outside the build's certified compatibility specifiers.
+or Core versions outside the build's certified compatibility specifiers. A
+build whose release manifest has no compatibility list for a package is
+certified for the version of that package it was built with, as the
+specifier `==<version>`.
 `load("us", build="<build>")` or `load("uk", build="<build>")` loads a listed
 build instead (a withdrawn one with a warning). A US national build's dataset
 is `microcosm_us_2024.h5`, or `populace_us_2024.h5` for the builds the US
 switch moved into folders; the loader accepts either name for a listed build
 (`DatasetSpec.build_folder_filename`) and refuses any other.
+
+`load("us", 2024, variant="local")` loads the current build of release
+`microcosm-us-2024-local`, the US ACS local-area builds. Their dataset is
+`populace_us_2024_acs_local.h5`, or `microcosm_us_2024_acs_local.h5` for the
+builds published since December 2026, and their release manifests carry no
+compatibility lists, so each is certified for the policyengine-us and
+policyengine-core versions it was built with (`==<version>`).
 
 `load("uk")` (the 2025 national release) and the 2025 dense variant read the
 UK repository's record the same way. `load("uk", 2023)` reads release
@@ -60,9 +70,10 @@ engine class.
 
 Dataset variants let one country/year expose multiple scale contracts without a
 new shard. `variant="compact"` is the default fast national microsimulation
-artifact; a future UK local-geography build should register the same
-country/year with `variant="local"` once its pooled-FRS, clone-and-assign, and
-L0 calibration artifact is published.
+artifact. `variant="local"` is the US local-area release. Each UK
+local-area release registers the UK 2025 population with its own variant,
+`variant="local-k<N>"` for release `microcosm-uk-2024-25-local-k<N>`, once its
+pooled-FRS, clone-and-assign, and L0 calibration artifact is published.
 
 The shard does not depend on the Frame kernel: a published population is an
 engine-native dataset, so loading it needs only `huggingface_hub` and the
@@ -76,6 +87,7 @@ nor any country model until a load actually needs one.
 | --- | --- | --- | --- |
 | UK | 2023 compact | [`policyengine/populace-uk-private`](https://huggingface.co/datasets/policyengine/populace-uk-private) | `policyengine-uk` |
 | US | 2024 compact | [`policyengine/populace-us`](https://huggingface.co/datasets/policyengine/populace-us) | `policyengine-us` |
+| US | 2024 local | [`policyengine/populace-us`](https://huggingface.co/datasets/policyengine/populace-us) | `policyengine-us` |
 
 The **microcosm-US** population is a calibrated synthetic microdataset that
 loads as a PolicyEngine-US dataset — built from CPS ASEC structure and IRS PUF

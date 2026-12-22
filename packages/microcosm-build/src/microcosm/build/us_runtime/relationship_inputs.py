@@ -50,7 +50,11 @@ from microcosm.build.us_runtime.support_provenance import (
     has_assembled_support_metadata,
     support_gate_source_channel_series,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -92,13 +96,6 @@ US_RELATIONSHIP_INPUTS_REQUIRED_SOURCE_COLUMNS: tuple[str, ...] = (
 )
 
 _PERSON_WEIGHT_COLUMN = "person_weight"
-_HOUSEHOLD_HEAD_SHARE_BAND = (0.30, 0.55)
-_SEPARATED_SHARE_BAND = (0.003, 0.04)
-_SURVIVING_SPOUSE_SHARE_BAND = (0.02, 0.08)
-#: Person-weighted share of PERRP 43/44/46/47 in the pinned Census person
-#: files: 2.80%, 2.86%, 2.75% and 2.64% for income years 2022-2025
-#: (MARSUPWT, 2026-12-01). The band brackets those with room for pooling.
-_UNMARRIED_PARTNER_SHARE_BAND = (0.01, 0.05)
 _VALID_A_MARITL_CODES = frozenset(range(1, 8))
 #: PERRP, "Expanded relationship categories": codes 40-59 in the Census API
 #: codebooks for survey years 2023-2026 (identical in all four).
@@ -276,7 +273,7 @@ def derive_us_relationship_inputs_from_manifest(
             f"household; invalid household(s): {crowded[:5].tolist()}."
         )
 
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     result["is_household_head"] = is_head
     for column, values in us_marital_status_inputs(marital_status).items():
         result[column] = values
@@ -310,6 +307,7 @@ def _relationship_surface_carries_signal(frame: Frame) -> bool:
     )
 
 
+@fragmentation_warnings_silenced()
 def with_us_relationship_inputs(
     frame: Frame,
     *,
@@ -324,7 +322,7 @@ def with_us_relationship_inputs(
         return frame
 
     person = frame.table("person")
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     output = run_source_stage(
         us_relationship_inputs_stage_spec(),
@@ -342,16 +340,12 @@ def with_us_relationship_inputs(
                 f"for {column!r}."
             )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    for column in US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS:
-        tables["person"][column] = aligned[column].to_numpy(dtype=bool)
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "person",
+        **{
+            column: aligned[column].to_numpy(dtype=bool)
+            for column in US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS
+        },
     )
 
 
@@ -415,7 +409,14 @@ def _verified_acs_group_quarters_households(
     return verified
 
 
-def us_relationship_inputs_summary(frame: Frame) -> dict[str, object]:
+def us_relationship_inputs_summary(
+    frame: Frame,
+    *,
+    household_head_share_band: tuple[float, float],
+    separated_share_band: tuple[float, float],
+    surviving_spouse_share_band: tuple[float, float],
+    unmarried_partner_share_band: tuple[float, float],
+) -> dict[str, object]:
     """Return weighted relationship shares and one-head invariants."""
 
     person = frame.table("person")
@@ -442,10 +443,10 @@ def us_relationship_inputs_summary(frame: Frame) -> dict[str, object]:
     ]
     if invalid_output_columns:
         return {
-            "household_head_share_band": list(_HOUSEHOLD_HEAD_SHARE_BAND),
-            "separated_share_band": list(_SEPARATED_SHARE_BAND),
-            "surviving_spouse_share_band": list(_SURVIVING_SPOUSE_SHARE_BAND),
-            "unmarried_partner_share_band": list(_UNMARRIED_PARTNER_SHARE_BAND),
+            "household_head_share_band": list(household_head_share_band),
+            "separated_share_band": list(separated_share_band),
+            "surviving_spouse_share_band": list(surviving_spouse_share_band),
+            "unmarried_partner_share_band": list(unmarried_partner_share_band),
             "invalid_output_columns": invalid_output_columns,
             "null_counts": null_counts,
             "non_boolean_columns": non_boolean_columns,
@@ -495,10 +496,10 @@ def us_relationship_inputs_summary(frame: Frame) -> dict[str, object]:
         "separated_share": _share("is_separated"),
         "surviving_spouse_share": _share("is_surviving_spouse"),
         "unmarried_partner_share": _share("is_unmarried_partner_of_household_head"),
-        "household_head_share_band": list(_HOUSEHOLD_HEAD_SHARE_BAND),
-        "separated_share_band": list(_SEPARATED_SHARE_BAND),
-        "surviving_spouse_share_band": list(_SURVIVING_SPOUSE_SHARE_BAND),
-        "unmarried_partner_share_band": list(_UNMARRIED_PARTNER_SHARE_BAND),
+        "household_head_share_band": list(household_head_share_band),
+        "separated_share_band": list(separated_share_band),
+        "surviving_spouse_share_band": list(surviving_spouse_share_band),
+        "unmarried_partner_share_band": list(unmarried_partner_share_band),
         "households_without_exactly_one_head": int(invalid_head_households.sum()),
         "verified_acs_group_quarters_households": int(verified_acs_gq.sum()),
         "group_quarters_with_unmarried_partner": int(
@@ -515,7 +516,19 @@ def us_relationship_inputs_summary(frame: Frame) -> dict[str, object]:
     }
 
 
-def us_relationship_inputs_signal_gate(frame: Frame) -> GateResult:
+# The gate takes ``unmarried_partner_share_band`` from its entry in
+# us/checks.json.
+# Person-weighted share of PERRP 43/44/46/47 in the pinned Census person
+# files: 2.80%, 2.86%, 2.75% and 2.64% for income years 2022-2025
+# (MARSUPWT, 2026-12-01). The band brackets those with room for pooling.
+def us_relationship_inputs_signal_gate(
+    frame: Frame,
+    *,
+    household_head_share_band: tuple[float, float],
+    separated_share_band: tuple[float, float],
+    surviving_spouse_share_band: tuple[float, float],
+    unmarried_partner_share_band: tuple[float, float],
+) -> GateResult:
     """Require plausible signal and exactly one ASEC head per household."""
 
     person = frame.table("person")
@@ -532,7 +545,13 @@ def us_relationship_inputs_signal_gate(frame: Frame) -> GateResult:
             details={"missing": missing},
         )
 
-    summary = us_relationship_inputs_summary(frame)
+    summary = us_relationship_inputs_summary(
+        frame,
+        household_head_share_band=household_head_share_band,
+        separated_share_band=separated_share_band,
+        surviving_spouse_share_band=surviving_spouse_share_band,
+        unmarried_partner_share_band=unmarried_partner_share_band,
+    )
     failures: list[str] = []
     for column, null_count in summary["null_counts"].items():
         if int(null_count) > 0:

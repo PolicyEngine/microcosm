@@ -11,6 +11,7 @@ from microcosm.build.us_runtime.post_export_requests import (
     build_post_export_reform,
 )
 from microcosm.calibrate import DroppedConstraintMatrix
+from microcosm.frame.shared_columns import memory_owner
 from test_support.microcosm_build.us_post_export_scoring import *
 
 
@@ -85,7 +86,7 @@ def test_batched_engines_partition_release_and_order_their_work(
     validation = consumers["reform_validation"].record()
     demographics = consumers["demographics"].record()
     probes = len(us_release_reform_coverage_probes())
-    assert smoke["reform_systems"] == smoke["reform_passes"] == probes == 43
+    assert smoke["reform_systems"] == smoke["reform_passes"] == probes == 47
     assert validation["reform_systems"] == validation["reform_passes"] > 0
     assert demographics["reform_systems"] == demographics["reform_passes"] == 0
     assert all(engine.reform is None for engine in constructions)
@@ -1317,9 +1318,10 @@ def test_main_frees_the_target_frame_before_the_export(builder) -> None:
 
 
 def test_main_frees_the_stored_target_rows_with_the_target_frame(builder) -> None:
-    """``del target_rows`` and its kernel wrapper ``stored_target_rows``
-    follow their last readers and precede the export write, and nothing reads
-    either name afterwards."""
+    """``del target_rows`` follows the rows' last reader and precedes the
+    export write, nothing reads the name afterwards, and ``_main`` no longer
+    names ``stored_target_rows``, the converted rows it used to hold beside
+    them: the solves read ``target_rows`` itself."""
     _, tree = _function_source(builder, "_main")
     deletes = [
         node
@@ -1331,8 +1333,8 @@ def test_main_frees_the_stored_target_rows_with_the_target_frame(builder) -> Non
         )
     ]
     assert len(deletes) == 1
-    assert "stored_target_rows" in {
-        target.id for target in deletes[0].targets if isinstance(target, ast.Name)
+    assert "stored_target_rows" not in {
+        node.id for node in ast.walk(tree) if isinstance(node, ast.Name)
     }
     deleted_at = deletes[0].lineno
     writes = [
@@ -1343,15 +1345,14 @@ def test_main_frees_the_stored_target_rows_with_the_target_frame(builder) -> Non
         and node.func.attr == "write_dataset"
     ]
     assert writes and deleted_at < min(writes)
-    for name in ("target_rows", "stored_target_rows"):
-        reads = [
-            node.lineno
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Name)
-            and node.id == name
-            and isinstance(node.ctx, ast.Load)
-        ]
-        assert reads and max(reads) < deleted_at, name
+    reads = [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name)
+        and node.id == "target_rows"
+        and isinstance(node.ctx, ast.Load)
+    ]
+    assert reads and max(reads) < deleted_at
 
 
 @pytest.fixture
@@ -1401,7 +1402,7 @@ def test_calibration_leaves_its_input_frame_unchanged_and_unreferenced(
         pd.testing.assert_frame_equal(
             frame.table(entity), table_before, check_exact=True
         )
-        assert result.frame.table(entity) is not frame.table(entity)
+        assert result.frame._tables[entity] is not frame._tables[entity]
         for column in table_before.columns:
             assert np.shares_memory(
                 frame.table(entity)[column].to_numpy(),
@@ -1413,7 +1414,7 @@ def test_calibration_leaves_its_input_frame_unchanged_and_unreferenced(
     assert frame.mass_log == ()
 
     # A pandas write into the calibrated frame's tables never reaches the input.
-    result.frame.table("household").loc[0, "x"] = -1.0
+    result.frame._tables["household"].loc[0, "x"] = -1.0
     pd.testing.assert_frame_equal(
         frame.table("household"), tables_before["household"], check_exact=True
     )
@@ -1424,11 +1425,10 @@ def test_calibration_leaves_its_input_frame_unchanged_and_unreferenced(
     assert frameless.frame is None
     np.testing.assert_array_equal(frameless.weights, result.weights)
     # Follow the input's income column to the array that owns its memory.
-    income_values = frame.table("person")["income"].to_numpy()
-    while isinstance(income_values.base, np.ndarray):
-        income_values = income_values.base
-    input_income_memory = weakref.ref(income_values)
-    del income_values, frame
+    input_income_memory = weakref.ref(
+        memory_owner(frame._tables["person"]["income"].to_numpy())
+    )
+    del frame
     gc.collect()
     # The calibrated frame alone keeps the input's column memory alive...
     assert input_income_memory() is not None
@@ -1796,7 +1796,7 @@ def test_guard_sweep_records_and_scores_shipped_reform_passes(
 ) -> None:
     sweep = _load_sweep_module()
     plans, requests, counts = sweep._record_requests(builder)
-    assert counts["smoke_probes"] == len(us_release_reform_coverage_probes()) == 43
+    assert counts["smoke_probes"] == len(us_release_reform_coverage_probes()) == 47
     specs = reform_validation_module.load_default_reform_specs(period=builder.PERIOD)
     assert counts["validation_specs"] == sum(not spec.in_sample for spec in specs) == 52
     assert (
@@ -1806,8 +1806,10 @@ def test_guard_sweep_records_and_scores_shipped_reform_passes(
     )
     # The SALT refund probe scores income_tax on policyengine-us 2.145.3, so no
     # probe needs the state_income_tax baseline.
+    # The four H.R.1 probes add aca_ptc for 2026 and 2027 and
+    # medicaid_enrolled for 2027. They share snap 2026 with the Texas probe.
     assert counts["baseline_keys"] == {
-        "reform_coverage_smoke": 19,
+        "reform_coverage_smoke": 19 + 3,
         "reform_validation": 75,
         "demographics": 1,
     }
@@ -1848,7 +1850,7 @@ def test_guard_sweep_records_and_scores_shipped_reform_passes(
     assert (
         len(requests)
         == counts["smoke_probes"] + counts["validation_reform_passes"]
-        == 109
+        == 113
     )
 
     frame, log = _nested_frame(), _EngineLog()

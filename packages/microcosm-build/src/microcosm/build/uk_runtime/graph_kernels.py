@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
+from microcosm.build.graph_frames import cast_owned, created_frame, owned_column
 from microcosm.calibrate import geography_constants, record_aging
 from microcosm.fit import categorical as fit_categorical
 from microcosm.fit import donors as fit_donors
@@ -35,7 +36,11 @@ from microcosm.fit import qrf as fit_qrf
 from microcosm.frame import Frame, MassChangeRecord, WeightKind
 from microcosm.frame import materialize as frame_materialize
 from microcosm.frame import rules as frame_rules
-from microcosm.frame.adapters import engine_identifiers, engine_population
+from microcosm.frame.adapters import (
+    engine_identifiers,
+    engine_population,
+    engine_release,
+)
 from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
 from microcosm.frame.adapters import (
     policyengine_uk_population as uk_engine_population_declaration,
@@ -64,10 +69,17 @@ from .. import (
     atomic_support_conditioning,
     atomic_support_expectations,
     bounded_amounts,
+    cell_pooling,
     chronicle_epoch,
     clone_expansion,
+    derived_resource,
+    donor_aging_declaration,
     gates,
+    graph_frames,
     ledger_targets,
+    logit_level,
+    margin_rates,
+    pinned_inputs,
     raking,
     replicate_strata,
     source_lineage,
@@ -75,8 +87,9 @@ from .. import (
     stage_evidence,
     stochastic_assignment,
     target_materialization,
-    trace,
+    weighted_quantiles,
 )
+from .. import donor_aging as shared_donor_aging
 from . import (
     advani_summers,
     annuity_trust_column,
@@ -100,7 +113,6 @@ from . import (
     council_tax_band_d,
     council_tax_constants,
     dfe_spring_term,
-    donor_uprating,
     employer_pension_contributions,
     energy_pricing,
     etb_vat,
@@ -121,7 +133,6 @@ from . import (
     geographic_identity,
     geography_first_roster,
     geography_sources,
-    graph_frames,
     hmrc_capital_gains,
     hmrc_company_car_statistics,
     hmrc_income,
@@ -141,6 +152,7 @@ from . import (
     pension_coherence,
     private_rent_localisation,
     property_localisation,
+    purchase_probability,
     qrf_gates,
     receipt_counts,
     regional_uprating,
@@ -155,6 +167,8 @@ from . import (
     spine_council_tax,
     spine_geography,
     stage_health,
+    stock_cell_declarations,
+    stock_cells,
     support_channel_names,
     support_clip,
     take_up_contract,
@@ -167,8 +181,8 @@ from . import (
     was_wealth,
     weekly_annualisation,
 )
+from . import donor_aging as uk_donor_aging
 from .graph import UK_SPINE_STRUCTURAL_STAGES
-from .graph_frames import cast_owned, normalize_create_frame
 from .national_frame import UK_NATIONAL_SCHEMA
 
 if TYPE_CHECKING:
@@ -243,6 +257,7 @@ _STAGE_MODULES = {
     "uc_take_up": "uc_take_up",
     "uc_legacy_closure_take_up": "legacy_closure_take_up",
     "pension_credit_take_up": "pension_credit_take_up",
+    "tv_licence_holding": "tv_licence_holding",
     "child_benefit_take_up": "child_benefit_take_up",
     "carers_allowance_take_up": "carers_allowance_take_up",
     "uc_deduction_attributes": "uc_deduction_attributes",
@@ -266,15 +281,17 @@ _STAGE_MODULES = {
 }
 
 # What every stage that calls the engine computes through: the adapter, which
-# runs a call whose frame carries several clones one clone at a time, and the
+# runs a call whose frame carries several clones one clone at a time, the
 # shared engine-block machinery with the UK declaration it judges each batch
-# against (microcosm#931). An edit to any of them moves the hash of every such
-# stage; test_uk_graph derives the stages from their engine calls and from
-# their transforms' engine parameter. Every stage also hashes the adapter
-# beside national_frame (_implementation_hash).
+# against (microcosm#931), and the shared functions through which that
+# machinery releases each batch's simulation (engine_release). An edit to any
+# of them moves the hash of every such stage; test_uk_graph derives the stages
+# from their engine calls and from their transforms' engine parameter. Every
+# stage also hashes the adapter beside national_frame (_implementation_hash).
 _ENGINE_MODULES = (
     uk_engine_adapter,
     engine_population,
+    engine_release,
     uk_engine_population_declaration,
 )
 # What else the injected engine computes through when those stages call it:
@@ -314,16 +331,22 @@ _ENGINE_STAGE_MODULES = (*_ENGINE_MODULES, *_ENGINE_COMPUTE_MODULES)
 # it against the pinned chronicle feed and the feed's accepted schema epochs.
 _FEED_FACT_MODULES = (ledger_fact_vendoring, chronicle_feed, chronicle_epoch)
 # A pinned source tab is read through frs_spine's tab reader, which checks the
-# tab's digest through trace.
-_PINNED_TAB_MODULES = (frs_spine, weekly_annualisation, trace)
+# tab's size and digest, and reads a tab's named columns, through
+# pinned_inputs.
+_PINNED_TAB_MODULES = (frs_spine, weekly_annualisation, pinned_inputs)
 # A stage that reads raw FRS tabs reads each pooled FRS year through
 # frs_pool's per-year transforms (microcosm#1765).
 _FRS_YEAR_MODULES = (frs_pool,)
 # The QRF donor stages fit and draw through microcosm.fit's regime-gated QRF,
-# which resolves its fit columns and weights through fit.model. The
-# categorical fitters resolve theirs through fit.model too, and their held-out
-# scores and folds use the QRF's gate calibration and folds (microcosm#931).
-_QRF_MODULES = (fit_qrf, fit_model)
+# which resolves its fit columns and weights through fit.model, and whose sign
+# gate boosts with fit.categorical's shared classifier settings
+# (microcosm#2180). The categorical fitters resolve theirs through fit.model
+# too, and their held-out scores and folds use the QRF's gate calibration and
+# folds (microcosm#931).
+_QRF_MODULES = (fit_qrf, fit_model, fit_categorical)
+#: A donor's aging to the build year: the UK plan resolver, the shared plan
+#: reader and the shared kernel (microcosm#1248).
+_DONOR_AGING_MODULES = (uk_donor_aging, donor_aging_declaration, shared_donor_aging)
 
 _STAGE_HELPER_MODULES = {
     # The three FRS draw stages' receipts measure their take-up flags through
@@ -344,13 +367,7 @@ _STAGE_HELPER_MODULES = {
         take_up_contract,
         stochastic_assignment,
     ),
-    "frs_household_draws": (
-        dfe_spring_term,
-        frs_take_up,
-        receipt_counts,
-        take_up_contract,
-        stochastic_assignment,
-    ),
+    "frs_household_draws": (stochastic_assignment,),
     # The FRS stages that read raw tabs, normalise their ids through frs_spine
     # and mint a pooled older year's ids in the copy-id table's vintage field
     # (microcosm#1765); the employment stage maps occupations to the shared codes, and
@@ -594,10 +611,14 @@ _STAGE_HELPER_MODULES = {
     # annuity_trust_column, as the root does (microcosm#931, ruled 9 Nov
     # (late)). It takes the carer link again on the copies by frs_disability's
     # rule, whose outside carers are placed through Carer's Allowance's
-    # balanced positions (microcosm#1095, A3).
+    # balanced positions (microcosm#1095, A3). Its income uprating reads the
+    # engine's indices through the UK donor-aging resolver's reader and growth
+    # check, whose refusal is the shared kernel's error.
     "hmrc_spi_income_spine": (
         spi_income,
         spi_rank_transport,
+        uk_donor_aging,
+        shared_donor_aging,
         annuity_trust_column,
         carers_allowance_take_up,
         copy_id_table,
@@ -628,8 +649,8 @@ _STAGE_HELPER_MODULES = {
     # support stages mint through the support channel's clone helper, and the
     # high-value split weighs its copies through the CGT split's exact-total
     # correction (microcosm#931). The executor reads each id-offset stage's
-    # declared radix from the table too. The root reads its tabs through
-    # trace's digest, ages people by birth month, caps pension contributions
+    # declared radix from the table too. The root checks its tabs through
+    # pinned_inputs, ages people by birth month, caps pension contributions
     # with their receipt, and codes council tax bands in the shared band order
     # (microcosm#931). It writes the annuity and trust descriptor under the
     # name annuity_trust_column holds (microcosm#931, ruled 9 Nov (late)), and
@@ -652,7 +673,7 @@ _STAGE_HELPER_MODULES = {
         geography_constants,
         pension_coherence,
         receipt_counts,
-        trace,
+        pinned_inputs,
         stochastic_assignment,
     ),
     # The support channel draws its keyed share and bounds its zero-weight
@@ -669,7 +690,9 @@ _STAGE_HELPER_MODULES = {
         stochastic_assignment,
     ),
     # The band donors read HMRC's ITL band taxpayers as vendored facts and the
-    # donors' age model through spi_income (microcosm#931).
+    # donors' age model through spi_income (microcosm#931), and share each
+    # band's carriers over the region-tier areas geography_constants names
+    # (microcosm#1879).
     "spi_income_band_donors": (
         support_channel_names,
         float_tolerance,
@@ -677,6 +700,7 @@ _STAGE_HELPER_MODULES = {
         copy_id_table,
         *_FEED_FACT_MODULES,
         frs_take_up,
+        geography_constants,
         spi_income,
         frame_materialize,
         stochastic_assignment,
@@ -693,8 +717,11 @@ _STAGE_HELPER_MODULES = {
     # the fuel-relief flag re-run; and it rescales their council tax through
     # spine_council_tax at council_tax_band_d's Band D, Scotland's a vendored
     # fact checked against the pinned feed (María's ruling of 2026-11-25).
-    # A copy whose constituency changed reads its home again through
-    # area_home_values, under regional_uprating's factor (microcosm#1815).
+    # A copy whose key changed reads its home again through area_home_values,
+    # under regional_uprating's factor (microcosm#1815), off the cells
+    # stock_cells loads (microcosm#1521), whose loader checks each cell's
+    # pooling levels against the ladder stock_cell_declarations declares
+    # through cell_pooling.
     "high_value_home_support": (
         *_ENGINE_STAGE_MODULES,
         area_home_values,
@@ -721,7 +748,12 @@ _STAGE_HELPER_MODULES = {
         spi_support,
         spine_council_tax,
         spine_geography,
+        stock_cells,
+        stock_cell_declarations,
+        cell_pooling,
         tenure_constants,
+        derived_resource,
+        weighted_quantiles,
         *_FEED_FACT_MODULES,
         graph_canonical,
         graph_randomness,
@@ -751,12 +783,18 @@ _STAGE_HELPER_MODULES = {
         target_materialization,
         stochastic_assignment,
     ),
+    # The clone's prior and the anchor band carriers on the CGT income proxy,
+    # whose trading profit counts after the losses brought forward through
+    # hmrc_income's declared term, which target_materialization evaluates
+    # (microcosm#1095, microcosm#1879).
     "cgt_incidence_clone": (
         rowwise_geography,
         copy_id_table,
         advani_summers,
         cgt_imputation,
+        hmrc_income,
         spi_support,
+        target_materialization,
         stochastic_assignment,
     ),
     "cgt_incidence_anchor": (
@@ -765,6 +803,8 @@ _STAGE_HELPER_MODULES = {
         advani_summers,
         cgt_imputation,
         hmrc_capital_gains,
+        hmrc_income,
+        target_materialization,
         stochastic_assignment,
     ),
     "cgt_residential_split": (
@@ -828,7 +868,13 @@ _STAGE_HELPER_MODULES = {
     # name the HBAI income predictor. The WAS stage, and the LISA, bus, LCFS,
     # ETB, landlord, reporter and housing stages below, fit through the QRF
     # modules (microcosm#931). The WAS stage reads its main residences off each
-    # owner's constituency where its declaration asks (area_home_values): it
+    # owner's (MSOA, council tax band) cell, else its constituency, where its
+    # declaration asks (area_home_values; the cells since microcosm#1521): it
+    # reads the cells through stock_cells, whose loader checks their knots
+    # (weighted_quantiles), checks each cell's pooling levels against the
+    # ladder stock_cell_declarations declares through cell_pooling and digests
+    # the block (derived_resource), takes the band flag's name from
+    # frs_area_draw_columns, and
     # ranks owners and reads the knots through property_localisation, whose
     # owners are the tenure map's and whose keyed uniforms are
     # microcosm.graph's, which encodes each draw's coordinates as canonical
@@ -836,11 +882,17 @@ _STAGE_HELPER_MODULES = {
     # regions from the FRS region map, and counts its evidence in true source
     # households, as its donor-range cap counts the sources it adjusts; so it
     # and the LISA stage, which binds it, are counting stages (microcosm#931).
+    # Its donor is aged to the build year on its declared plan, whose resolver
+    # reads vendored indices as feed-pinned ledger facts.
     "was_wealth": (
         *_ENGINE_STAGE_MODULES,
         *_PINNED_TAB_MODULES,
         *_QRF_MODULES,
+        *_DONOR_AGING_MODULES,
+        *_FEED_FACT_MODULES,
         area_home_values,
+        derived_resource,
+        frs_area_draw_columns,
         frs_brma,
         gates,
         household_income,
@@ -848,8 +900,12 @@ _STAGE_HELPER_MODULES = {
         qrf_gates,
         regional_uprating,
         rowwise_geography,
+        stock_cells,
+        stock_cell_declarations,
+        cell_pooling,
         support_clip,
         tenure_constants,
+        weighted_quantiles,
         uc_relationships,
         graph_randomness,
         graph_canonical,
@@ -865,6 +921,7 @@ _STAGE_HELPER_MODULES = {
         *_PINNED_TAB_MODULES,
         *_FEED_FACT_MODULES,
         *_QRF_MODULES,
+        *_DONOR_AGING_MODULES,
         frs_brma,
         gates,
         household_income,
@@ -878,11 +935,14 @@ _STAGE_HELPER_MODULES = {
     # and the support channel's names (microcosm#1106); the loader checks the
     # feed, the preparation reads the donors' age model over the take-up
     # population and uprates savings income, and the fits record their weight
-    # kinds (microcosm#931).
+    # kinds (microcosm#931). The income stage's uprating reads the engine's
+    # indices through the UK donor-aging resolver, as that stage's does.
     "property_components": (
         hmrc_property_rental,
         spi_income,
         spi_support,
+        uk_donor_aging,
+        shared_donor_aging,
         *_FEED_FACT_MODULES,
         *_QRF_MODULES,
         frs_take_up,
@@ -892,10 +952,21 @@ _STAGE_HELPER_MODULES = {
     ),
     # The purchases read the vendored HMRC Stamp Tax rows through the feed-pinned
     # reader and mark SDLT's regions from the FRS region map (microcosm#1095).
+    # The main home's rates are purchase_probability's, fitted through the
+    # shared margin_rates on the owners property_localisation marks from
+    # tenure_constants; the two flags' take-up signal receipt is frs_take_up's
+    # (microcosm#1521).
     "property_purchases": (
         *_FEED_FACT_MODULES,
         rowwise_geography,
         stochastic_assignment,
+        purchase_probability,
+        margin_rates,
+        property_localisation,
+        tenure_constants,
+        dfe_spring_term,
+        frs_take_up,
+        take_up_contract,
     ),
     # The bus travel donors also read published car availability as vendored
     # facts, and the recipients' HBAI gross income (microcosm#931).
@@ -913,8 +984,9 @@ _STAGE_HELPER_MODULES = {
     ),
     # The energy level and prices are energy_pricing's (microcosm#1418): a
     # code-only change to them must re-key the stage (the independent review
-    # of microcosm#1420, finding 5). The LCFS and ETB donors are uprated
-    # through donor_uprating on vendored indices, the recipients' household
+    # of microcosm#1420, finding 5). The LCFS and ETB donors are aged through
+    # their declared plans on the engine's and vendored indices, the
+    # recipients' household
     # income and family roles are predictors, and bus fares are priced over
     # calendar and fiscal-year windows; the LCFS stage also rakes its energy,
     # assigns car attributes, tops up gambling and reads the DfT boardings of
@@ -928,7 +1000,7 @@ _STAGE_HELPER_MODULES = {
         *_FEED_FACT_MODULES,
         *_QRF_MODULES,
         bus_fare_pricing,
-        donor_uprating,
+        *_DONOR_AGING_MODULES,
         fit_donors,
         gambling_participation,
         gates,
@@ -946,7 +1018,7 @@ _STAGE_HELPER_MODULES = {
         *_PINNED_TAB_MODULES,
         *_FEED_FACT_MODULES,
         *_QRF_MODULES,
-        donor_uprating,
+        *_DONOR_AGING_MODULES,
         gates,
         household_income,
         support_clip,
@@ -962,7 +1034,7 @@ _STAGE_HELPER_MODULES = {
         *_QRF_MODULES,
         bus_fare_pricing,
         bus_support_pricing,
-        donor_uprating,
+        *_DONOR_AGING_MODULES,
         energy_pricing,
         etb_vat,
         gates,
@@ -1079,6 +1151,18 @@ _STAGE_HELPER_MODULES = {
         take_up_contract,
         stochastic_assignment,
     ),
+    # The TV licence draw reads the engine's free licence share and HBAI
+    # income through the adapter, ranks its receipt's deciles by the shared
+    # household income helpers and levels the LCFS gate's probability through
+    # logit_level to the BBC rates it reads from the take-up contract
+    # (microcosm#2040).
+    "tv_licence_holding": (
+        *_ENGINE_STAGE_MODULES,
+        household_income,
+        logit_level,
+        take_up_contract,
+        stochastic_assignment,
+    ),
     # The Child Benefit redraw shares the weight mapping and the adapter, and
     # reads the vendored Child Benefit statistics; its receipt counts the
     # eligible child rows among geographic clone 0's rows, read through
@@ -1180,8 +1264,9 @@ _STAGE_HELPER_MODULES = {
         stochastic_assignment,
     ),
     # The company cars read their carriers' names and codes from frs_spine,
-    # HMRC's company car tables through their typed loader, the engine's CPI
-    # index and contribution cap, the SPI channel's EPB and tape-row flag, and
+    # HMRC's company car tables through their typed loader, the engine's
+    # contribution cap, the donor's declared aging on the engine's CPI index,
+    # the SPI channel's EPB and tape-row flag, and
     # price the cars twice through the engine adapter; their draws are keyed on
     # identity, and their receipts' support is rounded
     # (PolicyEngine/uk-autumn-budget-dashboard-2026#316). The loader checks the
@@ -1194,8 +1279,9 @@ _STAGE_HELPER_MODULES = {
         receipt_counts,
         spi_income,
         spi_support,
-        trace,
+        pinned_inputs,
         *_FEED_FACT_MODULES,
+        *_DONOR_AGING_MODULES,
         stochastic_assignment,
         *_ENGINE_STAGE_MODULES,
     ),
@@ -1230,9 +1316,10 @@ _STAGE_HELPER_MODULES = {
     # The sub-major draw fits and scores through microcosm.fit's categorical
     # classifier and held-out scores, reads the shared occupation codes, and
     # counts its receipt's support by the shared disclosure rules
-    # (microcosm#1490); it reads its donor tab through trace's digest and
-    # records its fit's weight kind, and its classifier and held-out scores
-    # compute through the QRF modules (microcosm#931).
+    # (microcosm#1490); it reads its donor tab's named columns through
+    # frs_spine's tab reader and pinned_inputs, records its fit's weight
+    # kind, and its classifier and held-out scores compute through the QRF
+    # modules (microcosm#931).
     "aps_occupation": (
         fit_categorical,
         fit_held_out,
@@ -1240,7 +1327,8 @@ _STAGE_HELPER_MODULES = {
         occupation_constants,
         receipt_counts,
         gates,
-        trace,
+        frs_spine,
+        pinned_inputs,
         stochastic_assignment,
     ),
 }
@@ -1268,7 +1356,6 @@ _COUNTING_STAGES = frozenset(
         "frs_spine",
         "frs_take_up",
         "frs_person_draws",
-        "frs_household_draws",
         # The council-tax stage's module counts its bill provenance's receipt
         # in true source households (microcosm#931), and the Scottish level,
         # in the same module, bands its households (microcosm#1765).
@@ -1319,6 +1406,7 @@ _COUNTING_STAGES = frozenset(
         "uc_take_up",
         "uc_legacy_closure_take_up",
         "pension_credit_take_up",
+        "tv_licence_holding",
         "child_benefit_take_up",
         "salary_sacrifice",
         "carers_allowance_take_up",
@@ -1395,10 +1483,10 @@ def _implementation_hash(kernel: object, stage: str, transform: object | None) -
     # the time period of their frames through it (microcosm#931). It stamps
     # each frame it builds with the engine adapter's ISA income contract and
     # savings income projection, so every kernel hashes the adapter with it.
-    # Every kernel casts the cells it owns, and the root normalises the frame
-    # it creates, through graph_frames. Every stage builds its frame from one
-    # copy of each input table (_minimal_frame, through table_copies,
-    # microcosm#1746).
+    # Every kernel casts the cells it owns, and the root builds the frame it
+    # creates, through graph_frames. Every stage builds its frame from one
+    # copy of each input table (_minimal_frame), and the root's frame is one
+    # copy of the tables it loads, both through table_copies (microcosm#1746).
     dependencies = getattr(transform, "graph_implementation_dependencies", None)
     return source_hash(
         type(kernel),
@@ -1735,6 +1823,7 @@ def _fixture_implementations(source: Path) -> Mapping[str, object]:
     from .student_loans import UKStudentLoansStageTransform
     from .take_up_contract import load_uk_take_up_contract
     from .trading_allowance_receipts import UKTradingAllowanceReceiptsStageTransform
+    from .tv_licence_holding import UKTVLicenceHoldingStageTransform
     from .uc_capital_coherence import UKUCCapitalCoherenceStageTransform
     from .uc_deduction_attributes import UKUCDeductionAttributesStageTransform
     from .uc_housing_costs_claim import UKUCHousingCostsClaimStageTransform
@@ -1868,7 +1957,7 @@ def _fixture_implementations(source: Path) -> Mapping[str, object]:
                 contract=contract, stage=stages["frs_person_draws"]
             ),
             "frs_household_draws": UKFRSHouseholdDrawsStageTransform(
-                contract=contract, stage=stages["frs_household_draws"]
+                stage=stages["frs_household_draws"]
             ),
             "atomic_area_assign": UKAtomicAreaAssignStageTransform(
                 stage=stages["atomic_area_assign"], supports=supports
@@ -2016,6 +2105,9 @@ def _fixture_implementations(source: Path) -> Mapping[str, object]:
             ),
             "pension_credit_take_up": UKPensionCreditTakeUpStageTransform(
                 stage=stages["pension_credit_take_up"], engine=engine
+            ),
+            "tv_licence_holding": UKTVLicenceHoldingStageTransform(
+                stage=stages["tv_licence_holding"], engine=engine
             ),
             "child_benefit_take_up": UKChildBenefitTakeUpStageTransform(
                 stage=stages["child_benefit_take_up"], engine=engine
@@ -2237,18 +2329,6 @@ def _minimal_frame(
     )
 
 
-def _id_index(frame: Frame, entity: str) -> pd.Index:
-    id_column = frame.schema.entity_id_column(entity)
-    return pd.Index(frame.table(entity)[id_column].to_numpy(copy=True), name=id_column)
-
-
-def _owned_series(frame: Frame, entity: str, column: str, dtype: str) -> pd.Series:
-    values = cast_owned(frame.table(entity)[column].copy(deep=True), dtype)
-    values.index = _id_index(frame, entity)
-    values.name = column
-    return values
-
-
 class UKCreateKernel(KernelBase):
     """Load fixture CSV tables or invoke the bound FRS root transform."""
 
@@ -2282,7 +2362,14 @@ class UKCreateKernel(KernelBase):
                 f"The UK root transform returned {type(frame).__name__}, not Frame."
             )
         return KernelResult(
-            frame=normalize_create_frame(frame, context),
+            frame=created_frame(
+                frame,
+                context.node.outputs,
+                metadata={
+                    **frame.metadata,
+                    "time_period": str(context.params.get("time_period", "2024")),
+                },
+            ),
             artifacts=_stage_artifacts(
                 "frs_spine",
                 self.transform,
@@ -2391,7 +2478,7 @@ class UKStageKernel(KernelBase):
                 f"UK stage {self.stage!r} returned {type(after).__name__}, not Frame."
             )
         columns = {
-            (owned.entity, owned.column): _owned_series(
+            (owned.entity, owned.column): owned_column(
                 after, owned.entity, owned.column, owned.dtype
             )
             for owned in context.node.outputs
@@ -2601,7 +2688,7 @@ class UKExpandStageKernel(KernelBase):
             )
         columns: dict[tuple[str, str], pd.Series] = {}
         for entity, column, dtype in cells:
-            columns[(entity, column)] = _owned_series(after, entity, column, dtype)
+            columns[(entity, column)] = owned_column(after, entity, column, dtype)
         weight_entity = str(context.params["expand_weight_entity"])
         after_weights = after.weights_for(weight_entity)
         declared_kind = WeightKind(str(context.params["expand_weight_kind"]))

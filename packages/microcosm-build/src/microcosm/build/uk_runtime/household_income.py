@@ -19,6 +19,7 @@ indirect taxes and keeps the in-kind spending.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -123,3 +124,28 @@ def etb_disposable_income(
         household_level(frame, engine, variable, materialized[variable])
         for variable in UK_ETB_DIRECT_TAXES
     )
+
+
+def income_tenths(
+    income: Sequence[float], equivalisation: Sequence[float], weights: Sequence[float]
+) -> np.ndarray:
+    """Each household's weighted tenth of equivalised income, 1 (lowest) to 10.
+
+    The LCFS consumption stage's decile fit and the TV licence receipt rank
+    households by it (microcosm#2040).
+    """
+
+    scale = np.asarray(equivalisation, dtype=float)
+    if not bool(np.all(scale > 0)):
+        raise ValueError("Every household needs a positive equivalence scale.")
+    equivalised = np.asarray(income, dtype=float) / scale
+    weight = np.asarray(weights, dtype=float)
+    order = np.argsort(equivalised, kind="stable")
+    cumulative = np.cumsum(weight[order]) / weight.sum()
+    cuts = equivalised[order][
+        np.minimum(
+            np.searchsorted(cumulative, np.arange(1, 10) / 10.0, side="left"),
+            len(order) - 1,
+        )
+    ]
+    return np.searchsorted(cuts, equivalised, side="left") + 1

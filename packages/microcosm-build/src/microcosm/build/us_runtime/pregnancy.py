@@ -51,7 +51,11 @@ from microcosm.build.source_runtime import (
     run_source_stage,
 )
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -84,11 +88,6 @@ US_PREGNANCY_REQUIRED_SOURCE_COLUMNS: tuple[str, ...] = (
 _FEMALE_SEX_CODE = 2
 _CHILDBEARING_AGE_RANGE = (15, 44)
 _PERSON_SOURCE_ID_COLUMN = "person_source_id"
-
-#: Weighted share of all persons flagged pregnant must land in this band.
-#: Expected ≈ rate (4.1%) x the female-15-44 share of the population
-#: (~19%) ≈ 0.8%; the band brackets that with room for weighting.
-_PREGNANT_SHARE_BAND = (0.002, 0.02)
 
 _PERSON_WEIGHT_COLUMN = "person_weight"
 
@@ -314,7 +313,7 @@ def derive_us_pregnancy_from_manifest(
     low, high = _CHILDBEARING_AGE_RANGE
     eligible = ((sex == _FEMALE_SEX_CODE) & (age >= low) & (age <= high)).to_numpy()
     draws = _stable_person_draws(frame, seed=context.config.seed)
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     result[US_PREGNANCY_OUTPUT_COLUMN] = eligible & (draws < rate)
     return result
 
@@ -329,6 +328,7 @@ def _pregnancy_carries_signal(person: pd.DataFrame) -> bool:
     return person[US_PREGNANCY_OUTPUT_COLUMN].dropna().nunique() > 1
 
 
+@fragmentation_warnings_silenced()
 def with_us_pregnancy_inputs(frame: Frame, *, seed: int, time_period: int) -> Frame:
     """Run the ``pregnancy`` manifest stage over a US frame.
 
@@ -366,7 +366,7 @@ def with_us_pregnancy_inputs(frame: Frame, *, seed: int, time_period: int) -> Fr
         if carries_signal:
             return frame
 
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     output = run_source_stage(
         us_pregnancy_stage_spec(),
@@ -383,26 +383,25 @@ def with_us_pregnancy_inputs(frame: Frame, *, seed: int, time_period: int) -> Fr
             f"{US_PREGNANCY_OUTPUT_COLUMN!r}."
         )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"][US_PREGNANCY_OUTPUT_COLUMN] = aligned[
-        US_PREGNANCY_OUTPUT_COLUMN
-    ].to_numpy(dtype=bool)
+    result = frame.with_columns(
+        "person",
+        **{
+            US_PREGNANCY_OUTPUT_COLUMN: aligned[US_PREGNANCY_OUTPUT_COLUMN].to_numpy(
+                dtype=bool
+            )
+        },
+    )
     _require_valid_pregnancy_structure(
-        tables["person"],
+        result.table("person"),
         boundary="US pregnancy stage output",
         require_complete=True,
     )
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return result
 
 
-def us_pregnancy_summary(frame: Frame) -> dict[str, object]:
+def us_pregnancy_summary(
+    frame: Frame, *, pregnant_share_band: tuple[float, float]
+) -> dict[str, object]:
     """Weighted pregnancy-share summary for gates and release manifests."""
 
     person = frame.table("person")
@@ -414,13 +413,19 @@ def us_pregnancy_summary(frame: Frame) -> dict[str, object]:
     )
     return {
         "pregnant_share": pregnant_share,
-        "pregnant_share_band": list(_PREGNANT_SHARE_BAND),
+        "pregnant_share_band": list(pregnant_share_band),
         "unique_count": int(person[US_PREGNANCY_OUTPUT_COLUMN].dropna().nunique()),
         **_pregnancy_structural_counts(person),
     }
 
 
-def us_pregnancy_signal_gate(frame: Frame) -> GateResult:
+# The gate takes ``pregnant_share_band`` from its entry in us/checks.json.
+# Weighted share of all persons flagged pregnant must land in this band.
+# Expected ≈ rate (4.1%) x the female-15-44 share of the population
+# (~19%) ≈ 0.8%; the band brackets that with room for weighting.
+def us_pregnancy_signal_gate(
+    frame: Frame, *, pregnant_share_band: tuple[float, float]
+) -> GateResult:
     """Require the pregnancy surface to carry a plausible seeded share.
 
     Fails when the column is missing or constant, or when the weighted
@@ -439,7 +444,7 @@ def us_pregnancy_signal_gate(frame: Frame) -> GateResult:
 
     failures: list[str] = []
     try:
-        summary = us_pregnancy_summary(frame)
+        summary = us_pregnancy_summary(frame, pregnant_share_band=pregnant_share_band)
     except SourceRuntimeError as exc:
         return GateResult(
             name="pregnancy_signal",
@@ -453,7 +458,7 @@ def us_pregnancy_signal_gate(frame: Frame) -> GateResult:
             "value) — the pregnancy surface carries no signal."
         )
     share = float(summary["pregnant_share"])
-    low, high = _PREGNANT_SHARE_BAND
+    low, high = pregnant_share_band
     if not (low <= share <= high):
         failures.append(
             f"pregnant share {share:.4f} outside plausibility band [{low}, {high}]."

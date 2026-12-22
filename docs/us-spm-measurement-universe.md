@@ -30,11 +30,28 @@ the public ACS PUMS cannot distinguish noninstitutional group quarters, so the
 ACS SPM sample is limited to people living in households, and Microcosm's ACS
 spine inherits exactly that limitation. The ASEC ruling is the opposite shape:
 the CPS ASEC sample frame already equals the CPS SPM universe, so there is no
-ASEC record outside it to declare. The ASEC ruling is therefore made at the
-spine rather than per record, and it carries its own refusal — if a frame ever
-arrives carrying an ASEC household record-type field, the producer refuses
-rather than applying a ruling that was made on the premise that no such field
-is read.
+ASEC record outside it to declare. The ASEC ruling applies to the whole spine.
+
+When every ASEC source year supplies the household field `HRHTYPE`, the base
+carries it through. If no year supplies it, the base builds without it. The
+pool refuses mixed coverage. Codes 1–8 identify housing units and 9 and 10
+identify group quarters. Both belong to the CPS SPM sample.
+
+The classifier validates `HRHTYPE` separately from the SPM ruling. When the
+household column is present, each ASEC value must equal an integer from 1 to 10
+exactly, and every other row must be null. Each ACS household must have a
+`TYPEHUGQ` code equal to 1, 2 or 3 exactly, with nulls on every other row.
+When a survey has no households in the frame, the classifier accepts an
+all-null household column for that survey's code in any dtype. It rejects
+`HRHTYPE` on the person table even when every value is null.
+
+The ASEC pool checks `HRHTYPE` and the classifier checks both codes using
+the same storage rule. Integer and floating-point columns pass, including
+NumPy, nullable and Arrow types. An `object` column also passes when every
+non-missing value is a Python or NumPy integer or float. Stacked pools use
+this storage because they pad each survey's code with `None` on the other
+survey's rows. Booleans, text, `Decimal` values, complex numbers, dates and
+durations cannot supply codes.
 
 `UNRESOLVED` is the engine's *absence* sentinel, not a producer value. A
 producer that cannot decide refuses.
@@ -71,16 +88,26 @@ Every refusal is a named, fail-closed `ValueError`:
 | --- | --- |
 | `SPM_UNIVERSE_COLUMN_EXISTS` | any entity table already carries a declaration |
 | `SPM_UNIVERSE_UNDECLARED_SPINE` | a provenance channel with no universe ruling, an untagged frame with no caller declaration, or a caller declaration over a frame that already declares |
-| `SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND` | an ACS household whose `TYPEHUGQ` ∉ {1, 2, 3}, missing included |
-| `SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND` | a non-ACS household carrying an ACS record type |
+| `SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND` | an ACS household with missing or invalid `TYPEHUGQ` (allowed codes 1–3), or an ASEC household with missing or invalid `HRHTYPE` when the column is present |
+| `SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND` | any non-null `TYPEHUGQ` on a non-ACS household, a non-null `HRHTYPE` on a non-ASEC household, or an `HRHTYPE` column on the person table |
+| `SPM_UNIVERSE_DUPLICATE_HOUSEHOLD_KIND_COLUMN` | duplicate `TYPEHUGQ` or `HRHTYPE` columns on the household or person table |
+| `SPM_UNIVERSE_MISSING_HOUSEHOLD_ID` | a household row has a missing id or a person row has a missing household membership id |
+| `SPM_UNIVERSE_CONFLICTING_HOUSEHOLD_KIND` | repeated rows for one ASEC household id carry different `HRHTYPE` codes |
 | `SPM_UNIVERSE_MIXED_HOUSEHOLD` | one household id resolving to more than one kind |
 | `SPM_UNIVERSE_GQ_MULTI_PERSON` | an ACS group-quarters placeholder with more than one native person |
 | `SPM_UNIVERSE_ORPHAN_MEMBER` | a membership id matching no owning entity row |
 | `SPM_UNIVERSE_EMPTY_UNIT` | an SPM unit with no member |
 | `SPM_UNIVERSE_UNIT_SPANS_KINDS` | one SPM unit whose members sit in households of different kinds |
 | `SPM_UNIVERSE_DEGRADED_PARTITION` | the ASEC arm's SPM partition is not the native one: `SPM_ID` absent, missing, or not one-to-one with the frame's units per support-clone copy |
-| `SPM_UNIVERSE_ASEC_RECORD_TYPE_UNREVIEWED` | the frame carries an ASEC record-type field the spine-level ruling was not derived against |
+| `SPM_UNIVERSE_ASEC_RECORD_TYPE_UNREVIEWED` | a frame with ASEC people carries `H_TYPE`, `H_HHTYPE`, `HUNITS` or `H_LIVQRT` on the household or person table |
 | `SPM_UNIVERSE_INVALID_CLONE_INDEX` | the person table carries a support-clone index that is missing, non-finite, negative or non-integral, so a row's clone copy is undecidable |
+
+The unreviewed record-type guard checks only those four names. A field name
+outside that list is unguarded by this check.
+
+For `SPM_UNIVERSE_MIXED_HOUSEHOLD` and `SPM_UNIVERSE_UNIT_SPANS_KINDS`, a
+household's kind consists of its source arm and, for ACS, its `TYPEHUGQ`.
+The ASEC housing classification plays no part in either comparison.
 
 `SPM_UNIVERSE_UNIT_SPANS_KINDS` is natively unreachable — ACS group-quarters
 households are one-person placeholders — and earns its keep the moment a

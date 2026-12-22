@@ -447,8 +447,8 @@ the same place.
 `False` by default. The lane passes `True` everywhere it grades: in the donor
 qualifier's signal gate and in `acs_local_esi_premium_signal_gate` and
 `acs_local_esi_premium_anchor_gate`. The staging build calls the two through
-`acs_local_esi_premium_gates`; finalize calls them one by one, each beside its
-entry of the gate battery's shadow. The anchor kernel applies the same rule
+`acs_local_esi_premium_gates`; finalize runs them one by one, each as its own
+stage of `us/checks.json`, which decides them. The anchor kernel applies the same rule
 itself. The donor rows then get the full MEPS-IC recomputation, and the ACS
 rows are compared with them ("What the gates need", under "Gates", has the
 rule and its refusals).
@@ -478,11 +478,11 @@ without refusing it, the failures and every recorded figure agree bit for bit.
   carries them as `esi_premiums_signal` and `esi_premiums_anchor`, each bound
   to the artifact's SHA-256, and either one red fails finalize once the report
   is written. The report's `input_coverage` entry used to be a fixed pass; it
-  now passes only if both gates do. Each gate is also a `us_local` entry of
-  `us/gates.json` (`us_local_esi_premiums_signal`,
-  `us_local_esi_premiums_anchor`), bound to the lane's row-kind gates, so the
-  gate battery's shadow (microcosm#1585 item 11) evaluates it beside today's
-  call and compares the verdicts.
+  now passes only if both gates do. Each gate is an entry of the `local`
+  part of `us/checks.json` (`us_local_esi_premiums_signal`,
+  `us_local_esi_premiums_anchor`), bound to the lane's row-kind gates, and the
+  finalize step's check run (microcosm#2172) evaluates it and decides whether
+  it stops finalize.
 - **Package.** By default, package refuses a report without both verdicts,
   with a verdict bound to other bytes, or with a red verdict, before a
   release directory exists. With `--allow-esi-premium-gaps`, package also
@@ -502,23 +502,13 @@ the ACS rows stay null and `fill_reviewed_nulls` refuses the frame. In
 finalize the flag records a red verdict without failing, and the gate entry
 keeps the failures with `enforced: false`. Package takes a red verdict only as
 that recorded waiver: with the flag it still refuses a red verdict finalize
-enforced. The gate battery's shadow records the waiver on each ESI entry as
-the finalize run that evaluated it had it, so a package run with other flags
-does not rewrite it. Finalize keeps that record beside its shadow
-observations, with the SHA-256 of the gate report bytes that run wrote (null
-if it wrote none), and the shadow attaches the record only to those bytes. It
-compares the digest of the bytes package parsed or, when package stopped
-before it read the report, of the file at the selected path when the stage
-ends. It records the ESI entries' waiver as unknown, with the reason, rather
-than as none when the record names another gate report, names none while a
-gate report exists, or lacks the digest, as older records do; when it cannot
-open or read the file as a waiver record; or when a finalize checkpoint saved
-before finalize kept a record has observations and no record. When the
-record's digest is null and the selected path holds no gate report, the two
-match: the shadow shows the recorded flags on that package run, which package
-refuses ("No gate report") when it reaches that check. The shadow matches
-only the waiver to the report: it reads the latest saved finalize observations,
-whichever gate report package selects. A release that package ships under the
+enforced. Both ESI entries are declared `waivable` in `us/checks.json`, and
+the release tool maps the flag to them: under it the check run records a red
+verdict its gate measured as `failed`, beside the flag, and the step goes on,
+while a gate that could not run still stops it. Each step process applies the
+flags it runs with, so a package run without the flag stops on
+the red verdicts finalize recorded, as its own check of the gate report does.
+A release that package ships under the
 waiver still fails the local-area release contract (`microcosm.data.contract`),
 which accepts only gates that passed. A Modal plan can set the waiver for the
 release tool (`allow_esi_premium_gaps`) but not for staging: the staging
@@ -540,7 +530,7 @@ what hold them.
 | `us_esi_premiums_anchor_gate` | release tool, on the calibrated export, for both the dense and the sparse default; ACS local lane, on the staging frame and the calibrated artifact | The column absent or zero-mass is red. The anchor-universe total, recomputed at the release's weights, must be within **5%** of BEA NIPA 7.8 line 17 for the release period. Employed policyholders must carry 80% to 95% of it. On a mixed frame (`allow_transferred_rows=True`) the total adds the transferred column at the source-derived rows' employed share, and the transferred rows' column per unit of household mass must stay within 0.8 to 1.25 times the source-derived rows'. |
 | `us_release_input_coverage_gate` | release tool | The input is `required` with no reviewed exclusion, so an export that drops or flattens it fails. |
 | `assert_required_us_release_source_columns` | the L0/refit export (`l0_refit_export.export_us_l0_refit_h5`, run by `tools/export_us_l0_refit_h5.py`), unless `--allow-missing-source-columns` is passed | The column must be present and non-constant. |
-| reform-coverage smoke | release tool, on the written file | Neutralizing the employer premium must lower `cbo_household_market_income` by at least $500B. |
+| reform-coverage smoke (a diagnostic, microcosm#2088) | release tool, on the written file | Neutralizing the employer premium should lower `cbo_household_market_income` by at least $500B. A smaller effect is listed in `reform_coverage_smoke.json` and stops nothing. |
 
 What the gates need, and what they do not catch:
 

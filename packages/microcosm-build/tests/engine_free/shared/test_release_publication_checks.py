@@ -28,9 +28,9 @@ import pytest
 from microcosm_emitter_interface import PromoteBuild, PublishRelease
 
 from microcosm.build import release_publication, release_simulation
+from microcosm.data.build_folder_manifests import git_blob_sha1
 from microcosm.data.compatibility_recertification import (
     RECERTIFICATION_RELEASE_TYPE,
-    git_blob_sha1,
 )
 from microcosm.data.release import BuildFolderFile, BuildFolderRelease
 from microcosm.data.releases_record import parse_releases_record
@@ -44,7 +44,9 @@ REPOSITORY = "policyengine/populace-us"
 #: A US release the dataset registry names, so promotion checks it by loading.
 REGISTRY_RELEASE = "microcosm-us-2024-national"
 #: A US release the registry does not name, so promotion reads releases.json.
-OTHER_RELEASE = "microcosm-us-2024-local"
+OTHER_RELEASE = "microcosm-us-2024-evidence"
+#: The US local-area release, which the registry names, so promotion loads it.
+US_LOCAL_RELEASE = "microcosm-us-2024-local"
 BE_RELEASE = "microcosm-be-2025-national"
 BUILD = "populace-us-2024-20261208T000000Z"
 PREVIOUS_BUILD = "populace-us-2024-20261101T000000Z"
@@ -507,6 +509,69 @@ def test_a_hash_check_that_could_not_run_says_to_repeat_it_not_to_withdraw(
     assert "nothing is known to differ" in outcome.explanation()
 
 
+class _CheckRanError(ValueError):
+    """Raised by a check that must not run for the build under test."""
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [(), ("--preflight-only",), ("--make-current",)],
+    ids=["publish", "preflight", "make-current"],
+)
+def test_publication_refuses_compatibility_recertification(
+    tmp_path, monkeypatch, capsys, arguments
+) -> None:
+    """Microcosm no longer publishes US compatibility recertifications:
+    policyengine.py's compatibility check replaces them. The command and
+    ``publish_release_build`` refuse one before any check runs, say what
+    replaces it, and reach neither the Hub nor an emitter."""
+    release_dir = _release_dir(tmp_path, release_type=RECERTIFICATION_RELEASE_TYPE)
+    checks_run: list[str] = []
+
+    def must_not_run(name):
+        def check(*_args, **_kwargs):
+            checks_run.append(name)
+            raise _CheckRanError(f"{name} ran for a compatibility recertification")
+
+        return check
+
+    for name in (
+        "build_folder_identity",
+        "_refuse_pointer_files",
+        "complete_build_checks_at_upload",
+        "prepare_build_folder_release",
+        "_hub_api",
+        "_repository_files",
+        "_start_release_emitter",
+    ):
+        monkeypatch.setattr(release_publication, name, must_not_run(name))
+    environment = FakeEnvironment().install(monkeypatch)
+
+    exit_code = release_publication.main([str(release_dir), *arguments])
+
+    error_output = capsys.readouterr().err
+    assert exit_code == 1
+    assert "scripts/bundle.py check-compatibility" in error_output
+    assert checks_run == []
+    assert environment.calls == []
+
+    with pytest.raises(ValueError, match="scripts/bundle.py check-compatibility"):
+        release_publication.publish_release_build(
+            release_dir,
+            make_current="--make-current" in arguments,
+            client=_NoEmitter(),
+        )
+    # Without a client the offline refusal runs too; the recertification's
+    # refusal comes before it.
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    with pytest.raises(ValueError, match="scripts/bundle.py check-compatibility"):
+        release_publication.publish_release_build(
+            release_dir, make_current="--make-current" in arguments
+        )
+    assert checks_run == []
+    assert environment.calls == []
+
+
 # --- Promotion ----------------------------------------------------------------
 
 
@@ -607,6 +672,37 @@ def test_a_promoted_registry_release_is_checked_by_loading_it(
     check = json.loads(output.out)["check_after_hand_over"]
     assert check["check"] == "load"
     assert check["passed"] is True
+
+
+def test_a_promoted_us_local_area_build_is_checked_by_loading_it(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """The registry names the US local-area release, so its promotion is
+    checked by loading it with variant ``local``, after the hand-over, not
+    by reading releases.json."""
+    client, _ = _promotion(
+        tmp_path,
+        monkeypatch,
+        US_LOCAL_RELEASE,
+        dataset_role="non_default_local_area",
+        default_datasets={},
+    )
+    environment = FakeEnvironment(loaded=BUILD).install(monkeypatch, client)
+
+    exit_code = release_publication.promote_main([REPOSITORY, US_LOCAL_RELEASE, BUILD])
+
+    output = capsys.readouterr()
+    assert exit_code == 0
+    [load] = environment.loads()
+    assert environment.handed_over_before[-1] == 1
+    arguments = load[load.index(str(release_simulation.SCRIPT)) + 1 :]
+    assert arguments[arguments.index("--country") + 1] == "us"
+    assert arguments[arguments.index("--year") + 1] == "2024"
+    assert arguments[arguments.index("--variant") + 1] == "local"
+    check = json.loads(output.out)["check_after_hand_over"]
+    assert check["check"] == "load"
+    assert check["passed"] is True
+    assert "variant='local'" in check["detail"]
 
 
 def test_a_promotion_load_does_not_return_exits_1_and_says_what_to_do(
@@ -764,7 +860,7 @@ def test_a_releases_json_that_cannot_be_parsed_after_a_promotion_is_a_difference
 def test_a_promotion_without_uv_is_refused_before_it_downloads_its_dataset(
     tmp_path, monkeypatch
 ) -> None:
-    """A US local-area build's dataset is about 10 GB."""
+    """A dataset can be large: about 10 GB for a US local-area build."""
     client, hub = _promotion(tmp_path, monkeypatch, OTHER_RELEASE)
     FakeEnvironment().install(monkeypatch, client)
 
@@ -782,13 +878,14 @@ def test_a_promotion_without_uv_is_refused_before_it_downloads_its_dataset(
     assert client.release_requests == []
 
 
+@pytest.mark.parametrize("release", [REGISTRY_RELEASE, US_LOCAL_RELEASE])
 def test_a_registry_promotion_without_the_load_checks_needs_is_refused_first(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, release
 ) -> None:
     """The load check needs this checkout's project folders and uv; a
     promotion without them is refused before its simulation, which can take
     an hour."""
-    client, _ = _promotion(tmp_path, monkeypatch, REGISTRY_RELEASE)
+    client, _ = _promotion(tmp_path, monkeypatch, release)
     environment = FakeEnvironment().install(monkeypatch, client)
 
     def no_projects():
@@ -797,9 +894,7 @@ def test_a_registry_promotion_without_the_load_checks_needs_is_refused_first(
     monkeypatch.setattr(release_simulation, "microcosm_data_projects", no_projects)
 
     with pytest.raises(ValueError, match="project folder"):
-        release_publication.promote_build(
-            REPOSITORY, REGISTRY_RELEASE, BUILD, client=client
-        )
+        release_publication.promote_build(REPOSITORY, release, BUILD, client=client)
 
     assert environment.calls == []
     assert client.release_requests == []

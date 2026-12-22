@@ -49,7 +49,6 @@ from hypothesis import strategies as st
 
 from microcosm.build.country_spec import GateSelectionSpec
 from microcosm.build.gate_battery import (
-    DEFAULT_REGISTRY,
     FunctionBinding,
     GateOutcome,
     GatePhaseReport,
@@ -94,6 +93,7 @@ from test_support.microcosm_build.transport_graph import (
     with_config,
     write_toy_sources,
 )
+from test_support.microcosm_build.xx_check_bindings import xx_check_bindings
 
 GATE = "toy.gates.terminal"
 _KEY = "c" * 64
@@ -115,7 +115,7 @@ def _outcome(
     entry = GateSelectionSpec(
         id=f"g{index}",
         gate="support",
-        phase="terminal",
+        phase="build.end",
         criticality=criticality,
         population_fact_check=fact_check,
         evidence_absent_blocks=absent_blocks,
@@ -167,7 +167,7 @@ _ENTRIES = st.lists(
 
 def _report(entries) -> GatePhaseReport:
     return GatePhaseReport(
-        phase="terminal",
+        phase="build.end",
         outcomes=tuple(
             _outcome(index, criticality, status, fact_check=fact, absent_blocks=absent)
             for index, (criticality, status, fact, absent) in enumerate(entries)
@@ -323,7 +323,7 @@ def test_kernel_is_a_gate_and_binds_its_registry_into_its_hash() -> None:
         kernel.implementation_hash()
         == GateBatteryKernel(TOY_BINDINGS).implementation_hash()
     )
-    assert GateBatteryKernel(DEFAULT_REGISTRY).implementation_hash() != (
+    assert GateBatteryKernel(xx_check_bindings()).implementation_hash() != (
         kernel.implementation_hash()
     )
     widened = replace(
@@ -358,7 +358,7 @@ def test_binding_fields_defaults_and_reached_modules_enter_the_hash() -> None:
         _other_support_gate.__kwdefaults__ = defaults
 
     # A gate's helpers in other first-party modules are bound too.
-    reached = set(GateBatteryKernel(DEFAULT_REGISTRY)._identity[1])
+    reached = set(GateBatteryKernel(xx_check_bindings())._identity[1])
     assert {"microcosm.build.gates", "microcosm.build.ledger_targets"} <= reached
 
 
@@ -396,6 +396,7 @@ def test_a_binding_mutated_after_construction_refuses_to_run() -> None:
 def test_registration_is_idempotent_for_the_same_binding_objects() -> None:
     registry = KernelRegistry()
     first = register_gate_kernel(registry, TOY_BINDINGS)
+    assert first is registry.get("gates.battery@1")
     assert register_gate_kernel(registry, dict(TOY_BINDINGS)) is first
     rebuilt = {**TOY_BINDINGS, "support": replace(TOY_BINDINGS["support"])}
     with pytest.raises(ValueError, match="already registered"):
@@ -411,8 +412,8 @@ def test_gate_details_must_be_plain_data_and_failure_text_loses_addresses() -> N
         extra=(
             {
                 "id": "toy_floor",
-                "gate": "support",
-                "phase": "terminal",
+                "check": "support",
+                "stage": "build.end",
                 "criticality": "diagnostic",
                 "parameters": {"min_persons": 1},
             },
@@ -451,7 +452,7 @@ def test_gate_details_must_be_plain_data_and_failure_text_loses_addresses() -> N
     assert " at 0x," in outcome.result.details["code"]
 
 
-def _node(gates=None, *, phase="terminal", **params) -> Node:
+def _node(gates=None, *, phase="build.end", **params) -> Node:
     return Node(
         "gate",
         "gates.battery@1",
@@ -517,7 +518,7 @@ def test_frameless_phase_names_its_missing_evidence() -> None:
 def test_configuration_errors_raise_rather_than_return_a_verdict() -> None:
     kernel = GateBatteryKernel(TOY_BINDINGS)
     typo = toy_gates()
-    typo["gates"][0]["parameters"] = {"max_ratoi": 2.0}
+    typo["checks"][0]["parameters"] = {"max_ratoi": 2.0}
     with pytest.raises(ValueError, match="does not route"):
         kernel.run(_context(_node(typo)))
     with pytest.raises(ValueError, match="not in the declared order"):
@@ -586,8 +587,9 @@ def _forged_rows(report: dict, change) -> bytes:
 
 
 def test_decode_refuses_rows_the_battery_could_not_have_written(tmp_path) -> None:
-    sources = write_toy_sources(tmp_path / "src")
-    manifest, store = run_through(tmp_path, sources, DEFAULT_CONFIG, GATE)
+    config = with_config(DEFAULT_CONFIG, gates=toy_gates(max_ratio=1.0))
+    sources = write_toy_sources(tmp_path / "src", config)
+    manifest, store = run_through(tmp_path, sources, config, GATE)
     report = json.loads(
         store.load_bytes(manifest.nodes[GATE].opaque_artifacts["gate_report"])
     )
@@ -600,13 +602,13 @@ def test_decode_refuses_rows_the_battery_could_not_have_written(tmp_path) -> Non
         rows[0]["failures"] = "none"
 
     def unblanked_address(rows):
-        rows[0]["status"] = "failed"
+        assert rows[0]["status"] == "failed"
         rows[0]["failures"] = ["<object object at 0x10f3a2b50>"]
 
     def bad_evidence(rows):
         rows[0]["evidence_sha256"] = "nothex"
 
-    def reason_on_passed(rows):
+    def reason_on_evaluated(rows):
         rows[0]["reason"] = "invented"
 
     def renamed_result(rows):
@@ -617,7 +619,7 @@ def test_decode_refuses_rows_the_battery_could_not_have_written(tmp_path) -> Non
         failures_as_text,
         unblanked_address,
         bad_evidence,
-        reason_on_passed,
+        reason_on_evaluated,
         renamed_result,
     ):
         with pytest.raises(ValueError):
@@ -739,8 +741,8 @@ def _preflight_gates(*, min_persons: int, extra=()) -> dict:
         extra=(
             {
                 "id": "toy_support_floor",
-                "gate": "support",
-                "phase": "preflight",
+                "check": "support",
+                "stage": "build.preflight",
                 "criticality": "release_blocking",
                 "parameters": {"min_persons": min_persons},
             },
@@ -768,7 +770,11 @@ def _preflight_report(gates, **params) -> bytes:
     from test_support.microcosm_build.transport_graph import ENTITIES
 
     node = _node(
-        gates, phase="preflight", entities=ENTITIES, weight_entity="household", **params
+        gates,
+        phase="build.preflight",
+        entities=ENTITIES,
+        weight_entity="household",
+        **params,
     )
     return (
         GateBatteryKernel(TOY_BINDINGS)
@@ -794,7 +800,7 @@ def test_upstream_reports_must_cover_earlier_phases_under_one_manifest_and_postu
             {"preflight": _report_value(passed)},
         )
     )
-    assert decode_gate_report(ok.artifacts["gate_report"]).phase == "terminal"
+    assert decode_gate_report(ok.artifacts["gate_report"]).phase == "build.end"
     # A report from another manifest is refused.
     other = _preflight_report(_preflight_gates(min_persons=2))
     with pytest.raises(ValueError, match="different gate manifest"):
@@ -822,7 +828,7 @@ def test_upstream_reports_must_cover_earlier_phases_under_one_manifest_and_postu
     with pytest.raises(ValueError, match="does not precede"):
         kernel.run(
             _context(
-                _node(gates, phase="preflight", upstream=("later",)),
+                _node(gates, phase="build.preflight", upstream=("later",)),
                 {"later": _report_value(terminal)},
             )
         )
@@ -837,7 +843,7 @@ def test_upstream_must_share_the_manifest_document_not_just_its_policy_hash() ->
 
     lenient = _preflight_gates(min_persons=1000)
     strict = json.loads(json.dumps(lenient))
-    lenient["gates"][-1]["population_fact_check"] = True
+    lenient["checks"][-1]["population_fact_check"] = True
     smoke = _preflight_report(lenient, synthetic_smoke=True)
     assert decode_gate_report(smoke).artifact_permitted is True
     with pytest.raises(ValueError, match="different gate manifest"):
@@ -866,8 +872,8 @@ def test_an_earlier_phase_that_cannot_block_need_not_be_wired() -> None:
         extra=(
             {
                 "id": "toy_support_note",
-                "gate": "support",
-                "phase": "preflight",
+                "check": "support",
+                "stage": "build.preflight",
                 "criticality": "diagnostic",
                 "parameters": {"min_persons": 1000},
             },
@@ -880,8 +886,8 @@ def test_an_earlier_phase_that_cannot_block_need_not_be_wired() -> None:
 def test_a_blocked_upstream_leaves_not_applicable_entries_not_applicable() -> None:
     excused = {
         "id": "toy_excused",
-        "gate": "macro_realism",
-        "phase": "terminal",
+        "check": "macro_realism",
+        "stage": "build.end",
         "criticality": "release_blocking",
         "not_applicable": "Excused for the toy.",
     }
@@ -926,8 +932,8 @@ def test_a_blocked_upstream_leaves_not_applicable_entries_not_applicable() -> No
                     extra=(
                         {
                             "id": "toy_macro",
-                            "gate": "macro_realism",
-                            "phase": "terminal",
+                            "check": "macro_realism",
+                            "stage": "build.end",
                             "criticality": "release_blocking",
                         },
                     )
@@ -1031,8 +1037,8 @@ def test_a_synthetic_smoke_build_records_but_does_not_block_a_fact_check(
 ) -> None:
     fact_check = {
         "id": "toy_population_floor",
-        "gate": "support",
-        "phase": "terminal",
+        "check": "support",
+        "stage": "build.end",
         "criticality": "release_blocking",
         "parameters": {"min_persons": 1000},
         "population_fact_check": True,

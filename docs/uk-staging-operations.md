@@ -208,7 +208,7 @@ A run ends in one of three terminal statuses:
   least 1; `blocking_gate_ids`, empty when the refusal named no gate, never a
   placeholder) and ends with a `blocked` event that also lists the gate statuses
   when the refusing report could be read. A dense build refused at the preflight
-  gates is blocked at phase `preflight`. A block whose details the staging
+  gates is blocked at phase `national.preflight`. A block whose details the staging
   content policy refuses closes the run `failed` with `GATE_BLOCK_UNRECORDED`
   instead, so no run is left `running`;
 - `failed`: the build raised, or returned without a recorded block. `failure`
@@ -239,8 +239,12 @@ published. The two destinations share one run id:
 
 ```text
 policyengine/populace-uk-staging   runs/<run_id>/...          telemetry (above)
-policyengine/populace-uk-private   staged/<run_id>/...        the bundle
+<the release's staged_bundle_repo> staged/<run_id>/...        the bundle
 ```
+
+The bundle's repository is the one the release's dataset registry entry names
+(`DatasetSpec.staged_bundle_repo` in `microcosm.data.registry`); each UK
+release names its own release repository, where UK bundles have always gone.
 
 The bundle is every file `rowwise_candidate_manifest.json` registers under
 `outputs` (the H5, `calibration_diagnostics.json`, the gate report, the CSVs
@@ -324,8 +328,8 @@ Modes follow the staging switch. The default uploads telemetry and the bundle;
 `--staging-local-only` keeps both on disk (the sidecars are still written);
 `--no-staging` disables both and records the opt-out; `--no-staged-dataset`
 runs telemetry alone, with the bundle neither inventoried nor uploaded. The
-repository is `--staged-dataset-repo-id` (environment
-`POPULACE_UK_STAGED_DATASET_REPO_ID`). Because the upload closes a multi-hour
+repository is `--staged-dataset-repo-id`, by default the release's
+`staged_bundle_repo`. Because the upload closes a multi-hour
 run, the command asks its emitter to check the repository before it reads the
 spine (`check_write_access`), and refuses to start a remote dataset stage
 without a running emitter, or without an ambient Hub credential (`HF_TOKEN`)
@@ -411,6 +415,12 @@ uv run python tools/stage_uk_rowwise_candidate.py --run-dir <run directory>
 
 For a national build, `<run directory>` is its build folder (the national
 step's `--out`, which holds `artifacts/`, `build/` and `build_record.json`).
+
+The bundle goes to the `staged_bundle_repo` the dataset registry names for
+the manifest's `release_id`, unless `--repo-id <repository>` names another. A
+manifest with no `release_id`, or one naming no UK release in the registry,
+stops the command before its emitter starts unless `--repo-id` is given, so a
+UK bundle never goes to another country's repository by default.
 
 It starts a short-lived emitter of its own, with only its Hugging Face module,
 and checks write access as a build does. It then works out what to do from the
@@ -559,8 +569,11 @@ Fetch a bundle for a scorecard, an evaluation leg or the
 dashboard's local-directory mode with:
 
 ```bash
-uv run python tools/fetch_uk_staged_dataset.py --run-id <run_id> --dest <dir>
+uv run python tools/fetch_staged_bundle.py --release <release> --run-id <run_id> --dest <dir>
 ```
+
+`--release` reads the repository from the release's `staged_bundle_repo`;
+`--repo-id <repository>` names it directly instead.
 
 Every file is checked against `sha256sums.txt`; `--h5-only` fetches the
 dataset alone. Rollback is configuration-first here too: `--no-staged-dataset`

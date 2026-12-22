@@ -1334,6 +1334,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     release = _load_release()
     from microcosm.build.us_runtime import compile_us_fiscal_target_registry
+    from microcosm.build.us_runtime.battery_bindings import us_declared_thresholds
     from microcosm.build.us_runtime.fsa_student_loan_targets import (
         FSA_TARGET_FAMILY,
         fsa_student_loan_target_receipt,
@@ -1425,7 +1426,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         scf_education_debt_donor=donor,
     )
     del base
-    gate = us_scf_education_debt_signal_gate(frame)
+    gate = us_scf_education_debt_signal_gate(
+        frame, **us_declared_thresholds("us_national_scf_education_debt")
+    )
     _log(f"stage gate passed={gate.passed}")
     frame, engine_adaptation = engine_ready_frame(release, frame)
     _log(f"engine adaptation: {engine_adaptation}")
@@ -1469,8 +1472,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         country="us",
     )
     initial = np.asarray(target_frame.weights_for("household").values, dtype=np.float64)
-    stored_rows = release._stored_target_rows(target_rows)
-    del target_rows
 
     results = {}
     timings = {}
@@ -1502,7 +1503,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             l2_basis=spec.l2_basis,
             target_loss_weights=loss_weights,
             target_loss_cap=release.US_FISCAL_TARGET_LOSS_CAP,
-            target_rows=stored_rows,
+            target_rows=target_rows,
         )
         timings[arm] = time.perf_counter() - t0
         _log(
@@ -1515,7 +1516,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
 
     problem = build_constraint_matrix_from_rows(
-        target_frame, registry_b.to_target_set(), stored_rows
+        target_frame, registry_b.to_target_set(), target_rows
     )
     estimates = {arm: problem.estimates(w) for arm, w in weights.items()}
     specs_by_row = {f"{spec.name}@{spec.period}": spec for spec in registry_b.specs}

@@ -5,7 +5,7 @@ the frozen comparison register **and** the versioned invariant battery passes �
 "machine-checked in one batched pass, and recorded in both manifests". This
 module is the one executor that makes that sentence true the same way for
 every country (microcosm#611): a country declares *which* gates run, *when*,
-and with *what* thresholds as pure data in its ``gates.json``
+and with *what* thresholds as pure data in its ``checks.json``
 (:class:`~microcosm.build.country_spec.GatesManifest`); the battery evaluates
 each phase's gates in one batch, writes the full report **before** any
 blocking decision, and leaves the block itself to a separate call so the
@@ -43,7 +43,10 @@ says whether they stop the build under its posture, and
 :class:`GatePhaseReport`, which :meth:`GateBatteryRun.record_phase` persists
 through the same write-then-block boundary. That keeps fail-fast, gives each
 gate its own stage's evidence, and lets the run's report be assembled at the end
-(microcosm#1585 item 11).
+(microcosm#1585 item 11). A build whose stages run as separate processes
+carries each earlier process's outcomes into the run that records the phases
+(:meth:`GateBatteryRun.carry_outcomes`), which then holds them as it holds the
+outcomes its own stages produced.
 
 The gate *comparisons* stay in :mod:`microcosm.build.gates` — pure functions
 from evidence to :class:`~microcosm.build.gates.GateResult`, shared across
@@ -58,6 +61,7 @@ from __future__ import annotations
 import enum
 import hashlib
 import json
+import math
 import os
 from collections.abc import (
     Callable,
@@ -69,22 +73,22 @@ from collections.abc import (
 )
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Protocol
 
-from microcosm.build.country_spec import CountrySpec, GateSelectionSpec, GatesManifest
-from microcosm.build.gates import (
-    GateResult,
-    column_implication_gate,
-    input_mass_parity_gate,
-    tail_concentration_gate,
-    weights_audit_gate,
+from microcosm.build.country_spec import (
+    CountrySpec,
+    GateSelectionSpec,
+    GatesManifest,
+    SizeDependence,
 )
+from microcosm.build.gates import GateResult
 from microcosm.build.trace import compute_composition_fingerprint
+from microcosm.diagnostics.check_constants import CHECK_FAIL_CLOSED_DETAIL_KEY_SET
 from microcosm.frame import Frame
 
 __all__ = [
     "BlockingMode",
-    "DEFAULT_REGISTRY",
     "EvaluatorBinding",
     "EvidenceContext",
     "FunctionBinding",
@@ -97,22 +101,27 @@ __all__ = [
     "GateOutcome",
     "GatePhaseReport",
     "GateStatus",
+    "ReducedBuild",
     "assemble_phase_report",
     "blocking_outcomes",
     "evaluate_entries",
     "evaluate_phase",
     "gate_phase_report_from_payload",
     "gate_phase_report_payload",
-    "scoped_gate_manifest",
+    "part_manifest",
+    "reduced_build_record",
+    "run_conditions",
 ]
 
 #: Continues the ``terminal_gates.json`` numbering: schema 3 is the UK-only
 #: report the June release shipped (attestation 5); schema 4 is the shared
-#: battery shape with phases and the five-state outcome taxonomy. Attestation
+#: battery shape with phases and the five-state outcome taxonomy; schema 5
+#: names each phase by its ``checks.json`` stage, ``<part>.<step>``
+#: (1.1 · 4), with the report's fields unchanged. Attestation
 #: schema 7 drops the HMAC-SHA256 signature fields of schema 6: a report is
 #: tied to its build by the SHA-256 digests the release manifest and the UK
 #: certification record, so building it needs no signing key.
-GATE_BATTERY_SCHEMA_VERSION = 4
+GATE_BATTERY_SCHEMA_VERSION = 5
 GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
 
@@ -168,6 +177,32 @@ def _json_safe(value: object) -> object:
     return repr(value)
 
 
+def _run_policy_payload(entry: GateSelectionSpec) -> dict[str, object]:
+    """An entry's run policy as the manifest's digests carry it.
+
+    Each key is present only when armed: a declared condition, a waivable
+    entry, a true ``evidence_absent_blocks`` or a declared size dependence
+    must ride the policy hash, while the defaults stay out, so an entry that
+    declares none of them (and every manifest written before they existed)
+    keeps its serialized form and its digests.
+    """
+
+    return {
+        **(
+            {"applies_when": entry.applies_when.to_payload()}
+            if entry.applies_when is not None
+            else {}
+        ),
+        **({"evidence_absent_blocks": True} if entry.evidence_absent_blocks else {}),
+        **({"waivable": True} if entry.waivable else {}),
+        **(
+            {"size_dependent": entry.size_dependent.to_payload()}
+            if entry.size_dependent is not None
+            else {}
+        ),
+    }
+
+
 def _gates_manifest_payload(gates: GatesManifest) -> dict[str, object]:
     """Project the exact evaluated manifest into canonical JSON data."""
 
@@ -184,14 +219,7 @@ def _gates_manifest_payload(gates: GatesManifest) -> dict[str, object]:
                 "criticality": entry.criticality,
                 "parameters": _json_safe(entry.parameters),
                 "not_applicable": entry.not_applicable,
-                # Present iff armed: a true flag must ride the policy hash,
-                # while the false default stays out so unflagged entries
-                # (and the US manifest) keep their serialized form.
-                **(
-                    {"evidence_absent_blocks": True}
-                    if entry.evidence_absent_blocks
-                    else {}
-                ),
+                **_run_policy_payload(entry),
                 "notes": entry.notes,
             }
             for entry in gates.gates
@@ -358,16 +386,17 @@ class EvaluatorBinding:
     function's keyword arguments, this binding hands its evaluator the whole
     ``(context, parameters)`` pair, so a country runtime adapts its own
     evidence and builds its own reviewed policy objects. It also re-mints
-    names. A gate written before the battery mints its own country-flavoured
-    result name, and the executor fails any result whose name differs from
-    the declared one, so ``legacy_name`` names the one other name the
-    evaluator may return, and that result is re-minted under ``name``. Any
-    other name passes through, so the executor's name check still fails it
-    closed. Lifted unchanged from the UK's ``UKGateBinding``, which is now an
-    alias of this class (microcosm#1585 item 11).
+    names. A gate written before the battery mints its own result name, and
+    the executor fails any result whose name differs from the declared one,
+    so ``legacy_names`` names the other names the evaluator may return, and
+    such a result is re-minted under ``name``: a check renamed to its unique
+    name accepts both its old declared name and its old minted one. Any other
+    name passes through, so the executor's name check still fails it closed.
+    Lifted from the UK's ``UKGateBinding``, which is now an alias of this
+    class (microcosm#1585 item 11).
 
     Attributes:
-        name: The declared country-neutral gate name the battery expects
+        name: The declared check name the battery expects
             back.
         evaluator: Runs the country gate over ``(context, parameters)``.
             Declared parameters it does not consume pass through to the
@@ -387,10 +416,10 @@ class EvaluatorBinding:
         frame_predicate: Optional parameter-dependent override of
             ``needs_frame`` for bindings that serve more than one declared
             entry (the UK coverage gate runs frameless at preflight).
-        legacy_name: The country-flavoured name the evaluator mints, when
-            it differs from ``name``; the verdict is re-minted under the
-            declared name. Any other unexpected name passes through so the
-            executor's name check fails it closed.
+        legacy_names: The names the evaluator may mint other than
+            ``name``; such a verdict is re-minted under the declared name.
+            Any other unexpected name passes through so the executor's name
+            check fails it closed.
         evidence: Optional hook producing the entry's ``evidence_sha256``
             payload; ``None`` records no evidence hash.
     """
@@ -402,7 +431,7 @@ class EvaluatorBinding:
     artifact_selector: Callable[[Mapping[str, Any]], frozenset[str]] | None = None
     needs_frame: bool = True
     frame_predicate: Callable[[Mapping[str, Any]], bool] | None = None
-    legacy_name: str | None = None
+    legacy_names: frozenset[str] = frozenset()
     evidence: Callable[[EvidenceContext, Mapping[str, Any]], object] | None = None
 
     def required_artifacts(self, parameters: Mapping[str, Any]) -> frozenset[str]:
@@ -419,7 +448,7 @@ class EvaluatorBinding:
         self, context: EvidenceContext, parameters: Mapping[str, Any]
     ) -> GateResult:
         result = self.evaluator(context, parameters)
-        if self.legacy_name is not None and result.name == self.legacy_name:
+        if result.name in self.legacy_names:
             result = replace(result, name=self.name)
         return result
 
@@ -431,84 +460,17 @@ class EvaluatorBinding:
         return self.evidence(context, parameters)
 
 
-def _input_mass_evidence(
-    context: EvidenceContext, parameters: Mapping[str, Any]
-) -> object:
-    return {
-        "candidate_totals": _json_safe(
-            context.artifacts["candidate_input_mass_totals"]
-        ),
-        "reference_totals": _json_safe(
-            context.artifacts["reference_input_mass_totals"]
-        ),
-    }
-
-
-#: Bindings for gates whose evidence already travels as plain data. The
-#: registry grows as consumers migrate (microcosm#611 increments 2-3); a
-#: declared gate with no binding is a named ``evidence_absent`` gap in the
-#: report, never a crash, so an incomplete registry cannot manufacture a
-#: pass.
-DEFAULT_REGISTRY: Mapping[str, GateBinding] = {
-    "column_implication": FunctionBinding(
-        name="column_implication",
-        gate=column_implication_gate,
-        parameter_keys=frozenset({"numeric_column", "boolean_column", "threshold"}),
-        artifact_arguments={
-            "numeric_values": "column_implication_numeric_values",
-            "boolean_values": "column_implication_boolean_values",
-        },
-    ),
-    "weights_audit": FunctionBinding(
-        name="weights_audit",
-        gate=weights_audit_gate,
-        parameter_keys=frozenset({"allowed_unweighted"}),
-        artifact_arguments={"fit_records": "fit_weight_records"},
-    ),
-    "input_mass_parity": FunctionBinding(
-        name="input_mass_parity",
-        gate=input_mass_parity_gate,
-        parameter_keys=frozenset(
-            {
-                "candidate_name",
-                "reference_name",
-                "relative_tolerance",
-                "minimum_reference_total",
-                "reviewed_exclusions",
-            }
-        ),
-        artifact_arguments={
-            "candidate_totals": "candidate_input_mass_totals",
-            "reference_totals": "reference_input_mass_totals",
-        },
-        evidence=_input_mass_evidence,
-    ),
-    "tail_concentration": FunctionBinding(
-        name="tail_concentration",
-        gate=tail_concentration_gate,
-        parameter_keys=frozenset(
-            {
-                "top_k",
-                "max_top_share",
-                "min_nonzero_records",
-                "reviewed_exclusions",
-            }
-        ),
-        artifact_arguments={
-            "column_values": "tail_concentration_values",
-            "column_weights": "tail_concentration_weights",
-        },
-    ),
-}
-
-
 # ---------------------------------------------------------------------------
 # Outcomes
 # ---------------------------------------------------------------------------
 
 
 class GateStatus(enum.Enum):
-    """Exactly one per declared gate entry, in every report."""
+    """Exactly one per declared gate entry, in every report.
+
+    The values are ``CHECK_OUTCOME_STATUSES`` of ``microcosm.diagnostics``, in
+    order; ``test_check_constants_consistency.py`` holds them equal.
+    """
 
     PASSED = "passed"
     FAILED = "failed"
@@ -601,11 +563,141 @@ class GateOutcome:
         }
 
 
+def _measured_failure(outcome: GateOutcome) -> bool:
+    """Whether ``outcome`` is a failure its gate measured: what a waiver may
+    excuse. A failure the battery failed closed is not one: its details carry
+    one of the keys only the battery's fail-closed paths write
+    (``CHECK_FAIL_CLOSED_DETAIL_KEYS`` in ``microcosm.diagnostics``), because
+    the evaluator raised (:func:`_evaluate_gate`), returned something other
+    than a ``GateResult`` or a result under another name, or the gate's
+    evidence could not be attested, whether the gate passed or failed
+    (:func:`_resolve_entry`)."""
+
+    return (
+        outcome.status is GateStatus.FAILED
+        and outcome.result is not None
+        and CHECK_FAIL_CLOSED_DETAIL_KEY_SET.isdisjoint(outcome.result.details)
+    )
+
+
+@dataclass(frozen=True)
+class ReducedBuild:
+    """A run on fewer households than a full build, and by how much.
+
+    A sample build of the national release takes a fraction of the base's
+    households, a smoke base caps the households it reads from each source,
+    and a local-area build can do both. Such a run is never a release
+    candidate. On it, a failure its gate measured on an entry that declares
+    ``size_dependent`` is recorded and does not block
+    (:func:`blocking_outcomes`).
+
+    Attributes:
+        sample_fraction: The share of households the run keeps, above 0 and
+            at most 1 (a sample of every household is still a sample build),
+            or ``None``.
+        household_cap: The household cap the run's tool applies, 1 or more,
+            or ``None``. The tool decides what it caps: the US base keeps at
+            most this many households from each raw ASEC source, so a base
+            pooled from several sources can hold more. At least one of the
+            two is set.
+
+    Raises:
+        TypeError: A fraction that is not a number, a cap that is not an
+            int, or a bool for either.
+        ValueError: Neither is set, the fraction is not finite or not in
+            (0, 1], or the cap is below 1.
+    """
+
+    sample_fraction: float | None = None
+    household_cap: int | None = None
+
+    def __post_init__(self) -> None:
+        fraction = self.sample_fraction
+        cap = self.household_cap
+        if fraction is None and cap is None:
+            raise ValueError(
+                "a reduced build states a sample fraction, a household cap or both."
+            )
+        if fraction is not None:
+            if isinstance(fraction, bool) or not isinstance(fraction, (int, float)):
+                raise TypeError(
+                    "ReducedBuild sample_fraction must be a number, got "
+                    f"{type(fraction).__name__}."
+                )
+            if not math.isfinite(fraction) or not 0.0 < fraction <= 1.0:
+                raise ValueError(
+                    "ReducedBuild sample_fraction must be finite, above 0 and "
+                    f"at most 1, got {fraction!r}."
+                )
+            object.__setattr__(self, "sample_fraction", float(fraction))
+        if cap is not None:
+            if isinstance(cap, bool) or not isinstance(cap, int):
+                raise TypeError(
+                    "ReducedBuild household_cap must be an int, got "
+                    f"{type(cap).__name__}."
+                )
+            if cap < 1:
+                raise ValueError(
+                    f"ReducedBuild household_cap must be 1 or more, got {cap!r}."
+                )
+
+    def to_payload(self) -> dict[str, object]:
+        """The reduction as a report and a saved outcomes file carry it, both
+        keys always present."""
+
+        return {
+            "sample_fraction": self.sample_fraction,
+            "household_cap": self.household_cap,
+        }
+
+
+def _require_reduced_build(reduced_build: object) -> ReducedBuild | None:
+    if reduced_build is not None and not isinstance(reduced_build, ReducedBuild):
+        raise TypeError(
+            "reduced_build must be a ReducedBuild or None, got "
+            f"{type(reduced_build).__name__}."
+        )
+    return reduced_build
+
+
+def reduced_build_record(
+    outcome: GateOutcome, *, reduced_build: ReducedBuild | None
+) -> dict[str, str] | None:
+    """What a reduced build records for an outcome it lets through, or ``None``.
+
+    The entry's declared size dependence (its class and reason) when the run
+    is reduced, the entry declares ``size_dependent`` and its gate measured
+    the failure (a failure the battery failed closed is not one). Every such
+    failure is let through: the record reads no key of the result's details,
+    so a check whose size dependence covers only some of its failures is
+    declared as separate entries. It depends only on the outcome and the
+    reduction, not on the entry's criticality or on whether the run waives
+    it, so a report shows the size dependence of every failure it covers.
+    """
+
+    declared = _size_dependence_on(outcome.entry, reduced_build=reduced_build)
+    if declared is None or not _measured_failure(outcome):
+        return None
+    return declared.to_payload()
+
+
+def _size_dependence_on(
+    entry: GateSelectionSpec, *, reduced_build: ReducedBuild | None
+) -> SizeDependence | None:
+    """``entry``'s declared size dependence on a reduced run, else ``None``."""
+
+    if _require_reduced_build(reduced_build) is None:
+        return None
+    return entry.size_dependent
+
+
 def blocking_outcomes(
     outcomes: Iterable[GateOutcome],
     *,
     release_candidate: bool,
     synthetic_smoke: bool = False,
+    waived: Collection[str] = (),
+    reduced_build: ReducedBuild | None = None,
 ) -> tuple[GateOutcome, ...]:
     """Outcomes that stop the build, under one run posture.
 
@@ -628,14 +720,36 @@ def blocking_outcomes(
     (``synthetic_smoke``): the fixture is not the population its facts
     describe, so the failure is recorded in the report and the build
     continues; every other posture blocks on it as usual.
+
+    ``waived`` names the entries the run waives (``GateBatteryRun``'s
+    ``waivers``). A waived entry's failure does not block when its gate
+    measured it; a failure the battery failed closed (the evaluator raised,
+    misnamed its result, or its evidence could not be attested) still
+    blocks, as does absent evidence: a waiver excuses a measured result,
+    not a gate that could not measure.
+
+    ``reduced_build`` is the run's reduction (``GateBatteryRun``'s
+    ``reduced_build``), or ``None`` for a full-size run. On a reduced run, a
+    failure its gate measured on an entry declaring ``size_dependent`` does
+    not block (:func:`reduced_build_record`); a failure the battery failed
+    closed, absent evidence and every other entry's failure block as on a
+    full-size run.
     """
 
+    if isinstance(waived, str):
+        raise TypeError("waived must be a collection of entry ids, not one string.")
+    waived_ids = frozenset(waived)
+    _require_reduced_build(reduced_build)
     blocking = []
     for outcome in outcomes:
         if outcome.entry.criticality != "release_blocking":
             continue
         if outcome.status is GateStatus.FAILED:
             if synthetic_smoke and outcome.entry.population_fact_check:
+                continue
+            if outcome.entry.id in waived_ids and _measured_failure(outcome):
+                continue
+            if reduced_build_record(outcome, reduced_build=reduced_build) is not None:
                 continue
             blocking.append(outcome)
         elif outcome.status is GateStatus.EVIDENCE_ABSENT and (
@@ -653,7 +767,12 @@ class GatePhaseReport:
     outcomes: tuple[GateOutcome, ...]
 
     def blocking_outcomes(
-        self, *, release_candidate: bool, synthetic_smoke: bool = False
+        self,
+        *,
+        release_candidate: bool,
+        synthetic_smoke: bool = False,
+        waived: Collection[str] = (),
+        reduced_build: ReducedBuild | None = None,
     ) -> tuple[GateOutcome, ...]:
         """Outcomes that stop the build at this phase boundary.
 
@@ -665,6 +784,8 @@ class GatePhaseReport:
             self.outcomes,
             release_candidate=release_candidate,
             synthetic_smoke=synthetic_smoke,
+            waived=waived,
+            reduced_build=reduced_build,
         )
 
     @property
@@ -829,16 +950,165 @@ def _evaluate_gate(name: str, evaluator: Callable[[], GateResult]) -> GateResult
     return result
 
 
+def run_conditions(
+    gates: GatesManifest, conditions: Mapping[str, bool] | None
+) -> dict[str, bool]:
+    """The run's conditions, checked against the ones ``gates`` uses.
+
+    A run states exactly the conditions its manifest's entries apply under
+    (``applies_when``), each as a bool: a missing one is refused, because a
+    condition the run forgot must neither excuse an entry nor apply it
+    silently, and so is one no entry uses, which governs nothing. A manifest
+    that uses none takes ``None`` or an empty mapping.
+
+    Returns:
+        The conditions, sorted by name.
+
+    Raises:
+        TypeError: If ``conditions`` is not a mapping of names to bools.
+        ValueError: If a condition the manifest uses is missing, or one it
+            does not use is given.
+    """
+
+    given = {} if conditions is None else conditions
+    if not isinstance(given, Mapping):
+        raise TypeError(
+            f"conditions must map condition names to bools, got {type(given).__name__}."
+        )
+    for name, value in given.items():
+        if not isinstance(name, str) or not isinstance(value, bool):
+            raise TypeError(
+                f"conditions must map condition names to bools; got {name!r}: "
+                f"{value!r}."
+            )
+    used: dict[str, list[str]] = {}
+    for entry in gates.gates:
+        if entry.applies_when is not None:
+            used.setdefault(entry.applies_when.condition, []).append(entry.id)
+    missing = sorted(set(used) - set(given))
+    if missing:
+        raise ValueError(
+            f"the run states no value for condition(s) {missing}, which "
+            f"{sorted(entry_id for name in missing for entry_id in used[name])} "
+            "apply under; a run states every condition its manifest uses."
+        )
+    unknown = sorted(set(given) - set(used))
+    if unknown:
+        raise ValueError(
+            f"condition(s) {unknown} are not used by any entry of the "
+            f"{gates.country!r} gate manifest, so they would govern nothing."
+        )
+    return dict(sorted(given.items()))
+
+
+def _run_waivers(
+    gates: GatesManifest, waivers: Mapping[str, Sequence[str]] | None
+) -> dict[str, tuple[str, ...]]:
+    """A run's waivers, checked against ``gates``, sorted by entry id.
+
+    Each names an entry the manifest declares ``waivable``, with at least one
+    flag or reason, each a non-empty string. The check does not depend on the
+    run's conditions: :class:`GateBatteryRun` checks every waiver, then drops
+    those whose entry does not apply on the run.
+
+    Raises:
+        TypeError: If ``waivers`` is not a mapping of entry ids to sequences
+            of strings.
+        ValueError: If a waiver names an undeclared or unwaivable entry, or
+            gives no flag, or an empty one.
+    """
+
+    given = {} if waivers is None else waivers
+    if not isinstance(given, Mapping):
+        raise TypeError(
+            f"waivers must map entry ids to flags, got {type(given).__name__}."
+        )
+    declared = {entry.id: entry for entry in gates.gates}
+    stated: dict[str, tuple[str, ...]] = {}
+    for entry_id, flags in sorted(given.items()):
+        if isinstance(flags, str) or not isinstance(flags, Sequence):
+            raise TypeError(
+                f"waiver of {entry_id!r} must be a sequence of flags or reasons, "
+                f"got {flags!r}."
+            )
+        entry = declared.get(entry_id)
+        if entry is None:
+            raise ValueError(
+                f"a waiver names {entry_id!r}, which the {gates.country!r} gate "
+                "manifest does not declare."
+            )
+        if not entry.waivable:
+            raise ValueError(
+                f"a waiver names {entry_id!r}, which is not declared waivable."
+            )
+        if not flags or not all(
+            isinstance(flag, str) and flag.strip() for flag in flags
+        ):
+            raise ValueError(
+                f"waiver of {entry_id!r} must give at least one non-empty flag "
+                f"or reason, got {list(flags)!r}."
+            )
+        stated[entry_id] = tuple(flags)
+    return stated
+
+
+def _exemption(entry: GateSelectionSpec, conditions: Mapping[str, bool]) -> str | None:
+    """Why ``entry`` does not apply on this run, or ``None`` when it does.
+
+    A declared ``not_applicable`` holds on every run; an ``applies_when``
+    entry is exempt on a run whose condition is false, with the condition's
+    ``otherwise`` reason. ``conditions`` has been checked by
+    :func:`run_conditions`.
+    """
+
+    if entry.not_applicable is not None:
+        return entry.not_applicable
+    if entry.applies_when is not None and not conditions[entry.applies_when.condition]:
+        return entry.applies_when.otherwise
+    return None
+
+
+def _check_conditional_outcome(outcome: GateOutcome, exemption: str | None) -> None:
+    """Refuse an ``applies_when`` entry's outcome that disagrees with the run.
+
+    The run's conditions decide whether such an entry applies, so an outcome
+    from elsewhere (a stage, another process) must say ``not_applicable``,
+    with the condition's reason, exactly when its condition is false. Entries
+    without ``applies_when`` are left as they were.
+    """
+
+    entry = outcome.entry
+    if entry.applies_when is None:
+        return
+    if exemption is not None:
+        if outcome.status is not GateStatus.NOT_APPLICABLE or (
+            outcome.reason != exemption
+        ):
+            raise ValueError(
+                f"entry {entry.id!r} does not apply on this run (condition "
+                f"{entry.applies_when.condition!r} is false), but its outcome "
+                f"is {outcome.status.value!r}: {outcome.reason!r}."
+            )
+    elif outcome.status is GateStatus.NOT_APPLICABLE:
+        raise ValueError(
+            f"entry {entry.id!r} applies on this run (condition "
+            f"{entry.applies_when.condition!r} is true), but its outcome is "
+            f"not_applicable: {outcome.reason!r}."
+        )
+
+
 def _resolve_entry(
     entry: GateSelectionSpec,
     context: EvidenceContext,
     registry: Mapping[str, GateBinding],
+    conditions: Mapping[str, bool],
 ) -> GateOutcome:
-    if entry.not_applicable is not None:
+    exemption = _exemption(entry, conditions)
+    if exemption is not None:
         return GateOutcome(
             entry=entry,
             status=GateStatus.NOT_APPLICABLE,
-            reason=entry.not_applicable,
+            reason=exemption,
         )
     binding = registry.get(entry.gate)
     if binding is None:
@@ -867,6 +1137,12 @@ def _resolve_entry(
         if payload is not None:
             evidence_sha256 = _canonical_sha256(payload)
     except Exception as exc:  # noqa: BLE001 - unattestable evidence fails closed
+        evidence_error = {
+            "evidence_error": {
+                "type": type(exc).__name__,
+                "message": str(exc),
+            }
+        }
         if result.passed:
             result = GateResult(
                 name=entry.gate,
@@ -875,12 +1151,23 @@ def _resolve_entry(
                     "Gate passed but its evidence could not be attested: "
                     f"{type(exc).__name__}: {exc}",
                 ),
-                details={
-                    "evidence_error": {
-                        "type": type(exc).__name__,
-                        "message": str(exc),
-                    }
-                },
+                details=evidence_error,
+            )
+        else:
+            # A failed gate keeps its own failures and details and says its
+            # evidence was never attested too. Without the mark, a waiver
+            # would excuse the failure as one its gate measured
+            # (_measured_failure), and the report would ship without an
+            # evidence_sha256 line for it or anything saying why.
+            result = GateResult(
+                name=entry.gate,
+                passed=False,
+                failures=(
+                    *result.failures,
+                    "Gate failed and its evidence could not be attested: "
+                    f"{type(exc).__name__}: {exc}",
+                ),
+                details={**dict(result.details), **evidence_error},
             )
     return GateOutcome(
         entry=entry,
@@ -932,20 +1219,24 @@ def evaluate_phase(
     phase: str,
     context: EvidenceContext,
     *,
-    registry: Mapping[str, GateBinding] = DEFAULT_REGISTRY,
+    registry: Mapping[str, GateBinding],
+    conditions: Mapping[str, bool] | None = None,
 ) -> GatePhaseReport:
     """Evaluate every gate the manifest binds to ``phase``, in one batch.
 
     Never raises on a gate failure and never stops early: every entry in the
     phase resolves to exactly one outcome, misbehaving evaluators fail
     closed, and blocking is the caller's decision — downstream of
-    persistence, via :class:`GateBatteryRun`.
+    persistence, via :class:`GateBatteryRun`. ``conditions`` are the run's
+    (:func:`run_conditions`): an entry whose condition is false resolves
+    ``not_applicable`` without evaluating.
 
     Raises:
-        ValueError: If ``phase`` is not in the manifest's declared order, or
-            if any entry declares parameters outside its binding's
-            vocabulary (:func:`validate_gate_parameters`) — configuration
-            errors, not gate verdicts.
+        ValueError: If ``phase`` is not in the manifest's declared order, if
+            any entry declares parameters outside its binding's vocabulary
+            (:func:`validate_gate_parameters`), or if ``conditions`` are not
+            the ones the manifest uses — configuration errors, not gate
+            verdicts.
     """
 
     if phase not in gates.phases:
@@ -953,8 +1244,9 @@ def evaluate_phase(
             f"phase {phase!r} is not in the declared order {list(gates.phases)}."
         )
     validate_gate_parameters(gates, registry)
+    stated = run_conditions(gates, conditions)
     outcomes = tuple(
-        _resolve_entry(entry, context, registry)
+        _resolve_entry(entry, context, registry, stated)
         for entry in gates.gates
         if entry.phase == phase
     )
@@ -967,6 +1259,7 @@ def evaluate_entries(
     context: EvidenceContext,
     *,
     registry: Mapping[str, GateBinding],
+    conditions: Mapping[str, bool] | None = None,
 ) -> tuple[GateOutcome, ...]:
     """Evaluate the named entries at the stage where their gates run.
 
@@ -979,13 +1272,16 @@ def evaluate_entries(
     first, so a typo in any entry surfaces before the first gate runs.
 
     Prefer :meth:`GateBatteryRun.evaluate_entries`, which uses the run's
-    registry. ``registry`` has no default here: a stage that fell back to
-    :data:`DEFAULT_REGISTRY` would record a named gap for every gate only its
-    country binds, and a dev build would continue where the batch blocks.
+    registry. ``registry`` has no default here, as nowhere in this module: a
+    caller passes the country's bindings
+    (:func:`microcosm.build.check_registry.check_bindings`), since a registry
+    that lacked a country's checks would record a named gap for each of them,
+    and a dev build would continue where the batch blocks.
 
     Never raises on a gate failure. Whether the build stops is the caller's
     call (:func:`blocking_outcomes`), and :func:`assemble_phase_report`
-    gathers the outcomes into the phase's report.
+    gathers the outcomes into the phase's report. ``conditions`` are the
+    run's, as :func:`evaluate_phase` takes them.
 
     Returns:
         One outcome per requested id, in the requested order.
@@ -993,8 +1289,9 @@ def evaluate_entries(
     Raises:
         TypeError: If ``entry_ids`` is one string rather than a sequence.
         ValueError: If no id is given, an id repeats or is not declared, an
-            entry's phase is not in the declared order, or an entry declares
-            parameters outside its binding's vocabulary.
+            entry's phase is not in the declared order, an entry declares
+            parameters outside its binding's vocabulary, or ``conditions``
+            are not the ones the manifest uses.
     """
 
     if isinstance(entry_ids, str):
@@ -1021,8 +1318,10 @@ def evaluate_entries(
                 f"which is not in the declared order {list(gates.phases)}."
             )
     validate_gate_parameters(gates, registry)
+    stated = run_conditions(gates, conditions)
     return tuple(
-        _resolve_entry(declared[entry_id], context, registry) for entry_id in requested
+        _resolve_entry(declared[entry_id], context, registry, stated)
+        for entry_id in requested
     )
 
 
@@ -1049,14 +1348,20 @@ def assemble_phase_report(
     unreached: Collection[str] = (),
     release_candidate: bool | None = None,
     synthetic_smoke: bool = False,
+    conditions: Mapping[str, bool] | None = None,
+    waived: Collection[str] = (),
+    reduced_build: ReducedBuild | None = None,
 ) -> GatePhaseReport:
     """Assemble one phase's report from outcomes evaluated at their stages.
 
     Gathers the outcomes :func:`evaluate_entries` returned across a phase's
     stages into the :class:`GatePhaseReport` :func:`evaluate_phase` would have
     returned: one outcome per declared entry, in manifest order. An entry
-    declared ``not_applicable`` never runs, so when it has no outcome it gets
-    its reviewed one here. The report goes through
+    declared ``not_applicable``, or whose ``applies_when`` condition is false
+    under the run's ``conditions`` (:func:`run_conditions`), never runs, so
+    when it has no outcome it gets its reviewed one here; an outcome given for
+    an ``applies_when`` entry must agree with the conditions (exempt exactly
+    when its condition is false). The report goes through
     :meth:`GateBatteryRun.record_phase` and :func:`gate_phase_report_payload`
     like any phase, so it can also be carried to another process.
 
@@ -1070,19 +1375,22 @@ def assemble_phase_report(
 
     Whether an outcome blocks depends on the run's posture, so an early block
     needs it: ``release_candidate`` and ``synthetic_smoke`` must be the ones
-    the recording :class:`GateBatteryRun` is constructed with, and
-    ``blocked_by`` must be among :func:`blocking_outcomes` under them.
+    the recording :class:`GateBatteryRun` is constructed with, ``waived`` its
+    waived entries, ``reduced_build`` its reduction, and ``blocked_by`` must
+    be among :func:`blocking_outcomes` under them.
     :meth:`GateBatteryRun.record_phase` checks the named entry again against
     the run's own posture.
 
     Raises:
         TypeError: If ``unreached`` is one string rather than a collection.
-        ValueError: If ``phase`` is not declared; an outcome resolves an entry
-            this manifest does not declare in ``phase``, as it stands; an
-            entry has two outcomes; an outcome is already ``unreached``;
+        ValueError: If ``phase`` is not declared; ``conditions`` are not the
+            ones the manifest uses; an outcome resolves an entry this
+            manifest does not declare in ``phase``, as it stands; an entry
+            has two outcomes; an outcome is already ``unreached``; an
+            ``applies_when`` entry's outcome disagrees with the conditions;
             ``unreached`` repeats an id, names an entry that is not declared
-            in ``phase``, is declared ``not_applicable`` or has an outcome, or
-            is given without ``blocked_by``; an entry that runs has neither an
+            in ``phase``, does not apply on this run or has an outcome, or is
+            given without ``blocked_by``; an entry that runs has neither an
             outcome nor a place in ``unreached``; or ``blocked_by`` is given
             without ``release_candidate``, names an entry with no outcome
             here, or names one that does not block under the given posture.
@@ -1092,8 +1400,10 @@ def assemble_phase_report(
         raise ValueError(
             f"phase {phase!r} is not in the declared order {list(gates.phases)}."
         )
+    stated = run_conditions(gates, conditions)
     declared = tuple(entry for entry in gates.gates if entry.phase == phase)
     declared_by_id = {entry.id: entry for entry in declared}
+    exemptions = {entry.id: _exemption(entry, stated) for entry in declared}
     resolved: dict[str, GateOutcome] = {}
     for outcome in outcomes:
         entry_id = outcome.entry.id
@@ -1109,6 +1419,7 @@ def assemble_phase_report(
                 f"entry {entry_id!r} is already unreached; only the assembly "
                 "marks the entries a block left behind."
             )
+        _check_conditional_outcome(outcome, exemptions[entry_id])
         resolved[entry_id] = outcome
     if isinstance(unreached, str):
         raise TypeError("unreached must be a collection of entry ids, not one string.")
@@ -1129,6 +1440,11 @@ def assemble_phase_report(
             raise ValueError(
                 f"unreached names {entry_id!r}, which is declared "
                 "not_applicable and keeps its reviewed reason."
+            )
+        if exemptions[entry_id] is not None:
+            raise ValueError(
+                f"unreached names {entry_id!r}, which does not apply on this "
+                "run and keeps its reviewed reason."
             )
         if entry_id in resolved:
             raise ValueError(f"unreached names {entry_id!r}, which has an outcome.")
@@ -1154,6 +1470,8 @@ def assemble_phase_report(
             (blocker,),
             release_candidate=release_candidate,
             synthetic_smoke=synthetic_smoke,
+            waived=waived,
+            reduced_build=reduced_build,
         ):
             posture = (
                 "synthetic smoke build"
@@ -1162,16 +1480,24 @@ def assemble_phase_report(
                 if release_candidate
                 else "dev build"
             )
+            waiver = " and the run waives it" if blocked_by in frozenset(waived) else ""
+            size = (
+                " and declares size_dependent on a reduced build"
+                if reduced_build_record(blocker, reduced_build=reduced_build)
+                is not None
+                else ""
+            )
             raise ValueError(
                 f"entry {blocked_by!r} cannot have blocked phase {phase!r}: it "
                 f"is {blocker.entry.criticality} with status "
-                f"{blocker.status.value!r}, which does not block a {posture}."
+                f"{blocker.status.value!r}{waiver}{size}, which does not block "
+                f"a {posture}."
             )
     missing = [
         entry.id
         for entry in declared
         if entry.id not in resolved
-        and entry.not_applicable is None
+        and exemptions[entry.id] is None
         and entry.id not in never_ran
     ]
     if missing:
@@ -1187,14 +1513,15 @@ def assemble_phase_report(
     )
     assembled = []
     for entry in declared:
+        exemption = exemptions[entry.id]
         if entry.id in resolved:
             assembled.append(resolved[entry.id])
-        elif entry.not_applicable is not None:
+        elif exemption is not None:
             assembled.append(
                 GateOutcome(
                     entry=entry,
                     status=GateStatus.NOT_APPLICABLE,
-                    reason=entry.not_applicable,
+                    reason=exemption,
                 )
             )
         else:
@@ -1207,47 +1534,37 @@ def assemble_phase_report(
 
 
 # ---------------------------------------------------------------------------
-# Scopes
+# Parts
 # ---------------------------------------------------------------------------
 
 
-def scoped_gate_manifest(
-    gates: GatesManifest,
-    scope: Collection[str],
-    *,
-    phases: Sequence[str],
-    policy_suffix: str,
-) -> GatesManifest:
-    """Filter a gate manifest to one battery's scope.
+def part_manifest(gates: GatesManifest, part: str) -> GatesManifest:
+    """The manifest of one part of a check file.
 
-    A :class:`GateBatteryRun` runs one manifest, each phase once and in
-    order, so a country whose build tools each gate part of its spec gives
-    each tool its own scope: the entries it evaluates, the phases it runs
-    them in, and a policy suffix naming the scope. Entries keep the
-    manifest's order, and the suffix lands in ``policy``, so each scope has
-    its own ``gates_manifest_sha256``, ``policy_sha256`` and
-    ``spec_fingerprint`` to pin. Lifted unchanged from the UK's
-    ``uk_scoped_gate_manifest`` (spine build, calibration seam, release cut,
-    local candidate), which now calls it (microcosm#1585 item 11).
+    A :class:`GateBatteryRun` runs one manifest, each stage once and in
+    order, so a build tool that evaluates one part of its country's
+    ``checks.json`` runs that part's manifest: the stages the file declares
+    for the part, in declared order, and the entries naming them, in file
+    order. ``policy`` gains ``; part <part>``, so each part has its own
+    ``gates_manifest_sha256``, ``policy_sha256`` and ``spec_fingerprint`` to
+    pin. No code holds a table of a part's entry ids: the file records them.
 
     Raises:
-        RuntimeError: If the scope names an entry the manifest does not
-            declare.
+        ValueError: If no declared stage names ``part``.
     """
 
-    entries = tuple(entry for entry in gates.gates if entry.id in scope)
-    missing = sorted(set(scope) - {entry.id for entry in entries})
-    if missing:
-        raise RuntimeError(
-            f"{gates.country.upper()} gate scope names undeclared gate id(s): "
-            f"{missing}."
+    if part not in gates.parts:
+        raise ValueError(
+            f"{gates.country.upper()} checks.json declares no part {part!r}; "
+            f"its parts are {list(gates.parts)}."
         )
+    phases = tuple(stage for stage in gates.phases if stage.split(".", 1)[0] == part)
     return GatesManifest(
         country=gates.country,
         version=gates.version,
-        policy=f"{gates.policy}; {policy_suffix}",
-        phases=tuple(phases),
-        gates=entries,
+        policy=f"{gates.policy}; part {part}",
+        phases=phases,
+        gates=tuple(entry for entry in gates.gates if entry.phase in phases),
     )
 
 
@@ -1302,15 +1619,17 @@ class GateBatteryRun:
     then :meth:`enforce` (which blocks — or marks — strictly after
     persistence). Once a phase blocks, no later phase may run: the remaining
     entries stay ``unreached`` in the report, which is the truth, except any
-    this run had already evaluated at its stage, which keeps the outcome that
-    stage produced. A phase evaluated elsewhere — at its stages
-    (:meth:`evaluate_entries`), or in another process — is persisted with
+    whose stage had already run, in this run (:meth:`evaluate_entries`) or in
+    another process whose outcomes it carries (:meth:`carry_outcomes`), which
+    keeps the outcome that stage produced. A phase evaluated elsewhere — at
+    its stages, or in another process — is persisted with
     :meth:`record_phase` instead of :meth:`run_phase`.
 
     A posture that must keep going past failed gates (an evidence build, a
     dry run) runs every phase and never calls :meth:`enforce`: nothing is
     marked blocked, every phase is recorded, and the report stays
-    unshippable while a release-blocking entry has not passed.
+    unshippable while a release-blocking entry has not passed, unless the
+    run waives a failure its gate measured.
 
     Args:
         gates: The country's gate manifest.
@@ -1320,12 +1639,38 @@ class GateBatteryRun:
         release_candidate: Whether this build may ship. Release candidates
             cannot excuse absent evidence; dev builds record it and
             continue.
-        registry: Gate bindings; defaults to :data:`DEFAULT_REGISTRY`.
+        registry: Gate bindings by check name, required: the country's
+            (:func:`microcosm.build.check_registry.check_bindings`).
         release_evidence: Digests of release inputs the gates themselves do
             not consume but the release contract links (for the UK, the
             calibration-diagnostics digest). Carried in the report and its
             attestation, so the linkage survives the build that attested
             it.
+        conditions: The run's value of each condition its manifest's
+            entries apply under (``applies_when``), exactly those
+            (:func:`run_conditions`). An entry whose condition is false
+            resolves ``not_applicable`` with the condition's reason and never
+            evaluates. Carried in the report and its attestation when the
+            manifest uses any.
+        waivers: The entries the build waives, each with the flags or
+            reasons that waive it. Each must be declared ``waivable``. A
+            waived entry's measured failure is recorded as ``failed`` and
+            neither blocks (:func:`blocking_outcomes`) nor keeps the report
+            from shipping, as an allow flag lets a build go on today. A
+            failure the battery failed closed, and absent evidence, are not
+            waived. A waiver of an entry that does not apply on this run
+            (its ``applies_when`` condition is false) is checked like any
+            other and then dropped, since it would excuse nothing: the run
+            neither applies nor records it. Carried in the report and its
+            attestation when any is in force.
+        reduced_build: The run's reduction (:class:`ReducedBuild`) when it
+            holds fewer households than a full build, or ``None``. A reduced
+            run is never a release candidate. On it, a failure its gate
+            measured on an entry declaring ``size_dependent`` is recorded as
+            ``failed`` and does not block; the report names the reduction and
+            gives each such entry the class and reason it declares
+            (:func:`reduced_build_record`). Carried in the report and its
+            attestation only on a reduced run.
     """
 
     def __init__(
@@ -1335,16 +1680,32 @@ class GateBatteryRun:
         release_id: str,
         report_path: Path | str,
         release_candidate: bool,
-        registry: Mapping[str, GateBinding] = DEFAULT_REGISTRY,
+        registry: Mapping[str, GateBinding],
         release_evidence: Mapping[str, str] | None = None,
         synthetic_smoke: bool = False,
+        conditions: Mapping[str, bool] | None = None,
+        waivers: Mapping[str, Sequence[str]] | None = None,
+        reduced_build: ReducedBuild | None = None,
     ) -> None:
         if not isinstance(release_id, str) or not release_id.strip():
             raise ValueError("release_id must be a non-empty string.")
         if synthetic_smoke and release_candidate:
             raise ValueError("a synthetic smoke build cannot be a release candidate.")
+        if _require_reduced_build(reduced_build) is not None and release_candidate:
+            raise ValueError("a reduced build cannot be a release candidate.")
+        self._reduced_build = reduced_build
         self._synthetic_smoke = bool(synthetic_smoke)
         validate_gate_parameters(gates, registry)
+        self._conditions = run_conditions(gates, conditions)
+        # Every waiver is checked, then only those whose entry applies on this
+        # run are kept: a waiver of an entry the run's conditions exempt
+        # excuses nothing, so it neither acts nor enters the report's record.
+        declared = {entry.id: entry for entry in gates.gates}
+        self._waivers = {
+            entry_id: flags
+            for entry_id, flags in _run_waivers(gates, waivers).items()
+            if _exemption(declared[entry_id], self._conditions) is None
+        }
         evidence = dict(release_evidence or {})
         for key, value in evidence.items():
             if not isinstance(key, str) or not key.strip():
@@ -1367,11 +1728,12 @@ class GateBatteryRun:
         )
         self._phase_reports: dict[str, GatePhaseReport] = {}
         self._blocked_at_phase: str | None = None
-        # The outcome of each entry this run evaluated at its stage, by id.
-        # Each entry is evaluated once, and record_phase refuses a phase that
-        # marks one of them unreached or carries another outcome for it.
-        # Until its phase is recorded, the report carries it in place of
-        # unreached.
+        # The outcome of each entry evaluated at its stage, by id: by this run
+        # (evaluate_entries) or by another process whose outcomes it carries
+        # (carry_outcomes). Each entry is evaluated once, and record_phase
+        # refuses a phase that marks one of them unreached or carries another
+        # outcome for it. Until its phase is recorded, the report carries it
+        # in place of unreached.
         self._stage_outcomes: dict[str, GateOutcome] = {}
 
     @property
@@ -1383,8 +1745,72 @@ class GateBatteryRun:
         return self._blocked_at_phase
 
     @property
+    def conditions(self) -> Mapping[str, bool]:
+        """The run's conditions, by name (empty when its manifest uses none)."""
+
+        return MappingProxyType(self._conditions)
+
+    @property
+    def waivers(self) -> Mapping[str, tuple[str, ...]]:
+        """The waived entries that apply on this run, each with the flags or
+        reasons that waive it."""
+
+        return MappingProxyType(self._waivers)
+
+    @property
+    def reduced_build(self) -> ReducedBuild | None:
+        """The run's reduction, or ``None`` for a full-size run."""
+
+        return self._reduced_build
+
+    def size_dependence(self, entry_id: str) -> SizeDependence | None:
+        """Why this run lets a failure of ``entry_id`` through, or ``None``
+        where it blocks: the size dependence the entry declares, on a reduced
+        run.
+
+        It reads the entry, not an outcome, so a tool can ask it for what it
+        writes beside the entry's own failures. A failure the entry's gate
+        did not measure still blocks (:func:`reduced_build_record`).
+
+        Raises:
+            KeyError: The run's manifest declares no such entry.
+        """
+
+        for entry in self._gates.gates:
+            if entry.id == entry_id:
+                return _size_dependence_on(entry, reduced_build=self._reduced_build)
+        raise KeyError(f"the run's manifest declares no entry {entry_id!r}.")
+
+    def blocking_outcomes(
+        self, outcomes: Iterable[GateOutcome]
+    ) -> tuple[GateOutcome, ...]:
+        """:func:`blocking_outcomes` under this run's posture, waivers and
+        reduction.
+
+        What a build that gates stage by stage asks of the outcomes
+        :meth:`evaluate_entries` just returned, so it stops exactly where
+        :meth:`enforce` would have.
+        """
+
+        return blocking_outcomes(
+            outcomes,
+            release_candidate=self._release_candidate,
+            synthetic_smoke=self._synthetic_smoke,
+            waived=self._waivers,
+            reduced_build=self._reduced_build,
+        )
+
+    @property
     def phases_evaluated(self) -> tuple[str, ...]:
         return tuple(self._phase_reports)
+
+    @property
+    def stage_outcomes(self) -> Mapping[str, GateOutcome]:
+        """The outcome of each entry evaluated at its stage, by id: by this
+        run (:meth:`evaluate_entries`) or by another process whose outcomes it
+        carries (:meth:`carry_outcomes`)."""
+
+        return MappingProxyType(self._stage_outcomes)
 
     def phase_report(self, phase: str) -> GatePhaseReport:
         """The evaluated report for ``phase``; refuses a phase that has not run."""
@@ -1426,9 +1852,9 @@ class GateBatteryRun:
         Raises:
             ValueError: If a phase runs out of declared order, re-runs, or
                 runs after a block — each would make the persisted
-                ``unreached`` placeholders a lie — or if this run has already
-                evaluated one of its entries at a stage, which the batch
-                would evaluate again.
+                ``unreached`` placeholders a lie — or if this run holds a
+                stage's outcome for one of its entries, evaluated here or
+                carried in, which the batch would evaluate again.
         """
 
         if self._blocked_at_phase is not None:
@@ -1451,11 +1877,18 @@ class GateBatteryRun:
         )
         if staged:
             raise ValueError(
-                f"this run has already evaluated {staged} at their stages; "
-                f"assemble phase {phase!r} from their outcomes "
-                "(assemble_phase_report) and record it with record_phase."
+                f"this run has already evaluated {staged} at their stages, "
+                "here or in a process whose outcomes it carries; assemble "
+                f"phase {phase!r} from their outcomes (assemble_phase_report) "
+                "and record it with record_phase."
             )
-        report = evaluate_phase(self._gates, phase, context, registry=self._registry)
+        report = evaluate_phase(
+            self._gates,
+            phase,
+            context,
+            registry=self._registry,
+            conditions=self._conditions,
+        )
         self.record_phase(report)
         return report
 
@@ -1476,13 +1909,17 @@ class GateBatteryRun:
         recorded. :meth:`record_phase` refuses a phase that marks one of
         these entries ``unreached`` or carries another outcome for it. The
         phase's report is assembled with :func:`assemble_phase_report`, under
-        this run's posture, and recorded with :meth:`record_phase`.
+        this run's posture, and recorded with :meth:`record_phase`. An entry
+        whose outcome the run carries from another process
+        (:meth:`carry_outcomes`) was evaluated there, so it is refused here
+        too.
 
         Raises:
             ValueError: If the battery has blocked, an entry belongs to a
-                phase already recorded, this run has already evaluated an
-                entry, or as :func:`evaluate_entries` raises. A refused call
-                evaluates none of its entries.
+                phase already recorded, this run already holds an entry's
+                outcome, evaluated here or carried in, or as
+                :func:`evaluate_entries` raises. A refused call evaluates none
+                of its entries.
         """
 
         if self._blocked_at_phase is not None:
@@ -1510,13 +1947,112 @@ class GateBatteryRun:
             if evaluated:
                 raise ValueError(
                     f"this run has already evaluated {evaluated}; each entry is "
-                    "evaluated once, and its phase records that outcome."
+                    "evaluated once, here or in a process whose outcomes the "
+                    "run carries, and its phase records that outcome."
                 )
         outcomes = evaluate_entries(
-            self._gates, entry_ids, context, registry=self._registry
+            self._gates,
+            entry_ids,
+            context,
+            registry=self._registry,
+            conditions=self._conditions,
         )
         self._stage_outcomes.update((outcome.entry.id, outcome) for outcome in outcomes)
         return outcomes
+
+    def carry_outcomes(
+        self, outcomes: Iterable[GateOutcome]
+    ) -> tuple[GateOutcome, ...]:
+        """Hold outcomes another process evaluated at their stages.
+
+        A build whose stages run as separate processes carries each earlier
+        process's outcomes into the one that goes on: the US tools read them
+        from the file each stage process saves. The run then holds each as it
+        holds an outcome its own stage produced (:meth:`evaluate_entries`). It
+        refuses to evaluate the entry again or to batch its phase.
+        :meth:`record_phase` refuses a phase that marks the entry
+        ``unreached`` or carries another outcome for it.
+        Until its phase is recorded, the report carries the outcome in place
+        of ``unreached``, so a later block in an earlier phase cannot record a
+        gate another process measured as never reached; it counts toward
+        ``shippable`` only once its phase is recorded.
+
+        Every outcome is checked before any is held. Where the outcomes come
+        from, such as a saved file's kind, scope and manifest digest, is the
+        caller's to check.
+
+        Returns:
+            The outcomes, in the order given.
+
+        Raises:
+            ValueError: If the battery has blocked; an outcome does not
+                resolve an entry this manifest declares, as it stands, or its
+                entry binds to a phase outside the declared order; an entry
+                is carried twice; the run already holds an outcome for an
+                entry, evaluated here or carried in; an entry's phase is
+                already recorded; an outcome is ``unreached``; or an
+                ``applies_when`` entry's outcome disagrees with the run's
+                conditions. A refused call holds none of the outcomes.
+        """
+
+        if self._blocked_at_phase is not None:
+            raise ValueError(
+                f"battery blocked at phase {self._blocked_at_phase!r}; no "
+                "outcome may be carried in."
+            )
+        carried = tuple(outcomes)
+        declared = {entry.id: entry for entry in self._gates.gates}
+        for outcome in carried:
+            entry = outcome.entry
+            if declared.get(entry.id) != entry:
+                raise ValueError(
+                    f"the outcome for {entry.id!r} does not resolve an entry "
+                    "this manifest declares, as it stands."
+                )
+            if entry.phase not in self._gates.phases:
+                raise ValueError(
+                    f"entry {entry.id!r} binds to phase {entry.phase!r}, which "
+                    f"is not in the declared order {list(self._gates.phases)}."
+                )
+        ids = [outcome.entry.id for outcome in carried]
+        repeated = sorted({entry_id for entry_id in ids if ids.count(entry_id) > 1})
+        if repeated:
+            raise ValueError(f"{repeated} are carried in more than once.")
+        held = sorted(set(ids) & set(self._stage_outcomes))
+        if held:
+            raise ValueError(
+                f"{held} already have an outcome on this run, evaluated here or "
+                "carried in; each entry is evaluated once."
+            )
+        recorded = sorted(
+            {
+                outcome.entry.phase
+                for outcome in carried
+                if outcome.entry.phase in self._phase_reports
+            }
+        )
+        if recorded:
+            raise ValueError(
+                f"outcomes of phase(s) {recorded}, which this run has already "
+                "recorded, cannot be carried in."
+            )
+        unreached = sorted(
+            outcome.entry.id
+            for outcome in carried
+            if outcome.status is GateStatus.UNREACHED
+        )
+        if unreached:
+            raise ValueError(
+                f"{unreached} are unreached; a process carries only the "
+                "outcomes its stages produced, and only the assembly marks "
+                "the entries a block left behind."
+            )
+        for outcome in carried:
+            _check_conditional_outcome(
+                outcome, _exemption(outcome.entry, self._conditions)
+            )
+        self._stage_outcomes.update((outcome.entry.id, outcome) for outcome in carried)
+        return carried
 
     def record_phase(self, report: GatePhaseReport) -> None:
         """Persist an evaluated or verified cached phase before enforcement.
@@ -1535,22 +2071,26 @@ class GateBatteryRun:
         marks as usual. A phase whose entries are all unreached, the record a
         graph keeps when an earlier phase blocked it, is recorded as before.
 
-        Each entry this run evaluated at a stage (:meth:`evaluate_entries`)
-        must reach the phase with the outcome its stage produced: a phase
-        that marks one ``unreached``, or carries another outcome for it, is
-        refused, so a stage can neither drop a gate it evaluated nor keep a
-        second evaluation in its place. Outcomes are compared by content
-        (:func:`_same_outcome`), so the same outcome carried through a phase
-        payload and back is accepted. The check covers only the entries this
-        run evaluated; for any other entry, such as one in a phase carried in
-        from another process, the run has no outcome of its own to compare.
+        Each entry this run holds a stage's outcome for, evaluated here
+        (:meth:`evaluate_entries`) or carried in from another process
+        (:meth:`carry_outcomes`), must reach the phase with that outcome: a
+        phase that marks one ``unreached``, or carries another outcome for
+        it, is refused, so a stage can neither drop a gate it evaluated nor
+        keep a second evaluation in its place. Outcomes are compared by
+        content (:func:`_same_outcome`), so the same outcome carried through a
+        phase payload and back is accepted. The check covers only the entries
+        whose stage outcome the run holds; for any other entry, such as one in
+        a whole phase carried in from another process
+        (:func:`gate_phase_report_from_payload`), the run has no outcome of
+        its own to compare.
 
         Raises:
             ValueError: If the battery has blocked, the phase is out of
                 order, its outcomes differ from the declared manifest, it
-                marks unreached or carries another outcome for an entry this
-                run evaluated, or it stopped part way but names a blocker
-                that does not block this run's posture, or nothing in it does.
+                marks unreached or carries another outcome for an entry whose
+                stage outcome this run holds, or it stopped part way but names
+                a blocker that does not block this run's posture, or nothing
+                in it does.
         """
         if self._blocked_at_phase is not None:
             raise ValueError(f"battery blocked at phase {self._blocked_at_phase!r}.")
@@ -1559,6 +2099,10 @@ class GateBatteryRun:
                 f"phase {report.phase!r} is out of order; expected {self._next_phase()!r}."
             )
         gate_phase_report_payload(report, gates=self._gates)
+        for outcome in report.outcomes:
+            _check_conditional_outcome(
+                outcome, _exemption(outcome.entry, self._conditions)
+            )
         evaluated_unreached: list[str] = []
         replaced: list[str] = []
         for outcome in report.outcomes:
@@ -1572,8 +2116,9 @@ class GateBatteryRun:
         if evaluated_unreached:
             raise ValueError(
                 f"phase {report.phase!r} marks {sorted(evaluated_unreached)} "
-                "unreached, but this run evaluated them at their stages; record "
-                "the outcomes those stages produced."
+                "unreached, but this run evaluated them at their stages, here "
+                "or in a process whose outcomes it carries; record the "
+                "outcomes those stages produced."
             )
         if replaced:
             raise ValueError(
@@ -1589,6 +2134,8 @@ class GateBatteryRun:
             blocking = report.blocking_outcomes(
                 release_candidate=self._release_candidate,
                 synthetic_smoke=self._synthetic_smoke,
+                waived=self._waivers,
+                reduced_build=self._reduced_build,
             )
             if not blocking:
                 raise ValueError(
@@ -1646,6 +2193,8 @@ class GateBatteryRun:
         blocking = report.blocking_outcomes(
             release_candidate=self._release_candidate,
             synthetic_smoke=self._synthetic_smoke,
+            waived=self._waivers,
+            reduced_build=self._reduced_build,
         )
         if not blocking:
             return False
@@ -1675,19 +2224,22 @@ class GateBatteryRun:
         for entry in self._gates.gates:
             outcome = evaluated.get(entry.id)
             if outcome is None:
-                # No recorded phase holds the entry. If this run's stage
-                # evaluated it, the report carries that outcome: its phase
-                # may still be recorded, or, after an earlier block, never.
+                # No recorded phase holds the entry. If its stage ran, in this
+                # run or in a process whose outcomes it carries, the report
+                # carries that outcome, with its status: its phase may still
+                # be recorded, or, after a block in an earlier phase, never.
                 outcome = self._stage_outcomes.get(entry.id)
+            exemption = _exemption(entry, self._conditions)
             if outcome is not None:
                 yield outcome
-            elif entry.not_applicable is not None:
-                # Declared non-applicability is evaluation-independent: the
-                # entry would not have run in any phase, reached or not.
+            elif exemption is not None:
+                # Declared non-applicability, and an exemption the run's
+                # conditions give, are evaluation-independent: the entry would
+                # not have run in any phase, reached or not.
                 yield GateOutcome(
                     entry=entry,
                     status=GateStatus.NOT_APPLICABLE,
-                    reason=entry.not_applicable,
+                    reason=exemption,
                 )
             else:
                 yield GateOutcome(entry=entry, status=GateStatus.UNREACHED)
@@ -1703,23 +2255,35 @@ class GateBatteryRun:
                     "parameters": _json_safe(dict(entry.parameters)),
                     "not_applicable": entry.not_applicable,
                     # Enforcement policy rides the policy hash when armed;
-                    # the false default stays out so unflagged entries keep
-                    # their digest.
-                    **(
-                        {"evidence_absent_blocks": True}
-                        if entry.evidence_absent_blocks
-                        else {}
-                    ),
+                    # the defaults stay out so unflagged entries keep their
+                    # digest.
+                    **_run_policy_payload(entry),
                 }
                 for entry in sorted(self._gates.gates, key=lambda e: e.id)
             ]
         )
 
     def report_payload(self) -> dict[str, object]:
-        """The full schema-4 report with its attestation (schema 7)."""
+        """The full schema-5 report with its attestation (schema 7).
+
+        A reduced run's report and attestation also carry ``reduced_build``,
+        and each entry the reduction lets through carries its
+        ``reduced_build_record``, which the outcome digest covers. They are
+        added here rather than in :meth:`_run_policy_record`, so a report of
+        a run that is not reduced keeps its exact form.
+        """
 
         outcomes = list(self._outcomes_by_entry())
         gates_payload = {outcome.entry.id: outcome.to_payload() for outcome in outcomes}
+        for outcome in outcomes:
+            record = reduced_build_record(outcome, reduced_build=self._reduced_build)
+            if record is not None:
+                gates_payload[outcome.entry.id]["reduced_build_record"] = record
+        reduction: dict[str, object] = (
+            {"reduced_build": self._reduced_build.to_payload()}
+            if self._reduced_build is not None
+            else {}
+        )
         evidence_sha256 = {
             outcome.entry.id: outcome.evidence_sha256
             for outcome in outcomes
@@ -1728,12 +2292,19 @@ class GateBatteryRun:
         policy_sha256 = self._policy_sha256()
         recorded = set(self._phase_reports)
         blocking_ok = all(
-            outcome.status in _SHIPPABLE_STATUSES
+            (
+                outcome.status in _SHIPPABLE_STATUSES
+                # A failure the gate measured on an entry the run waives
+                # ships: the check file lets the run waive the entry, and the
+                # report and its attestation record the waiver.
+                or (outcome.entry.id in self._waivers and _measured_failure(outcome))
+            )
             # A stage's outcome counts only once its phase is recorded; a
-            # declared excuse holds whether or not its phase ran.
+            # declared excuse, or one the run's conditions give, holds
+            # whether or not its phase ran.
             and (
                 outcome.entry.phase in recorded
-                or outcome.entry.not_applicable is not None
+                or _exemption(outcome.entry, self._conditions) is not None
             )
             for outcome in outcomes
             if outcome.entry.criticality == "release_blocking"
@@ -1757,6 +2328,8 @@ class GateBatteryRun:
             "release_evidence": dict(self._release_evidence),
             "evidence_sha256": dict(evidence_sha256),
             "gate_outcomes_sha256": _canonical_sha256(gates_payload),
+            **self._run_policy_record(),
+            **reduction,
         }
         payload: dict[str, object] = {
             "schema_version": GATE_BATTERY_SCHEMA_VERSION,
@@ -1774,9 +2347,36 @@ class GateBatteryRun:
             "policy_sha256": policy_sha256,
             "release_evidence": dict(self._release_evidence),
             "evidence_sha256": dict(evidence_sha256),
+            **self._run_policy_record(),
+            **reduction,
             "attestation": attestation,
         }
         return payload
+
+    def _run_policy_record(self) -> dict[str, object]:
+        """The run's conditions and waivers, as the report and its attestation
+        carry them: each key only when its manifest uses conditions or a
+        waiver is in force, so a report of a run with neither keeps the shape
+        it had before they existed. A waiver of an entry that does not apply
+        on the run was dropped when the run was made, so it is not recorded,
+        and a run whose waivers were all dropped carries no ``waivers``."""
+
+        uses_conditions = any(
+            entry.applies_when is not None for entry in self._gates.gates
+        )
+        return {
+            **({"conditions": dict(self._conditions)} if uses_conditions else {}),
+            **(
+                {
+                    "waivers": {
+                        entry_id: list(flags)
+                        for entry_id, flags in self._waivers.items()
+                    }
+                }
+                if self._waivers
+                else {}
+            ),
+        }
 
     def _write_report(self) -> None:
         payload = self.report_payload()

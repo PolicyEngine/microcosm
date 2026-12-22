@@ -169,22 +169,12 @@ def with_household_congressional_districts(
 ) -> Frame:
     """Return ``frame`` with household congressional districts assigned."""
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["household"] = assign_congressional_districts_to_households(
-        tables["household"],
-        distribution,
-        seed=seed,
-    )
-    for link_name in frame.links:
-        tables[link_name] = frame.link(link_name).copy()
-    weights = {entity: frame.weights_for(entity) for entity in frame.weighted_entities}
-    return Frame(
-        tables,
-        frame.schema,
-        weights,
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.replace_tables(
+        household=assign_congressional_districts_to_households(
+            frame.table("household"),
+            distribution,
+            seed=seed,
+        )
     )
 
 

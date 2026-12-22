@@ -366,20 +366,6 @@ class _Persons:
     weight: np.ndarray
 
 
-def _with_person(frame: Frame, person: pd.DataFrame) -> Frame:
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables["person"] = person
-    tables.update({name: frame.link(name) for name in frame.links})
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
-
-
 def _numbers(series: pd.Series, *, context: str) -> np.ndarray:
     values = pd.to_numeric(series, errors="coerce")
     if (series.notna() & values.isna()).any():
@@ -1344,7 +1330,7 @@ def align_acs_tax_scale_predictors(
         values[canonical.positions] = aligned
         columns[acs_local_tax_scale_column(source)] = values
         predictors[source] = receipt
-    frame = _with_person(recipient, person.assign(**columns))
+    frame = recipient.with_columns("person", **columns)
     group_families = {
         entity: sorted(family for family, targets in families_.items() if targets)
         for entity, families_ in plan.items()
@@ -1409,7 +1395,7 @@ def without_acs_tax_scale_predictors(frame: Frame) -> Frame:
     present = [column for column in ACS_LOCAL_TAX_SCALE_COLUMNS if column in person]
     if not present:
         raise ValueError("The ACS frame carries no tax-scale column to drop.")
-    return _with_person(frame, person.drop(columns=present))
+    return frame.replace_tables(person=person.drop(columns=present))
 
 
 def _plan_family_names(plan: TargetFamilies) -> dict[str, list[str]]:

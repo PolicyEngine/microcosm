@@ -36,7 +36,12 @@ from microcosm.build.us_runtime.support_provenance import (
     support_clone_index_column,
     support_source_id_column,
 )
-from microcosm.frame import US_SCHEMA, Frame, Weights
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    Weights,
+    fragmentation_warnings_silenced,
+)
 
 __all__ = [
     "PUF_CAPITAL_GAINS_TAIL_APPLIED_COLUMN",
@@ -1610,6 +1615,7 @@ def _shift_person_references(person: pd.DataFrame, id_multiplier: int) -> None:
             ).astype(np.int64)
 
 
+@fragmentation_warnings_silenced()
 def _clone_and_transfer(
     frame: Frame,
     assignments: pd.DataFrame,
@@ -1661,7 +1667,7 @@ def _clone_and_transfer(
     before_rows: dict[str, int] = {}
     after_rows: dict[str, int] = {}
     for entity in frame.entities:
-        table = frame.table(entity).copy()
+        table = frame.table(entity)
         primary = frame.schema.entity_id_column(entity)
         selected_mask = table[primary].isin(selected_ids[entity]).to_numpy()
         selected_masks[entity] = selected_mask
@@ -1721,21 +1727,15 @@ def _clone_and_transfer(
     for column in PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS:
         tax_unit.loc[tail_tax_unit_mask, column] = 0.0
 
-    tail_person_positions = np.flatnonzero(tail_person_mask)
-    tail_person_tax_unit_ids = (
-        tables["person"]
-        .loc[
-            tail_person_mask,
-            "person_tax_unit_id",
-        ]
-        .to_numpy(dtype=np.int64)
-    )
-    first_person_position_by_tax_unit = (
-        pd.Series(tail_person_positions, index=tail_person_tax_unit_ids)
-        .groupby(level=0, sort=False)
-        .first()
-        .to_dict()
-    )
+    if "tax_unit_role_input" not in tables["person"]:
+        raise ValueError(
+            "PUF tail transfer requires person.tax_unit_role_input (#2100)."
+        )
+    tail_people = tables["person"].loc[
+        tail_person_mask, ["person_tax_unit_id", "tax_unit_role_input"]
+    ]
+    heads = tail_people.loc[tail_people["tax_unit_role_input"].isin(["HEAD", b"HEAD"])]
+    head_positions_by_tax_unit = heads.groupby("person_tax_unit_id", sort=False).groups
     tax_unit_position_by_id = pd.Series(
         np.arange(len(tax_unit), dtype=np.int64),
         index=tax_unit["tax_unit_id"].to_numpy(dtype=np.int64),
@@ -1747,14 +1747,15 @@ def _clone_and_transfer(
         recipient_household_id = int(assignment["recipient_household_id"])
         tail_tax_unit_id = recipient_tax_unit_id + id_multiplier
         tail_household_id = recipient_household_id + id_multiplier
-        first_person_position = first_person_position_by_tax_unit.get(tail_tax_unit_id)
-        if first_person_position is None:
-            raise AssertionError("PUF tail clone has no target-tax-unit person.")
-        first_person_position = int(first_person_position)
-        for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
-            tables["person"].at[first_person_position, column] = float(
-                assignment[column]
+        positions = head_positions_by_tax_unit.get(tail_tax_unit_id, ())
+        if len(positions) != 1:
+            raise ValueError(
+                f"PUF tail tax unit {tail_tax_unit_id} requires exactly one HEAD "
+                f"(#2100), found {len(positions)}."
             )
+        head_position = positions[0]
+        for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
+            tables["person"].at[head_position, column] = float(assignment[column])
         target_tax_unit_position = tax_unit_position_by_id.get(tail_tax_unit_id)
         if target_tax_unit_position is None:
             raise AssertionError("PUF tail clone target tax unit is not present.")
@@ -1790,9 +1791,7 @@ def _clone_and_transfer(
             "recipient_tax_unit_id": recipient_tax_unit_id,
             "tail_household_id": tail_household_id,
             "tail_tax_unit_id": tail_tax_unit_id,
-            "tail_person_id": int(
-                tables["person"].at[first_person_position, "person_id"]
-            ),
+            "tail_person_id": int(tables["person"].at[head_position, "person_id"]),
         }
 
     household = frame.table("household")

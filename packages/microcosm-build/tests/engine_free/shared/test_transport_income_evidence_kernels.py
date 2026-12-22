@@ -1190,6 +1190,7 @@ def test_a_native_table_that_declares_support_reports_the_same_rows() -> None:
     declared = copy.deepcopy(intervals)
     declared["tables"][0]["diagnostics"]["support_household_entity"] = "household"
     report = _report(declared, references, _toy_records())
+    assert len(report["rows"]) == len(intervals["tables"][0]["bands"])
     assert report["rows"] == plain["rows"]
     assert report["coarse"] == plain["coarse"]
     for basis in ("pre_fit", "post_fit"):
@@ -1387,9 +1388,17 @@ def test_property_coarse_bands_equal_their_members_against_the_coarse_table(case
 def test_property_post_fit_equals_pre_fit_at_equal_weights(case) -> None:
     intervals, references, records = _prepare(case)
     report = _report(intervals, references, records)
-    for row in report["rows"]:
-        if row["model"] is not None:
-            assert row["model"]["pre_fit"] == row["model"]["post_fit"]
+    positive_bands = {
+        band["id"]
+        for band in intervals["tables"][0]["bands"]
+        if band["kind"] == "positive"
+    }
+    models = {
+        row["band"]: row["model"] for row in report["rows"] if row["model"] is not None
+    }
+    assert positive_bands <= models.keys()
+    for model in models.values():
+        assert model["pre_fit"] == model["post_fit"]
     assert report["mass"]["pre_fit"] == report["mass"]["post_fit"]
 
 
@@ -2325,11 +2334,11 @@ def test_the_module_stays_outside_the_batterys_binding_closure() -> None:
     # The registry and the composer import this module, and no battery
     # binding's identity covers it or them, so adding the kernels re-keys no
     # gates.battery@1 node.
+    from microcosm.build.check_registry import shared_check_bindings
     from microcosm.build.transport import binding_identity
-    from microcosm.build.transport.gate_bindings import TRANSPORT_GATE_REGISTRY
 
     modules = set()
-    for name, binding in TRANSPORT_GATE_REGISTRY.items():
+    for name, binding in shared_check_bindings().items():
         _, digests = binding_identity.describe(binding, path=name)
         modules |= set(digests)
     assert "microcosm.build.transport.evidence_contract" in modules

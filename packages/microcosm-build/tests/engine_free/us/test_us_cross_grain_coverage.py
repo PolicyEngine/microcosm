@@ -262,7 +262,9 @@ def test_a_role_at_two_levels_needs_a_relation_of_its_own() -> None:
         _spec("irs_soi", "country", 9.0, target_role="soi_fiscal_distribution"),
     ]
     assert declarations.us_cross_grain_coverage_violations(listed) == []
-    # The rows of the gap are there, and none carries the role it lists.
+    # The rows of the two age gaps are there (the state age rows, and the
+    # district age bands of microcosm#1731), and none carries the role that
+    # they list.
     without_listed_role = [
         _spec(spec.family, spec.metadata["ledger_geography_level"])
         if spec.metadata.get("target_role") == "population_age"
@@ -273,9 +275,10 @@ def test_a_role_at_two_levels_needs_a_relation_of_its_own() -> None:
         {
             "kind": "stale_declaration",
             "family": "census_population",
-            "level": "state",
+            "level": level,
             "where": "population_age",
         }
+        for level in ("state", "congressional_district")
     ]
     # A role at one level only measures nothing twice.
     one_level = [*covered, _spec("usda_snap", "state", 5.0, target_role="snap_other")]

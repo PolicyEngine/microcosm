@@ -27,7 +27,7 @@ import pandas as pd
 import pytest
 
 from microcosm.build.ledger_targets import (
-    _ledger_fact_index,
+    LedgerFactIndex,
     fact_matches_selector,
     reference_fact_selectors,
 )
@@ -58,7 +58,7 @@ _PACKAGE = paths_for("microcosm-build").package
 _BE = _PACKAGE / "src/microcosm/build/be"
 _FIXTURE = _PACKAGE / "tests/fixtures/be_fpb_t07_total_population_2025_2026.jsonl"
 _DEMOGRAPHY_FIXTURE = (
-    _PACKAGE / "tests/fixtures/be_statbel_nuts1_age_sex_population_2026.jsonl.gz"
+    _PACKAGE / "tests/fixtures/be_statbel_nuts1_age_sex_population_2025.jsonl.gz"
 )
 _NAME = "fpb_national_population_annual_average_2025"
 _KEY_2025 = "ledger.aggregate_fact.v2:15de741846e5680835bafd2c"
@@ -75,7 +75,7 @@ MASS_DOCUMENT = {
     "description": (
         "CREATE scales design weights to the Federal Planning Bureau's 2025 "
         "annual-average population of Belgium (June 2026 Economic Outlook annex, "
-        "table T07), used unaged as the 2026 destination mass. This unfiltered "
+        "table T07), used unaged as the 2025 destination mass. This unfiltered "
         "person count supplies mass, not a calibration row. METHOD-CARD-BE row "
         "BE-MC11 adopts the series and the year (ruled by Max 2026-11-28, d1902), "
         "with a 0.025 limit on the weights audit's mass change, which Belgium's "
@@ -115,7 +115,7 @@ MASS_DOCUMENT = {
                 "method_card_status": "adopted_d1902",
                 "fact_aggregation": "time_mean",
                 "ageing": (
-                    "none: FPB's 2025 annual average is used unaged as the 2026 "
+                    "none: FPB's 2025 annual average is used unaged as the 2025 "
                     "destination mass"
                 ),
                 "source_snapshot": (
@@ -361,23 +361,24 @@ def test_create_refuses_a_fact_whose_unit_is_not_a_count(tmp_path, unit):
         _run_create(tmp_path, facts=facts)
 
 
-def test_mass_row_reads_another_year_than_the_fpb_ageing_pair():
+def test_fpb_ageing_pair_ends_at_the_mass_fact():
+    """The pair rolls 2023 counts to the 2025 fact that CREATE's mass row reads."""
     pair = next(
         entry
         for entry in _document("reference_inventory.json")["ageing_pairs"]
         if entry["id"] == "fpb_t07_total_population"
     )
     selector = MASS_DOCUMENT["target_references"][0]["ledger_selector"]
-    sides = (pair["numerator_selector"], pair["denominator_selector"])
+    numerator, denominator = pair["numerator_selector"], pair["denominator_selector"]
     same_series = ("source_name", "source_measure_id", "source_concept", "geography_id")
-    for side in sides:
+    for side in (numerator, denominator):
         assert {key: side[key] for key in same_series} == {
             key: selector[key] for key in same_series
         }
-    assert selector["period_value"] not in {side["period_value"] for side in sides}
-    assert selector["aggregate_fact_key"] not in {
-        side["aggregate_fact_key"] for side in sides
-    }
+    assert numerator["period_value"] == selector["period_value"] == 2025
+    assert numerator["aggregate_fact_key"] == selector["aggregate_fact_key"]
+    assert denominator["period_value"] == 2023
+    assert denominator["aggregate_fact_key"] != selector["aggregate_fact_key"]
 
 
 def test_transport_inputs_donor_is_the_source_stage_pin():
@@ -385,14 +386,14 @@ def test_transport_inputs_donor_is_the_source_stage_pin():
     pinned = _document("source_stages.json")["stages"][0]["artifacts"][0]
     assert set(donor) == set(pinned)
     for key in sorted(set(pinned) - {"integrity_note"}):
-        # Type too: 462915783.0 equals 462915783, but the donor reader wants an int.
+        # Type too: 2594251268.0 equals 2594251268, but the donor reader wants an int.
         assert donor[key] == pinned[key], key
         assert type(donor[key]) is type(pinned[key]), key
     # CREATE and the donor receipt read these four values.
     assert donor["sha256"] == (
-        "48b9d479fb4fd1c3537f9383ce4697d130b6f618658409d74f6233c43b994c7e"
+        "e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864"
     )
-    assert donor["size_bytes"] == 462915783
+    assert donor["size_bytes"] == 2594251268
     assert "source_stages.json" in donor["integrity_note"]
 
 
@@ -416,7 +417,8 @@ def test_create_selects_the_adopted_be_mc8_donor_profile():
         "donor_sha256": pinned["sha256"],
         "choices": {
             "assisted_renter_tenure": "rented_public_authority",
-            "blank_full_time_study": "read_false",
+            # BE-MC8 allows read_false for the earlier donor 48b9d479 only.
+            "blank_full_time_study": "refuse",
             "housing_cost_contradicting_tenure": "tenure_wins",
             "school_enrollment_college": "tertiary",
             "school_enrollment_high_school": "upper_secondary",
@@ -436,27 +438,52 @@ def test_activation_requires_each_selected_create_input(filename):
     assert str(missing.value) == f"Transport spec is missing resource {filename}."
 
 
+# The rows whose ageing numerator is FPB's 2025 population, the mass fact too.
+_POPULATION_AGED = {
+    *(
+        f"statbel_a1_standin_declarations__{band}"
+        for band in (
+            "under_10k",
+            "10k_20k",
+            "20k_30k",
+            "30k_40k",
+            "40k_50k",
+            "50k_75k",
+            "75k_100k",
+            "100k_plus",
+        )
+    ),
+    "statbel_b4_declarations__joint",
+    "statbel_b4_declarations__individual",
+}
+
+
 @pytest.mark.parametrize(
-    "name",
-    ["holdout_references.json", "precal_references.json", "target_references.json"],
+    ("name", "aged"),
+    [
+        ("diagnostic_references.json", set()),
+        ("holdout_references.json", set()),
+        ("precal_references.json", set()),
+        ("target_references.json", _POPULATION_AGED),
+    ],
 )
-def test_no_other_belgian_row_selects_the_mass_fact(name):
-    """The mass fact feeds CREATE only, by the Ledger's own resolution.
+def test_other_belgian_rows_read_the_mass_fact_only_to_age_a_count(name, aged):
+    """Only ten parked rows read the mass fact, each as its ageing numerator.
 
     The Ledger resolves a row first by its identifiers (``ledger_fact_key``,
     ``ledger_source_record_id``) against every key it indexes for a fact, and
     otherwise by its selectors. The packaged mass row selects the fixture's
-    2025 fact. No identifier or selector of any holdout, pre-calibration or
-    calibration row reaches that fact, ratio operands included. (The 2026 fact
-    is the ageing pair's numerator in eight A.1 rows and two B.4 rows; the
-    2025 fact is CREATE's alone.)
+    2025 fact. Ten parked rows also select it: eight A.1 rows and two B.4 rows
+    roll a 2023 count to 2025 by FPB's 2025 population over its 2023 one. No
+    identifier, base selector or denominator reaches it, and no row outside
+    those ten does.
 
     Nodes receive compose's view of a file, in which a reference profile can
     rewrite a row's operation and operands, so the check covers the file, the
     default view and every scenario's view.
     """
     mass_fact = _fixture_facts()[0]
-    index = _ledger_fact_index([mass_fact])
+    index = LedgerFactIndex.build([mass_fact])
     assert index.lookup(_KEY_2025)
     (mass,) = _parsed_references("mass_references.json")
     assert any(
@@ -474,14 +501,32 @@ def test_no_other_belgian_row_selects_the_mass_fact(name):
     for document in documents:
         references = parse_reference_document(_node_view(document), country="be")
         assert len(references) == rows > 0
+        readers = set()
         for reference in references:
             for identifier in (
                 reference.ledger_fact_key,
                 reference.ledger_source_record_id,
             ):
                 assert not (identifier and index.lookup(identifier)), reference.name
-            for selector in reference_fact_selectors(reference):
-                assert not fact_matches_selector(mass_fact, selector), reference.name
+            selectors = reference_fact_selectors(reference)
+            matches = [
+                position
+                for position, selector in enumerate(selectors)
+                if fact_matches_selector(mass_fact, selector)
+            ]
+            if matches:
+                # A rolled row's last two selectors are its ratio's numerator
+                # and denominator.
+                assert reference.value_operation == "rolled_forward_by_ratio"
+                assert matches == [len(selectors) - 2], reference.name
+                readers.add(reference.name)
+        assert readers == aged
+    parked = {
+        row["name"]
+        for row in _document(name)["target_references"]
+        if row["metadata"]["activation_status"] != "active"
+    }
+    assert aged <= parked
 
 
 @pytest.fixture(scope="module")
@@ -526,7 +571,7 @@ def test_demography_fixture_matches_provenance(demography_fixture_provenance):
         entry["sha256"] for entry in provenance["lines"]
     ]
     assert [entry["artifact_line"] for entry in provenance["lines"]] == list(
-        range(83140, 83158)
+        range(83122, 83140)
     )
     feed = _document("chronicle_feed.json")
     assert provenance["source"]["facts_sha256"] == feed["facts_sha256"]
@@ -576,4 +621,5 @@ def test_feed_mass_row_resolves_to_the_generator_observed_fpb_level(artifact_pat
     assert spec.entity == "person" and not spec.filter
     assert spec.metadata["ledger_measure_unit"] == "count"
     assert spec.metadata["ledger_assertion"] == "observation"
-    assert spec.value == float(generator.FPB_OBSERVED_2025["fpb_t07_total_population"])
+    population = generator.AGEING_PAIRS["fpb_t07_total_population"]
+    assert spec.value == float(population["operands"][2025]) == _MASS_2025

@@ -21,15 +21,25 @@ from scipy import sparse
 from microcosm.build.us_runtime.chronicle_feed import (
     load_us_chronicle_county_facts_pin,
 )
-from microcosm.build.us_runtime.local_materialize_pool import (
-    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
-)
 from microcosm.calibrate import TargetSpec
 from test_support.microcosm_build import us_county_tier as tier
-from test_support.microcosm_build.us_local_materialize_pool import (
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    open_local_check_run,
+    passing_self_employment_identity,
+)
+from test_support.microcosm_build.us_pool_stand_ins import (
     materialize_stand_in,
 )
 from test_support.paths import paths_for
+
+#: The setting the materialize stage's pools read (``workers_setting`` of
+#: ``pool_planner.LOCAL_AREA_STAGES``, tracker task 3.1 · 2).
+LOCAL_MATERIALIZE_WORKERS = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
 
 
 @lru_cache
@@ -957,6 +967,10 @@ def _materialize_county_fixture(
             county_column,
             "--county-min-support",
             "3",
+            "--hh-chunk",
+            "7",
+            "--batch",
+            "2",
             "--sample-fraction",
             "0.01",
             "--county-holdout-fraction",
@@ -1013,7 +1027,9 @@ def _materialize_county_fixture(
     )
     monkeypatch.setattr(module, "_require_local_hours", lambda *_a: None)
     monkeypatch.setattr(
-        module, "_require_acs_self_employment_identity", lambda *_a: None
+        module,
+        "_require_acs_self_employment_identity",
+        passing_self_employment_identity,
     )
     # microcosm#1019: the ACS take-up stage needs SPM-unit origin tags this
     # geography fixture does not carry; this test checks county hooks only.
@@ -1022,24 +1038,28 @@ def _materialize_county_fixture(
         "_with_local_take_up",
         lambda frame, *, seed: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
-    # microcosm#1020/#1021/#1022: this fixture's staging summary records no
-    # immigration, work/disability, income-transfer, SSI disability-criteria or
-    # SNAP receipt-anchor stage; this test checks county hooks only.
+    # microcosm#1020/#1021/#1022/#1023: this fixture's staging summary records
+    # no immigration, work/disability, income-transfer, SSI disability-criteria,
+    # SNAP receipt-anchor or SPM-unit stage; this test checks county hooks only.
     monkeypatch.setattr(module, "_require_local_immigration", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_work_disability", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_income_transfer", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_a: None)
+    monkeypatch.setattr(module, "_require_local_spm_units", lambda *_a: None)
+    # This county fixture has no pension columns.
+    monkeypatch.setattr(module, "_require_local_pensions", lambda *_a: None)
     # Nor the engine it ran on; this test checks county hooks only.
     monkeypatch.setattr(module, "_require_staging_engine", lambda *_a, **_k: None)
+
     # microcosm#1661: on a county SOI surface materialize computes each
     # household's AGI with the engine before minimum support; every household
     # here has one, so no county needs SOI support.
-    monkeypatch.setattr(
-        module,
-        "_household_agi",
-        lambda current, *_a, **_k: np.ones(current.n("household")),
-    )
+    def household_agi(current, summary_path, *, period, hh_chunk, batch):
+        assert (hh_chunk, batch) == (7, 2)
+        return np.ones(current.n("household"))
+
+    monkeypatch.setattr(module, "_household_agi", household_agi)
     # microcosm#1022: the ACS SSI/Medicaid take-up stage compiles SSA and CMS
     # counts from the ledger feed and runs an engine pre-pass this fixture
     # cannot support; this test checks county hooks only.
@@ -1063,6 +1083,14 @@ def _materialize_county_fixture(
         lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
     monkeypatch.setattr(module, "_write_aca_take_up", lambda *_a: "stub")
+    # microcosm#1712 part B: likewise the SNAP take-up stage.
+    monkeypatch.setattr(module, "acs_local_snap_take_up_targets", lambda *_a, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_snap_take_up",
+        lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
+    )
+    monkeypatch.setattr(module, "_write_snap_take_up", lambda *_a: "stub")
     monkeypatch.setattr(
         module.cd_surface,
         "sample_staging_frame",
@@ -1099,7 +1127,7 @@ def _materialize_county_fixture(
         "prepare_materialize_chunks",
         materialize_stand_in(module, fake_materialize),
     )
-    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, "serial")
+    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS, "serial")
     county_reads = []
 
     # The SOI rows plus every ACS county table, in the pinned row shape;
@@ -1287,6 +1315,13 @@ def _export_county_fixture(module, monkeypatch, run, out_h5, weights):
         lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
     )
     monkeypatch.setattr(module, "_with_recorded_aca_take_up", lambda frame, *a: frame)
+    # microcosm#1712 part B: and the recorded SNAP take-up.
+    monkeypatch.setattr(
+        module,
+        "_recorded_snap_take_up",
+        lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
+    )
+    monkeypatch.setattr(module, "_with_recorded_snap_take_up", lambda frame, *a: frame)
     monkeypatch.setattr(
         module,
         "_with_live_stored_inputs",
@@ -1297,13 +1332,16 @@ def _export_county_fixture(module, monkeypatch, run, out_h5, weights):
     # written above stands for that file, so the run identity names its digest.
     identity["staging_sha256"] = module._sha256(run.args.staging_h5)
     run.args.out_h5 = out_h5
-    module._write_calibrated_artifact(
-        run.args,
-        weights,
-        identity,
-        {},
-        code=module._repo_code_identity(allow_dirty=True),
-    )
+    # The calibrate step opens the check run the write's checks go through
+    # (microcosm#2172).
+    with open_local_check_run(module, run.args.checkpoint_dir):
+        module._write_calibrated_artifact(
+            run.args,
+            weights,
+            identity,
+            {},
+            code=module._repo_code_identity(allow_dirty=True),
+        )
     return pd.read_hdf(out_h5, "household")
 
 
@@ -1949,3 +1987,75 @@ def test_a_run_identity_that_records_the_dropped_soi_rows_flag_is_refused(
     county.add_arguments(parser)
     with pytest.raises(SystemExit):
         parser.parse_args(["--county-drop-empty-soi-rows"])
+
+
+# ---------------------------------------------------------------------------
+# Frames are built without copying every table (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the fixture's frame after its household table
+#: is replaced, measured before the replacement stopped copying every table.
+_HOUSEHOLD_REPLACED_SHA256 = (
+    "7715a29c9a85eeafedc7abb01c6b47ac1d95740833fec5f8941e08e799602700"
+)
+
+
+def _county_frame_and_moved_households():
+    from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+
+    households = 6
+    ids = np.arange(1, households + 1)
+    tables = {
+        "person": pd.DataFrame(
+            {
+                "person_id": ids,
+                "age": np.linspace(10.0, 60.0, households),
+                **{f"person_{group}_id": ids for group in US_SCHEMA.group_entities},
+            }
+        ),
+        **{
+            group: pd.DataFrame({f"{group}_id": ids})
+            for group in US_SCHEMA.group_entities
+        },
+        # After the group tables, which include an ids-only household table.
+        "household": pd.DataFrame(
+            {
+                "household_id": ids,
+                "county_fips": np.array([1001, 1001, 1003, 1003, 6001, 6001]),
+                "state_fips": np.array([1, 1, 1, 1, 6, 6]),
+                "household_source_id": ids * 7,
+            }
+        ),
+    }
+    frame = with_receipts(
+        Frame(
+            tables,
+            US_SCHEMA,
+            {
+                "household": Weights(
+                    np.linspace(1.0, 6.0, households), WeightKind.DESIGN
+                )
+            },
+        )
+    )
+    moved = frame.table("household").assign(
+        county_fips=np.array([1001, 1003, 1003, 1003, 6001, 6001])
+    )
+    return frame, moved
+
+
+def test_replacing_the_household_table_shares_the_other_columns() -> None:
+    frame, moved = _county_frame_and_moved_households()
+
+    replaced = _county().with_household_table(frame, moved)
+
+    assert frame_columns_in_other_memory(replaced, frame) == {}
+    assert replaced.mass_log == frame.mass_log
+    assert replaced.metadata == frame.metadata
+
+
+def test_the_frame_with_a_replaced_household_table_is_unchanged() -> None:
+    frame, moved = _county_frame_and_moved_households()
+
+    replaced = _county().with_household_table(frame, moved)
+
+    assert frame_contents_sha256(replaced) == _HOUSEHOLD_REPLACED_SHA256

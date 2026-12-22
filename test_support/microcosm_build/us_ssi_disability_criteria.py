@@ -40,6 +40,15 @@ from microcosm.build.us_runtime.ssi_disability_criteria import (
     with_us_ssi_disability_criteria,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
+
+# The battery calls these at the thresholds us/checks.json declares.
+us_ssi_disability_criteria_signal_gate = at_declared_thresholds(
+    us_ssi_disability_criteria_signal_gate, "us_national_ssi_disability_criteria"
+)
+us_ssi_disability_criteria_summary = at_declared_thresholds(
+    us_ssi_disability_criteria_summary, "us_national_ssi_disability_criteria"
+)
 
 _OUTPUT = US_SSI_DISABILITY_CRITERIA_OUTPUT_COLUMNS[0]
 
@@ -54,10 +63,6 @@ def _load_tail_fixtures():
 
 
 _TAIL = _load_tail_fixtures()
-
-
-
-
 
 
 def _source_row(
@@ -159,6 +164,7 @@ def _frame(n: int = 20) -> Frame:
             "person_id": ids,
             "person_household_id": ids,
             "person_tax_unit_id": ids + 100,
+            "tax_unit_role_input": "HEAD",
             "person_spm_unit_id": ids + 200,
             "person_family_id": ids + 300,
             "person_marital_unit_id": ids + 400,
@@ -260,5 +266,6 @@ def _clear_fake_instances() -> None:
     _FakeQRF.instances.clear()
     _FakeQRF.predict_receivers.clear()
     _FakeQRF.predict_start_offsets.clear()
+
 
 __all__ = [name for name in globals() if not name.startswith("__")]

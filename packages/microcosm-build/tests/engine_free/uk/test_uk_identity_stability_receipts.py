@@ -103,6 +103,34 @@ def _toy_area_resources(regional_reference=None):
         regional_reference or load_regional_land_values_resource(),
         grid=_TOY_GRID,
         cap=_TOY_CAP,
+        cells={("E02000001", "D"): (200_000.0, 400_000.0, 800_000.0)},
+    )
+
+
+def _with_toy_band_keys(household: pd.DataFrame) -> pd.DataFrame:
+    """``household`` with the keys the area home values read first
+    (microcosm#1521): each row's toy MSOA in its constituency's nation, band
+    D, observed, and, unless the table has one, an IMD decile for none
+    observed, which the cell rank reads. London owners read their
+    illustrative cell and Welsh owners fall back to constituency knots."""
+
+    codes = household["constituency_code"].astype(object).to_numpy()
+    if "imd_decile" not in household.columns:
+        household = household.assign(
+            imd_decile=np.zeros(len(household), dtype=np.int64)
+        )
+    return household.assign(
+        msoa_code=pd.array(
+            [
+                pd.NA
+                if pd.isna(code) or str(code).startswith("N")
+                else f"{str(code)[0]}02{str(code)[3:]}"
+                for code in codes
+            ],
+            dtype="string",
+        ),
+        council_tax_band=["D"] * len(household),
+        council_tax_band_observed=np.ones(len(household), dtype=bool),
     )
 
 
@@ -212,10 +240,12 @@ class TestE7Receipt:
         household = frame.table("household")
         household["household_is_spi_income_band_donor"] = [False, True]
         household["household_support_clone_index"] = [0, 2]
+        frame = frame.replace_tables(household=household)
         receipt = tool.e7_identity_receipt(frame, permutation_seed=7)
         assert receipt["matches_stored_columns"] is True
 
         household["household_support_clone_index"] = [0, 1]
+        frame = frame.replace_tables(household=household)
         receipt = tool.e7_identity_receipt(frame, permutation_seed=7)
         assert receipt["matches_stored_columns"] is False
 
@@ -251,6 +281,7 @@ class TestE7Receipt:
         frame = _frame()
         household = frame.table("household")
         household.loc[household.index[-1], "household_support_channel"] = "frs"
+        frame = frame.replace_tables(household=household)
         receipt = tool.e7_identity_receipt(frame, permutation_seed=7)
         assert receipt["matches_stored_columns"] is False
 
@@ -344,7 +375,7 @@ class TestE6Receipt:
             time_period="2024",
             weight_kind=WeightKind.DESIGN,
         )
-        disaggregate_uk_age_top_code(
+        frame, _ = disaggregate_uk_age_top_code(
             frame,
             band_populations={
                 ("MALE", "80_84"): 1.0,
@@ -814,7 +845,7 @@ class TestRosterOrderedScoping:
                 "household_support_channel": ["frs", "frs", "spi"],
                 "household_is_spi_synthetic": [False, False, True],
             }
-        )
+        ).pipe(_with_toy_band_keys)
         stored = _localised_and_uprated(
             household,
             [10.0, 10.0, 20.0],
@@ -3001,6 +3032,7 @@ def _home_values_chain(*, cgt: bool, tamper: bool = False) -> SimpleNamespace:
     household["constituency_code"] = pd.array(
         [_SEAT_BY_REGION[region] for region in household["region"]], dtype="string"
     )
+    household = _with_toy_band_keys(household)
     household["source_household_id"] = household["household_id"]
     uprated = _localised_and_uprated(
         household,
@@ -3119,7 +3151,7 @@ class TestHighValueCopiesAndAreaHomeValues:
         assert receipt["matches_stored_columns"] is True
         assert receipt["rewritten_later"] == {}
         # A frame that keeps the copies is refused by name: they are FRS-base
-        # owners that enter the region's rank and the uprating's mean, and
+        # owners that enter the local ranks and the uprating's mean, and
         # the rows whose home high_value_home_support reads again
         # (microcosm#1815), so E5 compares both columns only without them.
         copies_kept = tool._drop_stacked_layers(final, _cgt_layers(final))
@@ -3262,6 +3294,7 @@ class TestHighValueCopiesAndAreaHomeValues:
             [_SEAT_BY_REGION[region] for region in household["region"]],
             dtype="string",
         )
+        household = _with_toy_band_keys(household)
         household["main_residence_value"] = _HOME_VALUES
         cloned = clone_first_frame(
             uk_national_frame(
@@ -3860,10 +3893,6 @@ class _E4Contract:
         "marriage_allowance": 0.5,
         "scp_under_6": 0.97,
         "scp_6_plus": 0.85,
-        "tv_ownership_rate": 0.5,
-        "tv_licence_evasion_rate": 0.5,
-        "first_time_buyer_rate": 0.5,
-        "property_purchase_rate": 0.5,
         "tax_free_childcare_spend_routed_share": 0.593,
         "apprentice_stock_19_to_24": 0.43,
     }
@@ -4024,9 +4053,7 @@ def _e4_propensity() -> pd.DataFrame:
                 "gender": gender,
                 "age_band": lower,
                 "band": band,
-                "band_weight": 1.0,
-                "cell_weight": 10.0,
-                "propensity": 0.1,
+                "target_share": 0.1,
             }
             for region in _E4_REGIONS
             for gender in ("MALE", "FEMALE")
@@ -4121,9 +4148,7 @@ def _e4_chain(clones: int, contract: _E4Contract | None = None) -> SimpleNamespa
     )
     for column in FRS_PERSON_DRAW_OUTPUT_COLUMNS:
         person[column] = drawn[column].to_numpy()
-    households = add_frs_household_draws(
-        _with_tables(taken, person=person), contract=contract
-    )
+    households = add_frs_household_draws(_with_tables(taken, person=person))
     # area_brma's own function, on its one engine call over the whole frame,
     # with the scenario's invented count table for Northern Ireland.
     layer, layer_sha256 = load_committed_brma_layer()

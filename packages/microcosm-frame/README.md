@@ -10,6 +10,10 @@ no operator ever re-derives structure or silently corrupts weights:
   linkage: `person_{group}_id` membership columns on the person table,
   `{group}_id` id columns on each group table, and globally unique column
   names across tables.
+- **Read-only tables**: `Frame.table`, `Frame.link`, `Frame.person` and
+  `Frame.strata` return a new pandas object over read-only views of the stored
+  columns. A write into it never reaches the frame: put a changed table back
+  with `Frame.replace_tables`, or set columns with `Frame.with_columns`.
 - **Typed weights** (`design | importance | calibrated`) that are validated on
   construction (finite, non-negative, not all zero), only move forward
   (design → importance → calibrated), and can be held to mass conservation.
@@ -28,6 +32,14 @@ no operator ever re-derives structure or silently corrupts weights:
   `microcosm-frame[policyengine]`) and Axiom adapters. The Axiom adapter's HDF5
   support installs via `microcosm-frame[axiom]`; the engine itself currently
   installs from an `axiom-rules-engine` checkout.
+
+Shallow copy, deep copy and pickle round trips of base `Weights` objects
+reconstruct through the validated constructor. They preserve exact float64
+values and weight kind, create independent read-only storage, and leave the
+class namespace unchanged, including Python 3.14's deferred annotation state.
+Subclass instances retain their existing default or custom copy protocol so
+extra state and different constructors keep working; subclasses remain
+responsible for validation and read-only storage during reconstruction.
 
 The Axiom adapter requires callers to declare the exact RuleSpec authority
 roots used for compilation. It does not infer them from the module path,

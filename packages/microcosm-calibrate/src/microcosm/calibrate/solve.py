@@ -93,6 +93,7 @@ unchanged.
 
 from __future__ import annotations
 
+import functools
 import math
 import warnings
 from collections.abc import Callable, Mapping
@@ -611,15 +612,76 @@ _SPARSE_DENSITY_CUTOFF = 0.25
 _SPARSE_MIN_CELLS = 1_000_000
 
 
-def _torch_constraint_matrix(matrix) -> torch.Tensor:
+@functools.cache
+def _cached_transpose_product():
+    """The autograd function behind :class:`_CachedTransposeCSR`.
+
+    Defined on first use, so importing this module does not import torch.
+    """
+
+    import torch
+
+    class CachedTransposeProduct(torch.autograd.Function):
+        @staticmethod
+        def forward(ctx, weights, operator):
+            ctx.operator = operator
+            return torch.mv(operator.matrix, weights.squeeze(1)).unsqueeze(1)
+
+        @staticmethod
+        def backward(ctx, grad):
+            return torch.mv(ctx.operator.transpose, grad.squeeze(1)).unsqueeze(1), None
+
+    return CachedTransposeProduct
+
+
+class _CachedTransposeCSR:
+    """A constant sparse-CSR ``A`` whose transpose is built once.
+
+    The gradient of ``A @ W`` with respect to a dense 2-D ``W`` is ``A.T @ G``.
+    Torch's own backward transposes ``A`` to CSC and converts that to CSR on
+    every call; this holds the same conversion's result for the solve's
+    lifetime, one more copy of ``A``'s nonzeros. ``A`` must not change after
+    construction and gets no gradient. It carries the ``shape``, ``layout``
+    and ``@`` that :func:`_apply_constraint` and the solve read.
+
+    ``@`` takes only the ``(records, 1)`` column that :func:`_apply_constraint`
+    passes to every sparse operator, plain or cached, and returns a
+    ``(targets, 1)`` column, which must not be changed in place. Both
+    multiplies take the column as a vector (``torch.mv``), which on macOS
+    arm64 is over ten times faster than torch's sparse product with a
+    one-column matrix.
+
+    Where torch has no MKL, as on macOS arm64, the results have the one-column
+    product's bytes, except that a row whose nonzero sum underflows to a
+    negative zero comes out as a positive zero. Where torch multiplies through
+    Intel's MKL library, as on Linux x86_64, the two products call different
+    MKL routines, which add a row's terms in different orders. Calibrated
+    weights then move in their last bits, and in the repository's tests loss
+    histories move by at most 1e-5 of their largest value: late entries, near
+    the optimum, move in about their fourth significant digit (about 1e-7).
+    Anthony accepted that on 2026-12-22 (#2264).
+    """
+
+    def __init__(self, matrix: torch.Tensor) -> None:
+        self.matrix = matrix
+        self.transpose = matrix.t().to_sparse_csr()
+        self.shape = matrix.shape
+        self.layout = matrix.layout
+
+    def __matmul__(self, weights: torch.Tensor) -> torch.Tensor:
+        return _cached_transpose_product().apply(weights, self)
+
+
+def _torch_constraint_matrix(matrix) -> torch.Tensor | _CachedTransposeCSR:
     """Torch operator for ``A`` (targets x records): sparse CSR when it pays.
 
     The dense path materializes ``A`` as a float32 tensor — fine for small
     problems, fatal at national scale (3,704 x 75k is ~1.1 GB; a 3M-record
     pool would need ~44 GB). Above :data:`_SPARSE_MIN_CELLS` cells and below
     :data:`_SPARSE_DENSITY_CUTOFF` density, the scipy CSR converts directly
-    to a torch sparse-CSR tensor and every epoch runs SpMM instead; autograd
-    flows to the dense weight operand.
+    to a torch sparse-CSR tensor and every epoch runs a sparse
+    matrix-times-vector product instead; autograd flows to the dense weight
+    operand through a transpose built once (:class:`_CachedTransposeCSR`).
     """
 
     import torch
@@ -628,11 +690,13 @@ def _torch_constraint_matrix(matrix) -> torch.Tensor:
     density = (matrix.nnz / cells) if cells else 1.0
     if cells >= _SPARSE_MIN_CELLS and density <= _SPARSE_DENSITY_CUTOFF:
         as_f32 = matrix.astype(np.float32)
-        return torch.sparse_csr_tensor(
-            torch.from_numpy(np.asarray(as_f32.indptr, dtype=np.int64)),
-            torch.from_numpy(np.asarray(as_f32.indices, dtype=np.int64)),
-            torch.from_numpy(as_f32.data),
-            size=as_f32.shape,
+        return _CachedTransposeCSR(
+            torch.sparse_csr_tensor(
+                torch.from_numpy(np.asarray(as_f32.indptr, dtype=np.int64)),
+                torch.from_numpy(np.asarray(as_f32.indices, dtype=np.int64)),
+                torch.from_numpy(as_f32.data),
+                size=as_f32.shape,
+            )
         )
     return torch.tensor(matrix.toarray(), dtype=torch.float32)
 

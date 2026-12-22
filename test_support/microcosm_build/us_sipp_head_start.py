@@ -144,6 +144,7 @@ def _frame(
             "person_id": ids,
             "person_household_id": ids,
             "person_tax_unit_id": ids + 100,
+            "tax_unit_role_input": "HEAD",
             "person_spm_unit_id": ids + 200,
             "person_family_id": ids + 300,
             "person_marital_unit_id": ids + 400,
@@ -222,24 +223,6 @@ def _clear_fake() -> None:
     _FakeQRF.instances.clear()
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def _historical_tail_frame() -> Frame:
     """A non-assembled PUF-support frame whose source 10 has a tail copy."""
 
@@ -258,5 +241,6 @@ def _historical_tail_frame() -> Frame:
     # source labels so assertions read in source-person terms.
     person["person_source_id"] = person["person_source_id"].map({1: 10, 2: 20, 3: 30})
     return _replace_person(tailed, person)
+
 
 __all__ = [name for name in globals() if not name.startswith("__")]

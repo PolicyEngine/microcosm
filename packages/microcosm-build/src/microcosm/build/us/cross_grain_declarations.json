@@ -80,7 +80,7 @@
       "reason": "The broad state row that exists on the state surface (all returns, no AGI class, no filing status) is the control. County SOI facts supply shares, never a second state level. Return count and adjusted gross income must have a state row in every state. The bound is the district bridge's: the state row and the county file differ by a gap that every state shares (the aging of an amount), which the median across states takes out, and a state whose factor is outside the bound around that median is one where the two publications disagree, so its county rows are unbound and its state row stays. On the pinned county facts the factors are within 0.998 to 1.052 of the median (adjusted gross income) and 0.9997 to 1.0005 (return count), so no leg is unbound (microcosm#1760, decision 6, ruled 27 Nov 2026)."
     },
     {
-      "bridge_id": "pep_state_total_vs_ladder_districts",
+      "bridge_id": "pep_state_total_vs_acs_districts",
       "issue_row": 8,
       "family": "census_population",
       "concept": "census_population.resident_population",
@@ -89,23 +89,18 @@
         "grain": "state"
       },
       "lower": {
-        "source": "puma_ladder",
+        "source": "acs_district_age_bands",
         "grain": "congressional_district"
       },
       "pair_on": [
         "quantity"
       ],
-      "max_factor_shift": 0.25,
-      "min_factor_shift": -0.2,
+      "max_factor_shift": 1e-09,
+      "min_factor_shift": -1e-09,
       "shift_around": "one",
       "out_of_bound": "refuse",
       "closure_rtol": 1e-09,
-      "year_relation": {
-        "higher_period": "2024",
-        "lower_period": "2020",
-        "lower_gives": "shares"
-      },
-      "reason": "Decision 4 of microcosm#1760: the current Census estimate holds the state level, and the PUMA ladder gives the shares below it. The state row is the sum of the state's age rows of the newest Census PEP estimate that the compile holds, all of calendar year 2024: the Vintage 2025 age groups, which the ACS local-area release always compiles (microcosm#1528), else the Vintage 2024 five-year groups that the national build binds. The compile makes it only for a run that passes the ladder. The lower rows are the ladder's populations of the 119th Congress districts (2020 Census counts). The two sides are of two years, so year_relation declares them: the 2024 row holds the level and the 2020 rows give only shares, and the compile refuses a state row or a ladder of another year. Each district takes its ladder population times its state's 2024 total over its state's 2020 ladder total. Every district of a state takes the same factor, so aging the shares first and reconciling them after gives the same values. The factor is a state's population growth from April 2020 to July 2024: 0.985 (West Virginia) to 1.088 (Idaho), median 1.018, on the pinned feed and ladder (Vintage 2025). A factor more than 25% above one or 20% below one means a wrong ladder or a wrong state row, so the pass refuses it."
+      "reason": "Decision 4 of microcosm#1760, with the ruling of 15 December 2026 on microcosm#2036. The state row is the sum of the state's age rows of the newest Census PEP estimate that the compile holds, all of calendar year 2024: the Vintage 2025 age groups, which the ACS local-area release always compiles (microcosm#1528). Each lower row is the sum of one 119th Congress district's eighteen ACS 2024 1-year age bands (table S0101), as the district age tier nests them in the state's Vintage 2025 age groups (pep_state_age_groups_vs_acs_district_age_bands, microcosm#1731): a district's total is the sum of its age rows, as its state's is. The two sides are of one year, so the selector declares no year_relation. In every age interval the tier makes a state's bands sum to its groups, so a state's lower rows sum to its total and the factor is one. The bound is the closure tolerance: a factor further from one means a state row that is not the sum of the groups that the bands divide, and the pass refuses it. The compile makes these rows only for a run that passes the PUMA ladder, which places the households and whose districts must be those of the current plan, and it refuses a ladder without the district age bands: no district row falls back on the ladder's populations. Puerto Rico's district makes no band row (it is outside the 50 states and DC), and DC's seat 98 is read at 00, as the household rows carry it."
     },
     {
       "bridge_id": "pep_state_total_vs_ladder_counties",
@@ -133,7 +128,29 @@
         "lower_period": "2020",
         "lower_gives": "shares"
       },
-      "reason": "The county rows of decision 4 of microcosm#1760, under the same state row as the district rows (pep_state_total_vs_ladder_districts). The lower rows are the ladder's county populations on the run's county boundaries, summed by county: the (PUMA, county) overlaps, or for county_fips_2023 the tract overlaps regrouped by 2023 county-equivalent. Only a run that passes county populations has them. With county facts, the counties must be those of the facts' ACS households table (members.county), and the compile refuses others. Each county takes its ladder population times its state's 2024 total over its state's 2020 ladder total, the factor of the state's districts, with the same bound."
+      "reason": "The county rows of decision 4 of microcosm#1760, under the same state row as the district rows (pep_state_total_vs_acs_districts). The lower rows are the PUMA ladder's county populations on the run's county boundaries, summed by county: the (PUMA, county) overlaps, or for county_fips_2023 the tract overlaps regrouped by 2023 county-equivalent. Only a run that passes county populations has them. With county facts, the counties must be those of the facts' ACS households table (members.county), and the compile refuses others. The two sides are of two years, so year_relation declares them: the 2024 row holds the level and the ladder's 2020 counts give only shares, and the compile refuses a state row or a ladder of another year. Each county takes its ladder population times its state's 2024 total over its state's 2020 ladder total. Every county of a state takes the same factor, so aging the shares first and reconciling them after gives the same values. The factor is a state's population growth from April 2020 to July 2024: 0.985 (West Virginia) to 1.088 (Idaho), median 1.018, on the pinned feed and ladder (Vintage 2025). A factor more than 25% above one or 20% below one means a wrong ladder or a wrong state row, so the pass refuses it. The district rows take the ACS age bands' totals instead (microcosm#2036); the county rows keep the ladder's shares."
+    },
+    {
+      "bridge_id": "pep_state_age_groups_vs_acs_district_age_bands",
+      "family": "census_population",
+      "concept": "census_population.population_age",
+      "higher": {
+        "source": "pep_state_age_groups",
+        "grain": "state"
+      },
+      "lower": {
+        "source": "acs_district_age_bands",
+        "grain": "congressional_district"
+      },
+      "pair_on": [
+        "age_interval"
+      ],
+      "max_factor_shift": 0.25,
+      "min_factor_shift": -0.2,
+      "shift_around": "one",
+      "out_of_bound": "refuse",
+      "closure_rtol": 1e-09,
+      "reason": "The district age bands of the ACS local-area release (microcosm#1731): the current Census estimate holds each state's level by age, and the ACS 2024 1-year table S0101 gives each 119th-Congress district's share of it. The higher rows are the state's Census Vintage 2025 age groups for July 1, 2024 (microcosm#1528, #1531), which the release always compiles; the lower rows are the district's eighteen five-year bands, of the same date. The two sets of bands meet at eight intervals (0 to 4, 5 to 24, the ten-year groups 25 to 74, and 75 and over), and each pair is one interval of one state: its control is the sum of the Census groups in it, and the district bands in it divide that control, so every band of a district and interval takes the factor of its state and interval. Puerto Rico's district has no state row and leaves. On the pinned feed the factors run from 0.935 to 1.117, inside the bound; a factor outside it refuses the compile."
     }
   ],
   "derived_controls": [
@@ -302,6 +319,13 @@
           "reason": "Chronicle gives both rows the concept irs_soi.returns_with_real_estate_taxes. The Table 2.1 row is over returns with itemized deductions and the Historic Table 2 row over all returns, and only itemizers claim Schedule A line 5b, so both rows carry the itemizer mask and measure one quantity. In tax year 2022 the Historic Table 2 US row is 0.9986 of the Publication 1304 Table 2.1 row (22in21id.xls, sha256 0ebe525448c24c3a8fb99ca57136be27a97dcea24c04230670886c00b1db7ed9, as Chronicle pins it at e24e290e), and 0.9845 in tax year 2023."
         },
         {
+          "lower_measure": "itemized_deductions_returns",
+          "control_record_set_family": "table_2_1",
+          "control_measure": "itemized_return_count",
+          "source_concept": "irs_soi.returns_with_itemized_deductions",
+          "reason": "Chronicle gives both rows the concept irs_soi.returns_with_itemized_deductions (microcosm#1731). The Table 2.1 row counts the returns with itemized deductions, and the Historic Table 2 row (column N04470) counts the same returns among all returns, so both rows carry the itemizer mask and measure one quantity. In tax year 2023 the Historic Table 2 US row is 0.9890 of the Publication 1304 Table 2.1 row (23in21id.xls, sha256 df6cf04ed3b716dd670db055755528916ef02d59967e1af3ead59cc48bd4de80, as Chronicle pins it at 00151520)."
+        },
+        {
           "lower_measure": "net_capital_gains_amount",
           "issue_row": 1,
           "control_record_set_family": "table_1_4",
@@ -373,6 +397,20 @@
           "reason": "Chronicle gives both rows the concept irs_soi.returns_with_taxable_income, over all individual income tax returns: since chronicle#463 Table 1.4 reads this line with the ids, concepts and labels of Historic Table 2. In tax year 2022 the Historic Table 2 US row is 0.9943 of the Publication 1304 Table 1.4 row, and 0.9955 in tax year 2023 (22in14ar.xls, sha256 93811f816933d4ac3250c402f7ddae5989a145b60ce47db413d0f19c71af6617, and 23in14ar.xls, sha256 b6c1f87fbb5533417e195f6938538e5de09b6a0825a6a54346bf9363a18d96af, as Chronicle pins them at 00151520). Fix 2 of microcosm#1760, at the re-pin to Chronicle 00151520: Table 1.4 holds the national level. Before it, the Historic Table 2 US row held it, and fix 1 retired the Table 4.3 row over the returns excluding dependents. The amount stays under its Table 1.2 row, which gives the value of the Table 1.4 row (11,944,446,990,000 dollars in tax year 2023)."
         },
         {
+          "lower_measure": "tax_exempt_interest_amount",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "tax_exempt_interest_amount",
+          "source_concept": "irs_soi.tax_exempt_interest",
+          "reason": "Chronicle gives both rows the concept irs_soi.tax_exempt_interest, over all individual income tax returns: since chronicle#474 Table 1.4 reads the all-returns tax-exempt interest line. In tax year 2022 the Historic Table 2 US row is 0.9914 of the Publication 1304 Table 1.4 row, and 0.9755 in tax year 2023 (22in14ar.xls, sha256 93811f816933d4ac3250c402f7ddae5989a145b60ce47db413d0f19c71af6617, and 23in14ar.xls, sha256 b6c1f87fbb5533417e195f6938538e5de09b6a0825a6a54346bf9363a18d96af, as Chronicle pins them at b3e7b412). The Historic Table 2 US row of tax year 2022 is from the feed of the re-pin to e24e290e. At the re-pin to Chronicle b3e7b412 (microcosm#2147) Table 1.4 holds the national level, as for the other Table 1.4 lines; before it, the Historic Table 2 US row held it."
+        },
+        {
+          "lower_measure": "tax_exempt_interest_returns",
+          "control_record_set_family": "table_1_4",
+          "control_measure": "tax_exempt_interest_returns",
+          "source_concept": "irs_soi.returns_with_tax_exempt_interest",
+          "reason": "The pair of tax_exempt_interest_amount, for the returns: Chronicle gives both rows the concept irs_soi.returns_with_tax_exempt_interest, over all individual income tax returns. In tax year 2022 the Historic Table 2 US row is 0.9919 of the Publication 1304 Table 1.4 row, and 0.9783 in tax year 2023 (22in14ar.xls, sha256 93811f816933d4ac3250c402f7ddae5989a145b60ce47db413d0f19c71af6617, and 23in14ar.xls, sha256 b6c1f87fbb5533417e195f6938538e5de09b6a0825a6a54346bf9363a18d96af, as Chronicle pins them at b3e7b412)."
+        },
+        {
           "lower_measure": "eitc_amount",
           "control_record_set_family": "table_2_5",
           "control_measure": "total_earned_income_credit_amount",
@@ -424,7 +462,7 @@
         "adjusted_gross_income"
       ],
       "binding_lower_bound": 100000.0,
-      "reason": "A state's Historic Table 2 AGI bands divide its all-returns row (microcosm#940). The parent is that row as the one call leaves it, after it took its national control. The members are the state's published bands of one vintage over the whole AGI line, from under $1 to $1M or more. The bands from the $100k floor up bind, and the bands below the floor are members for the denominator only: the slice counts every tax unit in a band, filer or not, so a count is the concept of a return count only where filing is near universal. The partition is exhaustive: the members are scaled together onto the parent, so each binding band is the parent times its share of the published bands. Historic Table 2 gives the amounts exactly additive and the counts rounded to tens, so the shares of one partition sum to one. Selection chooses the vintage: the newest whose bands tile the AGI line. It can be newer than the parent's: a band then keeps its own shares and takes the level and the period of its parent, so the bands and their state row age together. A state with no bound parent has no binding band."
+      "reason": "A state's Historic Table 2 AGI bands divide its all-returns row (microcosm#940). The parent is that row as the one call leaves it, after it took its national control. The members are the state's published bands of one vintage over the whole AGI line, from under $1 to $1M or more. Each slice counts filing tax units and sums their AGI. The bands from the $100k floor up bind. The lower bands contribute only to the denominator. The partition is exhaustive: the members are scaled together onto the parent, so each binding band is the parent times its share of the published bands. Historic Table 2 gives the amounts exactly additive and the counts rounded to tens, so the shares of one partition sum to one. Selection chooses the vintage: the newest whose bands tile the AGI line. It can be newer than the parent's: a band then keeps its own shares and takes the level and the period of its parent, so the bands and their state row age together. A state with no bound parent has no binding band."
     }
   ],
   "relations": [
@@ -609,10 +647,26 @@
       "roles": [
         "population_age"
       ],
-      "reason": "The national build fits the Census PEP age rows of each state and of the country, and no rule ties a state's age rows to the national row of the same band. A run that passes the PUMA ladder also compiles each state's total, the sum of the state's age rows of the newest estimate that the compile holds (pep_state_total_vs_ladder_districts), so a state's total cannot disagree with the age rows of that estimate. The local build compiles the Census Vintage 2025 state age groups too, which have no national row: it fits each state's total and, with the age clause (the default), the state's Vintage 2025 age groups, whose sum is the total, and no Vintage 2024 age row.",
+      "reason": "The national build fits the Census PEP age rows of each state and of the country, and no rule ties a state's age rows to the national row of the same band. A run that passes the PUMA ladder also compiles each state's total, the sum of the state's age rows of the newest estimate that the compile holds (pep_state_total_vs_acs_districts), so a state's total cannot disagree with the age rows of that estimate. The local build compiles the Census Vintage 2025 state age groups too, which have no national row: it fits each state's total and, with the age clause (the default), the state's Vintage 2025 age groups, whose sum is the total, and no Vintage 2024 age row.",
       "issues": [
         "microcosm#1528",
         "microcosm#1526",
+        "microcosm#1531"
+      ]
+    },
+    {
+      "id": "district_acs_age_bands_and_state_vintage_2024_age_rows",
+      "family": "census_population",
+      "levels": [
+        "congressional_district"
+      ],
+      "higher_level": "state",
+      "roles": [
+        "population_age"
+      ],
+      "reason": "The ACS local-area release compiles each district's ACS 2024 1-year age bands (S0101) as shares of its state's Census Vintage 2025 age groups (pep_state_age_groups_vs_acs_district_age_bands, microcosm#1731). The compile also holds the Census Vintage 2024 five-year state rows, which the national build fits. Their bands are the district rows' own, and no rule ties a district's band to them. No surface selects both: the local modes that keep the district bands (state_cd and full) take the Vintage 2025 groups and no Vintage 2024 row, and the national build compiles no district band.",
+      "issues": [
+        "microcosm#1731",
         "microcosm#1531"
       ]
     },

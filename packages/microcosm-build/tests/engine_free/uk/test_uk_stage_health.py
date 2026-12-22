@@ -1103,6 +1103,7 @@ def _wealth_coherence_evidence() -> dict:
             "mortgage_debt_violation_rows": 0,
             "share_split_violation_rows": 0,
             "secured_debt_violation_rows": 0,
+            "buy_to_let_violation_rows": 0,
             # The cap's counts print as receipt_counts.extreme_count bands
             # (C-40, microcosm#931): a band, and a zero exact.
             "property_wealth_capped_rows": "3-9",
@@ -1158,6 +1159,7 @@ def test_wealth_coherence_gate_passes_a_coherent_receipt() -> None:
         ("identities", "mortgage_debt_violation_rows"),
         ("identities", "share_split_violation_rows"),
         ("identities", "secured_debt_violation_rows"),
+        ("identities", "buy_to_let_violation_rows"),
     ],
 )
 def test_wealth_coherence_gate_requires_every_count_and_requires_it_zero(
@@ -1728,12 +1730,28 @@ def test_cgt_incidence_anchor_gate_holds_the_composition_and_the_pairs() -> None
         _anchor_gate(_anchor_evidence(pair_count=1.5))
 
 
+#: The prefix of every stage receipt check's name: ``uk_stage_<check>``.
+_STAGE_CHECK_PREFIX = "uk_stage_"
+
+
+def _packaged_check(gate_id: str) -> str:
+    """The receipt check the packaged entry ``gate_id`` evaluates, read from
+    its check name, ``uk_stage_<check>``."""
+
+    checks = json.loads(
+        (_TEST_PATHS.package / "src/microcosm/build/uk/checks.json").read_text("utf-8")
+    )["checks"]
+    (entry,) = [entry for entry in checks if entry["id"] == gate_id]
+    assert entry["check"].startswith(_STAGE_CHECK_PREFIX), entry["check"]
+    return entry["check"].removeprefix(_STAGE_CHECK_PREFIX)
+
+
 def _gate_parameters(gate_id: str) -> dict:
     gates = json.loads(
-        (_TEST_PATHS.package / "src/microcosm/build/uk/gates.json").read_text("utf-8")
+        (_TEST_PATHS.package / "src/microcosm/build/uk/checks.json").read_text("utf-8")
     )
-    entry = next(g for g in gates["gates"] if g["id"] == gate_id)
-    assert entry["gate"] == "stage_health"
+    entry = next(g for g in gates["checks"] if g["id"] == gate_id)
+    assert entry["check"].startswith(_STAGE_CHECK_PREFIX), entry["check"]
     assert entry["population_fact_check"] is True
     assert entry["evidence_absent_blocks"] is True
     return dict(entry["parameters"])
@@ -1759,7 +1777,7 @@ def test_bus_pricing_gate_recomputes_every_price_from_the_vendored_rows() -> Non
     )
 
     parameters = _gate_parameters("uk_stage_lcfs_consumption_bus_pricing")
-    assert parameters["check"] == "bus_pricing"
+    assert _packaged_check("uk_stage_lcfs_consumption_bus_pricing") == "bus_pricing"
     declared = bus_pricing_operation(
         load_country_spec("uk").sources.stage_map()["lcfs_consumption"]
     )
@@ -1848,18 +1866,18 @@ def test_road_fuel_level_gate_recomputes_the_level_from_the_vendored_row() -> No
     import pandas as pd
 
     from microcosm.build.country_spec import load_country_spec
-    from microcosm.build.uk_runtime.calibration_run import UK_SPINE_GATE_SCOPE
     from microcosm.build.uk_runtime.lcfs_consumption import (
         level_road_fuel,
         road_fuel_household_mix,
         road_fuel_level,
         road_fuel_level_operation,
     )
+    from test_support.microcosm_build.uk_check_parts import uk_part_ids
 
     gate_id = "uk_stage_lcfs_consumption_road_fuel_level"
-    assert gate_id in UK_SPINE_GATE_SCOPE
+    assert gate_id in uk_part_ids("spine")
     parameters = _gate_parameters(gate_id)
-    assert parameters["check"] == "road_fuel_level"
+    assert _packaged_check(gate_id) == "road_fuel_level"
     stage = load_country_spec("uk").sources.stage_map()["lcfs_consumption"]
     declared = road_fuel_level_operation(stage)
     draws = pd.DataFrame(
@@ -1946,14 +1964,14 @@ def test_consumption_basis_gate_holds_every_spend_level_to_calendar_2024() -> No
 
     import copy
 
-    from microcosm.build.uk_runtime.calibration_run import UK_SPINE_GATE_SCOPE
+    from test_support.microcosm_build.uk_check_parts import uk_part_ids
 
     gate_id = "uk_stage_lcfs_consumption_basis"
-    assert gate_id in UK_SPINE_GATE_SCOPE
+    assert gate_id in uk_part_ids("spine")
     parameters = _gate_parameters(gate_id)
+    assert _packaged_check(gate_id) == "consumption_basis"
     assert parameters == {
         "stage": "lcfs_consumption",
-        "check": "consumption_basis",
         "period_type": "calendar_year",
         "period_value": 2024,
     }
@@ -1963,15 +1981,7 @@ def test_consumption_basis_gate_holds_every_spend_level_to_calendar_2024() -> No
 
     evidence = {
         "stage": "lcfs_consumption",
-        "donor_uprating": {
-            "from_period": 2023,
-            "to_period": 2024,
-            "fiscal_year_bridge": {"start_year_weight": 0.75, "next_year_weight": 0.25},
-            "columns": {
-                column: {"basis": "engine_parameter", "from_window": "fiscal_year"}
-                for column in UK_LCFS_DIARY_PRICE_COLUMNS
-            },
-        },
+        "donor_aging": _diary_aging_receipt(UK_LCFS_DIARY_PRICE_COLUMNS),
         "energy_pricing": {
             "period_type": "calendar_year",
             "period_value": 2024,
@@ -2001,28 +2011,39 @@ def test_consumption_basis_gate_holds_every_spend_level_to_calendar_2024() -> No
     passed = run(evidence)
     assert passed.passed, passed.failures
     assert passed.details["steps"]["energy_level"] == ("calendar_year", 2024)
-    assert passed.details["steps"]["donor_uprating"] == ("calendar_year", 2024)
-    failing(lambda e: e["donor_uprating"].update(to_period=2025), "donor uprating")
+    assert passed.details["steps"]["donor_aging"] == ("calendar_year", 2024)
+    failing(lambda e: e["donor_aging"].update(to_period=2025), "donor aging moves")
     # A diary column moved by a full year's step lands a quarter past the
     # calendar year, whatever the receipt's target year says.
     failing(
-        lambda e: e["donor_uprating"]["columns"]["health_consumption"].pop(
-            "from_window"
+        lambda e: e["donor_aging"]["lineage"]["health_consumption"]["signed"].update(
+            {"from": {"calendar_year": 2024, "level": 1.5}}
         ),
         "a quarter past calendar 2024",
     )
     failing(
-        lambda e: e["donor_uprating"]["columns"].pop("bus_fare_spending"),
+        lambda e: e["donor_aging"]["groups"].pop(
+            UK_LCFS_DIARY_PRICE_COLUMNS.index("bus_fare_spending")
+        ),
         "a quarter past calendar 2024",
     )
     failing(
-        lambda e: e["donor_uprating"]["fiscal_year_bridge"].update(
-            start_year_weight=1.0
-        ),
+        lambda e: e["donor_aging"]["lineage"]["health_consumption"]["signed"]["from"][
+            "fiscal_year_bridge"
+        ].update(start_year_weight=1.0),
         "calendar-year index",
     )
     failing(
-        lambda e: e["donor_uprating"].pop("fiscal_year_bridge"), "calendar-year index"
+        lambda e: e["donor_aging"]["lineage"]["health_consumption"]["signed"][
+            "from"
+        ].pop("fiscal_year_bridge"),
+        "calendar-year index",
+    )
+    failing(
+        lambda e: e["donor_aging"]["lineage"]["health_consumption"]["signed"][
+            "to"
+        ].update(calendar_year=2025),
+        "to another year than calendar 2024",
     )
     failing(
         lambda e: e["energy_pricing"].update(period_type="fiscal_year"), "energy prices"
@@ -2047,15 +2068,15 @@ def test_road_fuel_incidence_gate_holds_every_flagged_household_positive() -> No
     """The lcfs road_fuel_incidence receipt is checked at stage time (microcosm#1113)."""
 
     from microcosm.build.country_spec import load_country_spec
-    from microcosm.build.uk_runtime.calibration_run import UK_SPINE_GATE_SCOPE
     from microcosm.build.uk_runtime.lcfs_consumption import (
         road_fuel_incidence_operation,
     )
+    from test_support.microcosm_build.uk_check_parts import uk_part_ids
 
     gate_id = "uk_stage_lcfs_consumption_road_fuel_incidence"
-    assert gate_id in UK_SPINE_GATE_SCOPE
+    assert gate_id in uk_part_ids("spine")
     parameters = _gate_parameters(gate_id)
-    assert parameters["check"] == "road_fuel_incidence"
+    assert _packaged_check(gate_id) == "road_fuel_incidence"
     declared = road_fuel_incidence_operation(
         load_country_spec("uk").sources.stage_map()["lcfs_consumption"]
     )
@@ -2118,18 +2139,18 @@ def test_decile_fit_gate_reports_a_decile_off_the_donors_shape() -> None:
     the donor as surveyed is read only when ``shape_reference`` names it.
     """
 
-    from microcosm.build.uk_runtime.calibration_run import UK_SPINE_GATE_SCOPE
+    from test_support.microcosm_build.uk_check_parts import uk_part_ids
 
     gates = json.loads(
-        (_TEST_PATHS.package / "src/microcosm/build/uk/gates.json").read_text("utf-8")
+        (_TEST_PATHS.package / "src/microcosm/build/uk/checks.json").read_text("utf-8")
     )
     entry = next(
-        g for g in gates["gates"] if g["id"] == "uk_stage_lcfs_consumption_decile_fit"
+        g for g in gates["checks"] if g["id"] == "uk_stage_lcfs_consumption_decile_fit"
     )
-    assert entry["gate"] == "stage_health"
+    assert entry["check"] == "uk_stage_decile_fit"
     assert entry["criticality"] == "diagnostic"
     assert "evidence_absent_blocks" not in entry
-    assert entry["id"] in UK_SPINE_GATE_SCOPE
+    assert entry["id"] in uk_part_ids("spine")
     parameters = dict(entry["parameters"])
     assert parameters["deciles"] == list(range(1, 10))
     assert parameters["shape_reference"] == "reweighted_donor"
@@ -2185,17 +2206,17 @@ def test_recomposed_totals_gate_holds_totals_above_their_components() -> None:
     import pandas as pd
 
     from microcosm.build.country_spec import load_country_spec
-    from microcosm.build.uk_runtime.calibration_run import UK_SPINE_GATE_SCOPE
     from microcosm.build.uk_runtime.lcfs_consumption import (
         UK_LCFS_COICOP_DIVISION_COLUMNS,
         recompose_from_remainder_operation,
         recompose_parent_totals,
     )
+    from test_support.microcosm_build.uk_check_parts import uk_part_ids
 
     gate_id = "uk_stage_lcfs_consumption_recomposed_totals"
-    assert gate_id in UK_SPINE_GATE_SCOPE
+    assert gate_id in uk_part_ids("spine")
     parameters = _gate_parameters(gate_id)
-    assert parameters["check"] == "recomposed_totals"
+    assert _packaged_check(gate_id) == "recomposed_totals"
     declared = recompose_from_remainder_operation(
         load_country_spec("uk").sources.stage_map()["lcfs_consumption"]
     )
@@ -2362,7 +2383,10 @@ def test_bus_support_pricing_gate_recomputes_the_factors_from_the_vendored_rows(
     )
 
     parameters = _gate_parameters("uk_stage_etb_services_support_pricing")
-    assert parameters["check"] == "bus_support_pricing"
+    assert (
+        _packaged_check("uk_stage_etb_services_support_pricing")
+        == "bus_support_pricing"
+    )
     declared = bus_support_pricing_operation(
         load_country_spec("uk").sources.stage_map()["etb_services"]
     )
@@ -3101,8 +3125,10 @@ def test_pension_credit_take_up_checks_each_band_against_its_rate() -> None:
     assert not gate(band("guarantee_credit", 0.69, 0.69, scope="united_kingdom")).passed
     # The realised rates are population facts: a synthetic smoke fixture records
     # the failure without blocking, every other posture blocks on it.
-    committed = _gate_parameters("uk_stage_pension_credit_take_up")
-    assert committed["check"] == "pension_credit_take_up"
+    _gate_parameters("uk_stage_pension_credit_take_up")
+    assert (
+        _packaged_check("uk_stage_pension_credit_take_up") == "pension_credit_take_up"
+    )
 
 
 def test_uc_take_up_gate_holds_each_family_type_to_dwp() -> None:
@@ -3123,7 +3149,6 @@ def test_uc_take_up_gate_holds_each_family_type_to_dwp() -> None:
     # tolerance of their own (Vahid's review of #1426).
     parameters = {
         "stage": "uc_take_up",
-        "check": "uc_take_up",
         "maximum_caseload_deviation": 0.055,
         "maximum_reachable_pool_deviation": 0.055,
     }
@@ -3184,14 +3209,15 @@ def test_uc_take_up_gate_holds_each_family_type_to_dwp() -> None:
     # failure without blocking, every other posture blocks on it.
     committed = _gate_parameters("uk_stage_uc_take_up")
     assert committed == parameters
+    assert _packaged_check("uk_stage_uc_take_up") == "uc_take_up"
 
 
 def test_spi_benefit_coherence_gate_holds_the_structural_zeros() -> None:
     gates = json.loads(
-        (_TEST_PATHS.package / "src/microcosm/build/uk/gates.json").read_text("utf-8")
+        (_TEST_PATHS.package / "src/microcosm/build/uk/checks.json").read_text("utf-8")
     )
     entry = next(
-        g for g in gates["gates"] if g["id"] == "uk_stage_spi_benefit_coherence"
+        g for g in gates["checks"] if g["id"] == "uk_stage_spi_benefit_coherence"
     )
     assert entry["criticality"] == "release_blocking"
     assert entry["evidence_absent_blocks"] is True
@@ -3265,7 +3291,6 @@ def test_spi_benefit_coherence_gate_holds_the_structural_zeros() -> None:
 
 _CHILD_BENEFIT_PARAMETERS = {
     "stage": "child_benefit_take_up",
-    "check": "child_benefit_take_up",
     "maximum_claim_rate_deviation": 0.02,
     "maximum_age_claim_rate_deviation": 0.05,
     "maximum_age_claim_rate_standard_errors": 3,
@@ -3420,6 +3445,7 @@ def test_child_benefit_take_up_holds_each_age_to_its_own_sampling_noise() -> Non
     assert _gate_parameters("uk_stage_child_benefit_take_up") == (
         _CHILD_BENEFIT_PARAMETERS
     )
+    assert _packaged_check("uk_stage_child_benefit_take_up") == "child_benefit_take_up"
 
     def one_age(published, realized, rows):
         return _child_benefit_gate(
@@ -3706,33 +3732,53 @@ def test_property_components_gate_scales_its_row_maxima_by_the_clone_count() -> 
         _property_rows_gate(0, 0, clone_count=0)
 
 
+def _diary_aging_receipt(columns, *, placed=1.525, destination=1.6) -> dict:
+    """A donor aging receipt of the kernel's shape: one group per diary column."""
+
+    def leg() -> dict:
+        return {
+            "basis": "engine_parameter",
+            "parameter_path": "gov.economic_assumptions.indices.obr.consumer_price_index",
+            "from": {
+                "fiscal_years": [2024],
+                "fiscal_year_bridge": {
+                    "start_year_weight": 0.75,
+                    "next_year_weight": 0.25,
+                },
+                "levels": {"2024": {"level": 1.5}, "2025": {"level": 1.6}},
+                "level": placed,
+            },
+            "to": {
+                "calendar_year": 2024,
+                "levels": {"2024": {"level": destination}},
+                "level": destination,
+            },
+            "factor": destination / placed,
+        }
+
+    return {
+        "plan": "uk:lcfs_consumption",
+        "to_period": 2024,
+        "groups": [
+            {"group": column, "members": [column], "legs": [{"leg": "signed"}]}
+            for column in columns
+        ],
+        "lineage": {column: {"signed": leg()} for column in columns},
+    }
+
+
 def test_consumption_basis_gate_checks_the_recorded_bridge_factor() -> None:
-    # The receipt records before, after, base and factor for each bridged
-    # column; the gate holds factor to after / base (the #1167 re-review's nit).
+    # The receipt records each diary column's placed level, destination level
+    # and factor; the gate holds factor to after / base (the #1167
+    # re-review's nit).
     from microcosm.build.uk_runtime.lcfs_consumption import (
         UK_LCFS_DIARY_PRICE_COLUMNS,
     )
 
     parameters = _gate_parameters("uk_stage_lcfs_consumption_basis")
-    columns = {
-        column: {
-            "basis": "engine_parameter",
-            "from_window": "fiscal_year",
-            "before": 1.5,
-            "after": 1.6,
-            "base": 1.525,
-            "factor": 1.6 / 1.525,
-        }
-        for column in UK_LCFS_DIARY_PRICE_COLUMNS
-    }
     evidence = {
         "stage": "lcfs_consumption",
-        "donor_uprating": {
-            "from_period": 2023,
-            "to_period": 2024,
-            "fiscal_year_bridge": {"start_year_weight": 0.75, "next_year_weight": 0.25},
-            "columns": columns,
-        },
+        "donor_aging": _diary_aging_receipt(UK_LCFS_DIARY_PRICE_COLUMNS),
         "energy_pricing": {
             "period_type": "calendar_year",
             "period_value": 2024,
@@ -3752,7 +3798,7 @@ def test_consumption_basis_gate_checks_the_recorded_bridge_factor() -> None:
 
     assert run(evidence).passed
     first = UK_LCFS_DIARY_PRICE_COLUMNS[0]
-    evidence["donor_uprating"]["columns"][first]["factor"] = 1.6 / 1.5
+    evidence["donor_aging"]["lineage"][first]["signed"]["factor"] = 1.6 / 1.5
     result = run(evidence)
     assert not result.passed
     assert any("not after / base" in f and first in f for f in result.failures)
@@ -3760,8 +3806,8 @@ def test_consumption_basis_gate_checks_the_recorded_bridge_factor() -> None:
 
 def _packaged_parameters(gate_id: str) -> dict:
     gates = json.loads(
-        (_TEST_PATHS.package / "src/microcosm/build/uk/gates.json").read_text()
-    )["gates"]
+        (_TEST_PATHS.package / "src/microcosm/build/uk/checks.json").read_text()
+    )["checks"]
     (gate,) = [entry for entry in gates if entry["id"] == gate_id]
     return gate["parameters"]
 
@@ -3795,7 +3841,7 @@ def _gate(gate_id: str, evidence: dict):
     return uk_stage_health_gate(
         evidence=evidence,
         stage=parameters["stage"],
-        check=parameters["check"],
+        check=_packaged_check(gate_id),
         parameters=parameters,
     )
 
@@ -4014,8 +4060,8 @@ def test_the_1308_fact_gates_record_without_blocking_a_synthetic_smoke_build() -
     gates = {
         entry["id"]: entry
         for entry in json.loads(
-            (_TEST_PATHS.package / "src/microcosm/build/uk/gates.json").read_text()
-        )["gates"]
+            (_TEST_PATHS.package / "src/microcosm/build/uk/checks.json").read_text()
+        )["checks"]
     }
     for gate_id in (
         "uk_stage_area_home_values_ranking",
@@ -4460,8 +4506,8 @@ def test_apprentice_gate_is_a_population_fact_check() -> None:
     gates = {
         entry["id"]: entry
         for entry in json.loads(
-            (_TEST_PATHS.package / "src/microcosm/build/uk/gates.json").read_text()
-        )["gates"]
+            (_TEST_PATHS.package / "src/microcosm/build/uk/checks.json").read_text()
+        )["checks"]
     }
     entry = gates["uk_stage_frs_person_draws_apprentices"]
     assert entry["population_fact_check"] is True
@@ -4480,12 +4526,16 @@ def test_assembled_stage_gates_read_only_stages_run_by_the_assembled_boundary() 
     spec = load_country_spec("uk")
     order = [stage.stage for stage in spec.sources.stages]
     boundary = order.index(UK_SPINE_ASSEMBLED_FINAL_STAGE)
-    stage_gates = [entry for entry in spec.gates.gates if entry.gate == "stage_health"]
+    stage_gates = [
+        entry
+        for entry in spec.gates.gates
+        if entry.gate.startswith(_STAGE_CHECK_PREFIX)
+    ]
     assert {str(entry.parameters["stage"]) for entry in stage_gates} <= set(order)
     late = sorted(
         entry.id
         for entry in stage_gates
-        if entry.phase == "assembled"
+        if entry.phase == "spine.assembled"
         and order.index(str(entry.parameters["stage"])) > boundary
     )
     assert late == []
@@ -4520,16 +4570,16 @@ def test_the_assembled_gates_read_up_to_area_brma() -> None:
         return {
             str(column)
             for entry in spec.gates.gates
-            if entry.phase == phase and entry.gate == "enum_domain"
+            if entry.phase == phase and entry.gate == "uk_enum_domain"
             for column in entry.parameters["columns"]
         }
 
-    assembled = read("assembled")
+    assembled = read("spine.assembled")
     assert (
         sorted(column for column in assembled if writers[column][-1] > boundary) == []
     )
     assert not {"brma", "local_authority"} & assembled
-    assert {"brma", "local_authority"} <= read("transferred")
+    assert {"brma", "local_authority"} <= read("spine.transferred")
     assert [order[position] for position in writers["brma"]] == [
         "area_brma",
         "spi_copy_areas",
@@ -5202,12 +5252,12 @@ def test_the_packaged_mapping_gates_read_their_binding_through_the_battery(
     (microcosm#931)."""
 
     from microcosm.build import load_country_spec
+    from microcosm.build.check_registry import check_bindings
     from microcosm.build.gate_battery import (
         EvidenceContext,
         GateStatus,
         evaluate_phase,
     )
-    from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
     from microcosm.build.uk_runtime.stage_health import (
         ATOMIC_AREA_SUPPORTS_ARTIFACT,
         SPINE_GEOGRAPHY_ARTIFACT,
@@ -5231,7 +5281,7 @@ def test_the_packaged_mapping_gates_read_their_binding_through_the_battery(
             _one_gate(entry),
             entry.phase,
             EvidenceContext(frame=frame, artifacts=artifacts),
-            registry=UK_GATE_REGISTRY,
+            registry=check_bindings("uk"),
         )
         (outcome,) = report.outcomes
         return outcome, report.blocking_outcomes(release_candidate=False)
@@ -5254,9 +5304,12 @@ def test_the_packaged_mapping_gates_read_their_binding_through_the_battery(
 
 def _area_home_values_parameters() -> dict:
     """The area home values ranking gate's packaged parameters, at the WAS
-    stage (microcosm#931)."""
+    stage (microcosm#931), with the receipt check its check name names under
+    ``check``, as :func:`_mapping_parameters` gives it, for the direct calls
+    of :func:`uk_stage_health_gate` below."""
 
-    return dict(_packaged_parameters("uk_stage_area_home_values_ranking"))
+    gate_id = "uk_stage_area_home_values_ranking"
+    return {**_packaged_parameters(gate_id), "check": _packaged_check(gate_id)}
 
 
 def _area_home_values_receipt() -> dict:
@@ -5268,12 +5321,23 @@ def _area_home_values_receipt() -> dict:
             "counted_among": "clone_0",
             # Counts as the receipt prints them (receipt_counts.rounded_count).
             "sources_rewritten_by_region": {region: 10 for region in regions},
+            "sources_by_home_value_source": {
+                "msoa_band_cell": 90,
+                "constituency_band_not_observed": 10,
+                "constituency_cell_missing": "<3",
+                "constituency_cell_without_owner_homes": 0,
+            },
             "sources_at_cap": 0,
             "knots_basis_year": 2024,
+            "cells_level": "msoa_council_tax_band",
+            "cells_sha256": "e" * 64,
             "knots_sha256": "c" * 64,
             "knots_level": "constituency",
             "regional_reference_sha256": "d" * 64,
-            "ranking": {"rank_basis": "weighted_slice_within_constituency_and_clone"},
+            "ranking": {
+                "rank_basis": "weighted_slice_within_region_imd_decile_band_and_clone",
+                "fallback_rank_basis": "weighted_slice_within_constituency_and_clone",
+            },
             "rank_basis_column": "main_residence_value_rank_basis",
         },
     }
@@ -5332,6 +5396,34 @@ def _area_home_values_gate(receipt: dict):
         ),
         (lambda r: r["area_home_values"].update(knots_basis_year=2023), "basis year"),
         (lambda r: r["area_home_values"].update(knots_level="region"), "level"),
+        # The cells at another level, or no source read off a cell
+        # (microcosm#1521).
+        (
+            lambda r: r["area_home_values"].update(cells_level="msoa"),
+            "cells' level",
+        ),
+        (
+            lambda r: r["area_home_values"]["sources_by_home_value_source"].update(
+                msoa_band_cell=0
+            ),
+            "no source read its cell",
+        ),
+        (
+            lambda r: r["area_home_values"].pop("sources_by_home_value_source"),
+            "printed count",
+        ),
+        (
+            lambda r: r["area_home_values"]["sources_by_home_value_source"].update(
+                msoa_band_cell=True
+            ),
+            "printed count",
+        ),
+        (
+            lambda r: r["area_home_values"]["sources_by_home_value_source"].update(
+                msoa_band_cell=float("inf")
+            ),
+            "printed count",
+        ),
         (
             lambda r: r["area_home_values"]["ranking"].update(rank_basis="national"),
             "ranking basis",
@@ -5436,8 +5528,10 @@ def test_area_home_values_reads_the_block_the_wealth_stage_records() -> None:
 def test_the_packaged_ranking_gate_reads_the_localisers_constants() -> None:
     """The area home values ranking gate declares what the WAS stage's
     localiser records: the knots' codes for England's regions and Wales, the
-    committed knots' basis year and level, and the rank basis the owner ranks
-    print (microcosm#931)."""
+    committed knots' basis year and level, the cells' level and the rank
+    basis the cell ranks print (microcosm#931, microcosm#1521); the
+    constituency ranks the owners that fall back read at print the fallback
+    basis."""
 
     from microcosm.build.uk_runtime import area_home_values
     from microcosm.build.uk_runtime.property_localisation import (
@@ -5452,9 +5546,13 @@ def test_the_packaged_ranking_gate_reads_the_localisers_constants() -> None:
     assert sorted(parameters["regions"]) == sorted(
         area_home_values.FRS_REGION_TO_KNOTS_REGION.values()
     )
-    knots = area_home_values.load_committed_area_home_values_resources().knots
+    resources = area_home_values.load_committed_area_home_values_resources()
+    knots = resources.knots
     assert parameters["knots_basis_year"] == knots.basis_year
+    assert parameters["knots_basis_year"] == resources.cells.basis_year
     assert parameters["knots_level"] == area_home_values.KNOTS_LEVEL
+    assert parameters["cells_level"] == area_home_values.CELLS_LEVEL
+    assert parameters["rank_basis"] == area_home_values.CELL_RANK_BASIS
     _, receipt = owner_slice_uniforms(
         key=np.array(["a", "b"], dtype=object),
         cell=np.array(["E14000001", "E14000001"], dtype=object),
@@ -5464,7 +5562,7 @@ def test_the_packaged_ranking_gate_reads_the_localisers_constants() -> None:
         weight=np.array([1.0, 1.0]),
         stream=area_home_values.AREA_HOME_VALUES_STREAM,
     )
-    assert parameters["rank_basis"] == receipt["rank_basis"]
+    assert receipt["rank_basis"] == "weighted_slice_within_constituency_and_clone"
 
 
 def test_the_cap_maximum_rests_on_the_committed_knots() -> None:
@@ -5477,7 +5575,11 @@ def test_the_cap_maximum_rests_on_the_committed_knots() -> None:
     a constituency's weight reaches its top hundredth. The packaged maximum is
     the top of the receipt's 3-9 band, so no band the receipt prints
     straddles it: the gate passes through "3-9" and fails from "10-29". The
-    count is clone 0's sources, so the maximum holds at any clone count."""
+    count is clone 0's sources, so the maximum holds at any clone count.
+
+    Since microcosm#1521 an owner reads its (MSOA, band) cell's knots first.
+    Both resources use the same cap. The next build's receipt checks the
+    source count against the existing maximum."""
 
     from importlib.resources import files
 
@@ -5507,6 +5609,8 @@ def test_the_cap_maximum_rests_on_the_committed_knots() -> None:
         for entry in payload["levels"]["region"].values()
     ]
     assert all(point in (None, 1.0) for point in regional)
+    cells = area_home_values.load_committed_area_home_values_resources().cells.values
+    assert cells.knot_cap == knots.cap
 
     maximum = _area_home_values_parameters()["maximum_sources_at_cap"]
     assert maximum == _SUPPORT_BAND_BOUNDS[UK_BELOW_TEN_BAND][1]
@@ -5604,8 +5708,13 @@ def test_the_packaged_mapping_gates_read_the_area_stages_records() -> None:
     assert base["stage"] == spine_geography.ATOMIC_AREA_ASSIGN_STAGE_NAME
     assert copies["stage"] == spine_geography.SPI_COPY_AREAS_STAGE_NAME
     assert high_value["stage"] == HIGH_VALUE_SUPPORT_STAGE_NAME
+    for gate_id in (
+        "uk_atomic_area_mapping_integrity",
+        "uk_spi_copy_area_mapping_integrity",
+        "uk_high_value_copy_area_mapping_integrity",
+    ):
+        assert _packaged_check(gate_id) == "atomic_mapping_integrity"
     for parameters in (base, copies, high_value):
-        assert parameters["check"] == "atomic_mapping_integrity"
         assert parameters["validation_scope"] == ATOMIC_GEOGRAPHY_VALIDATION_SCOPE
         assert tuple(parameters["support_systems"]) == SYSTEMS
     assert "accepted_outcomes" not in base
@@ -5627,7 +5736,7 @@ def test_the_packaged_mapping_gates_read_the_area_stages_records() -> None:
         return uk_stage_health_gate(
             evidence=evidence,
             stage=parameters["stage"],
-            check=parameters["check"],
+            check=_packaged_check(gate_id),
             parameters=parameters,
             frame=run["placed"],
             geography=run["geography"],
@@ -5684,6 +5793,7 @@ def test_a_copy_mapping_gate_accepts_not_run_only_on_a_frame_without_its_copies(
 
     run = _toy_area_runs(2)
     parameters = _packaged_parameters("uk_spi_copy_area_mapping_integrity")
+    check = _packaged_check("uk_spi_copy_area_mapping_integrity")
     not_run = {"outcome": spine_geography._CHECKS_NOT_RUN, "scope": _SCOPE}
     receipt = {**run["copies"], "validation": not_run}
 
@@ -5691,7 +5801,7 @@ def test_a_copy_mapping_gate_accepts_not_run_only_on_a_frame_without_its_copies(
         return uk_stage_health_gate(
             evidence=receipt,
             stage=parameters["stage"],
-            check=parameters["check"],
+            check=check,
             parameters=parameters,
             frame=frame,
             geography=run["geography"],
@@ -6704,18 +6814,18 @@ def _council_tax_gate_outcome(frame, evidence, **parameters):
     """The packaged gate's outcome through the battery's registry at the
     transferred boundary, on ``frame`` and the receipt ``evidence``."""
 
+    from microcosm.build.check_registry import check_bindings
     from microcosm.build.gate_battery import EvidenceContext, evaluate_phase
-    from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
 
     entry = _packaged_council_tax_entry(**parameters)
     report = evaluate_phase(
         _one_gate(entry),
-        "transferred",
+        "spine.transferred",
         EvidenceContext(
             frame=frame,
             artifacts={"stage_evidence": {entry.parameters["stage"]: evidence}},
         ),
-        registry=UK_GATE_REGISTRY,
+        registry=check_bindings("uk"),
     )
     (outcome,) = report.outcomes
     return outcome
@@ -6745,13 +6855,13 @@ def test_the_packaged_council_tax_gate_holds_what_g6_rewrites() -> None:
     """The gate holds the bill and the reductions council_tax_localise
     rewrites, with Northern Ireland, which G6 leaves as it is, left out. It
     sits at the transferred boundary and blocks a release, and absent
-    evidence blocks it in every posture. The stage-health binding routes each
-    of its keys and refuses each one misspelt (microcosm#931)."""
+    evidence blocks it in every posture. Its check's binding routes each of
+    its keys and refuses each one misspelt (microcosm#931)."""
 
     from dataclasses import replace
 
+    from microcosm.build.check_registry import check_bindings
     from microcosm.build.gate_battery import validate_gate_parameters
-    from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
     from microcosm.build.uk_runtime.spine_council_tax import (
         COUNCIL_TAX_LOCALISE_STAGE_NAME,
         UK_COUNCIL_TAX_LOCALISE_EXCLUDED_REGIONS,
@@ -6761,8 +6871,8 @@ def test_the_packaged_council_tax_gate_holds_what_g6_rewrites() -> None:
 
     entry = _packaged_council_tax_entry()
     assert (entry.gate, entry.phase, entry.criticality) == (
-        "stage_health",
-        "transferred",
+        f"uk_stage_{_COUNCIL_TAX_CHECK}",
+        "spine.transferred",
         "release_blocking",
     )
     assert entry.evidence_absent_blocks is True
@@ -6770,7 +6880,6 @@ def test_the_packaged_council_tax_gate_holds_what_g6_rewrites() -> None:
     parameters = entry.parameters
     assert set(parameters) == {
         "stage",
-        "check",
         "bill_column",
         "household_reduction_columns",
         "person_reduction_columns",
@@ -6778,7 +6887,6 @@ def test_the_packaged_council_tax_gate_holds_what_g6_rewrites() -> None:
         "absolute_tolerance",
     }
     assert parameters["stage"] == COUNCIL_TAX_LOCALISE_STAGE_NAME
-    assert parameters["check"] == _COUNCIL_TAX_CHECK
     # The bill, then the household reductions: G6's household rewrites.
     assert (
         parameters["bill_column"],
@@ -6790,7 +6898,7 @@ def test_the_packaged_council_tax_gate_holds_what_g6_rewrites() -> None:
     assert parameters["excluded_regions"] == UK_COUNCIL_TAX_LOCALISE_EXCLUDED_REGIONS
     assert parameters["absolute_tolerance"] == 1e-9
 
-    validate_gate_parameters(_one_gate(entry), UK_GATE_REGISTRY)
+    validate_gate_parameters(_one_gate(entry), check_bindings("uk"))
     for key in parameters:
         misspelt = {
             (name[:-1] if name == key else name): value
@@ -6800,7 +6908,7 @@ def test_the_packaged_council_tax_gate_holds_what_g6_rewrites() -> None:
             ValueError, match=rf"'{_COUNCIL_TAX_GATE_ID}'.*\['{key[:-1]}'\]"
         ):
             validate_gate_parameters(
-                _one_gate(replace(entry, parameters=misspelt)), UK_GATE_REGISTRY
+                _one_gate(replace(entry, parameters=misspelt)), check_bindings("uk")
             )
 
 
@@ -6932,19 +7040,19 @@ def test_the_registered_council_tax_gate_fails_closed_without_g6s_receipt() -> N
     evidence or no frame, blocks it in a development build too, since it
     declares evidence_absent_blocks (microcosm#931)."""
 
+    from microcosm.build.check_registry import check_bindings
     from microcosm.build.gate_battery import (
         EvidenceContext,
         GateStatus,
         evaluate_phase,
     )
-    from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
 
     frame, evidence = _localised_by_g6(1)
     manifest = _one_gate(_packaged_council_tax_entry())
 
     def evaluated(context):
         report = evaluate_phase(
-            manifest, "transferred", context, registry=UK_GATE_REGISTRY
+            manifest, "spine.transferred", context, registry=check_bindings("uk")
         )
         (outcome,) = report.outcomes
         return outcome, report.blocking_outcomes(release_candidate=False)
@@ -7034,12 +7142,12 @@ def test_the_packaged_copy_gate_holds_later_copies_to_their_parents_council_tax(
     the clone index alone (microcosm#931)."""
 
     from microcosm.build import load_country_spec
+    from microcosm.build.check_registry import check_bindings
     from microcosm.build.gate_battery import (
         EvidenceContext,
         GateStatus,
         evaluate_phase,
     )
-    from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
 
     (entry,) = [
         entry
@@ -7051,12 +7159,12 @@ def test_the_packaged_copy_gate_holds_later_copies_to_their_parents_council_tax(
     def outcome(household):
         report = evaluate_phase(
             _one_gate(entry),
-            "transferred",
+            "spine.transferred",
             EvidenceContext(
                 frame=_FrameStandIn(household),
                 artifacts={"stage_evidence": {stage: {"stage": stage}}},
             ),
-            registry=UK_GATE_REGISTRY,
+            registry=check_bindings("uk"),
         )
         (result,) = report.outcomes
         return result
@@ -7085,8 +7193,8 @@ def _packaged_copy_gate_outcome(household: pd.DataFrame):
     """The packaged copy area gate's outcome on a hand-built household table."""
 
     from microcosm.build import load_country_spec
+    from microcosm.build.check_registry import check_bindings
     from microcosm.build.gate_battery import EvidenceContext, evaluate_phase
-    from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
 
     (entry,) = [
         entry
@@ -7096,12 +7204,12 @@ def _packaged_copy_gate_outcome(household: pd.DataFrame):
     stage = entry.parameters["stage"]
     report = evaluate_phase(
         _one_gate(entry),
-        "transferred",
+        "spine.transferred",
         EvidenceContext(
             frame=_FrameStandIn(household),
             artifacts={"stage_evidence": {stage: {"stage": stage}}},
         ),
-        registry=UK_GATE_REGISTRY,
+        registry=check_bindings("uk"),
     )
     (result,) = report.outcomes
     return result

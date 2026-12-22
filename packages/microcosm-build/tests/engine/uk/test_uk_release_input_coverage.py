@@ -86,7 +86,9 @@ class TestUKReleaseInputCoverageGate:
 
     def test_required_column_on_wrong_entity_fails(self) -> None:
         frame = _person_frame({"dividend_income": np.asarray([500.0])})
-        frame.table("household")["employment_income"] = np.asarray([52_000.0])
+        frame = frame.with_columns(
+            "household", employment_income=np.asarray([52_000.0])
+        )
 
         result = uk_release_input_coverage_gate(
             frame,
@@ -538,6 +540,9 @@ class TestUKManifest:
                 "property_purchases",
                 "nts_bus_travel",
                 "lcfs_consumption",
+                # The TV licence inputs, drawn from the LCFS gate after
+                # Pension Credit take-up (microcosm#2040).
+                "tv_licence_holding",
                 "etb_vat",
                 "etb_services",
             }

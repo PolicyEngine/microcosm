@@ -341,69 +341,75 @@
     "deferred_district_measures": {
       "description": [
         "Measures of an IRS SOI congressional-district file whose district facts",
-        "compile to no target yet, at every vintage and in every mode. Each was",
-        "bound by no district target before the feed re-pin to Chronicle 13294b93",
-        "(the re-pin would add it as a new target), or binds no variable under its",
-        "id there."
+        "compile to no target yet, at every vintage and in every mode: their district",
+        "rows have no state parent on the local surface, or the measure binds no",
+        "variable under its id. Each entry gives its reason and where it is decided.",
+        "The district measures that were new at the feed re-pin to Chronicle 13294b93",
+        "(PolicyEngine/chronicle#451) and have a state parent compile and nest since",
+        "microcosm#1731; scored_only_district_measures says which of them never train."
       ],
       "key": "measure_id",
       "value": "reason",
       "entries": [
         {
-          "measure_id": "ctc_amount",
-          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
-        },
-        {
-          "measure_id": "ctc_claims",
-          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
-        },
-        {
-          "measure_id": "limited_state_local_taxes_amount",
-          "reason": "The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column). It reads the right column now, so its district rows would be new targets; they are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
-        },
-        {
-          "measure_id": "limited_state_local_taxes_returns",
-          "reason": "The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column). It reads the right column now, so its district rows would be new targets; they are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
-        },
-        {
           "measure_id": "mortgage_interest_paid_amount",
-          "reason": "IRS column A19300/N19300 is home mortgage interest paid to financial institutions: one part of the home mortgage interest deduction, not the whole interest deduction. Chronicle named it interest_paid_deduction_* in the district file before PolicyEngine/chronicle#451, and the compile bound it to interest_deduction, the variable of Table 2.1's national interest paid deduction. Under its own id it binds no variable: which one it binds (deductible_mortgage_interest is the closest) is a decision of its own (microcosm#1760)."
+          "reason": "IRS column A19300/N19300 is home mortgage interest paid to financial institutions: one part of the home mortgage interest deduction, not the whole interest deduction. Chronicle named it interest_paid_deduction_* in the district file before PolicyEngine/chronicle#451, and the compile bound it to interest_deduction, the variable of Table 2.1's national interest paid deduction. Under its own id it binds no variable: which one it binds (deductible_mortgage_interest is the closest) is a decision of its own (microcosm#1731)."
         },
         {
           "measure_id": "mortgage_interest_paid_returns",
-          "reason": "IRS column A19300/N19300 is home mortgage interest paid to financial institutions: one part of the home mortgage interest deduction, not the whole interest deduction. Chronicle named it interest_paid_deduction_* in the district file before PolicyEngine/chronicle#451, and the compile bound it to interest_deduction, the variable of Table 2.1's national interest paid deduction. Under its own id it binds no variable: which one it binds (deductible_mortgage_interest is the closest) is a decision of its own (microcosm#1760)."
+          "reason": "IRS column A19300/N19300 is home mortgage interest paid to financial institutions: one part of the home mortgage interest deduction, not the whole interest deduction. Chronicle named it interest_paid_deduction_* in the district file before PolicyEngine/chronicle#451, and the compile bound it to interest_deduction, the variable of Table 2.1's national interest paid deduction. Under its own id it binds no variable: which one it binds (deductible_mortgage_interest is the closest) is a decision of its own (microcosm#1731)."
         },
         {
           "measure_id": "premium_tax_credit_amount",
-          "reason": "The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column). It reads the right column now, so its district rows would be new targets; they are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+          "reason": "Its district rows have no state parent on the local surface: since microcosm#1720 the local compile drops the state premium tax credit rows, which the CMS 2024 ACA rows supersede. The local aca family (microcosm#1994) binds only the CMS 2024 APTC recipients by state: people, not the returns or the amount of the credit, and no declared relation makes them the parent of a district row. The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column), and reads the right one now."
         },
         {
           "measure_id": "premium_tax_credit_returns",
-          "reason": "The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column). It reads the right column now, so its district rows would be new targets; they are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
-        },
+          "reason": "Its district rows have no state parent on the local surface: since microcosm#1720 the local compile drops the state premium tax credit rows, which the CMS 2024 ACA rows supersede. The local aca family (microcosm#1994) binds only the CMS 2024 APTC recipients by state: people, not the returns or the amount of the credit, and no declared relation makes them the parent of a district row. The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column), and reads the right one now."
+        }
+      ]
+    },
+    "scored_only_district_measures": {
+      "description": [
+        "Measures of an IRS SOI congressional-district file whose district rows compile",
+        "and nest in their state rows, but never train (ruled by María on 10 December",
+        "2026, microcosm#1731): a district row trains unless an open issue or pull request",
+        "says that the row and the household measure count different things. A state_cd",
+        "run of the ACS local release gives each district row of a listed measure the",
+        "scored_only role before the hold-out draw, so the row never reaches the solve and",
+        "is never drawn, and it scores the rows after every solve against the pro-rata",
+        "baseline, beside the held-out blocks. The measure's state rows train in every",
+        "mode. No other mode reads the register: local full and national full bind the",
+        "same district rows and train them. Each entry gives its reason and the issues, pull",
+        "requests or documents that hold the question; it leaves when they are settled."
+      ],
+      "key": "measure_id",
+      "value": [
+        "reason",
+        "references"
+      ],
+      "entries": [
         {
-          "measure_id": "real_estate_taxes_amount",
-          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
-        },
-        {
-          "measure_id": "real_estate_taxes_claims",
-          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
-        },
-        {
-          "measure_id": "taxable_income_amount",
-          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
-        },
-        {
-          "measure_id": "taxable_income_returns",
-          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+          "measure_id": "net_capital_gains_returns",
+          "reason": "IRS column N01000 counts the returns with a net capital gain or loss at Form 1040 line 7, distributions reported without Schedule D included. The state row is a share of the Table 1.4 control of the returns whose Schedule D nets to a gain, which the household measure (tax units with a positive capital_gains_gross) counts: the factor of the pair is 0.4203 on the pinned feed (docs/us-soi-capital-gains-concepts.md, docs/us-target-nesting.md). A district row assumes that its share of its state's line-7 returns is its share of the gain returns. The solve of 5 December 2026 met no state row of the measure within 10%.",
+          "references": [
+            "microcosm#2136",
+            "docs/us-soi-capital-gains-concepts.md"
+          ]
         },
         {
           "measure_id": "wages_salaries_amount",
-          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+          "reason": "IRS column A00200 is the salaries and wages of Form 1040 line 1z, from W-2 box 1, which leaves out traditional 401(k) and 403(b) elective deferrals. The row binds the gross employment_income; the wage the engine taxes is irs_employment_income, employment_income less pre_tax_contributions (microcosm#1191).",
+          "references": [
+            "microcosm#1191"
+          ]
         },
         {
           "measure_id": "wages_salaries_returns",
-          "reason": "New in the congressional-district file at Chronicle 13294b93 (PolicyEngine/chronicle#451). Its district rows would be new targets; new district families are bound in microcosm#1731, not in the feed re-pin (microcosm#1760)."
+          "reason": "IRS column N00200 counts the returns with salaries and wages at Form 1040 line 1z, net of elective deferrals. The row counts tax units with a positive gross employment_income (microcosm#1191).",
+          "references": [
+            "microcosm#1191"
+          ]
         }
       ]
     },
@@ -474,7 +480,15 @@
         },
         {
           "measure_id": "income_tax_liability_amount",
-          "variable": "income_tax"
+          "variable": "income_tax_after_nonrefundable_credits",
+          "note": [
+            "SOI's \"income tax after credits\" (A06500 in Historic Table 2 and the",
+            "district file): tax before credits less the nonrefundable credits, before",
+            "any refundable credit and without the Schedule 2 Part II taxes. No single",
+            "locked-engine variable carries it, so the release tool computes it from two",
+            "(soi_difference_concepts). The engine's income_tax differs: it nets",
+            "refundable credits and adds the net investment income tax (microcosm#1539)."
+          ]
         },
         {
           "measure_id": "interest_paid_deduction_amount",
@@ -502,7 +516,7 @@
         },
         {
           "measure_id": "partnership_scorp_income_amount",
-          "variable": "partnership_and_s_corp_income"
+          "variable": "partnership_and_s_corp_net_income_less_loss"
         },
         {
           "measure_id": "premium_tax_credit_amount",
@@ -532,11 +546,11 @@
         },
         {
           "measure_id": "rental_royalty_income_amount",
-          "variable": "rent_and_royalty_net_income"
+          "variable": "rent_and_royalty_net_income_less_loss"
         },
         {
           "measure_id": "schedule_c_income_amount",
-          "variable": "business_net_profits"
+          "variable": "business_net_income_less_loss"
         },
         {
           "measure_id": "tax_exempt_interest_amount",
@@ -595,10 +609,10 @@
             "signed model variable, loss legs the negative-part magnitude",
             "(see _signed_component), matching SOI's returns-with-net-income vs",
             "returns-with-net-loss split. estate_income and miscellaneous_income are",
-            "export columns with reviewed exclusions in",
-            "US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS",
-            "(tools/build_us_fiscal_refresh_release.py), so the export-mass gate does",
-            "not check their drift. The estate rows pin estate_income to SOI. The",
+            "export columns. The export input-mass check compares each with the",
+            "national line's current build (microcosm#2088), unless a receipt in",
+            "us/input_mass_reviewed_exclusions.json, keyed to that build, excludes",
+            "it. The estate rows pin estate_income to SOI. The",
             "other-income rows compile to no target at any vintage",
             "(US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS, microcosm#393), so no",
             "SOI line pins miscellaneous_income today. Both move federal income tax.",
@@ -739,7 +753,11 @@
         },
         {
           "measure_id": "income_tax_liability_returns",
-          "variable": "income_tax"
+          "variable": "income_tax_after_nonrefundable_credits",
+          "note": [
+            "N06500, returns with income tax after credits: the same concept as the",
+            "A06500 amount row (microcosm#1539)."
+          ]
         },
         {
           "measure_id": "interest_paid_deduction_returns",
@@ -763,7 +781,7 @@
         },
         {
           "measure_id": "partnership_scorp_income_returns",
-          "variable": "partnership_and_s_corp_income"
+          "variable": "partnership_and_s_corp_net_income_less_loss"
         },
         {
           "measure_id": "premium_tax_credit_returns",
@@ -793,7 +811,7 @@
         },
         {
           "measure_id": "rental_royalty_income_returns",
-          "variable": "rent_and_royalty_net_income"
+          "variable": "rent_and_royalty_net_income_less_loss"
         },
         {
           "measure_id": "return_count",
@@ -801,7 +819,7 @@
         },
         {
           "measure_id": "schedule_c_income_returns",
-          "variable": "business_net_profits"
+          "variable": "business_net_income_less_loss"
         },
         {
           "measure_id": "tax_exempt_interest_returns",
@@ -900,6 +918,27 @@
             "equality with the old gross indicator is a data property (independently",
             "imputed columns), verified on O-1 post-itemizer-mask."
           ]
+        },
+        {
+          "measure_id": "itemized_deductions_returns",
+          "variable": "itemized_taxable_income_deductions",
+          "note": [
+            "microcosm#1731: IRS column N04470, the returns with itemized deductions, in",
+            "Historic Table 2 (state and US rows) and in the congressional-district file.",
+            "The variable is itemizer-only, so the row counts the tax units that itemize",
+            "with positive itemized deductions. The state rows pair with the Table 2.1",
+            "count (itemized_return_count) in the national-to-state pass."
+          ]
+        },
+        {
+          "measure_id": "itemized_return_count",
+          "variable": "itemized_taxable_income_deductions",
+          "note": [
+            "microcosm#1731: the number of returns of Publication 1304 Table 2.1, all of",
+            "them with itemized deductions. The universe and the variable each imply the",
+            "itemizer mask, so the row measures the quantity of itemized_deductions_returns",
+            "and is the national control of its state rows."
+          ]
         }
       ]
     },
@@ -916,12 +955,20 @@
           "variable": "adjusted_gross_income"
         },
         {
+          "soi_variable": "business_net_income_less_loss",
+          "variable": "total_self_employment_income",
+          "note": [
+            "Schedule 1 line 3 includes SSTB businesses. The signed HT2 and",
+            "district rows and both Table 1.4 legs use that total (microcosm#1228)."
+          ]
+        },
+        {
           "soi_variable": "business_net_profits",
-          "variable": "self_employment_income"
+          "variable": "total_self_employment_income"
         },
         {
           "soi_variable": "business_net_losses",
-          "variable": "self_employment_income"
+          "variable": "total_self_employment_income"
         },
         {
           "soi_variable": "capital_gains_distributions",
@@ -996,10 +1043,6 @@
           "variable": "tax_exempt_interest_income"
         },
         {
-          "soi_variable": "income_tax",
-          "variable": "income_tax"
-        },
-        {
           "soi_variable": "income_tax_before_credits",
           "variable": "income_tax_before_credits"
         },
@@ -1030,6 +1073,14 @@
         {
           "soi_variable": "partnership_and_s_corp_losses",
           "variable": "tax_unit_partnership_s_corp_income"
+        },
+        {
+          "soi_variable": "partnership_and_s_corp_net_income_less_loss",
+          "variable": "tax_unit_partnership_s_corp_income",
+          "note": [
+            "HT2 and the district file report the signed Schedule E line 32",
+            "total across both entities (microcosm#1228)."
+          ]
         },
         {
           "soi_variable": "partnership_income",
@@ -1074,6 +1125,14 @@
         {
           "soi_variable": "rent_and_royalty_net_losses",
           "variable": "rent_and_royalty_net_income"
+        },
+        {
+          "soi_variable": "rent_and_royalty_net_income_less_loss",
+          "variable": "rental_income",
+          "note": [
+            "HT2 and the district file report Schedule E line 26 alone.",
+            "Only the Table 1.4 legs include farm rent on line 40 (microcosm#1228)."
+          ]
         },
         {
           "soi_variable": "refundable_ctc",
@@ -1158,6 +1217,74 @@
           "base_variables": [
             "rental_income",
             "farm_rent_income"
+          ]
+        }
+      ]
+    },
+    "soi_difference_concepts": {
+      "description": [
+        "SOI concepts that no single locked PolicyEngine-US variable carries (microcosm#1539).",
+        "Each maps to a minuend and a subtrahend, and a tax unit's value follows Form 1040's",
+        "rule for a line that subtracts one amount from another: the minuend less the",
+        "subtrahend, floored at zero, rounded to whole dollars",
+        "(fiscal_targets.soi_difference_concept_values). The release tool",
+        "(tools/build_us_fiscal_refresh_release.py) materializes that value. A concept here",
+        "is never also a soi_variables key."
+      ],
+      "key": "soi_variable",
+      "value": [
+        "minuend",
+        "subtrahend"
+      ],
+      "entries": [
+        {
+          "soi_variable": "income_tax_after_nonrefundable_credits",
+          "minuend": "income_tax_before_credits",
+          "subtrahend": "income_tax_non_refundable_credits",
+          "note": [
+            "SOI's \"income tax after credits\", A06500 and N06500 in Historic Table 2 and the",
+            "district file. SOI's guides place it at Form 1040 line 22 for TY2021 through",
+            "TY2023, line 13 for TY2018 and line 56 for TY2017: income tax before credits",
+            "(A05800, line 18) less total tax credits (A07100, line 21), which leave out the",
+            "earned income credit and the refundable education credit, floored at zero. In the",
+            "TY2023 Historic Table 2 file, A05800 - A07100 falls short of A06500 by $1.48M of",
+            "$2,115.09B nationally, by at most $0.40M in any AGI class and by at most $0.31M",
+            "in any state or other area (TY2022: $1.75M of $2,105.35B, $0.38M and $0.33M),",
+            "as line 22's zero floor makes it. In 9 of the TY2023 file's 594 cells it exceeds",
+            "A06500 by more than the file's rounding, by at most $0.21M, which the floor",
+            "cannot produce (TY2022: no cell). So the concept comes before every refundable",
+            "credit and leaves out the Schedule 2 Part II taxes (line 23). The evidence is",
+            "experiments/1539-soi-income-tax-after-credits-receipts.md.",
+            "In policyengine-us 2.180.7 line 18 is income_tax_before_credits and line 21's",
+            "credits are income_tax_non_refundable_credits, read before the engine caps them",
+            "at the tax. The register reads the uncapped credits on purpose.",
+            "income_tax_capped_non_refundable_credits equals min(income_tax_before_credits,",
+            "income_tax_non_refundable_credits) only in exact arithmetic: the engine computes",
+            "it as credits - (credits - min(tax, credits)) in float32, so where the credits",
+            "exceed twice the tax, tax before credits less the capped credits can miss zero by",
+            "up to half a float32 step of the credits, and when it lands above zero it counts",
+            "a unit that owes nothing as a return with tax. max(tax - credits, 0) is positive",
+            "exactly when the engine's tax exceeds its credits. The engine also limits most",
+            "credits one by one to the tax that earlier credits leave (the *_credit_limit",
+            "variables), in float32, so credits that use up the tax can still leave a residue",
+            "of a few float32 steps of the tax. Rounding to whole dollars, which Form 1040's",
+            "instructions allow, clears any residue under $0.50, which is at least three",
+            "float32 steps wherever tax before credits is under $2.09M.",
+            "income_tax_before_refundable_credits adds the net investment income tax, the",
+            "recapture of investment credit, unreported payroll tax and the qualified",
+            "retirement penalty to tax before credits less the capped credits, and income_tax",
+            "then subtracts the refundable credits. The engine scenario test",
+            "test_us_soi_income_tax_concept pins those identities and the cap. Two gaps",
+            "between the engine and SOI's columns run in opposite directions. The engine has",
+            "no variable for the excess advance premium tax credit repayment (A05780, $7.57B",
+            "in TY2023, 0.36% of A06500), which SOI's income tax before credits includes with",
+            "the AMT (Schedule 2 line 3), so the engine's line 22 misses up to that amount.",
+            "And its nonrefundable credits leave out the general business credit, the",
+            "prior-year minimum tax credit, the adoption credit and the mortgage interest",
+            "credit, which A07100 includes. A07100 less the seven credits the TY2023 file",
+            "itemizes (A07300, A07180, A07230, A07240, A07225, A07262, A07265) leaves $12.90B,",
+            "0.61% of A06500 and an upper bound on those four, so the engine's line 22 can",
+            "exceed SOI's by up to that amount where its other credits match SOI's."
           ]
         }
       ]

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import gc
 import json
 import re
+import weakref
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +15,7 @@ import pytest
 
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.us_runtime import acs_multispine
+from microcosm.build.us_runtime.acs_inputs import ACS_SPM_ROLE_SPLIT_PARTITION
 from microcosm.build.us_runtime.acs_local_cps_predictors import (
     ACS_WAGES,
     ACS_WEEKS_WORKED,
@@ -28,6 +31,9 @@ from microcosm.build.us_runtime.acs_local_hours import (
 from microcosm.build.us_runtime.acs_local_income import (
     acs_local_income_transfer_target_families,
 )
+from microcosm.build.us_runtime.acs_local_spm_units import (
+    acs_local_spm_unit_signal_gate,
+)
 from microcosm.build.us_runtime.acs_local_weeks_deferrals import (
     acs_local_weeks_deferrals_target_families,
 )
@@ -38,7 +44,7 @@ from microcosm.build.us_runtime.acs_transfer import (
     AcsTransferResult,
     declared_acs_transfer_target_families,
 )
-from microcosm.build.us_runtime.base_pool import spine_column
+from microcosm.build.us_runtime.base_pool import spine_column, with_optional_acs_spine
 from microcosm.build.us_runtime.educational_attainment import (
     BACHELORS_DEGREE,
     HIGH_SCHOOL_GRADUATE,
@@ -49,8 +55,14 @@ from microcosm.build.us_runtime.educational_attainment import (
 )
 from microcosm.build.us_runtime.puma_ladder import UsPumaLadder
 from microcosm.build.us_runtime.relationship_inputs import US_UNMARRIED_PARTNER_FLAG
+from microcosm.build.us_runtime.spm_composition import check_spm_composition
 from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_acs_local_esi_premiums import (
+    build_lane,
+    income_donor,
+    raw_acs,
+)
 
 
 def _must_not_run(*_args: object, **_kwargs: object) -> None:
@@ -127,12 +139,14 @@ def test__given_source__then_stages_run_in_order_and_provenance_is_json_ready(
 ) -> None:
     events: list[tuple[Any, ...]] = []
     # A base with no SPM independence role: the ACS spine derives none.
-    base = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    base = SimpleNamespace(table=lambda entity: pd.DataFrame(), schema=US_SCHEMA)
     raw_acs = object()
     mapped_acs = object()
     # The post-transfer adult-care gate probes the transferred frame's person
     # table; an empty table means "columns absent", so the gate scopes out.
-    transferred_acs = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    transferred_acs = SimpleNamespace(
+        table=lambda entity: pd.DataFrame(), schema=US_SCHEMA
+    )
     pooled = object()
     source = AcsPumsSource(
         tmp_path / "csv_hus.zip",
@@ -196,6 +210,15 @@ def test__given_source__then_stages_run_in_order_and_provenance_is_json_ready(
     )
     monkeypatch.setattr(
         acs_multispine, "with_acs_local_snap_receipt_anchor", _must_not_run
+    )
+    # microcosm#1712: so is the SNAP asset call; the default path keeps the
+    # shared transfer's liquid assets.
+    monkeypatch.setattr(acs_multispine, "require_acs_snap_asset_donor", _must_not_run)
+    monkeypatch.setattr(acs_multispine, "transfer_acs_snap_asset_draws", _must_not_run)
+    # microcosm#1023: the adult-nonrelative SPM split is local-lane opt-in;
+    # the default (pool) path keeps the loader's one unit per household.
+    monkeypatch.setattr(
+        acs_multispine, "split_acs_adult_nonrelative_spm_units", _must_not_run
     )
 
     result = acs_multispine.build_optional_acs_multispine(
@@ -296,10 +319,12 @@ def test__given_tax_scale_predictors__then_the_split_replaces_the_shared_call(
     tmp_path,
 ) -> None:
     events: list[tuple[Any, ...]] = []
-    base = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    base = SimpleNamespace(table=lambda entity: pd.DataFrame(), schema=US_SCHEMA)
     raw_acs = object()
     mapped_acs = object()
-    transferred_acs = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    transferred_acs = SimpleNamespace(
+        table=lambda entity: pd.DataFrame(), schema=US_SCHEMA
+    )
     pooled = object()
     source = AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip")
     target_families = {"person": {"puf_tax_itemization": ("taxable_interest_income",)}}
@@ -387,6 +412,149 @@ def test__given_tax_scale_predictors__then_the_split_replaces_the_shared_call(
     json.dumps(result.provenance, allow_nan=False)
 
 
+# microcosm#1712: the shared calls draw as without the switch, then the three
+# liquid assets are drawn again in a call of their own that reads household
+# SNAP receipt, on the ACS-only frame, before the receipt anchor and pooling.
+# The donor is checked before the ACS spine is loaded.
+def test__given_snap_asset_predictors__then_the_asset_call_follows_the_shared_call(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    events: list[tuple[Any, ...]] = []
+    base = SimpleNamespace(table=lambda entity: pd.DataFrame(), schema=US_SCHEMA)
+    raw_acs = object()
+    mapped_acs = object()
+    transferred_acs = object()
+    redrawn_acs = SimpleNamespace(table=lambda entity: pd.DataFrame(), schema=US_SCHEMA)
+    anchored_acs = object()
+    pooled = object()
+    source = AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip")
+    target_families = {"person": {"model_required_numeric": ("bank_account_assets",)}}
+    shared = AcsTransferResult(
+        frame=cast(Frame, transferred_acs), resolved_donor_channel="puf_support"
+    )
+    receipt = {
+        "issue": "microcosm#1712",
+        "resolved_donor_channel": "puf_support",
+        "fits": np.int64(2),
+    }
+
+    def fake_donor_check(actual_base):
+        events.append(("donor", actual_base))
+
+    def fake_load(actual_source, *, chunksize):
+        events.append(("load", actual_source))
+        return raw_acs, {"spine": "acs_2024_1yr"}
+
+    def fake_check(frame):
+        events.append(("check", frame))
+
+    def fake_map(actual_raw):
+        events.append(("map", actual_raw))
+        return SimpleNamespace(frame=mapped_acs, native_inputs={})
+
+    def fake_transfer(actual_recipient, actual_donor, **kwargs):
+        events.append(("transfer", actual_recipient, actual_donor))
+        return shared
+
+    def fake_assets(actual_shared, actual_donor, **kwargs):
+        events.append(("assets", actual_shared, actual_donor, kwargs))
+        return SimpleNamespace(
+            transfer=AcsTransferResult(
+                frame=cast(Frame, redrawn_acs), resolved_donor_channel="puf_support"
+            ),
+            receipt=receipt,
+        )
+
+    def fake_anchor(frame):
+        events.append(("anchor", frame))
+        return anchored_acs, {"issue": "microcosm#1022"}
+
+    def fake_pool(actual_base, actual_acs, *, acs_share):
+        events.append(("pool", actual_base, actual_acs, acs_share))
+        return pooled
+
+    monkeypatch.setattr(
+        acs_multispine, "require_acs_snap_asset_donor", fake_donor_check
+    )
+    monkeypatch.setattr(acs_multispine, "build_acs_pums_unit_frame", fake_load)
+    monkeypatch.setattr(
+        acs_multispine, "require_acs_receipt_anchor_sources", fake_check
+    )
+    monkeypatch.setattr(acs_multispine, "map_acs_native_inputs", fake_map)
+    monkeypatch.setattr(acs_multispine, "transfer_acs_inputs", fake_transfer)
+    monkeypatch.setattr(acs_multispine, "transfer_acs_snap_asset_draws", fake_assets)
+    monkeypatch.setattr(
+        acs_multispine, "with_acs_local_snap_receipt_anchor", fake_anchor
+    )
+    monkeypatch.setattr(acs_multispine, "with_optional_acs_spine", fake_pool)
+
+    result = acs_multispine.build_optional_acs_multispine(
+        cast(Frame, base),
+        source,
+        chunksize=25_000,
+        acs_share=0.4,
+        target_families=target_families,
+        donor_spine="asec_puf",
+        donor_channel="puf_support",
+        seed=19,
+        n_estimators=37,
+        native_receipt_anchors=True,
+        snap_asset_predictors=True,
+    )
+
+    assert events == [
+        ("donor", base),
+        ("load", source),
+        ("check", raw_acs),
+        ("map", raw_acs),
+        ("transfer", mapped_acs, base),
+        (
+            "assets",
+            shared,
+            base,
+            {
+                "seed": 19,
+                "target_families": target_families,
+                "donor_spine": "asec_puf",
+                "donor_channel": "puf_support",
+                "n_estimators": 37,
+                "max_targets_per_fit": 8,
+            },
+        ),
+        ("anchor", redrawn_acs),
+        ("pool", base, anchored_acs, 0.4),
+    ]
+    assert result.frame is pooled
+    assert result.provenance["acs_local_snap_asset_predictors"] == {
+        "issue": "microcosm#1712",
+        "resolved_donor_channel": "puf_support",
+        "fits": 2,
+    }
+    fit_configuration = result.provenance["fit_configuration"]
+    assert fit_configuration["resolved_donor_channel"] == "puf_support"
+    assert fit_configuration["snap_asset_donor_channel"] == "puf_support"
+    json.dumps(result.provenance, allow_nan=False)
+
+
+def test__given_snap_asset_predictors_without_receipt_anchors__then_nothing_loads(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    monkeypatch.setattr(acs_multispine, "require_acs_snap_asset_donor", _must_not_run)
+    monkeypatch.setattr(acs_multispine, "build_acs_pums_unit_frame", _must_not_run)
+
+    with pytest.raises(ValueError, match="pass native_receipt_anchors=True"):
+        acs_multispine.build_optional_acs_multispine(
+            cast(
+                Frame,
+                SimpleNamespace(table=lambda entity: pd.DataFrame(), schema=US_SCHEMA),
+            ),
+            AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+            snap_asset_predictors=True,
+        )
+
+
 def test__given_receipt_anchors__then_fs_overrides_the_transfer_before_pooling(
     monkeypatch,
     tmp_path,
@@ -399,10 +567,12 @@ def test__given_receipt_anchors__then_fs_overrides_the_transfer_before_pooling(
     events: list[tuple[Any, ...]] = []
     raw_acs = object()
     mapped_acs = object()
-    transferred_acs = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    transferred_acs = SimpleNamespace(
+        table=lambda entity: pd.DataFrame(), schema=US_SCHEMA
+    )
     anchored_acs = object()
     # A base with no SPM independence role: the ACS spine derives none.
-    base = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    base = SimpleNamespace(table=lambda entity: pd.DataFrame(), schema=US_SCHEMA)
     receipt = {"issue": "microcosm#1022", "snap": {"units_anchored": np.int64(4)}}
 
     monkeypatch.setattr(
@@ -466,6 +636,68 @@ def test__given_receipt_anchors__then_fs_overrides_the_transfer_before_pooling(
     json.dumps(result.provenance, allow_nan=False)
 
 
+def test__given_spm_split__then_it_runs_on_the_loader_frame_before_mapping(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    """microcosm#1023: the local lane splits the loader frame's SPM units
+    before the native mapping and every transfer, and records the receipt."""
+
+    events: list[tuple[Any, ...]] = []
+    raw_acs = object()
+    split_acs = object()
+    receipt = {"issue": "microcosm#1023", "persons_moved": np.int64(3)}
+    # A base with no SPM independence role: the ACS spine derives none.
+    base = SimpleNamespace(table=lambda entity: pd.DataFrame(), schema=US_SCHEMA)
+
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda source, *, chunksize: (raw_acs, {"spine": "acs_2024_1yr"}),
+    )
+
+    def fake_split(frame):
+        events.append(("split", frame))
+        return split_acs, receipt
+
+    def fake_map(frame):
+        events.append(("map", frame))
+        return SimpleNamespace(frame=object(), native_inputs={})
+
+    def fake_transfer(recipient, donor, **kwargs):
+        return SimpleNamespace(
+            frame=SimpleNamespace(
+                table=lambda entity: pd.DataFrame(), schema=US_SCHEMA
+            ),
+            imputed_inputs=(),
+            fit_records=(),
+            deferred_inputs=(),
+            resolved_donor_channel="puf_support",
+        )
+
+    monkeypatch.setattr(
+        acs_multispine, "split_acs_adult_nonrelative_spm_units", fake_split
+    )
+    monkeypatch.setattr(acs_multispine, "map_acs_native_inputs", fake_map)
+    monkeypatch.setattr(acs_multispine, "transfer_acs_inputs", fake_transfer)
+    monkeypatch.setattr(
+        acs_multispine, "with_optional_acs_spine", lambda base, acs, **k: object()
+    )
+
+    result = acs_multispine.build_optional_acs_multispine(
+        cast(Frame, base),
+        AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+        split_adult_nonrelative_spm_units=True,
+    )
+
+    assert events == [("split", raw_acs), ("map", split_acs)]
+    assert result.provenance["acs_local_spm_units"] == {
+        "issue": "microcosm#1023",
+        "persons_moved": 3,
+    }
+    json.dumps(result.provenance, allow_nan=False)
+
+
 def test__given_tiny_frames__then_mapping_transfer_and_pool_interoperate(
     monkeypatch,
     tmp_path,
@@ -516,6 +748,33 @@ def test__given_tiny_frames__then_mapping_transfer_and_pool_interoperate(
     assert result.fit_records[0].weight_kind == "design"
 
 
+def test_code_free_base_has_zero_federal_pensions_on_both_spines(
+    monkeypatch, tmp_path
+) -> None:
+    base = _base_donor_frame().with_columns("person", taxable_public_pension_income=0.0)
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda source, *, chunksize: (_raw_acs_frame(), {}),
+    )
+    result = acs_multispine.build_optional_acs_multispine(
+        base,
+        AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+        target_families={"person": {"tax_detail": ("taxable_public_pension_income",)}},
+        n_estimators=2,
+    )
+    assert "taxable_federal_pension_income" not in base.person
+    person = result.frame.person
+    for spine, count in (("asec_puf", 4), ("acs_2024_1yr", 2)):
+        rows = person.loc[person[spine_column("person")] == spine]
+        assert len(rows) == count
+        for column in (
+            "taxable_public_pension_income",
+            "taxable_federal_pension_income",
+        ):
+            np.testing.assert_array_equal(rows[column].to_numpy(), np.zeros(count))
+
+
 def test__given_a_role_bearing_base__then_the_acs_spine_derives_the_role(
     monkeypatch,
     tmp_path,
@@ -523,7 +782,7 @@ def test__given_a_role_bearing_base__then_the_acs_spine_derives_the_role(
     """The pooled role is complete on both spines, so nothing registers it."""
 
     base = _base_donor_frame()
-    base.person[NATIVE_SPM_ROLE] = [True, True, True, False]
+    base = base.with_columns("person", **{NATIVE_SPM_ROLE: [True, True, True, False]})
     monkeypatch.setattr(
         acs_multispine,
         "build_acs_pums_unit_frame",
@@ -558,6 +817,60 @@ def test__given_a_role_bearing_base__then_the_acs_spine_derives_the_role(
     json.dumps(result.provenance, allow_nan=False)
 
 
+def test__given_a_role_bearing_base_and_the_spm_split__then_split_off_heads_hold_it(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    """microcosm#1061 on main: the local lane's split partition carries the role.
+
+    The reference person's unit keeps the household rule; the roommate and
+    the 16-year-old other nonrelative each head a unit of their own, the teen
+    as an independent minor, so every SPM unit has a classified adult.
+    """
+
+    base = _base_donor_frame()
+    base = base.with_columns("person", **{NATIVE_SPM_ROLE: [True, True, True, False]})
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda actual_source, *, chunksize: (_raw_acs_frame_with_nonrelatives(), {}),
+    )
+
+    result = acs_multispine.build_optional_acs_multispine(
+        base,
+        AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+        chunksize=2,
+        acs_share=0.25,
+        target_families={"person": {"tax_detail": ("qualified_dividend_income",)}},
+        seed=4,
+        n_estimators=2,
+        split_adult_nonrelative_spm_units=True,
+    )
+
+    person = result.frame.table("person")
+    acs = person[spine_column("person")].eq("acs_2024_1yr")
+    # RELSHIPP [20, 25, 34, 36]: the reference person, her child, a roommate
+    # and a 16-year-old other nonrelative.
+    assert person.loc[acs, NATIVE_SPM_ROLE].tolist() == [True, False, True, True]
+    assert person.loc[~acs, NATIVE_SPM_ROLE].tolist() == [True, True, True, False]
+    units = person.loc[acs, "person_spm_unit_id"].to_numpy()
+    assert units[0] == units[1]
+    assert len(set(units)) == 3
+    receipt = result.provenance["spm_independence_role"]
+    assert receipt["partition"] == ACS_SPM_ROLE_SPLIT_PARTITION
+    assert receipt["persons"] == 4
+    assert receipt["role_branches"]["split_off_sole_person"] == 2
+    assert receipt["split_off_spm_units"] == 2
+    assert receipt["split_off_persons_aged_15_to_17"] == 1
+    assert receipt["independent_minor_persons"] == 1
+    split = result.provenance["acs_local_spm_units"]
+    assert split["persons_moved"] == 2
+    assert acs_local_spm_unit_signal_gate(result.frame, receipt=split).passed
+    composition = check_spm_composition(result.frame)
+    assert composition.status == "PASS"
+    json.dumps(result.provenance, allow_nan=False)
+
+
 def test__given_a_partner_free_base__then_the_acs_spine_withholds_the_flag(
     monkeypatch,
     tmp_path,
@@ -565,8 +878,7 @@ def test__given_a_partner_free_base__then_the_acs_spine_withholds_the_flag(
     """A base from before #38 leaves the flag off both spines, not half null."""
 
     raw = _raw_acs_frame()
-    raw.person["AGEP"] = [40, 38]
-    raw.person["RELSHIPP"] = [20, 22]
+    raw = raw.with_columns("person", AGEP=[40, 38], RELSHIPP=[20, 22])
     monkeypatch.setattr(
         acs_multispine,
         "build_acs_pums_unit_frame",
@@ -598,10 +910,11 @@ def test__given_a_partner_bearing_base__then_the_flag_is_complete_on_both_spines
     """RELSHIPP 22 marks the ACS partner; the base keeps its own values."""
 
     base = _base_donor_frame()
-    base.person[US_UNMARRIED_PARTNER_FLAG] = [False, True, False, False]
+    base = base.with_columns(
+        "person", **{US_UNMARRIED_PARTNER_FLAG: [False, True, False, False]}
+    )
     raw = _raw_acs_frame()
-    raw.person["AGEP"] = [40, 38]
-    raw.person["RELSHIPP"] = [20, 22]
+    raw = raw.with_columns("person", AGEP=[40, 38], RELSHIPP=[20, 22])
     monkeypatch.setattr(
         acs_multispine,
         "build_acs_pums_unit_frame",
@@ -651,7 +964,14 @@ def test__given_incomplete_or_non_boolean_donor_partner_flag__then_raises(
     )
     for bad_values in bad_series:
         base = _base_donor_frame()
-        base.person[US_UNMARRIED_PARTNER_FLAG] = bad_values.to_numpy() if bad_values.dtype == object else bad_values
+        base = base.with_columns(
+            "person",
+            **{
+                US_UNMARRIED_PARTNER_FLAG: bad_values.to_numpy()
+                if bad_values.dtype == object
+                else bad_values
+            },
+        )
         monkeypatch.setattr(
             acs_multispine,
             "build_acs_pums_unit_frame",
@@ -777,7 +1097,7 @@ def test__given_the_interim_drop__then_group_quarters_children_leave_first(
     exactly the staged rows; without it, the receipt counts the child."""
 
     base = _base_donor_frame()
-    base.person[NATIVE_SPM_ROLE] = [True, True, True, False]
+    base = base.with_columns("person", **{NATIVE_SPM_ROLE: [True, True, True, False]})
     monkeypatch.setattr(
         acs_multispine,
         "build_acs_pums_unit_frame",
@@ -828,7 +1148,7 @@ def test__given_the_drop_and_the_hours_completion__then_hours_receipts_agree(
     the native receipt counted it and the audit refused a valid staging."""
 
     base = _base_donor_frame()
-    base.person[NATIVE_SPM_ROLE] = [True, True, True, False]
+    base = base.with_columns("person", **{NATIVE_SPM_ROLE: [True, True, True, False]})
     monkeypatch.setattr(
         acs_multispine,
         "build_acs_pums_unit_frame",
@@ -895,9 +1215,9 @@ def test__given_a_broken_acs_household__then_the_role_refuses_before_any_fit(
     tmp_path,
 ) -> None:
     base = _base_donor_frame()
-    base.person[NATIVE_SPM_ROLE] = [True, True, True, False]
+    base = base.with_columns("person", **{NATIVE_SPM_ROLE: [True, True, True, False]})
     raw = _raw_acs_frame()
-    raw.person["RELSHIPP"] = [25, 25]
+    raw = raw.with_columns("person", RELSHIPP=[25, 25])
     monkeypatch.setattr(
         acs_multispine,
         "build_acs_pums_unit_frame",
@@ -1026,8 +1346,13 @@ def test__given_a_base_with_the_attainment_columns__then_the_pool_leaves_them_ou
         SOME_COLLEGE_NO_DEGREE,
         NOT_IN_UNIVERSE,
     ]
-    base.person[US_ASEC_ATTAINMENT_SOURCE_COLUMN] = a_hga
-    base.person[US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN] = classes
+    base = base.with_columns(
+        "person",
+        **{
+            US_ASEC_ATTAINMENT_SOURCE_COLUMN: a_hga,
+            US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN: classes,
+        },
+    )
 
     result = _build_tiny_multispine(monkeypatch, tmp_path, base)
 
@@ -1133,6 +1458,62 @@ def _raw_acs_frame() -> Frame:
     )
 
 
+def _raw_acs_frame_with_nonrelatives() -> Frame:
+    """One loader-shaped ACS household that the microcosm#1023 split divides.
+
+    A reference person, her child, a roommate (34) and a 16-year-old other
+    nonrelative (36). Each nonrelative is alone in their tax unit, as the
+    loader's tax units leave a person 15 or over with no parent pointer, and
+    the SPM unit is still the household fallback.
+    """
+
+    person = pd.DataFrame(
+        {
+            "person_id": [10, 11, 12, 13],
+            "person_household_id": [10, 10, 10, 10],
+            "person_tax_unit_id": [10, 10, 11, 12],
+            "person_spm_unit_id": [10, 10, 10, 10],
+            "person_family_id": [10, 10, 10, 10],
+            "person_marital_unit_id": [10, 11, 12, 13],
+            "SPORDER": [1, 2, 3, 4],
+            "AGEP": [40, 10, 30, 16],
+            "SEX": [2, 1, 1, 2],
+            "RELSHIPP": [20, 25, 34, 36],
+            "ADJINC": [1_100_000] * 4,
+            "WAGP": [50_000.0, 0.0, 30_000.0, 0.0],
+            "SEMP": [0.0, np.nan, 0.0, 0.0],
+            "SSP": [0.0] * 4,
+            "SSIP": [0.0] * 4,
+            "RETP": [0.0] * 4,
+            "INTP": [100.0, 0.0, 0.0, 0.0],
+        }
+    )
+    return Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame(
+                {
+                    "household_id": [10],
+                    "state_fips": [6],
+                    "puma": ["0600100"],
+                    "ADJHSG": [1_000_000],
+                    "TEN": [3],
+                    "RNTP": [1_000.0],
+                    "GRNTP": [1_200.0],
+                    "TAXAMT": [np.nan],
+                }
+            ),
+            "tax_unit": pd.DataFrame({"tax_unit_id": [10, 11, 12]}),
+            "spm_unit": pd.DataFrame({"spm_unit_id": [10]}),
+            "family": pd.DataFrame({"family_id": [10]}),
+            "marital_unit": pd.DataFrame({"marital_unit_id": [10, 11, 12, 13]}),
+        },
+        US_SCHEMA,
+        {"household": Weights(np.asarray([50.0]), WeightKind.DESIGN)},
+        pd.Series("acs_2024_1yr", index=person.index, dtype=object),
+    )
+
+
 def test__given_wic_take_up__then_acs_decisions_are_drawn_before_pooling(
     monkeypatch,
     tmp_path,
@@ -1145,10 +1526,12 @@ def test__given_wic_take_up__then_acs_decisions_are_drawn_before_pooling(
     events: list[tuple[Any, ...]] = []
     raw_acs = object()
     mapped_acs = object()
-    transferred_acs = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    transferred_acs = SimpleNamespace(
+        table=lambda entity: pd.DataFrame(), schema=US_SCHEMA
+    )
     drawn_acs = object()
-    pooled = SimpleNamespace(table=lambda entity: pd.DataFrame())
-    base = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    pooled = SimpleNamespace(table=lambda entity: pd.DataFrame(), schema=US_SCHEMA)
+    base = SimpleNamespace(table=lambda entity: pd.DataFrame(), schema=US_SCHEMA)
     receipt = {"issue": "microcosm#1154", "weighted_take_up_share": np.float64(0.03)}
     source = AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip")
 
@@ -1229,7 +1612,9 @@ def test__given_no_wic_take_up__then_no_wic_step_runs(monkeypatch, tmp_path) -> 
         acs_multispine,
         "transfer_acs_inputs",
         lambda recipient, donor, **kwargs: SimpleNamespace(
-            frame=SimpleNamespace(table=lambda entity: pd.DataFrame()),
+            frame=SimpleNamespace(
+                table=lambda entity: pd.DataFrame(), schema=US_SCHEMA
+            ),
             imputed_inputs=(),
             fit_records=(),
             deferred_inputs=(),
@@ -1241,7 +1626,10 @@ def test__given_no_wic_take_up__then_no_wic_step_runs(monkeypatch, tmp_path) -> 
     )
 
     result = acs_multispine.build_optional_acs_multispine(
-        cast(Frame, SimpleNamespace(table=lambda entity: pd.DataFrame())),
+        cast(
+            Frame,
+            SimpleNamespace(table=lambda entity: pd.DataFrame(), schema=US_SCHEMA),
+        ),
         AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
     )
 
@@ -1254,7 +1642,7 @@ def _obbba_donor(name: str) -> AcsLocalDonor:
 
 def _transferred(recipient: object, donor: object, **kwargs: object) -> object:
     return SimpleNamespace(
-        frame=SimpleNamespace(table=lambda entity: pd.DataFrame()),
+        frame=SimpleNamespace(table=lambda entity: pd.DataFrame(), schema=US_SCHEMA),
         imputed_inputs=(),
         fit_records=(),
         deferred_inputs=(),
@@ -1278,7 +1666,7 @@ def test__given_obbba_input_donors__then_each_runs_on_acs_rows_before_pooling(
     mapped_acs = object()
     status_acs = object()
     transferred = _transferred(None, None)
-    base = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    base = SimpleNamespace(table=lambda entity: pd.DataFrame(), schema=US_SCHEMA)
     source = AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip")
     donors = {name: _obbba_donor(name) for name in ("tips", "overtime", "loans")}
 
@@ -1321,7 +1709,7 @@ def test__given_obbba_input_donors__then_each_runs_on_acs_rows_before_pooling(
 
     def fake_pool(actual_base, actual_acs, **kwargs):
         events.append(("pool", actual_acs))
-        return SimpleNamespace(table=lambda entity: pd.DataFrame())
+        return SimpleNamespace(table=lambda entity: pd.DataFrame(), schema=US_SCHEMA)
 
     monkeypatch.setattr(acs_multispine, "build_acs_pums_unit_frame", fake_load)
     monkeypatch.setattr(acs_multispine, "acs_cps_race_predictors", fake_race)
@@ -1402,7 +1790,10 @@ def test__given_no_obbba_input_donors__then_no_obbba_step_runs(
     )
 
     result = acs_multispine.build_optional_acs_multispine(
-        cast(Frame, SimpleNamespace(table=lambda entity: pd.DataFrame())),
+        cast(
+            Frame,
+            SimpleNamespace(table=lambda entity: pd.DataFrame(), schema=US_SCHEMA),
+        ),
         AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
     )
 
@@ -1418,7 +1809,10 @@ def test__given_an_overtime_donor_without_status_inputs__then_nothing_loads(
     monkeypatch.setattr(acs_multispine, "build_acs_pums_unit_frame", _must_not_run)
     with pytest.raises(ValueError, match=r"status_inputs=True \(microcosm#1720\)"):
         acs_multispine.build_optional_acs_multispine(
-            cast(Frame, SimpleNamespace(table=lambda entity: pd.DataFrame())),
+            cast(
+                Frame,
+                SimpleNamespace(table=lambda entity: pd.DataFrame(), schema=US_SCHEMA),
+            ),
             AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
             overtime_donor=_obbba_donor("overtime"),
         )
@@ -1439,7 +1833,10 @@ def test__given_a_car_loan_donor__then_unreadable_race_fails_before_any_fit(
     monkeypatch.setattr(acs_multispine, "transfer_acs_inputs", _must_not_run)
     with pytest.raises(ValueError, match="RAC1P is blank or outside its 2024 codes"):
         acs_multispine.build_optional_acs_multispine(
-            cast(Frame, SimpleNamespace(table=lambda entity: pd.DataFrame())),
+            cast(
+                Frame,
+                SimpleNamespace(table=lambda entity: pd.DataFrame(), schema=US_SCHEMA),
+            ),
             AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
             auto_loans_donor=_obbba_donor("loans"),
         )
@@ -1492,7 +1889,7 @@ def test__given_an_obbba_donor__then_a_blank_its_step_refuses_stops_before_any_f
         acs_multispine,
         "build_acs_pums_unit_frame",
         lambda source, *, chunksize: (
-            SimpleNamespace(table=lambda entity: pd.DataFrame()),
+            SimpleNamespace(table=lambda entity: pd.DataFrame(), schema=US_SCHEMA),
             {"spine": "acs_2024_1yr"},
         ),
     )
@@ -1519,7 +1916,10 @@ def test__given_an_obbba_donor__then_a_blank_its_step_refuses_stops_before_any_f
     )
     with expected:
         acs_multispine.build_optional_acs_multispine(
-            cast(Frame, SimpleNamespace(table=lambda entity: pd.DataFrame())),
+            cast(
+                Frame,
+                SimpleNamespace(table=lambda entity: pd.DataFrame(), schema=US_SCHEMA),
+            ),
             AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
             status_inputs=True,
             **{_OBBBA_DONOR_ARGUMENTS[donor]: _obbba_donor(donor)},
@@ -1547,3 +1947,43 @@ def test__given_every_acs_transfer_plan__then_none_fills_wages_or_weeks() -> Non
     }
     assert {"hours_worked_last_week", "weekly_hours_worked_before_lsr"} <= targets
     assert targets.isdisjoint({ACS_WAGES, ACS_WEEKS_WORKED})
+
+
+def test__given_an_hours_donor_factory__then_its_donor_is_freed_before_the_join(
+    monkeypatch,
+) -> None:
+    """The donor the factory qualifies serves the hours fit alone, so the
+    builder lets it go before it joins the surveys (3.1 · 3)."""
+
+    donor_person_tables: list[weakref.ref] = []
+
+    def qualified_hours_donor(base: Frame) -> tuple[Frame, Frame, dict[str, object]]:
+        donor = Frame.adopt(
+            {entity: base.table(entity).copy(deep=False) for entity in base.entities},
+            base.schema,
+            {"household": base.weights_for("household")},
+            base.strata,
+        )
+        donor_person_tables.append(weakref.ref(donor._tables["person"]))
+        return base, donor, {"source": "fixture"}
+
+    donor_held_at_join: list[bool] = []
+
+    def recorded_join(base: Frame, acs: Frame, **options: Any) -> Frame:
+        gc.collect()
+        donor_held_at_join.append(donor_person_tables[0]() is not None)
+        return with_optional_acs_spine(base, acs, **options)
+
+    monkeypatch.setattr(acs_multispine, "with_optional_acs_spine", recorded_join)
+    result = build_lane(
+        income_donor(120),
+        raw_acs(60, income_sources=True),
+        n_estimators=5,
+        seed=5,
+        esi_premiums=False,
+        hours_donor_factory=qualified_hours_donor,
+    )
+
+    assert donor_held_at_join == [False]
+    assert result.provenance["fit_configuration"]["hours_donor_channel"] == "asec"
+    assert result.provenance["local_hours_source"] == {"source": "fixture"}

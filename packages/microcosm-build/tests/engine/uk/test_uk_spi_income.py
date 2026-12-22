@@ -71,7 +71,7 @@ def test_spi_rebases_income_before_frs_fill_and_preserves_child_inputs(
         "_spi_income_uprating_factors",
         lambda year, *, rebased_columns=None: (
             factors,
-            {"from_period": 2022, "to_period": year},
+            {"from_period": 2023, "to_period": year},
         ),
         raising=False,
     )
@@ -122,7 +122,7 @@ def test_spi_rebases_income_before_frs_fill_and_preserves_child_inputs(
     )
     assert rebased == [sorted(SPI_SAVINGS_REBASE_CONCEPTS)]
     assert result.income_uprating == {
-        "from_period": 2022,
+        "from_period": 2023,
         "to_period": 2024,
         "savings_rebase": {"rebased": True, "columns": {}},
     }
@@ -387,7 +387,7 @@ def test_spi_qrf_stages_use_typed_weights_and_keep_isa_interest_apart(
     assert [
         (record.fit_name, record.weight_kind) for record in result.fit_weight_records
     ] == [
-        ("uk_spi_2022_23_income", "design"),
+        ("uk_spi_2023_24_income", "design"),
         ("uk_frs_reference_conditional", "importance"),
         ("uk_frs_only_spi_fill", "importance"),
     ]
@@ -693,7 +693,8 @@ def test_spi_uprating_uses_actual_engine_indices_and_explicit_nominal_holdouts()
     from policyengine_uk import CountryTaxBenefitSystem
 
     system = CountryTaxBenefitSystem()
-    source = system.parameters("2022-01-01").gov.economic_assumptions.indices
+    # The 2023-24 tape's year (microcosm#1879).
+    source = system.parameters("2023-01-01").gov.economic_assumptions.indices
     target = system.parameters("2024-01-01").gov.economic_assumptions.indices
     expected = {
         "self_employment_income": (
@@ -739,7 +740,7 @@ def test_spi_uprating_uses_actual_engine_indices_and_explicit_nominal_holdouts()
 
     factors, receipt = spi_income._spi_income_uprating_factors.__wrapped__(2024)
 
-    assert receipt["from_period"] == 2022
+    assert receipt["from_period"] == 2023
     assert receipt["to_period"] == 2024
     assert set(factors) == set(SPI_INCOME_QRF_OUTPUT_COLUMNS)
     assert {
@@ -771,12 +772,12 @@ def test_spi_uprating_uses_actual_engine_indices_and_explicit_nominal_holdouts()
             assert np.isfinite(factors[column]) and factors[column] > 0
 
     unchanged, source_receipt = spi_income._spi_income_uprating_factors.__wrapped__(
-        2022
+        2023
     )
     assert set(unchanged.values()) == {1.0}
-    assert source_receipt["from_period"] == source_receipt["to_period"] == 2022
+    assert source_receipt["from_period"] == source_receipt["to_period"] == 2023
     with pytest.raises(ValueError, match="before its source year"):
-        spi_income._spi_income_uprating_factors.__wrapped__(2021)
+        spi_income._spi_income_uprating_factors.__wrapped__(2022)
 
 
 def _engine_projection_indices() -> dict[str, str]:

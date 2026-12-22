@@ -133,7 +133,7 @@
           "Diagnostic cross-check of the observed segment of FPB wage-driven ratio pairs; never a profile or money normalization input"
         ],
         "decision_references": [
-          "BE-MC0 (adopted by Max under d1902): targets rolled to 2026 by FPB June 2026 ratio pairs",
+          "BE-MC0 (method adopted by Max under d1902): targets rolled to the policy year, 2025 (d4540), by FPB June 2026 ratio pairs",
           "G8-r2 factor resolver: projected_period_average_ratio@1"
         ]
       },
@@ -146,7 +146,7 @@
         "operation": "projected_period_average_ratio",
         "operation_version": 1,
         "factor_id": "rsz_ordinary_remuneration_cy2023_to_cy2025_observed",
-        "declaration_sha256": "41b2abefe949890eec575147860a28c9b5fc98cd7ef74b7ca00ff81f4121f36d",
+        "declaration_sha256": "5d91b3bcbdf6c3fec92b6bbc37e3a50dbbc315a95b404334f2dcd5386adc4f5e",
         "feed_identity": {
           "source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
           "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
@@ -379,10 +379,10 @@
           "Diagnostic cross-check of the observed segment of FPB wage-driven ratio pairs; never a profile or money normalization input"
         ],
         "decision_references": [
-          "BE-MC0 (adopted by Max under d1902): targets rolled to 2026 by FPB June 2026 ratio pairs",
+          "BE-MC0 (method adopted by Max under d1902): targets rolled to the policy year, 2025 (d4540), by FPB June 2026 ratio pairs",
           "G8-r2 factor resolver: projected_period_average_ratio@1"
         ],
-        "receipt_sha256": "7fa558fd2286560dfb2eb9a45ea735a0fb4dfb2005c32ad56375fdb26857ca9a"
+        "receipt_sha256": "84e5b21c8bc55d42935f31d1743813775c6fecb924f71f47e5a2dc580f779354"
       }
     },
     {
@@ -506,7 +506,7 @@
           "Diagnostic cross-check of the observed segment of FPB wage-driven ratio pairs; never a profile or money normalization input"
         ],
         "decision_references": [
-          "BE-MC0 (adopted by Max under d1902): targets rolled to 2026 by FPB June 2026 ratio pairs",
+          "BE-MC0 (method adopted by Max under d1902): targets rolled to the policy year, 2025 (d4540), by FPB June 2026 ratio pairs",
           "G8-r2 factor resolver: projected_period_average_ratio@1"
         ]
       },
@@ -519,7 +519,7 @@
         "operation": "projected_period_average_ratio",
         "operation_version": 1,
         "factor_id": "rsz_ordinary_remuneration_cy2024_to_cy2025_observed",
-        "declaration_sha256": "1eeff7f81da59f5df93fe3a1079ec5bea15e742f113cb239ee3f6947f70f01b8",
+        "declaration_sha256": "a1ed30cbcc916e3b1dd672a9e0a118778fc3169c3f032d60c623cc3e545c9f0f",
         "feed_identity": {
           "source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
           "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
@@ -752,10 +752,10 @@
           "Diagnostic cross-check of the observed segment of FPB wage-driven ratio pairs; never a profile or money normalization input"
         ],
         "decision_references": [
-          "BE-MC0 (adopted by Max under d1902): targets rolled to 2026 by FPB June 2026 ratio pairs",
+          "BE-MC0 (method adopted by Max under d1902): targets rolled to the policy year, 2025 (d4540), by FPB June 2026 ratio pairs",
           "G8-r2 factor resolver: projected_period_average_ratio@1"
         ],
-        "receipt_sha256": "69e24a1322001f3517e8afadbe204f48f073b1c87bc5ef1f151c1b81d0ce83b0"
+        "receipt_sha256": "7a4c26bd1d1692d412178fa85ff3781d1006583f1ad8d2b16a55f4197513ff3d"
       }
     }
   ]

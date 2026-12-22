@@ -1,7 +1,7 @@
 {
   "purpose": "Verify reporting-only changes after the completed numerical run without rewriting its recorded producer hash.",
   "producer_sha256": "12ee1e6fca64eee09ad2521851be5015cf54826471c8a210db55a1011a9fe0ad",
-  "current_sha256": "ed96ac7dccda50b1be6697528f40c722cf6d687abe85da4fd5448ef86040a6b4",
+  "current_sha256": "a9ecfc60e79b4a20acc6dbef824f2e14899067a332a0249fec78f371836cb6fe",
   "changes": [
     "Count an AGI band only when its bound is finite; unbounded totals are not bands.",
     "Correct the description of the two exported household sets.",
@@ -13,7 +13,8 @@
     "Say what the AGI-band count counts (review r1, N3).",
     "Set the Table 2.5 cell's points against each sampled design's capped-MAPE gap, summing min(error, cap) over the cell (review r2).",
     "Report a design's capped MAPE without the cell exactly when its smallest weight exceeds every error outside its five largest, and say why (review r2).",
-    "Read each target's values from the target rows target compilation returns, since it no longer adds a household column per target; the values read are the same (microcosm#1947)."
+    "Read each target's values from the target rows target compilation returns, since it no longer adds a household column per target; the values read are the same (microcosm#1947).",
+    "Import household_values from microcosm.calibrate.target_rows, where the target rows module now lives; the values read are the same (microcosm#2004)."
   ],
   "numerical_outputs_unchanged": true,
   "edits": [
@@ -49,7 +50,7 @@
       "old_lines": [],
       "new_lines": [
         "\n",
-        "    from microcosm.build.us_runtime.target_rows import household_values\n"
+        "    from microcosm.calibrate.target_rows import household_values\n"
       ]
     },
     {

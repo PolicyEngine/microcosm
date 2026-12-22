@@ -6,7 +6,7 @@ import json
 import os
 import signal
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib import metadata
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,6 +29,7 @@ from microcosm.build.uk_runtime import (
     frs_legacy_proxies,
     frs_spine,
     frs_take_up,
+    rowwise_staging,
     spine_build,
 )
 from microcosm.build.uk_runtime.birth_month import (
@@ -118,6 +119,10 @@ from microcosm.build.uk_runtime.spi_support import (
 )
 from microcosm.build.uk_runtime.uc_relationships import frs_uc_claimant_mask
 from microcosm.frame import Frame, WeightKind, engine_tables
+from test_support.microcosm_build.telemetry import (
+    started_step_ends,
+    steps_without_figures,
+)
 
 # The driver lives in the package now; ``tools/build_uk_frs_spine.py`` is a
 # shim over it. Each test still executes its own module copy so per-test
@@ -1079,32 +1084,12 @@ def _synthetic_spec(
                     grain="household",
                     operations=[
                         {
-                            "kind": "assign_binary_from_rate",
-                            "output": "household_owns_tv",
-                            "seed": 0,
-                        },
-                        {
-                            "kind": "assign_binary_from_rate",
-                            "output": "would_evade_tv_licence_fee",
-                            "seed": 0,
-                        },
-                        {
-                            "kind": "assign_binary_from_rate",
-                            "output": "main_residential_property_purchased_is_first_home",
-                            "seed": 0,
-                        },
-                        {
-                            "kind": "assign_binary_from_rate",
-                            "output": "property_purchased",
+                            "kind": "assign_uniform_draw",
+                            "output": "warm_home_discount_random_draw",
                             "seed": 0,
                         },
                     ],
-                    outputs=(
-                        "household_owns_tv",
-                        "would_evade_tv_licence_fee",
-                        "main_residential_property_purchased_is_first_home",
-                        "property_purchased",
-                    ),
+                    outputs=("warm_home_discount_random_draw",),
                     # A non-tab resource artifact, as the real manifest's
                     # area stages declare one, so the driver's pin split is
                     # exercised without licensed data; the synthetic roster
@@ -3270,7 +3255,7 @@ def _patch_spi_spine_driver_runtime(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> tuple[Path, Path]:
-    spi_tab = tmp_path / "put2223uk.tab"
+    spi_tab = tmp_path / "put2324uk.tab"
     hmrc_ods = tmp_path / "Collated_Tables_3_1_to_3_11_2324.ods"
     spi_tab.write_text("synthetic\\n", encoding="utf-8")
     hmrc_ods.write_text("synthetic\\n", encoding="utf-8")
@@ -3408,12 +3393,7 @@ def test_driver_writes_spine_h5_sidecars_and_logbook(
         "attends_private_school_random_draw",
         "max_free_entitlement_hours_used",
     } <= set(frame.table("person"))
-    assert {
-        "household_owns_tv",
-        "would_evade_tv_licence_fee",
-        "main_residential_property_purchased_is_first_home",
-        "property_purchased",
-    } <= set(frame.table("household"))
+    assert "warm_home_discount_random_draw" in set(frame.table("household"))
     # The spine build clones every household once (microcosm#931): it asks
     # for its engine at that one clone, so the adapter refuses a frame of any
     # other clone count; every clone index is zero, each household is its own
@@ -3819,7 +3799,7 @@ def test_driver_refuses_a_clone_count_outside_the_copy_id_fields_bound(
 ) -> None:
     tool = _load_tool()
     base = _driver_arguments(
-        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2324uk.tab", tmp_path / "x"
     )
     with pytest.raises(SystemExit):
         tool._parse_args([*base, "--n-clones", value])
@@ -3843,7 +3823,7 @@ def test_a_release_candidate_spine_takes_one_clone_or_the_dense_releases_k(
 
     tool = _load_tool()
     base = _driver_arguments(
-        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2324uk.tab", tmp_path / "x"
     )
     for years in ((), ("--frs-years", "2022", "2023", "2024")):
         asked = "['2024_25']" if not years else "['2022_23', '2023_24', '2024_25']"
@@ -3876,7 +3856,7 @@ def test_the_spine_reads_frs_years_and_each_years_raw_directory(
 
     tool = _load_tool()
     base = _driver_arguments(
-        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2324uk.tab", tmp_path / "x"
     )
     assert tool._parse_args(base).frs_pool.vintages == ("2024_25",)
     older = {"2022": tmp_path / "frs_2022_23", "2023_24": tmp_path / "frs_2023_24"}
@@ -3950,7 +3930,7 @@ def test_a_pooled_spine_needs_the_anchor_years_time_period(
 
     tool = _load_tool()
     base = _driver_arguments(
-        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2324uk.tab", tmp_path / "x"
     )
     moved = dataclasses.replace(
         tool.load_uk_frs_release(), base_year=2025, time_period="2025"
@@ -3975,7 +3955,7 @@ def test_a_release_candidate_pools_only_a_release_lines_years(
 
     tool = _load_tool()
     base = _driver_arguments(
-        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2324uk.tab", tmp_path / "x"
     )
     pooled = ("--frs-years", "2022", "2023", "2024")
     refused = (
@@ -4011,7 +3991,7 @@ def test_the_logbook_digest_names_pooled_years_only_when_there_are_several(
 ) -> None:
     tool = _load_tool()
     base = _driver_arguments(
-        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2324uk.tab", tmp_path / "x"
     )
 
     def config(argv):
@@ -4060,7 +4040,7 @@ def test_a_release_candidate_spine_takes_the_dense_k_only_on_a_geography_first_r
 
     tool = _load_tool()
     base = _driver_arguments(
-        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2324uk.tab", tmp_path / "x"
     )
     pooled = ("--frs-years", "2022", "2023", "2024")
     release = [*base, *pooled, "--release-candidate", "--n-clones", "5"]
@@ -4149,152 +4129,19 @@ def test_driver_refuses_a_clone_count_its_synthetic_fixture_does_not_make(
         tool.prepare_uk_spine_execution(args)
 
 
-def test_driver_profiles_every_node_under_its_id_without_moving_a_key(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_the_spine_build_takes_no_per_node_profile_option(
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """``--stage-profile-dir`` (the memory guard, microcosm#931) runs every
-    kernel through spine_build's profile proxy, which records each node's RSS
-    and wall time under the node's id. The proxy keys as the kernel it wraps,
-    so a profiled run computes every node under the unprofiled run's key, and
-    a profiled run over the unprofiled run's store finds every node there and
-    runs, and records, none."""
-
-    from microcosm.graph import ContentStore, compile_graph, run_graph
-
-    raw_dir = tmp_path / "raw"
-    stage = _write_fixture(raw_dir)
-    tool = _load_tool()
-    monkeypatch.setattr(
-        tool, "load_country_spec", lambda country: _synthetic_spec(stage)
-    )
-    monkeypatch.setattr(tool, "_rules_engine", _fake_rules_engine)
-    _stub_policy_readers(monkeypatch)
-    spi_tab, hmrc_ods = _patch_spi_spine_driver_runtime(tool, monkeypatch, tmp_path)
-    base = _driver_arguments(raw_dir, tmp_path / "spine.h5", spi_tab, hmrc_ods)
-
-    def prepared(*extra: str):
-        return tool.prepare_uk_spine_execution(
-            tool.parse_uk_spine_args([*base, *extra])
-        )
-
-    def run(execution, store: Path, resume: str):
-        return run_graph(
-            compile_graph(execution.graph),
-            sources=execution.sources,
-            store=ContentStore(store),
-            kernels=execution.kernels,
-            resume=resume,
-            decisions=(),
-        )
-
-    plain = prepared()
-    profile = tmp_path / "profile"
-    profiled = prepared("--stage-profile-dir", str(profile))
-    assert profiled.kernels.refs() == plain.kernels.refs()
-    assert {type(kernel) for kernel in profiled.kernels.as_mapping().values()} == {
-        tool._ProfiledKernel
-    }
-    assert tool._ProfiledKernel not in {
-        type(kernel) for kernel in plain.kernels.as_mapping().values()
-    }
-    unprofiled = run(plain, tmp_path / "plain", "forbid")
-    measured = run(profiled, tmp_path / "profiled", "forbid")
-    keys = {node: receipt.key for node, receipt in unprofiled.nodes.items()}
-    assert {node: receipt.key for node, receipt in measured.nodes.items()} == keys
-    records = json.loads((profile / "stage_profile.json").read_text())["stages"]
-    assert set(records) == set(compile_graph(profiled.graph).order) == set(keys)
-    assert {record["status"] for record in records.values()} == {"succeeded"}
-    assert all(record["peak_rss_bytes"] > 0 for record in records.values())
-    again = tmp_path / "again"
-    served = run(
-        prepared("--stage-profile-dir", str(again)), tmp_path / "plain", "require"
-    )
-    assert all(receipt.hit for receipt in served.nodes.values())
-    assert {node: receipt.key for node, receipt in served.nodes.items()} == keys
-    assert not (again / "stage_profile.json").exists()
-
-
-def _validation_arguments(tmp_path: Path) -> list[str]:
-    """Driver arguments whose inputs exist, for the argument checks alone."""
-
-    raw_dir = tmp_path / "raw"
-    raw_dir.mkdir(exist_ok=True)
-    spi_tab = tmp_path / "put2223uk.tab"
-    spi_tab.write_text("", encoding="utf-8")
-    hmrc_ods = tmp_path / "hmrc.ods"
-    hmrc_ods.write_bytes(b"")
-    return _driver_arguments(raw_dir, tmp_path / "spine.h5", spi_tab, hmrc_ods)
-
-
-def test_driver_refuses_a_stage_profile_dir_before_any_node_runs(
-    tmp_path: Path,
-) -> None:
-    """The profiler adds a node's record only once the node has run, so a
-    ``--stage-profile-dir`` it could not add to is refused with the
-    arguments, before any node runs, in a fixed sentence; so is one inside
-    any git work tree, this checkout or another, since a record keeps the
-    message of a failure its node raised (microcosm#931)."""
-
-    from microcosm.build.stage_profile import STAGE_PROFILE_SCHEMA_VERSION
+    """Each step's memory and CPU figures are in the build's figures file and
+    its record (tracker task 3.2 · 2), so the per-node memory profile, and
+    the option that asked for it, are gone."""
 
     tool = _load_tool()
-    base = _validation_arguments(tmp_path)
 
-    def validated(directory: Path) -> None:
-        tool._validate_args(
-            tool._parse_args([*base, "--stage-profile-dir", str(directory)])
-        )
+    with pytest.raises(SystemExit):
+        tool._parse_args(["--help"])
 
-    # A new directory, and one holding a profile of this schema, are taken.
-    validated(tmp_path / "new")
-    kept = tmp_path / "kept"
-    kept.mkdir()
-    (kept / "stage_profile.json").write_text(
-        json.dumps({"schema_version": STAGE_PROFILE_SCHEMA_VERSION, "stages": {}}),
-        encoding="utf-8",
-    )
-    validated(kept)
-
-    a_file = tmp_path / "a-file"
-    a_file.write_text("", encoding="utf-8")
-    with pytest.raises(ValueError) as refused:
-        validated(a_file)
-    assert str(refused.value) == "--stage-profile-dir must name a directory."
-    for name, text in (
-        ("unparsed", "{not json"),
-        ("other-schema", json.dumps({"schema_version": 0, "stages": {}})),
-    ):
-        other = tmp_path / name
-        other.mkdir()
-        (other / "stage_profile.json").write_text(text, encoding="utf-8")
-        with pytest.raises(ValueError) as refused:
-            validated(other)
-        assert str(refused.value) == (
-            "--stage-profile-dir holds a stage_profile.json that is not a stage "
-            f"profile of schema version {STAGE_PROFILE_SCHEMA_VERSION}, so no "
-            "node's record could be added to it."
-        )
-    # Named only: nothing is written there. The repository is refused, and so
-    # is any other git work tree, a checkout's directory or a worktree's file
-    # alike, as receipt_counts.outside_work_trees refuses the tools' outputs.
-    checkout = tmp_path / "another-checkout"
-    (checkout / ".git").mkdir(parents=True)
-    worktree = tmp_path / "a-worktree"
-    worktree.mkdir()
-    (worktree / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
-    for inside in (
-        tool._REPOSITORY / "stage-profile-inside-the-repository",
-        checkout / "profiles",
-        worktree / "nested" / "profiles",
-    ):
-        with pytest.raises(ValueError) as refused:
-            validated(inside)
-        assert str(refused.value) == (
-            "--stage-profile-dir must lie outside every git work tree: a stage "
-            "profile keeps the message of a failure its node raised, and no "
-            "checkout may commit it."
-        )
-        assert not inside.exists()
+    assert "profile" not in capsys.readouterr().out
 
 
 def test_the_logbook_identity_takes_a_clone_count_other_than_one(
@@ -4306,7 +4153,7 @@ def test_the_logbook_identity_takes_a_clone_count_other_than_one(
 
     tool = _load_tool()
     base = _driver_arguments(
-        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2324uk.tab", tmp_path / "x"
     )
     configs = {
         clones: tool._logbook_run_config(
@@ -4340,7 +4187,7 @@ def test_driver_refuses_missing_spi_tab(tmp_path: Path) -> None:
             "--spine-h5",
             str(tmp_path / "spine.h5"),
             "--spi-tab",
-            str(tmp_path / "put2223uk.tab"),
+            str(tmp_path / "put2324uk.tab"),
             "--hmrc-ods",
             str(hmrc_ods),
         ]
@@ -4376,7 +4223,10 @@ def test_driver_reports_validation_failure_through_early_emitter(
         events.append(("started", run["run_id"]))
         return FakeEmitter(run["run_id"])
 
-    monkeypatch.setattr(tool, "start_local_telemetry_emitter_service", start_emitter)
+    monkeypatch.setattr(rowwise_staging, "_ACTIVE_EMITTER", None)
+    monkeypatch.setattr(
+        rowwise_staging, "start_local_telemetry_emitter_service", start_emitter
+    )
     monkeypatch.setattr(tool, "preflight_digest", lambda pipeline: "0" * 64)
     monkeypatch.delenv("POPULACE_LOGBOOK_PREV_ROW_DIGEST", raising=False)
 
@@ -4387,7 +4237,7 @@ def test_driver_reports_validation_failure_through_early_emitter(
             "--spine-h5",
             str(tmp_path / "spine.h5"),
             "--spi-tab",
-            str(tmp_path / "missing-put2223uk.tab"),
+            str(tmp_path / "missing-put2324uk.tab"),
             "--hmrc-ods",
             str(hmrc_ods),
             "--no-staging",
@@ -4422,7 +4272,7 @@ def test_driver_refuses_misnamed_spi_tab(tmp_path: Path) -> None:
         ]
     )
 
-    with pytest.raises(ValueError, match="--spi-tab must name put2223uk.tab"):
+    with pytest.raises(ValueError, match="--spi-tab must name put2324uk.tab"):
         tool._validate_args(args)
 
 
@@ -4430,7 +4280,7 @@ def test_driver_refuses_missing_hmrc_ods(tmp_path: Path) -> None:
     tool = _load_tool()
     raw_dir = tmp_path / "raw"
     raw_dir.mkdir()
-    spi_tab = tmp_path / "put2223uk.tab"
+    spi_tab = tmp_path / "put2324uk.tab"
     spi_tab.write_text("synthetic\n", encoding="utf-8")
     args = tool._parse_args(
         [
@@ -4453,7 +4303,7 @@ def test_driver_refuses_misnamed_hmrc_ods(tmp_path: Path) -> None:
     tool = _load_tool()
     raw_dir = tmp_path / "raw"
     raw_dir.mkdir()
-    spi_tab = tmp_path / "put2223uk.tab"
+    spi_tab = tmp_path / "put2324uk.tab"
     spi_tab.write_text("synthetic\n", encoding="utf-8")
     hmrc_ods = tmp_path / "hmrc.txt"
     hmrc_ods.write_text("synthetic\n", encoding="utf-8")
@@ -4485,7 +4335,7 @@ def test_driver_rejects_non_rung_sample_fraction(tmp_path: Path) -> None:
                 "--spine-h5",
                 str(tmp_path / "spine.h5"),
                 "--spi-tab",
-                str(tmp_path / "put2223uk.tab"),
+                str(tmp_path / "put2324uk.tab"),
                 "--hmrc-ods",
                 str(tmp_path / "hmrc.ods"),
                 "--sample-fraction",
@@ -4512,7 +4362,7 @@ def test_driver_accepts_full_fixture_smoke_posture(tmp_path: Path) -> None:
             "--spine-h5",
             str(tmp_path / "spine.h5"),
             "--spi-tab",
-            str(tmp_path / "put2223uk.tab"),
+            str(tmp_path / "put2324uk.tab"),
             "--hmrc-ods",
             str(tmp_path / "hmrc.ods"),
             "--sample-seed",
@@ -4573,7 +4423,7 @@ def test_driver_refuses_incompatible_smoke_or_sampling_options(
                 "--spine-h5",
                 str(tmp_path / "spine.h5"),
                 "--spi-tab",
-                str(tmp_path / "put2223uk.tab"),
+                str(tmp_path / "put2324uk.tab"),
                 "--hmrc-ods",
                 str(tmp_path / "hmrc.ods"),
                 *extra,
@@ -4599,7 +4449,7 @@ def test_driver_refuses_synthetic_fixture_without_smoke(tmp_path: Path) -> None:
 def test_remote_spine_staging_hands_its_run_files_to_the_build_emitter(
     tmp_path: Path, fake_telemetry_emitters
 ) -> None:
-    from microcosm.build.uk_runtime import spine_build
+    from microcosm.build.uk_runtime import rowwise_staging, spine_build
 
     tool = _load_tool()
     args = tool._parse_args(
@@ -4609,13 +4459,22 @@ def test_remote_spine_staging_hands_its_run_files_to_the_build_emitter(
             "--spine-h5",
             str(tmp_path / "spine.h5"),
             "--spi-tab",
-            str(tmp_path / "put2223uk.tab"),
+            str(tmp_path / "put2324uk.tab"),
             "--hmrc-ods",
             str(tmp_path / "hmrc.ods"),
         ]
     )
     state = SimpleNamespace(build_id="uk-spine-attempt-fixture")
-    emitter = spine_build._start_telemetry_emitter(args, state=state)
+    # The household build starts the process's one emitter through the UK
+    # run telemetry module, as the calibration does.
+    emitter = rowwise_staging.start_telemetry_emitter(
+        args,
+        build_id=state.build_id,
+        pipeline="uk-frs-spine",
+        run_kind="spine",
+        resource_plan=None,
+    )
+    assert rowwise_staging.active_emitter() is emitter
     bundle = spine_build._create_staging_run_bundle(args, state=state)
 
     assert bundle.emitter_client is emitter.client
@@ -4642,7 +4501,7 @@ def test_driver_exposes_all_staging_modes_and_rejects_empty_remote(
         "--spine-h5",
         str(tmp_path / "spine.h5"),
         "--spi-tab",
-        str(tmp_path / "put2223uk.tab"),
+        str(tmp_path / "put2324uk.tab"),
         "--hmrc-ods",
         str(tmp_path / "hmrc.ods"),
     ]
@@ -4672,7 +4531,7 @@ def test_driver_refuses_checkpoint_dir_on_sampled_rung(tmp_path: Path) -> None:
                 "--spine-h5",
                 str(tmp_path / "spine.h5"),
                 "--spi-tab",
-                str(tmp_path / "put2223uk.tab"),
+                str(tmp_path / "put2324uk.tab"),
                 "--hmrc-ods",
                 str(tmp_path / "hmrc.ods"),
                 "--sample-fraction",
@@ -5161,10 +5020,10 @@ def test_driver_materializes_a_blocked_assembled_gate_report_before_failing(
     spi_tab, hmrc_ods = _patch_spi_spine_driver_runtime(tool, monkeypatch, tmp_path)
 
     gates = tool._spine_gate_manifest_from_spec(spec)
-    assembled = [entry for entry in gates.gates if entry.phase == "assembled"]
+    assembled = [entry for entry in gates.gates if entry.phase == "spine.assembled"]
     failed = assembled[0]
     report = GatePhaseReport(
-        "assembled",
+        "spine.assembled",
         tuple(
             GateOutcome(
                 entry,
@@ -5224,11 +5083,16 @@ def test_driver_materializes_a_blocked_assembled_gate_report_before_failing(
 
     report_path = output.with_suffix(".spine_gates.json")
     err = capsys.readouterr().err
-    assert f"Gate battery blocked at phase 'assembled' (report: {report_path})" in err
+    assert (
+        f"Gate battery blocked at phase 'spine.assembled' (report: {report_path})"
+        in err
+    )
     payload = json.loads(report_path.read_text(encoding="utf-8"))
-    assert payload["blocked_at_phase"] == "assembled"
+    assert payload["blocked_at_phase"] == "spine.assembled"
     assert payload["gates"][failed.id]["status"] == "failed"
-    transferred = [entry.id for entry in gates.gates if entry.phase == "transferred"]
+    transferred = [
+        entry.id for entry in gates.gates if entry.phase == "spine.transferred"
+    ]
     assert transferred
     assert {payload["gates"][gate_id]["status"] for gate_id in transferred} == {
         "unreached"
@@ -5307,7 +5171,7 @@ def test_refuses_size_mismatch(tmp_path: Path) -> None:
     with (tmp_path / "adult.tab").open("a", encoding="utf-8") as stream:
         stream.write("\n")
 
-    with pytest.raises(ValueError, match="not the pinned"):
+    with pytest.raises(ValueError, match="differs from the registered"):
         build_uk_frs_spine_frame(tmp_path, stage=stage)
 
 
@@ -5323,7 +5187,7 @@ def test_refuses_sha_mismatch(tmp_path: Path) -> None:
         if artifact["table"] == "adult"
     )
 
-    with pytest.raises(ValueError, match="hashes to"):
+    with pytest.raises(ValueError, match="sha256 differs from the registered pin"):
         build_uk_frs_spine_frame(tmp_path, stage=stage)
 
 
@@ -5335,7 +5199,7 @@ def test_read_pinned_tab_refuses_a_zero_placeholder_pin(tmp_path) -> None:
     tab = tmp_path / "trip_eul_2002-2024.tab"
     tab.write_text("TripID\tW5\n1\t1.0\n", encoding="utf-8")
     placeholder = {"sha256": "0" * 64, "size_bytes": 0}
-    with pytest.raises(ValueError, match="not the pinned"):
+    with pytest.raises(ValueError, match="differs from the registered 0"):
         read_pinned_tab(tab, placeholder)
 
 
@@ -5364,7 +5228,7 @@ def test_read_pinned_tab_reads_only_the_declared_columns(tmp_path) -> None:
         ValueError, match=r"missing required column\(s\): \['flisavr8'\]"
     ):
         read_pinned_tab(tab, pins, columns=("CASER8", "FLISAVR8"))
-    with pytest.raises(ValueError, match="not the pinned"):
+    with pytest.raises(ValueError, match="sha256 differs from the registered pin"):
         read_pinned_tab(tab, {**pins, "sha256": "f" * 64}, columns=("CASER8",))
 
 
@@ -5373,7 +5237,7 @@ def test_read_pinned_tab_selects_columns_of_a_long_mixed_type_tab(tmp_path) -> N
 
     pandas' chunked parser mis-indexes such a column under a callable column
     filter and raises IndexError (FRS 2024-25 adult.tab did), so a selective
-    read takes one pass.
+    read names its columns by position and reads them as text.
     """
 
     import hashlib
@@ -5396,6 +5260,218 @@ def test_read_pinned_tab_selects_columns_of_a_long_mixed_type_tab(tmp_path) -> N
     assert len(table) == rows
     assert table["mixed"].iloc[0] == 1
     assert np.isnan(table["mixed"].iloc[-1])
+
+
+def _pinned_tab_file(path: Path, lines: list[str]) -> dict[str, object]:
+    """Write ``lines`` as a tab and return the pins of its bytes."""
+
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    payload = path.read_bytes()
+    return {
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "size_bytes": len(payload),
+    }
+
+
+def test_a_selective_read_converts_each_column_as_a_whole_read_does(
+    tmp_path: Path,
+) -> None:
+    """The named columns, read as text in blocks of rows and converted once
+    joined, equal the same columns of a whole read, types included: a
+    true-or-false column without blanks is bool, one with a blank holds 1.0,
+    0.0 and NaN, a field of spaces is NaN, and a column whose values turn to
+    text in a later block reads."""
+
+    from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
+
+    rows = 45_000  # more than two of the reader's blocks of rows
+    lines = ["SERNUM\tAmount\tTRUTH\tGappy\tLATE\tSPACED\tEMPTY\tUNUSED"]
+    for row in range(rows):
+        amount = "" if row % 9_000 == 4 else f"{row}.25"
+        truth = "True" if row % 3 else "FALSE"
+        gappy = "" if row == 30_000 else ("true" if row % 2 else "False")
+        late = "x" if row == rows - 1 else str(row % 7)
+        spaced = " " if row % 11 == 0 else str(row % 5)
+        lines.append(f"{row}\t{amount}\t{truth}\t{gappy}\t{late}\t{spaced}\t\tjunk")
+    tab = tmp_path / "survey.tab"
+    pins = _pinned_tab_file(tab, lines)
+
+    chosen = read_pinned_tab(
+        tab,
+        pins,
+        columns=("late", "SERNUM", "amount", "truth", "gappy", "spaced", "empty"),
+    )
+    whole = read_pinned_tab(tab, pins)
+
+    assert list(chosen.columns) == [
+        "sernum",
+        "amount",
+        "truth",
+        "gappy",
+        "late",
+        "spaced",
+        "empty",
+    ]
+    pd.testing.assert_frame_equal(chosen, whole[list(chosen.columns)], check_exact=True)
+    assert chosen["truth"].dtype == bool
+    assert chosen["gappy"].dtype == np.float64
+    assert set(chosen["gappy"].dropna()) == {0.0, 1.0}
+    assert chosen["gappy"].isna().sum() == 1
+    assert np.isnan(chosen["late"].iloc[-1])
+    assert chosen["spaced"].isna().sum() == len(range(0, rows, 11))
+
+
+def test_a_selective_read_reads_true_or_false_text_in_any_capitals(
+    tmp_path: Path,
+) -> None:
+    """pandas reads true or false in any capitals as bool, so a selective
+    read does too; text with spaces around it stays text, which converts to
+    NaN."""
+
+    from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
+
+    tab = tmp_path / "survey.tab"
+    pins = _pinned_tab_file(
+        tab,
+        [
+            "SERNUM\tMIXED\tGAPPY\tPADDED",
+            "1\ttRuE\tfAlSe\t true",
+            "2\tFaLsE\t\tfalse ",
+            "3\tTRUE\tTrUe\tTrue",
+        ],
+    )
+
+    chosen = read_pinned_tab(tab, pins, columns=("mixed", "gappy", "padded"))
+    whole = read_pinned_tab(tab, pins)
+
+    pd.testing.assert_frame_equal(chosen, whole[list(chosen.columns)], check_exact=True)
+    assert chosen["mixed"].tolist() == [True, False, True]
+    assert chosen["gappy"].tolist()[::2] == [0.0, 1.0]
+    assert chosen["padded"].isna().all()
+
+
+def test_a_selective_read_converts_long_integer_text_as_a_whole_read_does(
+    tmp_path: Path,
+) -> None:
+    """Integer text of 17 or more digits converts to the same float as in a
+    whole read, to the last bit: in a column with a blank (the whole read
+    types it as float), beyond 2**64, and beside a decimal."""
+
+    from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
+
+    with_blank = ["92532813112654177", "123456789012345678", "-987654321098765432"]
+    beyond_uint64 = [str(2**70), str(2**65 + 1), "123456789012345678901234"]
+    beside_decimal = ["9007199254740993", "1.5", "99999999999999999"]
+    lines = ["SERNUM\tWITH_BLANK\tBEYOND\tDECIMAL\tSMALL"]
+    for row in range(3):
+        lines.append(
+            f"{row}\t{with_blank[row]}\t{beyond_uint64[row]}\t{beside_decimal[row]}\t{row}"
+        )
+    lines.append("3\t\t1\t2\t3")
+    tab = tmp_path / "survey.tab"
+    pins = _pinned_tab_file(tab, lines)
+
+    chosen = read_pinned_tab(
+        tab, pins, columns=("with_blank", "beyond", "decimal", "small")
+    )
+    whole = read_pinned_tab(tab, pins)
+
+    pd.testing.assert_frame_equal(chosen, whole[list(chosen.columns)], check_exact=True)
+    assert chosen["with_blank"].iloc[0] == float(92532813112654177)
+    assert chosen["beyond"].iloc[0] == float(2**70)
+
+
+def test_long_integer_text_beside_quoted_tabs_and_line_breaks_converts_as_before(
+    tmp_path: Path,
+) -> None:
+    """A quoted field holding a tab, a line break or a quote keeps its text
+    when a column of long integer text is read again, so pandas converts it
+    as in the whole read: a tab or line break around digits still reads as
+    that number."""
+
+    from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
+
+    tab = tmp_path / "survey.tab"
+    pins = _pinned_tab_file(
+        tab,
+        [
+            "SERNUM\tTABBED\tBROKEN\tQUOTED",
+            '1\t"\t5"\t"5\n"\t"5""x"',
+            "2\t92532813112654177\t92532813112654177\t92532813112654177",
+            "3\t\t7\t",
+        ],
+    )
+
+    chosen = read_pinned_tab(tab, pins, columns=("tabbed", "broken", "quoted"))
+    whole = read_pinned_tab(tab, pins)
+
+    pd.testing.assert_frame_equal(chosen, whole[list(chosen.columns)], check_exact=True)
+    assert chosen["tabbed"].tolist()[:2] == [5.0, float(92532813112654177)]
+    assert chosen["broken"].dtype == np.int64
+
+
+def test_a_selective_read_of_a_tab_without_rows_gives_the_whole_reads_types(
+    tmp_path: Path,
+) -> None:
+    """A tab with a header and no rows reads as empty columns of the type a
+    whole read gives them, whether read selectively or whole."""
+
+    from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
+
+    tab = tmp_path / "survey.tab"
+    pins = _pinned_tab_file(tab, ["SERNUM\tAmount\tUNUSED"])
+
+    chosen = read_pinned_tab(tab, pins, columns=("sernum", "amount"))
+    whole = read_pinned_tab(tab, pins)
+
+    assert len(chosen) == 0
+    assert list(chosen.columns) == ["sernum", "amount"]
+    pd.testing.assert_frame_equal(chosen, whole[list(chosen.columns)], check_exact=True)
+
+
+def test_a_selective_read_keeps_the_text_of_salsac_and_ucstart(
+    tmp_path: Path,
+) -> None:
+    """The job tab's SALSAC and the benefits tab's UCSTART keep their text
+    beside the numeric conversion, which blanks a date."""
+
+    from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
+
+    job = tmp_path / "job.tab"
+    job_pins = _pinned_tab_file(job, ["SERNUM\tSALSAC\tUGROSS", "1\t1\t300", "2\t \t0"])
+    benefits = tmp_path / "benefits.tab"
+    benefit_pins = _pinned_tab_file(
+        benefits, ["SERNUM\tUCSTART\tBENEFIT", "1\t03/01/2024\t95", "2\t\t4"]
+    )
+
+    chosen_job = read_pinned_tab(job, job_pins, columns=("sernum", "salsac"))
+    chosen_benefits = read_pinned_tab(
+        benefits, benefit_pins, columns=("sernum", "ucstart")
+    )
+
+    assert chosen_job["salsac_raw"].tolist() == ["1", " "]
+    assert chosen_benefits["ucstart_raw"].iloc[0] == "03/01/2024"
+    assert pd.isna(chosen_benefits["ucstart_raw"].iloc[1])
+    assert chosen_benefits["ucstart"].isna().all()
+
+
+def test_a_linked_tab_reads_as_the_file_it_links_to(tmp_path: Path) -> None:
+    """The pin check refuses a link, so the reader resolves the tab's path
+    first: a build that links its tabs reads them as before."""
+
+    from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
+
+    store = tmp_path / "store"
+    store.mkdir()
+    target = store / "blob"
+    pins = _pinned_tab_file(target, ["SERNUM\tAGE", "1\t40", "2\t50"])
+    link = tmp_path / "adult.tab"
+    link.symlink_to(target)
+
+    pd.testing.assert_frame_equal(
+        read_pinned_tab(link, pins), read_pinned_tab(target, pins)
+    )
+    assert read_pinned_tab(link, pins, columns=["age"])["age"].tolist() == [40, 50]
 
 
 def test_refuses_nan_in_produced_weight_column(tmp_path: Path) -> None:
@@ -5481,7 +5557,12 @@ def test_e8_manifest_seeds_all_reach_the_build_sidecar_harvester() -> None:
         "gas_disconnection": 0,
         # The prepayment-meter flag (microcosm#1110).
         "uses_energy_prepayment_meter": 0,
+        # The TV licence gate, whose forest the seed fits (microcosm#2040).
+        "pays_tv_licence_fee": 0,
     }
+    # The TV licence draw, under the salt its uniforms are keyed with
+    # (microcosm#2040).
+    assert declared["tv_licence_holding"] == {"lcfs_tv_licence": 0}
     assert declared["uc_capital_coherence"] == {"frs_benunit_capital": 0}
     assert declared["uc_deduction_attributes"] == {
         "uc_deduction_random_draw": 0,
@@ -5897,7 +5978,7 @@ def test_spine_interrupt_fails_emitter_and_preserves_exception(
                 "--spine-h5",
                 str(tmp_path / "spine.h5"),
                 "--spi-tab",
-                str(tmp_path / "put2223uk.tab"),
+                str(tmp_path / "put2324uk.tab"),
                 "--hmrc-ods",
                 str(tmp_path / "Collated_Tables_3_1_to_3_11_2324.ods"),
                 "--no-staging",
@@ -5908,6 +5989,324 @@ def test_spine_interrupt_fails_emitter_and_preserves_exception(
     events = [event for event in emitter.events if event["event_type"] == "run"]
     assert [event["status"] for event in events] == ["failed"]
     assert not emitter.available
+
+
+def _smoke_spine_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *staging: str
+) -> tuple[object, list[str], Path]:
+    """The household build over the synthetic inputs, its arguments for the
+    full-fixture smoke spine, and the H5 it writes."""
+
+    pytest.importorskip("tables")
+    pytest.importorskip("h5py")
+    raw_dir = tmp_path / "raw"
+    stage = _write_fixture(raw_dir)
+    output = tmp_path / "smoke.h5"
+    tool = _load_tool()
+    monkeypatch.setattr(
+        tool, "load_country_spec", lambda country: _synthetic_spec(stage)
+    )
+    monkeypatch.setattr(tool, "_rules_engine", _fake_rules_engine)
+    _stub_policy_readers(monkeypatch)
+    spi_tab, hmrc_ods = _patch_spi_spine_driver_runtime(tool, monkeypatch, tmp_path)
+    argv = [
+        "--frs-raw-dir",
+        str(raw_dir),
+        "--spine-h5",
+        str(output),
+        "--spi-tab",
+        str(spi_tab),
+        "--hmrc-ods",
+        str(hmrc_ods),
+        "--smoke",
+        *staging,
+    ]
+    return tool, argv, output
+
+
+def _run_smoke_spine_with_telemetry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *staging: str
+) -> Path:
+    """Run the full-fixture smoke spine with the in-memory emitter; return
+    its H5."""
+
+    tool, argv, output = _smoke_spine_command(tmp_path, monkeypatch, *staging)
+    assert tool.main(argv) == 0
+    return output
+
+
+def test_each_household_step_s_end_carries_its_memory_and_cpu_figures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_telemetry_emitters
+) -> None:
+    """The household build sends a resource plan with its survey years and
+    copies, turns the process-tree recorder on, and every step it starts
+    ends with that step's own figures; the figures file beside its
+    checkpoints and its record keep them (tracker task 3.2 · 2)."""
+
+    output = _run_smoke_spine_with_telemetry(
+        tmp_path,
+        monkeypatch,
+        "--staging-local-only",
+        "--staging-dir",
+        str(tmp_path / "staging"),
+    )
+
+    [emitter] = fake_telemetry_emitters
+    assert emitter.start_options["pipeline"] == "uk-frs-spine"
+    assert emitter.start_options["run_kind"] == "smoke"
+    assert emitter.start_options["record_stage_resources"] is True
+    plan = emitter.start_options["resource_plan"]
+    assert plan["household_recipe"] == {"survey_years": 1, "household_copies": 1}
+    assert "sample" not in plan
+    pairs = [
+        (event["stage_id"], event["status"])
+        for event in emitter.events
+        if event["event_type"] == "stage"
+    ]
+    configured = pairs.index(("configuration", "completed"))
+    assert pairs[configured + 1] == ("input_verification", "started")
+    assert steps_without_figures(emitter.events) == []
+    ends = started_step_ends(emitter.events)
+    [capture_end] = [
+        details for stage_id, details in ends if stage_id == "graph_evidence_capture"
+    ]
+    # A fresh checkpoint store: every node computed.
+    assert capture_end["nodes_reused"] == 0
+
+    ended = emitter.completed_stage_resource_use()
+    assert [entry["stage_id"] for entry in ended] == [
+        stage_id for stage_id, _details in ends
+    ]
+    [figures_file] = (
+        tmp_path / f".{output.stem}.checkpoints" / "stage-resource-use"
+    ).iterdir()
+    h5py = pytest.importorskip("h5py")
+    with h5py.File(output, mode="r") as file:
+        build_id = str(file.attrs["populace_smoke_build_id"])
+    assert figures_file.name == f"{build_id}.json"
+    assert json.loads(figures_file.read_text()) == ended
+
+    sidecar = json.loads(output.with_suffix(".build.json").read_text())
+    assert sidecar["resource_plan"] == plan
+    block = sidecar["stage_resource_use"]
+    assert block["memory_measure"] == "footprint"
+    # Written again once the staging bundle completed: every step had ended.
+    assert block["stages"] == ended
+    assert block["run_tree_peak_footprint_bytes"] >= max(
+        entry["tree_peak_footprint_bytes"] for entry in ended
+    )
+
+
+def test_a_resumed_household_build_reports_the_nodes_it_reused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_telemetry_emitters
+) -> None:
+    """An interrupted build's successor loads the nodes it stored: the cost
+    model leaves out a run that reports any, so the count must be the graph
+    manifest's. Each attempt keeps its own figures file."""
+
+    tool, argv, output = _smoke_spine_command(tmp_path, monkeypatch, "--no-staging")
+    monkeypatch.delenv("POPULACE_LOGBOOK_PREV_ROW_DIGEST", raising=False)
+    # Build IDs name the second an attempt started in.
+    new_build_id = tool._new_build_id
+    attempts = iter(range(2))
+    monkeypatch.setattr(
+        tool,
+        "_new_build_id",
+        lambda timestamp: new_build_id(timestamp + timedelta(minutes=next(attempts))),
+    )
+    progress_observer = tool._graph_progress_observer
+
+    def interrupted_observer(emitter, *, total):
+        report = progress_observer(emitter, total=total)
+        seen = []
+
+        def observe(node_id, population):
+            report(node_id, population)
+            seen.append(node_id)
+            if len(seen) == 8:
+                raise KeyboardInterrupt("synthetic interrupt")
+
+        return observe
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(tool, "_graph_progress_observer", interrupted_observer)
+        with pytest.raises(KeyboardInterrupt):
+            tool.main(argv)
+    [row] = load_spool_rows(tmp_path / "logbook-spool")
+
+    assert tool.main([*argv, "--logbook-prev-row-digest", row.row_digest]) == 0
+
+    checkpoints = tmp_path / f".{output.stem}.checkpoints"
+    nodes = json.loads((checkpoints / "spine.graph.json").read_text())["nodes"]
+    receipts = list(nodes.values() if isinstance(nodes, dict) else nodes)
+    reused = sum(bool(receipt["hit"]) for receipt in receipts)
+    assert 0 < reused < len(receipts)
+    first, second = fake_telemetry_emitters
+    [capture_end] = [
+        details
+        for stage_id, details in started_step_ends(second.events)
+        if stage_id == "graph_evidence_capture"
+    ]
+    assert capture_end["nodes_reused"] == reused
+    kept = [
+        json.loads(figures.read_text())
+        for figures in sorted((checkpoints / "stage-resource-use").iterdir())
+    ]
+    assert kept == [
+        first.completed_stage_resource_use(),
+        second.completed_stage_resource_use(),
+    ]
+
+
+def test_a_household_build_that_fails_without_an_emitter_keeps_its_figures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_telemetry_emitters
+) -> None:
+    """The whole command, with no emitter to send to."""
+    from test_support.microcosm_build.telemetry import configure_fake_emitter
+
+    configure_fake_emitter(monkeypatch, modules=())
+    tool, argv, output = _smoke_spine_command(tmp_path, monkeypatch, "--no-staging")
+
+    def run_out_of_memory(*positional, **options):
+        raise MemoryError("synthetic")
+
+    monkeypatch.setattr(tool, "prepare_uk_spine_execution", run_out_of_memory)
+
+    assert tool.main(argv) == 1
+
+    [emitter] = fake_telemetry_emitters
+    assert not emitter.available
+    [figures] = (
+        tmp_path / f".{output.stem}.checkpoints" / "stage-resource-use"
+    ).iterdir()
+    entries = json.loads(figures.read_text())
+    assert entries == emitter.completed_stage_resource_use()
+    assert (entries[-1]["stage_id"], entries[-1]["status"]) == (
+        "input_verification",
+        "failed",
+    )
+
+
+def test_a_household_record_written_once_holds_the_steps_ended_before_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_telemetry_emitters
+) -> None:
+    output = _run_smoke_spine_with_telemetry(tmp_path, monkeypatch, "--no-staging")
+
+    [emitter] = fake_telemetry_emitters
+    sidecar = json.loads(output.with_suffix(".build.json").read_text())
+    recorded = [entry["stage_id"] for entry in sidecar["stage_resource_use"]["stages"]]
+    ended = [entry["stage_id"] for entry in emitter.completed_stage_resource_use()]
+    # sidecar_creation was open while the record was written.
+    assert ended[-1] == "sidecar_creation"
+    assert recorded == ended[:-1]
+
+
+def test_a_refused_memory_budget_stops_the_household_build_before_any_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_telemetry_emitters
+) -> None:
+    tool = _load_tool()
+    monkeypatch.setenv("MICROCOSM_MEMORY_BUDGET", "lots")
+
+    with pytest.raises(SystemExit) as refused:
+        tool.main(
+            [
+                "--frs-raw-dir",
+                str(tmp_path),
+                "--spine-h5",
+                str(tmp_path / "spine.h5"),
+                "--spi-tab",
+                str(tmp_path / "put2324uk.tab"),
+                "--hmrc-ods",
+                str(tmp_path / "hmrc.ods"),
+                "--no-staging",
+            ]
+        )
+
+    assert "MICROCOSM_MEMORY_BUDGET" in str(refused.value)
+    assert fake_telemetry_emitters == []
+
+
+def test_a_household_build_on_a_sample_records_it_in_its_plan(tmp_path: Path) -> None:
+    tool = _load_tool()
+    args = tool._parse_args(
+        [
+            "--frs-raw-dir",
+            str(tmp_path),
+            "--spine-h5",
+            str(tmp_path / "spine.h5"),
+            "--spi-tab",
+            str(tmp_path / "put2324uk.tab"),
+            "--hmrc-ods",
+            str(tmp_path / "hmrc.ods"),
+            "--sample-fraction",
+            "0.1",
+            "--n-clones",
+            "3",
+        ]
+    )
+
+    plan = tool._household_resource_plan(args)
+
+    assert plan["sample"] == {"fraction": 0.1, "households": None}
+    assert plan["household_recipe"] == {"survey_years": 1, "household_copies": 3}
+    assert plan["memory_budget"]["source"] in {"MICROCOSM_MEMORY_BUDGET", "default"}
+
+
+def _unavailable_recording_emitter(tmp_path: Path):
+    """An adapter whose emitter could not be used, recording each step into a
+    figures file, as a build with no collector to send to."""
+
+    from microcosm.build.stage_resource_use import (
+        StageResourceFile,
+        StageResourceRecorder,
+    )
+    from microcosm.build.telemetry_emitter import LocalTelemetryEmitter, TelemetryRun
+
+    recorder = StageResourceRecorder(run_id="uk-frs-spine-attempt")
+    emitter = LocalTelemetryEmitter(
+        run=TelemetryRun("uk-frs-spine-attempt", "GB", "uk-frs-spine"),
+        client=None,
+        stage_resources=recorder,
+    )
+    figures = StageResourceFile(tmp_path / "stage-resource-use" / "attempt.json")
+    recorder.add_stage_end_listener(figures.add)
+    return emitter, figures
+
+
+def test_a_failed_household_step_reaches_the_figures_file_without_an_emitter(
+    tmp_path: Path,
+) -> None:
+    tool = _load_tool()
+    emitter, figures = _unavailable_recording_emitter(tmp_path)
+    emitter.transition_stage("hmrc_spi_income_spine", status="started")
+
+    tool._close_failed_telemetry(None, emitter, MemoryError("out of memory"))
+
+    assert [(entry["stage_id"], entry["status"]) for entry in figures.entries()] == [
+        ("hmrc_spi_income_spine", "failed")
+    ]
+
+
+def test_a_refused_household_step_reaches_the_figures_file_without_an_emitter(
+    tmp_path: Path,
+) -> None:
+    from microcosm.build.gate_battery import GateBatteryBlockedError
+
+    tool = _load_tool()
+    emitter, figures = _unavailable_recording_emitter(tmp_path)
+    emitter.transition_stage("validation", status="started")
+    refusal = GateBatteryBlockedError(
+        "spine",
+        ["[spine_gate] refused"],
+        tmp_path / "absent-report.json",
+        blocking_gate_ids=["spine_gate"],
+    )
+
+    tool._close_failed_telemetry(None, emitter, refusal)
+
+    assert [(entry["stage_id"], entry["status"]) for entry in figures.entries()] == [
+        ("validation", "completed")
+    ]
 
 
 class TestScottishWaterAndSewerage:
@@ -7033,7 +7432,7 @@ def test_a_spine_build_that_must_send_telemetry_stops_before_any_input_without_a
                 "--spine-h5",
                 str(tmp_path / "out" / "spine.h5"),
                 "--spi-tab",
-                str(tmp_path / "put2223uk.tab"),
+                str(tmp_path / "put2324uk.tab"),
                 "--hmrc-ods",
                 str(tmp_path / "Collated_Tables_3_1_to_3_11_2324.ods"),
                 "--no-staging",
@@ -7258,7 +7657,7 @@ def test_the_spine_cli_holds_each_support_to_the_register_before_its_engine(
     monkeypatch.setattr(tool, "_rules_engine", rules_engine)
     raw_dir = tmp_path / "raw"
     raw_dir.mkdir()
-    spi_tab, hmrc_ods = tmp_path / "put2223uk.tab", tmp_path / "hmrc.ods"
+    spi_tab, hmrc_ods = tmp_path / "put2324uk.tab", tmp_path / "hmrc.ods"
     spi_tab.write_bytes(b"")
     hmrc_ods.write_bytes(b"")
     private = [
@@ -7648,7 +8047,7 @@ def _floor_args(tool, tmp_path, *extra):
 
     raw_dir = tmp_path / "raw"
     raw_dir.mkdir(exist_ok=True)
-    spi = tmp_path / "put2223uk.tab"
+    spi = tmp_path / "put2324uk.tab"
     spi.write_text("synthetic\n", encoding="utf-8")
     hmrc_ods = tmp_path / "Collated_Tables_3_1_to_3_11_2324.ods"
     hmrc_ods.write_text("synthetic\n", encoding="utf-8")

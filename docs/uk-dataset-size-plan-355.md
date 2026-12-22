@@ -114,7 +114,7 @@ private repository, or `--staging-local-only` to keep everything on disk
 telemetry alone). The command ends with a `staged dataset:` line naming the
 repository, prefix and revision, and the manifest carries `staging_delivery`
 and `staged_dataset`. Fetch a staged bundle with
-`tools/fetch_uk_staged_dataset.py --run-id <run_id>`; re-stage a finished
+`tools/fetch_staged_bundle.py --release <release> --run-id <run_id>`; re-stage a finished
 directory with `tools/stage_uk_rowwise_candidate.py --run-dir <dir>`.
 
 ### The search stops on the draw's own feasibility; the solve is checkpointed before the draw (2026-09-09)

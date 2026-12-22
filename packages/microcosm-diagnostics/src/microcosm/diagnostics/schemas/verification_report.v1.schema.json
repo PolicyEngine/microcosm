@@ -1,0 +1,218 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "verification_report.v1.schema.json",
+  "$comment": "Generated from microcosm.diagnostics.VerificationReportV1. Do not edit it; regenerate it with `uv run --no-sync python tools/generate_check_results_json_schemas.py`.",
+  "title": "Microcosm verification report, schema 1",
+  "description": "The verification_report.json document, schema 1, that verifying a Microcosm build for a release writes: the build's verdict, the entries that block in each group, and the SHA-256 of its check_results.json and of each data file the verdict covers. The build group's mode is the least strict of the modes its parts ran in, as check_results.json records them. Neither the models nor this schema check that, because they read only the report. The pydantic models it is generated from remain the authority. A document that satisfies this schema can still break one of the rules below, which the models enforce and this schema does not express, so validate with microcosm.diagnostics.VerificationReportV1 for the complete contract.\n\nRules the models enforce that this schema does not express:\n- Every number is finite, at any depth, including each reduced part's sample_fraction. JSON has no NaN or Infinity, but lenient parsers such as Python's json module accept those tokens, and a JSON Schema number cannot exclude the values they produce, so parse documents with a parser that refuses them.\n- Integer fields (each group's entries and each reduced part's household_cap) hold integers written without a fraction or exponent. JSON Schema counts 2.0 and 1e3 as integers; the strict models refuse them, because Python's json module decodes them as floats.\n- Strings the models type as non-blank contain at least one character that is not whitespace: the country, release and build, the keys of reduced_parts, the blocking entry ids and every path.\n- SHA-256 digests, commits and verified_at match their pattern with nothing after it. In the ECMA-262 regular expressions JSON Schema specifies, $ matches only at the end of the string, but validators that evaluate pattern with Python's re module also let $ match before a final newline, so they accept such a value followed by a newline.\n- verified_at is a real UTC time: its pattern also matches a month 13 or a minute 61, which the models refuse.\n- A reduced build that is not null states a sample_fraction, a household_cap or both: at least one of the two is not null.\n- In each group, the blocking entry ids are unique and no more than entries, and verdict is failed exactly when blocking is not empty or mode is skip.\n- verdict is passed exactly when both groups passed.\n- A release candidate has an empty reduced_parts.\n- data_files paths are unique.\n\nWhere this schema is stricter than the models' parser:\n- schema_version and kind hold exactly their declared JSON value. The models compare literals with Python equality, so their parser also accepts true for schema_version 1. The writers always emit the declared value, which this schema requires.",
+  "$defs": {
+    "ReducedBuildV1": {
+      "additionalProperties": false,
+      "description": "How a run was reduced: a sample of households, a cap, or both.\n\nThe JSON form of ``microcosm.build.gate_battery.ReducedBuild``\n(``to_payload()``), which always holds both keys.",
+      "properties": {
+        "sample_fraction": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Sample Fraction"
+        },
+        "household_cap": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Household Cap"
+        }
+      },
+      "required": [
+        "sample_fraction",
+        "household_cap"
+      ],
+      "title": "ReducedBuildV1",
+      "type": "object"
+    },
+    "ReportFileV1": {
+      "additionalProperties": false,
+      "description": "A file the report covers, by its path in the build folder and the\nSHA-256 of its bytes.\n\nNeither the model nor the JSON Schema checks that the path is relative and\nstays inside the build folder, so a reader that opens it must.",
+      "properties": {
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "title": "ReportFileV1",
+      "type": "object"
+    },
+    "ReportGroupV1": {
+      "additionalProperties": false,
+      "description": "One group's mode and verdict, how many entries it covers, and the ids of\nthose that block.\n\nA group whose mode is ``skip`` fails, so a reader that looks only at the\nverdict never takes it as passed. It can still hold the entries and\nblocking ids of the parts that ran.",
+      "properties": {
+        "mode": {
+          "description": "How the group's checks ran. The build group's mode is the least strict of the modes its parts ran in, as check_results.json records them: skip when any of them was skipped, otherwise report when any only recorded its outcomes, and otherwise enforce.",
+          "enum": [
+            "enforce",
+            "report",
+            "skip"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "verdict": {
+          "enum": [
+            "passed",
+            "failed"
+          ],
+          "title": "Verdict",
+          "type": "string"
+        },
+        "entries": {
+          "minimum": 0,
+          "title": "Entries",
+          "type": "integer"
+        },
+        "blocking": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Blocking",
+          "type": "array"
+        }
+      },
+      "required": [
+        "mode",
+        "verdict",
+        "entries",
+        "blocking"
+      ],
+      "title": "ReportGroupV1",
+      "type": "object"
+    },
+    "ReportGroupsV1": {
+      "additionalProperties": false,
+      "description": "The two groups a report decides: the build's own entries, and the\nentries that decide whether the build may be promoted.",
+      "properties": {
+        "build": {
+          "$ref": "#/$defs/ReportGroupV1"
+        },
+        "promotion": {
+          "$ref": "#/$defs/ReportGroupV1"
+        }
+      },
+      "required": [
+        "build",
+        "promotion"
+      ],
+      "title": "ReportGroupsV1",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "kind": {
+      "const": "microcosm_verification_report",
+      "title": "Kind",
+      "type": "string"
+    },
+    "country": {
+      "title": "Country",
+      "type": "string"
+    },
+    "release": {
+      "title": "Release",
+      "type": "string"
+    },
+    "build": {
+      "title": "Build",
+      "type": "string"
+    },
+    "build_commit": {
+      "pattern": "^[0-9a-f]{40}$",
+      "title": "Build Commit",
+      "type": "string"
+    },
+    "verification_commit": {
+      "pattern": "^[0-9a-f]{40}$",
+      "title": "Verification Commit",
+      "type": "string"
+    },
+    "verified_at": {
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "title": "Verified At",
+      "type": "string"
+    },
+    "verdict": {
+      "enum": [
+        "passed",
+        "failed"
+      ],
+      "title": "Verdict",
+      "type": "string"
+    },
+    "release_candidate": {
+      "title": "Release Candidate",
+      "type": "boolean"
+    },
+    "reduced_parts": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ReducedBuildV1"
+      },
+      "title": "Reduced Parts",
+      "type": "object"
+    },
+    "groups": {
+      "$ref": "#/$defs/ReportGroupsV1"
+    },
+    "check_results": {
+      "$ref": "#/$defs/ReportFileV1"
+    },
+    "data_files": {
+      "items": {
+        "$ref": "#/$defs/ReportFileV1"
+      },
+      "title": "Data Files",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema_version",
+    "kind",
+    "country",
+    "release",
+    "build",
+    "build_commit",
+    "verification_commit",
+    "verified_at",
+    "verdict",
+    "release_candidate",
+    "reduced_parts",
+    "groups",
+    "check_results",
+    "data_files"
+  ],
+  "type": "object"
+}

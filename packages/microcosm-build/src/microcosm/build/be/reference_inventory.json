@@ -18,19 +18,17 @@
     "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
     "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3"
   },
-  "policy_year": 2026,
-  "method_card_status": "BE-MC0 and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517); its four parked administrative rows stay pending because their selection, ageing and measures are open under d3846. BE-MC3 to BE-MC5 are proposed and still pending.",
+  "policy_year": 2025,
+  "method_card_status": "The policy year is 2025, decided by the Belgium session on Max's delegation (d4540); it replaces the 2026 of BE-MC0. BE-MC0's roll-forward method and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517). No decision on its parked rows or on those of BE-MC3 to BE-MC5 is recorded here yet, and each row's method_card_status says who decides it: pending_d4552 (pay) and pending_d4553 (legal pensions and GRAPA) are open with Max, and pending_session_decision is the Belgium session's.",
   "reference_counts": {
     "target_references.json": {
-      "total": 60,
+      "total": 58,
       "by_family": {
         "demography": 18,
         "fiscal_income": 18,
         "income_tax": 19,
-        "social_security": 1,
         "caseloads": 1,
-        "benefit_expenditure": 2,
-        "self_employment": 1
+        "benefit_expenditure": 2
       },
       "by_contract": {
         "statbel_population_by_region_sex_age": 18,
@@ -38,22 +36,18 @@
         "statbel_a1_standin_taxable_income_by_band": 8,
         "statbel_b4_declarations_by_type": 2,
         "statbel_b1_enrolled_tax_by_rank_group": 19,
-        "onss_worker_personal_contributions": 1,
         "onem_complete_unemployment_recipients": 1,
         "fpb_unemployment_benefit_expenditure": 1,
-        "fpb_grapa_expenditure": 1,
-        "fpb_net_mixed_income": 1
+        "fpb_grapa_expenditure": 1
       },
       "by_activation_status": {
         "active": 18,
         "requires_prerequisites": 16,
         "requires_declared_tax_units": 2,
         "inactive_pending_b1_checks": 19,
-        "requires_rules_binding": 1,
         "requires_ageing_ruling_and_receipt_binding": 1,
         "requires_receipt_contract_and_rules_binding": 1,
-        "requires_pension_route_d1902": 1,
-        "requires_money_node_and_mixed_income_factor": 1
+        "requires_pension_route_d1902": 1
       }
     },
     "precal_references.json": {
@@ -75,23 +69,40 @@
       }
     },
     "holdout_references.json": {
-      "total": 7,
+      "total": 8,
       "by_family": {
         "income_tax": 1,
+        "social_security": 1,
+        "self_employment": 1,
         "national_accounts": 1,
-        "household_accounts": 5
+        "household_accounts": 4
       },
       "by_contract": {
         "eurostat_d51a_c1_individual_income_tax": 1,
+        "onss_worker_personal_contributions": 1,
+        "fpb_net_mixed_income": 1,
         "nbb_household_gross_disposable_income": 1,
         "eurostat_household_gross_disposable_income": 1,
         "eurostat_household_social_benefits_received": 1,
         "eurostat_household_social_contributions_paid": 1,
-        "eurostat_household_current_taxes_paid": 1,
+        "eurostat_household_current_taxes_paid": 1
+      },
+      "by_activation_status": {
+        "requires_holdout_measure": 6,
+        "requires_rules_binding": 1,
+        "requires_money_node_and_mixed_income_factor": 1
+      }
+    },
+    "diagnostic_references.json": {
+      "total": 1,
+      "by_family": {
+        "household_accounts": 1
+      },
+      "by_contract": {
         "fpb_gross_wages_and_salaries": 1
       },
       "by_activation_status": {
-        "requires_holdout_measure": 7
+        "requires_holdout_measure": 1
       }
     }
   },
@@ -411,7 +422,7 @@
     "zero_income_declarations_outside_a1": 523770.0,
     "zero_handling": "The proxy's zeros (no professional income, or losses floored to zero) are not Statbel's zero-income declarations; the nil band is not fitted.",
     "stress_test": "Declared, not executable in B3: rerun with unemployment and sickness benefits left out of the measure (d1952); a measurement variant owed by B4/W3.",
-    "pension_gap": "Legal pensions are part of net professional income but are not modelled until d1902 settles BE-MC3's pension route, so the proxy cannot yet represent pensioner declarations."
+    "pension_gap": "Legal pensions are part of net professional income but are not modelled while BE-MC3's pension route is open (d4553), so the proxy cannot yet represent pensioner declarations."
   },
   "ageing_pairs": [
     {
@@ -427,13 +438,13 @@
         "source_concept": "fpb.economic_outlook_2026_2031.t06.net_national_disposable_income",
         "entity_name": "institutional_sector",
         "period_type": "calendar_year",
-        "period_value": 2026,
+        "period_value": 2025,
         "geography_level": "country",
         "geography_id": "BE",
         "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2026.national_income_account.net_national_disposable_income",
+        "record_set_id": "fpb.economic_outlook_2026_2031.cy2025.national_income_account.net_national_disposable_income",
         "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:6e4d6b226aad0905cc37a4f8"
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:a68cf65b2e40d23c7698b260"
       },
       "denominator_selector": {
         "source_name": "fpb_economic_outlook",
@@ -449,21 +460,19 @@
         "dimensions": [],
         "aggregate_fact_key": "ledger.aggregate_fact.v2:6afbcabff50434464a75425f"
       },
-      "numerator": 534156000000.0,
+      "numerator": 519140000000.0,
       "denominator": 500699000000.0,
-      "ratio": 1.0668205848224181,
+      "ratio": 1.036830510945698,
       "base_period": 2024,
-      "target_period": 2026,
-      "numerator_assertion": "source_projection",
+      "target_period": 2025,
+      "numerator_assertion": "observation",
       "denominator_assertion": "observation",
       "reason": "FPB publishes no household disposable income; national net disposable income is the nearest disposable-income row (a proxy).",
       "status": "method adopted (BE-MC0, d1902); this pair's series choice is a B3 proposal, proposed_pending_d1902",
       "used_by": [
         "eurostat_household_gross_disposable_income",
         "nbb_household_gross_disposable_income"
-      ],
-      "observed_segment_to_2025": 1.036830510945698,
-      "projected_step_2025_to_2026": 1.0289247601802982
+      ]
     },
     {
       "id": "fpb_t07_total_population",
@@ -478,13 +487,13 @@
         "source_concept": "fpb.economic_outlook_2026_2031.t07.total_population",
         "entity_name": "person",
         "period_type": "calendar_year",
-        "period_value": 2026,
+        "period_value": 2025,
         "geography_level": "country",
         "geography_id": "BE",
         "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2026.labour_market.levels.total_population",
+        "record_set_id": "fpb.economic_outlook_2026_2031.cy2025.labour_market.levels.total_population",
         "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:c2050b1163ff8bbd91a78d6a"
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:15de741846e5680835bafd2c"
       },
       "denominator_selector": {
         "source_name": "fpb_economic_outlook",
@@ -500,12 +509,12 @@
         "dimensions": [],
         "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
       },
-      "numerator": 11896000.0,
+      "numerator": 11850400.0,
       "denominator": 11730600.0,
-      "ratio": 1.0140998755391881,
+      "ratio": 1.0102126063457966,
       "base_period": 2023,
-      "target_period": 2026,
-      "numerator_assertion": "source_projection",
+      "target_period": 2025,
+      "numerator_assertion": "observation",
       "denominator_assertion": "observation",
       "reason": "Declaration counts follow resident population (August's alignment); A.1 band counts and B.4 type counts share this pair so the bands still sum to B.4's joint plus individual total.",
       "status": "method adopted (BE-MC0, d1902); this pair's series choice is a B3 proposal, proposed_pending_d1902",
@@ -520,13 +529,11 @@
         "statbel_a1_standin_declarations__under_10k",
         "statbel_b4_declarations__individual",
         "statbel_b4_declarations__joint"
-      ],
-      "observed_segment_to_2025": 1.0102126063457966,
-      "projected_step_2025_to_2026": 1.0038479713764936
+      ]
     },
     {
       "id": "fpb_t11_actual_social_contributions",
-      "use": "calibration",
+      "use": "holdout",
       "fpb_row": "household_account.actual_social_contributions",
       "record_set_spec_id": "fpb.economic_outlook_2026_2031.household_account.actual_social_contributions.country.v1",
       "source_row_id": "actual_social_contributions",
@@ -537,13 +544,13 @@
         "source_concept": "fpb.economic_outlook_2026_2031.t11.actual_social_contributions",
         "entity_name": "household",
         "period_type": "calendar_year",
-        "period_value": 2026,
+        "period_value": 2025,
         "geography_level": "country",
         "geography_id": "BE",
         "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2026.household_account.actual_social_contributions",
+        "record_set_id": "fpb.economic_outlook_2026_2031.cy2025.household_account.actual_social_contributions",
         "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:4be03d22b5fd13eba3ea9477"
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:55855ff088c3dcb64883a27c"
       },
       "denominator_selector": {
         "source_name": "fpb_economic_outlook",
@@ -559,20 +566,18 @@
         "dimensions": [],
         "aggregate_fact_key": "ledger.aggregate_fact.v2:0a8d84668181959ac088e716"
       },
-      "numerator": 101300000000.0,
+      "numerator": 98402000000.0,
       "denominator": 94613000000.0,
-      "ratio": 1.0706773910561973,
+      "ratio": 1.0400473507868897,
       "base_period": 2024,
-      "target_period": 2026,
-      "numerator_assertion": "source_projection",
+      "target_period": 2025,
+      "numerator_assertion": "observation",
       "denominator_assertion": "observation",
-      "reason": "Employee personal contributions follow FPB's actual social contributions; gross wages stay free for the wage-headline holdout.",
+      "reason": "Employee personal contributions follow FPB's actual social contributions. The row is compared, never fitted.",
       "status": "method adopted (BE-MC0, d1902); this pair's series choice is a B3 proposal, proposed_pending_d1902",
       "used_by": [
         "onss_worker_personal_contributions"
-      ],
-      "observed_segment_to_2025": 1.0400473507868897,
-      "projected_step_2025_to_2026": 1.029450620922339
+      ]
     },
     {
       "id": "fpb_t11_current_taxes_on_income_and_wealth",
@@ -587,13 +592,13 @@
         "source_concept": "fpb.economic_outlook_2026_2031.t11.current_taxes_on_income_and_wealth",
         "entity_name": "household",
         "period_type": "calendar_year",
-        "period_value": 2026,
+        "period_value": 2025,
         "geography_level": "country",
         "geography_id": "BE",
         "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2026.household_account.current_taxes_on_income_and_wealth",
+        "record_set_id": "fpb.economic_outlook_2026_2031.cy2025.household_account.current_taxes_on_income_and_wealth",
         "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:1bbbd7c1fa2df49c183d8c87"
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:ba53d8da130f748668274f30"
       },
       "denominator_selector": {
         "source_name": "fpb_economic_outlook",
@@ -609,115 +614,17 @@
         "dimensions": [],
         "aggregate_fact_key": "ledger.aggregate_fact.v2:0a30adbf2deccca7c4fdd0c2"
       },
-      "numerator": 83113000000.0,
+      "numerator": 79273000000.0,
       "denominator": 77033000000.0,
-      "ratio": 1.078927213012605,
+      "ratio": 1.0290784468993808,
       "base_period": 2024,
-      "target_period": 2026,
-      "numerator_assertion": "source_projection",
+      "target_period": 2025,
+      "numerator_assertion": "observation",
       "denominator_assertion": "observation",
       "reason": "The household account row matching Eurostat D5 paid.",
       "status": "method adopted (BE-MC0, d1902); this pair's series choice is a B3 proposal, proposed_pending_d1902",
       "used_by": [
         "eurostat_household_current_taxes_paid"
-      ],
-      "observed_segment_to_2025": 1.0290784468993808,
-      "projected_step_2025_to_2026": 1.0484402003204119
-    },
-    {
-      "id": "fpb_t11_gross_wages_and_salaries",
-      "use": "holdout",
-      "fpb_row": "household_account.gross_wages_and_salaries",
-      "record_set_spec_id": "fpb.economic_outlook_2026_2031.household_account.gross_wages_and_salaries.country.v1",
-      "source_row_id": "gross_wages_and_salaries",
-      "row_label": "Salaires et traitements bruts",
-      "numerator_selector": {
-        "source_name": "fpb_economic_outlook",
-        "source_measure_id": "amount_meur",
-        "source_concept": "fpb.economic_outlook_2026_2031.t11.gross_wages_and_salaries",
-        "entity_name": "household",
-        "period_type": "calendar_year",
-        "period_value": 2026,
-        "geography_level": "country",
-        "geography_id": "BE",
-        "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2026.household_account.gross_wages_and_salaries",
-        "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:044628832522c2f679db2dd3"
-      },
-      "denominator_selector": {
-        "source_name": "fpb_economic_outlook",
-        "source_measure_id": "amount_meur",
-        "source_concept": "fpb.economic_outlook_2026_2031.t11.gross_wages_and_salaries",
-        "entity_name": "household",
-        "period_type": "calendar_year",
-        "period_value": 2025,
-        "geography_level": "country",
-        "geography_id": "BE",
-        "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2025.household_account.gross_wages_and_salaries",
-        "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:6f2ce9ba247d92e9db540c55"
-      },
-      "numerator": 247221000000.0,
-      "denominator": 240536000000.0,
-      "ratio": 1.0277920976485848,
-      "base_period": 2025,
-      "target_period": 2026,
-      "numerator_assertion": "source_projection",
-      "denominator_assertion": "observation",
-      "reason": "The card's wage-headline comparator (FPB salaires bruts), rolled by its own 2026/2025 step.",
-      "status": "method adopted (BE-MC0, d1902); this pair's series choice is a B3 proposal, proposed_pending_d1902",
-      "used_by": [
-        "fpb_gross_wages_and_salaries"
-      ]
-    },
-    {
-      "id": "fpb_t11_net_mixed_income",
-      "use": "calibration",
-      "fpb_row": "household_account.net_mixed_income",
-      "record_set_spec_id": "fpb.economic_outlook_2026_2031.household_account.net_mixed_income.country.v1",
-      "source_row_id": "net_mixed_income",
-      "row_label": "2. Revenu mixte net",
-      "numerator_selector": {
-        "source_name": "fpb_economic_outlook",
-        "source_measure_id": "amount_meur",
-        "source_concept": "fpb.economic_outlook_2026_2031.t11.net_mixed_income",
-        "entity_name": "household",
-        "period_type": "calendar_year",
-        "period_value": 2026,
-        "geography_level": "country",
-        "geography_id": "BE",
-        "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2026.household_account.net_mixed_income",
-        "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:93d23afcf05e558fb5c63901"
-      },
-      "denominator_selector": {
-        "source_name": "fpb_economic_outlook",
-        "source_measure_id": "amount_meur",
-        "source_concept": "fpb.economic_outlook_2026_2031.t11.net_mixed_income",
-        "entity_name": "household",
-        "period_type": "calendar_year",
-        "period_value": 2025,
-        "geography_level": "country",
-        "geography_id": "BE",
-        "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2025.household_account.net_mixed_income",
-        "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:337dc00027bc26bf8ec897ce"
-      },
-      "numerator": 41044000000.0,
-      "denominator": 39834000000.0,
-      "ratio": 1.0303760606517045,
-      "base_period": 2025,
-      "target_period": 2026,
-      "numerator_assertion": "source_projection",
-      "denominator_assertion": "observation",
-      "reason": "The target's own series (BE-MC3 self-employment aggregate).",
-      "status": "method adopted (BE-MC0, d1902); this pair's series choice is a B3 proposal, proposed_pending_d1902",
-      "used_by": [
-        "fpb_net_mixed_income"
       ]
     },
     {
@@ -733,13 +640,13 @@
         "source_concept": "fpb.economic_outlook_2026_2031.t11.social_benefits",
         "entity_name": "household",
         "period_type": "calendar_year",
-        "period_value": 2026,
+        "period_value": 2025,
         "geography_level": "country",
         "geography_id": "BE",
         "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2026.household_account.social_benefits",
+        "record_set_id": "fpb.economic_outlook_2026_2031.cy2025.household_account.social_benefits",
         "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:22e426217cdab8e38484dc91"
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:039e988f5c394fe28c6f4599"
       },
       "denominator_selector": {
         "source_name": "fpb_economic_outlook",
@@ -755,20 +662,18 @@
         "dimensions": [],
         "aggregate_fact_key": "ledger.aggregate_fact.v2:3cefc3f023b9aad52491c952"
       },
-      "numerator": 132674000000.0,
+      "numerator": 128659000000.0,
       "denominator": 124608000000.0,
-      "ratio": 1.0647309964047251,
+      "ratio": 1.032509951206985,
       "base_period": 2024,
-      "target_period": 2026,
-      "numerator_assertion": "source_projection",
+      "target_period": 2025,
+      "numerator_assertion": "observation",
       "denominator_assertion": "observation",
       "reason": "The household account row matching Eurostat D62 received.",
       "status": "method adopted (BE-MC0, d1902); this pair's series choice is a B3 proposal, proposed_pending_d1902",
       "used_by": [
         "eurostat_household_social_benefits_received"
-      ],
-      "observed_segment_to_2025": 1.032509951206985,
-      "projected_step_2025_to_2026": 1.0312065226684493
+      ]
     },
     {
       "id": "fpb_t11_social_contributions",
@@ -783,13 +688,13 @@
         "source_concept": "fpb.economic_outlook_2026_2031.t11.social_contributions",
         "entity_name": "household",
         "period_type": "calendar_year",
-        "period_value": 2026,
+        "period_value": 2025,
         "geography_level": "country",
         "geography_id": "BE",
         "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2026.household_account.social_contributions",
+        "record_set_id": "fpb.economic_outlook_2026_2031.cy2025.household_account.social_contributions",
         "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:952e3583001cf5af223e99b8"
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:618aa379678f896b4a8b8f99"
       },
       "denominator_selector": {
         "source_name": "fpb_economic_outlook",
@@ -805,20 +710,18 @@
         "dimensions": [],
         "aggregate_fact_key": "ledger.aggregate_fact.v2:d3393435f11deabddbc8d3a4"
       },
-      "numerator": 120094000000.0,
+      "numerator": 116379000000.0,
       "denominator": 112346000000.0,
-      "ratio": 1.0689655172413792,
+      "ratio": 1.0358980293023339,
       "base_period": 2024,
-      "target_period": 2026,
-      "numerator_assertion": "source_projection",
+      "target_period": 2025,
+      "numerator_assertion": "observation",
       "denominator_assertion": "observation",
       "reason": "The household account row matching Eurostat D61 paid.",
       "status": "method adopted (BE-MC0, d1902); this pair's series choice is a B3 proposal, proposed_pending_d1902",
       "used_by": [
         "eurostat_household_social_contributions_paid"
-      ],
-      "observed_segment_to_2025": 1.0358980293023339,
-      "projected_step_2025_to_2026": 1.0319215666056591
+      ]
     },
     {
       "id": "fpb_t11_total_resources",
@@ -833,13 +736,13 @@
         "source_concept": "fpb.economic_outlook_2026_2031.t11.total_resources",
         "entity_name": "household",
         "period_type": "calendar_year",
-        "period_value": 2026,
+        "period_value": 2025,
         "geography_level": "country",
         "geography_id": "BE",
         "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2026.household_account.total_resources",
+        "record_set_id": "fpb.economic_outlook_2026_2031.cy2025.household_account.total_resources",
         "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:a350c8a8446d741b07a8b593"
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:a4b0c6ae336d18053109b97a"
       },
       "denominator_selector": {
         "source_name": "fpb_economic_outlook",
@@ -855,12 +758,12 @@
         "dimensions": [],
         "aggregate_fact_key": "ledger.aggregate_fact.v2:499fd4df6ec1887a6b39ab3f"
       },
-      "numerator": 571010000000.0,
+      "numerator": 554117000000.0,
       "denominator": 518286000000.0,
-      "ratio": 1.1017276175702218,
+      "ratio": 1.0691336443585202,
       "base_period": 2023,
-      "target_period": 2026,
-      "numerator_assertion": "source_projection",
+      "target_period": 2025,
+      "numerator_assertion": "observation",
       "denominator_assertion": "observation",
       "reason": "Net professional income mixes wages, replacement incomes, pensions and profits; the household account's total resources is the one FPB row spanning them (August's resource alignment).",
       "status": "method adopted (BE-MC0, d1902); this pair's series choice is a B3 proposal, proposed_pending_d1902",
@@ -873,152 +776,6 @@
         "statbel_a1_standin_taxable_income__50k_75k",
         "statbel_a1_standin_taxable_income__75k_100k",
         "statbel_a1_standin_taxable_income__under_10k"
-      ],
-      "observed_segment_to_2025": 1.0691336443585202,
-      "projected_step_2025_to_2026": 1.0304863413322458
-    },
-    {
-      "id": "fpb_t17_direct_taxes_households",
-      "use": "holdout",
-      "fpb_row": "general_government_account.direct_taxes_households",
-      "record_set_spec_id": "fpb.economic_outlook_2026_2031.general_government_account.direct_taxes_households.country.v1",
-      "source_row_id": "direct_taxes_households",
-      "row_label": "- Ménages",
-      "numerator_selector": {
-        "source_name": "fpb_economic_outlook",
-        "source_measure_id": "amount_meur",
-        "source_concept": "fpb.economic_outlook_2026_2031.t17.direct_taxes_households",
-        "entity_name": "government",
-        "period_type": "calendar_year",
-        "period_value": 2026,
-        "geography_level": "country",
-        "geography_id": "BE",
-        "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2026.general_government_account.direct_taxes_households",
-        "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:fa7f06ea5e0b9904a56972eb"
-      },
-      "denominator_selector": {
-        "source_name": "fpb_economic_outlook",
-        "source_measure_id": "amount_meur",
-        "source_concept": "fpb.economic_outlook_2026_2031.t17.direct_taxes_households",
-        "entity_name": "government",
-        "period_type": "calendar_year",
-        "period_value": 2025,
-        "geography_level": "country",
-        "geography_id": "BE",
-        "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2025.general_government_account.direct_taxes_households",
-        "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:e95b487dc45cf3160ec4d0b9"
-      },
-      "numerator": 81561000000.0,
-      "denominator": 77771000000.0,
-      "ratio": 1.0487328181455813,
-      "base_period": 2025,
-      "target_period": 2026,
-      "numerator_assertion": "source_projection",
-      "denominator_assertion": "observation",
-      "reason": "Government direct taxes on households, the FPB counterpart of D51A_C1.",
-      "status": "method adopted (BE-MC0, d1902); this pair's series choice is a B3 proposal, proposed_pending_d1902",
-      "used_by": [
-        "eurostat_d51a_c1_individual_income_tax"
-      ]
-    },
-    {
-      "id": "fpb_t24_federal_cash_income_guarantee_for_older_people",
-      "use": "calibration",
-      "fpb_row": "social_benefits_detail.federal_government_cash_income_guarantee_for_older_people",
-      "record_set_spec_id": "fpb.economic_outlook_2026_2031.social_benefits_detail.federal_government_cash_income_guarantee_for_older_people.country.v1",
-      "source_row_id": "federal_government_cash_income_guarantee_for_older_people",
-      "row_label": "4. Garantie de revenus aux personnes âgées",
-      "numerator_selector": {
-        "source_name": "fpb_economic_outlook",
-        "source_measure_id": "amount_meur",
-        "source_concept": "fpb.economic_outlook_2026_2031.t24.federal_government_cash_income_guarantee_for_older_people",
-        "entity_name": "government",
-        "period_type": "calendar_year",
-        "period_value": 2026,
-        "geography_level": "country",
-        "geography_id": "BE",
-        "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2026.social_benefits_detail.federal_government_cash_income_guarantee_for_older_people",
-        "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:17bb4e73a99e188349c049be"
-      },
-      "denominator_selector": {
-        "source_name": "fpb_economic_outlook",
-        "source_measure_id": "amount_meur",
-        "source_concept": "fpb.economic_outlook_2026_2031.t24.federal_government_cash_income_guarantee_for_older_people",
-        "entity_name": "government",
-        "period_type": "calendar_year",
-        "period_value": 2025,
-        "geography_level": "country",
-        "geography_id": "BE",
-        "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2025.social_benefits_detail.federal_government_cash_income_guarantee_for_older_people",
-        "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:9f2e35a3a333635c6e90354f"
-      },
-      "numerator": 1034000000.0,
-      "denominator": 1025000000.0,
-      "ratio": 1.008780487804878,
-      "base_period": 2025,
-      "target_period": 2026,
-      "numerator_assertion": "source_projection",
-      "denominator_assertion": "observation",
-      "reason": "The target's own series (GRAPA).",
-      "status": "method adopted (BE-MC0, d1902); this pair's series choice is a B3 proposal, proposed_pending_d1902",
-      "used_by": [
-        "fpb_grapa_expenditure"
-      ]
-    },
-    {
-      "id": "fpb_t24_social_security_cash_unemployment",
-      "use": "calibration",
-      "fpb_row": "social_benefits_detail.social_security_cash_unemployment",
-      "record_set_spec_id": "fpb.economic_outlook_2026_2031.social_benefits_detail.social_security_cash_unemployment.country.v1",
-      "source_row_id": "social_security_cash_unemployment",
-      "row_label": "a. Chômage",
-      "numerator_selector": {
-        "source_name": "fpb_economic_outlook",
-        "source_measure_id": "amount_meur",
-        "source_concept": "fpb.economic_outlook_2026_2031.t24.social_security_cash_unemployment",
-        "entity_name": "government",
-        "period_type": "calendar_year",
-        "period_value": 2026,
-        "geography_level": "country",
-        "geography_id": "BE",
-        "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2026.social_benefits_detail.social_security_cash_unemployment",
-        "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:ce84f72f67735e43865ed96d"
-      },
-      "denominator_selector": {
-        "source_name": "fpb_economic_outlook",
-        "source_measure_id": "amount_meur",
-        "source_concept": "fpb.economic_outlook_2026_2031.t24.social_security_cash_unemployment",
-        "entity_name": "government",
-        "period_type": "calendar_year",
-        "period_value": 2025,
-        "geography_level": "country",
-        "geography_id": "BE",
-        "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2025.social_benefits_detail.social_security_cash_unemployment",
-        "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:1c93b7227d89b9683186aafe"
-      },
-      "numerator": 4255000000.0,
-      "denominator": 5602000000.0,
-      "ratio": 0.7595501606569083,
-      "base_period": 2025,
-      "target_period": 2026,
-      "numerator_assertion": "source_projection",
-      "denominator_assertion": "observation",
-      "reason": "The target's own series, FPB T24 line a., rolled by its 2026/2025 step. unemployment_series_choice in the inventory compares it with the larger line 4.",
-      "status": "method adopted (BE-MC0, d1902); this pair's series choice is a B3 proposal, proposed_pending_d1902",
-      "used_by": [
-        "fpb_unemployment_benefit_expenditure"
       ]
     }
   ],
@@ -1046,7 +803,6 @@
   "destination_mass": {
     "commune_sum_2025": 11825551.0,
     "nuts1_sum_2025": 11825551.0,
-    "nuts1_sum_2026": 11867634.0,
     "commune_minus_nuts1_2025": 0.0,
     "create_mass_reference": "Not in B3. CREATE needs exactly one unfiltered person count, and Belgium's mass row selects the national total. METHOD-CARD-BE row BE-MC11 adopts FPB's 2025 annual-average population in mass_references.json (Max, d1902). The suite has no national Statbel population fact, and a correctly labelled Statbel national row summed from the communes or regions needs a Belgian entry in the shared composed-geography label path, which labels only UK areas today."
   },
@@ -1081,7 +837,7 @@
       "missing": [
         "rulespec-be's candidate output belgium_pit_federal_and_local_tax_before_withholding (final_tax.yaml at 530849e) adds article 134 federal tax and the articles 465-466 local additions but not regional_surcharge.yaml's regional additional tax. No document in the suite says whether Statbel's total taxes include the regional additional tax.",
         "B.1 counts declarations (joint = one); every rulespec-be PIT output is per Person, and the couple pipeline needs relation bindings (S2-d) that are not built.",
-        "That output is also the D51A_C1 holdout's measure: a B.1 producer must be a separately bound declaration-level measure, because S5 refuses a pre-calibration stage whose module produces a holdout measure."
+        "The D51A_C1 holdout measures another output, belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding, which includes the regional tax. S5 refuses a pre-calibration stage whose module produces a holdout measure, so a B.1 producer must be a declaration-level measure bound apart from that module."
       ],
       "result": "fail"
     },
@@ -1098,7 +854,7 @@
         "Chronicle's B.1 facts state that B.1 excludes zero-income declarations, as A.1 does; B.1's and A.1's taxable-income totals agree to EUR 0.02, and the published bounds increase."
       ],
       "missing": [
-        "The stand-in ranks declarations by net professional income only; 42,007 declarations with taxable but no professional income, and every pensioner while pensions are unmodelled (d1902), would rank differently from Statbel's total net taxable income.",
+        "The stand-in ranks declarations by net professional income only; 42,007 declarations with taxable but no professional income, and every pensioner while pensions are unmodelled (d4553), would rank differently from Statbel's total net taxable income.",
         "B.1 publishes no declaration counts by decile; classifying model declarations needs either model-side ranking or the published bounds, and the bounds are income-year-2023 euros that need the same unavailable cut ageing as A.1."
       ],
       "result": "fail"
@@ -1106,7 +862,7 @@
     "policy_year": {
       "evidence": {
         "b1_legal_vintage": "income_year_2023_assessment_year_2024",
-        "model_policy_year": 2026,
+        "model_policy_year": 2025,
         "rulespec_be_final_tax_effective_from": "2025-01-01",
         "negative_deciles": [
           "decile_01",
@@ -1115,8 +871,8 @@
       },
       "passed": [],
       "missing": [
-        "B.1 is assessed under income-year-2023 law; the model applies 2026 law (BE-MC0). rulespec-be defines its PIT outputs from 2025-01-01 (its article 134 module states income year 2025 parameters), so B.1's own year cannot be reproduced, and no document bridges 2023 to 2026 tax law: ageing a 2023 tax mass by an FPB ratio would mix growth with law changes.",
-        "Deciles 1 and 2 are negative (refundable credits) and rolled_forward_by_ratio refuses a negative base, so the declared ageing route cannot carry them to 2026."
+        "B.1 is assessed under income-year-2023 law; the model applies 2025 law (d4540). rulespec-be defines its PIT outputs from 2025-01-01 (its article 134 module states income year 2025 parameters), so B.1's own year cannot be reproduced, and no document bridges 2023 to 2025 tax law: ageing a 2023 tax mass by an FPB ratio would mix growth with law changes.",
+        "Deciles 1 and 2 are negative (refundable credits) and rolled_forward_by_ratio refuses a negative base, so the declared ageing route cannot carry them to 2025."
       ],
       "result": "fail"
     }
@@ -1164,13 +920,14 @@
     }
   ],
   "holdout_information_overlaps": [
-    "The tests check separation at the fact and measure level; holdouts still share information with calibration through economics, not facts:",
-    "FPB gross wages (wage-headline holdout): ONSS's calibrated worker contributions scale with wages.",
-    "Eurostat D62 social benefits received contain the calibrated unemployment and GRAPA aggregates.",
-    "Eurostat D61 social contributions paid contain the calibrated ONSS worker contributions.",
+    "The tests check that no holdout shares a fact or a measure with an input: a target, a pre-calibration row or a factor. A test lets one pair of holdouts share facts, the two disposable-income rows, and holds them to the same two facts. These rows still share information:",
+    "nbb_household_gross_disposable_income and eurostat_household_gross_disposable_income have the same measure, and the same FPB ratio (net national disposable income, 2025 over 2024) rolls both to 2025. They share both of its facts, so the two are not independent comparisons.",
+    "Eurostat D62 social benefits received contain the unemployment and GRAPA aggregates that calibration would fit once active.",
+    "Eurostat D61 social contributions paid contain the ONSS worker contributions, another holdout: the two are not independent comparisons.",
+    "FPB gross wages is a diagnostic, not a holdout. ONSS worker contributions scale with wages.",
     "Eurostat D51A_C1 and D5 measure the same personal income tax that B.1 would calibrate once active.",
-    "The A.1 stand-in is 98% net professional income, and its amount pair, FPB T11 total resources, contains gross wages, the wage holdout's own series.",
-    "RSZ T7's daily-wage cells at 2026-Q1 sum to the same class counts as the T17 wage surface, under different facts and semantic keys: a holdout on T7 would share the surface's information."
+    "The A.1 stand-in is 98% net professional income, and its amount pair, FPB T11 total resources, contains gross wages, the wage diagnostic's own series, and net mixed income, a holdout's own series.",
+    "RSZ T7's daily-wage cells at 2025-Q1 sum to the same class counts as the T17 wage surface, under different facts and semantic keys: a holdout on T7 would share the surface's information."
   ],
   "grammar_gaps": [
     "A national row composed from commune facts refuses for Belgium: the composed-geography path labels only UK areas (ledger_targets._geography_fallback_label), so CREATE's single national mass reference cannot be the commune sum.",
@@ -1179,18 +936,18 @@
     "G8-r2's resolver needs dated period_coverage on every operand; Chronicle's Statbel NUTS1, NBB, ONSS, ONEM and most Eurostat facts carry none (FPB's outlook facts and Eurostat's euro exchange rates have it since Chronicle #402).",
     "rolled_forward_by_ratio refuses a negative base, so signed targets (B.1 low deciles) cannot be aged by it.",
     "The typed vintage alias set admits only a layer's full id, its country-shortened id and its authority value, so Chronicle's NUTS_2024 label cannot be an alias of vintage:be_nuts1_2025; geography_vintage_bindings carries the mapping instead.",
-    "The schema-1 target_profile drops B1's required_families, basis_periods, tolerance tiers and subnational vintage rule. Package tests restore required families, the vintage rule and each row's periods. Caseload tolerance moves from B1's 15% to BE-MC6's 5%, and the ONSS contribution row moves from B1's standard_admin_release 10% to 5%.",
+    "The schema-1 target_profile drops B1's required_families, basis_periods, tolerance tiers and subnational vintage rule. Package tests restore required families, the vintage rule and each row's periods; social security is required among the holdouts, the other four among the targets. Caseload tolerance moves from B1's 15% to BE-MC6's 5%. The ONSS contribution row had B1's standard_admin_release 10%; it is held out now, so it has no tolerance.",
     "A selector cannot pair a record set with a dimension value, and T17 holds each daily-wage class in one record set per sex. Each wage row lists both record sets beside an age and a sex roster, so the package tests' cell check expands their product: 24 cells that exist and 24 that cannot. A list of the members' aggregate keys would bind each member without the artifact, but the package scan admits fact keys only as single strings, so the rosters stay key-free and the feed audit proves their members.",
     "No shared code reads a rank-only input. Transport drops the donor's public_pension_income (TransportRule.DROP), and transport.quantile_map@1 ranks one column and overwrites that same column with the mapped amounts. The SFPD surface rows are kept non-executable by activation_status and must stay outside executable selections.",
     "Uniform interpolation refuses an open top band, and both surfaces' top bands are open; Pareto interpolation needs a declared alpha, and no shared mode scales the donor's own tail.",
-    "projected_period_average_ratio@1 reads only observed target levels, and FPB's outlook asserts every 2026 level as a source projection, so no FPB factor can age 2024 donor money to 2026; money_normalization.json holds every family fixed at 2024 levels, self-employment included, as an interim rule proposed for d1902.",
+    "projected_period_average_ratio@1 reads only observed target levels. FPB's outlook asserts its 2025 levels as observations, so an FPB factor can age 2024 donor money to 2025, but none is declared yet; money_normalization.json holds every family fixed at 2024 levels, self-employment included, as an interim rule proposed for d1902.",
     "The shared US concept mapping binds household.mortgage_principal only into mortgage_payments, as a sum with mortgage interest, which the decoder cannot invert, and the pinned donor holds no mortgage_payments column; CREATE therefore never defines mortgage principal, and money_normalization.json leaves it pending."
   ],
   "quantile_surfaces": {
     "resource": "quantile_surfaces.json",
     "wages": {
       "record_set_spec_id": "rsz.t17.daily_wage_class.v1",
-      "period": "2026-Q1",
+      "period": "2025-Q1",
       "measure": "employed_workers",
       "age_classes": [
         "-20",
@@ -1215,120 +972,120 @@
         {
           "label": "<100",
           "reference": "rsz_employed_workers_by_daily_wage_class__lt100",
-          "workers": 100457.0
+          "workers": 129423.0
         },
         {
           "label": "100 - 149",
           "reference": "rsz_employed_workers_by_daily_wage_class__100_149",
-          "workers": 1218251.0
+          "workers": 1283577.0
         },
         {
           "label": "150 - 199",
           "reference": "rsz_employed_workers_by_daily_wage_class__150_199",
-          "workers": 1182699.0
+          "workers": 1164596.0
         },
         {
           "label": "200 - 299",
           "reference": "rsz_employed_workers_by_daily_wage_class__200_299",
-          "workers": 1066243.0
+          "workers": 1013336.0
         },
         {
           "label": ">= 300",
           "reference": "rsz_employed_workers_by_daily_wage_class__300_plus",
-          "workers": 369203.0
+          "workers": 335930.0
         }
       ],
       "unknown_pay": {
         "label": "Onbekend-Inconnu",
-        "workers": 191700.0,
+        "workers": 206264.0,
         "facts": [
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:0173ec9c898e96ff38f14951"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:02b0a4a3731f5b3b4997cc30"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:1be9e0086c49f0fff813a753"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:14b89d0fc376d9fc3c5896b8"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:2712c746489ebdd43985341f"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:16c8689666951c57025c6012"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:28b0d96b85d86aa978abab76"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:1d699ff38129671747e7368c"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:2fff356dbb2cfe4bd30d75ee"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:4194ace576c1b9beb50e58cf"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:37a10351a60c5b16681118df"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:5cd667c3a39ef704235aaccd"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:3998e698370c40a8ccbb8145"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:68b752226a30760de21e2eb1"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:4709675c96209c2898ec18bf"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:6f978430e60363d59ea0ff85"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:52c1457134d2220fdd33131f"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:7f12e3a7b4c9451d74132852"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:6ae2c5f8676fc254d3ffbd49"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:85db721ac559bea859487044"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:74a90f184fa1ab55dc0f254c"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:89a899b662c826264196b450"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:79dfe462a53520e7994a7a2c"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:8dcda2e12770a59a46da6de2"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:7bf2f2611c80bafaa9c7ea41"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:8ede84b7e23fee35d604a593"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:9a408c0d622818048b3c3d44"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:90d0c9150106ef9caf146519"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:a64dd4cdec47eacdd213da5f"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:b9b46258fcd30f16256e43f0"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:af2049af6481da82d2827255"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:be5f25f3882801716e80fca6"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:b1d3adeb80c0df368fe21b61"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:be749b4502949cbfab8d14bf"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:b6f055b85a80a6cf8340bd7e"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:cda168abe5a63a152d3ea50f"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:cf479a753463a8ec1479ad6f"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:dfa57ac4a379cb9f677e3064"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:d6a3facfd37f85a75c56d8f9"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:e6933549a76ae32cc5b1c78d"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:dd27d7fb24a3a4927aaa0d15"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:eb45bf1bbd2be78b8d062312"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:f0eaa914354aa9c57bf2e337"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:f5016a914e4b37c0f60d76c8"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:f2f7414540b05d2ba3a2bfa4"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:f7f6dedcfe1988a9d0ccb743"
           },
           {
-            "aggregate_fact_key": "ledger.aggregate_fact.v2:f90986bb293c8813e5e91377"
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:f97f6af431387c763fd0fec0"
           }
         ]
       },
-      "known_pay_workers": 3936853.0,
-      "table_workers": 4128553.0,
+      "known_pay_workers": 3926862.0,
+      "table_workers": 4133126.0,
       "known_plus_unknown_equals_table": true,
-      "unknown_share_of_table": 0.04643273321185413,
+      "unknown_share_of_table": 0.049905083948565805,
       "t7_cross_check": {
         "record_set_spec_id": "rsz.t7.daily_wage_class.v1",
         "workers_by_class": {
-          "100 - 149": 1218251.0,
-          "150 - 199": 1182699.0,
-          "200 - 299": 1066243.0,
-          "<100": 100457.0,
-          ">= 300": 369203.0,
-          "Onbekend-Inconnu": 191700.0
+          "100 - 149": 1283577.0,
+          "150 - 199": 1164596.0,
+          "200 - 299": 1013336.0,
+          "<100": 129423.0,
+          ">= 300": 335930.0,
+          "Onbekend-Inconnu": 206264.0
         },
         "equals_t17_by_class": true,
         "use": "Diagnostic only: T7 crosses NACE 2025 activity, worker status and sex; no reference reads it."
@@ -1491,7 +1248,7 @@
     },
     {
       "id": "legal_pensions",
-      "reason": "FPB pension amounts and SFPD's other beneficiary tables: legal pensions are not modelled until d1902 settles BE-MC3's pension route. SFPD group 1's 26 amount bands are B4a's parked legal-pension surface rows in precal; its Totaal row and expenditure measure are not bands. Groups 2 to 164 split group 1's population, and the FPD-beneficiary and IGO groups count other beneficiary populations, so none is stacked on group 1."
+      "reason": "FPB pension amounts and SFPD's other beneficiary tables: legal pensions are not modelled while BE-MC3's pension route is open (d4553). SFPD group 1's 26 amount bands are B4a's parked legal-pension surface rows in precal; its Totaal row and expenditure measure are not bands. Groups 2 to 164 split group 1's population, and the FPD-beneficiary and IGO groups count other beneficiary populations, so none is stacked on group 1."
     },
     {
       "id": "family_allowances",
@@ -1499,7 +1256,7 @@
     },
     {
       "id": "rsz_wage_classes",
-      "reason": "RSZ daily-wage classes (B2f): B4a's wage surface declares T17's five known-pay classes of employed workers at 2026-Q1 as precal rows parked until a wage quantile map reads them. Earlier quarters, the jobs and FTE measures, the unknown-pay class and T7 (a diagnostic in quantile_surfaces) are not read."
+      "reason": "RSZ daily-wage classes (B2f): B4a's wage surface declares T17's five known-pay classes of employed workers at 2025-Q1 as precal rows parked until a wage quantile map reads them. Other quarters, the jobs and FTE measures, the unknown-pay class and T7 (a diagnostic in quantile_surfaces) are not read."
     },
     {
       "id": "usd_eur_rate",
@@ -1542,8 +1299,8 @@
       "reason": "Communal surcharge rates are W3 rule inputs, not references."
     },
     {
-      "id": "statbel_population_2025_nuts1",
-      "reason": "Statbel's 1 January 2026 cells are the target-year observation; the 2025 cells would duplicate them."
+      "id": "statbel_population_2026_nuts1",
+      "reason": "Statbel's 1 January 2025 cells are the target-year observation; the 1 January 2026 cells belong to a later year and no reference reads them."
     },
     {
       "id": "movable_income",
@@ -1555,7 +1312,7 @@
     },
     {
       "id": "eurostat_b3g_mixed_income",
-      "reason": "Mixed income is a calibration aggregate (FPB net mixed income), so it cannot also be held out."
+      "reason": "FPB net mixed income is already the held-out comparison for self-employment income, so no second mixed-income series is held out."
     },
     {
       "id": "eurostat_survey_and_social_protection",
@@ -1563,7 +1320,7 @@
     },
     {
       "id": "fpb_projections_as_direct_targets",
-      "reason": "No reference takes an FPB projection as its base: every base is an observation. Seven rolled rows still equal FPB's 2026 projection, because each base equals its pair's denominator: unemployment benefits, GRAPA and net mixed income in calibration, and gross wages and the Eurostat D61, D62 and D5 rows in the holdouts. Those rows say so in ageing_target_equals."
+      "reason": "No reference reads an FPB projection, as a base or as an operand: FPB's levels to 2025 are observations. Three rolled rows equal FPB's observed 2025 level, because each base equals its pair's denominator: the Eurostat D61, D62 and D5 rows. Those rows say so in ageing_target_equals."
     },
     {
       "id": "german_and_french_rows",
@@ -1574,295 +1331,295 @@
     {
       "name": "statbel_population_by_region_sex_age__be1__male__a0_17",
       "reference_set": "calibration",
-      "selector_sha256": "821261226de6a3ea0e29197fc92d0a1adb096aab81c573c0778f848074863c8a",
+      "selector_sha256": "cd5a2bb1087cad30a9b34047464815094fd01ee2a4b532b1f12521b665da2347",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:120cd8981baad80a656e1b30"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:35ee596c290d3821a1e3f26d"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:58eb938e425bd99d7c6de069"
+          "semantic_fact_key": "ledger.semantic_fact.v2:6ef91cb149981169c136b5ac"
         }
       ]
     },
     {
       "name": "statbel_population_by_region_sex_age__be1__male__a18_64",
       "reference_set": "calibration",
-      "selector_sha256": "c2d13444ec440426124fe6e5955f8f469b078ac9db0022fd793969672fdb8dce",
+      "selector_sha256": "e1e6f75e91b00629b1344356d0899132fe535dd8ecba2ff5729842f80efc05fa",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:4f3a6c98b66da2c0df41224b"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:8efd3e8c6dd2782296508584"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:522b27c275adbd0795fad4f8"
+          "semantic_fact_key": "ledger.semantic_fact.v2:0c7f666a76463530725575d8"
         }
       ]
     },
     {
       "name": "statbel_population_by_region_sex_age__be1__male__a65_plus",
       "reference_set": "calibration",
-      "selector_sha256": "a521119d0864fbef6b8a9bb5102cf7a6de54f9085c8f2d818f5c406acbf16bf9",
+      "selector_sha256": "62bc617d53df443604431aeb7400ba6996871a0117c0f826e9c21043c1bf7fbe",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:04cad2d2d74601f480a04878"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:510a8c4b1d279921123aacb7"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:a5f6dc0e1ef2db8c4fb786c0"
+          "semantic_fact_key": "ledger.semantic_fact.v2:6cbb56c74c328298720487bf"
         }
       ]
     },
     {
       "name": "statbel_population_by_region_sex_age__be1__female__a0_17",
       "reference_set": "calibration",
-      "selector_sha256": "1008d50263a4df2fc1a881b222f45e111198aa69125ab0f0a325e7948f1c23af",
+      "selector_sha256": "6e8118891310fc7adeb2202d62b01402e26996d9bee84d647095da235079d434",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:5bd4d90dbf75fa183b749e89"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a882bfcb854d95340f4e38bb"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:489d724c91e7d1b3d0d0a4a9"
+          "semantic_fact_key": "ledger.semantic_fact.v2:b610349b6d894c1dfcf3261c"
         }
       ]
     },
     {
       "name": "statbel_population_by_region_sex_age__be1__female__a18_64",
       "reference_set": "calibration",
-      "selector_sha256": "47529acc15ed6fd2c249499ebf7a998f8b44d8fb107a8e1a1a60b5bd9860d85c",
+      "selector_sha256": "a5b937a1ded82d3dba7c4911b15e8543760353c7dedad080938c3e363fba5f2c",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:31103ab0dcc5bb5bd663c6a3"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:aa9d2eec08c6ef91e980869f"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:548a9b12b930b077f27b4728"
+          "semantic_fact_key": "ledger.semantic_fact.v2:c7194a81123b6eca7ad5a177"
         }
       ]
     },
     {
       "name": "statbel_population_by_region_sex_age__be1__female__a65_plus",
       "reference_set": "calibration",
-      "selector_sha256": "f5e6151217a96b5d7c6f727da82894a4d1b5ce1d7a745291f4a7add8f715c423",
+      "selector_sha256": "a1232479804d75d9f3b061bfb2b208451d5198063b5f50e971997cfc0117a111",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:633f2cac5dcab7a455322cf0"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5c0d29a7314841bad9b968ad"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:2c50c592943200715215b028"
+          "semantic_fact_key": "ledger.semantic_fact.v2:46dc73f5bd33aeec210779a8"
         }
       ]
     },
     {
       "name": "statbel_population_by_region_sex_age__be2__male__a0_17",
       "reference_set": "calibration",
-      "selector_sha256": "078ca4839f8c3c21ca389c8660346c4a89b0165917869b6cbb8afbba8666109e",
+      "selector_sha256": "d9c5e61996724d04702a3b1d1a792970562177860d0896e5cab47cc8dda66a44",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:b73dde1c55bf24c4e9826526"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7e0889f18e8df9cfc503ae4b"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:1ec0f01c890b7903fdf733e8"
+          "semantic_fact_key": "ledger.semantic_fact.v2:671bedcc23bc59b9972c1040"
         }
       ]
     },
     {
       "name": "statbel_population_by_region_sex_age__be2__male__a18_64",
       "reference_set": "calibration",
-      "selector_sha256": "cc96c6f44a1225206a02b0841e90244046cbc2c8df7742630863da9999d157a6",
+      "selector_sha256": "f08df8ee8d71b43b38facf2b3f90f4bb86e21ed4b4b779bb44c3bcf5738f6012",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:fac6476a0da56862ec9d981e"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:df05c08febe0689c95f15202"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:406bc93f1eabb4e212279127"
+          "semantic_fact_key": "ledger.semantic_fact.v2:c64b1dd3559e89c7fea987ec"
         }
       ]
     },
     {
       "name": "statbel_population_by_region_sex_age__be2__male__a65_plus",
       "reference_set": "calibration",
-      "selector_sha256": "67c906072bf0215c049414c7d1b265115d9031026d2ef3fff4e815c7386e2c40",
+      "selector_sha256": "c3a0a5d4b0b86b0342341f4379fbd8a0e3fa28eed7b8fc40b675e964de03c985",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:3b1fb01f519506661f18756a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9f527a05f7fa2296db869579"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:a88a573adb6ef32cbed397bd"
+          "semantic_fact_key": "ledger.semantic_fact.v2:804d45cc1603d0816f343419"
         }
       ]
     },
     {
       "name": "statbel_population_by_region_sex_age__be2__female__a0_17",
       "reference_set": "calibration",
-      "selector_sha256": "4b52f953e6a0ddc282ce3bfacf38b94fecf714cb0336cc27307b1f6fd0d48920",
+      "selector_sha256": "217a933aa9bb8620127c5f0c9c820e219f3dde1c6312c184fbca6da843e6f8ba",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:5a8aaa9d9b3acbd074350860"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9b30b0d16a502cd283be3023"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:c602927f3d3cd12127725e72"
+          "semantic_fact_key": "ledger.semantic_fact.v2:9f21ab729929abe713d24e7c"
         }
       ]
     },
     {
       "name": "statbel_population_by_region_sex_age__be2__female__a18_64",
       "reference_set": "calibration",
-      "selector_sha256": "d60fd9fa55d85af2e700059754d092bc03cb6b56cf040c45338a3b231182e7da",
+      "selector_sha256": "f1d720e69a06801c7d934f996984441c6a81d40296e2eb817c086a5e8d839f07",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:9bd542188b4920c4fc2fc000"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:34b99a78dfc339e2492019da"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:124767e994213f0bee0fd858"
+          "semantic_fact_key": "ledger.semantic_fact.v2:b75fcfed81cf3388691582f1"
         }
       ]
     },
     {
       "name": "statbel_population_by_region_sex_age__be2__female__a65_plus",
       "reference_set": "calibration",
-      "selector_sha256": "4250594e98142406a9df9585370ebc06fc411e241f83866178518577242ad94b",
+      "selector_sha256": "99ae650c2653637c9ba496e5dc6f3d1078951b81667e89c1eafccb0244cfd20f",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:01f7112f0ac2cc62931fb498"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:03238d1f0936bf5348d9e694"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:983663dd0550c1cc5ede939e"
+          "semantic_fact_key": "ledger.semantic_fact.v2:1994f5aef525fa121f258d77"
         }
       ]
     },
     {
       "name": "statbel_population_by_region_sex_age__be3__male__a0_17",
       "reference_set": "calibration",
-      "selector_sha256": "31a1c0f9a4c9fd4302d8b822980ba2dd2f8cca222308844faece45acc870254c",
+      "selector_sha256": "0ea86c49e3e693873a9164eb6368a9ee9c9cf18b04c7869e138a785b49e8ca0c",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:e7d1c04c5969b6ef0f54a195"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:270622186b552b47226b288f"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:850b2c53fed70ac89e0cabb6"
+          "semantic_fact_key": "ledger.semantic_fact.v2:f579ee43de8b7c205142955f"
         }
       ]
     },
     {
       "name": "statbel_population_by_region_sex_age__be3__male__a18_64",
       "reference_set": "calibration",
-      "selector_sha256": "0e924a109b30c861486fb1dd03af61f5785f55a28d65123c8546ac1bd271bf16",
+      "selector_sha256": "d5ca36904a6a0960a808db154689653f22b4cf4711d5f74ed471d211e184d467",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:3b490791a47549aceb713316"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2ab286c853b249ed5826440b"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:7f1e964ea5df462b82d90454"
+          "semantic_fact_key": "ledger.semantic_fact.v2:1e0bd4637a6e8820bcac879e"
         }
       ]
     },
     {
       "name": "statbel_population_by_region_sex_age__be3__male__a65_plus",
       "reference_set": "calibration",
-      "selector_sha256": "246cd62ddb7d8417382b6a8ddc5da2f3781066a97b8470ba6e01c02e9097eade",
+      "selector_sha256": "b12a40a832056b43c7b65040dadec5f65504912903a04d48bb52bcaf3f5dc6ae",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:ad6a44e0f4906dea7225e982"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:8a209877099fba4f0c2368aa"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:10cdd6c20c7eafd3c5d77641"
+          "semantic_fact_key": "ledger.semantic_fact.v2:9fdda6592849047774951a13"
         }
       ]
     },
     {
       "name": "statbel_population_by_region_sex_age__be3__female__a0_17",
       "reference_set": "calibration",
-      "selector_sha256": "40b2eb29af55cd14d09687692a1797408a5c6a300516c6b2489cc5673ca7881b",
+      "selector_sha256": "dcec9450a0d4aa5599dbd8c8b8f0ae897aa78ab921e3b38f4ddbf6c790ddabfa",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:8dd7262af62fcdd238a028ba"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:fdaa86530776b0865a45624c"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:53da67f407126167092a5114"
+          "semantic_fact_key": "ledger.semantic_fact.v2:792a13d70090a5157a312c9f"
         }
       ]
     },
     {
       "name": "statbel_population_by_region_sex_age__be3__female__a18_64",
       "reference_set": "calibration",
-      "selector_sha256": "f5dd93339e6092a305c69770d73f34ae96e21a30831cb4371e7840346427630c",
+      "selector_sha256": "bc713c46a992b32abb5a039163ecdd618b57b74e92321d18b3cddd9cb3d61451",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:53e961ba941bbbac70214d47"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a70d7927374ed552ff5a148d"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:dc3778088005ef88883cf0c0"
+          "semantic_fact_key": "ledger.semantic_fact.v2:d3f060f4e4bb9ad094fc596f"
         }
       ]
     },
     {
       "name": "statbel_population_by_region_sex_age__be3__female__a65_plus",
       "reference_set": "calibration",
-      "selector_sha256": "67f5e6f761452ffb804ab0dd2395100b1599cbc23b652081bb7b16ad9563ebc7",
+      "selector_sha256": "d29e369c1cde6fdac6734d349372b7f7b87e63f078def926b95fe7739263a154",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:000c18596fb1e051cddc4fe4"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b8ae260864caa80e5138ebad"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:45232b738d20d9309ab98172"
+          "semantic_fact_key": "ledger.semantic_fact.v2:69092119afac06a04dd84fb1"
         }
       ]
     },
     {
       "name": "statbel_a1_standin_declarations__under_10k",
       "reference_set": "calibration",
-      "selector_sha256": "4ab586624930212081b6110fc015c872cd1bcb3291ddb381d07a5c38ff355638",
+      "selector_sha256": "80e94d6550b610041fcee82b5f11c0feae973e0a033af655874a31cb6c33523f",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:114f42a3ac944b9344a21870"
@@ -1897,10 +1654,10 @@
       ],
       "operand_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:15de741846e5680835bafd2c"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:c2050b1163ff8bbd91a78d6a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
         }
       ],
       "semantic_facts": [
@@ -1926,9 +1683,6 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:7d45f627cf79421d07493077"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:9f22bf961164f8ead257dac1"
-        },
-        {
           "semantic_fact_key": "ledger.semantic_fact.v2:a6e8075ddff2303fd63068e9"
         },
         {
@@ -1936,6 +1690,9 @@
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:f088f0f7f9c4a8a241917608"
+        },
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:f738474b2a4df736761aff42"
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:fd3007959536671a2cde416e"
@@ -1948,7 +1705,7 @@
     {
       "name": "statbel_a1_standin_taxable_income__under_10k",
       "reference_set": "calibration",
-      "selector_sha256": "48667f347482657b5720969f5020bff35e6db2660da9fb5d91453bdb5a5a3455",
+      "selector_sha256": "b0c3b822ff8db664b864e000d50171a906f8342d307d5fb05b8ab71bab5e3146",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:03e35c91952d2ac2d1055adb"
@@ -1986,12 +1743,15 @@
           "aggregate_fact_key": "ledger.aggregate_fact.v2:499fd4df6ec1887a6b39ab3f"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:a350c8a8446d741b07a8b593"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a4b0c6ae336d18053109b97a"
         }
       ],
       "semantic_facts": [
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:356581b6d4e9e5e02544accd"
+        },
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:403bac377b8b1e951bb3b5f6"
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:43e9375fc6c9cd0b1e89be5e"
@@ -2021,9 +1781,6 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:c52a0e0290acc5dfccf35cd3"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:de46d0df44def91363384dd2"
-        },
-        {
           "semantic_fact_key": "ledger.semantic_fact.v2:e7fb3b924f7f55fa6cb62103"
         }
       ],
@@ -2034,7 +1791,7 @@
     {
       "name": "statbel_a1_standin_declarations__10k_20k",
       "reference_set": "calibration",
-      "selector_sha256": "510ae2ba1d68cbb24031e5261b7a1bc9815edaa0d12d9e7ec8a94ebdf64901cf",
+      "selector_sha256": "e734ed8a66b5191c6996ef2a1958908e1d9cc1c1a6a2f1b9ed8756a61cd9b283",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:2e42eef08f6a64d886936951"
@@ -2069,10 +1826,10 @@
       ],
       "operand_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:15de741846e5680835bafd2c"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:c2050b1163ff8bbd91a78d6a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
         }
       ],
       "semantic_facts": [
@@ -2098,9 +1855,6 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:80bb55a294c06643dc0b557d"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:9f22bf961164f8ead257dac1"
-        },
-        {
           "semantic_fact_key": "ledger.semantic_fact.v2:a71e7882eb04dea26126d75a"
         },
         {
@@ -2111,6 +1865,9 @@
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:d3247ff7fa9c8e6e51614822"
+        },
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:f738474b2a4df736761aff42"
         }
       ],
       "partition_total": {
@@ -2120,7 +1877,7 @@
     {
       "name": "statbel_a1_standin_taxable_income__10k_20k",
       "reference_set": "calibration",
-      "selector_sha256": "7de89befa033ec5fd033af726f74a3f2123384f06905a136511e3346ceab6f66",
+      "selector_sha256": "ff1fec664bec0b4ab9be7b9a146adc6314116a711d4c48d79bc9f6226c34f1a1",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:10a7b971f0b7b148ae529385"
@@ -2158,7 +1915,7 @@
           "aggregate_fact_key": "ledger.aggregate_fact.v2:499fd4df6ec1887a6b39ab3f"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:a350c8a8446d741b07a8b593"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a4b0c6ae336d18053109b97a"
         }
       ],
       "semantic_facts": [
@@ -2167,6 +1924,9 @@
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:1e045a8d0f8ac3ccea49abbc"
+        },
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:403bac377b8b1e951bb3b5f6"
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:532636a3dee22eb2709cb206"
@@ -2187,9 +1947,6 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:ccabe388fa4e8092d1e16384"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:de46d0df44def91363384dd2"
-        },
-        {
           "semantic_fact_key": "ledger.semantic_fact.v2:e7fb3b924f7f55fa6cb62103"
         },
         {
@@ -2206,7 +1963,7 @@
     {
       "name": "statbel_a1_standin_declarations__20k_30k",
       "reference_set": "calibration",
-      "selector_sha256": "20440eb129da5bc98aeed4b979027cd1aaa750a003666963d126db725528dbf7",
+      "selector_sha256": "9591b4319b32c97ec1088c4afd9363cf54b172a94193fbfd27576adbadb2eb9c",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:052ed48c321f723308b3b3c0"
@@ -2241,10 +1998,10 @@
       ],
       "operand_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:15de741846e5680835bafd2c"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:c2050b1163ff8bbd91a78d6a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
         }
       ],
       "semantic_facts": [
@@ -2267,9 +2024,6 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:9360c918c3c04f1b7a0be060"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:9f22bf961164f8ead257dac1"
-        },
-        {
           "semantic_fact_key": "ledger.semantic_fact.v2:b1fe8ef7afb204c8e48f478c"
         },
         {
@@ -2283,6 +2037,9 @@
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:f41b0f8ba22b349f43ca34c8"
+        },
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:f738474b2a4df736761aff42"
         }
       ],
       "partition_total": {
@@ -2292,7 +2049,7 @@
     {
       "name": "statbel_a1_standin_taxable_income__20k_30k",
       "reference_set": "calibration",
-      "selector_sha256": "e24648931a4d71625ec199e6fa5f4269bf231f80e0c4b87cc98d1edf1e573ea5",
+      "selector_sha256": "61eb73ff2dbb4931998c7f5dbf7e7959bdd57ec7d30676731f41f623562b2fb3",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:0504a2f0556287682bc0060a"
@@ -2330,7 +2087,7 @@
           "aggregate_fact_key": "ledger.aggregate_fact.v2:499fd4df6ec1887a6b39ab3f"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:a350c8a8446d741b07a8b593"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a4b0c6ae336d18053109b97a"
         }
       ],
       "semantic_facts": [
@@ -2342,6 +2099,9 @@
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:3bd8d082985171a29d74f089"
+        },
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:403bac377b8b1e951bb3b5f6"
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:4869ec6d6b2fb66279ab82df"
@@ -2365,9 +2125,6 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:dd8b38a6179cf431754bb491"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:de46d0df44def91363384dd2"
-        },
-        {
           "semantic_fact_key": "ledger.semantic_fact.v2:e7fb3b924f7f55fa6cb62103"
         }
       ],
@@ -2378,7 +2135,7 @@
     {
       "name": "statbel_a1_standin_declarations__30k_40k",
       "reference_set": "calibration",
-      "selector_sha256": "e26e6423e0c744079309a216f702ad023bd24d64cc3ac156c5f4d60cbe64280a",
+      "selector_sha256": "26abc013b8e34e6a459cee4b1f03e7a74e124ed0175210250ee336af1357e3ad",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:0e707027eeb4d419d4de22c4"
@@ -2413,10 +2170,10 @@
       ],
       "operand_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:15de741846e5680835bafd2c"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:c2050b1163ff8bbd91a78d6a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
         }
       ],
       "semantic_facts": [
@@ -2451,10 +2208,10 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:9aacbcab6ff1312074a10213"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:9f22bf961164f8ead257dac1"
+          "semantic_fact_key": "ledger.semantic_fact.v2:b9b326f08626872ab6d990bb"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:b9b326f08626872ab6d990bb"
+          "semantic_fact_key": "ledger.semantic_fact.v2:f738474b2a4df736761aff42"
         }
       ],
       "partition_total": {
@@ -2464,7 +2221,7 @@
     {
       "name": "statbel_a1_standin_taxable_income__30k_40k",
       "reference_set": "calibration",
-      "selector_sha256": "01d8f731998115577e24792cdd7794241264424eda923403c3f4bd48be34f900",
+      "selector_sha256": "b006f14d32e3a3e59a80bdcd99a1735055f0533bb210f05319d6eb6c44174ea5",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:0241a0ca21b3d34e1cd8ce46"
@@ -2502,10 +2259,13 @@
           "aggregate_fact_key": "ledger.aggregate_fact.v2:499fd4df6ec1887a6b39ab3f"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:a350c8a8446d741b07a8b593"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a4b0c6ae336d18053109b97a"
         }
       ],
       "semantic_facts": [
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:403bac377b8b1e951bb3b5f6"
+        },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:5bd5492d28a7bb01df42191b"
         },
@@ -2537,9 +2297,6 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:dd42bfb662401591c6f1f290"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:de46d0df44def91363384dd2"
-        },
-        {
           "semantic_fact_key": "ledger.semantic_fact.v2:e7fb3b924f7f55fa6cb62103"
         }
       ],
@@ -2550,7 +2307,7 @@
     {
       "name": "statbel_a1_standin_declarations__40k_50k",
       "reference_set": "calibration",
-      "selector_sha256": "29720e69c5e1c868f2f6d569632d156d860ea50b3dd7a08ea72a6e3de2556b07",
+      "selector_sha256": "7acaecbe3cf19db2963e2bc71987383c78ccf1e2742482e9f7d46e4a8946fa5f",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:2109ea2a59573abcb4941aac"
@@ -2585,10 +2342,10 @@
       ],
       "operand_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:15de741846e5680835bafd2c"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:c2050b1163ff8bbd91a78d6a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
         }
       ],
       "semantic_facts": [
@@ -2623,10 +2380,10 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:753c3e5837bf1d082aece3af"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:9f22bf961164f8ead257dac1"
+          "semantic_fact_key": "ledger.semantic_fact.v2:f4906fe7357db70ff5a9a5ff"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:f4906fe7357db70ff5a9a5ff"
+          "semantic_fact_key": "ledger.semantic_fact.v2:f738474b2a4df736761aff42"
         }
       ],
       "partition_total": {
@@ -2636,7 +2393,7 @@
     {
       "name": "statbel_a1_standin_taxable_income__40k_50k",
       "reference_set": "calibration",
-      "selector_sha256": "389370282986b5b14aa960a73e7821537ad2e62256c0ca6cbe58ced7101c5389",
+      "selector_sha256": "a45f16a7e12c7aa8d57acc3449d88921921365fff42a4ff9fbfbdfaeebf08657",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:00190a31d57c9cc9b4424a6e"
@@ -2674,7 +2431,7 @@
           "aggregate_fact_key": "ledger.aggregate_fact.v2:499fd4df6ec1887a6b39ab3f"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:a350c8a8446d741b07a8b593"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a4b0c6ae336d18053109b97a"
         }
       ],
       "semantic_facts": [
@@ -2683,6 +2440,9 @@
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:3eba3dd641111eccdd16bc2f"
+        },
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:403bac377b8b1e951bb3b5f6"
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:4eb84752ba0a9fbf2fc2576b"
@@ -2698,9 +2458,6 @@
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:d6139806b97237b22182d6e8"
-        },
-        {
-          "semantic_fact_key": "ledger.semantic_fact.v2:de46d0df44def91363384dd2"
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:e485d3b1b68df825a3ffbfb4"
@@ -2722,7 +2479,7 @@
     {
       "name": "statbel_a1_standin_declarations__50k_75k",
       "reference_set": "calibration",
-      "selector_sha256": "29d1d430afea76959d61912c2f9402c46851c8086bfbce6c8c1d145943e155ce",
+      "selector_sha256": "7967bcedf6db1be00cda4a61d12d27324a37cc20e3c779e8c711aa5b8c5b6308",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:00374c57163e7864edc3d259"
@@ -2802,10 +2559,10 @@
       ],
       "operand_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:15de741846e5680835bafd2c"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:c2050b1163ff8bbd91a78d6a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
         }
       ],
       "semantic_facts": [
@@ -2861,9 +2618,6 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:99e6cfad66d2721c110a038f"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:9f22bf961164f8ead257dac1"
-        },
-        {
           "semantic_fact_key": "ledger.semantic_fact.v2:a05a80b768f3195e0ee44480"
         },
         {
@@ -2889,6 +2643,9 @@
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:e5cecb6c5ba8af4fb214459e"
+        },
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:f738474b2a4df736761aff42"
         }
       ],
       "partition_total": {
@@ -2898,7 +2655,7 @@
     {
       "name": "statbel_a1_standin_taxable_income__50k_75k",
       "reference_set": "calibration",
-      "selector_sha256": "3ea94f01d7099c8aed6c49c80362696d5e46602c5e73ba1280b2b1d2c2546a1c",
+      "selector_sha256": "3946c25376410a12b979c74da5b4c6d0aca1f0a845db865a9df922a6cd850433",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:30e116f7afb7eb9b5129127f"
@@ -2981,7 +2738,7 @@
           "aggregate_fact_key": "ledger.aggregate_fact.v2:499fd4df6ec1887a6b39ab3f"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:a350c8a8446d741b07a8b593"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a4b0c6ae336d18053109b97a"
         }
       ],
       "semantic_facts": [
@@ -3008,6 +2765,9 @@
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:37fd8bd087c1df88495d9121"
+        },
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:403bac377b8b1e951bb3b5f6"
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:541c0d30adcab312d9357ae2"
@@ -3055,9 +2815,6 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:d95d5960ea1c324f41320a70"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:de46d0df44def91363384dd2"
-        },
-        {
           "semantic_fact_key": "ledger.semantic_fact.v2:e7fb3b924f7f55fa6cb62103"
         },
         {
@@ -3074,7 +2831,7 @@
     {
       "name": "statbel_a1_standin_declarations__75k_100k",
       "reference_set": "calibration",
-      "selector_sha256": "1655afd624964698b19bb540dbada69539ec71ec1de105c2d79cdf31890a09bf",
+      "selector_sha256": "6dc4218a81578be93e49c0781dcd1c1dbacc49efbbbc02db4975036c3d0408b7",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:0225b0fb074813695ccac841"
@@ -3154,10 +2911,10 @@
       ],
       "operand_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:15de741846e5680835bafd2c"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:c2050b1163ff8bbd91a78d6a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
         }
       ],
       "semantic_facts": [
@@ -3222,9 +2979,6 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:99146c7504299f1634bf3975"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:9f22bf961164f8ead257dac1"
-        },
-        {
           "semantic_fact_key": "ledger.semantic_fact.v2:ab84be7b4621fff8150ec8ef"
         },
         {
@@ -3241,6 +2995,9 @@
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:f3deee8affa47414ebb5c531"
+        },
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:f738474b2a4df736761aff42"
         }
       ],
       "partition_total": {
@@ -3250,7 +3007,7 @@
     {
       "name": "statbel_a1_standin_taxable_income__75k_100k",
       "reference_set": "calibration",
-      "selector_sha256": "981d0fe9f5534cc6bb8abab735d127fa9b68beb1a3998e36f4f6e7c2fa012520",
+      "selector_sha256": "5909b5992f4a5d6780920a57771ef7cd44b99f1544c7cb1e8acf0250223ac281",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:02419020ad8d5e7b50d4e147"
@@ -3333,7 +3090,7 @@
           "aggregate_fact_key": "ledger.aggregate_fact.v2:499fd4df6ec1887a6b39ab3f"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:a350c8a8446d741b07a8b593"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a4b0c6ae336d18053109b97a"
         }
       ],
       "semantic_facts": [
@@ -3354,6 +3111,9 @@
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:3017907315d4a04158872c8f"
+        },
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:403bac377b8b1e951bb3b5f6"
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:50d12973c96a6a5db3915ae3"
@@ -3395,9 +3155,6 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:c4472202deb6721d0136c990"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:de46d0df44def91363384dd2"
-        },
-        {
           "semantic_fact_key": "ledger.semantic_fact.v2:e67d180fd036f803b5acf084"
         },
         {
@@ -3426,7 +3183,7 @@
     {
       "name": "statbel_a1_standin_declarations__100k_plus",
       "reference_set": "calibration",
-      "selector_sha256": "cf3ad71c6e68ab78f1bf5c6474db016ed7d399677428bd0fbac6f6eeeca32b8e",
+      "selector_sha256": "cb93d16b9a49155d3881a220919cd2c53bd8a049d31bc4fbd8b65f81e39b8b69",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:b72f44f341a3d1c4c8fcc571"
@@ -3434,10 +3191,10 @@
       ],
       "operand_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:15de741846e5680835bafd2c"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:c2050b1163ff8bbd91a78d6a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
         }
       ],
       "semantic_facts": [
@@ -3445,10 +3202,10 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:19ebbe0d05dd5d1f6dc5b864"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:9f22bf961164f8ead257dac1"
+          "semantic_fact_key": "ledger.semantic_fact.v2:ec326227146c198aa685c52e"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:ec326227146c198aa685c52e"
+          "semantic_fact_key": "ledger.semantic_fact.v2:f738474b2a4df736761aff42"
         }
       ],
       "partition_total": {
@@ -3458,7 +3215,7 @@
     {
       "name": "statbel_a1_standin_taxable_income__100k_plus",
       "reference_set": "calibration",
-      "selector_sha256": "064559af1a108a676e5ae8e03772ca9c4ddf68a5233a24ea4489e60ce1cdb401",
+      "selector_sha256": "7fa99ceffa45ed60464f8e7e455a8b27945ee3c3cc7cf9716f529b5090d4b909",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:d104436d6743b4c030077c7c"
@@ -3469,15 +3226,15 @@
           "aggregate_fact_key": "ledger.aggregate_fact.v2:499fd4df6ec1887a6b39ab3f"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:a350c8a8446d741b07a8b593"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a4b0c6ae336d18053109b97a"
         }
       ],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:521200a07520f02487c8507f"
+          "semantic_fact_key": "ledger.semantic_fact.v2:403bac377b8b1e951bb3b5f6"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:de46d0df44def91363384dd2"
+          "semantic_fact_key": "ledger.semantic_fact.v2:521200a07520f02487c8507f"
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:e7fb3b924f7f55fa6cb62103"
@@ -3490,7 +3247,7 @@
     {
       "name": "statbel_b4_declarations__joint",
       "reference_set": "calibration",
-      "selector_sha256": "f693424aa86b830d0ff6dd56bff1c1e4edd0978ed033b38dc105c3ce7bdbadc7",
+      "selector_sha256": "d509f0db4e830bb46ae4049dfc8b7c78519be8cf8ea45a1ade4271b0f06f5ce1",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:30213a94a5fbd0cf462ea7ea"
@@ -3525,10 +3282,10 @@
       ],
       "operand_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:15de741846e5680835bafd2c"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:c2050b1163ff8bbd91a78d6a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
         }
       ],
       "semantic_facts": [
@@ -3551,9 +3308,6 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:7e521e1438604fa43287b52f"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:9f22bf961164f8ead257dac1"
-        },
-        {
           "semantic_fact_key": "ledger.semantic_fact.v2:b1fd402b489a0faec3afc771"
         },
         {
@@ -3567,13 +3321,16 @@
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:f2f380170b0c89bff7c4ebe2"
+        },
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:f738474b2a4df736761aff42"
         }
       ]
     },
     {
       "name": "statbel_b4_declarations__individual",
       "reference_set": "calibration",
-      "selector_sha256": "9d923911a33b22dcc01c6cd18b4166ddbfe62377a9b2eba381b491e31d21302d",
+      "selector_sha256": "752d562d77cda46223b8e7fa4eafc0eeb99c4458b0b7a7e4988ea44794b22f48",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:5cd58387095122d5d4bf33f0"
@@ -3608,10 +3365,10 @@
       ],
       "operand_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:15de741846e5680835bafd2c"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:c2050b1163ff8bbd91a78d6a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:26a6f2a5c42d10d907c30092"
         }
       ],
       "semantic_facts": [
@@ -3634,9 +3391,6 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:9640d7bf6d3e454b507c7d17"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:9f22bf961164f8ead257dac1"
-        },
-        {
           "semantic_fact_key": "ledger.semantic_fact.v2:a8629d96a33b60363340f546"
         },
         {
@@ -3650,6 +3404,9 @@
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:e35ad15583a829ebbb58c9f9"
+        },
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:f738474b2a4df736761aff42"
         }
       ]
     },
@@ -4015,35 +3772,6 @@
       }
     },
     {
-      "name": "onss_worker_personal_contributions",
-      "reference_set": "calibration",
-      "selector_sha256": "1d41e99226c52b1093329cf0405cc0718d0454153894abac5dce0ebfe7255c82",
-      "base_facts": [
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:b6355af1bd917ae71a7df3ae"
-        }
-      ],
-      "operand_facts": [
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:0a8d84668181959ac088e716"
-        },
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:4be03d22b5fd13eba3ea9477"
-        }
-      ],
-      "semantic_facts": [
-        {
-          "semantic_fact_key": "ledger.semantic_fact.v2:016e305bd1f0d6b707d5789c"
-        },
-        {
-          "semantic_fact_key": "ledger.semantic_fact.v2:2ed8b7eebe206fed5c4b124a"
-        },
-        {
-          "semantic_fact_key": "ledger.semantic_fact.v2:ed3a3dfb35252f0bb52a0a04"
-        }
-      ]
-    },
-    {
       "name": "onem_complete_unemployment_recipients",
       "reference_set": "calibration",
       "selector_sha256": "f80225725da5d8eabf86449cb3dda25df448948f9b523ee40617141d6daf7ccf",
@@ -4062,78 +3790,32 @@
     {
       "name": "fpb_unemployment_benefit_expenditure",
       "reference_set": "calibration",
-      "selector_sha256": "f564e5313a70557570642b1a78768170c5cc7a79b09dc93f745e770d183a52ea",
+      "selector_sha256": "121411bff9d1f33b73a0ac2a5d537de00ccc0fdc0c37ae3daf80cb46a29bb236",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:1c93b7227d89b9683186aafe"
         }
       ],
-      "operand_facts": [
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:1c93b7227d89b9683186aafe"
-        },
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:ce84f72f67735e43865ed96d"
-        }
-      ],
+      "operand_facts": [],
       "semantic_facts": [
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:2b5f46c35897b369659a742e"
-        },
-        {
-          "semantic_fact_key": "ledger.semantic_fact.v2:b36f50e4b2548e27c906c37a"
         }
       ]
     },
     {
       "name": "fpb_grapa_expenditure",
       "reference_set": "calibration",
-      "selector_sha256": "45d653117aadbda55c8b7fe213edfd5438355f89f482d11323ca4b41093b6a32",
+      "selector_sha256": "04f039b1b79a9864a338c3ef8e1488ec14cc03b5fbe9ca888e5d2f43197b8272",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:9f2e35a3a333635c6e90354f"
         }
       ],
-      "operand_facts": [
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:17bb4e73a99e188349c049be"
-        },
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:9f2e35a3a333635c6e90354f"
-        }
-      ],
+      "operand_facts": [],
       "semantic_facts": [
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:1d1feeabde4c29a1e7fe8b2c"
-        },
-        {
-          "semantic_fact_key": "ledger.semantic_fact.v2:4f321ab4b4483cb6530a6cab"
-        }
-      ]
-    },
-    {
-      "name": "fpb_net_mixed_income",
-      "reference_set": "calibration",
-      "selector_sha256": "c811eb7d38c0d9e5419543e344b3e366d88913c5c9fe381e6e2c98b62c3b75e1",
-      "base_facts": [
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:337dc00027bc26bf8ec897ce"
-        }
-      ],
-      "operand_facts": [
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:337dc00027bc26bf8ec897ce"
-        },
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:93d23afcf05e558fb5c63901"
-        }
-      ],
-      "semantic_facts": [
-        {
-          "semantic_fact_key": "ledger.semantic_fact.v2:aa9d0691e462a66d0427277b"
-        },
-        {
-          "semantic_fact_key": "ledger.semantic_fact.v2:b0edd0b4792972cc7767b04e"
         }
       ]
     },
@@ -13180,770 +12862,770 @@
     {
       "name": "rsz_employed_workers_by_daily_wage_class__lt100",
       "reference_set": "precal",
-      "selector_sha256": "57179952ce20e428059b209eda9774b6788d1f674a887e1ca2bdcd9be45432c5",
+      "selector_sha256": "c902833b602cf0e1676f250295bc51a06a8864d6804383478dfee09b23943648",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:03e97f8fc1e4c02a24b05b6b"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:171db90db1e8bed4a5ba1366"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:1261db14ee06d08798a76f04"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1c68055f23155379d0b52407"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:2d0299ef587a1600a1b358c1"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2007b0f8e30252d231431ae5"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:50f9154b6d3715b290565355"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:33d755a202fd69d504c75198"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:529b2713570e6af3aabc59a9"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3f0e3ef2e156e5339a9f8280"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:659473480a49f6d772adbe8b"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:55b21148d0c114487da6e61d"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:68e69de1a41b5e86fd61bf1c"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5e3cc766a64aa79df9276481"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:6c85bb41111599aa187a507f"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6e181e32935d5c6139ef0722"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:70c3068ee232c8f09bda69cd"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:72c770631cd3c9f22f756611"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:7a2eeb0da5579c5a736dcdbe"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:76f0dac6fb6951e3c59fb68d"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:84ef3b510a851883c9687d6a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7dfa07a129c2fe9fe9d66545"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:94148bb5467a5822ca353085"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:825aeeb734ca192c537faaec"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:9a831cb818590895f0ceb4ff"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:828db83737dd7c3b470517bd"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:b1cc475453a46b74714e040a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a772eba8a20e66d3a394ce84"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:bd245c8955f315a856a6314c"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a7b45829cb5d5c76cd794218"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:c614c4738c22af8c439521d5"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b15c652d1cc61549395854e1"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:c8cea3dd961ef5a4686a13b0"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b355d2cafd8e09c1d756fbd8"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:cb9b4ce06bd6c736c25b6c61"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:beb9abc942b1408c7bfcb664"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:d0e8ab515e49c34870dc73e4"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d7f0808ee258e1131c7bb739"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:d212cfb30dc71bbd8777897b"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:db7323ae8f125797357f6de5"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:dcd594d43f4cd0f0615bd541"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:db7dc4c7271f1f84e8f4a49f"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:ed8c8a5530aec0aeb993314c"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e7594ae3266597581fcfffbf"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:f988cb24a141941956ad7dca"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f04ad6a2ebb645b41924389b"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:fb1cd1c7422cf3d68edc526f"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f71dbf32bfcdebb7df89ae4e"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:042a3c23cb3d202c1e67079c"
+          "semantic_fact_key": "ledger.semantic_fact.v2:0db36190f4f5512042bfd457"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:0ee658ba457f879edca04d97"
+          "semantic_fact_key": "ledger.semantic_fact.v2:1c33ff2385326b29318e3a38"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:22742eedeccb6ff9634e34a0"
+          "semantic_fact_key": "ledger.semantic_fact.v2:358804130fb7b5216d3f9f66"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:22acaaac1eeeca6210758e22"
+          "semantic_fact_key": "ledger.semantic_fact.v2:36e18488ea5c2c1fce57345c"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:2528868e38478b65c024a717"
+          "semantic_fact_key": "ledger.semantic_fact.v2:3784e0ebc07deb536b478743"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:399710cdca1b3a7fa76e2ca7"
+          "semantic_fact_key": "ledger.semantic_fact.v2:3f520649dab35edafb98d594"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:3e21500e6b03f0bb742306ea"
+          "semantic_fact_key": "ledger.semantic_fact.v2:40220a0d2de7018ea030f981"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:4fce14147d60815fc3c1be72"
+          "semantic_fact_key": "ledger.semantic_fact.v2:40b675dbbac902e257773e23"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:5a6f4e38bc635b2170e2bf45"
+          "semantic_fact_key": "ledger.semantic_fact.v2:4e71c752139baa294759f127"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:5ab4aff6377599702ce90f9d"
+          "semantic_fact_key": "ledger.semantic_fact.v2:5d97484c7654c9efb674da05"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:5dfa34c587637f82e54b2c6e"
+          "semantic_fact_key": "ledger.semantic_fact.v2:5f4463b1e3330b7969263071"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:7400f2510388a20d349e6a3d"
+          "semantic_fact_key": "ledger.semantic_fact.v2:64e1a95251ff77c60fe1b23b"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:83ebe615ecfb6557fa7e94c9"
+          "semantic_fact_key": "ledger.semantic_fact.v2:6beb4a9cfc8fa129af67e2a8"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:89945407d524d6824da91dca"
+          "semantic_fact_key": "ledger.semantic_fact.v2:b18736d5e0afd540625d4d02"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:93b79a11d9feb04143fee601"
+          "semantic_fact_key": "ledger.semantic_fact.v2:b272b07dc6a29012bcb08a79"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:9c6dc28e4c93546b3fa2cf8a"
+          "semantic_fact_key": "ledger.semantic_fact.v2:b49677eabc6138f8f8d090b1"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:9c87f408fe388c815ea9ee29"
+          "semantic_fact_key": "ledger.semantic_fact.v2:c21c08be46d18d2bed8a24d4"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:a6029079ed87cb08e4ca442e"
+          "semantic_fact_key": "ledger.semantic_fact.v2:c76ec13389aea2eb704aa728"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:b5fe6428639500b38e3a12be"
+          "semantic_fact_key": "ledger.semantic_fact.v2:cd9c2f43e8d90bdf4badfd38"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:ce9d0bb53bb41376780f9c92"
+          "semantic_fact_key": "ledger.semantic_fact.v2:cffc5ace36f9e90e55168a4e"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:e430177fc25dae326a1c0f43"
+          "semantic_fact_key": "ledger.semantic_fact.v2:da4bb09440bce0b9d2b74356"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:e56a55c0c115f7a65e2529f2"
+          "semantic_fact_key": "ledger.semantic_fact.v2:f78a75579798e1850f26c02e"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:e993e850492609a44aafbde3"
+          "semantic_fact_key": "ledger.semantic_fact.v2:f9ac039235ae56c2487c06b2"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:feb06742b0412392852cb737"
+          "semantic_fact_key": "ledger.semantic_fact.v2:fdcbee01bbd287d6c519dddf"
         }
       ]
     },
     {
       "name": "rsz_employed_workers_by_daily_wage_class__100_149",
       "reference_set": "precal",
-      "selector_sha256": "b2866a7f7a84df0f3ca4dbf346c304d4ad3dff797f5bad7fefec940156ee19c8",
+      "selector_sha256": "aeb51fac3f56522553d23f6538e82da66ac6e7839bf79455e12e784bc3ad4a28",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:1b2013b4ce29079c03390bc4"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:094bfe3871e2ea795743eb11"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:1c8dc2113784eac50a0b5d21"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:103f6f57204013595fd00459"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:1e7f44d49d33c4f69e53aa84"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1fceea83d1e178cb5b5cd9c0"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:293d8c1d1c71f2edd1c69454"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2197820e39adaa0133dc642f"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:2d38f11676e2a380f8b6ef86"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:24d7a88ad2aa4cde5155cf2d"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:2ec86c8648f3fb9d0bf12572"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:311528f0099a8b69e5aaa104"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:40a369f7fc9063e5d6ffa905"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:319b7959f7edfcd360939f21"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:41c070d07e587a5ee002d5f2"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:38eb17f13108dadeb6bd829b"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:44500332cfcd54c6c8bb9e60"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4807969f248b4314b4783d57"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:616d5828259fa12e9d3bc9d7"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:810d848e7b08f8307f9be600"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:637876c7923f43c29349d61c"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:8ec24e93830d0bff10ed4e6b"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:6991cfd3783dbf80a68d2a72"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:983e91d18f882f4a38a0026f"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:72e29f3313e9211f9f0d9d70"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9c5bf1725cfab5efa191d811"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:7e952b013d7700c75365f3e9"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:afe3300634d2c0439bbe19ca"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:849b71345621b0cf7ceb0f55"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b02fac7a8a8f4f5e40c4434a"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:90f5c1ef687108e233fbc19e"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b9657585272a9a52d1ee513d"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:9afc61a953de3e4e71912652"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c0b6acff83ffd14f0b486045"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:a32e1c5b0541eb00ff5c089a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c5f9bc8dc9bdaacf7aaaac11"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:ac9021160a84a605f78175d1"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e2ab02777cd99ae7ebdb2f57"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:b1b578a5d21c13d35ef5b777"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e5477b95153a89d528f8bef0"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:d14c400d8a2e85f5604d8eab"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ea5834536d648f1a39573044"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:d3d93228dce58dbb50d7cd7a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f21baf7178925987c7c789c1"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:e341099fc1c7236f341294af"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f8070d253a3d85a724b9eef7"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:eabc0966bc3f85e0fdef8966"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:fad374c97796c7377abf4988"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:069f3faeab4186992f0ed70f"
+          "semantic_fact_key": "ledger.semantic_fact.v2:053403e8cdaf2f9a2844347a"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:06dc17789888fb94a8ac7c55"
+          "semantic_fact_key": "ledger.semantic_fact.v2:1df3cafdddf3ac87baf7740d"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:097aca9e016f6e89434ec506"
+          "semantic_fact_key": "ledger.semantic_fact.v2:1f94120ceffd72cd3252bcd8"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:0dc23259df61a979ad0dc8f8"
+          "semantic_fact_key": "ledger.semantic_fact.v2:2657247cf0e5ac33e0714729"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:13cbafabf268dcccc9635ac1"
+          "semantic_fact_key": "ledger.semantic_fact.v2:2bb9eae339d42b7d06a4f6e6"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:1571a88e76d21d7011f764c9"
+          "semantic_fact_key": "ledger.semantic_fact.v2:30e92997ec2ec06979b05721"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:3b211c6085f787e61aa00728"
+          "semantic_fact_key": "ledger.semantic_fact.v2:394053ef5e3ce4d56093dbf0"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:3e65b09331241059345fe275"
+          "semantic_fact_key": "ledger.semantic_fact.v2:4f6eeb85572807337afd0722"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:4502ef11ee77e4286ed0cc3e"
+          "semantic_fact_key": "ledger.semantic_fact.v2:58eae114d0262d606a006e36"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:4c47fb2c22d14973b9c5e20d"
+          "semantic_fact_key": "ledger.semantic_fact.v2:647d288ef626295df86836ce"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:4f5c76c8534591f0ed5c8b28"
+          "semantic_fact_key": "ledger.semantic_fact.v2:6c714e4e105300e404997566"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:62d603bb49415ea945088d34"
+          "semantic_fact_key": "ledger.semantic_fact.v2:7b13c11d933d4baa19c0946a"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:73b66e88f8ad5583e9ac50be"
+          "semantic_fact_key": "ledger.semantic_fact.v2:8195dd20df00d7973e96b877"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:7f9f66aeede255ef14dfb935"
+          "semantic_fact_key": "ledger.semantic_fact.v2:8573b46bae9c5e9446970ecc"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:9984ed019b844c010f72627a"
+          "semantic_fact_key": "ledger.semantic_fact.v2:89262c115bebc397b0c25789"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:ac8579771d84363b7782123b"
+          "semantic_fact_key": "ledger.semantic_fact.v2:967c6c68664e689f9097f407"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:d11e258ef93658e9a53698ad"
+          "semantic_fact_key": "ledger.semantic_fact.v2:97a57478ed0f919dc5374a11"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:d84aa246ebdc38ea1ba258d7"
+          "semantic_fact_key": "ledger.semantic_fact.v2:a414956644104ea06284adae"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:dda7c4b939e26efde20893ce"
+          "semantic_fact_key": "ledger.semantic_fact.v2:aed884f1b8a9ef2bc31512c4"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:e263b860311b501e4b40f66b"
+          "semantic_fact_key": "ledger.semantic_fact.v2:d0153660fd6a47572e2bb148"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:e7f6d8339878ad2b0f9c3590"
+          "semantic_fact_key": "ledger.semantic_fact.v2:ed2f74a73fcc8ec2f23d7829"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:ed47e810a572b61aa3516906"
+          "semantic_fact_key": "ledger.semantic_fact.v2:eee9c18d19441afb545c7d23"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:eebb37226840d592a1adee6c"
+          "semantic_fact_key": "ledger.semantic_fact.v2:f7e6d6d556a6b96894f93e0c"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:ef2dc50fbfb53542dad75fac"
+          "semantic_fact_key": "ledger.semantic_fact.v2:fc5c0453e11a26d256612df7"
         }
       ]
     },
     {
       "name": "rsz_employed_workers_by_daily_wage_class__150_199",
       "reference_set": "precal",
-      "selector_sha256": "1d49f7cbe45c3de3195e5bad46e9167c29773c4ca56bb5e23652cecf0103a3db",
+      "selector_sha256": "31fad8cacab584fc7109efe8160550610b5beb7db38276882d4799087ade1279",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:16efb031e221b13396e0dcfd"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:09b14cdea097be6522d5e54a"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:2dbe14e7b5889ad6b0ab881c"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0fe4ea4df58922c74f7f7791"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:49c5b2543929f536bbead792"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:32a3706475e4b6e8cb35c446"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:4aaea2769b8e0173bd87b707"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3f6625cc51bb8c84ec72f689"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:61add12bfe0f9367a6035f7f"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:42a8c6adea5a4748fb45b42f"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:6d42881d8a85a5133ee9c24f"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:51e6327fcea158883df2c2fd"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:7454c2c704d076cb4d273e5e"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5e1bc3b2c8cb4740f6b840df"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:75288557ab45cc6d109e5807"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6db85442d3507e05002f6b5d"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:76d41b0fc939c79c352bf99d"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6f79017a24c95568d5be02b1"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:7a38f2d85944b9bb22561bb6"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:71f5cf74d9d4d5678ea9b6b4"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:805c1ff4834f6cfd45dd7637"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7314302190b9603e1898d60e"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:935d073912194bd062726dfd"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:78fc204a66012b27dede1e30"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:97bcd7a4df4a0a246c9ff861"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7c94e78734cced2977e7750b"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:b2825e3893b1e25beee2b0e2"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:93dbc5694d39b1a074cbd5f2"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:b4d769f6247238801c92a6f1"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ae9bc7c7c8d7baa041d7d701"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:b8de02ddd99328a0dc5710da"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b61a6433b4e05b404753dda7"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:bb537782cfeac55fe6dd7947"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c69030903b503a9ea24b317d"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:bda30f52d9e0a7685e407b7a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c6b85824a76640a9dd949c1f"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:c92f72c2479c7397df47fd12"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d90f454d05251b9f07e0b5ea"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:d37cfaaf3e61f022d975bd5a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e2dfdcbb11bff60c912fe47c"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:e13caefedc2529d7805b4e5f"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ee926fea3fed109fc0c5dbb5"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:f70015a435a29661aaf62029"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f2fa53b406f1e61645f468e2"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:f7ea076bde5ec859effc8a49"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f3e1de4e841b68fe7b4eb552"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:fe721a833b17972ece4f86e0"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:fb76760da290c8809584c561"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:009ee56bacca814d6fe5647a"
+          "semantic_fact_key": "ledger.semantic_fact.v2:11055faae2de4c89cff20a0a"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:00d1458a17b4ec2c58f2f4db"
+          "semantic_fact_key": "ledger.semantic_fact.v2:1320d378c035ab5c282fefff"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:07b7b8c93de39fb84ed413d9"
+          "semantic_fact_key": "ledger.semantic_fact.v2:320b0b86e88360f14a160867"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:10a850976620c203e59a9077"
+          "semantic_fact_key": "ledger.semantic_fact.v2:3b20d6ce0b2b1314738aeb12"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:1b4733d4b74274cb19b71c26"
+          "semantic_fact_key": "ledger.semantic_fact.v2:3f45c419740b3748620ff70b"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:1f66c43e2e13f5e76c01dec0"
+          "semantic_fact_key": "ledger.semantic_fact.v2:4d19839247e0edec3310db95"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:2b6bbaaeb6cdde7a8599f2a1"
+          "semantic_fact_key": "ledger.semantic_fact.v2:5a58e3251785b3cc7aa073d0"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:365ccb644a5d518ce3b1e18d"
+          "semantic_fact_key": "ledger.semantic_fact.v2:6fd6a65bc11ed0a5c16781ec"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:404a12167129e1701cec0653"
+          "semantic_fact_key": "ledger.semantic_fact.v2:7ace56b3b64bbc1844d53650"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:591283b17b6077d261ab1dcd"
+          "semantic_fact_key": "ledger.semantic_fact.v2:88831dc1f59029f605060eff"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:60688fb9ec237fdfa2579675"
+          "semantic_fact_key": "ledger.semantic_fact.v2:90d5dce3cc3a29f879f020cc"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:72d9dd747844fc540d2ebb70"
+          "semantic_fact_key": "ledger.semantic_fact.v2:971b80775d9b26e9156f96f2"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:7775b964b3972604b24cc24e"
+          "semantic_fact_key": "ledger.semantic_fact.v2:98be8d01cf01a9742e164210"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:815cb676ae391d21b7a7ad1c"
+          "semantic_fact_key": "ledger.semantic_fact.v2:9be35e0a1757760f050d39e8"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:afee3f88777754bb09a42086"
+          "semantic_fact_key": "ledger.semantic_fact.v2:a362b001bb8a299fd5a91f2c"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:b1886532de40fff1eed0917f"
+          "semantic_fact_key": "ledger.semantic_fact.v2:a58bea7d0db76e5d06a2d5a9"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:be3ab92b3297135b12b63fb6"
+          "semantic_fact_key": "ledger.semantic_fact.v2:ab4f727d2ef6b84944813d75"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:c7555176b05414636d8c94bc"
+          "semantic_fact_key": "ledger.semantic_fact.v2:b78da9a60d56db8bf220e7e6"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:cf31652e47b6241dc4536f80"
+          "semantic_fact_key": "ledger.semantic_fact.v2:c1a40bd89e564072a1488faf"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:d0089a94f951695d3cd687e4"
+          "semantic_fact_key": "ledger.semantic_fact.v2:c415ac7f3d7584da0a882d82"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:d38148f4517292e3f354b1b9"
+          "semantic_fact_key": "ledger.semantic_fact.v2:c762637feab571014edd8494"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:dd4186ae98291ac604785b60"
+          "semantic_fact_key": "ledger.semantic_fact.v2:d2f0e0c5b76c732d16c27e59"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:e26465f94edc54ef042f2ca5"
+          "semantic_fact_key": "ledger.semantic_fact.v2:e6a24e62ada672c85b979d74"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:ee0864d1d03e1dd2016cab0d"
+          "semantic_fact_key": "ledger.semantic_fact.v2:e84887112f91b8c7e9dc3406"
         }
       ]
     },
     {
       "name": "rsz_employed_workers_by_daily_wage_class__200_299",
       "reference_set": "precal",
-      "selector_sha256": "250c3c13d2340d7483da39338091f65f056fff9c4468f62c5c416de73ee32d3a",
+      "selector_sha256": "f35a30201b3ddcd7f2b64bc2138c708697b67174b415faf572c5cee571459145",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:1164b27d63e71eef04c6f7e9"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0ec38c42abf44e16b548e542"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:20599d015944c1544b0c796a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:11fd21cab730d7da72f7bb73"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:385d6f411a159fb4314a540a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1c0d50555b8f40d56517fb0f"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:48a6c510f843f594cfa24d6e"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1c58a2fac7fb9cb194b9d2dc"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:56e28bfb8a761305fa45a31a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2638f349bdec34da1ecaedbf"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:5e9b655c7276ffba6c5ec14e"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2c118efcda31dd86fa946f1c"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:753c01b951c930bf2d527295"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2d646b905f02527e4865a3f9"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:7644e3034d6ab601c767f44e"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:321149efc73e364b44cf743b"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:78629cc1c66c902561fe6bbe"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:37a11bab412b11bb0616334d"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:80ef1a28bb4b0502ec8a23fb"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3e44c29d91059f462fc95292"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:b44cfddef5dfadf33b79f6ce"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:484c33ba66b1f037b462867a"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:bf4f711de6ad8645a4341ae9"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:49723e20356a9438a6d33ada"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:c33cc9e02016c7b21e515ca5"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:49a9e7fa6782184918b4dfe8"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:cb9cf1016f21c33956e9f52e"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:547473c0d5880a7ed384653b"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:cd13629a55ae463a5a01c29e"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6395733ad20a4c0a98392cda"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:d630f7f329402549e9b42c38"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:65d5acf82e8bd5ad575a5656"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:d6f9204bf15574234c6cd8c2"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7486490ee82a728d36dcfd8f"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:dd58e2c067ac816ae9538a14"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:94512733fc01774864259247"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:dd816886e887358c4f708326"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a30362990031d214f205b173"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:e8347a88af037ab724f9ec04"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c3b75ad60ee77da2108e1cff"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:f2a7a55883cda24990120beb"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:cf9921287becf554ea5dc669"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:f4c07e7552a8a6869c62a78e"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d0d26368fc318bde394269be"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:f7e7b3792a720307f26b0f79"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ef40ead6edaacb9dab11c98e"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:fd198a56b5f547840da09ac9"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f69829aba11ccc4a7a53658d"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:070d0aa598de2b9b0beaadd5"
+          "semantic_fact_key": "ledger.semantic_fact.v2:02eadac322875cfe0f33815b"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:082ec0f9c06a3b703f6d5695"
+          "semantic_fact_key": "ledger.semantic_fact.v2:09cc3d7524ead792b86b306c"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:0fec1aad40666590fe3dae2d"
+          "semantic_fact_key": "ledger.semantic_fact.v2:0f25cbf79c60640887e6d74f"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:11782628a8d595bbf8b98c6a"
+          "semantic_fact_key": "ledger.semantic_fact.v2:258891fa1879ff15b1146e9b"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:336ee0466347ad4e41a05900"
+          "semantic_fact_key": "ledger.semantic_fact.v2:3b0dcab081649cd8d9b815c1"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:35c8c27df5e59c2588771982"
+          "semantic_fact_key": "ledger.semantic_fact.v2:3f6c4bd26ebaf7d943cd265a"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:432591d9e2b343a803640d36"
+          "semantic_fact_key": "ledger.semantic_fact.v2:49ec494d4fc0505b43173f3b"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:4f8d863006fdaaae4ac10099"
+          "semantic_fact_key": "ledger.semantic_fact.v2:5216e08469c2bd5bef2c31e8"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:512dce4f54d4250b0332f0ba"
+          "semantic_fact_key": "ledger.semantic_fact.v2:5d42bae203a2e1df352e7442"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:7a48a41c4f687637b823f938"
+          "semantic_fact_key": "ledger.semantic_fact.v2:6e9216235ba4391d08d19c11"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:8acad313c803b27fed6d76f1"
+          "semantic_fact_key": "ledger.semantic_fact.v2:75a442981904ea18eed8926a"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:8d74e0cc6fcec6850e5c0408"
+          "semantic_fact_key": "ledger.semantic_fact.v2:8eeb3affad7c1c156ee731ec"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:9757d6d577bfcd7c85a1410c"
+          "semantic_fact_key": "ledger.semantic_fact.v2:91098b68d6ad05a4b687c24c"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:a8ac53d32bb7a1160dd14b90"
+          "semantic_fact_key": "ledger.semantic_fact.v2:967d593cd7fd0cd6d16aa66c"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:bb630d5a616c7dc71e493553"
+          "semantic_fact_key": "ledger.semantic_fact.v2:986b97afb5d7f2e9247a8bf3"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:c390fd33d46b63f727510f4e"
+          "semantic_fact_key": "ledger.semantic_fact.v2:a1b96f916b62010a9efedd6b"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:c48d26c27236427559f70180"
+          "semantic_fact_key": "ledger.semantic_fact.v2:aa4be26aa34bb2aee569717e"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:c99df1ab459ae8a8f2d8f78a"
+          "semantic_fact_key": "ledger.semantic_fact.v2:add0136c68680cb9eb0aa1c5"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:cf602f25fcaadb9d39ba5ef7"
+          "semantic_fact_key": "ledger.semantic_fact.v2:bf8b0930e6b49816d5ad2921"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:cf69458c73dfbff8afda293d"
+          "semantic_fact_key": "ledger.semantic_fact.v2:cdc4f5a422d2883f03c48862"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:d710aef35360c9b67f662a6d"
+          "semantic_fact_key": "ledger.semantic_fact.v2:e1369f7bf87707a4463a624d"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:e9a76e5f9e68d9db7858d6b8"
+          "semantic_fact_key": "ledger.semantic_fact.v2:edfe67c4c574e7eb1afd05d3"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:fb1335d09d4561af019a74fb"
+          "semantic_fact_key": "ledger.semantic_fact.v2:ef2939efa528885bdeab9e96"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:fbb607f2d28f3bfaec399f18"
+          "semantic_fact_key": "ledger.semantic_fact.v2:fd69438088f0455bbec96708"
         }
       ]
     },
     {
       "name": "rsz_employed_workers_by_daily_wage_class__300_plus",
       "reference_set": "precal",
-      "selector_sha256": "ce69ccf09df2b2954f8f8a5c6e0395892b422e393d49fd3a275ba4c0f9c55b00",
+      "selector_sha256": "a5fe0feee53d3cdadcba6f1cdcb2d6395a0316fa9198beaf648ac8189234251c",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:0cc0ee48cb81f3a5022ef88a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:11ac900bf88f011b54a4c1f5"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:24eef123d5c905c39d55e687"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1531a5d98213eadb02a0c3d4"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:2ce76145c124902b2be53748"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:15548c6994e026f011a1175b"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:359aeee94cd7fbd7586ab5e9"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1755692e1f89c287ceaf431e"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:374153bbc3188810a177e36a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1f23e4d1689f6fb9b14a9ea9"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:40f4d4fcea91db96c787434a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:27c9b60ad830f920762af265"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:57b8a09e64c86714f3d1acef"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2f0f5cd27bdf2d75f93bae67"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:5a8f91955a3b80ee5f965c5d"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3a89d7c59f3f0b552c5348d2"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:5fc29eee205d514528473729"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:41b4c8709b042d315fc918f5"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:650bc2b667a618ed2dc51d72"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5d014332cec497c8d511d998"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:763752208de5b781732c0f27"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:602274686d8be558c532a1e3"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:7ec2582739b37236b7bd71bb"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6456151209e6b8351312e3e2"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:860a60aac0e08865f9de8d16"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:669505343724192de341731c"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:968eb1aa7844898a4611ef54"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:809e5a893abedf147d75c654"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:a0f5e795263a5cbcf86e0faa"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:886b9c63f2b23b5670606722"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:ae117ccb0cec2bb0dcfef43c"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:8f6e49c1e4e91c5e6b31a9e5"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:aef42c64e6d768ef76de0160"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:92d499cad816920b7822703d"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:b419ba31b7dd59fc277c35c4"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:99ea2f751eab17f98bae38fd"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:baf0a81d04cc49b8c208ca8b"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b298a557d18e337fbca207c6"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:dbd005c82666f8ad3b79bb95"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c6f27d7e35fee5f741d0fbc5"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:ddce3f173f9f72b7c3b2d79a"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d1fe288dffaca590d6bd8893"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:ecd82521a5b05bf2d05ae835"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ee9f825b7c7cf3c062b15054"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:f8ad3413c045256d7b611be9"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f791a0fbd6ce49dfc101318c"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:f951db2f6a4a1d1fc1f134f1"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:fddc6ac8378fe464270fdda0"
         }
       ],
       "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:034a9ae265b076dc273f521f"
+          "semantic_fact_key": "ledger.semantic_fact.v2:09741f6dcaacca8324fbf1d1"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:065b6dd4cc2f79a6d682ac26"
+          "semantic_fact_key": "ledger.semantic_fact.v2:0e65be6bdef1a7c6393b1da4"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:11ce358fc394f7d665f751f8"
+          "semantic_fact_key": "ledger.semantic_fact.v2:0ffddf3ff45e0797e1d46a0d"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:1340b71c283754a109dce05f"
+          "semantic_fact_key": "ledger.semantic_fact.v2:1b498246a0eaa4b40d8dc59a"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:212552df641a21349507ec94"
+          "semantic_fact_key": "ledger.semantic_fact.v2:474f03a3feece1aed4554b57"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:25860822f7c3e82ba3723a6d"
+          "semantic_fact_key": "ledger.semantic_fact.v2:4ece6b748728ae20646c7b9a"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:2cea89fd2f1a09ef0859a9cb"
+          "semantic_fact_key": "ledger.semantic_fact.v2:62687d69fa6891b6306a4ca8"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:45b83717eaf0a78524f2a369"
+          "semantic_fact_key": "ledger.semantic_fact.v2:7445b04d01566a3e1f89548f"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:5f2f69cce991fcda25a8f459"
+          "semantic_fact_key": "ledger.semantic_fact.v2:76b8a2e6b44a0fdc0852261e"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:6b6821d2bb4123779377c406"
+          "semantic_fact_key": "ledger.semantic_fact.v2:784e2575a7cdbfffb38d329c"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:79717cb65830f038c387d12b"
+          "semantic_fact_key": "ledger.semantic_fact.v2:78fe98f5788eecae1d6d0f27"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:8b92af9ff69b2e4a3a4146fb"
+          "semantic_fact_key": "ledger.semantic_fact.v2:8a87b064cb0a8d53f2d0fe33"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:8f6f9a9d836738637b08ed5c"
+          "semantic_fact_key": "ledger.semantic_fact.v2:925bc439d5b17bc42d05d3ad"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:9ca9820520cfef83387e0a6a"
+          "semantic_fact_key": "ledger.semantic_fact.v2:9795bdcde991c79037fef9f3"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:a1777f358bc8e2643d873796"
+          "semantic_fact_key": "ledger.semantic_fact.v2:a9242f82ed6e401199e8b476"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:b1d1bbe4ddb7e160cd04ab63"
+          "semantic_fact_key": "ledger.semantic_fact.v2:c44e3af5bc8dfd891f6d8797"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:bb9000334cf7a218b4004600"
+          "semantic_fact_key": "ledger.semantic_fact.v2:ccfcda9f710da93e031f254d"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:c85d5db814d7a3ea047e0955"
+          "semantic_fact_key": "ledger.semantic_fact.v2:d4d90600fb9172a55723d2e7"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:c9ff54344484b746f0cbe47b"
+          "semantic_fact_key": "ledger.semantic_fact.v2:d60c760f1a846edd87cfda45"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:d33f773b53c0f3fbe44e0638"
+          "semantic_fact_key": "ledger.semantic_fact.v2:d6a0158c967065b8c45af2f5"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:d533ea752daf6bcbd6ae0855"
+          "semantic_fact_key": "ledger.semantic_fact.v2:eafbdae65259da3d4201cceb"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:e8619c0cfa118aad4124467b"
+          "semantic_fact_key": "ledger.semantic_fact.v2:f47ff3ecb5ce91e45a54602d"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:eeacabbb622efbdfe8d86a6e"
+          "semantic_fact_key": "ledger.semantic_fact.v2:f5e1337e8971c2abb4008073"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:f2a6de60349a3247510287ad"
+          "semantic_fact_key": "ledger.semantic_fact.v2:f74b4b2e736bb96c3d4893cb"
         }
       ]
     },
@@ -14444,36 +14126,68 @@
     {
       "name": "eurostat_d51a_c1_individual_income_tax",
       "reference_set": "holdout",
-      "selector_sha256": "d30b980b73bc9bb13d7e8d96f0347c44f448a6004c2c63120b0e6bb92b98e7d3",
+      "selector_sha256": "f784899f08d16afa8e124d3c97e2d4bb5bd92b726c1fa82d3385d5c8f18e5f15",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:e3c28f2774b8452eeb2acd91"
         }
       ],
-      "operand_facts": [
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:e95b487dc45cf3160ec4d0b9"
-        },
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:fa7f06ea5e0b9904a56972eb"
-        }
-      ],
+      "operand_facts": [],
       "semantic_facts": [
-        {
-          "semantic_fact_key": "ledger.semantic_fact.v2:43ed8f1ee265c20fc730cbe8"
-        },
-        {
-          "semantic_fact_key": "ledger.semantic_fact.v2:f192fa692fafb66801f36749"
-        },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:f75f901c14df79e9ba9c3d5f"
         }
       ]
     },
     {
+      "name": "onss_worker_personal_contributions",
+      "reference_set": "holdout",
+      "selector_sha256": "77c706283da5fd82180422fa7c0c4ff5ad3026d696928e91a57603dd0dfe91de",
+      "base_facts": [
+        {
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b6355af1bd917ae71a7df3ae"
+        }
+      ],
+      "operand_facts": [
+        {
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0a8d84668181959ac088e716"
+        },
+        {
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:55855ff088c3dcb64883a27c"
+        }
+      ],
+      "semantic_facts": [
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:1908b3b6e1ec66db5e0c0d0a"
+        },
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:2ed8b7eebe206fed5c4b124a"
+        },
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:ed3a3dfb35252f0bb52a0a04"
+        }
+      ]
+    },
+    {
+      "name": "fpb_net_mixed_income",
+      "reference_set": "holdout",
+      "selector_sha256": "ad187c4a9826df50a4e17efbf7d85a8da225f6dc7f97d3d4dd1ec2744c667d6d",
+      "base_facts": [
+        {
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:337dc00027bc26bf8ec897ce"
+        }
+      ],
+      "operand_facts": [],
+      "semantic_facts": [
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:aa9d0691e462a66d0427277b"
+        }
+      ]
+    },
+    {
       "name": "nbb_household_gross_disposable_income",
       "reference_set": "holdout",
-      "selector_sha256": "02954c45d5c0d87e7c1e169e4763853c144cdd1ae9d130ffac70b849858d9526",
+      "selector_sha256": "29ddcd2733155147eb6dab5fedf9fa9948c83400e879e866aa3a52c23c37f2cb",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:5e83461cf5b9b1d0292c4c7e"
@@ -14484,7 +14198,7 @@
           "aggregate_fact_key": "ledger.aggregate_fact.v2:6afbcabff50434464a75425f"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:6e4d6b226aad0905cc37a4f8"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a68cf65b2e40d23c7698b260"
         }
       ],
       "semantic_facts": [
@@ -14495,14 +14209,14 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:1357202f3bca9d5eabfb79a5"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:8d8897e73ef895c8e8167308"
+          "semantic_fact_key": "ledger.semantic_fact.v2:e99022e1fb29c6a1da6baf47"
         }
       ]
     },
     {
       "name": "eurostat_household_gross_disposable_income",
       "reference_set": "holdout",
-      "selector_sha256": "5415311cedfe0248b3e918036baa004da6eaf6072651bd0bb3160c0882b79427",
+      "selector_sha256": "980cb84fc2e5de8de895f3a8cc2d35030810ac0c3d0aff2e428c455e227efaa6",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:1c1549bca1f666dae3f1c6fe"
@@ -14513,7 +14227,7 @@
           "aggregate_fact_key": "ledger.aggregate_fact.v2:6afbcabff50434464a75425f"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:6e4d6b226aad0905cc37a4f8"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a68cf65b2e40d23c7698b260"
         }
       ],
       "semantic_facts": [
@@ -14524,14 +14238,14 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:0a84547fbe77c1fcb8b894e2"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:8d8897e73ef895c8e8167308"
+          "semantic_fact_key": "ledger.semantic_fact.v2:e99022e1fb29c6a1da6baf47"
         }
       ]
     },
     {
       "name": "eurostat_household_social_benefits_received",
       "reference_set": "holdout",
-      "selector_sha256": "48be32b7099042f4a2941cfdf5c1f3a2c5157096e1c507ffbda37c9cc0f29664",
+      "selector_sha256": "f9c064ea70f2b1b773d25c3342d28049c6fc89833d550d9810abe39bae478b86",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:8c7c28463b5421308945c344"
@@ -14539,7 +14253,7 @@
       ],
       "operand_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:22e426217cdab8e38484dc91"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:039e988f5c394fe28c6f4599"
         },
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:3cefc3f023b9aad52491c952"
@@ -14550,17 +14264,17 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:1638c151c2262f1ce0191094"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:60776b4f41217b1852f17c91"
+          "semantic_fact_key": "ledger.semantic_fact.v2:64a3983fff87ee9f42466ac6"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:64a3983fff87ee9f42466ac6"
+          "semantic_fact_key": "ledger.semantic_fact.v2:68abd4c44fe2c4c0019065db"
         }
       ]
     },
     {
       "name": "eurostat_household_social_contributions_paid",
       "reference_set": "holdout",
-      "selector_sha256": "adba00ce9cd36a64ac91efcb024bc8f633d31b2af61047c3137fd0c82f0f3c2e",
+      "selector_sha256": "0c690aaddb87b95c3d54b9a985235dbdd1aa47c652cf7f39f519a86100c7e710",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:627f1716ff45e9ac8e2ffd22"
@@ -14568,7 +14282,7 @@
       ],
       "operand_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:952e3583001cf5af223e99b8"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:618aa379678f896b4a8b8f99"
         },
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:d3393435f11deabddbc8d3a4"
@@ -14576,20 +14290,20 @@
       ],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:20f87b9a4118de41a2f856f3"
-        },
-        {
           "semantic_fact_key": "ledger.semantic_fact.v2:9583978946413377f5caa2c5"
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:a0277e7955859433c07df1ce"
+        },
+        {
+          "semantic_fact_key": "ledger.semantic_fact.v2:ddb3ff12473562462ddb18dc"
         }
       ]
     },
     {
       "name": "eurostat_household_current_taxes_paid",
       "reference_set": "holdout",
-      "selector_sha256": "524b835779ae81ca3476562efe8b2119e6e5a1172b8e9d5ed2e35f2a56319c1c",
+      "selector_sha256": "40790351999c3dda6dec5934bd28adc2e76dad7c3ba3c31f7f12fb9693b58d06",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:05ca22b4bedd957b4d655ff6"
@@ -14600,7 +14314,7 @@
           "aggregate_fact_key": "ledger.aggregate_fact.v2:0a30adbf2deccca7c4fdd0c2"
         },
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:1bbbd7c1fa2df49c183d8c87"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ba53d8da130f748668274f30"
         }
       ],
       "semantic_facts": [
@@ -14608,7 +14322,7 @@
           "semantic_fact_key": "ledger.semantic_fact.v2:196625a11847843058001006"
         },
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:37c2a59a25a6c6332b0bfce8"
+          "semantic_fact_key": "ledger.semantic_fact.v2:315cdf0fb5ceecc0db8fd795"
         },
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:ed20bbda07448b57ac2a7926"
@@ -14617,27 +14331,17 @@
     },
     {
       "name": "fpb_gross_wages_and_salaries",
-      "reference_set": "holdout",
-      "selector_sha256": "6863dcd466f443334e24a61f3a8dfac650fdd0b38e4331aac1132fae14bad768",
+      "reference_set": "diagnostic",
+      "selector_sha256": "7601aace136b8c2313ab36d90e2adbdd3b5801247f5cd624542f10c1a353cda3",
       "base_facts": [
         {
           "aggregate_fact_key": "ledger.aggregate_fact.v2:6f2ce9ba247d92e9db540c55"
         }
       ],
-      "operand_facts": [
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:044628832522c2f679db2dd3"
-        },
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:6f2ce9ba247d92e9db540c55"
-        }
-      ],
+      "operand_facts": [],
       "semantic_facts": [
         {
           "semantic_fact_key": "ledger.semantic_fact.v2:9a10c918fc42ebf78196db46"
-        },
-        {
-          "semantic_fact_key": "ledger.semantic_fact.v2:acfb4cabda91df16d75eb910"
         }
       ]
     },

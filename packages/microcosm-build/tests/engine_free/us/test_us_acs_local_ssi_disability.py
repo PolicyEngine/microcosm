@@ -35,6 +35,11 @@ from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_SSI_DISABILITY_MODEL_PREDICTORS,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
 
 TAG = spine_column("person")
 _OUTPUT = ACS_LOCAL_SSI_DISABILITY_COLUMN
@@ -582,3 +587,33 @@ def test_gate_requires_a_complete_pinned_receipt(override, match) -> None:
     gate = acs_local_ssi_disability_signal_gate(filled, receipt=bad)
     assert not gate.passed
     assert any(match in failure for failure in gate.failures), gate.failures
+
+
+# ---------------------------------------------------------------------------
+# Results are built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the fixture's result, measured before the
+#: stage stopped copying every table.
+_SSI_DISABILITY_RESULT_SHA256 = (
+    "c38adb71242d96b8afaf82b9284c9cea5d2948b4aeb85ece8ce5f61e1d0e97e4"
+)
+
+
+def _ssi_disability_input_and_result() -> tuple[Frame, Frame]:
+    frame = with_receipts(_pooled())
+    result, _ = _run(frame)
+    return frame, result
+
+
+def test_ssi_disability_result_shares_the_inputs_unchanged_columns() -> None:
+    frame, result = _ssi_disability_input_and_result()
+
+    assert frame_columns_in_other_memory(result, frame) == {}
+    assert result.mass_log == frame.mass_log
+    assert result.metadata == frame.metadata
+
+
+def test_ssi_disability_result_contents_are_unchanged() -> None:
+    _, result = _ssi_disability_input_and_result()
+
+    assert frame_contents_sha256(result) == _SSI_DISABILITY_RESULT_SHA256

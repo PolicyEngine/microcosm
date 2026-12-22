@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
+from microcosm.diagnostics import check_constants
 from microcosm.graph import (
     ArtifactInput,
     ArtifactOutput,
@@ -27,7 +28,7 @@ from microcosm.graph import (
     source_hash,
 )
 
-from .. import gate_battery
+from .. import check_registry, gate_battery
 from ..country_spec import CountrySpec, GatesManifest
 from ..gate_battery import (
     BlockingMode,
@@ -46,7 +47,6 @@ from . import battery_bindings, stage_health
 from .atomic_area_support import CONDITIONED_SOURCES, SYSTEMS
 from .cgt_asset_type import CGT_ASSET_TYPE_DOMAIN
 from .frs_relationships import CHRONICLE_ONS_HOUSEHOLD_TYPE_VALUE_IDS
-from .gate_scopes import UK_SPINE_GATE_SCOPE, uk_scoped_gate_manifest
 from .geography_first_roster import ATOMIC_AREA_ASSIGN_STAGE
 from .graph import UK_SPINE_ASSEMBLED_FINAL_STAGE
 
@@ -98,8 +98,8 @@ def require_uk_spine_gate_admission(
         json.loads(artifact.payload),
         gates=uk_spine_gate_manifest(load_country_spec("uk")),
     )
-    if report.phase != context.params["spine_gate_phase"]:
-        raise ValueError("Spine admission report belongs to a different phase.")
+    if report.phase != f"spine.{context.params['spine_gate_phase']}":
+        raise ValueError("Spine admission report belongs to a different stage.")
     blocking = report.blocking_outcomes(
         release_candidate=bool(context.params["spine_gate_release_candidate"]),
         synthetic_smoke=bool(context.params["spine_gate_synthetic_smoke"]),
@@ -148,14 +148,11 @@ def materialize_blocked_spine_gate_report(
 
 
 def uk_spine_gate_manifest(spec: CountrySpec) -> GatesManifest | None:
+    """The ``spine`` part of the country's check file, or ``None`` without one."""
+
     if getattr(spec, "gates", None) is None:
         return None
-    return uk_scoped_gate_manifest(
-        UK_SPINE_GATE_SCOPE,
-        phases=("assembled", "transferred"),
-        policy_suffix="spine_build_scope",
-        source=spec.gates,
-    )
+    return gate_battery.part_manifest(spec.gates, "spine")
 
 
 def uk_spine_gate_artifacts(engine: object) -> dict[str, object]:
@@ -456,6 +453,7 @@ class UKSpineGateKernel(KernelBase):
             atomic_geography,
             atomic_support_conditioning,
             gates,
+            input_mass,
             source_lineage,
             stage_evidence,
         )
@@ -484,8 +482,11 @@ class UKSpineGateKernel(KernelBase):
         # national_frame, and the one copy of each table it makes,
         # frame_table_copies, microcosm#1746) and the evidence it decodes
         # (stage_evidence); the
-        # battery and the gate registry (gate_battery, battery_bindings,
-        # gates); the stage-health checks (stage_health, the independent
+        # battery, the check registry and the UK bindings it hands a UK run
+        # (gate_battery, check_registry, battery_bindings, gates, with the
+        # structural columns the shared input-mass check skips on both
+        # sides, input_mass; microcosm#931, microcosm#2088); the
+        # stage-health checks (stage_health, the independent
         # review of microcosm#1420, finding 5), with the receipt bands of the
         # take-up checks both phases declare (receipt_counts); the enum
         # gate's nation partition (council_tax_constants, the region tier);
@@ -519,9 +520,12 @@ class UKSpineGateKernel(KernelBase):
                     "code": source_hash(
                         type(self),
                         gate_battery,
+                        check_registry,
+                        check_constants,
                         battery_bindings,
                         stage_health,
                         gates,
+                        input_mass,
                         stage_evidence,
                         graph_kernels,
                         national_frame,
@@ -571,6 +575,9 @@ class UKSpineGateKernel(KernelBase):
         # refused before anything is read or evaluated (microcosm#931, ruled
         # 9 Nov (late)), as the full gates refuse theirs.
         require_current_phase_code(context.params, phase, battery="spine")
+        # The node's ``phase`` names the step; it evaluates the spine part's
+        # stage with that step.
+        spine_stage = f"spine.{phase}"
         release_candidate = bool(context.params["release_candidate"])
         synthetic_smoke = bool(context.params["synthetic_smoke"])
         previous = context.artifacts.get("previous_gate")
@@ -583,7 +590,7 @@ class UKSpineGateKernel(KernelBase):
                 synthetic_smoke=synthetic_smoke,
             ):
                 report = gate_battery.GatePhaseReport(
-                    phase=phase,
+                    phase=spine_stage,
                     outcomes=tuple(
                         gate_battery.GateOutcome(
                             entry=entry,
@@ -591,7 +598,7 @@ class UKSpineGateKernel(KernelBase):
                             reason="The assembled spine gate blocked this phase.",
                         )
                         for entry in self.gates.gates
-                        if entry.phase == phase
+                        if entry.phase == spine_stage
                     ),
                 )
                 return KernelResult(
@@ -621,7 +628,7 @@ class UKSpineGateKernel(KernelBase):
         )
         report = evaluate_phase(
             self.gates,
-            phase,
+            spine_stage,
             EvidenceContext(
                 frame=frame,
                 artifacts={
@@ -630,7 +637,7 @@ class UKSpineGateKernel(KernelBase):
                     **uk_spine_geography_artifacts(context),
                 },
             ),
-            registry=battery_bindings.UK_GATE_REGISTRY,
+            registry=check_registry.check_bindings("uk"),
         )
         blocked = report.blocking_outcomes(
             release_candidate=release_candidate,
@@ -667,7 +674,8 @@ def materialize_spine_gate_reports(
 ) -> None:
     """Restore cached verdicts, then use the original write-before-block policy."""
     for phase in gates.phases:
-        node = f"spine.gates.{phase}"
+        # A spine stage ``spine.<step>`` is evaluated by node ``spine.gates.<step>``.
+        node = f"spine.gates.{phase.split('.', 1)[1]}"
         if node not in manifest.nodes:
             continue
         key = manifest.nodes[node].opaque_artifacts.get("gate_report")

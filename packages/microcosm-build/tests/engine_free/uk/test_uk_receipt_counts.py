@@ -22,6 +22,7 @@ from microcosm.build.uk_runtime.receipt_counts import (
     floored_share,
     rounded_count,
     small_cell_share,
+    split_share,
     support_band,
 )
 from test_support.paths import paths_for
@@ -113,7 +114,7 @@ def test_no_uk_output_still_withholds_at_ten() -> None:
             *(build / "uk_runtime").rglob("*.py"),
             *(build / "uk").glob("*.py"),
             *(build / "uk" / "spec").glob("*.yaml"),
-            build / "uk" / "gates.json",
+            build / "uk" / "checks.json",
             *(root / "tools").rglob("*.py"),
             *(paths_for("microcosm-data").package / "src").rglob("*.py"),
         )
@@ -212,7 +213,7 @@ _KEPT_TENS: dict[str, tuple[tuple[str, int], ...]] = {
 }
 #: The hand-written UK JSON files; the generated ones repeat what these say.
 _UK_HAND_WRITTEN_JSON = (
-    "gates.json",
+    "checks.json",
     "calibration_measure_exclusions.json",
     "target_reference_signed_exclusions.json",
     "local_small_cell_rule.json",
@@ -364,6 +365,37 @@ def test_small_cell_share() -> None:
     assert small_cell_share(0.25, 40) == pytest.approx(0.25)
     with pytest.raises(ValueError, match="negative"):
         small_cell_share(0.1, -1)
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    share=st.floats(0.0, 1.0),
+    inside=st.integers(0, 40),
+    outside=st.integers(0, 40),
+)
+def test_a_split_share_is_withheld_when_either_group_is_small(
+    share, inside, outside
+) -> None:
+    """A group of one or two records on either side withholds the share,
+    since the other group's share is its complement; otherwise the share is
+    given as it is. The two sides withhold together."""
+
+    small = any(0 < count < UK_DISCLOSURE_FLOOR for count in (inside, outside))
+    result = split_share(share, inside, outside)
+    assert (result == UK_WITHHELD) is small
+    if not small:
+        assert result == share
+    assert (split_share(1.0 - share, outside, inside) == UK_WITHHELD) is small
+
+
+def test_split_share_refuses_a_negative_count_and_a_share_outside_zero_one() -> None:
+    with pytest.raises(ValueError, match="negative"):
+        split_share(0.5, -1, 4)
+    with pytest.raises(ValueError, match="negative"):
+        split_share(0.5, 4, -1)
+    for share in (-0.01, 1.01):
+        with pytest.raises(ValueError, match="must lie in"):
+            split_share(share, 1, 4)
 
 
 def test_distinct_carriers_count_keyed_rows_of_positive_weight() -> None:

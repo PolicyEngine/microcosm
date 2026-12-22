@@ -53,7 +53,7 @@ def _good_candidate(tmp_path: Path) -> Path:
             "skip_holdout": False,
             "doctrine": {
                 "max_weight_ratio": 10.0,
-                "target_weight_rule": "nation_grain_family_equal_sqrt_count",
+                "target_weight_rule": "nation_nested_loss_family_sized_sqrt_count",
                 "solve_epochs": 2000,
                 "clone_count": 5,
                 "frs_vintages": ["2022_23", "2023_24", "2024_25"],
@@ -145,7 +145,7 @@ def _registered_supports(monkeypatch) -> None:
 
 
 def _gate_report(area_support_details: dict | None = None) -> dict:
-    """A complete schema-4 local report as the battery writes it.
+    """A complete schema-5 local report as the battery writes it.
 
     ``area_support_details`` joins the area-support gate's details before the
     outcome digest is computed, so a planted figure stays under a valid digest.
@@ -162,7 +162,7 @@ def _gate_report(area_support_details: dict | None = None) -> dict:
             details.update(area_support_details or {})
         gates[entry_id] = {
             "gate": entry_id.removeprefix("uk_local_"),
-            "phase": "terminal",
+            "phase": "local.end",
             "criticality": "release_blocking" if blocking else "diagnostic",
             "status": "passed" if blocking else "failed",
             "failures": [] if blocking else ["a diagnostic miss"],
@@ -178,8 +178,8 @@ def _gate_report(area_support_details: dict | None = None) -> dict:
         "spec_fingerprint": dc._UK_DENSE_GATE_DIGESTS["spec_fingerprint"],
         "gates_manifest_sha256": dc._UK_DENSE_GATE_DIGESTS["gates_manifest_sha256"],
         "policy_sha256": dc._UK_DENSE_GATE_DIGESTS["policy_sha256"],
-        "phases": ["terminal"],
-        "phases_evaluated": ["terminal"],
+        "phases": ["local.end"],
+        "phases_evaluated": ["local.end"],
         "blocked_at_phase": None,
         "release_evidence": {},
         "evidence_sha256": {},
@@ -192,8 +192,8 @@ def _gate_report(area_support_details: dict | None = None) -> dict:
         "release_candidate": True,
         "spec_fingerprint": attestation["spec_fingerprint"],
         "gates_manifest_sha256": attestation["gates_manifest_sha256"],
-        "phases": ["terminal"],
-        "phases_evaluated": ["terminal"],
+        "phases": ["local.end"],
+        "phases_evaluated": ["local.end"],
         "blocked_at_phase": None,
         "shippable": True,
         "gates": gates,
@@ -202,7 +202,6 @@ def _gate_report(area_support_details: dict | None = None) -> dict:
         "evidence_sha256": {},
         "attestation": attestation,
         "posture": "local_candidate",
-        "scope_exclusions": {},
         "aggregate_admin_measurement": None,
     }
     return report

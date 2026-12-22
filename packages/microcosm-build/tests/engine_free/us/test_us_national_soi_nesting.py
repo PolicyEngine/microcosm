@@ -995,11 +995,14 @@ def test_the_ladder_moves_no_row_that_the_call_makes_without_it() -> None:
     adds a population tier below the state level. So every row that the
     call makes without it is the same row, byte for byte and in the same
     place, with it, and the population rows come after it. Each state's
-    population row is the sum of its Census PEP age rows. Each district and
-    county row is its state's total times its ladder population over the
-    ladder populations of its state's rows of that level, so each block adds
-    up to its state's total. The expected values follow this rule, not the
-    code's branches."""
+    population row is the sum of its Census PEP age rows. Each district row
+    is the sum of its ACS age bands as they nest in the state's age rows
+    (microcosm#2036), here one band of its value, so it is its state's total
+    times its value over its state's districts' values. Each county row is
+    its state's total times its ladder population over the ladder
+    populations of its state's counties. So each block adds up to its
+    state's total. The expected values follow this rule, not the code's
+    branches."""
 
     pytest.importorskip("hypothesis")
     from hypothesis import given, settings
@@ -1023,8 +1026,8 @@ def test_the_ladder_moves_no_row_that_the_call_makes_without_it() -> None:
                 **three,
             ),
         ),
-        # A state's ladder rows of a level sum to its total within 15%, so
-        # no factor is outside the band that the population bridges declare.
+        # A state's lower rows of a level sum to its total within 15%, so no
+        # factor is outside the band that the age and county bridges declare.
         gaps=st.lists(st.floats(min_value=0.85, max_value=1.15), **three),
     )
     def check(with_districts, ages, shares, counties, gaps):
@@ -1047,6 +1050,9 @@ def test_the_ladder_moves_no_row_that_the_call_makes_without_it() -> None:
                     county_values[int(code) * 1000 + 2 * number + 1] = (
                         total * weight / math.fsum(weights) / gap
                     )
+        # The compile nests the district age bands before the one call, with
+        # or without the ladder (microcosm#2036).
+        specs = us_population_tier.with_nested_district_bands(specs, districts)
         ladder = target_nesting.LadderPopulations(
             districts=districts, counties=county_values, period="2020"
         )
@@ -1135,20 +1141,11 @@ def test_the_ladder_moves_no_row_that_the_call_makes_without_it() -> None:
             id="a-ladder-state-with-no-census-rows",
         ),
         pytest.param(
-            {
-                "districts": {
-                    101: 500.0,
-                    102: 500.0,
-                    611: 0.0,
-                    612: 0.0,
-                    3601: 500.0,
-                    3602: 500.0,
-                }
-            },
+            {"counties": {1001: 1000.0, 6001: 0.0, 6003: 0.0, 36001: 1000.0}},
             "2024",
             CROSSWALK,
             "vanishing lower-leg total",
-            id="a-state-with-no-ladder-population",
+            id="a-state-with-no-ladder-county-population",
         ),
         pytest.param(
             {},
@@ -1164,7 +1161,8 @@ def test_a_ladder_that_cannot_share_the_state_total_is_refused(
 ) -> None:
     """Review cases of the population tier (microcosm#1760, decision 4): the
     declared year relation, the plan's districts and the crosswalk that
-    names them."""
+    names them, and the ladder's counties. The districts' nested ACS age
+    bands are those of the plan (microcosm#2036)."""
 
     totals = {code: 1000.0 for code in STATE_VALUES}
     specs = [
@@ -1177,6 +1175,9 @@ def test_a_ladder_that_cannot_share_the_state_total_is_refused(
             )
         ),
     ]
+    specs = us_population_tier.with_nested_district_bands(
+        specs, _ladder(totals).districts
+    )
     with pytest.raises(ValueError, match=refusal):
         fiscal_targets._nest_soi_levels(
             TargetRegistry(specs, country="us"),
@@ -1186,10 +1187,11 @@ def test_a_ladder_that_cannot_share_the_state_total_is_refused(
         )
 
 
-def test_a_ladder_far_from_the_state_total_is_refused() -> None:
-    """The population bridges refuse a factor outside their declared band:
-    a ladder that is not a share of the state's total is the wrong ladder."""
+def _population_inputs() -> tuple[list[TargetSpec], target_nesting.LadderPopulations]:
+    """Each state's age rows of 1,000 people, and its districts' nested bands."""
 
+    totals = {code: 1000.0 for code in STATE_VALUES}
+    ladder = _ladder(totals)
     specs = [
         *_registry(),
         *(
@@ -1198,15 +1200,230 @@ def test_a_ladder_far_from_the_state_total_is_refused() -> None:
             for row in us_population_tier.pep_age_rows(int(code), [300.0, 500.0, 200.0])
         ),
     ]
-    totals = {code: 1000.0 for code in STATE_VALUES}
-    totals["06"] = 500.0
+    return us_population_tier.with_nested_district_bands(
+        specs, ladder.districts
+    ), ladder
+
+
+def test_a_ladder_far_from_the_state_total_is_refused() -> None:
+    """The county bridge refuses a factor outside its declared band: a ladder
+    whose counties are not shares of the state's total is the wrong ladder.
+    The district rows are the sums of their nested ACS age bands, so their
+    factor is one (microcosm#2036)."""
+
+    specs, ladder = _population_inputs()
+    counties = {int(code) * 1000 + 1: 1000.0 for code in STATE_VALUES}
+    counties[6001] = 500.0
     with pytest.raises(ValueError, match="by 2.0 .* outside its declared shift"):
         fiscal_targets._nest_soi_levels(
             TargetRegistry(specs, country="us"),
             (),
             crosswalk=CROSSWALK,
-            population_ladder=_ladder(totals),
+            population_ladder=replace(ladder, counties=counties),
         )
+
+
+def _bands_changed(specs: list[TargetSpec], change) -> list[TargetSpec]:
+    """``specs`` with ``change`` applied to each district age band."""
+
+    out = []
+    for spec in specs:
+        if spec.name.startswith("acs_cd_"):
+            spec = change(spec)
+        if spec is not None:
+            out.append(spec)
+    return out
+
+
+def _raw_bands() -> list[TargetSpec]:
+    """The districts' bands of :func:`_population_inputs`, not nested."""
+
+    _specs, ladder = _population_inputs()
+    return [
+        row
+        for code, value in sorted(ladder.districts.items())
+        for row in us_population_tier.district_age_bands(code, [value])
+    ]
+
+
+def _with_metadata(**changes):
+    return lambda spec: replace(spec, metadata={**spec.metadata, **changes})
+
+
+@pytest.mark.parametrize(
+    ("change", "refusal"),
+    [
+        pytest.param(
+            lambda specs: _bands_changed(specs, lambda spec: None),
+            "the compiled targets hold none",
+            id="a-ladder-without-the-district-age-bands",
+        ),
+        pytest.param(
+            lambda specs: _bands_changed(
+                specs, lambda spec: None if "_0612_" in spec.name else spec
+            ),
+            "districts with ACS age bands are not the districts of the current plan",
+            id="a-plan-district-with-no-band",
+        ),
+        pytest.param(
+            lambda specs: [*_bands_changed(specs, lambda spec: None), *_raw_bands()],
+            "is not nested in its state's Census age groups",
+            id="bands-that-were-not-nested",
+        ),
+        pytest.param(
+            lambda specs: _bands_changed(specs, _with_metadata(source_period="2023")),
+            "district age bands are of",
+            id="bands-of-another-year",
+        ),
+        pytest.param(
+            lambda specs: _bands_changed(
+                specs,
+                _with_metadata(
+                    **{target_nesting.RECORD_SET_SPEC_KEY: "census_acs.other.v1"}
+                ),
+            ),
+            "is of the record set",
+            id="bands-of-another-record-set",
+        ),
+        pytest.param(
+            lambda specs: _bands_changed(
+                specs,
+                lambda spec: (
+                    replace(spec, value=spec.value * 1.01)
+                    if "_0611_" in spec.name
+                    else spec
+                ),
+            ),
+            "outside its declared shift",
+            id="bands-that-do-not-sum-to-the-state-total",
+        ),
+    ],
+)
+def test_district_rows_that_are_not_their_nested_bands_are_refused(
+    change, refusal
+) -> None:
+    """The ruling of 15 December 2026 on microcosm#2036: a district's
+    population row is the sum of its ACS age bands as the district age tier
+    nests them in its state's age groups. A ladder without them is refused,
+    as are bands that are not nested, are off the plan or of another year or
+    record set: no district row falls back on the ladder's populations. The
+    bands of a state sum to its total, so the district bridge's factor is
+    one, and its bound is the closure tolerance."""
+
+    specs, ladder = _population_inputs()
+    with pytest.raises(ValueError, match=refusal):
+        fiscal_targets._nest_soi_levels(
+            TargetRegistry(change(specs), country="us"),
+            (),
+            crosswalk=CROSSWALK,
+            population_ladder=ladder,
+        )
+
+
+def test_a_district_whose_bands_skip_an_age_is_refused() -> None:
+    """A district's population row sums bands that cover every age once. The
+    district age tier checks the ages of a state's bands taken together, so a
+    district with no band of an age it covers in another district still
+    nests; its population row is refused."""
+
+    districts = {601: 400.0, 602: 600.0}
+    ages = [0.0, 50.0, math.inf]
+    specs = [
+        *us_population_tier.pep_age_rows(6, [700.0, 300.0], ages=ages),
+        *us_population_tier.district_age_bands(601, [150.0, 250.0], ages=ages),
+        *us_population_tier.district_age_bands(602, [550.0], ages=[0.0, 50.0]),
+    ]
+    nested, _receipt = target_nesting.nest_district_age_bands(
+        specs,
+        crosswalk=us_population_tier.crosswalk(districts),
+        state_record_set_spec_id=target_nesting.PEP_STATE_AGE_ESTIMATES[0][0],
+        district_record_set_spec_id=target_nesting.ACS_DISTRICT_AGE_BANDS_RECORD_SET[0],
+    )
+    with pytest.raises(ValueError, match="age bands of district 0602 of state 06"):
+        target_nesting.nest_soi_levels(
+            nested,
+            crosswalk=us_population_tier.crosswalk(districts),
+            population_ladder=target_nesting.LadderPopulations(
+                districts=districts, period="2020"
+            ),
+        )
+
+
+def test_a_district_row_is_the_sum_of_its_nested_age_bands() -> None:
+    """Candidate (a) of the ruling of 15 December 2026 on microcosm#2036: a
+    district's population row is the sum of its ACS age bands as they nest in
+    its state's age groups, so the row and its age rows agree and the
+    districts of a state sum to its total. Two districts with the same ACS
+    total and different ages take different rows: the row is not the
+    district's ACS share of the state's total (candidate (b))."""
+
+    # The bands that the population tier sums are the ones the compile makes.
+    assert target_nesting.ACS_DISTRICT_AGE_BANDS_RECORD_SET[0] == (
+        fiscal_targets.US_DISTRICT_AGE_BAND_RECORD_SET_SPEC_ID
+    )
+    districts = {601: 500.0, 602: 500.0}
+    ages = [0.0, 50.0, math.inf]
+    groups = [690.0, 380.0]
+    specs = [
+        *us_population_tier.pep_age_rows(6, groups, ages=ages),
+        *us_population_tier.district_age_bands(601, [400.0, 100.0], ages=ages),
+        *us_population_tier.district_age_bands(602, [200.0, 300.0], ages=ages),
+    ]
+    nested, _receipt = target_nesting.nest_district_age_bands(
+        specs,
+        crosswalk=us_population_tier.crosswalk(districts),
+        state_record_set_spec_id=target_nesting.PEP_STATE_AGE_ESTIMATES[0][0],
+        district_record_set_spec_id=target_nesting.ACS_DISTRICT_AGE_BANDS_RECORD_SET[0],
+    )
+    levels = target_nesting.nest_soi_levels(
+        nested,
+        crosswalk=us_population_tier.crosswalk(districts),
+        population_ladder=target_nesting.LadderPopulations(
+            districts=districts, period="2020"
+        ),
+    )
+    rows = {
+        spec.metadata["congressional_district_geoid"]: spec
+        for spec in levels.added
+        if spec.metadata.get("geography_level") == "congressional_district"
+    }
+    # Ages 0 to 50: 690 people over 600 in the bands; 50 and over: 380 over 400.
+    expected = {
+        "0601": 400.0 * 690 / 600 + 100.0 * 380 / 400,
+        "0602": 200.0 * 690 / 600 + 300.0 * 380 / 400,
+    }
+    for code, value in expected.items():
+        assert rows[code].value == pytest.approx(value, rel=1e-12)
+        bands = [
+            spec.value
+            for spec in levels.specs
+            if spec.metadata.get("congressional_district_geoid") == code
+            and spec.metadata.get("target_role") == target_nesting.POPULATION_AGE_ROLE
+        ]
+        assert rows[code].value == pytest.approx(math.fsum(bands), rel=1e-12)
+        assert float(rows[code].metadata["cross_grain_factor"]) == pytest.approx(
+            1.0, abs=1e-12
+        )
+        assert rows[code].metadata["share_source_period"] == "2024"
+        assert rows[code].source == (
+            "US Census Bureau 2024 ACS 1-year age bands (S0101), district: the sum "
+            "of its age rows, nested in the state's Vintage 2025 age groups"
+        )
+    assert math.fsum(row.value for row in rows.values()) == pytest.approx(1070.0)
+    # Candidate (b), the ACS share of the state's total, would give each 535.
+    assert rows["0601"].value == pytest.approx(555.0)
+    assert rows["0602"].value == pytest.approx(515.0)
+    receipt = levels.population
+    assert receipt["district_rows"] == {
+        "source": target_nesting.ACS_DISTRICT_AGE_BANDS,
+        "record_set_spec_id": target_nesting.ACS_DISTRICT_AGE_BANDS_RECORD_SET[0],
+        "source_period": "2024",
+        "bands": 4,
+    }
+    assert receipt["county_factor"] is None
+    (block,) = receipt["blocks"]
+    assert block["district_acs_sum"] == pytest.approx(1000.0)
+    assert block["district_sum"] == pytest.approx(1070.0)
 
 
 def test_each_state_total_is_of_the_newest_estimate_that_the_compile_holds() -> None:
@@ -1216,8 +1433,10 @@ def test_each_state_total_is_of_the_newest_estimate_that_the_compile_holds() -> 
     Vintage 2024 five-year groups, microcosm#1528). Each state's total is the
     sum of its age rows of the newest declared estimate that the compile
     holds, whatever the other estimates' rows are, and the population rows'
-    sources name that estimate. An age row of a record set that no estimate
-    names is refused."""
+    sources name that estimate. The districts' ACS age bands nest in that
+    estimate's groups (microcosm#2036), which every state has, as the Census
+    tables do. An age row of a record set that no estimate names is
+    refused."""
 
     pytest.importorskip("hypothesis")
     from hypothesis import given, settings
@@ -1227,7 +1446,15 @@ def test_each_state_total_is_of_the_newest_estimate_that_the_compile_holds() -> 
     # The newest estimate is the record set that the age clause selects.
     assert estimates[0][0] == fiscal_targets.US_STATE_AGE_BAND_RECORD_SET_SPEC_ID
     codes = tuple(STATE_VALUES)
-    bands = st.lists(st.floats(min_value=1.0, max_value=4e7), min_size=1, max_size=4)
+    counts = st.floats(min_value=1.0, max_value=4e7)
+    # The states of an estimate share its age groups.
+    by_state = st.integers(min_value=1, max_value=4).flatmap(
+        lambda groups: st.lists(
+            st.lists(counts, min_size=groups, max_size=groups),
+            min_size=len(codes),
+            max_size=len(codes),
+        )
+    )
     each = {"min_size": len(estimates), "max_size": len(estimates)}
 
     def age_rows(record_set: str, code: str, values) -> list[TargetSpec]:
@@ -1241,9 +1468,7 @@ def test_each_state_total_is_of_the_newest_estimate_that_the_compile_holds() -> 
     @settings(max_examples=50, deadline=None)
     @given(
         held=st.lists(st.booleans(), **each).filter(any),
-        values=st.lists(
-            st.lists(bands, min_size=len(codes), max_size=len(codes)), **each
-        ),
+        values=st.lists(by_state, **each),
     )
     def check(held, values):
         specs = [
@@ -1264,13 +1489,19 @@ def test_each_state_total_is_of_the_newest_estimate_that_the_compile_holds() -> 
             assert total.total == pytest.approx(math.fsum(state_values), rel=1e-12)
             assert (total.estimate, total.record_set_spec_id) == (name, record_set)
             assert total.age_rows == len(state_values)
+        ladder = _ladder({code: totals[int(code)].total for code in codes})
+        # The district age bands nest in the newest estimate's age rows, which
+        # the state totals sum (microcosm#2036).
+        nested = us_population_tier.with_nested_district_bands(
+            [*_registry(), *specs],
+            ladder.districts,
+            state_record_set_spec_id=record_set,
+        )
         made = fiscal_targets._nest_soi_levels(
-            TargetRegistry([*_registry(), *specs], country="us"),
+            TargetRegistry(nested, country="us"),
             (),
             crosswalk=CROSSWALK,
-            population_ladder=_ladder(
-                {code: totals[int(code)].total for code in codes}
-            ),
+            population_ladder=ladder,
         ).specs
         population = [
             spec
@@ -1279,7 +1510,7 @@ def test_each_state_total_is_of_the_newest_estimate_that_the_compile_holds() -> 
         ]
         assert len(population) == len(codes) + len(DISTRICT_CODES)
         for spec in population:
-            assert f"{name} population estimate" in spec.source, spec.source
+            assert name in spec.source, spec.source
             assert not any(
                 other in spec.source for _set, other in estimates if other != name
             ), spec.source
@@ -1690,6 +1921,9 @@ PINNED_PAIRS = {
     "limited_state_local_taxes_returns": (1.013272, 0.9989),
     "real_estate_taxes_amount": (1.008324, 0.9989),
     "real_estate_taxes_claims": (1.015693, 0.9992),
+    # The returns with itemized deductions under the number of returns of
+    # Table 2.1 (microcosm#1731).
+    "itemized_deductions_returns": (1.011093, 0.9982),
     # Rows 1 and 2 of microcosm#1760: capital gains under Table 1.4 (a concept
     # bridge) and taxable interest under Table 1.4 since the re-pin to
     # Chronicle 00151520 (under Table 4.3, through a universe bridge, before).
@@ -1704,21 +1938,28 @@ PINNED_PAIRS = {
     "qualified_dividends_amount": (1.016817, 0.9860),
     "qualified_dividends_returns": (1.008888, 0.9923),
     "taxable_income_returns": (1.004484, 0.9957),
+    # Tax-exempt interest: the Table 1.4 rows of chronicle#474 hold the level
+    # since the re-pin to Chronicle b3e7b412 (microcosm#2147).
+    "tax_exempt_interest_amount": (1.025135, 0.9956),
+    "tax_exempt_interest_returns": (1.022227, 0.9949),
     # The earned income credit under Table 2.5 (fix 3 of microcosm#1760): one
     # concept that Chronicle names with two ids.
     "eitc_amount": (1.019440, 0.9996),
     "eitc_claims": (1.021604, 0.9995),
 }
 #: The district rows of each paired measure that the district file binds:
-#: eleven of the fourteen of microcosm#1243 (wages and taxable income are
-#: deferred there), the two charitable measures (SALT and real estate taxes
-#: are deferred), capital gains, taxable interest, the count of returns
-#: with the earned income credit (the file gives no amount), and the four
-#: dividend measures (since the re-pin to Chronicle 00151520). Each has 429
-#: rows: 436 districts less the seven of the states that are at-large on the
-#: source plan, the 118th Congress's since the move to tax year 2023. The capital
-#: gains amount has 421: its rows in Arkansas and Iowa (four districts each)
-#: are out of the band and do not bind.
+#: the fourteen of microcosm#1243, the six charitable, SALT and real estate
+#: taxes measures, capital gains, taxable interest, the count of returns
+#: with the earned income credit (the file gives no amount), the four
+#: dividend measures (since the re-pin to Chronicle 00151520), the returns
+#: with taxable income, the returns with itemized deductions (since
+#: microcosm#1731), and tax-exempt interest (since the re-pin to Chronicle
+#: b3e7b412, microcosm#2147). Until microcosm#1731 the compile deferred the district
+#: rows of wages, taxable income, SALT and real estate taxes. Each
+#: has 429 rows: 436 districts less the seven of the states that are at-large
+#: on the source plan, the 118th Congress's since the move to tax year 2023.
+#: The capital gains amount has 421: its rows in Arkansas and Iowa (four
+#: districts each) are out of the band and do not bind.
 PINNED_DISTRICT_ROWS = dict.fromkeys(
     (
         "adjusted_gross_income",
@@ -1732,6 +1973,14 @@ PINNED_DISTRICT_ROWS = dict.fromkeys(
         "unemployment_compensation_amount",
         "unemployment_compensation_returns",
         "itemized_deductions_amount",
+        "wages_salaries_amount",
+        "wages_salaries_returns",
+        "taxable_income_amount",
+        "taxable_income_returns",
+        "limited_state_local_taxes_amount",
+        "limited_state_local_taxes_returns",
+        "real_estate_taxes_amount",
+        "real_estate_taxes_claims",
         "charitable_returns",
         "charitable_amount",
         "net_capital_gains_returns",
@@ -1742,12 +1991,15 @@ PINNED_DISTRICT_ROWS = dict.fromkeys(
         "ordinary_dividends_returns",
         "qualified_dividends_amount",
         "qualified_dividends_returns",
+        "itemized_deductions_returns",
+        "tax_exempt_interest_amount",
+        "tax_exempt_interest_returns",
     ),
     429,
 ) | {"net_capital_gains_amount": 421}
 
 
-def test_the_pinned_feed_nests_the_thirty_one_pairs() -> None:
+def test_the_pinned_feed_nests_the_thirty_four_pairs() -> None:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
         pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned feed")
@@ -1777,6 +2029,7 @@ def test_the_pinned_feed_nests_the_thirty_one_pairs() -> None:
     nesting = us_national_soi_nesting()
     assert {pair.lower_measure for pair in nesting.pairs} == set(PINNED_PAIRS)
     district_rows: dict[str, int] = {}
+    class_rows: Counter = Counter()
     for pair in nesting.pairs:
         rows = [
             spec
@@ -1822,6 +2075,15 @@ def test_the_pinned_feed_nests_the_thirty_one_pairs() -> None:
                 and metadata.get("source_measure_id") == pair.lower_measure
             ):
                 continue
+            # A row of the district file's AGI classes nests in its state's
+            # bands of the class, not in the state's all-returns row
+            # (microcosm#1731, test_us_target_nesting_district_agi_classes.py).
+            if (
+                str(metadata.get("agi_lower_bound", "-inf")),
+                str(metadata.get("agi_upper_bound", "inf")),
+            ) != ("-inf", "inf"):
+                class_rows[pair.lower_measure] += 1
+                continue
             district_rows[pair.lower_measure] = (
                 district_rows.get(pair.lower_measure, 0) + 1
             )
@@ -1831,6 +2093,8 @@ def test_the_pinned_feed_nests_the_thirty_one_pairs() -> None:
             for key in ("uprating_index", "uprating_to_period", "aging_factor"):
                 assert metadata[key] == state.metadata[key], (spec.name, key)
     assert district_rows == PINNED_DISTRICT_ROWS
+    # The three classes from $100,000 up, in the 429 districts (microcosm#1731).
+    assert class_rows == {"adjusted_gross_income": 3 * 429, "return_count": 3 * 429}
     # No Historic Table 2 US total of a paired measure is left, nor the copy
     # that a pair retires with it.
     retired_families = {

@@ -276,6 +276,13 @@ def test_county_holdout_is_deterministic_order_independent_and_nested(
     for record in original:
         by_parent.setdefault(record["cross_grain_parent"], set()).add(record["role"])
     assert all(len(values) == 1 for values in by_parent.values())
+    # The declared cap holds at most one family of a state (microcosm#1982).
+    for rows in (original, larger):
+        held_units = {
+            record["holdout_unit"] for record in rows if record["role"] == "holdout"
+        }
+        states = [unit.split("|")[0] for unit in held_units]
+        assert len(states) == len(set(states))
 
 
 @_SETTINGS

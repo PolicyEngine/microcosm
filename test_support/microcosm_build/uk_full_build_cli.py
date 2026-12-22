@@ -29,13 +29,9 @@ from microcosm.build.gates import GateResult
 from microcosm.build.logbook import LOGBOOK_ROW_FIELDS, load_spool_rows
 from microcosm.build.logbook_adoption import local_artifact_reference
 from microcosm.build.uk_runtime import full_build_cli as cli
-from microcosm.build.uk_runtime.calibration_run import UK_LOCAL_GATE_SCOPE
 from microcosm.build.uk_runtime.dataset_size import uk_size_search_bracket
 from microcosm.build.uk_runtime.full_certification import FULL_CERTIFICATION_TYPE
-from microcosm.build.uk_runtime.full_gates import (
-    classify_full_gate_outcomes,
-    uk_full_gate_manifest,
-)
+from microcosm.build.uk_runtime.full_gates import uk_full_gate_manifest
 from microcosm.build.uk_runtime.geography_first_roster import (
     GEOGRAPHY_FIRST_OPERATIONS,
     GEOGRAPHY_FIRST_STAGES,
@@ -417,6 +413,9 @@ def arguments(
     preparation would both accept them; the Ledger pins are synthetic
     because these tests never compile targets. ``staging=None`` passes no
     staging switch at all, which is the remote (``local_and_remote``) mode.
+    The stand-in spine has no WAS stage, so a dense request allows a build
+    without the household land leaf (microcosm#1521); the national role
+    refuses that leave, so it never gets it.
     """
     spine = tmp_path / "spine.h5"
     ladder = tmp_path / "ladder.npz"
@@ -424,6 +423,7 @@ def arguments(
         [
             "--release-role",
             role,
+            *(("--allow-no-household-land",) if role == "dense" else ()),
             "--input-h5",
             str(spine),
             "--input-sha256",
@@ -527,44 +527,52 @@ def failure_lines(failed) -> dict[str, str]:
 AREA_SUPPORT_DETAILS: dict | None = None
 
 
-def gate_payload(phase, failed=None, release_candidate=False):
+def gate_payload(step, failed=None, release_candidate=False):
+    """A full check document of ``step``: one stage report per stage."""
+    from microcosm.build.uk_runtime.graph_terminal import (
+        _full_gate_enforcement,
+        full_gate_step_stages,
+    )
+
     gates = uk_full_gate_manifest(SELECTION)
     lines = failure_lines(failed)
-    report = GatePhaseReport(
-        phase,
-        tuple(
-            GateOutcome(
-                entry,
-                GateStatus.FAILED if entry.id in lines else GateStatus.PASSED,
-                GateResult(
-                    name=entry.id,
-                    passed=entry.id not in lines,
-                    details=(
-                        dict(AREA_SUPPORT_DETAILS)
-                        if entry.id == "uk_local_area_support"
-                        and AREA_SUPPORT_DETAILS is not None
-                        else {}
+    reports = tuple(
+        GatePhaseReport(
+            stage,
+            tuple(
+                GateOutcome(
+                    entry,
+                    GateStatus.FAILED if entry.id in lines else GateStatus.PASSED,
+                    GateResult(
+                        name=entry.id,
+                        passed=entry.id not in lines,
+                        details=(
+                            dict(AREA_SUPPORT_DETAILS)
+                            if entry.id == "uk_local_area_support"
+                            and AREA_SUPPORT_DETAILS is not None
+                            else {}
+                        ),
+                        failures=(lines[entry.id],) if entry.id in lines else (),
                     ),
-                    failures=(lines[entry.id],) if entry.id in lines else (),
-                ),
-            )
-            for entry in gates.gates
-            if entry.phase == phase
-        ),
-    )
-    return canonical_json(
-        {
-            "schema_version": 1,
-            "kind": "uk_full_gate_report",
-            "selection_receipt": SELECTION,
-            "sample_fraction": 1.0,
-            "release_candidate": bool(release_candidate),
-            "report": gate_phase_report_payload(report, gates=gates),
-            "enforcement": classify_full_gate_outcomes(
-                report, sample_fraction=1.0, release_candidate=bool(release_candidate)
+                )
+                for entry in gates.gates
+                if entry.phase == stage
             ),
-        }
+        )
+        for stage in full_gate_step_stages(gates, step)
     )
+    document = {
+        "schema_version": 2,
+        "kind": "uk_full_gate_report",
+        "selection_receipt": SELECTION,
+        "sample_fraction": 1.0,
+        "release_candidate": bool(release_candidate),
+        "stage_reports": [
+            gate_phase_report_payload(report, gates=gates) for report in reports
+        ],
+    }
+    document["enforcement"] = _full_gate_enforcement(document, reports, step=step)
+    return canonical_json(document)
 
 
 LADDER_TARGET = "ons.census.households@E14000001"
@@ -877,7 +885,7 @@ class Evidence(KernelBase):
                 release_candidate=bool(context.params.get("release_candidate")),
             )
         }
-        if phase == "terminal":
+        if phase == "end":
             artifacts.update(
                 calibration_diagnostics=diagnostics_payload(
                     rotated_holdout=bool(context.params.get("rotated_holdout"))
@@ -1151,7 +1159,7 @@ def prepared(
             "uk.full.gates.calibrated",
             Evidence.ref,
             population=root.id,
-            params={"phase": "terminal", "failed": failed, **posture, **rotation},
+            params={"phase": "end", "failed": failed, **posture, **rotation},
             artifact_outputs=(
                 ArtifactOutput("gate_report", FULL_GATE_REPORT_TYPE),
                 ArtifactOutput("calibration_diagnostics", FULL_DIAGNOSTICS_TYPE),

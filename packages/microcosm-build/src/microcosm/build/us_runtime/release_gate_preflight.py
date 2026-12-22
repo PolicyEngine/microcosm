@@ -25,19 +25,20 @@ Five checks, each mirroring a live release gate but evaluated pre-solve:
    measure is engine-derived (needs a microsim materialization pass) are marked
    explicitly as *not statically checkable* rather than silently passed.
 
-3. **Export-mass parity risk** — for every column the export-mass parity gate
-   checks, the pool mass at *base* weights against the reference band
-   (``reference ± relative_tolerance``, honoring the release tool's
-   ``US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS`` register and the
-   ``minimum_reference_total`` floor). A column already outside its band at base
-   weights is an AT-RISK signal: the solve optimizes the target surface, not
-   this untargeted column, so a pre-solve out-of-band mass usually stays out.
-   The band math is reused verbatim via
-   :func:`microcosm.build.gates.input_mass_parity_gate`, and the pool reads
-   Schedule E line 32 as the gate's candidate does
-   (:func:`microcosm.build.us_runtime.input_mass.us_line_32_on_reference_terms`).
-   When the pool's ``partnership_income`` counts both columns, the check's
-   details name them, as the gate's do.
+3. **Export-mass parity risk** — the release's export input-mass check, run
+   with the pool at *base* weights as its candidate, against the run's
+   current-build reference record (microcosm#2088), at the values
+   ``us/checks.json`` pins and on the receipts the US register holds for that
+   build. A column the check fails at base weights is an AT-RISK signal: the
+   solve optimizes the target surface, not this untargeted column, so a
+   pre-solve failure usually stays. The check is the gate itself
+   (:func:`microcosm.build.us_runtime.input_mass_reference.us_current_build_input_mass_parity_gate`),
+   so each column's class comes from the gate's drift table and this check
+   keeps no band arithmetic of its own. The gate compares Schedule E line 32,
+   the pension split and the summed columns on its declared terms
+   (:data:`microcosm.build.us_runtime.input_mass.US_INPUT_MASS_TERMS`). When a
+   pool column counts more than one column, the check's details name them, as
+   the gate's do.
 
 4. **Smoke-probe support audit** — for every reform-coverage probe, for every
    ``binding_inputs`` leaf: pool nonzero support, *selected* nonzero support
@@ -90,28 +91,33 @@ from __future__ import annotations
 import hashlib
 import sys
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from microcosm.build.gates import input_mass_parity_gate
+from microcosm.build.gates import GateResult
+from microcosm.build.input_mass_policy import INPUT_MASS_FAILING_CLASSES
 from microcosm.build.us_runtime.h5_io import (
     identify_us_multispine_pool_manifest,
     load_authenticated_us_multispine_pool_for_release,
     require_authenticated_us_multispine_pool_h5,
     us_multispine_pool_release_receipt,
 )
-from microcosm.build.us_runtime.input_mass import (
-    US_LINE_32_COLUMNS,
-    US_PENSION_SPLIT_PAIRS,
-    us_input_mass_totals,
-    us_line_32_carriers,
-    us_line_32_counts_both,
-    us_line_32_on_reference_terms,
-    us_pension_counts_both,
+from microcosm.build.us_runtime.input_mass import us_input_mass_totals
+from microcosm.build.us_runtime.input_mass_reference import (
+    US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP,
+    US_EXPORT_INPUT_MASS_MINIMUM_REFERENCE_TOTAL,
+    US_EXPORT_INPUT_MASS_RELATIVE_TOLERANCE,
+    USReviewedExclusion,
+    load_us_input_mass_reference,
+    us_current_build_input_mass_parity_gate,
+    us_export_input_mass_policy,
+    us_input_mass_reviewed_exclusions,
+    us_term_carriers,
+    us_totals_on_terms,
 )
 from microcosm.build.us_runtime.puf_capital_gains_tail import (
     assert_puf_capital_gains_tail_survives_selection,
@@ -172,11 +178,6 @@ _MIN_SELECTED_RECORDS = 5
 #: materially-signed columns are eligible for the sign-contradiction check, so a
 #: one-signed deduction leaf (e.g. a refund amount) is never a false positive.
 _CANCELLATION_LEG_RATIO = 0.15
-
-#: The export-mass parity gate defaults, matching the release tool CLI
-#: (``--input-mass-relative-tolerance`` / ``--input-mass-minimum-reference-total``).
-_DEFAULT_RELATIVE_TOLERANCE = 0.5
-_DEFAULT_MINIMUM_REFERENCE_TOTAL = 1e9
 
 _STATUS_RANK = {"PASS": 0, "SKIPPED": 0, "AT_RISK": 1, "FAIL": 2}
 
@@ -621,86 +622,70 @@ class _SkippedLike:
 
 
 def check_export_mass_parity_risk(
+    gate: GateResult,
     pool_totals: Mapping[str, float],
     reference_totals: Mapping[str, float],
     *,
-    relative_tolerance: float = _DEFAULT_RELATIVE_TOLERANCE,
-    minimum_reference_total: float = _DEFAULT_MINIMUM_REFERENCE_TOTAL,
-    reviewed_exclusions: Mapping[str, str] | None = None,
+    relative_tolerance: float = US_EXPORT_INPUT_MASS_RELATIVE_TOLERANCE,
+    minimum_reference_total: float = US_EXPORT_INPUT_MASS_MINIMUM_REFERENCE_TOTAL,
+    maximum_relative_drop: float = US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP,
 ) -> CheckResult:
-    """Pool mass at base weights vs the export-mass reference band.
+    """Pool mass at base weights against the export check's current build.
 
-    Runs the release export-mass parity gate's *own* band math
-    (:func:`microcosm.build.gates.input_mass_parity_gate`) with the pre-solve pool
-    totals as the candidate. A column outside its ``reference ± tolerance`` band
-    at base weights is AT-RISK — the solve targets the calibration surface, not
-    this untargeted column, so a pre-solve out-of-band mass is unlikely to land
-    in-band. Columns in ``reviewed_exclusions`` are reported as excluded and
-    never escalate (they are the documented, base-rebuild-tracked drifts).
+    Pass in the release's export input-mass check run with the pre-solve pool
+    as candidate, against the run's reference record, and both sides' totals
+    on the check's terms (:func:`~microcosm.build.us_runtime.input_mass_reference.us_totals_on_terms`).
+    The gate's drift table is the authority on each column's class, so this
+    check keeps no band arithmetic of its own (microcosm#2088). A column the
+    gate fails at base weights (absent, zero, out of band, or a drop past the
+    limit) is AT-RISK: the solve targets the calibration surface, not this
+    untargeted column, so a pre-solve failure is unlikely to clear. Columns a
+    receipt excludes are reported as excluded and never escalate.
     """
-    reviewed_exclusions = dict(reviewed_exclusions or {})
-    gate = input_mass_parity_gate(
-        pool_totals,
-        reference_totals,
-        candidate_name="base_pool_at_base_weights",
-        reference_name="export_mass_reference",
-        relative_tolerance=relative_tolerance,
-        minimum_reference_total=minimum_reference_total,
-        reviewed_exclusions=reviewed_exclusions,
-    )
-
-    # gate.failures name the checked columns whose pre-solve pool mass is out of
-    # band. Pre-solve these are risks, not release failures.
-    out_of_band = {failure.split(":", 1)[0] for failure in gate.failures}
-
+    classes = {str(row["column"]): row for row in gate.details.get("drift_table", ())}
     rows: list[dict[str, Any]] = []
     at_risks: list[str] = []
-    in_band = 0
-    below_floor = 0
-    excluded = 0
-    for name in sorted(reference_totals):
+    counted = {"in_band": 0, "excluded": 0, "below_reference_floor": 0}
+    for name in sorted(classes):
+        column_class = classes[name]["class"]
+        if column_class == "candidate_only":
+            continue
+        drift = classes[name]["drift"]
         reference = float(reference_totals[name])
-        pool = float(pool_totals.get(name, 0.0))
-        drift = (
-            (pool - reference) / abs(reference) if reference != 0.0 else float("inf")
-        )
-        low = reference - relative_tolerance * abs(reference)
-        high = reference + relative_tolerance * abs(reference)
-        if abs(reference) <= minimum_reference_total:
-            verdict = "below_reference_floor"
-            below_floor += 1
-        elif name in reviewed_exclusions:
-            verdict = "excluded"
-            excluded += 1
-        elif name in out_of_band:
+        pool = pool_totals.get(name)
+        if column_class in ("below_reference_floor", "excluded", "in_band"):
+            verdict = column_class
+            counted[column_class] += 1
+        elif column_class in INPUT_MASS_FAILING_CLASSES:
             verdict = "out_of_band_at_base_weights"
+            shown = "absent" if pool is None else f"{pool:,.0f}"
             at_risks.append(
-                f"{name}: pool mass {pool:,.0f} at base weights is outside the "
-                f"band [{low:,.0f}, {high:,.0f}] (reference {reference:,.0f}, "
-                f"drift {drift:+.1%}); confirm the calibration surface targets "
-                "this column — a targeted column is lifted into band by the "
-                "solve, an untargeted one fails the export-mass parity gate "
-                "(the rental_income/microcosm#432 class)."
+                f"{name}: pool mass {shown} at base weights fails the export "
+                f"check ({column_class}; reference {reference:,.0f}"
+                + ("" if drift is None else f", drift {drift:+.1%}")
+                + "); confirm the calibration surface targets this column — a "
+                "targeted column is lifted into band by the solve, an untargeted "
+                "one fails the export-mass parity gate (the "
+                "rental_income/microcosm#432 class)."
             )
         else:
-            verdict = "in_band"
-            in_band += 1
+            verdict = column_class
         rows.append(
             {
                 "column": name,
                 "reference_mass": reference,
                 "pool_mass_at_base_weights": pool,
-                "band_low": low,
-                "band_high": high,
                 "drift": drift,
+                "class": column_class,
                 "verdict": verdict,
             }
         )
 
     status: PreflightStatus = "AT_RISK" if at_risks else "PASS"
     summary = (
-        f"{len(at_risks)} column(s) out of band at base weights, {in_band} "
-        f"in-band, {excluded} excluded, {below_floor} below reference floor"
+        f"{len(at_risks)} column(s) failing at base weights, "
+        f"{counted['in_band']} in-band, {counted['excluded']} excluded, "
+        f"{counted['below_reference_floor']} below reference floor"
     )
     return CheckResult(
         name="export_mass_parity_risk",
@@ -711,10 +696,18 @@ def check_export_mass_parity_risk(
         details={
             "relative_tolerance": float(relative_tolerance),
             "minimum_reference_total": float(minimum_reference_total),
-            "in_band": in_band,
+            "maximum_relative_drop": float(maximum_relative_drop),
+            "in_band": counted["in_band"],
             "out_of_band_at_base_weights": len(at_risks),
-            "excluded": excluded,
-            "below_reference_floor": below_floor,
+            "excluded": counted["excluded"],
+            "below_reference_floor": counted["below_reference_floor"],
+            # A row whose mass measures more than one column (a sum, Schedule E
+            # line 32, pensions) is named here, as in the gate's details.
+            **{
+                str(key): list(value)
+                for key, value in gate.details.items()
+                if str(key).endswith("_counts")
+            },
         },
     )
 
@@ -904,8 +897,8 @@ def _release_tool_module() -> Any:
     """Import ``build_us_fiscal_refresh_release`` (the release tool) by locating
     the repo ``tools/`` directory relative to this file.
 
-    Keeps the export-mass register and the engine input-variable surface single-
-    sourced in the release tool — this preflight never re-declares them.
+    Keeps the engine input-variable surface single-sourced in the release
+    tool — this preflight never re-declares it.
     """
     repo_root = Path(__file__).resolve()
     for parent in repo_root.parents:
@@ -918,8 +911,7 @@ def _release_tool_module() -> Any:
             return release
     raise ModuleNotFoundError(
         "Could not locate tools/build_us_fiscal_refresh_release.py to reuse the "
-        "export-mass register; pass engine_input_variables and "
-        "export_mass_reviewed_exclusions explicitly."
+        "engine input-variable surface; pass engine_input_variables explicitly."
     )
 
 
@@ -984,24 +976,24 @@ def run_preflight(
     base_h5: str | Path,
     selection_source_manifest: str | Path | None = None,
     new_lineage: bool = False,
-    export_input_mass_reference_h5: str | Path | None = None,
+    export_input_mass_reference_record: str | Path | None = None,
     ledger_facts: str | Path | None = None,
     ledger_facts_sha256: str | None = None,
     congressional_district_vintage_crosswalk: str | Path | None = None,
     target_period: int | str = 2024,
-    relative_tolerance: float = _DEFAULT_RELATIVE_TOLERANCE,
-    minimum_reference_total: float = _DEFAULT_MINIMUM_REFERENCE_TOTAL,
     probes: Iterable[ReformCoverageProbe] | None = None,
     engine_input_variables: Sequence[str] | None = None,
-    export_mass_reviewed_exclusions: Mapping[str, str] | None = None,
+    export_mass_reviewed_exclusions: Mapping[str, USReviewedExclusion] | None = None,
     allow_gate_failed_base_pool: bool = False,
     max_reported_spm_units: int = _MAX_REPORTED_SPM_UNITS,
 ) -> PreflightReport:
     """Load the real artifacts and run every preflight check (no solve).
 
-    Read-only against ``base_h5`` / ``export_input_mass_reference_h5``. The
-    export-mass register and engine input-variable surface default to the
-    release tool's own definitions (single-sourced, never re-declared here).
+    Read-only against ``base_h5`` / ``export_input_mass_reference_record``.
+    The engine input-variable surface defaults to the release tool's own
+    definition, and the export check's receipts to those the US register holds
+    for the record's build (single-sourced, never re-declared here). The
+    export check's values are the ones ``us/checks.json`` pins.
 
     Exactly one of ``selection_source_manifest`` and ``new_lineage`` must be
     given. ``new_lineage=True`` is the explicit opt-in for a release built on a
@@ -1010,7 +1002,6 @@ def run_preflight(
     :func:`check_capital_gains_tail_presence`, and checks 2-5 run unchanged on
     the whole base, which is what a no-selection release calibrates.
     """
-    from microcosm.build.us_runtime.l0_refit_export import load_us_frame
 
     if new_lineage and selection_source_manifest is not None:
         raise ValueError(
@@ -1087,54 +1078,37 @@ def run_preflight(
             )
         )
 
-    # Check 3: export-mass parity risk (requires a reference H5).
-    if export_input_mass_reference_h5 is not None:
-        if engine_input_variables is None or export_mass_reviewed_exclusions is None:
-            release = _release_tool_module()
-            if engine_input_variables is None:
-                engine_input_variables = release._engine_input_variables()
-            if export_mass_reviewed_exclusions is None:
-                export_mass_reviewed_exclusions = (
-                    release.US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS
-                )
-        reference_frame = load_us_frame(Path(export_input_mass_reference_h5))
-        reference_totals = us_input_mass_totals(
-            reference_frame, columns=engine_input_variables
-        )
-        base_totals = us_input_mass_totals(base_frame, columns=engine_input_variables)
-        carriers = us_line_32_carriers(base_frame, reference_frame)
-        mass_check = check_export_mass_parity_risk(
-            us_line_32_on_reference_terms(base_totals, reference_totals, carriers),
-            reference_totals,
-            relative_tolerance=relative_tolerance,
-            minimum_reference_total=minimum_reference_total,
-            reviewed_exclusions=export_mass_reviewed_exclusions,
-        )
-        extra_details: dict[str, Any] = {}
-        if us_line_32_counts_both(base_totals, reference_totals, carriers):
-            extra_details["partnership_income_counts"] = list(US_LINE_32_COLUMNS)
-        for pair in US_PENSION_SPLIT_PAIRS:
-            private_col, _ = pair
-            if us_pension_counts_both(
-                base_totals, reference_totals, carriers, pair=pair
-            ):
-                extra_details[f"{private_col}_counts"] = list(pair)
-        if extra_details:
-            mass_check = replace(
-                mass_check,
-                details={
-                    **mass_check.details,
-                    **extra_details,
-                },
+    # Check 3: export-mass parity risk (requires the reference record).
+    if export_input_mass_reference_record is not None:
+        if engine_input_variables is None:
+            engine_input_variables = _release_tool_module()._engine_input_variables()
+        reference = load_us_input_mass_reference(export_input_mass_reference_record)
+        if export_mass_reviewed_exclusions is None:
+            export_mass_reviewed_exclusions = us_input_mass_reviewed_exclusions(
+                str(reference.label)
             )
-        checks.append(mass_check)
+        base_totals = us_input_mass_totals(base_frame, columns=engine_input_variables)
+        carriers = us_term_carriers(base_frame, reference)
+        gate = us_current_build_input_mass_parity_gate(
+            base_totals,
+            reference,
+            term_carriers=carriers,
+            policy=us_export_input_mass_policy(export_mass_reviewed_exclusions),
+            candidate_name="base_pool_at_base_weights",
+        )
+        pool_on_terms, reference_on_terms = us_totals_on_terms(
+            base_totals, reference, term_carriers=carriers
+        )
+        checks.append(
+            check_export_mass_parity_risk(gate, pool_on_terms, reference_on_terms)
+        )
     else:
         checks.append(
             CheckResult(
                 name="export_mass_parity_risk",
                 status="SKIPPED",
-                summary="no --export-input-mass-reference-h5 provided",
-                details={"reason": "reference_h5_not_provided"},
+                summary="no --export-input-mass-reference-record provided",
+                details={"reason": "reference_record_not_provided"},
             )
         )
 
@@ -1201,9 +1175,9 @@ def run_preflight(
             if new_lineage
             else {}
         ),
-        "export_input_mass_reference_h5": (
-            str(export_input_mass_reference_h5)
-            if export_input_mass_reference_h5 is not None
+        "export_input_mass_reference_record": (
+            str(export_input_mass_reference_record)
+            if export_input_mass_reference_record is not None
             else None
         ),
         "ledger_facts": str(ledger_facts) if ledger_facts is not None else None,
@@ -1220,8 +1194,9 @@ def run_preflight(
             else {}
         ),
         "target_period": target_period,
-        "relative_tolerance": float(relative_tolerance),
-        "minimum_reference_total": float(minimum_reference_total),
+        "relative_tolerance": float(US_EXPORT_INPUT_MASS_RELATIVE_TOLERANCE),
+        "minimum_reference_total": float(US_EXPORT_INPUT_MASS_MINIMUM_REFERENCE_TOTAL),
+        "maximum_relative_drop": float(US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP),
         "max_reported_spm_units": int(max_reported_spm_units),
     }
     return PreflightReport(

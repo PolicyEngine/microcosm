@@ -6,7 +6,7 @@
     "repository": "TheAxiomFoundation/rulespec-be",
     "commit": "632e1da1110ba881c68165e0cd3c2287b5b8ab08"
   },
-  "selection": "The twelve modules that be/axiom_rules_bindings.json binds, copied byte for byte from the pinned commit, with the repository's LICENSE and NOTICE.",
+  "selection": "The eleven modules that be/axiom_rules_bindings.json binds, and the federal regional router (be/statutes/family_benefits/regional_routing.yaml), which it doesn't bind, copied byte for byte from the pinned commit, with the repository's LICENSE and NOTICE.",
   "members": [
     "LICENSE",
     "NOTICE",
@@ -24,5 +24,5 @@
     "be/statutes/family_benefits/regional_routing.yaml"
   ],
   "licence": "The encodings are CC BY 4.0, as the archive's LICENSE and NOTICE state, not MIT like this repository.",
-  "integrity": "be/axiom_rules_bindings.json records each module's SHA-256 at the pinned commit, and the bindings loader refuses a module whose bytes differ."
+  "integrity": "be/axiom_rules_bindings.json records each bound module's SHA-256 at the pinned commit, and the bindings loader refuses a module whose bytes differ."
 }

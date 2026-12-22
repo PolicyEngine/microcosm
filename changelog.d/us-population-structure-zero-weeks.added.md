@@ -1,0 +1,1 @@
+Report the share of adults aged 18–59 who worked zero weeks last year in one-person and multi-person SPM units in `us_population_structure_holdout.json`. The report uses final household weights, counts unknown work status separately and identifies visible SPM ID fallbacks. This check has no effect on calibration or release decisions.

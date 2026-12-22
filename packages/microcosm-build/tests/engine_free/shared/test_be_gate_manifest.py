@@ -1,4 +1,4 @@
-"""Belgium's gates.json against the transport gate registry.
+"""Belgium's checks.json against the transport gate registry.
 
 Belgium's transport graph declares a terminal ``gates.battery@1`` node.
 These tests run the battery's parameter validators on the packaged manifest.
@@ -12,6 +12,7 @@ import json
 
 import pytest
 
+from microcosm.build.check_registry import shared_check_bindings
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.gate_battery import (
     EvidenceContext,
@@ -21,10 +22,12 @@ from microcosm.build.gate_battery import (
     validate_gate_parameters,
 )
 from microcosm.build.transport.gate_bindings import (
-    TRANSPORT_GATE_REGISTRY,
     validate_required_gate_parameters,
 )
 from test_support.paths import paths_for
+
+#: The checks Belgium, New Zealand, Armenia and Canada share, by name.
+SHARED_BINDINGS = shared_check_bindings()
 
 BE_ROOT = paths_for("microcosm-build").package / "src/microcosm/build/be"
 
@@ -45,8 +48,8 @@ UNBOUND_APPLICABLE = {"macro_realism_nbb"}
 
 
 def test_parameters_are_routed_and_complete(spec) -> None:
-    validate_gate_parameters(spec.gates, TRANSPORT_GATE_REGISTRY)
-    validate_required_gate_parameters(spec.gates, TRANSPORT_GATE_REGISTRY)
+    validate_gate_parameters(spec.gates, SHARED_BINDINGS)
+    validate_required_gate_parameters(spec.gates, SHARED_BINDINGS)
 
 
 def test_every_gate_is_bound_or_declared_not_applicable(spec) -> None:
@@ -55,7 +58,7 @@ def test_every_gate_is_bound_or_declared_not_applicable(spec) -> None:
     unbound = {
         entry.id
         for entry in spec.gates.gates
-        if entry.not_applicable is None and entry.gate not in TRANSPORT_GATE_REGISTRY
+        if entry.not_applicable is None and entry.gate not in SHARED_BINDINGS
     }
     assert unbound == UNBOUND_APPLICABLE
 
@@ -71,7 +74,7 @@ def test_every_gate_is_bound_or_declared_not_applicable(spec) -> None:
 def test_skeleton_evidence_gates_are_release_blocking(spec, entry_id, gate) -> None:
     entry = _entry(spec, entry_id)
     assert entry.gate == gate
-    assert entry.phase == "terminal"
+    assert entry.phase == "build.end"
     assert entry.criticality == "release_blocking"
     assert entry.not_applicable is None
     assert entry.evidence_absent_blocks
@@ -121,7 +124,7 @@ def test_be_mc6_weight_gates_use_ruled_thresholds(
 ) -> None:
     entry = _entry(spec, entry_id)
     assert entry.gate == gate
-    assert entry.phase == "terminal"
+    assert entry.phase == "build.end"
     assert entry.criticality == "release_blocking"
     assert entry.not_applicable is None
     assert entry.evidence_absent_blocks
@@ -136,7 +139,7 @@ def test_be_mc6_weight_gates_use_ruled_thresholds(
 def test_be_mc6_cell_support_blocks_without_diagnostics(spec) -> None:
     entry = _entry(spec, "reported_cell_support")
     assert entry.gate == "cell_support"
-    assert entry.phase == "terminal"
+    assert entry.phase == "build.end"
     assert entry.criticality == "release_blocking"
     assert entry.not_applicable is None
     assert entry.evidence_absent_blocks
@@ -161,7 +164,7 @@ def test_be_mc6_cell_support_blocks_without_diagnostics(spec) -> None:
         spec.gates,
         (entry.id,),
         EvidenceContext(spec=spec),
-        registry=TRANSPORT_GATE_REGISTRY,
+        registry=SHARED_BINDINGS,
     )
     (outcome,) = outcomes
     assert outcome.status is GateStatus.EVIDENCE_ABSENT

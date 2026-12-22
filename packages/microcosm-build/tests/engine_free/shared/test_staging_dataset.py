@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 from pathlib import Path
@@ -262,6 +263,46 @@ def test_sidecars_list_every_file_and_verify_themselves(tmp_path):
     write_sidecars(bundle, repository="policyengine/populace-uk-private")
     assert staged_manifest.read_bytes() == before
     assert str(run_dir) not in staged_manifest.read_text()
+
+
+def test_a_bundle_read_from_outputs_keeps_its_sidecars_in_its_run_dir(tmp_path):
+    """Every UK bundle writes and hands over its sidecars where it always has."""
+    bundle = _bundle(tmp_path)
+
+    assert bundle.sidecar_dir == bundle.run_dir
+    assert (bundle.run_dir / STAGED_MANIFEST_FILENAME).is_file()
+    assert (bundle.run_dir / SHA256SUMS_FILENAME).is_file()
+
+
+def test_sidecars_are_written_to_and_handed_over_from_their_own_folder(tmp_path):
+    """A bundle whose ``sidecar_dir`` is outside its run dir writes its two
+    sidecars there, creating the folder, and hands them over from there; the
+    run dir gains no file."""
+    run_dir = _write_run(tmp_path)
+    before = sorted(path.name for path in run_dir.iterdir())
+    sidecars = tmp_path / "elsewhere" / "staged" / RUN_ID
+    bundle = dataclasses.replace(
+        StagedDatasetBundle.from_manifest(
+            run_dir, run_id=RUN_ID, manifest_name=MANIFEST
+        ),
+        sidecar_dir=sidecars,
+    )
+
+    sums, staged_manifest = write_sidecars(bundle, repository=REPOSITORY)
+
+    assert (sums, staged_manifest) == (
+        sidecars / SHA256SUMS_FILENAME,
+        sidecars / STAGED_MANIFEST_FILENAME,
+    )
+    assert sorted(path.name for path in run_dir.iterdir()) == before
+    emitter = FakeEmitterClient(hub_api=FakeHub(tmp_path))
+    staged = _stage(bundle, emitter)
+    (request,) = emitter.bundle_requests
+    paths = {item.role: Path(item.local_path) for item in request.files}
+    assert paths["staged_manifest"] == staged_manifest
+    assert paths["checksums"] == sums
+    assert paths["build_manifest"] == run_dir / MANIFEST
+    assert staged.delivery["status"] == "uploaded"
 
 
 @pytest.mark.parametrize(

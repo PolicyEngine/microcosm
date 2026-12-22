@@ -1,0 +1,91 @@
+{
+ "anchor_record_sets": [
+  "bea_nipa.cy2023.private_group_health_insurance",
+  "bea_nipa.cy2024.private_group_health_insurance",
+  "bea_nipa.cy2025.private_group_health_insurance"
+ ],
+ "feeds": {
+  "old": {
+   "name": "consumer_facts_us_0015152.jsonl",
+   "sha256": "6742db9372cbe67247a87ef45403380d062f6fee9c6b0206cd635f0eeb67e5b5",
+   "rows": 64347
+  },
+  "new": {
+   "name": "consumer_facts_us_0015152_districts.jsonl",
+   "sha256": "0211cf41883fa865e0c63e5d45a607fde498cf842c9ccca2c6978ee753017fc0",
+   "rows": 82695
+  }
+ },
+ "rows": {
+  "old": [
+   {
+    "record_set_id": "bea_nipa.cy2023.private_group_health_insurance",
+    "aggregate_fact_key": "ledger.aggregate_fact.v2:4950df5409fe51cd6d7afba6",
+    "period": {
+     "type": "calendar_year",
+     "value": 2023
+    },
+    "value": 923195000000,
+    "source_name": "bea",
+    "source_sha256": "de1c34e37da9b8b8d765efc0611cc653102373fe522fe9218c7689067b29b7fd"
+   },
+   {
+    "record_set_id": "bea_nipa.cy2024.private_group_health_insurance",
+    "aggregate_fact_key": "ledger.aggregate_fact.v2:45595c3331d5f2486d15838e",
+    "period": {
+     "type": "calendar_year",
+     "value": 2024
+    },
+    "value": 977034000000,
+    "source_name": "bea",
+    "source_sha256": "de1c34e37da9b8b8d765efc0611cc653102373fe522fe9218c7689067b29b7fd"
+   },
+   {
+    "record_set_id": "bea_nipa.cy2025.private_group_health_insurance",
+    "aggregate_fact_key": "ledger.aggregate_fact.v2:c78f781d8aaf93cad7570d3f",
+    "period": {
+     "type": "calendar_year",
+     "value": 2025
+    },
+    "value": 1027929000000,
+    "source_name": "bea",
+    "source_sha256": "de1c34e37da9b8b8d765efc0611cc653102373fe522fe9218c7689067b29b7fd"
+   }
+  ],
+  "new": [
+   {
+    "record_set_id": "bea_nipa.cy2023.private_group_health_insurance",
+    "aggregate_fact_key": "ledger.aggregate_fact.v2:4950df5409fe51cd6d7afba6",
+    "period": {
+     "type": "calendar_year",
+     "value": 2023
+    },
+    "value": 923195000000,
+    "source_name": "bea",
+    "source_sha256": "de1c34e37da9b8b8d765efc0611cc653102373fe522fe9218c7689067b29b7fd"
+   },
+   {
+    "record_set_id": "bea_nipa.cy2024.private_group_health_insurance",
+    "aggregate_fact_key": "ledger.aggregate_fact.v2:45595c3331d5f2486d15838e",
+    "period": {
+     "type": "calendar_year",
+     "value": 2024
+    },
+    "value": 977034000000,
+    "source_name": "bea",
+    "source_sha256": "de1c34e37da9b8b8d765efc0611cc653102373fe522fe9218c7689067b29b7fd"
+   },
+   {
+    "record_set_id": "bea_nipa.cy2025.private_group_health_insurance",
+    "aggregate_fact_key": "ledger.aggregate_fact.v2:c78f781d8aaf93cad7570d3f",
+    "period": {
+     "type": "calendar_year",
+     "value": 2025
+    },
+    "value": 1027929000000,
+    "source_name": "bea",
+    "source_sha256": "de1c34e37da9b8b8d765efc0611cc653102373fe522fe9218c7689067b29b7fd"
+   }
+  ]
+ }
+}

@@ -72,7 +72,12 @@ from microcosm.build.us_runtime.acs_release_predictors import (
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.build.us_runtime.eligibility_inputs import _SSI_DISABILITY_AGE_LIMIT
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
+from microcosm.frame.table_rows import selected_rows
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -229,6 +234,7 @@ def _native_disability(person: pd.DataFrame) -> _NativeDisability:
     )
 
 
+@fragmentation_warnings_silenced()
 def map_acs_local_work_disability_inputs(frame: Frame) -> AcsLocalWorkDisabilityResult:
     """Write native ``is_disabled``, ``is_blind`` and ``weeks_worked`` on ACS rows.
 
@@ -257,8 +263,7 @@ def map_acs_local_work_disability_inputs(frame: Frame) -> AcsLocalWorkDisability
             "the pinned ACS PUMS source carries it."
         )
     weeks = map_acs_weeks_worked(frame)
-    tables = {entity: weeks.frame.table(entity) for entity in weeks.frame.entities}
-    person = tables["person"]
+    person = copy_for_pandas_writes(weeks.frame.table("person"))
     native: dict[str, Mapping[str, Any]] = dict(weeks.native_inputs)
     disability = _native_disability(person)
     for column, values, source_columns, definition, extra in (
@@ -295,14 +300,9 @@ def map_acs_local_work_disability_inputs(frame: Frame) -> AcsLocalWorkDisability
             "true_rows": int(values.sum()),
             **extra,
         }
-    mapped = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    # The weeks-worked mapping carries this frame's weights, strata, mass log
+    # and metadata unchanged.
+    mapped = weeks.frame.replace_tables(person=person)
     weeks_receipt = native[WEEKS_WORKED_COLUMN]
     receipt: dict[str, Any] = {
         "issue": ACS_LOCAL_WORK_DISABILITY_ISSUE,
@@ -575,6 +575,26 @@ def _weeks_failures(
     return failures
 
 
+def _checked_columns(
+    *, graded: bool, require_weeks_worked: bool, age_missing: bool
+) -> tuple[str, ...]:
+    """The person columns the check reads on one spine.
+
+    The stored flags and age on every spine (``AGEP`` where ``age`` is
+    absent); on the graded spine also the native items, and the weeks
+    columns only when weeks are graded, since the release tool doesn't load
+    ``WKWN``, ``WKHP`` or ``WKL``; on the donor spine ``weeks_worked``.
+    """
+
+    columns = [*ACS_LOCAL_DISABILITY_COLUMNS, _AGE, *(("AGEP",) if age_missing else ())]
+    if not graded:
+        return (*columns, WEEKS_WORKED_COLUMN)
+    columns += [*ACS_DISABILITY_ITEMS, "AGEP", _SSI_AMOUNT]
+    if require_weeks_worked:
+        columns += [WEEKS_WORKED_COLUMN, *_WEEKS_SOURCE_COLUMNS, _USUAL_HOURS]
+    return tuple(columns)
+
+
 def _receipt_failures(
     receipt: object, acs_rows: int, details: dict[str, object]
 ) -> list[str]:
@@ -676,7 +696,15 @@ def acs_local_work_disability_signal_gate(
         if not selected.any():
             failures.append(f"{spine}: no person rows.")
             continue
-        rows = person.loc[selected]
+        rows = selected_rows(
+            person,
+            selected,
+            _checked_columns(
+                graded=graded,
+                require_weeks_worked=require_weeks_worked,
+                age_missing=_AGE not in person,
+            ),
+        )
         spine_failures = _flag_failures(spine, rows, columns)
         failures += spine_failures
         if "is_disabled" in rows and not spine_failures:

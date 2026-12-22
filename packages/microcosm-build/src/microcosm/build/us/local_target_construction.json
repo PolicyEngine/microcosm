@@ -94,6 +94,10 @@
         "salt": "acs-local-county-v1",
         "default_fraction": 0.1,
         "max_fraction": 0.5,
+        "held_unit_cap": {
+          "per": "state_fips",
+          "max_held_units": 1
+        },
         "scope": [
           {
             "key": "geography_level",
@@ -115,7 +119,8 @@
           "eligible_targets",
           "held_units",
           "held_unit_keys",
-          "held_targets"
+          "held_targets",
+          "held_unit_cap"
         ],
         "hash_description": null,
         "scoring": {
@@ -133,7 +138,7 @@
           },
           "baseline": "state parent target x county population / state population"
         },
-        "rationale": "Hold out whole state and concept-family blocks of county rows, so that no held county row is pinned by its trained siblings. Only county rows with a state parent are eligible, so the county population rows always train. The pass writes county rows only, after the district pass."
+        "rationale": "Hold out whole state and concept-family blocks of county rows, so that no held county row is pinned by its trained siblings. Only county rows with a state parent are eligible, so the county population rows always train. A state keeps at most one held family (held_unit_cap): when more of its blocks draw below the fraction, the lowest draws stay held and the rest train, so a held block stays held as the fraction rises. Without the cap the 5 December 2026 build held all three of New York's county families, and its 62 counties trained on their population rows alone. The pass writes county rows only, after the district pass."
       }
     ]
   },
@@ -146,7 +151,7 @@
     "spec": {
       "entity": "household",
       "family": "census_population",
-      "source": "US Census Bureau state population estimates (PEP), the newest vintage in the compile, with 2020 PUMA ladder shares below the state",
+      "source": "US Census Bureau state population estimates (PEP), the newest vintage in the compile, with each district the sum of its ACS 2024 1-year age bands nested in them",
       "provider": {
         "id": "census_population",
         "label": "Census population"
@@ -201,6 +206,6 @@
         ]
       }
     ],
-    "rationale": "The population rows of each state and 119th Congress district (--geographies state,cd). The compile makes them from the ladder input (microcosm#1760, decision 4): a state's total is the sum of its age rows of the newest Census PEP estimate in the compile (the Vintage 2025 age groups for July 1, 2024, microcosm#1528), and a district takes its ladder population (the sum of its PUMA overlaps) times its state's total over the state's ladder total. Each household adds its persons to its cell's row. A release run refuses a cell that no household supports; --allow-partial-geography is for capped smokes. The county population rows are the compile's too, on the run's county column (tools/us_acs_local_county_surface.py reads the ladder's county overlaps)."
+    "rationale": "The population rows of each state and 119th Congress district (--geographies state,cd). The compile makes them when a run passes the ladder input (microcosm#1760, decision 4): a state's total is the sum of its age rows of the newest Census PEP estimate in the compile (the Vintage 2025 age groups for July 1, 2024, microcosm#1528), and a district's is the sum of its ACS 2024 1-year age bands (S0101) as they nest in its state's age groups (microcosm#2036), so a state's districts sum to its total. The ladder places the households, and its districts must be the current plan's. Each household adds its persons to its cell's row. A release run refuses a cell that no household supports; --allow-partial-geography is for capped smokes. The county population rows are the compile's too, on the run's county column: a county takes its ladder population (tools/us_acs_local_county_surface.py reads the ladder's county overlaps) times its state's total over the state's ladder total."
   }
 }

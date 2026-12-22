@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from microcosm.build.us_runtime.target_rows import household_values
+from microcosm.calibrate.target_rows import household_values
 from test_support.microcosm_build.us_batched_target_materialization import (
     _load_builder_module,
     _real_engine_frame,

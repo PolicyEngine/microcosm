@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from microcosm.build import qrf_thread_controls
 from microcosm.build.spec_engine import inventory_coverage as inventory_coverage_module
 from microcosm.build.spec_engine.compiler_ir import CompiledSpecIR, compile_spec
 from microcosm.build.spec_engine.inventory_coverage import (
@@ -90,7 +91,7 @@ def _reuse_real_worker_binding_for_pin_checks() -> object:
             cached(
                 os.environ.get("POPULACE_FIT_N_JOBS"),
                 os.environ.get("POPULACE_FIT_PREDICT_WORKERS"),
-                worker_identity_module._default_predict_workers(),
+                qrf_thread_controls.default_predict_workers(),
             )
         )
 
@@ -108,28 +109,28 @@ EXPECTED_COUNTS = {
     "adapter_surfaces": 13,
     "authority_components": 9,
     "early_families": 13,
-    "early_targets": 50,
+    "early_targets": 51,
     "itemization_batches": 5,
     "itemization_targets": 39,
     "late_groups": 19,
-    "late_targets": 71,
+    "late_targets": 72,
     "ownership_rows": 18,
     "primary_effective_predictor_tuples": 65,
     "primary_families": 1,
     "primary_targets": 65,
-    "producer_authored_outputs": 92,
-    "producer_compiled_outputs": 228,
-    "producer_inputs": 2767,
+    "producer_authored_outputs": 94,
+    "producer_compiled_outputs": 231,
+    "producer_inputs": 2775,
     "producer_nodes": 38,
     "producer_virtual_resources": 75,
     "release_rungs": 5,
-    "resolved_references": 351,
-    "seed_owner_bindings": 111,
-    "seed_owner_rows": 54,
-    "seed_sites": 52,
+    "resolved_references": 353,
+    "seed_owner_bindings": 140,
+    "seed_owner_rows": 55,
+    "seed_sites": 81,
     "seed_streams": 14,
     "source_operators": 16,
-    "source_stages": 38,
+    "source_stages": 39,
     "stacked_checkpoint_full_components": 13,
     "stacked_checkpoint_pool_code_components": 20,
     "stacked_checkpoint_static_components": 10,
@@ -137,7 +138,7 @@ EXPECTED_COUNTS = {
     "take_up_pipeline_steps": 37,
     "take_up_programs": 24,
     "typed_artifacts": 84,
-    "typed_columns": 182,
+    "typed_columns": 184,
     "typed_entities": 8,
     "typed_scopes": 7,
 }

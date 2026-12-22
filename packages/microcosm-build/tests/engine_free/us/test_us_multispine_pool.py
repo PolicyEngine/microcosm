@@ -603,10 +603,10 @@ def test_pool_transfer_plan_extends_legacy_except_receipted_asset_deferrals() ->
     assert "has_marketplace_health_coverage" not in owners
 
     target_names = sorted(owners)
-    assert len(target_names) == 121
+    assert len(target_names) == 123
     assert (
         hashlib.sha256(("\n".join(target_names) + "\n").encode()).hexdigest()
-        == "0fc17b5b726e09798e597cf5e660ee72d88a6dc9b6286420aa6245cb5c368f95"
+        == "949f8bd5e4c6cbf421bf38c26586ad4ef575e70ff9a151ca16b3769dfc48776f"
     )
 
 
@@ -625,15 +625,16 @@ def test_pool_transfer_plan_partitions_at_the_declared_producer_boundary() -> No
     puf_producers = keys(pool_post_puf_puf_producer_target_families())
     source_producers = keys(pool_post_puf_source_producer_target_families())
 
-    assert len(early) == 50
-    assert len(late) == 71
+    assert len(early) == 51
+    assert len(late) == 72
     assert early.isdisjoint(late)
     assert early | late == full
     assert len(puf_producers) == 44
-    assert len(source_producers) == 29
+    assert len(source_producers) == 30
     assert len(puf_producers & source_producers) == 2
     assert puf_producers | source_producers == late
     assert ("person", "source_operator_cps_carried", "strike_benefits") in early
+    assert ("person", "puf_tax_itemization", "taxable_federal_pension_income") in early
     assert ("person", "model_required_boolean", "is_pregnant") in late
     assert (
         "tax_unit",
@@ -661,13 +662,13 @@ def test_pool_input_surface_normalizes_all_four_source_registries() -> None:
     surface = pool_input_surface()
     by_name = {entry.variable: entry for entry in surface}
 
-    assert len(surface) == len(by_name) == 148
+    assert len(surface) == len(by_name) == 150
     assert [entry.variable for entry in surface] == sorted(by_name)
     assert Counter(
         provenance for entry in surface for provenance in entry.provenance
     ) == Counter(
         {
-            "pool_transfer_target_families": 121,
+            "pool_transfer_target_families": 123,
             "POOL_DEFERRED_TRANSFER_INPUTS": 3,
             "PRIMARY_QRF_TARGET_ORDER": 65,
             "load_take_up_contract": 22,
@@ -987,10 +988,10 @@ def test_remaining_stage_manifest_provisions_every_ssi_leaf_by_seed() -> None:
     assert Counter(entry.provision for entry in leaves) == Counter(
         {
             "assembled_native_person_input": 1,
-            "materialized_pool_input_surface": 109,
+            "materialized_pool_input_surface": 111,
             "seed_stage_program_contract": 6,
             "declared_deferred_null_input": 3,
-            "declared_absent_engine_input": 574,
+            "declared_absent_engine_input": 572,
         }
     )
     transferred_complete = sum(
@@ -1012,8 +1013,9 @@ def test_remaining_stage_manifest_provisions_every_ssi_leaf_by_seed() -> None:
     # left the SSI closure. is_disabled remains an engine input elsewhere.
     # 108/114 since policyengine-us 2.145.3 computes SSI deeming month by
     # month: the closure reads 689 input leaves, most at their engine default.
-    assert (transferred_complete, deferred, transferred_absent) == (110, 3, 580)
-    assert (seeded_complete, deferred, seeded_absent) == (116, 3, 574)
+    # microcosm#776 materializes years_since_us_entry, which the closure reads.
+    assert (transferred_complete, deferred, transferred_absent) == (112, 3, 578)
+    assert (seeded_complete, deferred, seeded_absent) == (118, 3, 572)
     assert all(
         entry.fallback is not None
         for entry in leaves
@@ -1042,7 +1044,7 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
     }
     assert Counter(entry.provision for entry in projection) == Counter(
         {
-            "materialized_pool_input_surface": 123,
+            "materialized_pool_input_surface": 125,
             "seed_stage_program_contract": 22,
             "declared_deferred_null_input": 3,
             "assembled_native_engine_input": 7,
@@ -1050,7 +1052,7 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
             "frame_structural_engine_input": 10,
             "preserved_stacked_engine_input": 5,
             "derived_schedule_d_input": 1,
-            "declared_absent_engine_input": 1247,
+            "declared_absent_engine_input": 1245,
             "unprovisioned_source_input": 1,
         }
     )
@@ -1147,7 +1149,7 @@ def test_every_pool_transfer_target_is_an_installed_engine_input_leaf() -> None:
         for columns in families.values()
         for target in columns
     }
-    assert len(targets) == 121
+    assert len(targets) == 123
     acs_transfer_module.assert_acs_transfer_targets_are_input_leaves(
         targets,
         require_known=True,
@@ -1172,8 +1174,10 @@ def test_every_pool_transfer_family_accepts_its_produced_physical_dtype(
         )
     )
 
-    assert len(targets) == 121
-    assert len(predictors) == 32
+    assert len(targets) == 123
+    assert len(predictors) == 32 + len(
+        acs_transfer_module._IMMIGRATION_REQUIRED_FEATURES
+    )
     assert len(primary_predictor_sets) == 65
     primary_targets = tuple(
         (
@@ -1189,7 +1193,7 @@ def test_every_pool_transfer_family_accepts_its_produced_physical_dtype(
     assert len(primary_predictor_sets[0][1]) == 8
     assert len(primary_predictor_sets[-1][1]) == 72
     assert len(POOL_DEFERRED_TRANSFER_INPUTS) == 3
-    assert len(targets) + len(POOL_DEFERRED_TRANSFER_INPUTS) == 124
+    assert len(targets) + len(POOL_DEFERRED_TRANSFER_INPUTS) == 126
     assert set(POOL_SOURCE_OPERATOR_ORDER) <= set(calls)
     assert all(calls[name] > 0 for name in POOL_SOURCE_OPERATOR_ORDER)
     assert calls["with_us_prior_year_income_inputs"] == 2
@@ -1417,6 +1421,7 @@ def test_pool_agreement_registry_exactly_covers_expanded_pool_charter() -> None:
     assert immigration_spec.columns == (
         "immigration_status_str",
         "ssn_card_type",
+        "years_since_us_entry",
     )
     assert immigration_spec.joint_categorical_groups == (
         ("ssn_card_type", "immigration_status_str"),
@@ -1540,6 +1545,97 @@ def test_single_post_clone_source_entrypoint_rejects_unknown_operator_before_run
         run_multispine_post_clone_source_operator(
             _source_frame(),
             "with_us_housing_inputs",
+        )
+
+
+def _cloned_pool_with_asec_entry_codes(*, source_years: list[int] | None) -> Frame:
+    """A cloned two-spine pool whose two ASEC persons are recent non-citizens.
+
+    The first reports ``PEINUSYR`` 29 at age 30 and the second 27 at age 0.
+    ``source_years`` is each person's ASEC income year; ``None`` builds the
+    pool without the column.
+    """
+
+    asec = _source_frame()
+    tables = {entity: asec.table(entity).copy() for entity in asec.entities}
+    person = tables["person"]
+    for column, value in {
+        "PRCITSHP": 5,
+        "PENATVTY": 303,
+        "A_MARITL": 7,
+        "A_SPOUSE": 0,
+        "A_HSCOL": 0,
+        "A_LFSR": 7,
+        "WSAL_VAL": 0.0,
+        "SEMP_VAL": 0.0,
+        "MCARE": 2,
+        "CAID": 2,
+        "IHSFLG": 2,
+        "CHAMPVA": 2,
+        "MIL": 2,
+        "PEN_SC1": 0,
+        "PEN_SC2": 0,
+        "RESNSS1": 0,
+        "RESNSS2": 0,
+        "SS_YN": 2,
+        "SSI_YN": 2,
+        "PEIO1COW": 0,
+        "A_MJOCC": 0,
+        "PEAFEVER": 2,
+        "SPM_CAPHOUSESUB": 0.0,
+    }.items():
+        person[column] = value
+    person["PEINUSYR"] = [29, 27]
+    person["A_AGE"] = [30, 0]
+    person["age"] = [30.0, 0.0]
+    person["PERIDNUM"] = ["asec-1", "asec-2"]
+    person["source_person_id"] = ["asec-1", "asec-2"]
+    if source_years is not None:
+        person["source_year"] = source_years
+    asec = Frame(
+        tables,
+        asec.schema,
+        {"household": asec.weights_for("household")},
+        asec.strata,
+    )
+    return clone_us_frame_for_puf_support(
+        assemble_spines(
+            {"asec": asec, "acs": _source_frame(offset=100.0)},
+            household_mass_shares={"asec": 0.5, "acs": 0.5},
+        )
+    )
+
+
+def test_post_clone_immigration_reads_each_asec_rows_own_source_year() -> None:
+    """The post-clone projection keeps ``source_year`` for the entry clock.
+
+    ``PEINUSYR`` 29 exists only in the ASEC 2026 codebook (income year 2025),
+    where it is 2024-2026: zero years in the pool's 2024 period. Code 27 is
+    2020-2023 in ASEC 2023 (income year 2022) and 2020-2021 in later vintages;
+    a person aged 0 at that interview arrived in 2022 or 2023. Without
+    ``source_year`` the stage reads every row in the ASEC 2025 codebook, which
+    has no code 29.
+    """
+
+    result = run_multispine_post_clone_source_operator(
+        _cloned_pool_with_asec_entry_codes(source_years=[2025, 2022]),
+        "with_us_immigration_inputs",
+    )
+
+    person = result.frame.table("person")
+    clock = person["years_since_us_entry"]
+    asec_2026 = person["PERIDNUM"].eq("asec-1")
+    asec_2023 = person["PERIDNUM"].eq("asec-2")
+    assert int(asec_2026.sum()) == int(asec_2023.sum()) == 2
+    assert clock[asec_2026].tolist() == [0.0, 0.0]
+    assert set(clock[asec_2023]) <= {1.0, 2.0}
+    assert clock[asec_2023].nunique() == 1
+    assert clock[person["PERIDNUM"].isna()].isna().all()
+
+    with pytest.raises(SourceRuntimeError, match=r"\(2025, 29\)"):
+        run_multispine_post_clone_source_operator(
+            _cloned_pool_with_asec_entry_codes(source_years=None),
+            "with_us_immigration_inputs",
         )
 
 
@@ -1832,7 +1928,7 @@ def test_source_finalizer_rejects_formula_owned_outputs_before_deferred_inputs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     frame = _source_frame()
-    frame.table("person")["weeks_worked"] = 52.0
+    frame = frame.with_columns("person", weeks_worked=52.0)
     receipts = {
         operator: _single_post_clone_source_receipt(operator)
         for operator in POOL_POST_CLONE_SOURCE_OPERATOR_ORDER
@@ -2301,7 +2397,8 @@ def test_pool_bedroom_cohort_requires_housing_and_classifier_eligibility(
             ] = False
         else:
             household.loc[household.household_id.eq(excluded_id), "TYPEHUGQ"] = 2
-        return produced
+        produced = produced.replace_tables(household=household)
+        return produced.replace_tables(person=person)
 
     def bedrooms(frame, donor, *, seed, household_mask):
         observed.append(household_mask.copy())
@@ -2422,8 +2519,7 @@ def test_pool_bedrooms_with_no_eligible_cps_households_preserve_nulls(
 
     def housing(frame, **kwargs):
         produced = real_housing(frame, **kwargs)
-        produced.table("household")["state_fips"] = np.nan
-        return produced
+        return produced.with_columns("household", state_fips=np.nan)
 
     def unexpected_classifier(*args, **kwargs):
         raise AssertionError("an empty recipient cohort must not fit a classifier")
@@ -2462,6 +2558,7 @@ def test_terminal_guard_rejects_stale_weeks_after_real_hours_projection() -> Non
     asec = _real_pre_clone_source_frame()
     asec_person = asec.table("person")
     asec_person["weeks_worked"] = asec_person["WKSWORK"].astype(np.float64)
+    asec = asec.replace_tables(person=asec_person)
     assembled = assemble_spines(
         {"asec": asec, "acs": _source_frame(offset=100.0)},
         household_mass_shares={"asec": 0.5, "acs": 0.5},
@@ -2523,6 +2620,7 @@ def test_preclone_hours_signal_gate_rejects_implausible_producer_surface() -> No
     person["weekly_hours_worked_before_lsr"] = [60.0, 65.0, 70.0, 75.0]
     person["hours_worked_last_week"] = [55.0, 60.0, 65.0, 70.0]
     person["weeks_worked"] = [40.0, 44.0, 48.0, 52.0]
+    asec = asec.replace_tables(person=person)
     assembled = assemble_spines(
         {"asec": asec, "acs": _source_frame(offset=100.0)},
         household_mass_shares={"asec": 0.5, "acs": 0.5},
@@ -2697,8 +2795,13 @@ def test_source_operator_chains_are_availability_aware_and_source_blind(
             name: str = operator_name,
             column: str = output,
             value: float = float(index + 1),
+            person_weight_scale: float = 1.0,
         ) -> Frame:
             calls.append(name)
+            if name == "with_us_immigration_inputs":
+                assert person_weight_scale > 1.0
+            else:
+                assert person_weight_scale == 1.0
             assert "us_spine_assembly_manifest" not in available.metadata
             assert not available.mass_log
             person = available.table("person")

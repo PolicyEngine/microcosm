@@ -157,6 +157,10 @@ def _apply_pending_roster_transformations(
     # post-SPI incomes, right after the Pension Credit redraw.
     assert "child_benefit_take_up" not in roster
     roster.insert(roster.index("pension_credit_take_up") + 1, "child_benefit_take_up")
+    # microcosm#2040 re-mint pending: the TV licence draw reads the redrawn
+    # Pension Credit claims, right after the Pension Credit redraw.
+    assert "tv_licence_holding" not in roster
+    roster.insert(roster.index("pension_credit_take_up") + 1, "tv_licence_holding")
     # microcosm#1319 re-mint pending: the Carer's Allowance draw reads the
     # post-SPI earnings, right after salary_sacrifice, whose converted pay
     # its earnings test reads (microcosm#1095 B5).

@@ -1,0 +1,3193 @@
+{
+  "version": 1,
+  "country": "us",
+  "policy": "US gates declared as data for the shared battery (microcosm#1585 item 11, microcosm#611), one scope per build tool. Once a tool has switched, the battery decides its scope's gates: each gate site evaluates its entry on the evidence its gate reads, and the run stops where the battery's rule blocks. A tool that has not switched runs its scope in shadow: its own gates still decide the run's exit, and it records where the battery's verdict differs. docs/gate-battery-contract.md names the tools that have switched, and any stop a switched tool keeps in its own code. A threshold the gate takes as a keyword is routed from its entry; one it reads from a module constant is declared at that constant's value and pinned equal to it. An entry with applies_when runs only on a run that states its condition true; otherwise it is not_applicable. A run's waivers come from the tool's own flags, name only entries declared waivable, and never excuse a gate that could not measure. Gate names and phases are the shared vocabulary's, pending Max's Step 0 answer.",
+  "stages": [
+    {
+      "name": "base.relationship_inputs"
+    },
+    {
+      "name": "base.spm_independence_role"
+    },
+    {
+      "name": "base.medicare_take_up_pre_clone"
+    },
+    {
+      "name": "base.housing_inputs_pre_clone"
+    },
+    {
+      "name": "base.eligibility_inputs"
+    },
+    {
+      "name": "base.pregnancy"
+    },
+    {
+      "name": "base.wic_claim_pre_clone"
+    },
+    {
+      "name": "base.esi_premiums_pre_clone"
+    },
+    {
+      "name": "base.weights_audit"
+    },
+    {
+      "name": "base.wic_claim_post_clone"
+    },
+    {
+      "name": "base.medicare_take_up_post_clone"
+    },
+    {
+      "name": "base.prior_year_income"
+    },
+    {
+      "name": "base.prior_year_income_source_reconciliation"
+    },
+    {
+      "name": "base.housing_inputs_post_clone"
+    },
+    {
+      "name": "base.qbi_inputs"
+    },
+    {
+      "name": "base.farm_business_income"
+    },
+    {
+      "name": "base.domestic_production_ald"
+    },
+    {
+      "name": "base.child_support"
+    },
+    {
+      "name": "base.disability_benefits"
+    },
+    {
+      "name": "base.workers_compensation"
+    },
+    {
+      "name": "base.weeks_unemployed"
+    },
+    {
+      "name": "base.educator_expense"
+    },
+    {
+      "name": "base.form_4952_election"
+    },
+    {
+      "name": "base.salt_refund_income"
+    },
+    {
+      "name": "base.capital_gain_details"
+    },
+    {
+      "name": "base.childcare"
+    },
+    {
+      "name": "base.adult_care"
+    },
+    {
+      "name": "base.energy_subsidy"
+    },
+    {
+      "name": "base.alimony"
+    },
+    {
+      "name": "base.casualty_loss"
+    },
+    {
+      "name": "base.misc_itemized"
+    },
+    {
+      "name": "base.retirement_contributions"
+    },
+    {
+      "name": "base.retirement_distributions"
+    },
+    {
+      "name": "base.education_inputs"
+    },
+    {
+      "name": "base.esi_premiums_post_clone"
+    },
+    {
+      "name": "base.location"
+    },
+    {
+      "name": "pool.assembled"
+    },
+    {
+      "name": "pool.transferred"
+    },
+    {
+      "name": "pool.end"
+    },
+    {
+      "name": "national.validation_input_coverage"
+    },
+    {
+      "name": "national.register_consistency"
+    },
+    {
+      "name": "national.esi_anchor_feed"
+    },
+    {
+      "name": "national.target_parity"
+    },
+    {
+      "name": "national.target_profile_coverage"
+    },
+    {
+      "name": "national.capital_gains_tail_presence"
+    },
+    {
+      "name": "national.weeks_unemployed"
+    },
+    {
+      "name": "national.capital_gains_tail_retention"
+    },
+    {
+      "name": "national.weeks_unemployed_post_selection"
+    },
+    {
+      "name": "national.base_population_scale"
+    },
+    {
+      "name": "national.qbi_inputs"
+    },
+    {
+      "name": "national.farm_business_income"
+    },
+    {
+      "name": "national.domestic_production_ald"
+    },
+    {
+      "name": "national.child_support"
+    },
+    {
+      "name": "national.disability_benefits"
+    },
+    {
+      "name": "national.workers_compensation"
+    },
+    {
+      "name": "national.educator_expense"
+    },
+    {
+      "name": "national.form_4952_election"
+    },
+    {
+      "name": "national.salt_refund_income"
+    },
+    {
+      "name": "national.capital_gain_details"
+    },
+    {
+      "name": "national.childcare"
+    },
+    {
+      "name": "national.energy_subsidy"
+    },
+    {
+      "name": "national.alimony"
+    },
+    {
+      "name": "national.casualty_loss"
+    },
+    {
+      "name": "national.misc_itemized"
+    },
+    {
+      "name": "national.retirement_contributions"
+    },
+    {
+      "name": "national.immigration_composition"
+    },
+    {
+      "name": "national.take_up"
+    },
+    {
+      "name": "national.hours_worked"
+    },
+    {
+      "name": "national.snap_take_up"
+    },
+    {
+      "name": "national.relationship_inputs"
+    },
+    {
+      "name": "national.spm_independence_role"
+    },
+    {
+      "name": "national.medicare_take_up"
+    },
+    {
+      "name": "national.prior_year_income"
+    },
+    {
+      "name": "national.housing_inputs"
+    },
+    {
+      "name": "national.retirement_distributions"
+    },
+    {
+      "name": "national.eligibility_inputs"
+    },
+    {
+      "name": "national.education_inputs"
+    },
+    {
+      "name": "national.cps_educational_attainment"
+    },
+    {
+      "name": "national.pregnancy"
+    },
+    {
+      "name": "national.reported_coverage_vintage"
+    },
+    {
+      "name": "national.wic_claim"
+    },
+    {
+      "name": "national.snap_discretionary_exemption"
+    },
+    {
+      "name": "national.scf_wealth"
+    },
+    {
+      "name": "national.ssi_disability_criteria"
+    },
+    {
+      "name": "national.sipp_head_start"
+    },
+    {
+      "name": "national.ssi_take_up"
+    },
+    {
+      "name": "national.scf_auto_loans"
+    },
+    {
+      "name": "national.scf_education_debt"
+    },
+    {
+      "name": "national.sipp_vehicles"
+    },
+    {
+      "name": "national.voluntary_filing"
+    },
+    {
+      "name": "national.sipp_tips"
+    },
+    {
+      "name": "national.org_wages"
+    },
+    {
+      "name": "national.health_input"
+    },
+    {
+      "name": "national.medicaid_take_up"
+    },
+    {
+      "name": "national.snap_state_take_up"
+    },
+    {
+      "name": "national.other_health_insurance"
+    },
+    {
+      "name": "national.esi_premiums"
+    },
+    {
+      "name": "national.degenerate_input"
+    },
+    {
+      "name": "national.ecps_parity"
+    },
+    {
+      "name": "national.exact_k_puf_capital_gains_tail"
+    },
+    {
+      "name": "national.ssi_take_up_final"
+    },
+    {
+      "name": "national.ssi_take_up_delivery"
+    },
+    {
+      "name": "national.health_input_export"
+    },
+    {
+      "name": "national.reported_coverage_vintage_export"
+    },
+    {
+      "name": "national.immigration_composition_export"
+    },
+    {
+      "name": "national.other_health_insurance_export"
+    },
+    {
+      "name": "national.esi_premiums_export"
+    },
+    {
+      "name": "national.infant_support"
+    },
+    {
+      "name": "national.exact_k_frozen_register_fit"
+    },
+    {
+      "name": "national.release_checks"
+    },
+    {
+      "name": "national.spm_composition"
+    },
+    {
+      "name": "national.stored_inputs"
+    },
+    {
+      "name": "national.release_input_coverage"
+    },
+    {
+      "name": "national.esi_premiums_anchor"
+    },
+    {
+      "name": "national.export_input_mass"
+    },
+    {
+      "name": "national.qrf_tail_concentration"
+    },
+    {
+      "name": "national.end"
+    },
+    {
+      "name": "local.hours_materialize"
+    },
+    {
+      "name": "local.self_employment_identity_materialize"
+    },
+    {
+      "name": "local.ssi_medicaid_take_up_materialize"
+    },
+    {
+      "name": "local.aca_take_up_materialize"
+    },
+    {
+      "name": "local.snap_take_up_materialize"
+    },
+    {
+      "name": "local.hours_calibrate"
+    },
+    {
+      "name": "local.self_employment_identity_calibrate"
+    },
+    {
+      "name": "local.hours_finalize"
+    },
+    {
+      "name": "local.puma_ladder"
+    },
+    {
+      "name": "local.block_location"
+    },
+    {
+      "name": "local.hours_worked"
+    },
+    {
+      "name": "local.take_up"
+    },
+    {
+      "name": "local.immigration"
+    },
+    {
+      "name": "local.work_disability"
+    },
+    {
+      "name": "local.income_transfer"
+    },
+    {
+      "name": "local.ssi_disability"
+    },
+    {
+      "name": "local.ssi_medicaid_take_up_finalize"
+    },
+    {
+      "name": "local.receipt_anchors"
+    },
+    {
+      "name": "local.esi_premiums_signal"
+    },
+    {
+      "name": "local.esi_premiums_anchor"
+    },
+    {
+      "name": "local.spm_units"
+    },
+    {
+      "name": "local.reviewed_fill_consumers_finalize"
+    },
+    {
+      "name": "local.district_ess_collapse"
+    },
+    {
+      "name": "local.finalize"
+    },
+    {
+      "name": "local.stored_inputs"
+    },
+    {
+      "name": "local.work_experience_inputs"
+    },
+    {
+      "name": "local.spm_measurement"
+    },
+    {
+      "name": "local.package_frame"
+    },
+    {
+      "name": "local.reviewed_fill_consumers_package"
+    }
+  ],
+  "checks": [
+    {
+      "id": "us_base_relationship_inputs",
+      "check": "us_relationship_inputs_signal",
+      "stage": "base.relationship_inputs",
+      "criticality": "release_blocking",
+      "parameters": {
+        "household_head_share_band": [
+          0.3,
+          0.55
+        ],
+        "separated_share_band": [
+          0.003,
+          0.04
+        ],
+        "surviving_spouse_share_band": [
+          0.02,
+          0.08
+        ],
+        "unmarried_partner_share_band": [
+          0.01,
+          0.05
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): relationship inputs on the ASEC frame before support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_spm_independence_role",
+      "check": "us_spm_independence_role_signal",
+      "stage": "base.spm_independence_role",
+      "criticality": "release_blocking",
+      "parameters": {
+        "role_share_band": [
+          0.4,
+          0.75
+        ],
+        "minor_role_share_band": [
+          0.003,
+          0.06
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): SPM independence role on the ASEC frame before support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_medicare_take_up_pre_clone",
+      "check": "us_medicare_take_up_input_signal",
+      "stage": "base.medicare_take_up_pre_clone",
+      "criticality": "release_blocking",
+      "parameters": {
+        "weighted_enrolled_share_band": [
+          0.15,
+          0.24
+        ],
+        "channel_enrolled_share_band": [
+          0.15,
+          0.24
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): Medicare enrollment input on the ASEC frame before support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_housing_inputs_pre_clone",
+      "check": "us_housing_inputs_signal",
+      "stage": "base.housing_inputs_pre_clone",
+      "criticality": "release_blocking",
+      "parameters": {
+        "rent_share_band": [
+          0.05,
+          0.25
+        ],
+        "housing_assistance_share_band": [
+          0.005,
+          0.08
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): housing inputs before support cloning: the source frame's verdict, or the verdict after the pinned ACS restore when the source frame is not green. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_eligibility_inputs",
+      "check": "us_eligibility_inputs_signal",
+      "stage": "base.eligibility_inputs",
+      "criticality": "release_blocking",
+      "parameters": {
+        "disabled_share_band": [
+          0.05,
+          0.2
+        ],
+        "full_time_student_share_band": [
+          0.01,
+          0.08
+        ],
+        "parent_share_band": [
+          0.12,
+          0.4
+        ],
+        "veterans_benefits_share_band": [
+          0.002,
+          0.04
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): eligibility inputs on the ASEC frame before support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_pregnancy",
+      "check": "us_pregnancy_signal",
+      "stage": "base.pregnancy",
+      "criticality": "release_blocking",
+      "parameters": {
+        "pregnant_share_band": [
+          0.002,
+          0.02
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): pregnancy input on the ASEC frame before support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_wic_claim_pre_clone",
+      "check": "us_wic_claim_input_signal",
+      "stage": "base.wic_claim_pre_clone",
+      "criticality": "release_blocking",
+      "parameters": {
+        "weighted_claim_share_band": [
+          0.015,
+          0.06
+        ],
+        "category_weighted_claim_share_bands": {
+          "pregnant": [
+            0.25,
+            0.67
+          ],
+          "postpartum": [
+            0.45,
+            0.9
+          ],
+          "infant": [
+            0.55,
+            0.96
+          ],
+          "child": [
+            0.3,
+            0.63
+          ],
+          "none": [
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): WIC claims on the ASEC frame before support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_esi_premiums_pre_clone",
+      "check": "us_esi_premiums_signal",
+      "stage": "base.esi_premiums_pre_clone",
+      "criticality": "release_blocking",
+      "parameters": {
+        "positive_share_band": [
+          0.15,
+          0.32
+        ],
+        "raw_mean_band": [
+          6000.0,
+          20000.0
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): ESI employer premiums on the ASEC frame before support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_weights_audit",
+      "check": "us_weights_audit",
+      "stage": "base.weights_audit",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Route A base (tools/build_us_puf_support_base.py): every fit the PUF-support QRF finalization ran resolved a weight. Raises at once today."
+    },
+    {
+      "id": "us_base_wic_claim_post_clone",
+      "check": "us_wic_claim_input_signal",
+      "stage": "base.wic_claim_post_clone",
+      "criticality": "release_blocking",
+      "parameters": {
+        "weighted_claim_share_band": [
+          0.015,
+          0.06
+        ],
+        "category_weighted_claim_share_bands": {
+          "pregnant": [
+            0.25,
+            0.67
+          ],
+          "postpartum": [
+            0.45,
+            0.9
+          ],
+          "infant": [
+            0.55,
+            0.96
+          ],
+          "child": [
+            0.3,
+            0.63
+          ],
+          "none": [
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): WIC claims after support cloning, with the channel checks live. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_medicare_take_up_post_clone",
+      "check": "us_medicare_take_up_input_signal",
+      "stage": "base.medicare_take_up_post_clone",
+      "criticality": "release_blocking",
+      "parameters": {
+        "weighted_enrolled_share_band": [
+          0.15,
+          0.24
+        ],
+        "channel_enrolled_share_band": [
+          0.15,
+          0.24
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): Medicare enrollment input after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_prior_year_income",
+      "check": "us_prior_year_income_signal",
+      "stage": "base.prior_year_income",
+      "criticality": "release_blocking",
+      "parameters": {
+        "previous_year_available_share_band": [
+          0.05,
+          0.5
+        ],
+        "self_employment_nonzero_share_band": [
+          0.01,
+          0.25
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): prior-year income inputs after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_prior_year_income_source_reconciliation",
+      "check": "us_prior_year_income_source_reconciliation",
+      "stage": "base.prior_year_income_source_reconciliation",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Route A base (tools/build_us_puf_support_base.py): exact recomputation of the ASEC prior-year carry after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_housing_inputs_post_clone",
+      "check": "us_housing_inputs_signal",
+      "stage": "base.housing_inputs_post_clone",
+      "criticality": "release_blocking",
+      "parameters": {
+        "rent_share_band": [
+          0.05,
+          0.25
+        ],
+        "housing_assistance_share_band": [
+          0.005,
+          0.08
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): housing inputs after PUF-support imputation. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_qbi_inputs",
+      "check": "us_qbi_inputs_signal",
+      "stage": "base.qbi_inputs",
+      "criticality": "release_blocking",
+      "parameters": {
+        "boolean_share_bands": {
+          "business_is_sstb": [
+            0.001,
+            0.25
+          ],
+          "estate_income_would_be_qualified": [
+            0.01,
+            0.9999
+          ],
+          "farm_operations_income_would_be_qualified": [
+            0.01,
+            0.9999
+          ],
+          "farm_rent_income_would_be_qualified": [
+            0.01,
+            0.9999
+          ],
+          "partnership_s_corp_income_would_be_qualified": [
+            0.01,
+            0.9999
+          ],
+          "rental_income_would_be_qualified": [
+            0.01,
+            0.9999
+          ],
+          "self_employment_income_would_be_qualified": [
+            0.01,
+            0.9999
+          ],
+          "sstb_self_employment_income_would_be_qualified": [
+            0.0001,
+            0.25
+          ]
+        },
+        "numeric_nonzero_share_bands": {
+          "qualified_bdc_income": [
+            0.0001,
+            0.15
+          ],
+          "qualified_reit_and_ptp_income": [
+            0.001,
+            0.35
+          ],
+          "sstb_self_employment_income_before_lsr": [
+            0.0001,
+            0.25
+          ],
+          "sstb_unadjusted_basis_qualified_property": [
+            0.0001,
+            0.25
+          ],
+          "sstb_w2_wages_from_qualified_business": [
+            0.0001,
+            0.2
+          ],
+          "unadjusted_basis_qualified_property": [
+            0.001,
+            0.45
+          ],
+          "w2_wages_from_qualified_business": [
+            0.001,
+            0.35
+          ]
+        },
+        "invariant_atol": 1e-08
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): QBI inputs after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_farm_business_income",
+      "check": "us_farm_business_income_signal",
+      "stage": "base.farm_business_income",
+      "criticality": "release_blocking",
+      "parameters": {
+        "nonzero_share_bands": {
+          "farm_operations_income": [
+            0.0001,
+            0.2
+          ],
+          "farm_rent_income": [
+            1e-05,
+            0.2
+          ]
+        }
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): farm business income after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_domestic_production_ald",
+      "check": "us_domestic_production_ald_signal",
+      "stage": "base.domestic_production_ald",
+      "criticality": "release_blocking",
+      "parameters": {
+        "domestic_production_ald_positive_share_band": [
+          0.0001,
+          0.02
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): domestic production deduction after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_child_support",
+      "check": "us_child_support_inputs_signal",
+      "stage": "base.child_support",
+      "criticality": "release_blocking",
+      "parameters": {
+        "nonzero_share_bands": {
+          "child_support_received": [
+            0.005,
+            0.15
+          ],
+          "child_support_expense": [
+            0.003,
+            0.15
+          ]
+        },
+        "channel_nonzero_share_band": [
+          0.001,
+          0.15
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): child support inputs after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_disability_benefits",
+      "check": "us_disability_benefits_signal",
+      "stage": "base.disability_benefits",
+      "criticality": "release_blocking",
+      "parameters": {
+        "nonzero_share_band": [
+          0.003,
+          0.15
+        ],
+        "channel_nonzero_share_bands": {
+          "asec": [
+            0.003,
+            0.02
+          ],
+          "puf_tax_detail": [
+            0.002,
+            0.15
+          ]
+        }
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): disability benefits after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_workers_compensation",
+      "check": "us_workers_compensation_signal",
+      "stage": "base.workers_compensation",
+      "criticality": "release_blocking",
+      "parameters": {
+        "nonzero_share_band": [
+          0.0005,
+          0.05
+        ],
+        "channel_nonzero_share_bands": {
+          "asec": [
+            0.001,
+            0.01
+          ],
+          "puf_tax_detail": [
+            0.0002,
+            0.1
+          ]
+        }
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): workers' compensation after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_weeks_unemployed",
+      "check": "us_weeks_unemployed_signal",
+      "stage": "base.weeks_unemployed",
+      "criticality": "release_blocking",
+      "parameters": {
+        "channel_positive_share_bands": {
+          "asec": [
+            0.015,
+            0.1
+          ],
+          "puf_tax_detail": [
+            0.001,
+            0.03
+          ]
+        },
+        "channel_weighted_mean_weeks_bands": {
+          "asec": [
+            0.2,
+            2.0
+          ],
+          "puf_tax_detail": [
+            0.01,
+            0.5
+          ]
+        }
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): weeks unemployed after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_educator_expense",
+      "check": "us_educator_expense_signal",
+      "stage": "base.educator_expense",
+      "criticality": "release_blocking",
+      "parameters": {
+        "overall_positive_share_band": [
+          0.002,
+          0.04
+        ],
+        "puf_positive_share_band": [
+          0.005,
+          0.08
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): educator expenses after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_form_4952_election",
+      "check": "us_form_4952_election_signal",
+      "stage": "base.form_4952_election",
+      "criticality": "release_blocking",
+      "parameters": {
+        "overall_positive_share_band": [
+          5e-05,
+          0.02
+        ],
+        "puf_positive_share_band": [
+          0.0001,
+          0.04
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): Form 4952 election after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_salt_refund_income",
+      "check": "us_salt_refund_income_signal",
+      "stage": "base.salt_refund_income",
+      "criticality": "release_blocking",
+      "parameters": {
+        "overall_positive_share_band": [
+          0.005,
+          0.2
+        ],
+        "puf_positive_share_band": [
+          0.01,
+          0.4
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): SALT refund income after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_capital_gain_details",
+      "check": "us_capital_gain_details_signal",
+      "stage": "base.capital_gain_details",
+      "criticality": "release_blocking",
+      "parameters": {
+        "signal_bands": {
+          "long_term_capital_gains_on_collectibles": {
+            "overall": [
+              1e-05,
+              0.005
+            ],
+            "puf": [
+              2e-05,
+              0.01
+            ]
+          },
+          "unrecaptured_section_1250_gain": {
+            "overall": [
+              0.0005,
+              0.03
+            ],
+            "puf": [
+              0.001,
+              0.06
+            ]
+          }
+        }
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): capital gain details after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_childcare",
+      "check": "us_childcare_inputs_signal",
+      "stage": "base.childcare",
+      "criticality": "release_blocking",
+      "parameters": {
+        "nonzero_share_band": [
+          0.005,
+          0.5
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): childcare inputs after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_adult_care",
+      "check": "us_adult_care_inputs_signal",
+      "stage": "base.adult_care",
+      "criticality": "release_blocking",
+      "parameters": {
+        "flag_share_band": [
+          0.002,
+          0.12
+        ],
+        "expense_plausibility_ceiling": 250000.0
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): adult care inputs after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_energy_subsidy",
+      "check": "us_energy_subsidy_signal",
+      "stage": "base.energy_subsidy",
+      "criticality": "release_blocking",
+      "parameters": {
+        "overall_positive_share_band": [
+          0.01,
+          0.2
+        ],
+        "channel_positive_share_bands": {
+          "asec": [
+            0.025,
+            0.045
+          ],
+          "puf_tax_detail": [
+            0.002,
+            0.2
+          ]
+        }
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): energy subsidy after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_alimony",
+      "check": "us_alimony_inputs_signal",
+      "stage": "base.alimony",
+      "criticality": "release_blocking",
+      "parameters": {
+        "nonzero_share_band": [
+          1e-05,
+          0.02
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): alimony after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_casualty_loss",
+      "check": "us_casualty_loss_signal",
+      "stage": "base.casualty_loss",
+      "criticality": "release_blocking",
+      "parameters": {
+        "casualty_loss_nonzero_share_band": [
+          0.0001,
+          0.02
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): casualty losses after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_misc_itemized",
+      "check": "us_misc_itemized_signal",
+      "stage": "base.misc_itemized",
+      "criticality": "release_blocking",
+      "parameters": {
+        "misc_itemized_nonzero_share_band": [
+          0.05,
+          0.55
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): miscellaneous itemized deductions after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_retirement_contributions",
+      "check": "us_retirement_contributions_signal",
+      "stage": "base.retirement_contributions",
+      "criticality": "release_blocking",
+      "parameters": {
+        "nonzero_share_band": [
+          0.0001,
+          0.75
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): retirement contributions after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_retirement_distributions",
+      "check": "us_retirement_distributions_signal",
+      "stage": "base.retirement_distributions",
+      "criticality": "release_blocking",
+      "parameters": {
+        "nonzero_share_bands": {
+          "taxable_401k_distributions": [
+            0.001,
+            0.2
+          ],
+          "taxable_403b_distributions": [
+            5e-05,
+            0.05
+          ],
+          "tax_exempt_ira_distributions": [
+            0.0001,
+            0.05
+          ],
+          "taxable_ira_distributions": [
+            0.001,
+            0.25
+          ],
+          "keogh_distributions": [
+            1e-07,
+            0.005
+          ],
+          "taxable_sep_distributions": [
+            1e-05,
+            0.05
+          ]
+        }
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): retirement distributions after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_education_inputs",
+      "check": "us_education_inputs_signal",
+      "stage": "base.education_inputs",
+      "criticality": "release_blocking",
+      "parameters": {
+        "tuition_share_band": [
+          0.001,
+          0.05
+        ],
+        "assistance_share_band": [
+          0.005,
+          0.08
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): education inputs after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_esi_premiums_post_clone",
+      "check": "us_esi_premiums_signal",
+      "stage": "base.esi_premiums_post_clone",
+      "criticality": "release_blocking",
+      "parameters": {
+        "positive_share_band": [
+          0.15,
+          0.32
+        ],
+        "raw_mean_band": [
+          6000.0,
+          20000.0
+        ]
+      },
+      "notes": "Route A base (tools/build_us_puf_support_base.py): ESI employer premiums after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_geography_ladder",
+      "check": "us_geography_ladder",
+      "stage": "base.location",
+      "criticality": "release_blocking",
+      "parameters": {
+        "nyc_share_bounds": [
+          0.005,
+          0.06
+        ],
+        "nyc_share_of_new_york_bounds": [
+          0.2,
+          0.65
+        ],
+        "place_share_bounds": [
+          0.4,
+          0.95
+        ],
+        "cbsa_share_bounds": [
+          0.75,
+          0.99
+        ],
+        "sld_min_share": 0.95
+      },
+      "applies_when": {
+        "condition": "block_ladder_artifact",
+        "otherwise": "The run passed --without-block-ladder, so it assigns no geography ladder to check."
+      },
+      "waivable": true,
+      "notes": "Route A base (tools/build_us_puf_support_base.py): the household geography ladder before the H5 write. Runs with --block-ladder-artifact on the legacy location rule and on every block_v1 run. A run the tool's --allow-geography-ladder-gate-failures waives records a failure the gate measured and goes on. Its thresholds are the gate's keyword defaults."
+    },
+    {
+      "id": "us_base_block_location",
+      "check": "us_block_location",
+      "stage": "base.location",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "applies_when": {
+        "condition": "location_rule_block_v1",
+        "otherwise": "The run uses the legacy location rule, which draws no household blocks; this check covers the --location-rule block_v1 draw."
+      },
+      "waivable": true,
+      "notes": "Route A base (tools/build_us_puf_support_base.py): every written geography equals the block ladder's lookup of its block. Runs on block_v1 runs only, beside the geography ladder: both are evaluated before either stops the build. A run the tool's --allow-geography-ladder-gate-failures waives records a failure the gate measured and goes on."
+    },
+    {
+      "id": "us_pool_puma_ladder",
+      "check": "us_puma_ladder",
+      "stage": "pool.assembled",
+      "criticality": "release_blocking",
+      "parameters": {
+        "assign_tract": false,
+        "nyc_share_bounds": [
+          0.005,
+          0.06
+        ],
+        "nyc_share_of_new_york_bounds": [
+          0.2,
+          0.65
+        ]
+      },
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: the household PUMA ladder right after assembly, on a cold run; with block_v1 it runs beside the block draw's gate and shares its raise. Raises at once today. A resumed run re-reads its checkpointed receipt instead."
+    },
+    {
+      "id": "us_pool_block_location",
+      "check": "us_block_location",
+      "stage": "pool.assembled",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: every written geography equals the block ladder's lookup of its block. Runs on block_v1 cold runs only, where it shares one raise with the PUMA ladder."
+    },
+    {
+      "id": "us_pool_hours_worked",
+      "check": "us_hours_worked_signal",
+      "stage": "pool.transferred",
+      "criticality": "release_blocking",
+      "parameters": {
+        "worked_share_band": [
+          0.35,
+          0.62
+        ],
+        "mean_weekly_hours_band": [
+          30.0,
+          45.0
+        ]
+      },
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: hours worked on the CPS evidence projection, inside the pool runtime's source preparation. Raises at once today. Skipped on a resume from the transferred or simulated checkpoint, which carries its receipt."
+    },
+    {
+      "id": "us_pool_weights_audit",
+      "check": "us_weights_audit",
+      "stage": "pool.transferred",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: every gap-fill, primary-QRF and late-DAG fit resolved a weight, before the transferred checkpoint. Raises at once today; skipped as the hours gate is on a resume."
+    },
+    {
+      "id": "us_pool_stacked_completeness",
+      "check": "us_stacked_completeness",
+      "stage": "pool.end",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: the terminal completeness gate over the declared surface. It marks today: a failure publishes a gate_failed pool and the tool returns 1. Its GateReport(...).to_manifest() seal and the manifest shape are today's and unchanged; the battery re-evaluates it on its own."
+    },
+    {
+      "id": "us_pool_by_origin_battery",
+      "check": "us_by_origin_battery",
+      "stage": "pool.end",
+      "criticality": "release_blocking",
+      "parameters": {
+        "battery_incidence_ratio_bounds": [
+          0.8,
+          1.25
+        ],
+        "battery_quantiles": [
+          0.1,
+          0.25,
+          0.5,
+          0.75,
+          0.9
+        ],
+        "battery_quantile_envelope_tolerance": 0.25,
+        "battery_categorical_tvd_tolerance": 0.25,
+        "mass_rtol": 1e-09
+      },
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: the terminal by-origin battery. It marks today, as the completeness gate does. Its first four thresholds are the ones us/spec/battery.yaml mirrors."
+    },
+    {
+      "id": "us_pool_immigration_composition",
+      "check": "us_immigration_composition",
+      "stage": "pool.end",
+      "criticality": "release_blocking",
+      "parameters": {
+        "non_citizen_share_band": [
+          0.03,
+          0.12
+        ],
+        "undocumented_anchor_relative_band": [
+          0.5,
+          1.6
+        ],
+        "humanitarian_target_relative_band": [
+          0.35,
+          1.5
+        ]
+      },
+      "notes": "The stacked US multispine pool (tools/build_us_multispine_pool.py) checks immigration composition on the persistent frame for the pool period. A failure marks the pool gate_failed alongside the other terminal gates."
+    },
+    {
+      "id": "us_national_validation_input_coverage",
+      "check": "us_validation_input_coverage",
+      "stage": "national.validation_input_coverage",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): every validation provision's input leaves are produced by a source stage. Raises at once today, before any stage."
+    },
+    {
+      "id": "us_national_register_consistency",
+      "check": "us_register_consistency",
+      "stage": "national.register_consistency",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the reviewed registers agree with each other. Raises at once today."
+    },
+    {
+      "id": "us_national_esi_anchor_feed",
+      "check": "us_esi_anchor_feed",
+      "stage": "national.esi_anchor_feed",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "waivable": true,
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the ESI premium anchor equals the Chronicle feed's facts. Exits at once today unless --allow-unpinned-feed or --allow-esi-premium-gaps waives it."
+    },
+    {
+      "id": "us_national_target_parity",
+      "check": "us_target_parity",
+      "stage": "national.target_parity",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the compiled target registry covers the parity manifest. Raises at once today."
+    },
+    {
+      "id": "us_national_target_profile_coverage",
+      "check": "us_target_profile_coverage",
+      "stage": "national.target_profile_coverage",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the target surface meets its coverage requirements, before the --target-surface narrowing. Raises at once today."
+    },
+    {
+      "id": "us_national_capital_gains_tail_presence",
+      "check": "us_capital_gains_tail_survives_selection",
+      "stage": "national.capital_gains_tail_presence",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the PUF capital-gains own-tail is present in the base, before any selection. Its refusal raises at once today."
+    },
+    {
+      "id": "us_national_weeks_unemployed",
+      "check": "us_weeks_unemployed_signal",
+      "stage": "national.weeks_unemployed",
+      "criticality": "release_blocking",
+      "parameters": {
+        "channel_positive_share_bands": {
+          "asec": [
+            0.015,
+            0.1
+          ],
+          "puf_tax_detail": [
+            0.001,
+            0.03
+          ]
+        },
+        "channel_weighted_mean_weeks_bands": {
+          "asec": [
+            0.2,
+            2.0
+          ],
+          "puf_tax_detail": [
+            0.01,
+            0.5
+          ]
+        }
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): weeks unemployed after its stage (computed on a non-pool base). Raises at once today."
+    },
+    {
+      "id": "us_national_capital_gains_tail_retention",
+      "check": "us_capital_gains_tail_survives_selection",
+      "stage": "national.capital_gains_tail_retention",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "applies_when": {
+        "condition": "frozen_support_selection",
+        "otherwise": "The run gave no frozen-support selection source (--selection-source-h5 or --selection-source-manifest), so no selection runs."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): frozen-support selection keeps the PUF capital-gains tail and its weights. Runs only with a selection source."
+    },
+    {
+      "id": "us_national_weeks_unemployed_post_selection",
+      "check": "us_weeks_unemployed_signal",
+      "stage": "national.weeks_unemployed_post_selection",
+      "criticality": "release_blocking",
+      "parameters": {
+        "channel_positive_share_bands": {
+          "asec": [
+            0.015,
+            0.1
+          ],
+          "puf_tax_detail": [
+            0.001,
+            0.03
+          ]
+        },
+        "channel_weighted_mean_weeks_bands": {
+          "asec": [
+            0.2,
+            2.0
+          ],
+          "puf_tax_detail": [
+            0.01,
+            0.5
+          ]
+        }
+      },
+      "applies_when": {
+        "condition": "frozen_support_selection",
+        "otherwise": "The run gave no frozen-support selection source (--selection-source-h5 or --selection-source-manifest), so no selection runs."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): weeks unemployed again after frozen-support selection, which runs only with a selection source."
+    },
+    {
+      "id": "us_national_base_population_scale",
+      "check": "us_base_population_scale",
+      "stage": "national.base_population_scale",
+      "criticality": "release_blocking",
+      "parameters": {
+        "us_base_person_population_max_abs_relative_error": 0.25
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the base's person population against the Census benchmark, after the mass repair. Raises at once today."
+    },
+    {
+      "id": "us_national_qbi_inputs",
+      "check": "us_qbi_inputs_signal",
+      "stage": "national.qbi_inputs",
+      "criticality": "release_blocking",
+      "parameters": {
+        "boolean_share_bands": {
+          "business_is_sstb": [
+            0.001,
+            0.25
+          ],
+          "estate_income_would_be_qualified": [
+            0.01,
+            0.9999
+          ],
+          "farm_operations_income_would_be_qualified": [
+            0.01,
+            0.9999
+          ],
+          "farm_rent_income_would_be_qualified": [
+            0.01,
+            0.9999
+          ],
+          "partnership_s_corp_income_would_be_qualified": [
+            0.01,
+            0.9999
+          ],
+          "rental_income_would_be_qualified": [
+            0.01,
+            0.9999
+          ],
+          "self_employment_income_would_be_qualified": [
+            0.01,
+            0.9999
+          ],
+          "sstb_self_employment_income_would_be_qualified": [
+            0.0001,
+            0.25
+          ]
+        },
+        "numeric_nonzero_share_bands": {
+          "qualified_bdc_income": [
+            0.0001,
+            0.15
+          ],
+          "qualified_reit_and_ptp_income": [
+            0.001,
+            0.35
+          ],
+          "sstb_self_employment_income_before_lsr": [
+            0.0001,
+            0.25
+          ],
+          "sstb_unadjusted_basis_qualified_property": [
+            0.0001,
+            0.25
+          ],
+          "sstb_w2_wages_from_qualified_business": [
+            0.0001,
+            0.2
+          ],
+          "unadjusted_basis_qualified_property": [
+            0.001,
+            0.45
+          ],
+          "w2_wages_from_qualified_business": [
+            0.001,
+            0.35
+          ]
+        },
+        "invariant_atol": 1e-08
+      },
+      "size_dependent": {
+        "classification": "unclear",
+        "reason": "Decided by the full file's count of nonzero records in the five columns with a 0.0001 floor and of False records in the five flags, which no build records."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): QBI inputs after their reconciliation. Raises at once today."
+    },
+    {
+      "id": "us_national_farm_business_income",
+      "check": "us_farm_business_income_signal",
+      "stage": "national.farm_business_income",
+      "criticality": "release_blocking",
+      "parameters": {
+        "nonzero_share_bands": {
+          "farm_operations_income": [
+            0.0001,
+            0.2
+          ],
+          "farm_rent_income": [
+            1e-05,
+            0.2
+          ]
+        }
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "Five tests that at least one record holds a rare value; farm losses on PUF-copy records, negative farm rent above all, can be absent from a sample."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): farm business income on the base. Raises at once today."
+    },
+    {
+      "id": "us_national_domestic_production_ald",
+      "check": "us_domestic_production_ald_signal",
+      "stage": "national.domestic_production_ald",
+      "criticality": "release_blocking",
+      "parameters": {
+        "domestic_production_ald_positive_share_band": [
+          0.0001,
+          0.02
+        ]
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "Needs at least one positive PUF-copy record of a value about 0.5% of tax units hold."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): domestic production deduction. Raises at once today."
+    },
+    {
+      "id": "us_national_child_support",
+      "check": "us_child_support_inputs_signal",
+      "stage": "national.child_support",
+      "criticality": "release_blocking",
+      "parameters": {
+        "nonzero_share_bands": {
+          "child_support_received": [
+            0.005,
+            0.15
+          ],
+          "child_support_expense": [
+            0.003,
+            0.15
+          ]
+        },
+        "channel_nonzero_share_band": [
+          0.001,
+          0.15
+        ]
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "PUF-copy expense payers are rare: with tens of them in a sample the share's relative error is 15 to 25%, two to three standard errors from the floor."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): child support inputs. Raises at once today."
+    },
+    {
+      "id": "us_national_disability_benefits",
+      "check": "us_disability_benefits_signal",
+      "stage": "national.disability_benefits",
+      "criticality": "release_blocking",
+      "parameters": {
+        "nonzero_share_band": [
+          0.003,
+          0.15
+        ],
+        "channel_nonzero_share_bands": {
+          "asec": [
+            0.003,
+            0.02
+          ],
+          "puf_tax_detail": [
+            0.002,
+            0.15
+          ]
+        }
+      },
+      "size_dependent": {
+        "classification": "unclear",
+        "reason": "Decided by the full file's native and PUF-copy shares, which no build records; under about 1%, the floors are within a factor of two to three."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): disability benefits. Raises at once today."
+    },
+    {
+      "id": "us_national_workers_compensation",
+      "check": "us_workers_compensation_signal",
+      "stage": "national.workers_compensation",
+      "criticality": "release_blocking",
+      "parameters": {
+        "nonzero_share_band": [
+          0.0005,
+          0.05
+        ],
+        "channel_nonzero_share_bands": {
+          "asec": [
+            0.001,
+            0.01
+          ],
+          "puf_tax_detail": [
+            0.0002,
+            0.1
+          ]
+        }
+      },
+      "size_dependent": {
+        "classification": "unclear",
+        "reason": "Decided by the full file's native share against 0.001 and 0.01 and its PUF-copy share against 0.0002, which no build records."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): workers' compensation. Raises at once today."
+    },
+    {
+      "id": "us_national_educator_expense",
+      "check": "us_educator_expense_signal",
+      "stage": "national.educator_expense",
+      "criticality": "release_blocking",
+      "parameters": {
+        "overall_positive_share_band": [
+          0.002,
+          0.04
+        ],
+        "puf_positive_share_band": [
+          0.005,
+          0.08
+        ]
+      },
+      "size_dependent": {
+        "classification": "unclear",
+        "reason": "Decided by the full file's PUF-copy share against 0.005, which no build records."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): educator expenses. Raises at once today."
+    },
+    {
+      "id": "us_national_form_4952_election",
+      "check": "us_form_4952_election_signal",
+      "stage": "national.form_4952_election",
+      "criticality": "release_blocking",
+      "parameters": {
+        "overall_positive_share_band": [
+          5e-05,
+          0.02
+        ],
+        "puf_positive_share_band": [
+          0.0001,
+          0.04
+        ]
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "The election is rare, so the floors require a handful of positive PUF-copy records."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): Form 4952 election. Raises at once today."
+    },
+    {
+      "id": "us_national_salt_refund_income",
+      "check": "us_salt_refund_income_signal",
+      "stage": "national.salt_refund_income",
+      "criticality": "release_blocking",
+      "parameters": {
+        "overall_positive_share_band": [
+          0.005,
+          0.2
+        ],
+        "puf_positive_share_band": [
+          0.01,
+          0.4
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): SALT refund income. Raises at once today."
+    },
+    {
+      "id": "us_national_capital_gain_details",
+      "check": "us_capital_gain_details_signal",
+      "stage": "national.capital_gain_details",
+      "criticality": "release_blocking",
+      "parameters": {
+        "signal_bands": {
+          "long_term_capital_gains_on_collectibles": {
+            "overall": [
+              1e-05,
+              0.005
+            ],
+            "puf": [
+              2e-05,
+              0.01
+            ]
+          },
+          "unrecaptured_section_1250_gain": {
+            "overall": [
+              0.0005,
+              0.03
+            ],
+            "puf": [
+              0.001,
+              0.06
+            ]
+          }
+        }
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "Collectibles gains are very rare, so the floors require a few positive records."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): capital gain details. Raises at once today."
+    },
+    {
+      "id": "us_national_childcare",
+      "check": "us_childcare_inputs_signal",
+      "stage": "national.childcare",
+      "criticality": "release_blocking",
+      "parameters": {
+        "nonzero_share_band": [
+          0.005,
+          0.5
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): childcare inputs after their stage. Raises at once today."
+    },
+    {
+      "id": "us_national_energy_subsidy",
+      "check": "us_energy_subsidy_signal",
+      "stage": "national.energy_subsidy",
+      "criticality": "release_blocking",
+      "parameters": {
+        "overall_positive_share_band": [
+          0.01,
+          0.2
+        ],
+        "channel_positive_share_bands": {
+          "asec": [
+            0.025,
+            0.045
+          ],
+          "puf_tax_detail": [
+            0.002,
+            0.2
+          ]
+        }
+      },
+      "size_dependent": {
+        "classification": "unclear",
+        "reason": "Decided by the number of positive native SPM units in the sample (about 300 keeps the floor beyond three standard errors, about 100 brings it under two) and by whether the sample's groups include state, since the subsidy is regionally concentrated."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): energy subsidy after its stage. Raises at once today."
+    },
+    {
+      "id": "us_national_alimony",
+      "check": "us_alimony_inputs_signal",
+      "stage": "national.alimony",
+      "criticality": "release_blocking",
+      "parameters": {
+        "nonzero_share_band": [
+          1e-05,
+          0.02
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): alimony. Raises at once today."
+    },
+    {
+      "id": "us_national_casualty_loss",
+      "check": "us_casualty_loss_signal",
+      "stage": "national.casualty_loss",
+      "criticality": "release_blocking",
+      "parameters": {
+        "casualty_loss_nonzero_share_band": [
+          0.0001,
+          0.02
+        ]
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "The value is rare, so a floor of 0.01% of persons requires a few positive records."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): casualty losses. Raises at once today."
+    },
+    {
+      "id": "us_national_misc_itemized",
+      "check": "us_misc_itemized_signal",
+      "stage": "national.misc_itemized",
+      "criticality": "release_blocking",
+      "parameters": {
+        "misc_itemized_nonzero_share_band": [
+          0.05,
+          0.55
+        ]
+      },
+      "size_dependent": {
+        "classification": "unclear",
+        "reason": "The value is only on PUF-copy records, so the pooled share is about half the PUF-copy share and may be close to the 0.05 floor; decided by the full file's share, which no build records."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): miscellaneous itemized deductions. Raises at once today."
+    },
+    {
+      "id": "us_national_retirement_contributions",
+      "check": "us_retirement_contributions_signal",
+      "stage": "national.retirement_contributions",
+      "criticality": "release_blocking",
+      "parameters": {
+        "nonzero_share_band": [
+          0.0001,
+          0.75
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): retirement contributions after their stage. Raises at once today."
+    },
+    {
+      "id": "us_national_immigration_composition",
+      "check": "us_immigration_composition",
+      "stage": "national.immigration_composition",
+      "criticality": "release_blocking",
+      "parameters": {
+        "non_citizen_share_band": [
+          0.03,
+          0.12
+        ],
+        "undocumented_anchor_relative_band": [
+          0.5,
+          1.6
+        ],
+        "humanitarian_target_relative_band": [
+          0.35,
+          1.5
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): immigration composition after its stage. Raises at once today."
+    },
+    {
+      "id": "us_national_take_up",
+      "check": "us_take_up_signal",
+      "stage": "national.take_up",
+      "criticality": "release_blocking",
+      "parameters": {
+        "us_take_up_share_band": {
+          "takes_up_tanf_if_eligible": [
+            0.1,
+            0.4
+          ],
+          "takes_up_eitc": [
+            0.6,
+            0.92
+          ]
+        }
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): seeded take-up after its stage. Raises at once today."
+    },
+    {
+      "id": "us_national_hours_worked",
+      "check": "us_hours_worked_signal",
+      "stage": "national.hours_worked",
+      "criticality": "release_blocking",
+      "parameters": {
+        "worked_share_band": [
+          0.35,
+          0.62
+        ],
+        "mean_weekly_hours_band": [
+          30.0,
+          45.0
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): hours worked after its stage. Raises at once today."
+    },
+    {
+      "id": "us_national_snap_take_up",
+      "check": "us_snap_take_up_signal",
+      "stage": "national.snap_take_up",
+      "criticality": "release_blocking",
+      "parameters": {
+        "take_up_share_band": [
+          0.7,
+          0.95
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): SNAP take-up after its stage, in every arm. Raises at once today."
+    },
+    {
+      "id": "us_national_relationship_inputs",
+      "check": "us_relationship_inputs_signal",
+      "stage": "national.relationship_inputs",
+      "criticality": "release_blocking",
+      "parameters": {
+        "household_head_share_band": [
+          0.3,
+          0.55
+        ],
+        "separated_share_band": [
+          0.003,
+          0.04
+        ],
+        "surviving_spouse_share_band": [
+          0.02,
+          0.08
+        ],
+        "unmarried_partner_share_band": [
+          0.01,
+          0.05
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): relationship inputs after their stage. Raises at once today."
+    },
+    {
+      "id": "us_national_spm_independence_role",
+      "check": "us_spm_independence_role_signal",
+      "stage": "national.spm_independence_role",
+      "criticality": "release_blocking",
+      "parameters": {
+        "role_share_band": [
+          0.4,
+          0.75
+        ],
+        "minor_role_share_band": [
+          0.003,
+          0.06
+        ]
+      },
+      "size_dependent": {
+        "classification": "unclear",
+        "reason": "Its stage runs again on a plain --base-h5 and records new provenance, but an identified pool skips the stage, so provenance recorded on the full file meets the sampled frame."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): SPM independence role. Raises at once today."
+    },
+    {
+      "id": "us_national_medicare_take_up",
+      "check": "us_medicare_take_up_input_signal",
+      "stage": "national.medicare_take_up",
+      "criticality": "release_blocking",
+      "parameters": {
+        "weighted_enrolled_share_band": [
+          0.15,
+          0.24
+        ],
+        "channel_enrolled_share_band": [
+          0.15,
+          0.24
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): Medicare enrollment input. Raises at once today."
+    },
+    {
+      "id": "us_national_prior_year_income",
+      "check": "us_prior_year_income_signal",
+      "stage": "national.prior_year_income",
+      "criticality": "release_blocking",
+      "parameters": {
+        "previous_year_available_share_band": [
+          0.05,
+          0.5
+        ],
+        "self_employment_nonzero_share_band": [
+          0.01,
+          0.25
+        ]
+      },
+      "size_dependent": {
+        "classification": "unclear",
+        "reason": "Decided by the full file's count of ASEC records with negative prior-year self-employment income, which no build records."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): prior-year income inputs. Raises at once today."
+    },
+    {
+      "id": "us_national_housing_inputs",
+      "check": "us_housing_inputs_signal",
+      "stage": "national.housing_inputs",
+      "criticality": "release_blocking",
+      "parameters": {
+        "rent_share_band": [
+          0.05,
+          0.25
+        ],
+        "housing_assistance_share_band": [
+          0.005,
+          0.08
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): housing and tenure inputs. Raises at once today."
+    },
+    {
+      "id": "us_national_retirement_distributions",
+      "check": "us_retirement_distributions_signal",
+      "stage": "national.retirement_distributions",
+      "criticality": "release_blocking",
+      "parameters": {
+        "nonzero_share_bands": {
+          "taxable_401k_distributions": [
+            0.001,
+            0.2
+          ],
+          "taxable_403b_distributions": [
+            5e-05,
+            0.05
+          ],
+          "tax_exempt_ira_distributions": [
+            0.0001,
+            0.05
+          ],
+          "taxable_ira_distributions": [
+            0.001,
+            0.25
+          ],
+          "keogh_distributions": [
+            1e-07,
+            0.005
+          ],
+          "taxable_sep_distributions": [
+            1e-05,
+            0.05
+          ]
+        }
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "Keogh distributions sit on a handful of records in the full file; a sample can hold none, which fails both the floor and the test for two distinct values. 403(b), SEP and tax-exempt IRA can do the same."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): retirement distributions after their stage. Its failures join the terminal batch rather than raising here."
+    },
+    {
+      "id": "us_national_eligibility_inputs",
+      "check": "us_eligibility_inputs_signal",
+      "stage": "national.eligibility_inputs",
+      "criticality": "release_blocking",
+      "parameters": {
+        "disabled_share_band": [
+          0.05,
+          0.2
+        ],
+        "full_time_student_share_band": [
+          0.01,
+          0.08
+        ],
+        "parent_share_band": [
+          0.12,
+          0.4
+        ],
+        "veterans_benefits_share_band": [
+          0.002,
+          0.04
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): eligibility inputs after their stage. Raises at once today."
+    },
+    {
+      "id": "us_national_education_inputs",
+      "check": "us_education_inputs_signal",
+      "stage": "national.education_inputs",
+      "criticality": "release_blocking",
+      "parameters": {
+        "tuition_share_band": [
+          0.001,
+          0.05
+        ],
+        "assistance_share_band": [
+          0.005,
+          0.08
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): education inputs after their stage. Raises at once today."
+    },
+    {
+      "id": "us_national_cps_educational_attainment",
+      "check": "us_cps_educational_attainment_signal",
+      "stage": "national.cps_educational_attainment",
+      "criticality": "release_blocking",
+      "parameters": {
+        "less_than_high_school_share_band": [
+          0.05,
+          0.16
+        ],
+        "bachelors_or_higher_share_band": [
+          0.25,
+          0.45
+        ]
+      },
+      "applies_when": {
+        "condition": "cps_educational_attainment",
+        "otherwise": "The run did not pass --cps-educational-attainment, so the attainment stage does not run."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): CPS educational attainment, with --cps-educational-attainment only."
+    },
+    {
+      "id": "us_national_pregnancy",
+      "check": "us_pregnancy_signal",
+      "stage": "national.pregnancy",
+      "criticality": "release_blocking",
+      "parameters": {
+        "pregnant_share_band": [
+          0.002,
+          0.02
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): pregnancy input after its stage. Raises at once today."
+    },
+    {
+      "id": "us_national_reported_coverage_vintage",
+      "check": "us_reported_coverage_vintage_signal",
+      "stage": "national.reported_coverage_vintage",
+      "criticality": "release_blocking",
+      "parameters": {
+        "us_reported_coverage_vintage_gate_min_rows": 5000
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "The 5,000-record minimum counts records, so groups fall below it and go unchecked; in groups still checked, CHAMPVA (about 0.3% of persons) can have no flagged person."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): reported coverage carries its source vintage. Writes its failure receipt, then raises at once today."
+    },
+    {
+      "id": "us_national_wic_claim",
+      "check": "us_wic_claim_input_signal",
+      "stage": "national.wic_claim",
+      "criticality": "release_blocking",
+      "parameters": {
+        "weighted_claim_share_band": [
+          0.015,
+          0.06
+        ],
+        "category_weighted_claim_share_bands": {
+          "pregnant": [
+            0.25,
+            0.67
+          ],
+          "postpartum": [
+            0.45,
+            0.9
+          ],
+          "infant": [
+            0.55,
+            0.96
+          ],
+          "child": [
+            0.3,
+            0.63
+          ],
+          "none": [
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): WIC claims after their stage. Raises at once today."
+    },
+    {
+      "id": "us_national_snap_discretionary_exemption",
+      "check": "us_snap_discretionary_exemption_signal",
+      "stage": "national.snap_discretionary_exemption",
+      "criticality": "release_blocking",
+      "parameters": {
+        "exempt_share_band": [
+          0.015,
+          0.09
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): SNAP discretionary exemption, in every arm. Raises at once today."
+    },
+    {
+      "id": "us_national_scf_wealth",
+      "check": "us_scf_wealth_signal",
+      "stage": "national.scf_wealth",
+      "criticality": "release_blocking",
+      "parameters": {
+        "bank_nonzero_share_band": [
+          0.25,
+          0.85
+        ],
+        "stock_nonzero_share_band": [
+          0.03,
+          0.4
+        ],
+        "bond_nonzero_share_band": [
+          0.001,
+          0.12
+        ],
+        "net_worth_nonzero_share_band": [
+          0.9,
+          1.0
+        ],
+        "net_worth_positive_share_band": [
+          0.75,
+          1.0
+        ],
+        "net_worth_negative_share_band": [
+          0.001,
+          0.25
+        ],
+        "scf_source_share_band": [
+          0.4,
+          0.6
+        ],
+        "bank_low_tail_threshold": 2000.0
+      },
+      "size_dependent": {
+        "classification": "unclear",
+        "reason": "Its bands are wide, but its two strict comparisons have no tolerance and are decided by the full build's recorded gaps."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): SCF wealth after its stage, with the SIPP blend required. Raises at once today."
+    },
+    {
+      "id": "us_national_ssi_disability_criteria",
+      "check": "us_ssi_disability_criteria_signal",
+      "stage": "national.ssi_disability_criteria",
+      "criticality": "release_blocking",
+      "parameters": {
+        "true_share_band": [
+          0.001,
+          0.25
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): SSI disability criteria. Raises at once today."
+    },
+    {
+      "id": "us_national_sipp_head_start",
+      "check": "us_sipp_head_start_signal",
+      "stage": "national.sipp_head_start",
+      "criticality": "release_blocking",
+      "parameters": {
+        "eligible_take_up_share_band": [
+          0.005,
+          0.25
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): SIPP Head Start. Raises at once today."
+    },
+    {
+      "id": "us_national_ssi_take_up",
+      "check": "us_ssi_take_up",
+      "stage": "national.ssi_take_up",
+      "criticality": "release_blocking",
+      "parameters": {
+        "prior_epsilon": 1e-09
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "Each age band needs at least one sampled candidate, and the under-18 band has the fewest."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the SSI take-up stage's diagnostics against the registry's band targets. Raises at once today."
+    },
+    {
+      "id": "us_national_scf_auto_loans",
+      "check": "us_scf_auto_loans_signal",
+      "stage": "national.scf_auto_loans",
+      "criticality": "release_blocking",
+      "parameters": {
+        "auto_loan_nonzero_share_band": [
+          0.1,
+          0.6
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): SCF auto loans. Raises at once today."
+    },
+    {
+      "id": "us_national_scf_education_debt",
+      "check": "us_scf_education_debt_signal",
+      "stage": "national.scf_education_debt",
+      "criticality": "release_blocking",
+      "parameters": {
+        "borrower_household_share_band": [
+          0.08,
+          0.35
+        ]
+      },
+      "applies_when": {
+        "condition": "scf_education_debt",
+        "otherwise": "The run did not pass --scf-education-debt, so the education-debt stage does not run."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): SCF education debt, with --scf-education-debt only."
+    },
+    {
+      "id": "us_national_sipp_vehicles",
+      "check": "us_sipp_vehicles_signal",
+      "stage": "national.sipp_vehicles",
+      "criticality": "release_blocking",
+      "parameters": {
+        "owned_nonzero_share_band": [
+          0.4,
+          0.99
+        ],
+        "value_nonzero_share_band": [
+          0.25,
+          0.99
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): SIPP vehicles. Raises at once today."
+    },
+    {
+      "id": "us_national_voluntary_filing",
+      "check": "us_voluntary_filing_signal",
+      "stage": "national.voluntary_filing",
+      "criticality": "release_blocking",
+      "parameters": {
+        "true_share_band": [
+          0.45,
+          0.95
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): voluntary filing. Raises at once today."
+    },
+    {
+      "id": "us_national_sipp_tips",
+      "check": "us_sipp_tips_signal",
+      "stage": "national.sipp_tips",
+      "criticality": "release_blocking",
+      "parameters": {
+        "tipped_occupation_share_band": [
+          0.02,
+          0.15
+        ],
+        "tip_income_nonzero_share_band": [
+          0.001,
+          0.03
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): SIPP tips. Raises at once today."
+    },
+    {
+      "id": "us_national_org_wages",
+      "check": "us_org_wages_signal",
+      "stage": "national.org_wages",
+      "criticality": "release_blocking",
+      "parameters": {
+        "share_bands": {
+          "cps_race": [
+            0.95,
+            1.0
+          ],
+          "is_hispanic": [
+            0.05,
+            0.3
+          ],
+          "detailed_occupation_recode": [
+            0.65,
+            0.95
+          ],
+          "detailed_industry_recode": [
+            0.7,
+            0.92
+          ],
+          "major_industry_recode": [
+            0.7,
+            0.92
+          ],
+          "worked_last_year": [
+            0.4,
+            0.62
+          ],
+          "has_never_worked": [
+            0.15,
+            0.35
+          ],
+          "is_military": [
+            0.0005,
+            0.01
+          ],
+          "is_computer_scientist": [
+            0.005,
+            0.05
+          ],
+          "is_executive_administrative_professional": [
+            0.2,
+            0.4
+          ],
+          "is_farmer_fisher": [
+            0.001,
+            0.015
+          ],
+          "hourly_wage": [
+            0.4,
+            0.7
+          ],
+          "is_paid_hourly": [
+            0.15,
+            0.4
+          ],
+          "is_union_member_or_covered": [
+            0.02,
+            0.12
+          ],
+          "fsla_overtime_premium": [
+            0.01,
+            0.15
+          ]
+        }
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): CPS ORG and FLSA wages. Raises at once today."
+    },
+    {
+      "id": "us_national_health_input",
+      "check": "us_health_input_signal",
+      "stage": "national.health_input",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the health inputs are not constant, on the base. Raises at once today."
+    },
+    {
+      "id": "us_national_medicaid_take_up",
+      "check": "us_medicaid_take_up",
+      "stage": "national.medicaid_take_up",
+      "criticality": "release_blocking",
+      "parameters": {
+        "tolerance": 0.02
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "A small state can have sampled households but no Medicaid-eligible person, which the per-state test of a positive CMS count with zero eligible weight fails."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): Medicaid take-up against the state enrollment targets. Raises at once today."
+    },
+    {
+      "id": "us_national_snap_state_take_up",
+      "check": "us_snap_state_take_up",
+      "stage": "national.snap_state_take_up",
+      "criticality": "release_blocking",
+      "parameters": {
+        "tolerance": 0.02
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "A small state can have sampled households but no SNAP-eligible SPM unit, which the per-state test of a positive count with zero eligible weight fails."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): SNAP state take-up against the state caseloads. Raises at once today."
+    },
+    {
+      "id": "us_national_other_health_insurance",
+      "check": "us_other_health_insurance_premiums_signal",
+      "stage": "national.other_health_insurance",
+      "criticality": "release_blocking",
+      "parameters": {
+        "positive_share_band": [
+          0.15,
+          0.65
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): other health insurance premiums. Raises at once today."
+    },
+    {
+      "id": "us_national_esi_premiums",
+      "check": "us_esi_premiums_signal",
+      "stage": "national.esi_premiums",
+      "criticality": "release_blocking",
+      "parameters": {
+        "positive_share_band": [
+          0.15,
+          0.32
+        ],
+        "raw_mean_band": [
+          6000.0,
+          20000.0
+        ]
+      },
+      "waivable": true,
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums on the base. Raises at once today unless --allow-esi-premium-gaps waives it."
+    },
+    {
+      "id": "us_national_degenerate_input",
+      "check": "us_degenerate_input_signal",
+      "stage": "national.degenerate_input",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "A column with few non-default records can hold only defaults in a sample, and an excluded column can too, which removes its stale-exclusion failure."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): no persisted input column sits at the engine default without a reviewed exclusion. Raises at once today, or joins the batch when earlier failures are on record."
+    },
+    {
+      "id": "us_national_ecps_parity",
+      "check": "us_ecps_parity",
+      "stage": "national.ecps_parity",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "waivable": true,
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "A layer populated on few records (Keogh distributions, for example) can be empty in a sample, and an exempted layer can too, which removes its stale-exemption failure."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the base populates every layer the incumbent eCPS does, or a reviewed gap names it. Raises unless --allow-ecps-parity-gaps waives it."
+    },
+    {
+      "id": "us_national_exact_k_puf_capital_gains_tail",
+      "check": "us_exact_k_puf_capital_gains_tail",
+      "stage": "national.exact_k_puf_capital_gains_tail",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "applies_when": {
+        "condition": "exact_k_arm",
+        "otherwise": "The run is not on the exact-k arm (--exact-k), so it makes no exact-k selection."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the exact-k selection keeps the PUF capital-gains tail. Exact-k arm only. Joins the terminal batch."
+    },
+    {
+      "id": "us_national_ssi_take_up_final",
+      "check": "us_ssi_take_up",
+      "stage": "national.ssi_take_up_final",
+      "criticality": "release_blocking",
+      "parameters": {
+        "prior_epsilon": 1e-09
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "As the SSI take-up check before the solve: each age band needs a candidate, more so on an L0-selected export."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the SSI take-up law on the export frame. Joins the terminal batch, which raises before the H5 write."
+    },
+    {
+      "id": "us_national_ssi_take_up_delivery",
+      "check": "us_ssi_take_up_delivery",
+      "stage": "national.ssi_take_up_delivery",
+      "criticality": "release_blocking",
+      "parameters": {
+        "us_ssi_take_up_band_delivery_relative_tolerance": 0.05
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "A weighted subgroup total with a 5% tolerance: the error of the randomly assigned take-up grows about 4.5 times on a 5% sample."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the enforced SSI bands are delivered on release weights (with the dense default's fences under --dense-default-dataset). Joins the terminal batch, which raises before the H5 write."
+    },
+    {
+      "id": "us_national_health_input_export",
+      "check": "us_health_input_signal",
+      "stage": "national.health_input_export",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the health inputs again, on the export frame. Joins the terminal batch, which raises before the H5 write."
+    },
+    {
+      "id": "us_national_reported_coverage_vintage_export",
+      "check": "us_reported_coverage_vintage_signal",
+      "stage": "national.reported_coverage_vintage_export",
+      "criticality": "release_blocking",
+      "parameters": {
+        "us_reported_coverage_vintage_gate_min_rows": 5000
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "As the base frame's reported-coverage vintage check, more so on an L0-selected export."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): reported coverage vintage again, on the export frame. Joins the terminal batch, which raises before the H5 write."
+    },
+    {
+      "id": "us_national_immigration_composition_export",
+      "check": "us_immigration_composition",
+      "stage": "national.immigration_composition_export",
+      "criticality": "release_blocking",
+      "parameters": {
+        "non_citizen_share_band": [
+          0.03,
+          0.12
+        ],
+        "undocumented_anchor_relative_band": [
+          0.5,
+          1.6
+        ],
+        "humanitarian_target_relative_band": [
+          0.35,
+          1.5
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): immigration composition again, at the delivered weights on the export frame (microcosm#767). Joins the terminal batch, which records the refusal, writes diagnostics, the H5 and the build record, and then raises."
+    },
+    {
+      "id": "us_national_other_health_insurance_export",
+      "check": "us_other_health_insurance_premiums_signal",
+      "stage": "national.other_health_insurance_export",
+      "criticality": "release_blocking",
+      "parameters": {
+        "positive_share_band": [
+          0.15,
+          0.65
+        ]
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): other health insurance premiums on the export frame. Joins the terminal batch, which raises before the H5 write."
+    },
+    {
+      "id": "us_national_esi_premiums_export",
+      "check": "us_esi_premiums_signal",
+      "stage": "national.esi_premiums_export",
+      "criticality": "release_blocking",
+      "parameters": {
+        "positive_share_band": [
+          0.15,
+          0.32
+        ],
+        "raw_mean_band": [
+          6000.0,
+          20000.0
+        ]
+      },
+      "waivable": true,
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums on the export frame. Joins the terminal batch, which raises before the H5 write. --allow-esi-premium-gaps waives it."
+    },
+    {
+      "id": "us_national_infant_support",
+      "check": "us_infant_support_signal",
+      "stage": "national.infant_support",
+      "criticality": "release_blocking",
+      "parameters": {
+        "age_0_target_relative_tolerance": 0.02
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "Graded only when the surface carries the PEP age-0 target: a 2% tolerance on the weighted age-0 count, which a sample fits with about a twentieth of the full file's age-0 records, as with the release gates' target-fit checks."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the age-0 persons on the export frame at the final household weights (microcosm#1888). Only when the calibrated target surface carries the national PEP age-0 population target, their weighted count must be within the tolerance of it; without the target the count is recorded, not graded. Their Kish effective sample size, at final and starting weights, is recorded as information and does not fail the entry. Joins the terminal batch: a failure still writes the H5 and build record, then exits with status 3. A sample build records it as information."
+    },
+    {
+      "id": "us_national_exact_k_frozen_register_fit",
+      "check": "us_exact_k_frozen_register_fit",
+      "stage": "national.exact_k_frozen_register_fit",
+      "criticality": "release_blocking",
+      "parameters": {
+        "us_fiscal_target_loss_cap": 1.0
+      },
+      "applies_when": {
+        "condition": "exact_k_arm",
+        "otherwise": "The run is not on the exact-k arm (--exact-k), so it makes no exact-k selection."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): an exact-k candidate beats the incumbent on the frozen register. Exact-k arm only. Joins the terminal batch."
+    },
+    {
+      "id": "us_national_release_gates",
+      "check": "us_release_gate_failures",
+      "stage": "national.release_checks",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the calibration's own checks (every target materialized and compiled, none skipped, finite and falling loss) with the pre-solve gates they re-read. The three target fits are the entries after this one, and build_manifest gates.calibration records all four. Joins the terminal batch, which raises before the H5 write."
+    },
+    {
+      "id": "us_national_release_zero_support_targets",
+      "check": "us_release_zero_support_targets",
+      "stage": "national.release_checks",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "A target for a small subgroup (a state, an income band, a rare program) can have no sampled household."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the part of the release checks on the positive targets no household supports. Evaluated beside us_national_release_gates on the same solve; build_manifest gates.calibration records it. Joins the terminal batch, which raises before the H5 write."
+    },
+    {
+      "id": "us_national_release_critical_target_fit",
+      "check": "us_release_critical_target_fit",
+      "stage": "national.release_checks",
+      "criticality": "release_blocking",
+      "parameters": {
+        "us_critical_target_improvement_max_abs_relative_error": 0.25
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "Fit tolerances on targets whose sample estimates carry sampling error, fitted with about twenty times fewer households."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the part of the release checks on the critical targets' calibration fit; each target's own tolerance sits in the critical-target register. Evaluated beside us_national_release_gates on the same solve; build_manifest gates.calibration records it. Joins the terminal batch, which raises before the H5 write."
+    },
+    {
+      "id": "us_national_release_soi_table_1_4_national_dollar_fit",
+      "check": "us_release_soi_table_1_4_national_dollar_fit",
+      "stage": "national.release_checks",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "National dollar rows such as capital gain distributions rest on few high-income records."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the part of the release checks on the SOI Table 1.4 national dollar rows' calibration fit. Evaluated beside us_national_release_gates on the same solve; build_manifest gates.calibration records it. Joins the terminal batch, which raises before the H5 write."
+    },
+    {
+      "id": "us_national_spm_composition",
+      "check": "us_spm_composition",
+      "stage": "national.spm_composition",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): every SPM unit on the export frame classifies. Joins the terminal batch, which raises before the H5 write."
+    },
+    {
+      "id": "us_national_stored_inputs",
+      "check": "us_stored_inputs",
+      "stage": "national.stored_inputs",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): every stored column is a model input the recorded engine defines. Joins the terminal batch, which raises before the H5 write."
+    },
+    {
+      "id": "us_national_release_input_coverage",
+      "check": "us_release_input_coverage",
+      "stage": "national.release_input_coverage",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "waivable": true,
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "A required column with few non-default records can hold only defaults on a sampled export, and an excluded column can too, which removes its stale-exclusion failure."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the export frame covers the release input-coverage manifest. Joins the terminal batch, which raises before the H5 write. --allow-input-coverage-gaps waives it."
+    },
+    {
+      "id": "us_national_esi_premiums_anchor",
+      "check": "us_esi_premiums_anchor",
+      "stage": "national.esi_premiums_anchor",
+      "criticality": "release_blocking",
+      "parameters": {
+        "anchor_relative_tolerance": 0.05,
+        "employed_share_band": [
+          0.8,
+          0.95
+        ],
+        "raw_mean_band": [
+          6000.0,
+          20000.0
+        ]
+      },
+      "waivable": true,
+      "size_dependent": {
+        "classification": "unclear",
+        "reason": "The base stage scales the column to the BEA total at the full file's weights; on a sample the total is off by the sample's error in it, and calibration moves the column."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums against the MEPS anchor on the export frame. Joins the terminal batch, which raises before the H5 write. --allow-esi-premium-gaps waives it."
+    },
+    {
+      "id": "us_national_export_input_mass",
+      "check": "us_export_input_mass_parity",
+      "stage": "national.export_input_mass",
+      "criticality": "release_blocking",
+      "parameters": {
+        "reference": "current_build",
+        "reference_registry": {
+          "current_build": {
+            "kind": "current_build",
+            "scope_note": "The current build of the US national line, as releases.json named it when route A resolved the run (microcosm#2088): totals of the engine input columns at each build's own weights."
+          }
+        },
+        "relative_tolerance": 5.043903789033258,
+        "minimum_reference_total": 1000000000.0,
+        "maximum_relative_drop": 0.8,
+        "reviewed_exclusions_resource": "input_mass_reviewed_exclusions.json",
+        "structural_columns": [
+          "congressional_district_geoid",
+          "detailed_industry_recode",
+          "detailed_occupation_recode",
+          "first_home_mortgage_origination_year",
+          "major_industry_recode",
+          "second_home_mortgage_origination_year",
+          "state_fips",
+          "treasury_tipped_occupation_code"
+        ],
+        "comparison_terms": {
+          "summed": {
+            "long_term_capital_gains_before_response": {
+              "columns": [
+                "long_term_capital_gains_before_response",
+                "short_term_capital_gains"
+              ],
+              "members_alone": false
+            }
+          },
+          "split": {
+            "partnership_income": "s_corp_income",
+            "taxable_private_pension_income": "taxable_public_pension_income",
+            "tax_exempt_private_pension_income": "tax_exempt_public_pension_income"
+          }
+        }
+      },
+      "waivable": true,
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "Against a full-size reference a concentrated column's sample total can move beyond 50% or fall to zero; against the sample's own base, L0 selection among fewer carriers can leave a rare column empty."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the export's input mass against the current build of the US national line, as releases.json named it when route A resolved the run (--export-input-mass-reference-record, tools/resolve_us_reference.py), on the shared rule of microcosm#2088 (the UK design of microcosm#1095, input_mass_policy.py). The spec names the reference kind, not a file; each report records the build it compared with and the record's sha256. Only engine input columns are compared, less the structural columns (codes and years, not mass), on the comparison terms: long-term and short-term gains graded only as their sum, and Schedule E line 32 and the pension splits on the reference's terms. A zeroed or missing column fails at any tolerance (#278); a column fails beyond the symmetric tolerance or below the drop limit. Reviewed exclusions (us/input_mass_reviewed_exclusions.json) are signed for one reference build: stale, expired and premature receipts fail, and receipts off the judged surface are dormant. The details carry the drift table (ratios only). The tolerance is the exact maximum drift between the 27 November 2026 certified build (populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z) and the current build (populace-us-2024-spm-20260915) over the 87 judged columns above the $1B floor, with no headroom (casualty_loss, +5.0439; median 0.077, p90 0.39), signed by María on 2026-12-16 by the UK method of microcosm#1095; measure each newly certified pair with tools/measure_input_mass_drift.py. The tolerance is symmetric, so above one it fails no drop short of zero: maximum_relative_drop bounds the share of its reference total a column may lose, 0.8, the same pair's largest drop with no sign change and no receipt (long_term_capital_gains_on_collectibles, 0.7445) rounded up. Two receipts hold against the current build: miscellaneous_income, a small signed net, and taxable_sep_distributions, an open finding. Joins the terminal batch, which raises before the H5 write. --allow-input-mass-drift waives it. Every value is pinned to us_runtime/input_mass_reference.py."
+    },
+    {
+      "id": "us_national_qrf_tail_concentration",
+      "check": "us_qrf_tail_concentration",
+      "stage": "national.qrf_tail_concentration",
+      "criticality": "release_blocking",
+      "parameters": {
+        "us_qrf_tail_concentration_top_k": 100,
+        "us_qrf_tail_concentration_max_top_share": 0.75,
+        "us_qrf_tail_concentration_min_nonzero_records": 500,
+        "us_qrf_sparse_nonzero_share_max": 0.05
+      },
+      "waivable": true,
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "A minimum record count and a top-100 share among records: columns with 500 to 10,000 carriers in the full file fall below 500 and go unchecked, and in columns still checked 100 records are a much larger fraction of the carriers."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): tail concentration over the sparse QRF-imputed columns at base (pre-calibration) weights, with the run's reviewed exclusions; the calibrated-weight shares are reported, not graded. Joins the terminal batch, which raises before the H5 write. --allow-qrf-tail-concentration waives it."
+    },
+    {
+      "id": "us_national_stored_inputs_written",
+      "check": "us_stored_inputs_written",
+      "stage": "national.end",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the written H5's stored inputs are the ones the pre-export gate graded. Raises at once today, after the H5 write."
+    },
+    {
+      "id": "us_local_hours_materialize",
+      "check": "us_local_hours_staging",
+      "stage": "local.hours_materialize",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): local hours on the staging frame as materialize loads it. Its refusal exits at once."
+    },
+    {
+      "id": "us_local_self_employment_identity_materialize",
+      "check": "us_self_employment_identity",
+      "stage": "local.self_employment_identity_materialize",
+      "criticality": "release_blocking",
+      "parameters": {
+        "acs_self_employment_identity_tolerance": 1.0
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the ACS self-employment leaves add to SEMP on the staging frame. Its refusal exits at once."
+    },
+    {
+      "id": "us_local_ssi_medicaid_take_up_materialize",
+      "check": "us_ssi_medicaid_take_up_signal",
+      "stage": "local.ssi_medicaid_take_up_materialize",
+      "criticality": "release_blocking",
+      "parameters": {
+        "residual_relative_tolerance": 1e-09,
+        "saturated_relative_tolerance": 1e-06,
+        "acs_local_ssi_band_relative_tolerance": 0.05,
+        "us_medicaid_enrollment_tolerance": 0.02
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): ACS SSI and Medicaid take-up after materialize assigns them; the verdict is recorded in run_identity.json. Exits at once on failure."
+    },
+    {
+      "id": "us_local_aca_take_up_materialize",
+      "check": "us_aca_take_up_signal",
+      "stage": "local.aca_take_up_materialize",
+      "criticality": "diagnostic",
+      "parameters": {
+        "residual_relative_tolerance": 1e-09,
+        "saturated_relative_tolerance": 1e-06,
+        "acs_local_aca_returns_relative_tolerance": 0.02
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): ACS ACA take-up and plan ratio after materialize assigns them (microcosm#1720); the verdict is recorded in run_identity.json. Report-only: materialize never stops on it."
+    },
+    {
+      "id": "us_local_snap_take_up_materialize",
+      "check": "us_local_snap_take_up_signal",
+      "stage": "local.snap_take_up_materialize",
+      "criticality": "release_blocking",
+      "parameters": {
+        "residual_relative_tolerance": 1e-09,
+        "us_snap_caseload_tolerance": 0.02
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): ACS SNAP take-up after materialize assigns it with the national state stage (microcosm#1712 part B); the verdict is recorded in run_identity.json. Exits at once on failure."
+    },
+    {
+      "id": "us_local_hours_calibrate",
+      "check": "us_local_hours_staging",
+      "stage": "local.hours_calibrate",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): local hours again on a fresh staging frame, when calibrate writes the calibrated artifact. Its refusal exits at once."
+    },
+    {
+      "id": "us_local_self_employment_identity_calibrate",
+      "check": "us_self_employment_identity",
+      "stage": "local.self_employment_identity_calibrate",
+      "criticality": "release_blocking",
+      "parameters": {
+        "acs_self_employment_identity_tolerance": 1.0
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the self-employment identity again, when calibrate writes the calibrated artifact. Its refusal exits at once."
+    },
+    {
+      "id": "us_local_hours_finalize",
+      "check": "us_local_hours_signal",
+      "stage": "local.hours_finalize",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): local hours on the calibrated H5. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
+    },
+    {
+      "id": "us_local_puma_ladder",
+      "check": "us_puma_ladder",
+      "stage": "local.puma_ladder",
+      "criticality": "release_blocking",
+      "parameters": {
+        "assign_tract": false,
+        "nyc_share_bounds": [
+          0.005,
+          0.06
+        ],
+        "nyc_share_of_new_york_bounds": [
+          0.2,
+          0.65
+        ]
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the PUMA ladder on the calibrated households. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure. Its gate_summary.json key is us_puma_ladder_gate."
+    },
+    {
+      "id": "us_local_block_location",
+      "check": "us_block_location",
+      "stage": "local.block_location",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "applies_when": {
+        "condition": "staging_location_rule_block_v1",
+        "otherwise": "The staging run used the legacy location rule, which draws no household blocks; this check covers block_v1 staging."
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): every geography equals its block's ladder lookup, on block_v1 staging only: the tool states the condition from the location rule its staging summary records. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
+    },
+    {
+      "id": "us_local_hours_worked",
+      "check": "us_local_hours_worked_signal",
+      "stage": "local.hours_worked",
+      "criticality": "release_blocking",
+      "parameters": {
+        "worked_share_band": [
+          0.35,
+          0.62
+        ],
+        "mean_weekly_hours_band": [
+          30.0,
+          45.0
+        ]
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): hours worked over the two pool hours columns. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
+    },
+    {
+      "id": "us_local_take_up",
+      "check": "us_local_take_up_signal",
+      "stage": "local.take_up",
+      "criticality": "release_blocking",
+      "parameters": {
+        "medicare_aged_share_floor": 0.8,
+        "share_bands": {
+          "takes_up_tanf_if_eligible": [
+            0.1,
+            0.4
+          ]
+        },
+        "discretionary_share_factors": [
+          0.5,
+          1.5
+        ],
+        "head_start_share_factors": [
+          0.5,
+          1.5
+        ],
+        "eligible_take_up_share_band": [
+          0.005,
+          0.25
+        ]
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): SNAP and TANF take-up on both spines. The ACS SNAP share is reported, not banded: us_local_snap_take_up_materialize grades the ACS SNAP take-up against each state's FNS count (microcosm#1712). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
+    },
+    {
+      "id": "us_local_immigration",
+      "check": "us_immigration_signal",
+      "stage": "local.immigration",
+      "criticality": "release_blocking",
+      "parameters": {
+        "non_citizen_share_band": [
+          0.03,
+          0.12
+        ],
+        "undocumented_anchor_relative_band": [
+          0.5,
+          1.6
+        ],
+        "humanitarian_target_relative_band": [
+          0.35,
+          1.5
+        ]
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): immigration labels and entry clocks. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
+    },
+    {
+      "id": "us_local_work_disability",
+      "check": "us_work_disability_signal",
+      "stage": "local.work_disability",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the native ACS disability items, with their staging receipt. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
+    },
+    {
+      "id": "us_local_income_transfer",
+      "check": "us_income_transfer_signal",
+      "stage": "local.income_transfer",
+      "criticality": "release_blocking",
+      "parameters": {
+        "acs_local_income_review_band": [
+          0.5,
+          2.0
+        ]
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the transferred ACS income leaves, with their staging receipt. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
+    },
+    {
+      "id": "us_local_ssi_disability",
+      "check": "us_ssi_disability_signal",
+      "stage": "local.ssi_disability",
+      "criticality": "release_blocking",
+      "parameters": {
+        "acs_local_ssi_disability_review_band": [
+          0.5,
+          2.0
+        ]
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the ACS SSI disability criteria, with their staging receipt. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
+    },
+    {
+      "id": "us_local_ssi_medicaid_take_up_finalize",
+      "check": "us_ssi_medicaid_take_up_signal",
+      "stage": "local.ssi_medicaid_take_up_finalize",
+      "criticality": "release_blocking",
+      "parameters": {
+        "residual_relative_tolerance": 1e-09,
+        "saturated_relative_tolerance": 1e-06,
+        "acs_local_ssi_band_relative_tolerance": 0.05,
+        "us_medicaid_enrollment_tolerance": 0.02
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): ACS SSI and Medicaid take-up on the calibrated bytes. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
+    },
+    {
+      "id": "us_local_receipt_anchors",
+      "check": "us_receipt_anchor_signal",
+      "stage": "local.receipt_anchors",
+      "criticality": "release_blocking",
+      "parameters": {
+        "acs_snap_household_share_band": [
+          0.09,
+          0.15
+        ]
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): SNAP reporters are the native household FS. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
+    },
+    {
+      "id": "us_local_esi_premiums_signal",
+      "check": "us_local_esi_premiums_signal",
+      "stage": "local.esi_premiums_signal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "positive_share_band": [
+          0.15,
+          0.32
+        ],
+        "raw_mean_band": [
+          6000.0,
+          20000.0
+        ],
+        "transferred_to_source_band": [
+          0.5,
+          2.0
+        ]
+      },
+      "waivable": true,
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): ESI employer premiums on the calibrated artifact, graded by row kind (allow_transferred_rows=True): the donor rows get the MEPS-IC checks and the ACS rows are compared with them (microcosm#454). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure. A run the tool's --allow-esi-premium-gaps waives records a failure the gate measured and goes on."
+    },
+    {
+      "id": "us_local_esi_premiums_anchor",
+      "check": "us_local_esi_premiums_anchor",
+      "stage": "local.esi_premiums_anchor",
+      "criticality": "release_blocking",
+      "parameters": {
+        "anchor_relative_tolerance": 0.05,
+        "employed_share_band": [
+          0.8,
+          0.95
+        ],
+        "raw_mean_band": [
+          6000.0,
+          20000.0
+        ],
+        "transferred_per_mass_band": [
+          0.8,
+          1.25
+        ]
+      },
+      "waivable": true,
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the ESI employer premium's anchor-universe total against its national anchor at the calibrated weights, graded by row kind (allow_transferred_rows=True; microcosm#454). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure. A run the tool's --allow-esi-premium-gaps waives records a failure the gate measured and goes on."
+    },
+    {
+      "id": "us_local_spm_units",
+      "check": "us_spm_unit_signal",
+      "stage": "local.spm_units",
+      "criticality": "release_blocking",
+      "parameters": {
+        "acs_adult_nonrelative_min_age": 15,
+        "generation_gap_years": 15
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the ACS SPM units are the adult-nonrelative split, with its staging receipt (microcosm#1023): each roommate and other nonrelative aged 15 or over has a unit of their own, except an other nonrelative a generation from an unmarried partner's age. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
+    },
+    {
+      "id": "us_local_reviewed_fill_consumers_finalize",
+      "check": "us_reviewed_fill_consumers",
+      "stage": "local.reviewed_fill_consumers_finalize",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): every reviewed default fill both engine passes applied has its register entry and consumer notes. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
+    },
+    {
+      "id": "us_local_district_ess_collapse",
+      "check": "us_district_ess_collapse",
+      "stage": "local.district_ess_collapse",
+      "criticality": "diagnostic",
+      "parameters": {
+        "relative_floor": 0.25,
+        "absolute_floor": 15.0
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): congressional districts keep their Kish ESS against the design weights. Diagnostic: the battery records it and never stops on it. Under --district-ess-gate-blocking the gate fails a collapse, which the battery reads as the run's own, and the tool's own code stops finalize on it; its floors are flags, and the entry declares their defaults."
+    },
+    {
+      "id": "us_local_stored_inputs",
+      "check": "us_local_stored_inputs",
+      "stage": "local.stored_inputs",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the artifact stores no model input the installed engine lacks. Package re-grades the bytes it packages and raises at once."
+    },
+    {
+      "id": "us_local_work_experience_inputs",
+      "check": "us_work_experience_inputs",
+      "stage": "local.work_experience_inputs",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the occupation and work-experience inputs are complete. Package re-grades the bytes it packages and raises at once."
+    },
+    {
+      "id": "us_local_spm_measurement",
+      "check": "us_spm_measurement",
+      "stage": "local.spm_measurement",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the engine the release records can measure SPM on the bytes. Package re-grades the bytes it packages and raises at once."
+    },
+    {
+      "id": "us_local_hours_package",
+      "check": "us_local_hours_signal",
+      "stage": "local.package_frame",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): local hours on the packaged bytes. Package re-grades the bytes it packages and raises at once."
+    },
+    {
+      "id": "us_local_self_employment_identity_package",
+      "check": "us_self_employment_identity",
+      "stage": "local.package_frame",
+      "criticality": "release_blocking",
+      "parameters": {
+        "acs_self_employment_identity_tolerance": 1.0
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the self-employment identity on the packaged bytes. Package re-grades the bytes it packages and raises at once."
+    },
+    {
+      "id": "us_local_reviewed_fill_consumers_package",
+      "check": "us_reviewed_fill_consumers",
+      "stage": "local.reviewed_fill_consumers_package",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the reviewed fills against the packaged register. Package re-grades the bytes it packages and raises at once."
+    }
+  ]
+}

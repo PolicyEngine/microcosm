@@ -250,11 +250,21 @@ def _load_state_frame(
     state_abbreviation: str,
     legacy_pe_flat_h5: bool,
 ) -> tuple[Any, dict[str, object]]:
+    from microcosm.data.us_engine_variables import SOI_FILER_INPUTS
+
     if legacy_pe_flat_h5:
         frame, layout_metadata = fiscal_scorer._load_legacy_pe_flat_frame(path)
+        fiscal_scorer._check_legacy_aca_inputs(layout_metadata, "filers")
     else:
         frame = release._load_frame(path)
         layout_metadata = {"layout": "populace_entity_h5"}
+    tax_units = frame.table("tax_unit")
+    for column in SOI_FILER_INPUTS:
+        if column not in tax_units.columns:
+            raise RuntimeError(
+                f"score_us_state_files.py scores filers only and requires {column} "
+                f"in the tax_unit table of {path}."
+            )
     tagged = _frame_with_state_stratum(frame, state_abbreviation)
     return tagged, {
         "state": state_abbreviation,
@@ -344,9 +354,19 @@ def score_state_files(
     )
     target_specs = target_registry.specs
 
-    target_profile_gate = release.target_profile_coverage_gate(
-        target_specs,
-        release.US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
+    from microcosm.build.gate_battery import EvidenceContext
+
+    # The release's gates, through the gate battery's bindings.
+    target_profile_gate = release._national_gate_verdict(
+        "us_national_target_profile_coverage",
+        EvidenceContext(
+            artifacts={
+                "target_specs": target_specs,
+                "target_coverage_requirements": (
+                    release.US_FISCAL_TARGET_COVERAGE_REQUIREMENTS
+                ),
+            }
+        ),
     )
     legacy_formula_owned_inputs: dict[str, list[str]] = {}
     if allow_legacy_formula_owned_inputs:
@@ -356,11 +376,16 @@ def score_state_files(
     base_frame, base_population_repair = release._with_base_population_mass_repair(
         base_frame
     )
-    base_population_gate = release._base_population_scale_gate(
-        base_frame,
-        mass_repair=base_population_repair,
+    base_population_gate = release._national_gate_verdict(
+        "us_national_base_population_scale",
+        EvidenceContext(
+            frame=base_frame,
+            artifacts={"base_population_mass_repair": base_population_repair},
+        ),
     )
-    health_input_gate = release._health_input_signal_gate(base_frame)
+    health_input_gate = release._national_gate_verdict(
+        "us_national_health_input", EvidenceContext(frame=base_frame)
+    )
     target_materialization_cache_context = (
         {
             "base_dataset_sha256": collection_sha256,
@@ -392,7 +417,7 @@ def score_state_files(
     result = score_targets(
         target_frame,
         registry.to_target_set(),
-        target_rows=release._stored_target_rows(target_rows),
+        target_rows=target_rows,
         target_loss_weights=release._fiscal_target_loss_weights(registry),
         target_loss_cap=release.US_FISCAL_TARGET_LOSS_CAP,
         options={

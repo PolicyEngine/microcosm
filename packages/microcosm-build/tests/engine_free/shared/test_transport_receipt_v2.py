@@ -547,7 +547,9 @@ def test_hall_violation_is_a_diagnostic_and_does_not_gate_assignment():
     out, audit = _assign(
         person, contract, targets={"alpha_total": 1.5, "beta_total": 1.5}
     )
-    assert not out[["receives_alpha", "receives_beta"]].to_numpy().any()
+    assert out[["receives_alpha", "receives_beta"]].to_numpy().tolist() == [
+        [False, False]
+    ] * len(person)
     assert audit["status"] == "completed"
     group = audit["exclusion_groups"][0]
     assert group["status"] == "completed"
@@ -699,6 +701,7 @@ def test_property_draw_key_is_injective(pairs):
 )
 def test_property_reversing_exclusion_order_twice_is_declared(groups):
     reversed_once = reversed_receipt_groups(groups, "reversed")
+    assert reversed_once == [group[::-1] for group in groups]
     assert reversed_receipt_groups(
         reversed_once, "reversed"
     ) == reversed_receipt_groups(groups, "declared")
@@ -726,7 +729,9 @@ def test_property_per_stratum_numerical_check(weights, fraction):
         weights=weights,
         targets={name: mass * fraction for name, mass in masses.items()},
     )
-    for row in audit["programs"]["receives_alpha"]["strata"]:
+    strata = audit["programs"]["receives_alpha"]["strata"]
+    assert [row["target_name"] for row in strata] == list(masses)
+    for row in strata:
         check = row["numerical_check"]
         assert check["passed"] is True
         assert math.isclose(
@@ -789,6 +794,7 @@ def test_property_exclusion_group_never_assigns_two_flags(count, fraction):
     except ReceiptAssignmentRefused as refused:
         assert refused.audit["status"] == "refused"
     else:
+        assert len(out) == count
         assert (out[["receives_alpha", "receives_beta"]].sum(axis=1) <= 1).all()
 
 
@@ -1981,7 +1987,9 @@ def test_property_mass_rule_changes_only_strata_whose_target_exceeds_mass(
         )
         assert json.dumps(audit) == json.dumps(plain_audit)
     flags = out["receives_alpha"].to_numpy()
-    for row in audit["programs"]["receives_alpha"]["strata"]:
+    strata = audit["programs"]["receives_alpha"]["strata"]
+    assert [row["target_name"] for row in strata] == list(pools)
+    for row in strata:
         name = row["target_name"]
         assert row["eligible_mass"] == masses[name]
         assert 0 <= row["rate"] <= 1
@@ -2023,6 +2031,7 @@ def test_property_mass_rule_group_never_refuses_or_assigns_two_flags(
     )
     assert audit["status"] == audit["exclusion_groups"][0]["status"] == "completed"
     json.dumps(audit, allow_nan=False)
+    assert len(out) == count
     assert (out[["receives_alpha", "receives_beta"]].sum(axis=1) <= 1).all()
     first, second = ("alpha", "beta") if profile == "central" else ("beta", "alpha")
     if {"alpha": alpha, "beta": beta}[first] > 8:
@@ -2370,7 +2379,7 @@ def test_weight_total_falls_back_to_the_exact_sum_only_under_the_mass_rule():
     assert type(refused.value.__cause__) is OverflowError
     assert str(refused.value.__cause__) == "intermediate overflow in fsum"
     out, audit = _assign(person, _declared(_contract()), weights=weights)
-    assert not out["receives_alpha"].any()
+    assert out["receives_alpha"].tolist() == [False] * len(person)
     program = audit["programs"]["receives_alpha"]
     assert program["eligible_mass"] == program["eligible_mass_before_exclusions"]
     assert program["eligible_mass"] == _LARGEST
@@ -2396,7 +2405,7 @@ def test_outside_strata_mass_falls_back_to_the_exact_sum_only_under_the_mass_rul
         _assign(person, copy.deepcopy(contract), weights=weights, targets=targets)
     assert str(raised.value) == "intermediate overflow in fsum"
     out, audit = _assign(person, _declared(contract), weights=weights, targets=targets)
-    assert not out["receives_alpha"].any()
+    assert out["receives_alpha"].tolist() == [False] * len(person)
     program = audit["programs"]["receives_alpha"]
     assert program["outside_strata"] == {"n_eligible": 7, "eligible_mass": _LARGEST}
     rate = 1.0 / small

@@ -21,6 +21,11 @@ from microcosm.build.us_runtime.acs_local_group_quarters_housing import (
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE, AcsPumsSource
 from microcosm.build.us_runtime.acs_transfer import required_acs_transfer_inputs
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
 
 _COLUMN = ACS_LOCAL_GROUP_QUARTERS_HOUSING_COLUMN
 
@@ -132,6 +137,12 @@ def test_the_seam_runs_the_step_after_the_transfer_and_before_pooling(
     transferred = SimpleNamespace(table=lambda entity: pd.DataFrame())
     stepped = object()
     base = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    # microcosm#2173's pension step reads the donor's person table first.
+    # This test checks the order of the later steps, so the step passes
+    # the base through.
+    monkeypatch.setattr(
+        acs_multispine, "normalize_acs_pension_donor", lambda frame: frame
+    )
 
     monkeypatch.setattr(
         acs_multispine,
@@ -190,3 +201,46 @@ def test_the_seam_runs_the_step_after_the_transfer_and_before_pooling(
     result = acs_multispine.build_optional_acs_multispine(cast(Frame, base), source)
     assert events == [("transfer",), ("pool", transferred)]
     assert "acs_local_group_quarters_housing" not in result.provenance
+
+
+# ---------------------------------------------------------------------------
+# The result is built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the fixture's result, measured before the
+#: stage stopped copying every table.
+_GROUP_QUARTERS_RESULT_SHA256 = (
+    "8709887adae6f882cbf4bedf892a91e1a44b2099690baa0eaed0b1e78a978cf4"
+)
+
+
+def _group_quarters_input() -> Frame:
+    return with_receipts(
+        _acs_frame(
+            kinds=[1, 1, 2, 2, 3, 3, 1],
+            take_up=[True, False, True, False, True, np.nan, True],
+        )
+    )
+
+
+def _group_quarters_input_and_result() -> tuple[Frame, Frame]:
+    frame = _group_quarters_input()
+    result, _ = with_acs_local_group_quarters_housing(frame)
+    return frame, result
+
+
+def test_group_quarters_result_shares_the_inputs_unchanged_columns() -> None:
+    frame, result = _group_quarters_input_and_result()
+
+    assert frame_columns_in_other_memory(result, frame) == {}
+    # The step leaves its input as a fresh build of the same fixture.
+    assert frame_contents_sha256(frame) == frame_contents_sha256(
+        _group_quarters_input()
+    )
+    assert result.mass_log == frame.mass_log
+    assert result.metadata == frame.metadata
+
+
+def test_group_quarters_result_contents_are_unchanged() -> None:
+    _, result = _group_quarters_input_and_result()
+
+    assert frame_contents_sha256(result) == _GROUP_QUARTERS_RESULT_SHA256
