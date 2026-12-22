@@ -557,6 +557,7 @@ class TestBelgianPackage:
             "holdout_references.json",
             "diagnostic_references.json",
             "money_normalization.json",
+            "money_normalization_hold_fixed.json",
             "quantile_surfaces.json",
             "receipt_contract.json",
             "reference_aging.json",

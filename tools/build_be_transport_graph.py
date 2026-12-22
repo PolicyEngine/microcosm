@@ -15,9 +15,12 @@ import pandas as pd
 
 from microcosm.build.calibration_columns import prepare_calibration_columns
 from microcosm.build.money_normalization import (
+    check_money_factor,
     money_column_rosters,
+    normalized_column_families,
     validate_money_normalization,
 )
+from microcosm.build.reference_factors import validate_factor_context
 from microcosm.build.spec_engine import load_yaml12_file
 from microcosm.build.transport.codecs import (
     DONOR_SOURCE_CODEC,
@@ -718,6 +721,133 @@ def evidence_nodes(graph, money, bindings, closure):
     ]
 
 
+MONEY = "money_normalization"
+AGING = "reference_aging"
+MONEY_NORMALIZER = "be.money.normalize"
+# The only other nodes that may read money, each with the columns it may read.
+# Every one must run on be.family_benefits, after calibration.
+MONEY_READERS = {}
+# Only the normalizer may read these. US rental income in this donor is about
+# three times its official total.
+BARRED_MONEY = {("person", "rental_income")}
+
+
+def money_node(money, resource=MONEY):
+    """Convert every declared dollar column once, after calibration.
+
+    The no-ageing run passes money_normalization_hold_fixed.json and its resource
+    name in place of the packaged file. No packaged node reads that file.
+    """
+    declaration = validate_money_normalization(money)
+    columns = declaration["columns"]
+    suffix = declaration["cents_suffix"]
+    pairs = [(entity, name) for entity, names in columns.items() for name in names]
+    return node(
+        MONEY_NORMALIZER.removeprefix("be."),
+        "money.normalize@1",
+        population=FAMILY_BENEFITS,
+        sources=[FACTS],
+        inputs=[slice_(entity, names) for entity, names in columns.items()],
+        outputs=[
+            *({**owned(*pair, "float64"), "rewrite": True} for pair in pairs),
+            *(owned(entity, name + suffix, "int64") for entity, name in pairs),
+        ],
+        params={
+            **document("declaration", resource),
+            **document("factor_context", AGING),
+            # Belgium declares no factor profile, so there is nothing to select.
+            "profile_selection": "{}",
+        },
+    )
+
+
+def cells_read(row):
+    """Every cell a node's kernel can see.
+
+    A rewrite hands the kernel the column's old values, listed as an input or not.
+    materialized_expand_outputs would do the same, so check_money_reads refuses it.
+    """
+    listed = [
+        (item["entity"], column)
+        for item in row.get("inputs", ())
+        for column in item["columns"]
+    ]
+    rewritten = [
+        (output["entity"], output["column"])
+        for output in row.get("outputs", ())
+        if output.get("rewrite")
+    ]
+    return list(dict.fromkeys([*listed, *rewritten]))
+
+
+def check_money_reads(graph, declaration, money_columns):
+    """Refuse any reader of money that isn't named, wherever it sits."""
+    suffix = declaration["cents_suffix"]
+    readers = {
+        MONEY_NORMALIZER: set(normalized_column_families(declaration)),
+        **MONEY_READERS,
+    }
+    barred = {
+        (entity, column + end)
+        for entity, column in BARRED_MONEY
+        for end in ("", suffix)
+    }
+    for row in graph["nodes"]:
+        # It hands a kernel a column's values without an input or a rewrite.
+        if "materialized_expand_outputs" in row.get("params", {}):
+            raise ValueError(
+                f"{row['id']} declares a materialized_expand_outputs parameter."
+            )
+        if row["kernel"] == "money.normalize@1" and row["id"] != MONEY_NORMALIZER:
+            raise ValueError(
+                f"{row['id']} normalizes money. Only {MONEY_NORMALIZER} may."
+            )
+        for cell in cells_read(row):
+            if cell in barred and row["id"] != MONEY_NORMALIZER:
+                raise ValueError(
+                    f"{row['id']} reads barred money column {'.'.join(cell)}."
+                )
+            if cell in money_columns and cell not in readers.get(row["id"], ()):
+                raise ValueError(f"{row['id']} reads money column {'.'.join(cell)}.")
+        if row["id"] in readers and row.get("population") != FAMILY_BENEFITS:
+            raise ValueError(f"{row['id']} may read money only on {FAMILY_BENEFITS}.")
+
+
+def validate_money(graph, money, aging, year):
+    """Refuse a factor profile, a factor for another year, or a changed node.
+
+    check_policy_year has already compared the file's own year.
+    """
+    declaration = validate_money_normalization(money)
+    if declaration["factor_profile"] is not None:
+        raise ValueError(
+            "Belgium's money factors must be named directly, not chosen through "
+            "a factor profile."
+        )
+    selected = sorted(
+        {
+            entry["factor_id"]
+            for entry in declaration["index_family_factors"].values()
+            if "factor_id" in entry
+        }
+    )
+    for factor_id, entry in validate_factor_context(aging, selected).items():
+        check_money_factor(entry, declaration)
+        slots = entry["declaration"]["target_schedule"]
+        covered = (
+            slots[0]["validation"]["period_coverage"]["start_date"],
+            slots[-1]["validation"]["period_coverage"]["end_date"],
+        )
+        if covered != (f"{year}-01-01", f"{year}-12-31"):
+            raise ValueError(f"Money factor {factor_id} doesn't cover {year}.")
+    found = [row for row in graph["nodes"] if row["id"] == MONEY_NORMALIZER]
+    if found != [money_node(money)]:
+        raise ValueError(
+            f"{MONEY_NORMALIZER} must run once with the packaged declaration "
+            "and factor context."
+        )
+
+
 def validate_rules(graph, assignment, money):
     create = next(row for row in graph["nodes"] if row["id"] == "be.create")
     if create["params"].get("weight_initialization") != "uniform_source_household":
@@ -732,15 +862,8 @@ def validate_rules(graph, assignment, money):
         (entity, column + declaration["cents_suffix"])
         for entity, column in money_columns
     }
+    check_money_reads(graph, declaration, money_columns)
     for row in graph["nodes"]:
-        if row["kernel"] == "money.normalize@1":
-            raise ValueError("The diagnostic graph cannot normalize money.")
-        for item in row.get("inputs", ()):
-            for column in item["columns"]:
-                if (item["entity"], column) in money_columns:
-                    raise ValueError(
-                        f"{row['id']} reads money column {item['entity']}.{column}."
-                    )
         if "reference_resolution" in row.get("params", {}):
             raise ValueError(f"{row['id']} declares a reference_resolution parameter.")
 
@@ -1314,6 +1437,7 @@ def documents():
             *family_benefit_geography_nodes(year),
             *family_benefit_rule_nodes(bindings, closure, mapping),
             *takeup_nodes(receipts),
+            money_node(money),
             # A boundary waits for all nodes on its base population, including
             # amount-only rules whose outputs the battery and export omit.
             boundary("terminal", "family_benefits"),
@@ -1326,13 +1450,16 @@ def documents():
         },
         "pending_outputs": [
             "Family benefits remain diagnostic at nominal reform amounts. The Flemish and Walloon older cohorts are excluded. Brussels and German-speaking older children stay in at reform amounts. BE-MC10 was adopted by Max, 2026-12-07, d3517.",
-            "The export projects no money columns while Belgian money methods remain pending.",
+            f"The export projects no money columns. Self-employment, capital, private pension, housing and asset amounts are normalized to {year} euros inside the build only.",
+            "Pay waits for Max's answer to d4552. Until then it stays in raw US dollars, and no node reads or exports it.",
+            "Legal pensions wait for d4553.",
         ],
     }
     battery = next(row for row in graph["nodes"] if row["id"] == "be.gates.terminal")
     index = graph["nodes"].index(battery)
     graph["nodes"][index:index] = evidence_nodes(graph, money, bindings, closure)
     validate_rules(graph, assignment, money)
+    validate_money(graph, money, read(AGING), year)
     validate_closure(graph, bindings, closure, mapping)
     validate_family_benefits(graph, bindings, closure, receipts, year)
     validate_other_bindings(graph, bindings, closure)

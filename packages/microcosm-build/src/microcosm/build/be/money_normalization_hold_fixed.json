@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "description": "session_decision_2026-12-22, choice M12: money_normalization.json with no ageing. Every column is converted once and kept at 2024 levels. It is for the no-ageing run, and no packaged node reads it.",
+  "status": "session_decision_2026-12-22: choice M12. For the no-ageing run only.",
+  "from_currency": "USD",
+  "to_currency": "EUR",
+  "rate": {
+    "form": "feed_selector",
+    "selector": {
+      "source_name": "eurostat",
+      "source_measure_id": "annual_average_exchange_rate",
+      "source_concept": "eurostat.ert_bil_eur_a.value",
+      "entity_name": "institutional_sector",
+      "period_type": "calendar_year",
+      "period_value": 2024,
+      "geography_level": "statistical_scope",
+      "geography_id": "eurostat:ert_bil_eur_a:USD",
+      "geography_vintage": "not_applicable",
+      "record_set_id": "eurostat.ert_bil_eur_a.cy2024.usd_average",
+      "dimensions": [
+        "currency",
+        "freq",
+        "statinfo",
+        "time",
+        "unit"
+      ],
+      "dimension_values": {
+        "currency": "USD",
+        "freq": "A",
+        "statinfo": "AVG",
+        "time": 2024,
+        "unit": "NAC"
+      },
+      "aggregate_fact_key": "ledger.aggregate_fact.v2:9f3fc6250d094755b6206244",
+      "assertion": "observation"
+    },
+    "validation": {
+      "unit": "usd_per_eur",
+      "source_sha256": "3c96ca57c15266d07e1976d90ba806a5bb90ab46a503b6311df3aaa9f5ba66c7",
+      "source_vintage": "eurostat_ert_bil_eur_a_usd_updated_2026_07_08",
+      "entity_role": "currency_market",
+      "provenance_class": "administrative",
+      "assertion": "observation",
+      "period_coverage": {
+        "start_date": "2024-01-01",
+        "end_date": "2024-12-31"
+      },
+      "source_column_id": "value"
+    },
+    "assertion_policy": "observed_only",
+    "feed_identity": {
+      "source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
+      "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
+      "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3",
+      "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
+      "consumer_fact_schema_versions": [
+        "chronicle.consumer_fact.v5"
+      ],
+      "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
+      "fact_row_count": 87112
+    },
+    "expected_decimal": "1.0824"
+  },
+  "quote": "from_per_to",
+  "rounding": {
+    "digits": 2,
+    "mode": "half_even"
+  },
+  "donor_money_period": {
+    "type": "calendar_year",
+    "value": 2024,
+    "basis": "declared_convention",
+    "evidence": [
+      "tools/build_us_fiscal_refresh_release.py declares the module constant PERIOD = 2024, and its _dataset_from_frame passes PERIOD as time_period to USSingleYearDataset.",
+      "microcosm.frame.adapters.policyengine_us.PolicyEngineUSEngine._write_and_verify writes the supplied model period as a one-row integer _time_period table. This is model-period lineage evidence, not authentication of the monetary basis of donor amounts.",
+      "Belgium's source_stages.json pins the populace-us donor artifact with SHA-256 e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864 and 2,594,251,268 bytes, the same artifact that New Zealand's source_stages.json pins. New Zealand's money_normalization.json keeps its calendar-2024 convention (BE-MC2)."
+    ]
+  },
+  "target_period": 2025,
+  "columns": {
+    "person": [
+      "nonfarm_self_employment_income",
+      "farm_self_employment_income",
+      "interest_income",
+      "dividend_income",
+      "rental_income",
+      "realized_capital_gains",
+      "private_pension_income",
+      "liquid_financial_assets"
+    ],
+    "household": [
+      "rent",
+      "mortgage_interest",
+      "property_tax"
+    ]
+  },
+  "factor_profile": null,
+  "index_family_factors": {
+    "mixed_income": {
+      "identity": true,
+      "reason": "session_decision_2026-12-22, choice M12: converted once at the rate and kept at 2024 levels, to show what ageing changes."
+    },
+    "capital_income": {
+      "identity": true,
+      "reason": "session_decision_2026-12-22, choice M12: converted once at the rate and kept at 2024 levels, to show what ageing changes."
+    },
+    "pensions": {
+      "identity": true,
+      "reason": "session_decision_2026-12-22, choice M12: converted once at the rate and kept at 2024 levels, to show what ageing changes."
+    },
+    "consumer_prices": {
+      "identity": true,
+      "reason": "session_decision_2026-12-22, choice M12: converted once at the rate and kept at 2024 levels, to show what ageing changes."
+    },
+    "owner_housing_costs": {
+      "identity": true,
+      "reason": "session_decision_2026-12-22, choice M12: converted once at the rate and kept at 2024 levels, to show what ageing changes."
+    },
+    "rents": {
+      "identity": true,
+      "reason": "session_decision_2026-12-22, choice M12: converted once at the rate and kept at 2024 levels, to show what ageing changes."
+    }
+  },
+  "cents_suffix": "_cents",
+  "quantile_mapped": {
+    "person": {
+      "employment_income": {
+        "awaits": [
+          "Max's answer to d4552. The map would read precal_references rows rsz_employed_workers_by_daily_wage_class__* (RSZ/ONSS T17 workers by daily-wage class, 2025-Q1, euros a day)"
+        ],
+        "reason": "pending_d4552, choice 18: pay ranks from raw donor dollars and is never converted at the rate or aged. Until d4552 is answered no node reads it, and it stays in raw US dollars."
+      }
+    }
+  },
+  "pending": {
+    "household": {
+      "mortgage_principal": {
+        "awaits": [
+          "a donor input for mortgage principal repayments: the pinned populace-us donor holds no mortgage_payments column, and the shared US concept mapping binds mortgage principal only into mortgage_payments as a sum with mortgage interest, which no decoder can invert, so CREATE never defines the column"
+        ],
+        "reason": "session_decision_2026-12-22, choice M15: left pending until the donor has an input. No Belgian reference reads it."
+      }
+    }
+  },
+  "notes": "session_decision_2026-12-22. The rate is Eurostat ert_bil_eur_a's 2024 annual average in US dollars per euro, read from the pinned Chronicle feed and inverted exactly (choice 19). Calendar 2024 is a declared convention for the donor's money, flows and asset stocks alike (choice M13). It is tied to the donor pin and has not been authenticated against a producing manifest; the check on the donor's _time_period is a consistency check only. The policy year is 2025 (d4540). public_pension_income is dropped at CREATE and isn't declared (choice M11, card d4553)."
+}

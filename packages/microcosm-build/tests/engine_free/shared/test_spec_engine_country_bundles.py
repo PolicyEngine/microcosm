@@ -283,6 +283,7 @@ def test_be_generation_zero_views_still_come_from_the_country_spec_seam() -> Non
         "holdout_references.json",
         "mass_references.json",
         "money_normalization.json",
+        "money_normalization_hold_fixed.json",
         "precal_references.json",
         "quantile_surfaces.json",
         "receipt_contract.json",

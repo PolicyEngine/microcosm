@@ -55,13 +55,15 @@
         "reference_set": "diagnostic",
         "method_card_row": "BE-MC5",
         "method_card_status": "pending_session_decision",
-        "parking_reason": "Diagnostic: compared, never fitted. It isn't a holdout, because the index planned for donor money is this same FPB series. reuses_inputs lists what the row shares with the build's inputs today. The card's wage-headline comparator (BE-MC5): gross wages, not compensation including employer contributions. The euro wage column has no producer until a transport quantile map writes it from RSZ/ONSS's daily-wage classes; d1902 item 18 proposes mapping wages from raw donor values, never converted at the rate.",
+        "parking_reason": "Diagnostic: compared, never fitted. It isn't a holdout, because the factor that ages donor money reads this same FPB series, as reuses_inputs says. The card's wage-headline comparator (BE-MC5): gross wages, not compensation including employer contributions. The euro wage column has no producer. It waits for Max's answer to d4552: a yes would let a transport quantile map write it from RSZ/ONSS's daily-wage classes, ranking raw donor values that are never converted at the rate (choice 18).",
         "ageing": "none: observation for the target year",
         "source_period": "2025",
         "target_period": "2025",
-        "reuses_inputs": []
+        "reuses_inputs": [
+          "factor:fpb_t11_gross_wages_and_salaries_cy2024_to_cy2025_observed"
+        ]
       },
-      "notes": "Diagnostic: compared, never fitted. It isn't a holdout, because the index planned for donor money is this same FPB series. reuses_inputs lists what the row shares with the build's inputs today. The card's wage-headline comparator (BE-MC5): gross wages, not compensation including employer contributions. The euro wage column has no producer until a transport quantile map writes it from RSZ/ONSS's daily-wage classes; d1902 item 18 proposes mapping wages from raw donor values, never converted at the rate.",
+      "notes": "Diagnostic: compared, never fitted. It isn't a holdout, because the factor that ages donor money reads this same FPB series, as reuses_inputs says. The card's wage-headline comparator (BE-MC5): gross wages, not compensation including employer contributions. The euro wage column has no producer. It waits for Max's answer to d4552: a yes would let a transport quantile map write it from RSZ/ONSS's daily-wage classes, ranking raw donor values that are never converted at the rate (choice 18).",
       "period_match_policy": "exact"
     }
   ],

@@ -196,12 +196,12 @@
         {
           "name": "fpb_unemployment_benefit_expenditure",
           "activation_status": "requires_receipt_contract_and_rules_binding",
-          "reason": "W3: needs a pinned rulespec-be binding for be/regulations/unemployment/pilot_oracle_pipeline.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and B4's euro donor inputs it reads: the columns money_normalization.json converts once at the donor-year rate, and wages, which an RSZ/ONSS quantile map writes from raw donor values (d1902 items 18 and 19, proposed pending d1902). Unemployment history inputs and W3's receipt contract are also missing."
+          "reason": "W3: needs a pinned rulespec-be binding for be/regulations/unemployment/pilot_oracle_pipeline.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and the euro inputs it reads. be.money.normalize converts the donor's other money once at the donor-year rate (choice 19). Pay has no producer: it waits for Max's answer to d4552. be.money.normalize runs after calibration, so a binding that runs before calibration would also need the donor's money converted earlier. Unemployment history inputs and W3's receipt contract are also missing."
         },
         {
           "name": "fpb_grapa_expenditure",
           "activation_status": "requires_pension_route_d1902",
-          "reason": "GRAPA is means-tested on pension income, and legal pensions are not modelled while BE-MC3's pension route is open (d4553). W3: needs a pinned rulespec-be binding for be/statutes/income_guarantee_for_elderly/payable_amount.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and B4's euro donor inputs it reads: the columns money_normalization.json converts once at the donor-year rate, and wages, which an RSZ/ONSS quantile map writes from raw donor values (d1902 items 18 and 19, proposed pending d1902)."
+          "reason": "GRAPA is means-tested on pension income, and legal pensions are not modelled while BE-MC3's pension route is open (d4553). W3: needs a pinned rulespec-be binding for be/statutes/income_guarantee_for_elderly/payable_amount.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and the euro inputs it reads. be.money.normalize converts the donor's other money once at the donor-year rate (choice 19). Pay has no producer: it waits for Max's answer to d4552. be.money.normalize runs after calibration, so a binding that runs before calibration would also need the donor's money converted earlier."
         }
       ]
     },
@@ -369,17 +369,17 @@
         {
           "name": "eurostat_d51a_c1_individual_income_tax",
           "activation_status": "requires_holdout_measure",
-          "reason": "Held out of calibration; compared, never fitted. Accrual national-accounts revenue held out against assessed tax (BE-MC5). W3: needs a pinned rulespec-be binding for be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml, evaluated on the transported frame after calibration, and B4's euro donor inputs it reads: the columns money_normalization.json converts once at the donor-year rate, and wages, which an RSZ/ONSS quantile map writes from raw donor values (d1902 items 18 and 19, proposed pending d1902)."
+          "reason": "Held out of calibration; compared, never fitted. Accrual national-accounts revenue held out against assessed tax (BE-MC5). W3: needs a pinned rulespec-be binding for be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml, evaluated on the transported frame after calibration, and the euro inputs it reads. be.money.normalize converts the donor's other money once at the donor-year rate (choice 19). Pay has no producer: it waits for Max's answer to d4552."
         },
         {
           "name": "onss_worker_personal_contributions",
           "activation_status": "requires_rules_binding",
-          "reason": "Held out of calibration; compared, never fitted. The measure is the article 38 contribution before any reduction. W3: needs a pinned rulespec-be binding for be/regulations/social_security/workers/employee_contributions.yaml, evaluated on the transported frame after calibration, and B4's euro donor inputs it reads: the columns money_normalization.json converts once at the donor-year rate, and wages, which an RSZ/ONSS quantile map writes from raw donor values (d1902 items 18 and 19, proposed pending d1902)."
+          "reason": "Held out of calibration; compared, never fitted. The measure is the article 38 contribution before any reduction. W3: needs a pinned rulespec-be binding for be/regulations/social_security/workers/employee_contributions.yaml, evaluated on the transported frame after calibration, and the euro inputs it reads. be.money.normalize converts the donor's other money once at the donor-year rate (choice 19). Pay has no producer: it waits for Max's answer to d4552."
         },
         {
           "name": "fpb_net_mixed_income",
-          "activation_status": "requires_money_node_and_mixed_income_factor",
-          "reason": "Held out of calibration; compared, never fitted. No node writes this column yet. Its two parts are the donor's non-farm and farm profit, both signed, because FPB's net mixed income also covers farm income. money_normalization.json converts both once at the donor-year rate and holds them at 2024 levels, and no graph node reads it yet. The interim index planned for them is FPB gross wages (choice 20), not net mixed income: that is the fact this row holds out. The row waits for the node that converts and ages the parts, the node that adds them and the node that compares the total."
+          "activation_status": "requires_work_income_comparison",
+          "reason": "Held out of calibration; compared, never fitted. No node writes this column yet. be.money.normalize converts and ages its two parts, non-farm and farm profit (choices 10, 20 and M4). FPB gross wages grew 3.1993% and its mixed income 8.6046%. From an equal 2024 base, the wage-indexed 2025 level is 4.98% below the mixed-income-indexed one. No comparison of real donor totals has established the gap. The row waits for the node that adds the parts and the node that compares the total."
         },
         {
           "name": "nbb_household_gross_disposable_income",
@@ -413,7 +413,7 @@
         {
           "name": "fpb_gross_wages_and_salaries",
           "activation_status": "requires_holdout_measure",
-          "reason": "Diagnostic: compared, never fitted. It isn't a holdout, because the index planned for donor money is this same FPB series. reuses_inputs lists what the row shares with the build's inputs today. The card's wage-headline comparator (BE-MC5): gross wages, not compensation including employer contributions. The euro wage column has no producer until a transport quantile map writes it from RSZ/ONSS's daily-wage classes; d1902 item 18 proposes mapping wages from raw donor values, never converted at the rate."
+          "reason": "Diagnostic: compared, never fitted. It isn't a holdout, because the factor that ages donor money reads this same FPB series, as reuses_inputs says. The card's wage-headline comparator (BE-MC5): gross wages, not compensation including employer contributions. The euro wage column has no producer. It waits for Max's answer to d4552: a yes would let a transport quantile map write it from RSZ/ONSS's daily-wage classes, ranking raw donor values that are never converted at the rate (choice 18)."
         }
       ]
     }
