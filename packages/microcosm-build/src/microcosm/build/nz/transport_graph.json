@@ -6909,7 +6909,6 @@
             "liquid_financial_assets",
             "nonfarm_self_employment_income",
             "private_pension_income",
-            "realized_capital_gains",
             "rental_income",
             "sex"
           ]
@@ -7220,7 +7219,6 @@
             "liquid_financial_assets",
             "nonfarm_self_employment_income",
             "private_pension_income",
-            "realized_capital_gains",
             "rental_income",
             "sex"
           ]
@@ -7560,7 +7558,6 @@
             "nz_super_shares_residence_with_person_at_least_adult_age",
             "nz_super_single",
             "private_pension_income",
-            "realized_capital_gains",
             "receives_jobseeker_support",
             "receives_nz_super",
             "receives_sole_parent_support",
@@ -7863,7 +7860,6 @@
             "nz_super_shares_residence_with_person_at_least_adult_age",
             "nz_super_single",
             "private_pension_income",
-            "realized_capital_gains",
             "receives_jobseeker_support",
             "receives_nz_super",
             "receives_sole_parent_support",
