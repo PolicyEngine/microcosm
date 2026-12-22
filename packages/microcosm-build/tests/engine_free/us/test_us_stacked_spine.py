@@ -4210,7 +4210,8 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
         "tax_unit_outputs": "canonical_default",
     }
     execution = baseline["tax_unit.@primary_puf_execution_config"]["binding"]
-    assert execution["schema_version"] == 7
+    # microcosm#2105: schema 8 gives a unit's drawn totals to its filers.
+    assert execution["schema_version"] == 8
     assert execution["clone_attachment"]["support_channels"] == [
         stacked_spine_module.BASE_ASEC_SUPPORT_CHANNEL,
         stacked_spine_module.PUF_TAX_DETAIL_SUPPORT_CHANNEL,
@@ -4228,7 +4229,7 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
     assert execution["qrf"]["recipient_share_bound"]["rule"] == (
         "recipient_share_slice_mass"
     )
-    # microcosm#1248: schema 7 binds the donor-level pin.
+    # microcosm#1248: the config binds the donor-level pin since schema 7.
     assert execution["qrf"]["donor_level_pin"] == (
         stacked_spine_module.puf_tax_detail_donor_level_pin_identity()
     )
@@ -9904,3 +9905,60 @@ def test_primary_execution_binding_carries_the_donor_level_pin() -> None:
     missing["qrf"].pop("donor_level_pin")
     with pytest.raises(ValueError, match="late primary-QRF config is malformed"):
         _validate_primary_execution_binding(missing)
+
+
+def _schema_7_execution_binding() -> dict[str, object]:
+    """The config of a pool that placed and pinned over everybody."""
+
+    binding = _primary_execution_binding()
+    binding["schema_version"] = 7
+    pin = binding["qrf"]["donor_level_pin"]
+    pin["schema_version"] = 1
+    del pin["arm_people"], pin["all_member_outputs"]
+    return binding
+
+
+def test_a_pin_from_before_the_filer_rule_is_refused() -> None:
+    # microcosm#2105: a pool pinned over everybody does not pass the check.
+    current = _primary_execution_binding()
+    earlier = _schema_7_execution_binding()
+    assert current["schema_version"] == 8
+
+    _validate_primary_execution_binding(current)
+    with pytest.raises(ValueError, match="donor-level pin changed"):
+        _validate_primary_execution_binding(earlier)
+
+
+@pytest.mark.parametrize("mark", ["schema_version", "donor_level_pin"])
+def test_each_mark_of_the_filer_rule_moves_the_saved_work_identity(
+    monkeypatch: pytest.MonkeyPatch, mark: str
+) -> None:
+    # microcosm#2105: the pool names a bank's folder by the identity that holds
+    # this receipt, and its checkpoints carry that identity.
+    arguments = {
+        "clone_attachment_fraction": 1.0,
+        "clone_attachment_seed": 578,
+        "primary_seed": 0,
+        "primary_n_estimators": 100,
+        "transfer_seed": 0,
+        "transfer_n_estimators": 100,
+        "transfer_max_targets_per_fit": (
+            stacked_spine_module.DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT
+        ),
+    }
+    receipt = stacked_spine_module.stacked_late_producer_resource_semantics_receipt
+    current = receipt(**arguments)
+    assert receipt(**arguments)["sha256"] == current["sha256"]
+
+    earlier = _schema_7_execution_binding()
+    if mark == "schema_version":
+        monkeypatch.setattr(
+            stacked_spine_module, "PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION", 7
+        )
+    else:
+        monkeypatch.setattr(
+            stacked_spine_module,
+            "puf_tax_detail_donor_level_pin_identity",
+            lambda: earlier["qrf"]["donor_level_pin"],
+        )
+    assert receipt(**arguments)["sha256"] != current["sha256"]

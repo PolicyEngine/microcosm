@@ -119,8 +119,9 @@ columns), taxable pensions (two) and self-employment income with its SSTB
 share are joint units. The pin runs before the CPS Social Security restore
 (#1178). A leg that the donor lacks goes to zero on the arm.
 A leg that the arm lacks stays as it is, and the receipt records it. The
-primary PUF execution config (schema 7) binds the pin's identity, so a pool
-built without the pin does not pass the late-resource check.
+primary PUF execution config (schema 8) binds the pin's identity, so a pool
+built without the pin, or with the pin that read everybody (schema 7), does not
+pass the late-resource check.
 
 ## Receipts
 

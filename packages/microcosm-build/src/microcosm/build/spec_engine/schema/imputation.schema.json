@@ -3574,6 +3574,15 @@
                   "unit": {
                    "type": "string"
                   },
+                  "arm_people": {
+                   "const": "head_and_spouse"
+                  },
+                  "all_member_outputs": {
+                   "type": "array",
+                   "items": {
+                    "type": "string"
+                   }
+                  },
                   "legs": {
                    "type": "string"
                   },
@@ -3619,6 +3628,8 @@
                   "excluded_output_classes",
                   "joint_outputs",
                   "unit",
+                  "arm_people",
+                  "all_member_outputs",
                   "legs",
                   "level",
                   "weights",

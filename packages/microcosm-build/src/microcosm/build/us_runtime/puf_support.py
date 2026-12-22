@@ -622,7 +622,9 @@ _PUF_TAX_DETAIL_PRESERVE_BASE_ASEC_OUTPUTS = frozenset({"alimony_income"})
 # outputs (farm operations, partnership self-employment earnings and the passive
 # subset, microcosm#432 and #1239) to their donor's leg mass per unit of weight.
 PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE = "donor_level_per_carrier"
-_PUF_TAX_DETAIL_DONOR_LEVEL_PIN_SCHEMA_VERSION = 1
+# 2: The arm's amount for a tax unit is its head's and spouse's
+# (microcosm#2105). Version 1 read and scaled everybody's.
+_PUF_TAX_DETAIL_DONOR_LEVEL_PIN_SCHEMA_VERSION = 2
 
 # Outputs that the build splits again after the draw keep one level as a total.
 # Finalization splits the drawn Social Security and pension totals by CPS
@@ -667,6 +669,8 @@ def puf_tax_detail_donor_level_pin_identity() -> dict[str, object]:
             for name, members in _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_JOINT_OUTPUTS
         },
         "unit": "tax_unit",
+        "arm_people": "head_and_spouse",
+        "all_member_outputs": sorted(_PUF_TAX_DETAIL_ALL_MEMBER_PERSON_OUTPUTS),
         "legs": "sign_of_the_tax_unit_total",
         "level": "weighted_amount_per_weighted_carrier",
         "weights": {

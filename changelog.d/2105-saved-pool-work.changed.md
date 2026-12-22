@@ -1,0 +1,1 @@
+US pool builds no longer resume work saved before a tax unit's drawn totals went to its head and spouse. Banks of drawn values and stage checkpoints from earlier builds are left where they are and not read, and the build starts again. A finished stacked pool from before this change no longer loads as a current one.

@@ -252,6 +252,11 @@ def test_the_identity_is_json_and_names_the_rule() -> None:
     assert identity["rule"] == PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE
     assert identity["scope"] == "every_amount_output_of_the_invocation"
     assert identity["receipt_min_carriers"] == _MIN_CARRIERS
+    # microcosm#2105: version 2 reads the head and spouse, and everybody for
+    # tuition. A pool pinned the earlier way records version 1 and no people.
+    assert identity["schema_version"] == 2
+    assert identity["arm_people"] == "head_and_spouse"
+    assert identity["all_member_outputs"] == ["qualified_tuition_expenses"]
 
 
 # The pin in finalization -----------------------------------------------------

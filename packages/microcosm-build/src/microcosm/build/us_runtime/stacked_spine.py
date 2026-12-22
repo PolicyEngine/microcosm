@@ -5942,9 +5942,13 @@ def _late_virtual_resource_kind(column: str) -> str:
 
 #: The primary PUF execution config's payload schema. Schema 6 adds the
 #: recipient-share bound (#1259), and schema 7 the donor-level pin
-#: (microcosm#1248). The builder, the late-resource validator, stacked
-#: publication and the pool loader all read this one value.
-PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 7
+#: (microcosm#1248). Schema 8 gives a tax unit's drawn totals to its head and
+#: spouse, and types, prunes and pins them from the same people
+#: (microcosm#2105). The columns and settings read as they did under schema 7,
+#: so the version is what keeps a bank or a checkpoint made under the earlier
+#: rule from being finished under this one. The builder, the late-resource
+#: validator, stacked publication and the pool loader all read this one value.
+PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 8
 
 
 def _late_resource_binding_schema_version(
