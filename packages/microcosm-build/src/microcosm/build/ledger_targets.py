@@ -2111,11 +2111,13 @@ def _fact_dimension_values(
 
     A fact can name its group-by dimension's value twice. ``dimensions`` says
     what the fact measures ("aged"), and ``layout.groupby_value_id`` names its
-    row in the source table, which can say more ("hawaii_aged") or spell it
-    another way ("a038rc" for "A038RC"). Both describe the fact, and the row's
-    name comes first. Where the fact's own ``dimension_value_labels`` list the
-    row's name as another value of the dimension, the two contradict each
-    other, and the fact is refused.
+    row in the source table ("hawaii_aged"). Where the fact shows how the two
+    relate (:func:`_row_name_fits_measured_value`), both describe it, and the
+    row's name comes first. Otherwise they contradict each other, and the fact
+    is refused.
+
+    A Microcosm-derived fact keeps a copy of its source row's layout but
+    describes another value, so only its own ``dimensions`` value counts.
     """
 
     values = {
@@ -2127,10 +2129,11 @@ def _fact_dimension_values(
     if not groupby_id or not row_value_id:
         return values
     own = tuple(value for value in values.get(groupby_id, ()) if value != row_value_id)
-    listed = _nested_mapping_value(
-        fact, "dimension_value_labels", groupby_id, row_value_id
-    )
-    if own and listed is not None:
+    if own and _fact_key(fact).startswith("microcosm.derived_fact."):
+        return values
+    if own and not _row_name_fits_measured_value(
+        fact, groupby_id, row_value_id, own[0]
+    ):
         resolved_fact_id = (
             fact_id or _fact_key(fact) or _source_record_id(fact) or "<unknown>"
         )
@@ -2146,6 +2149,50 @@ def _fact_dimension_values(
     return values
 
 
+def _row_name_fits_measured_value(
+    fact: object, dimension_id: str, row_value_id: str, measured_value_id: str
+) -> bool:
+    """Whether a fact shows that its source row's name describes what it measures.
+
+    Chronicle names a row differently from the measured value in three ways:
+
+    - the same id in another case ("a038rc" for "A038RC");
+    - the fact's area, then the value ("hawaii_aged" for "aged", or
+      "all_areas_aged" for the whole country);
+    - the value of another of the fact's dimensions, with the same label (the
+      LIHEAP total's row is "state_programs", its administering entity).
+
+    A row name that the fact's own ``dimension_value_labels`` list as another
+    value of the dimension never fits.
+    """
+
+    if (
+        _nested_mapping_value(
+            fact, "dimension_value_labels", dimension_id, row_value_id
+        )
+        is not None
+    ):
+        return False
+    if row_value_id.casefold() == measured_value_id.casefold():
+        return True
+    area = re.sub(
+        r"[^a-z0-9]+", "_", _str_at(fact, "geography", "name").casefold()
+    ).strip("_")
+    areas = {area} if area else set()
+    if _str_at(fact, "geography", "level") == "country":
+        areas.add("all_areas")
+    if row_value_id in {f"{area}_{measured_value_id}" for area in areas}:
+        return True
+    row_label = _str_at(fact, "layout", "groupby_value_label").strip()
+    return bool(row_label) and any(
+        str(other_id) != dimension_id
+        and _dimension_value_id(value) == row_value_id
+        and _fact_dimension_value_labels(fact, str(other_id), row_value_id)
+        == {row_label}
+        for other_id, value in _dimensions(fact).items()
+    )
+
+
 def _common_dimensions(
     facts: tuple[object, ...],
     *,
@@ -2154,24 +2201,22 @@ def _common_dimensions(
     """Return the dimensions whose value every fact shares under one name.
 
     Facts from different rows of one table can still share what they measure:
-    "hawaii_aged" and "ohio_aged" are both "aged". Where several names are
-    shared, the row's comes first.
+    "hawaii_aged" and "ohio_aged" are both "aged". Facts from one row share its
+    name. The order of the facts never matters.
     """
 
     if not facts:
         return {}
-    first, *rest = (
+    per_fact = [
         _fact_dimension_values(fact, reference_name=reference_name) for fact in facts
-    )
+    ]
     common: dict[str, str] = {}
-    for dimension_id, value_ids in first.items():
-        shared = [
-            value_id
-            for value_id in value_ids
-            if all(value_id in values.get(dimension_id, ()) for values in rest)
-        ]
+    for dimension_id in per_fact[0]:
+        names = [values.get(dimension_id, ()) for values in per_fact]
+        first_names = {value_ids[0] for value_ids in names if value_ids}
+        shared = set(names[0]).intersection(*names[1:])
         if shared:
-            common[dimension_id] = shared[0]
+            common[dimension_id] = min(first_names if len(first_names) == 1 else shared)
     return common
 
 

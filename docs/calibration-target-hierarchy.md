@@ -108,13 +108,22 @@ metadata, not hints for constructing display text.
   are exactly equal. Similar labels do not establish identity.
 - A merged dimension can have two value ids on one fact: its row in the source
   table (`layout.groupby_value_id`, such as `hawaii_aged`) and what the fact
-  measures (`dimensions`, such as `aged`). Chronicle must label both, and the
-  target takes the row's. If the fact's own `dimension_value_labels` list the
-  row's id as another value of the dimension, compilation fails.
+  measures (`dimensions`, such as `aged`). The fact must show how the two
+  relate, or compilation fails. It can do so in three ways: the ids differ only
+  in case (`a038rc`, `A038RC`); the row's id is the fact's area, or `all_areas`
+  for the whole country, then the measured value; or the row's id and label are
+  those of another of the fact's dimensions. A fact whose own
+  `dimension_value_labels` list the row's id as another value always fails.
+- Every fact that supplies a target's hierarchy must label both ids, and the
+  target takes the row's. A Microcosm-derived fact copies its source row's
+  layout but describes another value, so the target takes its `dimensions`
+  value.
 - A multi-fact aggregate inherits only dimensions present with the same value
   on every member fact, by either id. Facts from the rows `hawaii_aged` and
-  `ohio_aged` share `aged`. Varying dimension ids are serialized in
-  `metadata.ledger_aggregation_varying_dimensions` as provenance.
+  `ohio_aged` share `aged`. The ids of dimensions that vary across every fact
+  the target's value uses are serialized in
+  `metadata.ledger_aggregation_varying_dimensions` as provenance. The key is
+  absent when none vary.
 
 Dimensions are therefore automatic for new Chronicle facts, while their labels
 remain Chronicle-authored. Authors define a provider/category once, select a
