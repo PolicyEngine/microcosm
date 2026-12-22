@@ -2560,7 +2560,7 @@
         {
           "kind": "public_microdata",
           "format": "census_asec",
-          "vintage": "2022-2024 pooled",
+          "vintage": "hermetic ASEC pool years",
           "locator": "Census CPS ASEC person Social Security income (SS_VAL) and Medicare coverage last year (MCARE)"
         }
       ],

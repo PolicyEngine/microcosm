@@ -214,6 +214,10 @@ def test_manifest_runs_the_national_person_stage():
     assert result[_OUTPUT].tolist() == [24, 0]
 
 
+def test_national_release_requires_the_column():
+    assert _OUTPUT in us.POST_REFERENCE_ECPS_REQUIRED_INPUTS
+
+
 def test_builder_runs_once_unconditionally_after_the_medicare_gate():
     path = (
         paths_for("microcosm-build").repository
