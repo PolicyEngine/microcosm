@@ -3395,8 +3395,8 @@ def test_ssi_disability_criteria_are_never_default_filled() -> None:
 def test_materialize_refuses_a_pre_ssi_disability_staging_before_hashing_it(
     tmp_path, monkeypatch
 ) -> None:
-    """A staging run through the income transfer but without the SSI
-    disability stage is refused before the staging H5 is hashed or loaded."""
+    """A staging run through the income steps but without the SSI disability
+    stage is refused before the staging H5 is hashed or loaded."""
 
     module = _load_tool_module()
     args = module._parse_args(_materialize_argv(tmp_path))
@@ -3406,6 +3406,7 @@ def test_materialize_refuses_a_pre_ssi_disability_staging_before_hashing_it(
             {
                 "reviewed_engine_input_nulls": [{"entity": "person"}],
                 **_staging_income_summary(),
+                **_dependent_income_summary(),
             }
         )
     )

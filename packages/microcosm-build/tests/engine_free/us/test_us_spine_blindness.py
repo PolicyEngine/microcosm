@@ -4317,9 +4317,11 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # us/checks.json, and the US runtime's own enforcement module went when
         # the tools' checks ran one stage at a time (microcosm#2172).
         # 91 adds unit_placement.py, which reads tax-unit roles for
-        # puf_support.py (#2105).
-        assert len(runtime_graph) == 91, (
-            f"{tool.name} must reach the pinned 91-module runtime graph; "
+        # puf_support.py (#2105). 94 adds scf_education_debt.py and
+        # sipp_vehicles.py, whose rule names h5_io.py copies onto a written H5,
+        # and scf_auto_loans.py, whose reference-person rule the first one uses.
+        assert len(runtime_graph) == 94, (
+            f"{tool.name} must reach the pinned 94-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (
