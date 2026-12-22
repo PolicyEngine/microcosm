@@ -30,7 +30,6 @@ from microcosm.build.logbook import LOGBOOK_ROW_FIELDS, load_spool_rows
 from microcosm.build.logbook_adoption import local_artifact_reference
 from microcosm.build.uk_runtime import full_build_cli as cli
 from microcosm.build.uk_runtime.dataset_size import uk_size_search_bracket
-from microcosm.build.uk_runtime.full_certification import FULL_CERTIFICATION_TYPE
 from microcosm.build.uk_runtime.full_gates import uk_full_gate_manifest
 from microcosm.build.uk_runtime.geography_first_roster import (
     GEOGRAPHY_FIRST_OPERATIONS,
@@ -953,48 +952,6 @@ class Targets(Evidence):
         )
 
 
-class Certification(Evidence):
-    ref = "uk.test.cli-certification@1"
-
-    def run(self, context):
-        return KernelResult(
-            artifacts={
-                "certification_readiness": b'{"fixture":true,"release_authorized":false}'
-            }
-        )
-
-
-def patch_certification(monkeypatch) -> None:
-    """Replace the scientific certification node with the synthetic one."""
-
-    def append(graph, *, population, **kwargs):
-        return replace(
-            graph,
-            nodes=(
-                *graph.nodes,
-                Node(
-                    "uk.full.certification",
-                    Certification.ref,
-                    population=population,
-                    artifact_outputs=(
-                        ArtifactOutput(
-                            "certification_readiness", FULL_CERTIFICATION_TYPE
-                        ),
-                    ),
-                ),
-            ),
-        )
-
-    monkeypatch.setattr(cli, "append_uk_full_certification_node", append)
-
-
-@pytest.fixture(autouse=True)
-def certification_service_fixture(monkeypatch):
-    # Scientific certification validation has its own graph-artifact tests.
-    # This suite tests the filesystem/execution service with synthetic evidence.
-    patch_certification(monkeypatch)
-
-
 #: The early support check itself, before the fixture below stands it in.
 EARLY_SUPPORT_CHECK = cli._require_bound_spine_local_support
 
@@ -1035,7 +992,6 @@ def run_dense_main(
     an altered configuration, say).
     """
     monkeypatch.delenv("POPULACE_LOGBOOK_PREV_ROW_DIGEST", raising=False)
-    patch_certification(monkeypatch)
     args = arguments(tmp_path, *extra, staging=staging)
     households = (
         int(extra[extra.index("--dataset-households") + 1])
@@ -1288,7 +1244,6 @@ def prepared(
         Holdout(),
         Targets(),
         SizeReceipt(),
-        Certification(),
     ):
         kernels.register(kernel)
     register_uk_terminal_kernels(kernels)

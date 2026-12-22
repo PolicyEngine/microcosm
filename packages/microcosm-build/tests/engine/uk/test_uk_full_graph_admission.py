@@ -7,10 +7,6 @@ import pytest
 
 from microcosm.build.uk_runtime import graph_calibration
 from microcosm.build.uk_runtime.full_build_cli import _through
-from microcosm.build.uk_runtime.full_certification import (
-    append_uk_full_certification_node,
-    register_uk_full_certification_kernel,
-)
 from microcosm.build.uk_runtime.gate_phase_codes import uk_terminal_only_code_hash
 from microcosm.build.uk_runtime.graph_build import (
     SPINE_PROVENANCE_TYPE,
@@ -180,11 +176,7 @@ def test_real_full_graph_preflight_replays_and_blocks_dense_export_and_certifica
         manifest_binding={"kind": "fixture", "target_scope": "all"},
         artifact_inputs=(final_gate,),
     )
-    graph = append_uk_full_certification_node(
-        graph, population=full.calibration.population, spine_provenance=provenance
-    )
     compiled = compile_graph(graph)
-    assert "uk.full.package" in compiled.predecessors["uk.full.certification"]
     assert "uk.full.gates.calibrated" in compiled.predecessors["uk.full.export.prepare"]
     assert "uk.full.gates.preflight" in compiled.predecessors["uk.full.dense"]
 
@@ -196,7 +188,6 @@ def test_real_full_graph_preflight_replays_and_blocks_dense_export_and_certifica
             result, coverage_engine=object(), engine_identity="fixture-engine"
         )
         register_uk_terminal_kernels(result)
-        register_uk_full_certification_kernel(result)
         return result
 
     sources = {

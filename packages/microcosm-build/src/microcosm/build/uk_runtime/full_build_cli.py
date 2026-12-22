@@ -140,10 +140,6 @@ from .dataset_size import (
 )
 from .frs_pool import parse_frs_years, uk_frs_pool
 from .frs_release import load_uk_frs_release, uk_frs_anchor_vintage
-from .full_certification import (
-    append_uk_full_certification_node,
-    register_uk_full_certification_kernel,
-)
 from .graph_build import (
     SPINE_PROVENANCE_TYPE,
     UKFullBuildConfig,
@@ -532,22 +528,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--native-scorecard",
-        type=Path,
-        help=(
-            "Optional diagnostic: a measured incumbent-surface comparison bound "
-            "to immutable candidate.json and its exact output bytes."
-        ),
-    )
-    parser.add_argument(
-        "--matched-size-scorecard",
-        type=Path,
-        help=(
-            "Optional diagnostic: a further measured comparison with both "
-            "populations at the requested k."
-        ),
-    )
-    parser.add_argument(
         "--target-geographies",
         type=_target_geographies,
         default=None,
@@ -841,7 +821,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "gates depend on (the spine, targets, preflight, solve, size stages "
             "and holdout) from --graph-store, and fail with SolveReuseError "
             "naming the missing nodes rather than re-solve (microcosm#1301). "
-            "The calibrated gates, export and certification still run. Needs "
+            "The calibrated gates and export still run. Needs "
             "build 1's store named by --graph-store and an --out that holds no "
             "earlier attempt (no build.json, failure.json or Logbook spool "
             "row), and refuses a gate clock (--gate-review-date, else "
@@ -874,8 +854,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         (args.input_sidecar, args.input_spine_gates, args.input_sha256)
     ):
         parser.error("Input H5 sidecar/pin options require --input-h5.")
-    if args.matched_size_scorecard is not None and args.dataset_households is None:
-        parser.error("A matched-size scorecard requires --dataset-households.")
     if args.resume_size_checkpoint and args.input_h5 is None:
         parser.error(
             "Historical size checkpoints bind an input H5; raw builds resume using --graph-store."
@@ -922,7 +900,6 @@ class PreparedUKFullBuild:
     sources: dict[str, Path]
     bindings: dict
     spine_provenance: ArtifactInput | None = None
-    comparison_sources: dict[str, Path] | None = None
     pins: dict | None = None
     inputs: dict | None = None
 
@@ -1853,19 +1830,10 @@ def prepare_full_build(
     register_uk_terminal_kernels(kernels)
     register_uk_household_land_kernel(kernels)
     register_uk_purchase_report_kernel(kernels)
-    register_uk_full_certification_kernel(kernels)
     full = replace(full, graph=graph)
     compile_graph(graph)
-    comparisons = {
-        name: path
-        for name, path in (
-            ("uk_native_scorecard", args.native_scorecard),
-            ("uk_matched_size_scorecard", args.matched_size_scorecard),
-        )
-        if path is not None
-    }
     return PreparedUKFullBuild(
-        full, kernels, sources, bindings, provenance, comparisons, pins, inputs
+        full, kernels, sources, bindings, provenance, pins, inputs
     )
 
 
@@ -2119,8 +2087,6 @@ def _argument_sources(args: argparse.Namespace) -> dict[str, Path]:
             ("register_json", args.register_json),
             ("input_mass_reference", args.input_mass_reference),
             ("reference_surface", getattr(args, "reference_surface", None)),
-            ("native_scorecard", args.native_scorecard),
-            ("matched_size_scorecard", args.matched_size_scorecard),
             ("resume_size_checkpoint", args.resume_size_checkpoint),
         )
         if path is not None
@@ -2131,11 +2097,7 @@ def _output_locations(prepared: PreparedUKFullBuild | None, args: argparse.Names
     output = args.out.resolve()
     graph_store = (args.graph_store or _build_files(args) / ".graph-store").resolve()
     written = _written_locations(output, args)
-    sources = (
-        _argument_sources(args)
-        if prepared is None
-        else {**prepared.sources, **(prepared.comparison_sources or {})}
-    )
+    sources = _argument_sources(args) if prepared is None else prepared.sources
     for source in sources.values():
         source = source.resolve()
         if any(source.is_relative_to(location) for location in written):
@@ -3085,13 +3047,6 @@ def _execute_full_build(
         "exported_evidence_target_registry": args.out
         / terminal_files["target_registry"]["filename"],
     }
-    comparisons = prepared.comparison_sources or {}
-    graph = append_uk_full_certification_node(
-        graph,
-        population=full.population,
-        spine_provenance=prepared.spine_provenance,
-        comparison_sources=tuple(comparisons),
-    )
     final = _run_graph_with_progress(
         compile_graph(graph),
         retain_populations=(),
@@ -3099,7 +3054,6 @@ def _execute_full_build(
             **sources,
             "exported_dataset": dataset,
             **evidence_sources,
-            **comparisons,
         },
         store=store,
         kernels=kernels,
@@ -3122,12 +3076,6 @@ def _execute_full_build(
     package = json.loads(_payload(final, store, "uk.full.package", "package_inventory"))
     candidate_file = materialize_bytes(
         canonical_json(package), args.out / "candidate.json"
-    )
-    certification_payload = _payload(
-        final, store, "uk.full.certification", "certification_readiness"
-    )
-    certification_file = materialize_bytes(
-        certification_payload, args.out / "certification.json"
     )
 
     def output_record(path: Path) -> dict:
@@ -3199,12 +3147,6 @@ def _execute_full_build(
         "rowwise_candidate_manifest": {
             **file_artifact(args.out / MANIFEST_FILENAME),
             "note": "staging receipts are appended after publication",
-        },
-        "certification": {
-            **certification_file,
-            "graph_artifact_key": final.nodes["uk.full.certification"].opaque_artifacts[
-                "certification_readiness"
-            ],
         },
     }
     materialize_bytes(canonical_json(completion), args.out / "build.json")

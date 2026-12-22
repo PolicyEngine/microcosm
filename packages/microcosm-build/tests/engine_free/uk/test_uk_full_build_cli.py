@@ -4065,7 +4065,6 @@ def test_national_interrupt_records_a_discarded_row_and_re_raises(
 def test_dense_interrupt_records_a_discarded_row_and_re_raises(tmp_path, monkeypatch):
     """The dense line closes an interrupted attempt the same way."""
     monkeypatch.delenv("POPULACE_LOGBOOK_PREV_ROW_DIGEST", raising=False)
-    patch_certification(monkeypatch)
     args = arguments(tmp_path)
     build = prepared(tmp_path)
     monkeypatch.setattr(cli, "parse_args", lambda argv: args)

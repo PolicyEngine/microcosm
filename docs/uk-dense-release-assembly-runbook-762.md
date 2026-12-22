@@ -193,7 +193,7 @@ A run with `--rotated-holdout` also runs the holdout, which repeats the dense
 solve in each of its five folds, and in a sized build the size search and
 refit too. Since microcosm#901 the
 dense role runs through the [full-build graph](uk-full-build-graph.md): the
-candidate directory also holds `candidate.json`, `certification.json`,
+candidate directory also holds `candidate.json`,
 `operations.json` and the `build.json` completion marker, the graph store sits
 at `<candidate-dir>/.graph-store` unless `--graph-store` says otherwise, and
 `--input-h5` must be a spine whose gate manifest matches the branch's gate
