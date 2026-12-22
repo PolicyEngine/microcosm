@@ -354,6 +354,20 @@ def test_a_small_share_of_a_large_return_still_counts(scale):
 
 
 @pytest.mark.parametrize("scale", [1, 10])
+def test_a_long_file_does_not_hide_a_share_near_its_start(scale):
+    # Every weight is exact. The first slice ends 1/128159992 into the first
+    # $5,000 return: far less than the rounding of the two million returns
+    # after it, but not of the hundred returns up to that boundary.
+    mapped = puf._rental_slice_means(
+        np.r_[100.125, np.full(2002, 1000.0), 399.75] * scale,
+        np.r_[-100.0, 100.0, np.full(2005, 5000.0)],
+        np.r_[50.125, 50.125, 899.625, np.full(2004, 1000.0)] * scale,
+    )
+    np.testing.assert_allclose(mapped[0], 5000 / 128159992 / 100.25, rtol=1e-6)
+    np.testing.assert_allclose(mapped[1:], 5000.0, rtol=1e-12)
+
+
+@pytest.mark.parametrize("scale", [1, 10])
 def test_a_cancelled_slice_never_takes_the_return_before_it(scale):
     # The middle slice holds -1 and 1. Rounding once put its lower edge in the
     # $100,000 loss before it.
