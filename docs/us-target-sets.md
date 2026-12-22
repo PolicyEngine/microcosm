@@ -126,7 +126,7 @@ from. The pinned feed has the direct fact, so it has no such row.
 
 Both national modes now include [itemized deductions by AGI
 band](us-fact-to-target.md#national-itemized-deductions-by-income).
-The 2024 compile adds 70 rows on the pinned feed. Four JCT rows remain
+The 2024 compile adds 63 rows on the pinned feed. Four JCT rows remain
 visible with zero loss weight. The counts and versions below describe
 the earlier compiles.
 

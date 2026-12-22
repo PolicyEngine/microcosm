@@ -1,1 +1,1 @@
-US calibration now uses income bands for five itemized deduction amounts and their return counts. Four tax expenditure estimates stay in the diagnostics because they cover more than the modeled repeals.
+US calibration now uses income bands for medical, charitable, real estate tax and limited state and local tax deductions, and for the number of returns that itemize. Four tax expenditure estimates stay in the diagnostics because they cover more than the modeled repeals.

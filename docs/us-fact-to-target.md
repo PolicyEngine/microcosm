@@ -145,16 +145,19 @@ exclusion register instead.
 ### National itemized deductions by income
 
 For 2024, the national targets include AGI bands for medical expenses,
-charity, real estate taxes, limited state and local taxes, and total
-itemized deductions. Each has an amount and a count of returns. The
-materializer applies both the filer and itemizer masks. A filer who
-itemizes can contribute below the state AGI floor.
+charity, real estate taxes, and limited state and local taxes. Each has
+an amount and a count of returns. Total itemized deductions have only
+the count. Their published dollars include gambling losses and other
+miscellaneous deductions, which the data doesn't hold, so bands of that
+total would push other deductions up. The materializer applies both the
+filer and itemizer masks. A filer who itemizes can contribute below the
+state AGI floor.
 
 Each band takes its share of the national amount or count in tax year
-2023 Historic Table 2. The compiler multiplies this share by the national
-target after aging. Table 1.2 supplies total itemized dollars. Table 2.1
-supplies the number of itemizers and the charity, real estate and limited
-state and local tax totals. Historic Table 2 supplies the medical totals.
+2023 Historic Table 2. The compiler multiplies this share by the
+national target after aging. Table 2.1 supplies the number of itemizers
+and the charity, real estate and limited state and local tax totals.
+Historic Table 2 supplies the medical totals.
 
 The bands must cover the full AGI range. Their sum must be within 0.5%
 of the corresponding Historic Table 2 US total. The sum of all bands is

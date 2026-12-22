@@ -144,13 +144,20 @@ def test_each_distribution_uses_its_binding_total_and_budget(pair):
     before, _ = _compile([*other, *facts[:-6]])
     after, receipt = _compile([*other, *facts])
     bands = _bands(after)
-    assert len(bands) == len(receipt) == 6
-    assert all(row["status"] == "bound" for row in receipt.values())
+    # Only the return counts of total itemized deductions bind.
+    bound = pair[1:] if pair == _PAIRS[4] else pair
+    assert len(receipt) == 6
+    assert len(bands) == 3 * len(bound)
+    for name, row in receipt.items():
+        assert row["status"] == ("bound" if name.endswith(bound) else "skipped")
+        assert row["target"] > 0
+        if row["status"] == "skipped":
+            assert "gambling" in row["reason"]
     assert all(s.metadata["itemized_only"] == "true" for s in bands.values())
     assert all(not soi_materializer_semantics(s)[-1] for s in bands.values())
     weights_before = fiscal_target_loss_weights(before)
     weights_after = fiscal_target_loss_weights(after)
-    for measure in pair:
+    for measure in bound:
         children = [
             s for s in bands.values() if s.metadata["source_measure_id"] == measure
         ]
@@ -159,8 +166,6 @@ def test_each_distribution_uses_its_binding_total_and_budget(pair):
         (parent,) = parents
         total = next(s for s in before if s.name == parent)
         assert sum(s.value for s in children) == pytest.approx(total.value)
-        if measure == "itemized_deductions_amount":
-            assert parent == f"{_TABLE_12}.all.total_itemized_deductions_amount"
         if measure == "itemized_deductions_returns":
             assert parent == f"{_TABLE_21}.all.itemized_return_count"
         # The solver divides the weighted sum by the sum of all weights.

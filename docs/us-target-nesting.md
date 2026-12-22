@@ -808,13 +808,14 @@ compile deferred them (`deferred_district_measures`).
 
 ## National itemized income bands
 
-The 2024 compile also divides five national itemized deductions and
-their counts by income. Like the state AGI rule, it uses every band
-to calculate the shares. It takes the national control after aging,
-so no band needs its own growth factor.
-The [itemized band rules](us-fact-to-target.md#national-itemized-deductions-by-income)
-give the sources and the checks on each amount and return count.
-These rows leave the state and district targets unchanged.
+The 2024 compile also divides four national itemized deductions, their
+counts and the number of itemizers by income. Like the state AGI rule,
+it uses every band to calculate the shares. It takes the national
+control after aging, so no band needs its own growth factor. The
+[itemized band
+rules](us-fact-to-target.md#national-itemized-deductions-by-income) give
+the sources and the checks on each amount and return count. These rows
+leave the state and district targets unchanged.
 
 ## Returns with itemized deductions under Table 2.1 (microcosm#1731)
 

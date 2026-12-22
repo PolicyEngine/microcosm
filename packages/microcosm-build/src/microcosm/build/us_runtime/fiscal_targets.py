@@ -307,13 +307,22 @@ _SOI_STATE_AGI_BAND_RECORD_SET_PREFIX = _SOI_STATE_AGI_BANDS.member_record_set_p
 #: The flag of a band that binds. A release requirement reads it.
 _SOI_STATE_AGI_BAND_REBASE_FLAG = "requires_state_agi_band_rebase"
 # Only these national Schedule A measures use the published income shares.
-# The amount determines which bands also support a return count.
+# The amount decides which bands also support a return count.
 _ITEMIZED_AGI_COUNTS = {
     "medical_dental_expense_amount": "medical_dental_expense_returns",
     "charitable_amount": "charitable_returns",
     "real_estate_taxes_amount": "real_estate_taxes_claims",
     "itemized_deductions_amount": "itemized_deductions_returns",
     "limited_state_local_taxes_amount": "limited_state_local_taxes_returns",
+}
+# The data holds no gambling losses or other miscellaneous deductions, which the
+# published totals include. Dollar bands of the total would make other lines
+# rise to fill that gap, so only its return counts bind.
+_ITEMIZED_AGI_AMOUNTS_LEFT_OUT = {
+    "itemized_deductions_amount": (
+        "The data lacks gambling losses and other miscellaneous deductions, "
+        "which this amount includes."
+    ),
 }
 _ITEMIZED_AGI_MIN_SHARE = 0.02
 _ITEMIZED_AGI_TOTAL_RTOL = 0.005
@@ -3508,7 +3517,8 @@ def _with_itemized_agi_bands(
     added = []
     receipt = []
     for amount, count in _ITEMIZED_AGI_COUNTS.items():
-        bound_amounts = set()
+        # Bands whose amount passes every check. Their return counts can bind.
+        large_amounts = set()
         for measure in (amount, count):
             if measure not in bands:
                 continue
@@ -3565,8 +3575,11 @@ def _with_itemized_agi_bands(
                     and value < _ITEMIZED_AGI_MIN_SHARE * total
                 ):
                     reason = "The band holds less than 2% of the national amount."
-                if not reason and measure == count and bounds not in bound_amounts:
-                    reason = "The amount in this band does not bind."
+                if not reason and measure == count and bounds not in large_amounts:
+                    reason = "The amount in this band is too small or left out."
+                if not reason and measure == amount:
+                    large_amounts.add(bounds)
+                    reason = _ITEMIZED_AGI_AMOUNTS_LEFT_OUT.get(amount, "")
                 receipt.append(
                     {
                         "source_record_id": name,
@@ -3581,8 +3594,6 @@ def _with_itemized_agi_bands(
                 if reason:
                     continue
                 assert parent is not None
-                if measure == amount:
-                    bound_amounts.add(bounds)
                 added.append(_itemized_agi_band(fact, parent, denominator, members))
     _check_exclusion_vintage_scope(spec.name for spec in added)
     target_nesting.record_pass_receipt(ITEMIZED_AGI_BANDS, {"bands": receipt})
