@@ -222,7 +222,9 @@ def _engine_block_frames(
                 "resolution only, discarded after resolution"
             ),
         )
-        block = Frame(
+        # The block's tables are new, from its selection; the scratch frame
+        # takes them over without copying them again.
+        block = Frame.adopt(
             {
                 **{name: block.table(name) for name in block.entities},
                 **{name: block.link(name) for name in block.links},

@@ -42,7 +42,15 @@ from microcosm.calibrate import (
     TargetSpec,
     calibrate,
 )
-from microcosm.frame import EntitySchema, Frame, WeightKind, Weights, engine_tables
+from microcosm.frame import (
+    EntitySchema,
+    Frame,
+    WeightKind,
+    Weights,
+    copy_for_pandas_writes,
+    engine_tables,
+    fragmentation_warnings_silenced,
+)
 
 __all__ = [
     "DEFAULT_HMRC_CALIBRATION_EPOCHS",
@@ -93,6 +101,7 @@ class UKHMRCIncomeCalibration:
     worst_target: str
 
 
+@fragmentation_warnings_silenced()
 def materialize_uk_hmrc_calibration_frame(
     frame: Frame,
     source_targets: HMRCIncomeTargetSet,
@@ -113,7 +122,7 @@ def materialize_uk_hmrc_calibration_frame(
 
     _validate_materialization_inputs(frame, source_targets)
     person = _person_with_interest_outside_isas(frame)
-    household = frame.table("household").copy()
+    household = frame.table("household")
 
     simulation_input = _uk_single_year_dataset(frame)
     factory = simulation_factory or _default_simulation_factory
@@ -430,7 +439,7 @@ def _person_with_interest_outside_isas(frame: Frame) -> pd.DataFrame:
     declared contract.
     """
 
-    person = frame.table("person").copy()
+    person = copy_for_pandas_writes(frame.table("person"))
     if uk_isa_income_contract(frame)["representation"] != "legacy_gross":
         return person
     if "tax_free_savings_income" not in person:

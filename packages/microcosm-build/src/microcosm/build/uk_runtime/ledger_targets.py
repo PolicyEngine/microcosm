@@ -93,7 +93,7 @@ from microcosm.calibrate.geography_constants import (
     UK_REGION_TIER_ENUM,
 )
 from microcosm.calibrate.target_sets import select_target_set
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 
 
 @dataclass(frozen=True)
@@ -1834,8 +1834,16 @@ class UKFrameTargetAdapter:
 
     def __init__(self, frame: Frame):
         self.frame = frame
-        self.tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-        self.link_tables = {name: frame.link(name).copy() for name in frame.links}
+        # The working tables share the frame's columns: the measures and the
+        # injected inputs are set through pandas, which writes to the working
+        # table alone.
+        self.tables = {
+            entity: copy_for_pandas_writes(frame.table(entity))
+            for entity in frame.entities
+        }
+        self.link_tables = {
+            name: copy_for_pandas_writes(frame.link(name)) for name in frame.links
+        }
         # The columns the frame itself stores, and the period they hold
         # (microcosm#1324): a stored column is the frame's own year, so a
         # value read at another period goes to the measure provider.
@@ -2044,19 +2052,9 @@ class UKFrameTargetAdapter:
         return np.asarray(matched, dtype=bool)
 
     def to_frame(self) -> Frame:
-        tables = {**self.tables, **self.link_tables}
-        weights = {
-            entity: self.frame.weights_for(entity)
-            for entity in self.frame.weighted_entities
-        }
-        return Frame(
-            tables,
-            self.frame.schema,
-            weights,
-            self.frame.strata,
-            mass_log=self.frame.mass_log,
-            metadata=self.frame.metadata,
-        )
+        """The frame with the working tables, sharing every column they share."""
+
+        return self.frame.replace_tables(**self.tables, **self.link_tables)
 
 
 @lru_cache(maxsize=2)

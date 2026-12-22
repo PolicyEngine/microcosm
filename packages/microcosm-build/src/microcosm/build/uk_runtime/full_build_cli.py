@@ -2695,7 +2695,6 @@ def _materialize_size_checkpoint(
         decode_calibration_result,
         decode_problem,
     )
-    from microcosm.frame import Frame
 
     from .dataset_size import UKSizeSelection
     from .size_checkpoint import write_uk_size_checkpoint
@@ -2707,13 +2706,8 @@ def _materialize_size_checkpoint(
         return None
     pool = manifest.population(_SIZE_SEARCH_POOL)
     problem = decode_problem(_payload(manifest, store, "uk.full.problem", "problem"))
-    initial = Frame(
-        {entity: pool.table(entity) for entity in pool.entities},
-        pool.schema,
-        {"household": problem.problem.initial_weights},
-        pool.strata,
-        mass_log=pool.mass_log,
-        metadata=pool.metadata,
+    initial = pool.replace_tables(
+        weights={"household": problem.problem.initial_weights}
     )
     dense = decode_calibration_result(
         _payload(manifest, store, "uk.full.dense", "result"),

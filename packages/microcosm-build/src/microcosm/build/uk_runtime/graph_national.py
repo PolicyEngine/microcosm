@@ -1144,12 +1144,8 @@ def decode_national_result(context: KernelContext, frame: Frame):
         problem_sha256=problem.sha256,
         entity_ids=_axis(frame),
     )
-    initial_frame = Frame(
-        {entity: frame.table(entity) for entity in frame.entities},
-        frame.schema,
-        {"household": problem.problem.initial_weights},
-        frame.strata,
-        metadata=frame.metadata,
+    initial_frame = frame.replace_tables(
+        weights={"household": problem.problem.initial_weights}, mass_log=()
     )
     result = decode_calibration_result(
         context.artifacts["result"].payload, frame=initial_frame, problem=problem
@@ -1523,12 +1519,8 @@ def national_result_from_manifest(
         problem_sha256=problem.sha256,
         entity_ids=_axis(frame),
     )
-    initial_frame = Frame(
-        {entity: frame.table(entity) for entity in frame.entities},
-        frame.schema,
-        {"household": problem.problem.initial_weights},
-        frame.strata,
-        metadata=frame.metadata,
+    initial_frame = frame.replace_tables(
+        weights={"household": problem.problem.initial_weights}, mass_log=()
     )
     result = decode_calibration_result(
         store.load_bytes(dense["result"]), frame=initial_frame, problem=problem
