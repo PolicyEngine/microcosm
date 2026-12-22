@@ -317,6 +317,9 @@ def test_every_money_choice_has_its_decision_record():
         {"card": "d4552", "who": "Max"},
         {"card": "d4553", "who": "Max"},
     ]
+    assert [row["column"] for row in records["left_out"]] == [
+        "person.public_pension_income"
+    ]
     validity = records["factor_validity"]
     (factor,) = [
         row["declaration"]

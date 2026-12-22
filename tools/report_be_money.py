@@ -1,25 +1,16 @@
-#!/usr/bin/env python
-"""Report Belgium's donor money by donor half, with the #2105 check.
+"""Total Belgium's donor money by donor half, with the #2105 check.
 
-Runs the Belgian graph as far as ``be.money.normalize`` (or resumes a stored
-run) and writes each money column's weighted total, positive and negative
-parts, and people with an amount, split by ``donor_support_stratum``. For person
-columns it gives the same amounts for children and for likely dependents.
-Report-only: it binds nothing and reads no Belgian total. It writes one new file,
-``be-money.json`` in the run directory, and never replaces one.
-
-    uv run python tools/report_be_money.py --out <run> --source NAME=PATH ...
+``frame_report`` takes a built Belgian frame. For each money column it gives the
+weighted total, positive and negative parts, and people with an amount, split by
+``donor_support_stratum``. For person columns it gives the same amounts for
+children and for likely dependents. Report-only: it binds nothing, reads no
+Belgian total and writes no file. It has no command yet.
 """
 
 from __future__ import annotations
 
-import argparse
-import json
-from pathlib import Path
-
 import numpy as np
 
-NODE = "be.money.normalize"
 STRATUM = "donor_support_stratum"
 PAY = "employment_income"
 PEOPLE_LABEL = (
@@ -35,9 +26,6 @@ DEPENDENT_BASIS = (
     "parent in the household who are under 19, or under 24 and in full-time "
     "education."
 )
-
-# A build writes no file of this name, so the two never meet.
-REPORT = "be-money.json"
 
 
 def _amounts(values, weights):
@@ -134,89 +122,3 @@ def frame_report(frame, columns):
         frame.weights_for("household").values,
         {**columns, "person": [PAY, *columns["person"]]},
     )
-
-
-def _within(path, root):
-    """Whether path is root or lies inside it, under any spelling of root."""
-    return path.is_relative_to(root) or (
-        root.exists()
-        and any(
-            place.exists() and place.samefile(root) for place in (path, *path.parents)
-        )
-    )
-
-
-def check_apart(run, sources):
-    """Refuse a run directory that shares a tree with an input.
-
-    The shared check compares spellings. Some file systems ignore case, so this
-    one also asks whether two paths are the same directory.
-    """
-    for name, path in sources.items():
-        if _within(run, path) or _within(path, run):
-            raise ValueError(f"--out overlaps the input of source {name!r}: {path}.")
-
-
-def write_report(report, destination):
-    """Write a new file. Mode ``x`` refuses a path that is taken, even by a link."""
-    rendered = json.dumps(report, indent=2, sort_keys=True) + "\n"
-    with destination.open("x", encoding="utf-8") as stream:
-        stream.write(rendered)
-
-
-def main(argv=None):
-    from microcosm.build.transport.cli import (
-        _contained_store_root,
-        _run,
-        _source_argument,
-        prepare_transport_build,
-        through,
-    )
-    from microcosm.build.transport.compose import load_transport_spec
-    from microcosm.graph import compile_graph
-    from microcosm.graph.store import ContentStore
-
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--source", type=_source_argument, action="append", default=[])
-    parser.add_argument("--resume", choices=("auto", "require"), default="auto")
-    args = parser.parse_args(argv)
-    names = [name for name, _ in args.source]
-    if len(names) != len(set(names)):
-        parser.error("--source names a source more than once.")
-    run = args.out.resolve()
-    sources = {name: path.resolve() for name, path in args.source}
-    check_apart(run, sources)
-    root = _contained_store_root(run)
-    destination = run / REPORT
-    if destination.exists() or destination.is_symlink():
-        parser.error(f"{destination} already exists. Move it first.")
-    spec = load_transport_spec("be")
-    prepared = prepare_transport_build(
-        spec,
-        sources=sources,
-        inventory_store=root,
-        resume=args.resume,
-    )
-    graph = through(prepared.graph, NODE)
-    version = compile_graph(graph).versions[NODE]
-    manifest = _run(
-        graph,
-        prepared.registry,
-        prepared.sources,
-        ContentStore(root, codecs=prepared.registry.codecs),
-        args.resume,
-        retain_populations=(version,),
-    )
-    report = frame_report(
-        manifest.population(version),
-        spec["resources"]["money_normalization"]["columns"],
-    )
-    report["spec_resource_hashes"] = dict(spec["resource_hashes"])
-    write_report(report, destination)
-    print(f"wrote {destination}")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

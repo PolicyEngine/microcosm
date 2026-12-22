@@ -2,19 +2,12 @@
 
 from __future__ import annotations
 
-import inspect
-import json
-from types import SimpleNamespace
-
 import numpy as np
 import pandas as pd
 import pytest
 
-from microcosm import graph as graph_package
-from microcosm.build.transport import cli, compose
 from microcosm.frame import Frame, WeightKind, Weights
 from microcosm.frame.adapters.axiom import BE_SCHEMA
-from microcosm.graph import store as graph_store
 from tools import report_be_money as report
 
 _COLUMNS = {"person": ["employment_income", "rental_income"], "household": ["rent"]}
@@ -79,6 +72,10 @@ def test_the_report_splits_each_column_by_donor_half_and_holder():
     assert rent["held_by"]["under_18"]["us:asec"]["total"] == 0.0
     pay = result["columns"]["person.employment_income"]
     assert pay["label"] == report.PAY_LABEL
+    assert {half: row["total"] for half, row in pay["by_donor_stratum"].items()} == {
+        "us:asec": 410.0,
+        "us:puf_tax_detail": 300.0,
+    }
     # The 20-year-old student with a parent at home isn't under 18.
     assert pay["held_by"]["likely_dependents"]["us:asec"]["total"] == 10.0
     assert pay["held_by"]["under_18"]["us:asec"]["total"] == 0.0
@@ -120,187 +117,3 @@ def test_the_report_reads_a_built_frame():
     assert report.frame_report(_frame(), _DECLARED) == report.money_report(
         *_tables(), _COLUMNS
     )
-
-
-@pytest.fixture
-def stored(tmp_path):
-    """A stored run beside two inputs: a facts file and a rules directory."""
-    run = tmp_path / "run"
-    (run / ".graph-store/objects").mkdir(parents=True)
-    (run / "graph.json").write_text("stored graph")
-    (tmp_path / "rules").mkdir()
-    (tmp_path / "rules/rule.yaml").write_text("rule")
-    (tmp_path / "facts.jsonl").write_text("facts")
-    (tmp_path / "elsewhere").mkdir()
-    return tmp_path
-
-
-def _main(root, out="run"):
-    return report.main(
-        [
-            *("--out", str(root / out)),
-            *("--source", f"facts={root / 'facts.jsonl'}"),
-            *("--source", f"rules={root / 'rules'}"),
-        ]
-    )
-
-
-def _files(root):
-    return {
-        str(path.relative_to(root)): path.read_bytes() if path.is_file() else None
-        for path in root.rglob("*")
-    }
-
-
-@pytest.fixture
-def no_work(monkeypatch):
-    def started(*args, **kwargs):
-        pytest.fail("The report started work before it checked its paths.")
-
-    monkeypatch.setattr(compose, "load_transport_spec", started)
-    monkeypatch.setattr(cli, "prepare_transport_build", started)
-    monkeypatch.setattr(cli, "_run", started)
-
-
-@pytest.mark.parametrize("out", ["rules/run", "rules", "facts.jsonl/run", "."])
-def test_a_run_over_an_input_is_refused_before_any_work(stored, no_work, out):
-    before = _files(stored)
-    with pytest.raises(ValueError, match="--out overlaps the input of source"):
-        _main(stored, out)
-    assert _files(stored) == before
-
-
-def test_another_spelling_of_an_input_is_refused(stored, no_work):
-    """As on a Mac, where ``RULES`` and ``rules`` are one directory."""
-    if not (stored / "RULES").exists():
-        pytest.skip("This file system tells RULES from rules.")
-    with pytest.raises(ValueError, match="--out overlaps the input of source 'rules'"):
-        _main(stored, "RULES/run")
-    assert not (stored / "rules/run").exists()
-
-
-def test_two_names_of_one_directory_overlap(stored, monkeypatch):
-    """The same check where the file system does tell the spellings apart."""
-    rules, other = stored / "rules", stored / "RULES-alias"
-    other.mkdir()
-    same = type(stored).samefile
-    names = {rules: rules, other: rules}
-    monkeypatch.setattr(
-        type(stored),
-        "samefile",
-        lambda self, path: same(names.get(self, self), names.get(path, path)),
-    )
-    for run, source in ((other / "run", rules), (other, rules / "rule.yaml")):
-        with pytest.raises(ValueError, match="--out overlaps the input"):
-            report.check_apart(run, {"rules": source})
-    report.check_apart(stored / "run", {"rules": rules})
-
-
-@pytest.mark.parametrize("kind", ["file", "directory", "link", "dangling link"])
-def test_an_earlier_report_is_refused_before_any_work(stored, no_work, capsys, kind):
-    path = stored / "run" / report.REPORT
-    if kind == "file":
-        path.write_text("an earlier report")
-    elif kind == "directory":
-        path.mkdir()
-    else:
-        path.symlink_to(stored / ("facts.jsonl" if kind == "link" else "missing"))
-    before = _files(stored)
-    with pytest.raises(SystemExit) as error:
-        _main(stored)
-    assert error.value.code == 2
-    assert "already exists. Move it first." in capsys.readouterr().err
-    assert _files(stored) == before
-
-
-def test_a_repeated_source_name_is_refused_before_any_work(stored, no_work, capsys):
-    before = _files(stored)
-    with pytest.raises(SystemExit) as error:
-        report.main(
-            [
-                *("--out", str(stored / "run")),
-                *("--source", f"facts={stored / 'facts.jsonl'}"),
-                *("--source", f"facts={stored / 'rules'}"),
-            ]
-        )
-    assert error.value.code == 2
-    assert "--source names a source more than once." in capsys.readouterr().err
-    assert _files(stored) == before
-
-
-def test_no_build_file_has_the_report_name():
-    # A build writes fixed names, and one be.<node> file for each node artifact.
-    assert f'"{report.REPORT}"' not in inspect.getsource(cli)
-    assert report.REPORT != cli.EXPORT_FILENAME
-    assert not report.REPORT.startswith(("be.", "checkpoint-"))
-    nodes = compose.load_transport_spec("be")["resources"]["transport_graph"]["nodes"]
-    assert all(row["id"].startswith("be.") for row in nodes)
-
-
-@pytest.fixture
-def fake_run(monkeypatch):
-    """Stand in for the build. The returned list holds steps to take during it."""
-    during = []
-
-    def run(*args, **kwargs):
-        for step in during:
-            step()
-        return SimpleNamespace(population=lambda version: _frame())
-
-    spec = {
-        "resources": {"money_normalization": {"columns": _DECLARED}},
-        "resource_hashes": {"money_normalization.json": "toy"},
-    }
-    prepared = SimpleNamespace(
-        graph=None, registry=SimpleNamespace(codecs={}), sources={}
-    )
-    compiled = SimpleNamespace(versions={report.NODE: "toy"})
-    monkeypatch.setattr(compose, "load_transport_spec", lambda name: spec)
-    monkeypatch.setattr(cli, "prepare_transport_build", lambda *a, **k: prepared)
-    monkeypatch.setattr(cli, "through", lambda graph, node: graph)
-    monkeypatch.setattr(graph_package, "compile_graph", lambda graph: compiled)
-    monkeypatch.setattr(graph_store, "ContentStore", lambda *a, **k: None)
-    monkeypatch.setattr(cli, "_run", run)
-    return during
-
-
-def test_the_report_is_the_only_new_file(stored, fake_run):
-    before = _files(stored)
-    assert _main(stored) == 0
-    after = _files(stored)
-    written = json.loads(after.pop(f"run/{report.REPORT}"))
-    assert written.pop("spec_resource_hashes") == {"money_normalization.json": "toy"}
-    assert written == report.money_report(*_tables(), _COLUMNS)
-    assert after == before
-
-
-def test_a_file_that_appears_during_the_run_is_kept(stored, fake_run):
-    path = stored / "run" / report.REPORT
-    fake_run.append(lambda: path.write_text("someone else's"))
-    with pytest.raises(FileExistsError):
-        _main(stored)
-    assert path.read_text() == "someone else's"
-
-
-def test_a_link_that_appears_during_the_run_is_not_followed(stored, fake_run):
-    path = stored / "run" / report.REPORT
-    fake_run.append(lambda: path.symlink_to(stored / "missing"))
-    with pytest.raises(FileExistsError):
-        _main(stored)
-    assert not (stored / "missing").exists()
-
-
-def test_two_writers_keep_the_first_report(tmp_path):
-    """Nothing is checked before the open, so there is no gap to race through."""
-    path = tmp_path / report.REPORT
-    report.write_report({"writer": 1}, path)
-    with pytest.raises(FileExistsError):
-        report.write_report({"writer": 2}, path)
-    assert json.loads(path.read_text()) == {"writer": 1}
-
-
-def test_a_report_that_cannot_be_rendered_leaves_no_file(tmp_path):
-    path = tmp_path / report.REPORT
-    with pytest.raises(TypeError):
-        report.write_report({"amount": object()}, path)
-    assert not path.exists()
