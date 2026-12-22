@@ -401,11 +401,14 @@ and records it in the evidence. At 30 seconds per batch, for example,
 simulation alone would take about eight hours. The full runtime pass has
 not been timed.
 
-**Builder memory.** Let S be the base frame's size in memory. The H5 is about 10 GB
-on disk, and fixed-format numeric blocks load at about their stored size, so
-S is about 10 GB, or more if its text columns expand in memory. The peak
-comes inside the per-year export. It holds about five full copies of the
-tables:
+**Builder memory.** Two runs in December 2026, each projecting 1,875,610 households
+to 2026 and 2027 from a 13.7 GB base H5, peaked at 94 GB and 98 GB of memory.
+Run the builder alone on a 128 GiB host.
+
+Before those runs we estimated 55 to 80 GB, for a 10 GB H5. In that estimate,
+S is the base frame's size in memory: about the H5's size on disk, or more if
+its text columns expand in memory. The peak comes inside the per-year export,
+which holds about five full copies of the tables:
 
 - the frame;
 - the export copy;
@@ -415,7 +418,7 @@ tables:
 
 On top of those sit the slim aging frame, a fraction of S, and about 2 GB of
 cell counts and engine objects. That comes to roughly 5.3 × S + 2 GB, or 55
-to 80 GB. Run it alone on the 128 GiB host. The calibration result's frame
+to 80 GB. The calibration result's frame
 shares the calibrated frame's tables instead of copying them, and the result is
 released before the export. The write and the loader check each hold
 about 2.5 × S.

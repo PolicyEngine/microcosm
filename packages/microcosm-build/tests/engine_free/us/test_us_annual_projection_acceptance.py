@@ -643,8 +643,12 @@ def test_receipt_year_must_be_an_integer(inputs, capsys, field):
     year = receipt[field]
     receipt[field] = float(year)
     growth = 2.0 if field == "year" else 0.5
-    for series in (*receipt["totals"].values(), *receipt["indices"].values()):
-        series[str(float(year))] = series[str(year)] * growth
+    followed = receipt["column_series"][column]
+    for name, levels in (*receipt["totals"].items(), *receipt["indices"].items()):
+        # Only this column's series moves, so nothing else refuses the receipt.
+        levels[str(float(year))] = levels[str(year)] * (
+            growth if name == followed else 1
+        )
     receipt["factors"][column] *= 2
     write_json(path, receipt)
     with pd.HDFStore(inputs["candidate"] / f"{projected_key(2026)}.h5", "a") as store:
