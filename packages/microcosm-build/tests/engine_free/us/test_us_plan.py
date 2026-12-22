@@ -1360,7 +1360,7 @@ class TestBaseStageSourceClosure:
     #: (microcosm #454): the meps_esi_premiums stage's coverage, employment
     #: and employer-size fields; and PERRP (microcosm #38), the
     #: relationship_inputs stage's expanded relationship to the reference
-    #: person.
+    #: person. TRDINT_VAL supplies interest outside retirement accounts (#2094).
     CENSUS_PERSON_RESTORED_COLUMNS = frozenset(
         {
             "NOW_OWNGRP",
@@ -1370,6 +1370,7 @@ class TestBaseStageSourceClosure:
             "PEMLR",
             "NOEMP",
             "PERRP",
+            "TRDINT_VAL",
         }
     )
 

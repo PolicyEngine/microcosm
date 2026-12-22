@@ -153,12 +153,13 @@ _SUPPORTED_PUF_CLONE_ATTACHMENT_MANIFEST_VERSIONS = {
 
 #: Finalization policies for cells the PUF pass does not own (microcosm#578
 #: revision, audit item 1).  The legacy policy reproduces the historical
-#: two-arm behavior byte for byte: every requested output column is coerced
+#: two-arm zero fill byte for byte: every requested output column is coerced
 #: with a global ``fillna(0.0)``, so cells that were never imputed read as
 #: observed zeros.  The preserve-nulls policy is the stacked-spine doctrine:
 #: absence stays null until an authorized stage fills it — finalization only
 #: writes the PUF clone arm's cells, creates missing columns as null, and
-#: never converts absence into an observed ``0.0``.
+#: never converts absence into an observed ``0.0``.  Under either policy the
+#: donor-rate sparsification prunes only the PUF clone arm.
 PUF_ABSENT_CELLS_LEGACY_ZERO_FILL = "legacy_zero_fill"
 PUF_ABSENT_CELLS_PRESERVE_NULLS = "preserve_nulls"
 _PUF_ABSENT_CELLS_POLICIES = (
@@ -395,6 +396,9 @@ _PUF_TAX_DETAIL_DISCRETE_TAX_UNIT_OUTPUTS = frozenset(
     }
 )
 _PUF_TAX_DETAIL_BOOLEAN_PERSON_OUTPUTS = frozenset(US_QBI_BOOLEAN_OUTPUT_COLUMNS)
+# Only PUF clones are drawn from the filer population. Applying its positive
+# rate to native rows would erase reported interest and alimony and increase
+# the amounts of the remaining recipients.
 _PUF_TAX_DETAIL_SPARSE_TAX_UNIT_OUTPUTS = frozenset(
     {
         "domestic_production_ald",
@@ -497,12 +501,6 @@ def _recipient_share_bound_amount_outputs(outputs: Sequence[str]) -> tuple[str, 
     )
     return tuple(output for output in outputs if output not in excluded)
 
-
-# ASEC directly measures recipient alimony. The PUF QRF therefore sparsifies
-# only the cloned PUF half for this leaf; pruning the ASEC half would discard
-# reported source observations. Expense has no ASEC analogue, so its zero ASEC
-# half is unaffected by the ordinary all-channel sparsification loop.
-_PUF_TAX_DETAIL_PRESERVE_BASE_ASEC_OUTPUTS = frozenset({"alimony_income"})
 
 # Donor-level pin at the end of finalization (microcosm#1248, ruling R13). The
 # donor build ages every donor dollar column to the build year by one declared
@@ -2232,9 +2230,8 @@ def finalize_us_puf_tax_detail_predictions(
     clone arm (microcosm#578 audit item 1).  The legacy default reproduces the
     historical global zero-fill byte for byte.  Under
     :data:`PUF_ABSENT_CELLS_PRESERVE_NULLS` — the stacked-spine doctrine —
-    absence stays null on every row this pass does not own, and the
-    donor-rate sparsification and placement rewrites are scoped to the PUF
-    clone arm so no boundary converts absence into an observed zero.
+    absence stays null on every row this pass does not own. Under both
+    policies, donor-rate sparsification prunes only the PUF clone arm.
     """
 
     if absent_cells not in _PUF_ABSENT_CELLS_POLICIES:
@@ -2528,7 +2525,6 @@ def finalize_us_puf_tax_detail_predictions(
                 ),
                 household_weights=frame.weights_for("household").values,
                 tax_unit_clone_index=tax_unit_clone_index,
-                puf_role_only=preserve_nulls,
             )
 
     _require_signed_subset_outputs_after_their_basis(person_outputs)
@@ -2609,7 +2605,6 @@ def finalize_us_puf_tax_detail_predictions(
                 household_weights=frame.weights_for("household").values,
                 person_clone_index=person_clone_index,
                 tax_unit_clone_index=tax_unit_clone_index,
-                puf_role_only=preserve_nulls,
             )
     if pin_units:
         _pin_puf_arm_levels_to_donor(
@@ -4748,13 +4743,12 @@ def _sparsify_tax_unit_output_to_donor_positive_rate(
     household_weights: np.ndarray,
     tax_unit_clone_index: str | None = None,
     tax_unit_channel: str | None = None,
-    puf_role_only: bool = False,
 ) -> None:
     """Prune a sparse tax-unit amount to the donor's weighted positive rate.
 
-    ``puf_role_only`` scopes the pruning to the PUF clone arm: under the
-    preserve-nulls doctrine other arms' cells are source- or gap-fill-owned
-    (observed values or authorized nulls) and must never be rewritten here.
+    Only the PUF clone arm is pruned. Every other arm's cells are source- or
+    gap-fill-owned (observed values, legacy zero fill or authorized nulls),
+    and the donor's filer positive rate does not describe them.
     """
 
     if (tax_unit_clone_index is None) == (tax_unit_channel is None):
@@ -4788,45 +4782,48 @@ def _sparsify_tax_unit_output_to_donor_positive_rate(
     )
     tax_unit_weight = tax_unit_household_id.map(household_weight).fillna(0.0)
 
-    role_values = tax_unit[tax_unit_role_column].dropna().unique()
-    if puf_role_only:
-        role_values = np.asarray(
-            [role_value for role_value in role_values if role_value == puf_role]
-        )
-    for clone_index in role_values:
-        clone_mask = tax_unit[tax_unit_role_column] == clone_index
-        channel_rows = tax_unit.loc[clone_mask]
-        amounts = pd.Series(
-            pd.to_numeric(channel_rows[column], errors="coerce")
-            .fillna(0.0)
-            .to_numpy(dtype=np.float64),
-            index=channel_rows["tax_unit_id"].to_numpy(),
-        )
-        weights = tax_unit_weight.reindex(amounts.index).fillna(0.0)
-        positive = amounts > 0.0
-        positive_weight = float(weights[positive].sum())
-        desired_positive_weight = positive_rate * float(weights.sum())
-        if positive_weight <= desired_positive_weight or positive_weight <= 0.0:
-            continue
-
-        ranked = (
-            pd.DataFrame({"amount": amounts[positive], "weight": weights[positive]})
-            .sort_values("amount", ascending=False)
-            .copy()
-        )
-        cumulative = ranked["weight"].cumsum()
-        keep = cumulative <= desired_positive_weight
-        if not keep.any() and len(keep) > 0:
-            keep.iloc[0] = True
-        kept_ids = set(ranked.index[keep])
-
-        sparse_amounts = amounts.copy()
-        sparse_amounts.loc[positive & ~amounts.index.isin(kept_ids)] = 0.0
-        original_total = float((amounts * weights).sum())
-        sparse_total = float((sparse_amounts * weights).sum())
-        if original_total != 0.0 and sparse_total != 0.0:
-            sparse_amounts *= original_total / sparse_total
+    clone_mask = tax_unit[tax_unit_role_column] == puf_role
+    channel_rows = tax_unit.loc[clone_mask]
+    amounts = pd.Series(
+        pd.to_numeric(channel_rows[column], errors="coerce")
+        .fillna(0.0)
+        .to_numpy(dtype=np.float64),
+        index=channel_rows["tax_unit_id"].to_numpy(),
+    )
+    weights = tax_unit_weight.reindex(amounts.index).fillna(0.0)
+    sparse_amounts = _prune_puf_totals(amounts, weights, positive_rate)
+    if sparse_amounts is not None:
         tax_unit.loc[clone_mask, column] = sparse_amounts.to_numpy()
+
+
+def _prune_puf_totals(
+    amounts: pd.Series, weights: pd.Series, positive_rate: float
+) -> pd.Series | None:
+    """Trim the smallest clone totals, returning None if no pruning is needed."""
+    positive = amounts > 0.0
+    positive_weight = float(weights[positive].sum())
+    desired_positive_weight = positive_rate * float(weights.sum())
+    if positive_weight <= desired_positive_weight or positive_weight <= 0.0:
+        return None
+
+    ranked = (
+        pd.DataFrame({"amount": amounts[positive], "weight": weights[positive]})
+        .sort_values("amount", ascending=False)
+        .copy()
+    )
+    cumulative = ranked["weight"].cumsum()
+    keep = cumulative <= desired_positive_weight
+    if not keep.any():
+        keep.iloc[0] = True
+    kept_ids = set(ranked.index[keep])
+
+    sparse_amounts = amounts.copy()
+    sparse_amounts.loc[positive & ~amounts.index.isin(kept_ids)] = 0.0
+    original_total = float((amounts * weights).sum())
+    sparse_total = float((sparse_amounts * weights).sum())
+    if original_total != 0.0 and sparse_total != 0.0:
+        sparse_amounts *= original_total / sparse_total
+    return sparse_amounts
 
 
 def _sparsify_tax_unit_person_output_to_donor_positive_rate(
@@ -4839,12 +4836,20 @@ def _sparsify_tax_unit_person_output_to_donor_positive_rate(
     tax_unit_clone_index: str | None = None,
     person_channel: str | None = None,
     tax_unit_channel: str | None = None,
-    puf_role_only: bool = False,
 ) -> None:
+    """Prune person amounts by tax-unit total on the PUF clone arm only."""
+
     if (person_clone_index is None) == (person_channel is None) or (
         (tax_unit_clone_index is None) == (tax_unit_channel is None)
     ):
         raise ValueError("Provide exactly one person and tax-unit support role column.")
+    if (person_clone_index is None) != (tax_unit_clone_index is None):
+        # One PUF role value selects both entities' rows; mixed role kinds
+        # would match no person row and silently write nothing.
+        raise ValueError(
+            "Person and tax-unit support roles must both be clone indices or "
+            "both be channels."
+        )
     person_role_column = (
         person_clone_index if person_clone_index is not None else person_channel
     )
@@ -4877,57 +4882,31 @@ def _sparsify_tax_unit_person_output_to_donor_positive_rate(
         .astype("int64")
     )
     tax_unit_weight = tax_unit_household_id.map(household_weight).fillna(0.0)
+    mask = person[person_role_column] == puf_role
     tax_unit_amount = (
-        pd.to_numeric(person[column], errors="coerce")
+        pd.to_numeric(person.loc[mask, column], errors="coerce")
         .fillna(0.0)
-        .groupby(person["person_tax_unit_id"], sort=False)
+        .groupby(person.loc[mask, "person_tax_unit_id"], sort=False)
         .sum()
     )
 
-    clone_indices = tax_unit[tax_unit_role_column].dropna().unique()
-    if puf_role_only or column in _PUF_TAX_DETAIL_PRESERVE_BASE_ASEC_OUTPUTS:
-        clone_indices = np.asarray(
-            [clone_index for clone_index in clone_indices if clone_index == puf_role]
-        )
-    for clone_index in clone_indices:
-        channel_tax_unit_ids = tax_unit.loc[
-            tax_unit[tax_unit_role_column] == clone_index,
-            "tax_unit_id",
-        ]
-        amounts = tax_unit_amount.reindex(channel_tax_unit_ids).fillna(0.0)
-        weights = tax_unit_weight.reindex(channel_tax_unit_ids).fillna(0.0)
-        positive = amounts > 0.0
-        positive_weight = float(weights[positive].sum())
-        desired_positive_weight = positive_rate * float(weights.sum())
-        if positive_weight <= desired_positive_weight or positive_weight <= 0.0:
-            continue
+    channel_tax_unit_ids = tax_unit.loc[
+        tax_unit[tax_unit_role_column] == puf_role,
+        "tax_unit_id",
+    ]
+    amounts = tax_unit_amount.reindex(channel_tax_unit_ids).fillna(0.0)
+    weights = tax_unit_weight.reindex(channel_tax_unit_ids).fillna(0.0)
+    sparse_totals = _prune_puf_totals(amounts, weights, positive_rate)
+    if sparse_totals is None:
+        return
 
-        ranked = (
-            pd.DataFrame({"amount": amounts[positive], "weight": weights[positive]})
-            .sort_values("amount", ascending=False)
-            .copy()
-        )
-        cumulative = ranked["weight"].cumsum()
-        keep = cumulative <= desired_positive_weight
-        if not keep.any() and len(keep) > 0:
-            keep.iloc[0] = True
-        kept_ids = set(ranked.index[keep])
-
-        sparse_totals = amounts.copy()
-        sparse_totals.loc[positive & ~amounts.index.isin(kept_ids)] = 0.0
-        original_total = float((amounts * weights).sum())
-        sparse_total = float((sparse_totals * weights).sum())
-        if original_total != 0.0 and sparse_total != 0.0:
-            sparse_totals *= original_total / sparse_total
-
-        mask = person[person_role_column] == clone_index
-        _write_person_tax_unit_totals(
-            person,
-            mask=mask,
-            column=column,
-            totals=sparse_totals,
-            nonnegative=column in _PUF_TAX_DETAIL_NONNEGATIVE_OUTPUTS,
-        )
+    _write_person_tax_unit_totals(
+        person,
+        mask=mask,
+        column=column,
+        totals=sparse_totals,
+        nonnegative=column in _PUF_TAX_DETAIL_NONNEGATIVE_OUTPUTS,
+    )
 
 
 @dataclass(frozen=True)

@@ -2880,6 +2880,8 @@ def test_predictor_prep_fills_cps_rows_without_overwriting_acs_native() -> None:
     asec_person["PERIDNUM"] = ["asec-1", "asec-2"]
     asec_person["A_AGE"] = [31, 52]
     asec_person["A_SEX"] = [1, 2]
+    asec_person["INT_VAL"] = [500, 500]
+    asec_person["TRDINT_VAL"] = [0, 100]
     asec_person["OI_VAL"] = [0.0, 25.0]
     asec_person["OI_OFF"] = [0, 20]
     asec_tables["person"] = asec_person
@@ -2910,6 +2912,8 @@ def test_predictor_prep_fills_cps_rows_without_overwriting_acs_native() -> None:
     person = result.frame.table("person")
     cps = person["PERIDNUM"].notna()
     assert sorted(person.loc[cps, "age"].tolist()) == [31.0, 52.0]
+    assert sorted(person.loc[cps, "taxable_interest_income"]) == [0.0, 68.0]
+    assert person.loc[~cps, "taxable_interest_income"].isna().all()
     assert sorted(person.loc[~cps, "age"].tolist()) == [70.0, 80.0]
     assert sorted(person.loc[cps, "is_female"].tolist()) == [
         False,

@@ -24,6 +24,9 @@ from microcosm.build.outer_stage_runtime import (
     frame_identity,
 )
 from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtypes
+from microcosm.build.us_runtime.asec_census_person_columns import (
+    asec_outside_interest_dollars,
+)
 from microcosm.build.us_runtime.operator_boundary import (
     assert_operator_free_source_frame,
 )
@@ -68,7 +71,9 @@ ASEC_RAW_STAGE_OPERATOR_STATUS = "operator_untouched"
 # Version 6 added measured A_LFSR for the Pew civilian-labor-force control;
 # older artifacts lack the current labor-force status and must fail loudly
 # rather than substitute prior-year earnings (microcosm#767).
-ASEC_RAW_STAGE_SCHEMA_VERSION = 6
+# Version 7 requires interest outside retirement accounts before the
+# multispine pool derives taxable interest on CPS rows (microcosm#2094).
+ASEC_RAW_STAGE_SCHEMA_VERSION = 7
 ASEC_RAW_STAGE_STAGE = "raw_source_mapping"
 _RAW_STAGE_BINDING_KEYS = frozenset(
     {
@@ -98,6 +103,7 @@ _RAW_STAGE_REQUIRED_PERSON_COLUMNS = frozenset(
         "PEN_VAL2",
         "PERIDNUM",
         "PERRP",
+        "TRDINT_VAL",
         "source_year",
     }
 )
@@ -488,6 +494,10 @@ def _validate_raw_stage_source_columns(frame: Frame, *, path: Path) -> None:
             f"ASEC raw-stage checkpoint {path} PERRP must be complete integers "
             f"in {min(_VALID_PERRP_CODES)}..{max(_VALID_PERRP_CODES)}."
         )
+
+    asec_outside_interest_dollars(
+        person["TRDINT_VAL"], label=f"ASEC raw-stage checkpoint {path}"
+    )
 
     pen_vals: dict[str, np.ndarray] = {}
     for pen_col in ("PEN_VAL1", "PEN_VAL2"):

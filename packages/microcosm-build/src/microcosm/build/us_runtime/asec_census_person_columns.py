@@ -25,12 +25,11 @@ role stage uses. :func:`restore_asec_census_person_columns` appends, per
 vintage and before any pooling, every reviewed column the H5 lacks, read from
 that vintage's pinned person member by exact ``PERIDNUM`` identity. It never
 predicts, imputes or defaults a value, and it never overwrites a column the H5
-carries: such a column is instead checked equal to the archive, which on the
-2024 vintage (where the H5 carries all of them) validates the join on real
-data. See ``docs/us-asec-census-person-columns.md`` for the review.
+carries. It checks each such column against the archive.
+See ``docs/us-asec-census-person-columns.md`` for the review.
 
-Reviewed columns and their build readers (grep of ``packages/*/src`` and
-``tools/`` on 2026-09-23; a column is restored only if a build reader exists):
+The 22 reviewed columns and their build readers follow. A column is
+restored only if a build reader exists.
 
 ======================  ======================================================
 Column                  Build reader
@@ -62,18 +61,20 @@ Column                  Build reader
 ``WEIND``               ``org_wages.derive_us_org_occupation_inputs`` ->
                         ``detailed_industry_recode`` (#719)
 ``WEMIND``              same -> ``major_industry_recode`` (#719)
+``TRDINT_VAL``          ``cps_carried._interest_outside_retirement_accounts``
+                        -> ``taxable_interest_income`` (#2094)
 ======================  ======================================================
 
 The other twelve columns the 2026-08-23 offline fix appended are not
 restored; :data:`ASEC_CENSUS_PERSON_COLUMNS_NOT_RESTORED` records why.
 
-``WEIND`` and ``WEMIND`` (industry of the longest job last year, detailed and
-major groups) were never in that offline fix: no H5 vintage carries them, not
-even 2024, so every vintage gets them from its member.
-:data:`ASEC_CENSUS_PERSON_COLUMNS_BEYOND_OFFLINE_FIX` records that. Once they
-are restored, two identities that hold in all three pinned members are
-checked on the vintage (:func:`_check_work_experience_universe`): ``WEMIND``
-is the function :data:`WEIND_TO_WEMIND` of ``WEIND``, and ``WEIND`` carries a
+:data:`ASEC_CENSUS_PERSON_COLUMNS_BEYOND_OFFLINE_FIX` records three columns
+absent from that fix and the processed H5 vintages. Each vintage gets
+``TRDINT_VAL`` (interest outside retirement accounts), ``WEIND`` (detailed
+industry of the longest job last year) and ``WEMIND`` (major industry) from
+its Census member. After restoration, :func:`_check_work_experience_universe`
+checks two industry identities on each vintage. ``WEMIND`` is the function
+:data:`WEIND_TO_WEMIND` of ``WEIND``, and ``WEIND`` carries a
 worker code (1--22) exactly where ``WKSWORK > 0``. The second identity is
 ASEC-only: an ACS person may carry an industry from a job held one to five
 years ago, so the release-time consumer can check only its forward half.
@@ -142,6 +143,7 @@ __all__ = [
     "WORKER_INDUSTRY_CODES",
     "AsecCensusPersonColumn",
     "AsecCensusPersonColumnsError",
+    "asec_outside_interest_dollars",
     "restore_asec_census_person_columns",
 ]
 
@@ -155,10 +157,10 @@ class AsecCensusPersonColumn:
     """One reviewed Census person column and the build code that reads it."""
 
     name: str
-    #: Census codes the column may take; ``None`` admits any integer
-    #: (``PTOTVAL`` is a signed dollar amount).
+    #: Census codes for categorical columns, or ``None`` for dollar amounts.
     domain: frozenset[int] | None
     readers: tuple[str, ...]
+    minimum: int | None = None
 
 
 _NOW_YES_NO = frozenset({1, 2})
@@ -372,6 +374,15 @@ ASEC_CENSUS_PERSON_COLUMNS: tuple[AsecCensusPersonColumn, ...] = (
             "US_RELATIONSHIP_INPUTS_REQUIRED_SOURCE_COLUMNS",
         ),
     ),
+    AsecCensusPersonColumn(
+        "TRDINT_VAL",
+        None,
+        (
+            "microcosm.build.us_runtime.cps_carried."
+            "_interest_outside_retirement_accounts -> taxable_interest_income",
+        ),
+        minimum=0,
+    ),
 )
 ASEC_CENSUS_PERSON_COLUMN_NAMES: tuple[str, ...] = tuple(
     column.name for column in ASEC_CENSUS_PERSON_COLUMNS
@@ -431,13 +442,19 @@ ASEC_CENSUS_PERSON_COLUMNS_NOT_RESTORED: MappingProxyType[str, str] = MappingPro
 ASEC_CENSUS_PERSON_COLUMNS_BEYOND_OFFLINE_FIX: MappingProxyType[str, str] = (
     MappingProxyType(
         {
-            column: (
-                "Industry of the longest job last year (#719): the county-file "
-                "person schema carries industry with occupation (POCCU2) on "
-                "every record. No H5 vintage carries it, not even 2024, so "
-                "every vintage restores it from its pinned member."
-            )
-            for column in ("WEIND", "WEMIND")
+            **dict.fromkeys(
+                ("WEIND", "WEMIND"),
+                (
+                    "Industry of the longest job last year (#719): the county-file "
+                    "person schema carries industry with occupation (POCCU2) on "
+                    "every record. No H5 vintage carries it, not even 2024, so "
+                    "every vintage restores it from its pinned member."
+                ),
+            ),
+            "TRDINT_VAL": (
+                "Interest outside retirement accounts (#2094). INT_VAL also "
+                "includes interest credited inside retirement accounts."
+            ),
         }
     )
 )
@@ -487,6 +504,20 @@ def _resolve_pin(income_year: int, pin: AsecSpmRoleSource | None) -> AsecSpmRole
     return pin
 
 
+def asec_outside_interest_dollars(values: pd.Series, *, label: str) -> np.ndarray:
+    """Validate outside interest after pooling or loading a raw checkpoint."""
+    error = f"{label} TRDINT_VAL must be complete nonnegative whole dollars."
+    if values.dtype.kind in "bcmM":
+        raise ValueError(error)
+    outside = pd.to_numeric(values, errors="coerce").to_numpy(
+        dtype=np.float64, na_value=np.nan
+    )
+    valid = np.isfinite(outside) & (outside >= 0) & (outside == np.floor(outside))
+    if not valid.all():
+        raise ValueError(error)
+    return outside
+
+
 def _read_member(
     path: Path, pin: AsecSpmRoleSource, label: str
 ) -> tuple[pd.DataFrame, str]:
@@ -510,6 +541,8 @@ def _read_member(
                 "integer: the member has blank, fractional or text values there."
             )
     for spec in ASEC_CENSUS_PERSON_COLUMNS:
+        if spec.minimum is not None and source[spec.name].lt(spec.minimum).any():
+            _refuse(f"{label} column {spec.name} has values below {spec.minimum}.")
         if spec.domain is None:
             continue
         outside = ~source[spec.name].isin(spec.domain)
@@ -616,8 +649,9 @@ def restore_asec_census_person_columns(
     Refuses, with :class:`AsecCensusPersonColumnsError`, when the H5 lacks the
     join key or an identity column; when the archive or member fails its pins
     or its person count; when a member column is not integer or leaves its
-    reviewed Census codes; when either side repeats a ``PERIDNUM``, an H5
-    person has no member row, or a member person is absent from the H5; when
+    reviewed Census codes or falls below its minimum; when either side
+    repeats a ``PERIDNUM``, an H5 person has no member row, or a member
+    person is absent from the H5; when
     ``PH_SEQ``/``P_SEQ``/``A_LINENO``/``A_AGE`` disagree after the join; and
     when a reviewed column the H5 already carries is not integer or differs
     from the member on any row; and when ``WEMIND`` is not the major group of

@@ -74,7 +74,7 @@ builder below, but the supported legacy release recipe is not left half-working.
 `build_us_multispine_pool.py` consumes only explicit local files and their
 declared SHA-256 values:
 
-- the dedicated `microcosm_us_asec_raw_stage` artifact emitted alongside the
+- the dedicated `populace_us_asec_raw_stage` artifact emitted alongside the
   producer's `source_construction` checkpoint. Its stage tag is
   `raw_source_mapping` and its operator status is `operator_untouched`;
 - the ACS household and person PUMS archives, whose caller-supplied hashes
@@ -95,6 +95,9 @@ The raw artifact is a second producer output, not a relabeling of
 columns. The raw-stage validator requires exactly six source mappings.
 Pinned Census joins on `source_year` and `PERIDNUM` restore `A_LFSR`,
 `ED_VAL`, `LKWEEKS`, `PAW_TYP`, `PEN_VAL1`, and `PEN_VAL2` on the person table.
+Schema 7 also requires `TRDINT_VAL` in nonnegative whole dollars. The Census
+person join restores it for each vintage before pooling, so the list of six
+raw-stage mappings stays the same. Regenerate older raw checkpoints.
 No `weeks_unemployed`, `educational_assistance`, carried-income split,
 eligibility, pregnancy, take-up, childcare, retirement, or immigration output
 is present. The producer still emits its historical enriched checkpoint and

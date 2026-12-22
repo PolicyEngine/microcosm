@@ -137,6 +137,7 @@ def _raw_asec_predictor_frame(*, with_tax_unit_roles: bool = False) -> Frame:
                 "WSAL_VAL": [100.0, 200.0, 0.0],
                 "SEMP_VAL": [10.0, 0.0, 30.0],
                 "INT_VAL": [1_000.0, 0.0, 200.0],
+                "TRDINT_VAL": [1_000, 0, 200],
                 "DIV_VAL": [100.0, 0.0, 50.0],
                 "CAP_VAL": [50.0, 0.0, 25.0],
                 "SS_VAL": [1_000.0, 900.0, 800.0],

@@ -17,6 +17,9 @@ from microcosm.build.us_runtime.alimony import (
     US_ASEC_OTHER_INCOME_OUTPUT_COLUMNS,
     derive_us_alimony_from_asec,
 )
+from microcosm.build.us_runtime.asec_census_person_columns import (
+    asec_outside_interest_dollars,
+)
 from microcosm.build.us_runtime.pension_source import (
     asec_federal_pension_from_public,
     split_asec_pensions_public_private,
@@ -190,12 +193,10 @@ def derive_us_cps_carried_inputs(
         _source(person, "SEMP_VAL"),
     )
 
-    interest = _source(person, "INT_VAL")
-    _fill_missing(
-        person,
-        "taxable_interest_income",
-        interest * TAXABLE_INTEREST_FRACTION,
-    )
+    if "taxable_interest_income" not in person:
+        person["taxable_interest_income"] = (
+            _interest_outside_retirement_accounts(person) * TAXABLE_INTEREST_FRACTION
+        )
 
     dividends = _source(person, "DIV_VAL")
     _fill_missing(
@@ -593,6 +594,30 @@ def _fill_pension_leaves(
 def _fill_bool_missing(table: pd.DataFrame, column: str, values: np.ndarray) -> None:
     if column not in table.columns:
         table[column] = values.astype(bool)
+
+
+def _interest_outside_retirement_accounts(person: pd.DataFrame) -> np.ndarray:
+    """INT_VAL also includes RINT_VAL1 and RINT_VAL2 (microcosm#2094)."""
+    if "TRDINT_VAL" not in person:
+        if "INT_VAL" in person:
+            raise ValueError(
+                "ASEC INT_VAL includes retirement interest. Restore TRDINT_VAL "
+                "from the Census person file (microcosm#2094)."
+            )
+        return np.zeros(len(person), dtype=np.float64)
+
+    outside = asec_outside_interest_dollars(person["TRDINT_VAL"], label="ASEC")
+    if "INT_VAL" in person:
+        total = pd.to_numeric(person["INT_VAL"], errors="coerce").to_numpy(
+            dtype=np.float64, na_value=np.nan
+        )
+        if not np.isfinite(total).all():
+            raise ValueError(
+                "ASEC interest requires complete INT_VAL (microcosm#2094)."
+            )
+        if (total < outside).any():
+            raise ValueError("ASEC TRDINT_VAL exceeds INT_VAL (microcosm#2094).")
+    return outside
 
 
 def _source(person: pd.DataFrame, column: str) -> np.ndarray:
