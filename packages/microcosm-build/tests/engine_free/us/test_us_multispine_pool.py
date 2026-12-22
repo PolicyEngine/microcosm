@@ -2290,6 +2290,43 @@ def test_pool_bedroom_callback_projects_by_id_and_clones_native_and_drawn_counts
     assert len(calls) == 3
 
 
+@pytest.mark.parametrize("tax", [5_600.0, 0.0])
+def test_pool_property_tax_draw_preserves_native_taxamt_and_blanks(
+    monkeypatch: pytest.MonkeyPatch, tax: float
+) -> None:
+    from microcosm.build.us_runtime.acs_inputs import map_acs_native_inputs
+    from test_support.microcosm_build.us_housing_inputs import _RentQRF
+
+    monkeypatch.setattr(housing_inputs_module, "QRF", _RentQRF)
+    asec = _real_pre_clone_source_frame().with_columns("household", H_TENURE=[1, 2])
+    acs = (
+        _source_frame()
+        .with_columns("person", RELSHIPP=[20, 20])
+        .with_columns(
+            "household", TEN=[1, 3], TAXAMT=[tax, np.nan], ADJHSG=[1_100_000, 1_100_000]
+        )
+    )
+    assembled = assemble_spines(
+        {"asec": asec, "acs": map_acs_native_inputs(acs).frame},
+        household_mass_shares={"asec": 0.5, "acs": 0.5},
+    )
+    before = assembled.table("person")
+    native = before.PERIDNUM.isna()
+    expected = before.loc[native, "real_estate_taxes"].copy()
+    assert expected.iloc[0] == pytest.approx(tax * 1.1)
+    assert pd.isna(expected.iloc[1])
+    prepared = prepare_multispine_source_inputs_for_clone(
+        assembled, acs_rent_donor=_rent_donor()
+    )
+    taxes = prepared.frame.table("person").real_estate_taxes
+    pd.testing.assert_series_equal(taxes[native], expected)
+    assert taxes[~native].tolist() == [4_000.0, 0.0, 0.0, 0.0]
+    assert all(
+        "real_estate_taxes" not in columns
+        for columns in pool_transfer_target_families()["person"].values()
+    )
+
+
 def test_pool_without_bedroom_donor_keeps_original_housing_callback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
