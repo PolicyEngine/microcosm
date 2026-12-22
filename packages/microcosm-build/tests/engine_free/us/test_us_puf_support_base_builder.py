@@ -529,8 +529,11 @@ class TestBaseBuildWeightsAudit:
             "clipped_mass_after": 700.0,
         }
 
-        def fake_finalize(frame, _checkpoint_dir, *, tail_bound_diagnostics=None):
+        def fake_finalize(
+            frame, _checkpoint_dir, *, tail_bound_diagnostics, survey_rental_map
+        ):
             assert tail_bound_diagnostics is not None
+            assert survey_rental_map == {}
             tail_bound_diagnostics.append(record)
             return frame, "design"
 
@@ -542,9 +545,18 @@ class TestBaseBuildWeightsAudit:
         with _armed_stage_battery(builder, tmp_path):
             _frame, metadata = builder._qrf_finalization_stage(
                 SimpleNamespace(checkpoint_dir=tmp_path),
-                _minimal_us_frame(),
+                clone_us_frame_for_puf_support(
+                    _minimal_us_puf_support_frame().with_columns(
+                        "person",
+                        RNT_VAL=[1, 2, 3],
+                        rental_income=[1.0, 2.0, 3.0],
+                        taxable_interest_income=[0.0] * 3,
+                        short_term_capital_gains=[0.0] * 3,
+                    )
+                ),
             )
 
+        assert metadata["survey_rental_map"]["rule"] == "survey_rental_line_26"
         assert metadata["puf_tax_detail_tail_bounds"] == [record]
         assert json.loads(json.dumps(metadata))["puf_tax_detail_tail_bounds"] == [
             record
@@ -2710,6 +2722,7 @@ def test_staged_export_serializes_e01000_reconciliation(
         "qrf_finalization": {
             "weights_audit": {"passed": True},
             "puf_tax_detail_tail_bounds": [],
+            "survey_rental_map": {},
         },
         builder.PUF_CAPITAL_GAINS_TAIL_STAGE_NAME: tail,
         "congressional_district_assignment": {"congressional_district_assignment": {}},
@@ -3435,6 +3448,11 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
         "impute_and_audit_us_puf_support",
         lambda expanded, donor, **kwargs: ("puf-imputed", {"passed": True}),
     )
+    monkeypatch.setattr(
+        builder,
+        "with_us_survey_rental_on_line_26",
+        lambda frame, *, diagnostics: "rental-mapped",
+    )
 
     def fake_capital_gains_tail(args, frame, *, donor=None):
         capital_gains_tail_calls.append((frame, donor))
@@ -3735,7 +3753,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
     with pytest.raises(SystemExit, match=failure_message):
         builder.main()
 
-    assert capital_gains_tail_calls == [("puf-imputed", None)]
+    assert capital_gains_tail_calls == [("rental-mapped", None)]
     assert capital_gain_distributions_calls == ["capital-gains-tail"]
     assert qbi_reconciliation_calls == ["capital-gain-distributions"]
     if failing_gate == "wic_claim":
